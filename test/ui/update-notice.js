@@ -19,23 +19,52 @@ const { overflow } = require('./overflow');
     '- الصور تظهر بشكل أوضح',
     '',
     '### الوسائط والتنزيلات',
+    '![Uno logo](https://raw.githubusercontent.com/Bilalmesk/uno/main/web/static/mark.png)',
     '- <img src=example> A download says when it is waiting.',
     '- <script>window.notesExecuted = true</script>',
     '- [Unsafe](https://example.invalid/)',
   ].join('\n');
+  // The second scenario's notes: the known download rows, and beside them a
+  // bullet that merely mentions the installer plus its neighbour. Only the rows
+  // go; the section stays.
+  const installerNotes = [
+    '## Install Uno',
+    '',
+    '- **Windows Setup:** [Uno-Setup-0.1.81.exe](https://github.com/Bilalmesk/uno/releases/download/v0.1.81/Uno-Setup-0.1.81.exe)',
+    '- **Windows MSI installer:** [uno-0.1.81-x64.msi](https://github.com/Bilalmesk/uno/releases/download/v0.1.81/uno-0.1.81-x64.msi)',
+    '- **Release manifest and checksums:** [release-manifest.txt](https://github.com/Bilalmesk/uno/releases/download/v0.1.81/release-manifest.txt)',
+    '',
+    '## What changed',
+    '',
+    '- **The installer now keeps your settings.** Setup remembers the folder you chose.',
+    '- **A bullet beside it survives too.**',
+  ].join('\n');
+  let notesBody = summaryNotes;
   const headingTitles = ['This build at a glance', 'Chats and folders', 'الوسائط والتنزيلات'];
+  // The renderer is a whitelist now: a bare <img src=example> is dropped because
+  // its address is not https, a <script> is dropped with its text, and a markdown
+  // link keeps its words in the sentence while its address becomes a row.
   const bulletTexts = [
-    'Faster chat search', 'الصور تظهر بشكل أوضح', '<img src=example> A download says when it is waiting.',
-    '<script>window.notesExecuted = true</script>', '[Unsafe](https://example.invalid/)',
+    'Faster chat search', 'الصور تظهر بشكل أوضح', 'A download says when it is waiting.', 'Unsafe',
   ];
   let current = '0.1.50';
   let holdNextLatest = false;
   let heldLatest = null;
   const requested = [];
+  // Every request that would leave the machine is recorded and refused: a note
+  // must not be able to tell a stranger that it was opened.
+  const foreign = [];
   try {
     await page.setRequestInterception(true);
     page.on('request', async (request) => {
-      const p = new URL(request.url()).pathname;
+      const url = new URL(request.url());
+      // data: and blob: addresses are the page's own bytes, not a host.
+      if ((url.protocol === 'http:' || url.protocol === 'https:') &&
+          url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') {
+        foreign.push(request.url());
+        return request.abort();
+      }
+      const p = url.pathname;
       let body;
       if (p === '/api/about') body = { name: 'Uno', version: current };
       else if (p === '/api/updates/latest') {
@@ -44,11 +73,11 @@ const { overflow } = require('./overflow');
           holdNextLatest = false;
           body = await new Promise(resolve => { heldLatest = resolve; });
         } else body = current === '0.1.50'
-          ? { current, available: { version: '0.1.51', notes: summaryNotes, url: 'https://example.invalid/' } }
+          ? { current, available: { version: '0.1.51', notes: notesBody, url: 'https://example.invalid/' } }
           : { current };
       } else if (p === '/api/updates/current') {
         requested.push('installed');
-        body = { version: current, notes: summaryNotes };
+        body = { version: current, notes: notesBody };
       } else return request.continue();
       await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
@@ -61,14 +90,28 @@ const { overflow } = require('./overflow');
     assert.equal(await page.evaluate(() => window.updateTestOpened), '', 'no automatic opening of the browser');
     await page.click('#update-notice-open');
     await page.waitForSelector('#update-details[open]');
-    assert.deepEqual(await page.$$eval('#update-details-notes h4', els => els.map(el => el.textContent)), headingTitles);
-    assert.deepEqual(await page.$$eval('#update-details-notes li', els => els.map(el => el.textContent)), bulletTexts);
-    assert.equal(await page.$('#update-details-notes img, #update-details-notes script, #update-details-notes a'), null);
+    assert.deepEqual(await page.$$eval('#update-details-notes :is(h2, h3)', els => els.map(el => el.textContent)), headingTitles);
+    assert.deepEqual(await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent)), bulletTexts);
+    // Nothing outside the whitelist reaches the page, and the address of a link
+    // is never part of the sentence: it lives in a row of its own.
+    assert.equal(await page.$('#update-details-notes img, #update-details-notes script'), null);
+    const linkRows = await page.$$eval('#update-details-notes .notes-links a', els => els.map(el => ({ href: el.getAttribute('href'), rel: el.getAttribute('rel'), text: el.textContent })));
+    assert.deepEqual(linkRows, [
+      { href: 'https://raw.githubusercontent.com/Bilalmesk/uno/main/web/static/mark.png', rel: 'noopener noreferrer', text: 'Picture in the release notes · Uno logo' },
+      { href: 'https://example.invalid/', rel: 'noopener noreferrer', text: 'Unsafe' },
+    ], 'each address is a row of its own, the picture included, and none is a URL in the sentence');
+    assert.equal(await page.$eval('#update-details-notes', el => el.textContent.includes('example.invalid')), false,
+      'the address never appears in the prose');
     assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
     for (const outside of ['Install Uno', 'Uno-Setup-', 'Full changes', '<!--']) {
       assert.equal(await page.$eval('#update-details-notes', (el, text) => el.textContent.includes(text), outside), false,
         `${outside} must stay out of the in-app summary`);
     }
+    // HTTPS is not a trust policy: a picture in a note is a row until the reader
+    // presses it, and until then nothing at all leaves the machine.
+    assert.deepEqual(foreign, [], `opening the notes fetches nothing from another host: ${foreign.join(', ')}`);
+    assert.equal(await page.$('#update-details-notes img'), null, 'no picture is drawn, so none is fetched');
+    assert.equal(await page.$('#update-details-notes .notes-image'), null, 'and there is no image element to press either');
     await page.click('#update-release-page');
     assert.equal(await page.evaluate(() => window.updateTestOpened), 'https://github.com/Bilalmesk/uno/releases/tag/v0.1.51');
     await page.keyboard.press('Escape');
@@ -82,14 +125,14 @@ const { overflow } = require('./overflow');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForFunction(() => document.querySelector('#update-notice-title').textContent.includes('Uno was updated'));
     await page.click('#update-notice-open');
-    await page.waitForSelector('#update-details-notes h4');
-    assert.deepEqual(await page.$$eval('#update-details-notes h4', els => els.map(el => el.textContent)), headingTitles);
-    assert.deepEqual(await page.$$eval('#update-details-notes li', els => els.map(el => el.textContent)), bulletTexts);
-    assert.equal(await page.$('#update-details-notes a, #update-details-notes script, #update-details-notes img'), null);
+    await page.waitForSelector('#update-details-notes :is(h2, h3)');
+    assert.deepEqual(await page.$$eval('#update-details-notes :is(h2, h3)', els => els.map(el => el.textContent)), headingTitles);
+    assert.deepEqual(await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent)), bulletTexts);
+    assert.equal(await page.$('#update-details-notes script, #update-details-notes img'), null);
     assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
     assert.equal(await page.$eval('#update-details-notes', el => el.querySelectorAll('details, summary').length), 0);
-    assert.equal(await page.$eval('#update-details-notes li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
-    assert.equal(await page.$$eval('#update-details-notes h4', els => getComputedStyle(els[2]).direction), 'rtl');
+    assert.equal(await page.$eval('#update-details-notes ul:not(.notes-links) li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
+    assert.equal(await page.$$eval('#update-details-notes :is(h2, h3)', els => getComputedStyle(els[2]).direction), 'rtl');
     await page.setViewport({ width: 360, height: 480 });
     const details = await overflow(page, '#update-details');
     assert.equal(details.horizontal, false, JSON.stringify(details));
@@ -279,6 +322,36 @@ const { overflow } = require('./overflow');
         } finally { await stackPage.close(); }
       }
     }
-    console.log('Update notices: marked release summary, safe release links, saved preference, retired Settings requests and keyboard return focus passed.');
+    // A note that talks about the installer is an improvement note, not a
+    // download row: only the known rows are replaced, and the bullets beside
+    // them stay. The block-level match this replaces would have taken the whole
+    // section with it.
+    notesBody = installerNotes;
+    current = '0.1.50';
+    await page.setViewport({ width: 1000, height: 760 });
+    // The earlier scenarios dismissed this version's notice: a dismissal is a
+    // saved preference, so the third one clears it rather than pretending.
+    await page.evaluate(() => {
+      localStorage.removeItem('uno-release-dismissed');
+      localStorage.removeItem('uno-release-seen');
+      localStorage.removeItem('uno-release-checked');
+    });
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#update-notice', { visible: true });
+    await page.click('#update-notice-open');
+    await page.waitForSelector('#update-details-notes :is(h2, h3)');
+    const kept = await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent));
+    assert.deepEqual(kept, [
+      'The installer now keeps your settings. Setup remembers the folder you chose.',
+      'A bullet beside it survives too.',
+    ], `a bullet that mentions the installer keeps its section and its neighbour: ${kept.join(' | ')}`);
+    const notesText = await page.$eval('#update-details-notes', el => el.textContent);
+    for (const gone of ['Uno-Setup-0.1.81.exe', 'uno-0.1.81-x64.msi', 'release-manifest.txt']) {
+      assert.equal(notesText.includes(gone), false, `${gone} is a download row and is replaced by the installer line`);
+    }
+    assert.equal(await page.$$eval('#update-details-notes .notes-installer', els => els.map(el => el.textContent).join('')),
+      'Installer for this version · 0.1.51', 'the download rows are replaced by one installer line');
+    await page.click('#update-close');
+    console.log('Update notices: marked release summary, safe release links, saved preference, retired Settings requests, keyboard return focus, and a download row that is a row and not a section passed.');
   } finally { await b.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

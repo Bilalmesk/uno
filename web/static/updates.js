@@ -25,44 +25,244 @@ const unoUpdates = (() => {
   };
   const text = (id, value) => { byID(id).textContent = value; };
 
-  // Release notes are remote input. Recognize only our heading and list
-  // conventions; all content remains text, never HTML or a navigation target.
-  function renderNotes(release) {
-    const target = byID('update-details-notes');
-    const fragment = document.createDocumentFragment();
-    const lines = (typeof release.notes === 'string' ? release.notes : '').trim().split(/\r?\n/);
-    if (lines[0] === '# Uno ' + release.version || lines[0] === '# Uno v' + release.version) lines.shift();
-    const element = (tag, value) => {
-      const node = document.createElement(tag);
-      node.dir = 'auto';
-      if (value !== undefined) node.textContent = value;
-      return node;
-    };
-    let paragraph = [];
+  // Release notes are remote input: a GitHub release body, written by us but
+  // fetched over the network, and it carries markdown and inline HTML both.
+  // Neither is trusted. The body is parsed once and rebuilt node by node from a
+  // whitelist; every attribute is dropped except an https image and an http(s)
+  // link, and an element outside the list is dropped rather than printed.
+  const NOTE_TAGS = new Set(['P', 'BR', 'STRONG', 'EM', 'B', 'I', 'CODE', 'A', 'IMG',
+    'H1', 'H2', 'H3', 'UL', 'OL', 'LI', 'BLOCKQUOTE']);
+  const SAFE_LINK = /^https?:\/\//i;
+
+  function safeNode(node, doc, links) {
+    if (node.nodeType === Node.TEXT_NODE) return doc.createTextNode(node.nodeValue);
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+    const tag = node.tagName;
+    // A script, a style or an embedded frame is dropped with everything inside
+    // it: its text is not words anybody wrote to be read.
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IFRAME' || tag === 'OBJECT' || tag === 'EMBED') return null;
+    if (!NOTE_TAGS.has(tag)) {
+      const frag = doc.createDocumentFragment();
+      for (const child of node.childNodes) {
+        const built = safeNode(child, doc, links);
+        if (built) frag.append(built);
+      }
+      return frag.childNodes.length ? frag : null;
+    }
+    if (tag === 'IMG') {
+      const src = node.getAttribute('src') || '';
+      if (!/^https:\/\//i.test(src)) return null;
+      const alt = (node.getAttribute('alt') || '').trim();
+      // HTTPS is not a trust policy. A picture in a release note is served by
+      // whoever wrote the note, and drawing it on open tells that host the
+      // reader's address and that they opened this build's notes. The page's
+      // own policy refuses remote pictures anyway, so the honest thing is the
+      // same thing it does with every other remote address: a row that opens
+      // the picture in the browser, and nothing fetched here at all.
+      links.push({ href: src, label: alt ? t('Picture in the release notes') + ' · ' + alt : t('Picture in the release notes') });
+      return null;
+    }
+    if (tag === 'A') {
+      const href = node.getAttribute('href') || '';
+      const label = (node.textContent || '').trim();
+      // A link that wraps only a picture has no words of its own: the picture is
+      // the whole of it, and it is checked before the words are.
+      const picture = node.querySelector('img');
+      if (picture) {
+        const built = safeNode(picture, doc, links);
+        if (built) return built;
+      }
+      if (!label) return null;
+      // The sentence keeps the words and never the address: a link becomes a row
+      // of its own underneath, which is the only thing that can be tapped.
+      if (SAFE_LINK.test(href)) links.push({ href, label });
+      return doc.createTextNode(label);
+    }
+    const el = doc.createElement(tag.toLowerCase());
+    // Each block decides its own direction from its own first strong character:
+    // an Arabic bullet sits right-to-left inside an English summary and the other
+    // way round, and nothing has to be told which language it is in.
+    el.dir = 'auto';
+    for (const child of node.childNodes) {
+      const built = safeNode(child, doc, links);
+      if (built) el.append(built);
+    }
+    return el;
+  }
+
+  // Markdown, reduced to the shapes the notes actually use. Line by line, so a
+  // run of "- " lines becomes one real list with real markers, a heading becomes
+  // a heading and a line of prose becomes a paragraph - not one element per line.
+  function markdownToHTML(text) {
+    const inline = (value) => value
+      .replace(/!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)/g, '<img src="$2" alt="$1">')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+    const out = [];
     let list = null;
-    const flush = () => {
-      if (paragraph.length) fragment.append(element('p', paragraph.join('\n')));
-      paragraph = [];
+    const close = () => {
+      if (list) {
+        out.push(`<ul>${list.join('')}</ul>`);
+        list = null;
+      }
     };
-    for (const line of lines) {
-      const heading = /^#{2,3}\s+(.+)$/.exec(line);
-      const item = /^[-*]\s+(.+)$/.exec(line);
+    for (const line of text.split('\n')) {
+      const heading = /^\s*(#{1,6})\s+(.+)$/.exec(line);
+      const item = /^\s*[-*]\s+(.+)$/.exec(line);
       if (item) {
-        flush();
-        if (!list) {
-          list = element('ul');
-          fragment.append(list);
-        }
-        list.append(element('li', item[1]));
+        list = list || [];
+        list.push(`<li>${inline(item[1].trim())}</li>`);
         continue;
       }
-      list = null;
-      if (!line.trim() || heading) flush();
-      if (heading) fragment.append(element('h4', heading[1]));
-      else if (line.trim()) paragraph.push(line);
+      close();
+      // A section title is an h2 and a sub-section an h3, so a heading that only
+      // names the ones under it is not mistaken for an empty section.
+      if (heading) out.push(`<${heading[1].length <= 2 ? 'h2' : 'h3'}>${inline(heading[2].trim())}</${heading[1].length <= 2 ? 'h2' : 'h3'}>`);
+      else if (line.trim()) out.push(`<p>${inline(line.trim())}</p>`);
     }
-    flush();
-    if (!fragment.childNodes.length) fragment.append(element('p', t('Read the release notes on GitHub.')));
+    close();
+    return out.join('\n');
+  }
+
+  // The download lines are three sentences that say the same thing in three
+  // ways: one installer line replaces them, and only when there is something
+  // newer to install than what is running. They are matched as rows with an
+  // address in them, never as words: a bullet that merely mentions the
+  // installer is an improvement note, and the bullets beside it belong on the
+  // page.
+  const DOWNLOAD_LABEL = /^\s*(?:[-*+]\s+)?(?:\*\*)?(?:windows setup|windows msi installer|release manifest and checksums)(?:\*\*)?\s*:/i;
+  const DOWNLOAD_ASSET = /\]\(\s*(?:https?:\/\/[^\s)]*\/releases\/download\/[^\s)]*|https?:\/\/[^\s)]+\.(?:exe|msi)(?:[?#][^\s)]*)?)\s*\)/i;
+  const isDownloadRow = (line) => /\]\(/.test(line) && (DOWNLOAD_LABEL.test(line) || DOWNLOAD_ASSET.test(line));
+
+  // Drop the download rows themselves, not the block they sit in: a section
+  // with one download row and two real bullets keeps both bullets.
+  const withoutDownloadRows = (block) => block.split('\n')
+    .filter((line) => !isDownloadRow(line)).join('\n').trim();
+
+  function renderNotes(release) {
+    const target = byID('update-details-notes');
+    const doc = document.implementation.createHTMLDocument('');
+    const fragment = document.createDocumentFragment();
+    const links = [];
+    const raw = typeof release.notes === 'string' ? release.notes : '';
+
+    // The first heading is the release's own title; the dialog already says it.
+    const body = raw.replace(/^\s*#\s+Uno\s+v?[0-9.]+.*$/m, '').trim();
+    const blocks = body.split(/\n{2,}/).map(withoutDownloadRows).filter((block) => block.trim());
+
+    if (!blocks.length) {
+      // Nothing to render: one sentence, and no version line pretending there is
+      // something under it.
+      const empty = doc.createElement('p');
+      empty.textContent = t('Read the release notes on GitHub.');
+      target.replaceChildren(empty);
+      target.scrollTop = 0;
+      return;
+    }
+
+    // Version and date first: the two facts a reader wants before the prose.
+    const stamp = doc.createElement('p');
+    stamp.className = 'notes-stamp';
+    const when = typeof release.published === 'string' ? release.published : '';
+    stamp.textContent = 'v' + release.version + (when ? ' · ' + when : '');
+    fragment.append(stamp);
+
+    const parsed = new DOMParser().parseFromString(markdownToHTML(blocks.join('\n\n')), 'text/html');
+    for (const child of parsed.body.childNodes) {
+      const built = safeNode(child, doc, links);
+      if (built) fragment.append(built);
+    }
+    // A paragraph whose only content was an image that failed leaves a gap under
+    // the line above it; nothing in it means nothing on the page.
+    for (const block of [...fragment.querySelectorAll('p')]) {
+      if (!block.textContent.trim() && !block.querySelector('img')) block.remove();
+    }
+    // A heading whose section rendered nothing is worse than an absent section:
+    // the section here was a picture that removed itself. The heading goes with
+    // its empty body.
+    const level = (el) => (/^H([1-3])$/.test(el.tagName) ? Number(el.tagName[1]) : 0);
+    for (const heading of [...fragment.querySelectorAll('h2, h3')]) {
+      const next = heading.nextElementSibling;
+      // A deeper heading under it means it has a section, even an empty one.
+      if (next && level(next) > level(heading)) continue;
+      if (!next || level(next) > 0) { heading.remove(); continue; }
+      let body = next;
+      let empty = true;
+      while (body && !level(body)) {
+        if (body.textContent.trim() || body.querySelector('img, a')) { empty = false; break; }
+        body = body.nextElementSibling;
+      }
+      if (empty) heading.remove();
+    }
+    // A bullet whose whole content was dropped (a script, an address that is not
+    // https) leaves nothing to read, so it leaves no empty dot behind either.
+    for (const item of [...fragment.querySelectorAll('li')]) {
+      if (!item.textContent.trim() && !item.querySelector('img')) item.remove();
+    }
+    for (const list of [...fragment.querySelectorAll('ul, ol')]) {
+      if (!list.querySelector('li')) list.remove();
+    }
+    // A break at the edge of a block is a blank line with nothing to separate:
+    // the block above already ends where this one starts.
+    for (const child of [...fragment.childNodes]) {
+      if (child.nodeName === 'BR') child.remove();
+    }
+    for (const block of fragment.querySelectorAll('p, h2, h3, li, blockquote')) {
+      while (block.firstChild && block.firstChild.nodeName === 'BR') block.firstChild.remove();
+      while (block.lastChild && block.lastChild.nodeName === 'BR') block.lastChild.remove();
+    }
+    // Dropping an element leaves the space that was beside it: trim the edges of
+    // every block so a line does not start with a gap.
+    for (const block of fragment.querySelectorAll('li, p, h2, h3')) {
+      const first = block.firstChild;
+      if (first && first.nodeType === Node.TEXT_NODE) first.nodeValue = first.nodeValue.replace(/^\s+/, '');
+      const last = block.lastChild;
+      if (last && last.nodeType === Node.TEXT_NODE) last.nodeValue = last.nodeValue.replace(/\s+$/, '');
+    }
+
+    if (links.length) {
+      const list = doc.createElement('ul');
+      list.className = 'notes-links';
+      for (const { href, label } of links.slice(0, 20)) {
+        const item = doc.createElement('li');
+        const anchor = doc.createElement('a');
+        anchor.href = href;
+        anchor.rel = 'noopener noreferrer';
+        anchor.target = '_blank';
+        anchor.textContent = label;
+        item.append(anchor);
+        list.append(item);
+      }
+      fragment.append(list);
+    }
+
+    if (newer(release.version, activeVersion)) {
+      const line = doc.createElement('p');
+      line.className = 'notes-installer';
+      // It reads as something to press, because it is: the release page is where
+      // the installer lives.
+      const anchor = doc.createElement('a');
+      anchor.href = typeof release.url === 'string' ? release.url : '';
+      anchor.rel = 'noopener noreferrer';
+      anchor.target = '_blank';
+      const label = doc.createElement('span');
+      label.textContent = t('Installer for this version') + ' · ' + release.version;
+      // Every row in this list is the same kind of row and every one of them
+      // opens the browser, so none of them carries a marker: a chevron on one
+      // of three promised a screen inside the app that does not exist.
+      anchor.append(label);
+      anchor.title = t('Opens in your browser');
+      line.append(anchor);
+      fragment.append(line);
+    }
+
+    if (!fragment.childNodes.length) {
+      const empty = doc.createElement('p');
+      empty.textContent = t('Read the release notes on GitHub.');
+      fragment.append(empty);
+    }
     target.replaceChildren(fragment);
     target.scrollTop = 0;
   }

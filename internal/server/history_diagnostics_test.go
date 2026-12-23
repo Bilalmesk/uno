@@ -54,6 +54,11 @@ func TestHistoryFailureLogOmitsPrivateIdentifiersAndRawError(t *testing.T) {
 					if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "\"refresh_failed\":true") {
 						t.Fatalf("history fallback changed: %d %s", w.Code, w.Body)
 					}
+					// The window decides between an error, a wait and silence on
+					// this reason, so it has to travel with the fallback.
+					if !strings.Contains(w.Body.String(), "\"refresh_reason\":\""+tc.code+"\"") {
+						t.Fatalf("history fallback lost its reason %q: %d %s", tc.code, w.Code, w.Body)
+					}
 					got := logs.String()
 					if !strings.Contains(got, "code="+tc.code) || !strings.Contains(got, "limit=50") || !strings.Contains(got, "state=ready") {
 						t.Fatalf("safe diagnostic missing: %s", got)

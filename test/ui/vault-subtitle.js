@@ -89,15 +89,52 @@ async function testPage(browser, lang) {
     await send(8, vault, { series, scan: { complete: false, watermark_id: 23456 } });
     await scan();
     await send(9, scanPath, { paused: true, reason: 'deadline', scanned: 42 });
-    await send(10, vault, { series, scan: { complete: false, watermark_id: 23456 } });
+    await page.waitForFunction(() => window.fixtureSubtitle.length === 11);
+    // The catalogue GET is deliberately held, then fails: the POST already
+    // proved a saved pause, so neither delay nor failure can erase it.
     await expect('Scan paused. Progress saved.', 'توقف الفحص. تم حفظ التقدم.');
-    assert.equal(await page.$eval('#vault-scan', (el) => el.textContent),
-      lang === 'ar' ? 'استئناف الفحص' : 'Resume scan', 'the only way on is an explicit resume');
+    await expect('Resume scan', 'استئناف الفحص', '#vault-scan');
+    await page.waitForFunction(() => !document.querySelector('#vault-scan').disabled);
+    const savedRows = await page.$eval('#vault-body', el => el.innerHTML);
+    await send(10, vault, { error: rawError }, 500);
+    await expect('Scan paused. Progress saved. Uno could not read the Vault index.',
+      'توقف الفحص. تم حفظ التقدم. تعذّرت قراءة فهرس الخزنة.');
+    await expect('Resume scan', 'استئناف الفحص', '#vault-scan');
+    assert.equal(await page.$eval('#vault-body', el => el.innerHTML), savedRows, 'saved rows remain visible');
+    assert.equal(await page.evaluate(() => window.fixtureSubtitle.length), 11, 'no implicit retry');
     await scan();
-    await send(11, scanPath, { scanned: 7 });
-    await send(12, vault, { series, scan: { complete: true, watermark_id: 23456 } });
+    await send(11, scanPath, { paused: true, reason: 'deadline', scanned: 42 });
+    await send(12, vault, { series, scan: { complete: false, watermark_id: 23456 } });
+    await expect('Scan paused. Progress saved.', 'توقف الفحص. تم حفظ التقدم.');
+    await expect('Resume scan', 'استئناف الفحص', '#vault-scan');
+    await scan();
+    await send(13, scanPath, { paused: true, reason: 'deadline', scanned: 42 });
+    await page.waitForFunction(() => window.fixtureSubtitle.length === 15);
+    await expect('Resume scan', 'استئناف الفحص', '#vault-scan');
+    await scan();
+    await page.waitForFunction(() => window.fixtureSubtitle.length === 16);
+    await send(14, vault, { error: rawError }, 500);
+    await expect('Scanning this channel for the Vault…', 'جارٍ فحص هذه القناة للخزنة…');
+    await send(15, scanPath, { scanned: 7 });
+    await send(16, vault, { series, scan: { complete: true, watermark_id: 23456 } });
     await expect('Posts indexed in this scan: 7. Index saved through message 23456. Indexed series: 1.',
       'عدد المنشورات التي فُهرست في هذا الفحص: 7. حُفظ الفهرس حتى الرسالة 23456. عدد المسلسلات المفهرسة: 1.');
+    await expect('Scan channel', 'فحص القناة', '#vault-scan');
+    // A late failed read of the old peer cannot carry its pause onto a
+    // different peer, even before the new peer's own catalogue is available.
+    await scan();
+    await send(17, scanPath, { paused: true, reason: 'deadline', scanned: 42 });
+    await page.waitForFunction(() => window.fixtureSubtitle.length === 19);
+    await expect('Resume scan', 'استئناف الفحص', '#vault-scan');
+    await page.evaluate(() => { void openVault('channel:777'); });
+    await expect('Scan channel', 'فحص القناة', '#vault-scan');
+    await expect('Loading the Vault index…', 'جارٍ تحميل فهرس الخزنة…');
+    await send(19, vault, { series: [], scan: { complete: true, watermark_id: 0 } });
+    await expect('Last scan finished. Indexed series: 0.', 'اكتمل آخر فحص. عدد المسلسلات المفهرسة: 0.');
+    await send(18, vault, { error: rawError }, 500);
+    await page.waitForFunction(() => !document.querySelector('#vault-scan').disabled);
+    await expect('Last scan finished. Indexed series: 0.', 'اكتمل آخر فحص. عدد المسلسلات المفهرسة: 0.');
+    await expect('Scan channel', 'فحص القناة', '#vault-scan');
     assert.deepEqual(errors, [], 'no browser script errors');
   } finally {
     await page.close();

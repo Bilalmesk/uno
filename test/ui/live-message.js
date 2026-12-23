@@ -65,6 +65,57 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => { const box = document.querySelector('#messages'); box.scrollTop = box.scrollHeight; });
     await page.waitForSelector('#messages .msg[data-id="5000"]', { visible: true, timeout: 5000 });
 
+    // At an ordinary window edge in a large loaded history, draw only the
+    // next contiguous page and preserve the visible anchor. The explicit
+    // Latest button is the separate, bounded way to jump over those pages.
+    const walk = await page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      const seed = state.messages.find(m => m.peer_key === 'user:1' && m.msg_id === 5000);
+      state.messages = Array.from({ length: 10000 }, (_, i) => ({
+        ...seed, msg_id: i + 1, text: 'Synthetic history row ' + (i + 1), ts: 1700000000 + i,
+      }));
+      state.hasMore = false;
+      state.pinBottom = false;
+      renderMessages(1000);
+      const originals = { markup: messageMarkup, append: box.appendChild };
+      let rendered = 0, peak = 0;
+      messageMarkup = (...args) => { rendered++; return originals.markup(...args); };
+      box.appendChild = function (child) {
+        const result = originals.append.call(this, child);
+        peak = Math.max(peak, this.querySelectorAll('.msg').length);
+        return result;
+      };
+      try {
+        const pages = [];
+        for (let n = 0; n < 2; n++) {
+          box.scrollTop = box.scrollHeight;
+          const anchor = visibleMessageAnchors(box)[0];
+          const before = rendered;
+          box.dispatchEvent(new Event('scroll'));
+          const after = box.querySelector('.msg[data-id="' + anchor.id + '"]');
+          pages.push({
+            from: state.memFrom, to: state.memTo, work: rendered - before,
+            last: Number([...box.querySelectorAll('.msg')].at(-1)?.dataset.id),
+            anchorDelta: after ? Math.abs(after.getBoundingClientRect().top - anchor.top) : null,
+          });
+        }
+        const before = rendered;
+        document.querySelector('#jump').click();
+        return { pages, peak, latest: state.memTo, latestWork: rendered - before,
+          latestLast: Number([...box.querySelectorAll('.msg')].at(-1)?.dataset.id) };
+      } finally {
+        messageMarkup = originals.markup;
+        box.appendChild = originals.append;
+      }
+    });
+    assert.deepEqual(walk.pages.map(p => [p.from, p.to, p.work, p.last]), [
+      [1050, 1300, 50, 1300], [1100, 1350, 50, 1350],
+    ], 'ordinary scrolling cannot skip loaded intermediate rows or build the entire cache');
+    assert.ok(walk.pages.every(p => p.anchorDelta !== null && p.anchorDelta <= 2), 'visible row stays in place');
+    assert.ok(walk.peak <= 300, 'at most one 50-row page is attached before trimming');
+    assert.deepEqual([walk.latest, walk.latestWork, walk.latestLast], [10000, 250, 10000],
+      'explicit Latest still reaches the last loaded message with bounded markup');
+
     // Hold the first snapshot while later, distinct chats arrive. Each
     // synthetic dialog is visible only after one of the scripted snapshots.
     await page.goto((process.argv[2] || 'http://127.0.0.1:8921/'), { waitUntil: 'networkidle2' });

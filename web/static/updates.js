@@ -128,8 +128,18 @@ const unoUpdates = (() => {
 
   // The download lines are three sentences that say the same thing in three
   // ways: one installer line replaces them, and only when there is something
-  // newer to install than what is running.
-  const DOWNLOAD = /(setup|\.msi\b|\.exe\b|installer)/i;
+  // newer to install than what is running. They are matched as rows with an
+  // address in them, never as words: a bullet that merely mentions the
+  // installer is an improvement note, and the bullets beside it belong on the
+  // page.
+  const DOWNLOAD_LABEL = /^\s*(?:[-*+]\s+)?(?:\*\*)?(?:windows setup|windows msi installer|release manifest and checksums)(?:\*\*)?\s*:/i;
+  const DOWNLOAD_ASSET = /\]\(\s*(?:https?:\/\/[^\s)]*\/releases\/download\/[^\s)]*|https?:\/\/[^\s)]+\.(?:exe|msi)(?:[?#][^\s)]*)?)\s*\)/i;
+  const isDownloadRow = (line) => /\]\(/.test(line) && (DOWNLOAD_LABEL.test(line) || DOWNLOAD_ASSET.test(line));
+
+  // Drop the download rows themselves, not the block they sit in: a section
+  // with one download row and two real bullets keeps both bullets.
+  const withoutDownloadRows = (block) => block.split('\n')
+    .filter((line) => !isDownloadRow(line)).join('\n').trim();
 
   function renderNotes(release) {
     const target = byID('update-details-notes');
@@ -140,7 +150,7 @@ const unoUpdates = (() => {
 
     // The first heading is the release's own title; the dialog already says it.
     const body = raw.replace(/^\s*#\s+Uno\s+v?[0-9.]+.*$/m, '').trim();
-    const blocks = body.split(/\n{2,}/).filter((block) => block.trim() && !DOWNLOAD.test(block.replace(/\[[^\]]*\]\([^)]*\)/g, '')));
+    const blocks = body.split(/\n{2,}/).map(withoutDownloadRows).filter((block) => block.trim());
 
     if (!blocks.length) {
       // Nothing to render: one sentence, and no version line pretending there is

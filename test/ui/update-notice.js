@@ -24,6 +24,22 @@ const { overflow } = require('./overflow');
     '- <script>window.notesExecuted = true</script>',
     '- [Unsafe](https://example.invalid/)',
   ].join('\n');
+  // The second scenario's notes: the known download rows, and beside them a
+  // bullet that merely mentions the installer plus its neighbour. Only the rows
+  // go; the section stays.
+  const installerNotes = [
+    '## Install Uno',
+    '',
+    '- **Windows Setup:** [Uno-Setup-0.1.81.exe](https://github.com/Bilalmesk/uno/releases/download/v0.1.81/Uno-Setup-0.1.81.exe)',
+    '- **Windows MSI installer:** [uno-0.1.81-x64.msi](https://github.com/Bilalmesk/uno/releases/download/v0.1.81/uno-0.1.81-x64.msi)',
+    '- **Release manifest and checksums:** [release-manifest.txt](https://github.com/Bilalmesk/uno/releases/download/v0.1.81/release-manifest.txt)',
+    '',
+    '## What changed',
+    '',
+    '- **The installer now keeps your settings.** Setup remembers the folder you chose.',
+    '- **A bullet beside it survives too.**',
+  ].join('\n');
+  let notesBody = summaryNotes;
   const headingTitles = ['This build at a glance', 'Chats and folders', 'الوسائط والتنزيلات'];
   // The renderer is a whitelist now: a bare <img src=example> is dropped because
   // its address is not https, a <script> is dropped with its text, and a markdown
@@ -57,11 +73,11 @@ const { overflow } = require('./overflow');
           holdNextLatest = false;
           body = await new Promise(resolve => { heldLatest = resolve; });
         } else body = current === '0.1.50'
-          ? { current, available: { version: '0.1.51', notes: summaryNotes, url: 'https://example.invalid/' } }
+          ? { current, available: { version: '0.1.51', notes: notesBody, url: 'https://example.invalid/' } }
           : { current };
       } else if (p === '/api/updates/current') {
         requested.push('installed');
-        body = { version: current, notes: summaryNotes };
+        body = { version: current, notes: notesBody };
       } else return request.continue();
       await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
@@ -306,6 +322,36 @@ const { overflow } = require('./overflow');
         } finally { await stackPage.close(); }
       }
     }
-    console.log('Update notices: marked release summary, safe release links, saved preference, retired Settings requests and keyboard return focus passed.');
+    // A note that talks about the installer is an improvement note, not a
+    // download row: only the known rows are replaced, and the bullets beside
+    // them stay. The block-level match this replaces would have taken the whole
+    // section with it.
+    notesBody = installerNotes;
+    current = '0.1.50';
+    await page.setViewport({ width: 1000, height: 760 });
+    // The earlier scenarios dismissed this version's notice: a dismissal is a
+    // saved preference, so the third one clears it rather than pretending.
+    await page.evaluate(() => {
+      localStorage.removeItem('uno-release-dismissed');
+      localStorage.removeItem('uno-release-seen');
+      localStorage.removeItem('uno-release-checked');
+    });
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#update-notice', { visible: true });
+    await page.click('#update-notice-open');
+    await page.waitForSelector('#update-details-notes :is(h2, h3)');
+    const kept = await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent));
+    assert.deepEqual(kept, [
+      'The installer now keeps your settings. Setup remembers the folder you chose.',
+      'A bullet beside it survives too.',
+    ], `a bullet that mentions the installer keeps its section and its neighbour: ${kept.join(' | ')}`);
+    const notesText = await page.$eval('#update-details-notes', el => el.textContent);
+    for (const gone of ['Uno-Setup-0.1.81.exe', 'uno-0.1.81-x64.msi', 'release-manifest.txt']) {
+      assert.equal(notesText.includes(gone), false, `${gone} is a download row and is replaced by the installer line`);
+    }
+    assert.equal(await page.$$eval('#update-details-notes .notes-installer', els => els.map(el => el.textContent).join('')),
+      'Installer for this version · 0.1.51', 'the download rows are replaced by one installer line');
+    await page.click('#update-close');
+    console.log('Update notices: marked release summary, safe release links, saved preference, retired Settings requests, keyboard return focus, and a download row that is a row and not a section passed.');
   } finally { await b.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

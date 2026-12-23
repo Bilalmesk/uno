@@ -52,9 +52,19 @@
       <Custom Action="AskUnoToQuit" Before="InstallValidate"
               Condition='NOT (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE)' />
       <!-- The wait runs wherever files are about to be removed, which is an
-           uninstall and the removal half of a major upgrade. -->
+           uninstall and the removal half of a major upgrade. UPGRADINGPRODUCTCODE
+           is the old product's own view of being removed for an upgrade, and the
+           removal itself is performed by the older package's tables - so this
+           half runs the wait from a release that carries it onward. -->
       <Custom Action="WaitUnoExit" Before="RemoveFiles"
               Condition='REMOVE="ALL" OR UPGRADINGPRODUCTCODE' />
+      <!-- An upgrade writes the new files over the old ones, and a mapped exe
+           refuses to be replaced: the same refusal that leaves a file behind on
+           uninstall is what turns an upgrade into a stuck one. This is the new
+           package's own view of a major upgrade, and it runs before the files
+           are written rather than after the fact. -->
+      <Custom Action="WaitUnoExit" Before="InstallFiles"
+              Condition='WIX_UPGRADE_DETECTED' />
     </InstallExecuteSequence>
 
     <!-- A real wizard: welcome, licence, setup type, the folder to install

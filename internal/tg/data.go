@@ -163,9 +163,15 @@ func peerFromUser(u *tg.User) (store.Peer, bool) {
 	}
 	// A regular user can also have no username, phone or photo; missing
 	// fields are not evidence that the account was deleted.
-	if ph, ok := u.Photo.(*tg.UserProfilePhoto); ok && ph != nil {
-		p.PhotoID = ph.PhotoID
-		p.PhotoDC = ph.DCID
+	switch ph := u.Photo.(type) {
+	case *tg.UserProfilePhoto:
+		if ph != nil {
+			p.PhotoID, p.PhotoDC, p.PhotoKnown = ph.PhotoID, ph.DCID, true
+		}
+	case *tg.UserProfilePhotoEmpty:
+		// Telegram said this person has no photo. That is a state, not a
+		// missing field, and the avatar drawn from the old one must go.
+		p.PhotoKnown = true
 	}
 	return p, true
 }
@@ -178,9 +184,14 @@ func peerFromChat(c *tg.Chat) store.Peer {
 		Title:   c.Title,
 		Creator: c.Creator,
 	}
-	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
-		p.PhotoID = ph.PhotoID
-		p.PhotoDC = ph.DCID
+	switch ph := c.Photo.(type) {
+	case *tg.ChatPhoto:
+		if ph != nil {
+			p.PhotoID, p.PhotoDC, p.PhotoKnown = ph.PhotoID, ph.DCID, true
+		}
+	case *tg.ChatPhotoEmpty:
+		// A chat that says it has no photo clears the one drawn for it.
+		p.PhotoKnown = true
 	}
 	return p
 }
@@ -198,9 +209,14 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Creator:     c.Creator,
 		JoinRequest: c.JoinRequest,
 	}
-	if ph, ok := (func() (*tg.ChatPhoto, bool) { v, ok := c.Photo.(*tg.ChatPhoto); return v, ok && v != nil })(); ok {
-		p.PhotoID = ph.PhotoID
-		p.PhotoDC = ph.DCID
+	switch ph := c.Photo.(type) {
+	case *tg.ChatPhoto:
+		if ph != nil {
+			p.PhotoID, p.PhotoDC, p.PhotoKnown = ph.PhotoID, ph.DCID, true
+		}
+	case *tg.ChatPhotoEmpty:
+		// A chat that says it has no photo clears the one drawn for it.
+		p.PhotoKnown = true
 	}
 	return p
 }
@@ -2764,10 +2780,17 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 	}
 	sm := m.cacheMessage(key, msg)
 	inc := 0
+	mention := 0
 	if !msg.Out {
 		inc = 1
+		// Telegram sets this flag when the message mentions the reader. The @
+		// count otherwise arrives only with a whole dialog snapshot, so without
+		// this a mention landing in an open app stays unmarked.
+		if msg.Mentioned {
+			mention = 1
+		}
 	}
-	_ = m.st.TouchDialog(key, msg.ID, int64(msg.Date), inc)
+	_ = m.st.TouchDialogMention(key, msg.ID, int64(msg.Date), inc, mention)
 	// The message carries the time Telegram stamped it with; this is when the
 	// process saw the update. Published together so a delay can be attributed to
 	// a side instead of guessed at: a large lag_ms means the update reached us

@@ -720,8 +720,10 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-list .chip .folder-icon { inline-size: 20px; block-size: 20px; }
 .folder-list .chip .folder-icon svg { inline-size: 20px; block-size: 20px; }
 /* The built-in glyphs are the app's own drawings; the strip hid them and the
-   side rail showed them. The sidebar is the rail now, so it shows them. */
-.folder-list .chip .folder-icon-default { display: inline-grid; color: var(--muted); }
+   side rail showed them. The sidebar is the rail now, so it shows them, at the
+   metadata tone rather than --muted: every folder now draws an icon that says
+   what it is, and in the light themes --muted is a 2:1 grey. */
+.folder-list .chip .folder-icon-default { display: inline-grid; color: var(--text-meta); }
 .folder-list .chip.active .folder-icon-default { color: var(--accent); }
 .folder-list .chip .folder-badge { inline-size: 100%; font-size: 12px; font-weight: 650; color: var(--text-meta); text-align: end; }
 /* On the selected row the count sits on the accent tint, where --text-meta does
@@ -2376,19 +2378,22 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .folder-icon-modal { inline-size: min(360px, 92vw); }
 .folder-icon-modal #folder-icon-folder { display: block; margin-block-start: 2px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #folder-icon-grid {
-  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; justify-items: center;
   margin: 14px 0; padding: 0;
 }
 .folder-icon-choice {
-  display: grid; place-items: center; aspect-ratio: 1; padding: 0;
+  display: grid; place-items: center; inline-size: 56px; block-size: 56px; padding: 0;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
   color: var(--text-2); cursor: pointer; transition: background .14s, border-color .14s;
 }
 .folder-icon-choice svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 .folder-icon-choice:hover { background: var(--bg-2); }
 .folder-icon-choice[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* The folder's own drawing, not a choice: the grid says which one the rail is
+   showing without pretending it was picked. */
+.folder-icon-choice[data-default="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--text); }
 .folder-icon-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.folder-icon-modal footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.folder-icon-modal footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding-block-start: 4px; }
 .folder-preview-list { flex: 1; min-block-size: 0; overflow-y: auto; margin-block-start: 10px; }
 .folder-preview-row {
   display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center;

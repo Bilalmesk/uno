@@ -595,7 +595,7 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		if err := m.SyncDialogs(sctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
 		}
-		if err := m.catchUp(sctx); err != nil {
+		if err := m.catchUp(sctx); err != nil && sctx.Err() == nil {
 			// The chat list is on screen already, and opening a chat re-fetches
 			// its history, so a catch-up that left history behind is logged
 			// here rather than announced: the reader can act on the list, and
@@ -1318,6 +1318,10 @@ func contains(s, sub string) bool {
 // plainly instead of calling the whole pass a failure.
 var errCatchUpPartial = errors.New("catch-up left some chat history unrefreshed")
 
+// catchUpPace is the gap between the chats a catch-up re-fetches, the same
+// idea as dialogPace and scanPace.
+const catchUpPace = 150 * time.Millisecond
+
 // catchUp pulls the newest page of the most recent chats after a connect. It is
 // the bounded re-fetch that fills in what the update difference does not carry:
 // a chat the difference skipped, or history that moved on without an update the
@@ -1347,11 +1351,53 @@ func (m *Manager) catchUp(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		attempted++
-		if _, err := m.historyForCatchUp(ctx, d.PeerKey, 0, 20); err != nil {
-			continue
+		// One request at a time, after the shared flood gate and with a gap
+		// between chats, the way the chat-list pages and the Vault scan go out.
+		// Twenty chats fired back to back on every connect is the cheapest way
+		// to earn the session's first flood wait, and that wait then lands on
+		// the gate every other request shares.
+		if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+			break
 		}
-		refreshed++
+		if attempted > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(catchUpPace):
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		attempted++
+		ok := false
+		for {
+			_, err := m.historyForCatchUp(ctx, d.PeerKey, 0, 20)
+			if err == nil {
+				ok = true
+				break
+			}
+			// A throttle is not this chat's failure: pause the shared gate and
+			// ask for the same chat again once the pause is over. Any other
+			// error leaves the chat for the next connect.
+			wait, isFlood := tgerr.AsFloodWait(err)
+			if !isFlood {
+				break
+			}
+			m.gate.Note(wait, "catch-up flood wait")
+			if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+				break
+			}
+		}
+		if ok {
+			refreshed++
+		}
+	}
+	// A pass that was abandoned is not a pass that succeeded, however far it
+	// got: the chats it never reached are exactly the ones this exists for. The
+	// caller suppresses this when its own context ended, so a cancelled pass
+	// stays quiet in the log without the pass pretending it finished.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if ctx.Err() == nil {
 		log.Printf("uno: catch-up refreshed %d of %d chats", refreshed, attempted)

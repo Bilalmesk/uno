@@ -26,7 +26,9 @@ func TestAScanReportsEachPageWhileItRuns(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	hub := tg.NewHub()
-	s := &Server{st: st, hub: hub}
+	// A manager, because the report asks it whether the scan has a saved place;
+	// with none the answer is always no and the test would pin that instead.
+	s := &Server{st: st, hub: hub, mgr: tg.New(t.TempDir(), config.Config{}, st, hub)}
 	events, unsubscribe := hub.Subscribe()
 	defer unsubscribe()
 

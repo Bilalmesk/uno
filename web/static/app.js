@@ -8559,8 +8559,15 @@ function serviceLineHTML(m) {
     (info.call_direction || info.call_reason || info.video);
   if (isCall) {
     const duration = mediaDuration(info.duration);
-    const length = duration ? ` · ${duration}` : '';
-    return `<div class="service-line call-line${callAttention(info) ? ' call-attention' : ''}"><span dir="auto">${esc(callSentence(info))}${length ? `<span class="call-duration" dir="ltr">${esc(length)}</span>` : ''}</span></div>`;
+    // The separator belongs to the sentence, not to the number. Inside the
+    // number's run the interpunct is a neutral between an Arabic word and a
+    // Latin-digit run, so bidi floats it to the far end and the digits end up
+    // touching the word. Here the sentence carries " · " and the duration is
+    // isolated on its own with the digits' direction.
+    const length = duration
+      ? ` · <bdi class="call-duration" dir="ltr">${esc(duration)}</bdi>`
+      : '';
+    return `<div class="service-line call-line${callAttention(info) ? ' call-attention' : ''}"><span dir="auto">${esc(callSentence(info))}${length}</span></div>`;
   }
   const label = t(Object.hasOwn(SERVICE_LABELS, info.name) ? SERVICE_LABELS[info.name] : 'A service message.');
   return `<div class="service-line"><span dir="auto">${esc(label)}</span></div>`;

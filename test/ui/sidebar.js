@@ -54,6 +54,106 @@ const ROW = '#folders .chip';
       }));
     });
 
+    // Exercise the actual label paint, not just the hidden source span's text.
+    // A long name on a scrolled, footer-adjacent custom row with 105 unread
+    // chats distinguishes a clipped label from the text being present in DOM.
+    const compactPaint = async (page, lang) => {
+      const target = '#folders [data-folder="telegram:218"]';
+      const title = 'Cinema الأرشيف الطويل • Archive collection 2026';
+      const readPosts = [];
+      const onRequest = req => {
+        if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/read') readPosts.push(req.url());
+      };
+      page.on('request', onRequest);
+      await page.evaluate((name) => {
+        document.activeElement?.blur();
+        const dialogs = Array.from({ length: 105 }, (_, i) => {
+          const key = 'user:' + (9000 + i);
+          return { peer: { key, kind: 'user', title: key }, dialog: { peer_key: key, unread: 1, folder: 0 } };
+        });
+        state.dialogs = dialogs;
+        state.chatFolders.filters = [{ id: 0 }, ...Array.from({ length: 18 }, (_, i) => ({
+          id: 201 + i, title: i === 17 ? name : 'Folder ' + i,
+          include: i === 17 ? dialogs.map(d => d.peer.key) : [],
+        }))];
+        renderFolderChips();
+        setSidebarWidth('compact');
+        const bar = document.querySelector('#folders');
+        bar.scrollTop = bar.scrollHeight;
+      }, title);
+      await page.waitForFunction((selector) => {
+        const chip = document.querySelector(selector);
+        const list = document.querySelector('#folders');
+        return chip && list.scrollTop > 0 && chip.dataset.unread === '1';
+      }, {}, target);
+      const expected = await page.$eval(target, (chip) => chip.querySelector('.folder-tip').textContent);
+      assert.ok(expected.includes(title) && expected.endsWith(new Intl.NumberFormat(lang).format(105)),
+        'long mixed title and explicit nonzero unread count belong to the target');
+      const scroll = await page.$eval('#folders', bar => bar.scrollTop);
+      const assertPaint = async () => {
+        await page.waitForFunction((value) => {
+          const tip = document.querySelector('#compact-folder-tip');
+          return tip && !tip.hidden && tip.textContent === value;
+        }, {}, expected);
+        const result = await page.evaluate(() => {
+          const tip = document.querySelector('#compact-folder-tip');
+          const r = tip.getBoundingClientRect(), rail = document.querySelector('#sidebar').getBoundingClientRect();
+          // Bounds alone do not prove paint: the old clipped element had a
+          // rectangle. Enable pointer events just for the occlusion probe.
+          tip.style.pointerEvents = 'auto';
+          const hits = [[r.left + 4, r.top + 4], [r.left + r.width / 2, r.top + r.height / 2],
+            [r.right - 4, r.bottom - 4]].every(([x, y]) => document.elementFromPoint(x, y) === tip);
+          tip.style.removeProperty('pointer-events');
+          return { hits, inViewport: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight,
+            outside: document.documentElement.dir === 'rtl' ? r.right < rail.left : r.left > rail.right };
+        });
+        assert.deepEqual(result, { hits: true, inViewport: true, outside: true }, lang + ' label is painted outside the clipped rail');
+        assert.equal(await page.$eval('#folders', bar => bar.scrollTop), scroll, 'label does not move folder scroll');
+      };
+      await page.hover(target);
+      await assertPaint();
+      // The label must remain readable on a slow pointer trip through the
+      // gap and over its text. Pointer transparency must not make it vanish.
+      const transit = await page.evaluate(selector => {
+        const a = document.querySelector(selector).getBoundingClientRect();
+        const b = document.querySelector('#compact-folder-tip').getBoundingClientRect();
+        const rtl = document.documentElement.dir === 'rtl';
+        return { gapX: rtl ? (a.left + b.right) / 2 : (a.right + b.left) / 2,
+          gapY: (a.top + a.bottom) / 2, tipX: (b.left + b.right) / 2, tipY: (b.top + b.bottom) / 2 };
+      }, target);
+      const settle = () => page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.mouse.move(transit.gapX, transit.gapY, { steps: 4 });
+      await settle();
+      await assertPaint();
+      await page.mouse.move(transit.tipX, transit.tipY, { steps: 4 });
+      await settle();
+      await assertPaint();
+      await page.mouse.move(600, 5);
+      await page.waitForFunction(() => document.querySelector('#compact-folder-tip')?.hidden);
+      // Focus the preceding row, then use a real key rather than testing DOM
+      // text or relying on a pointer-induced focus ring.
+      await page.evaluate(selector => document.querySelector(selector).previousElementSibling.focus({ preventScroll: true }), target);
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.folder), 'telegram:218');
+      await assertPaint();
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.querySelector('#compact-folder-tip')?.hidden);
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowDown');
+      await assertPaint();
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('F10');
+      await page.keyboard.up('Shift');
+      await page.waitForSelector('#folder-menu:not([hidden])');
+      assert.equal(await page.$eval('#compact-folder-tip', tip => tip.hidden), true, 'menu hides the label');
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => setSidebarWidth('expanded'));
+      await page.waitForFunction(() => document.querySelector('#compact-folder-tip')?.hidden);
+      assert.deepEqual(readPosts, [], 'hover/focus/label never send read receipts');
+      page.off('request', onRequest);
+    };
+
     // 1. Expanded: 184px, one Tab stop, counts painted on the rows.
     const en = await open('en');
     assert.equal(await widthOf(en.page), 184, 'the expanded sidebar is 184px wide');
@@ -82,7 +182,7 @@ const ROW = '#folders .chip';
     assert.ok(compact.every((r) => r.tip.trim().length > 0),
       `every compact row carries its name for hover and focus, saw ${JSON.stringify(compact.map((r) => r.tip))}`);
     const withCount = compact.filter((r) => r.unread === '1');
-    assert.ok(withCount.every((r) => /\d/.test(r.tip)), 'a counted compact row carries the count in its label too');
+    assert.ok(withCount.length > 0 && withCount.every((r) => /\d/.test(r.tip)), 'at least one counted compact row carries the count in its label too');
 
     // 4. The footer stays put while the list scrolls.
     const beforeFooter = { settings: await box(en.page, '#btn-settings'), account: await box(en.page, '#btn-me') };
@@ -105,6 +205,7 @@ const ROW = '#folders .chip';
     assert.deepEqual((await rowState(en.page)).filter((r) => r.tab === 0).map((r) => r.folder), [first],
       'the Tab stop follows the row the arrows landed on');
     assert.deepEqual(en.errors, [], `no page errors: ${en.errors.join(' | ')}`);
+    await compactPaint(en.page, 'en');
     await en.context.close();
 
     // 6. Arabic: the sidebar is on the reading end, which is the right, and the
@@ -119,6 +220,7 @@ const ROW = '#folders .chip';
     assert.notEqual(arNext, arFirst, 'in Arabic the left arrow moves forward through the list');
     assert.equal((await rowState(ar.page)).filter((r) => r.tab === 0).length, 1, 'Arabic keeps one Tab stop too');
     assert.deepEqual(ar.errors, [], `no page errors in Arabic: ${ar.errors.join(' | ')}`);
+    await compactPaint(ar.page, 'ar');
     await ar.context.close();
 
     console.log('Sidebar: two widths, per-profile collapse that survives a reload, row counts, compact hover labels, a pinned footer, one Tab stop with the arrows, and the Arabic mirror passed.');

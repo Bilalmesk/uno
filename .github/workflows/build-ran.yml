@@ -128,10 +128,25 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW: .github/workflows/build.yml
         run: |
           set -euo pipefail
-          gh api "repos/$REPO/actions/runs?head_sha=$HEAD&event=pull_request&per_page=100" > runs.json
-          if ! bash guard/build-ran.sh "$HEAD" < runs.json; then
+          # A push creates its build and this guard at the same moment, and this
+          # job can reach the API before the build's run exists. "No run yet" is
+          # not "no run": wait a short bound for the run to appear, then judge.
+          # Without the wait the guard reds on a race, and a guard that reds on a
+          # race teaches people to re-run it by hand - which is how a real red
+          # one day gets waved through. The wait only asks whether a run exists;
+          # whether it is usable stays the tested script's decision below.
+          for attempt in $(seq 1 12); do
+            gh api "repos/$REPO/actions/runs?head_sha=$HEAD&event=pull_request&per_page=100" > runs.json
+            if jq -e --arg wf "$WORKFLOW" '[.workflow_runs[]? | select(.path == $wf)] | length > 0' runs.json > /dev/null; then
+              break
+            fi
+            if [ "$attempt" = 12 ]; then break; fi
+            sleep 10
+          done
+          if ! bash guard/build-ran.sh "$HEAD" "$WORKFLOW" < runs.json; then
             echo "::error::no usable pull_request build run exists for $HEAD - nothing built this tree, so a green check list here is not evidence about it"
             exit 1
           fi

@@ -284,6 +284,9 @@ ORDER=desc start_fixture 8902 app || exit 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
+# Send follows the composer on a build that cannot record voice, too.
+run node test/ui/send-without-voice.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/stickers.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/update-notice.js http://127.0.0.1:8902/#peer=user:1
@@ -319,6 +322,8 @@ stop_fixture
 
 start_fixture 8940 app-inline || exit 1
 run node test/ui/inline-keyboard.js http://127.0.0.1:8940/#peer=user:1
+# A bubble's clock belongs above the buttons the message carries.
+run node test/ui/inline-keyboard-time.js http://127.0.0.1:8940/#peer=user:1
 stop_fixture
 
 # Two guards that were written and then never scheduled: links inside a
@@ -337,6 +342,7 @@ run node test/ui/appearance-preview.js http://127.0.0.1:8907/
 run node test/ui/gif-controls.js
 run node test/ui/audio-playback.js http://127.0.0.1:8907/
 run node test/ui/audio-scrub.js
+run node test/ui/audio-player.js
 run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
@@ -394,10 +400,19 @@ stop_fixture
 
 start_fixture 8945 app-unread || exit 1
 run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
+# The same landing is a scroll position in the reader's own chat, so it keeps
+# the composer, sends on Enter, and the jump button clears whatever is below.
+run node test/ui/unread-landing.js http://127.0.0.1:8945/#peer=user:2
 stop_fixture
 
 start_fixture 8909 || exit 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
+# The recording meter's level, and that the drawing follows it: silence has to
+# read flat, and a louder signal has to read higher.
+run node test/ui/voice-meter.js http://127.0.0.1:8909/#peer=user:1
+# One scrollbar for the whole app, and a walk that fails when a scroller keeps
+# the default because a panel was added without it.
+run node test/ui/scrollbars.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
@@ -511,6 +526,9 @@ stop_fixture
 
 # Read-only polls, contacts and pins, including cached rows without a payload.
 run node test/ui/media-cards.js
+# A link preview is a card with a picture in it: it serves its own pictures so
+# the case where the bytes arrive late is a fact in the harness, not a hope.
+run node test/ui/link-preview.js
 run node test/ui/contract.js
 # Three self-contained harnesses: each serves web/static itself, so they need
 # no stub and no fixed port. They hold the states a theme can break to the same
@@ -526,6 +544,7 @@ run node test/ui/theme-migration.js
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+run node test/ui/message-tools.js
 # Self-contained: emoji shortcodes in the composer, including the three colons
 # that are not shortcodes (an address, a time, the middle of a word) and Enter
 # taking the offered row instead of sending.
@@ -572,6 +591,14 @@ run node test/ui/chat-row-swipe.js
 # Self-contained: it serves web/static itself. A long chat list answers Page Up
 # and Page Down with a screenful, and the arrows still move one row.
 run node test/ui/chat-list-paging.js
+# Self-contained: it serves web/static itself. A read confirmation survives the
+# chat-list reply that was already in flight, moves the cursor so the next
+# arrival counts once, and takes the unread divider with it.
+run node test/ui/unread-read-confirm.js
+# Self-contained: it serves web/static itself. A sticker and a gif are drawn in
+# their own shape while the picture loads, with the words left to a screen
+# reader, and one with no reported dimensions keeps the card.
+run node test/ui/media-shapes.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js

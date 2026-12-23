@@ -167,7 +167,16 @@ type Manager struct {
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
 	// where the chat itself is asked.
-	pinSource pinSource
+	pinSource  pinSource
+	pinLookups map[string]*int // active requests only, guarded by mu
+	// pinGates serializes the banner writes for one chat, so two authoritative
+	// pin writes for the same chat land in the order they arrived without the
+	// store's busy timeout landing on every other caller. Guarded by mu.
+	pinGates map[string]*pinGate
+	pinEpoch uint64 // invalidates even queued offline pin commits on stop; guarded by mu
+	// A sign-out wipe or profile close waits for pin commits already in the
+	// store. No general manager mutex is held during this drain.
+	pinCommitBarrier sync.RWMutex
 
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
@@ -177,9 +186,16 @@ type Manager struct {
 	storiesViewMu  sync.Mutex
 	storySource    storiesSource
 
-	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
-	dialogSyncMu    sync.Mutex // one chat-list walk at a time; see syncDialogFolders
-	credentialsRoot string     // account set root; empty for local-only setup
+	credentialsMu sync.Mutex // serialize setup/restart with sign-out and its local cleanup
+	// One chat-list walk at a time, and no queue: a walk holds the slot across
+	// the shared flood gate and the gap between pages, which can be minutes on a
+	// large account, and a refresh that waited for it held an IPC slot the whole
+	// time. Eight of those were the whole pool, and every other request was
+	// answered "busy" - which from the window is a hang. A refresh that cannot
+	// have the slot answers from the cache instead. See beginDialogSync.
+	dialogSyncOnce  sync.Once
+	dialogSyncSlot  chan struct{}
+	credentialsRoot string // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
 	uploadWait      uploadWaitState    // guarded by mu; only for the client Telegram throttled
@@ -190,6 +206,16 @@ type Manager struct {
 	emojiMu     sync.Mutex
 	emojiFlight sync.Mutex
 	emoji       map[int64]MediaInfo
+
+	// stickerMu guards the three sticker maps. stickers holds the documents
+	// of every pack listed this session, keyed by document id; stickerSet
+	// remembers which pack a document came from, so an expired file reference
+	// can be refreshed by listing that pack again; stickerPacks holds the
+	// access hash of each installed pack, so the page can name one by id.
+	stickerMu    sync.Mutex
+	stickers     map[int64]MediaInfo
+	stickerSet   map[int64]int64
+	stickerPacks map[int64]int64
 
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
@@ -318,12 +344,12 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:                       m.state,
-		Error:                       m.err,
-		Self:                        m.self,
-		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:                  m.cfg.DeviceName,
+		State:      m.state,
+		Error:      m.err,
+		Self:       m.self,
+		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName: m.cfg.DeviceName,
 		// Voice is on: the destination is bound before the microphone opens, a
 		// note recorded in one chat is never posted into another, and a failed
 		// start releases the device. What that leaves unproven is Telegram's own
@@ -389,6 +415,7 @@ func (m *Manager) setState(s State, errMsg string) {
 		m.mu.Unlock()
 		return
 	}
+	prev := m.state
 	m.state = s
 	m.err = errMsg
 	if s != StateNeedPhone {
@@ -404,6 +431,16 @@ func (m *Manager) setState(s State, errMsg string) {
 		SignOutUnconfirmed:          m.signOutUnconfirmed.Load(),
 	}
 	m.mu.Unlock()
+	if prev != s {
+		// A read that lands while the connection is not ready is refused
+		// outright, and the page can only say it failed. Without the
+		// transitions there is no way to tell how often that happened, or
+		// whether it followed a drop, a throttle or a sign-out.
+		what := string(prev) + " -> " + string(s)
+		// The UI retains its existing status error; the diagnostic only
+		// records whether a reason was present, never its raw contents.
+		log.Printf("uno: telegram state %s has_reason=%t", what, errMsg != "")
+	}
 	m.hub.Publish(Event{Type: "state", Data: status})
 }
 
@@ -432,12 +469,22 @@ func (m *Manager) Start() {
 	m.runContext = ctx
 	m.mu.Unlock()
 
+	// A message written by an earlier run, before Telegram gave it an id, cannot
+	// be matched to Telegram's copy once the process that wrote it is gone. It
+	// goes now, so the chat does not show it twice and the reader is not left
+	// with a message nothing can delete.
+	m.purgeStandIns()
+
 	// The any-chat handlers, not the private-chat ones: a channel message, an
 	// edit in a supergroup and a read receipt from either all arrive through
 	// the channel updates, and registering only the private handlers is why
 	// groups and channels never updated live.
+	m.dispatcher.OnMessageID(m.onMessageID)
 	m.dispatcher.OnAnyNewMessage(m.onAnyNewMessage)
 	m.dispatcher.OnAnyEditMessage(m.onAnyEditMessage)
+	m.dispatcher.OnWebPage(func(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {
+		return m.onWebPage(ctx, e, update)
+	})
 	m.dispatcher.OnAnyDeleteMessages(m.onAnyDeleteMessages)
 	m.dispatcher.OnAnyReadOutbox(m.onAnyReadOutbox)
 	m.dispatcher.OnAnyTyping(m.onAnyTyping)
@@ -459,7 +506,7 @@ func (m *Manager) Start() {
 		Device: telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
-			AppVersion:     "0.1.76",
+			AppVersion:     "0.1.80",
 			LangCode:       "en",
 			SystemLangCode: "en",
 		},
@@ -567,10 +614,13 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		}()
 		sctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
-		if err := m.SyncDialogs(sctx); err != nil {
+		// A refresh that found a walk already running is not a failure: that
+		// walk publishes what it finds, and announcing "could not refresh" for
+		// it would put an error in front of a list that is about to arrive.
+		if err := m.SyncDialogs(sctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
 		}
-		if err := m.catchUp(sctx); err != nil {
+		if err := m.catchUp(sctx); err != nil && sctx.Err() == nil {
 			// The chat list is on screen already, and opening a chat re-fetches
 			// its history, so a catch-up that left history behind is logged
 			// here rather than announced: the reader can act on the list, and
@@ -757,7 +807,12 @@ func (m *Manager) syncAndCatchUp(ctx context.Context) error {
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return context.Canceled
 	}
-	if err := m.refreshForCatchUp(ctx); err != nil {
+	// A chat-list walk that is already running is not a failed refresh: it is
+	// the same list being refreshed, and it publishes what it finds. Treating it
+	// as a failure is how a connection gap that landed while a walk was running
+	// put "Uno couldn't refresh your chat list" in front of a reader whose list
+	// was on its way - the same line the sync endpoint stopped saying.
+	if err := m.refreshForCatchUp(ctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 		return err
 	}
 	return m.catchUp(ctx)
@@ -836,11 +891,15 @@ func (m *Manager) Stop() {
 // media reads and download queue, so nothing else can start a job here.
 func (m *Manager) StopForAccount() {
 	m.stop(true)
+	m.pinCommitBarrier.Lock()
+	m.pinCommitBarrier.Unlock()
 }
 
 func (m *Manager) stop(wait bool) bool {
 	m.profileVerified.Store(false)
 	m.mu.Lock()
+	m.pinEpoch++
+	m.pinLookups = nil
 	m.joinReview = nil
 	cancel := m.cancel
 	done := m.runDone
@@ -1288,6 +1347,10 @@ func contains(s, sub string) bool {
 // plainly instead of calling the whole pass a failure.
 var errCatchUpPartial = errors.New("catch-up left some chat history unrefreshed")
 
+// catchUpPace is the gap between the chats a catch-up re-fetches, the same
+// idea as dialogPace and scanPace.
+const catchUpPace = 150 * time.Millisecond
+
 // catchUp pulls the newest page of the most recent chats after a connect. It is
 // the bounded re-fetch that fills in what the update difference does not carry:
 // a chat the difference skipped, or history that moved on without an update the
@@ -1317,11 +1380,53 @@ func (m *Manager) catchUp(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		attempted++
-		if _, err := m.historyForCatchUp(ctx, d.PeerKey, 0, 20); err != nil {
-			continue
+		// One request at a time, after the shared flood gate and with a gap
+		// between chats, the way the chat-list pages and the Vault scan go out.
+		// Twenty chats fired back to back on every connect is the cheapest way
+		// to earn the session's first flood wait, and that wait then lands on
+		// the gate every other request shares.
+		if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+			break
 		}
-		refreshed++
+		if attempted > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(catchUpPace):
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		attempted++
+		ok := false
+		for {
+			_, err := m.historyForCatchUp(ctx, d.PeerKey, 0, 20)
+			if err == nil {
+				ok = true
+				break
+			}
+			// A throttle is not this chat's failure: pause the shared gate and
+			// ask for the same chat again once the pause is over. Any other
+			// error leaves the chat for the next connect.
+			wait, isFlood := tgerr.AsFloodWait(err)
+			if !isFlood {
+				break
+			}
+			m.gate.Note(wait, "catch-up flood wait")
+			if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+				break
+			}
+		}
+		if ok {
+			refreshed++
+		}
+	}
+	// A pass that was abandoned is not a pass that succeeded, however far it
+	// got: the chats it never reached are exactly the ones this exists for. The
+	// caller suppresses this when its own context ended, so a cancelled pass
+	// stays quiet in the log without the pass pretending it finished.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if ctx.Err() == nil {
 		log.Printf("uno: catch-up refreshed %d of %d chats", refreshed, attempted)

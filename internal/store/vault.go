@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"uno/internal/titles"
 )
 
 // VaultItem is one thing a channel posted: an episode or a film, at one
@@ -66,12 +68,21 @@ func (s *Store) ScanStateOf(peerKey string) (ScanState, error) {
 	return st, nil
 }
 
-// SetScanWatermark records that everything up to and including msgID has been
-// parsed. It is written after the rows, so a crash between the two leaves the
-// watermark behind rather than ahead, and the next scan repeats a few messages
-// instead of skipping them.
-func (s *Store) SetScanWatermark(peerKey string, watermarkID, rows int, complete bool) error {
-	_, err := s.db.Exec(`
+// FinishVaultScan commits a finished scan's watermark and clears its resume
+// cursor in one transaction.
+//
+// The two belong together. A cursor that outlives its watermark starts the next
+// scan at an offset whose floor is no longer the committed one, and a watermark
+// that outlives its cursor leaves a scan resuming below what it has already
+// parsed. Either order as two statements leaves a window where a crash produces
+// one of those.
+func (s *Store) FinishVaultScan(peerKey string, watermarkID, rows int, cursorKey string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
 INSERT INTO vault_scans (peer_key, watermark_id, scanned_at, scanned_rows, complete)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
@@ -79,11 +90,60 @@ ON CONFLICT(peer_key) DO UPDATE SET
   scanned_at   = excluded.scanned_at,
   scanned_rows = vault_scans.scanned_rows + excluded.scanned_rows,
   complete     = excluded.complete`,
-		peerKey, watermarkID, time.Now().Unix(), rows, complete)
-	if err != nil {
+		peerKey, watermarkID, time.Now().Unix(), rows, true); err != nil {
 		return fmt.Errorf("set scan watermark: %w", err)
 	}
-	return nil
+	if _, err := tx.Exec(`INSERT INTO kv (k, v) VALUES (?, '') ON CONFLICT(k) DO UPDATE SET v = ''`, cursorKey); err != nil {
+		return fmt.Errorf("clear the scan cursor: %w", err)
+	}
+	return tx.Commit()
+}
+
+// VaultSeriesClusters builds the series clusterer from the series the vault
+// already has.
+//
+// Nothing on this branch calls it, on purpose: a scan keeps the parser's own key
+// for every row, because a fuzzy title match is not evidence that two posts are
+// one series and it was writing wrong identities into source rows (#614). It is
+// kept for the exact-document overlay in #615, which will group copies of one
+// episode by verified provider identity rather than by a spelling, and will feed
+// that identity to this clusterer.
+func (s *Store) VaultSeriesClusters() (*titles.Clusters, error) {
+	names, err := s.VaultSeriesNames()
+	if err != nil {
+		return nil, err
+	}
+	return titles.NewClusters(names), nil
+}
+
+// VaultSeriesNames lists the series the vault already groups rows under, with a
+// spelling a person actually used. A scan resolves each parsed post against
+// these, so a second copy of an episode joins its series instead of starting a
+// new one. One query per scan, not one per post.
+func (s *Store) VaultSeriesNames() ([]titles.Series, error) {
+	rows, err := s.db.Query(`SELECT series_key, title, COUNT(*) AS uses
+FROM vault_items WHERE series_key <> ''
+GROUP BY series_key, title
+ORDER BY series_key, uses DESC, title`)
+	if err != nil {
+		return nil, fmt.Errorf("list vault series: %w", err)
+	}
+	defer rows.Close()
+	var out []titles.Series
+	seen := map[string]bool{}
+	for rows.Next() {
+		var key, title string
+		var uses int
+		if err := rows.Scan(&key, &title, &uses); err != nil {
+			return nil, fmt.Errorf("list vault series: %w", err)
+		}
+		if seen[key] {
+			continue // the most used spelling is already the display title
+		}
+		seen[key] = true
+		out = append(out, titles.Series{Key: key, Title: title})
+	}
+	return out, rows.Err()
 }
 
 // PutVaultItem records one parsed post. Scanning the same message again updates

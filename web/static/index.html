@@ -13,6 +13,16 @@
 <link rel="stylesheet" href="/window-close.css" />
 <link rel="stylesheet" href="/shared-media.css" />
 <link rel="stylesheet" href="/shell-layout.css" />
+  <!-- The scripts are deferred and in the head so the browser starts fetching
+       them while it is still parsing the page, and runs them in this order once
+       the document is parsed. At the end of the body they were discovered late,
+       and the first painted chat list waited for the round trip. Order is the
+       dependency order and does not change. -->
+  <script src="/shared-media.js" defer></script>
+  <script src="/window-close.js" defer></script>
+  <script src="/updates.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/shell-layout.js" defer></script>
 </head>
 <body>
   <!-- The app's own title bar: the window is frameless, so this is the only
@@ -235,22 +245,23 @@
             <button type="button" id="btn-peer-profile" class="peer-profile-trigger" aria-haspopup="dialog"
               aria-controls="peer-profile" aria-label="View chat profile" aria-describedby="chat-title" title="View chat profile"></button>
           </div>
-          <div class="chat-head-actions">
+          <div class="chat-head-actions" role="group" aria-label="Chat tools">
             <button class="icon-btn" id="btn-chat-search" title="Search in this chat" aria-label="Search in this chat">
-              <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="m15.7 15.7 4.5 4.5"/></svg>
             </button>
             <button type="button" class="icon-btn" id="btn-shared-media" title="Shared media" aria-label="Shared media" aria-controls="shared-media" aria-expanded="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M14 5v14M17 9h1M17 13h1"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="5.2" width="12.8" height="12.8" rx="3.2"/><path d="M8.8 20.6h6a5.8 5.8 0 0 0 5.8-5.8V8.8"/><path d="m5.9 15 2.6-2.6 2.1 2.1 1.5-1.5 2.5 2.5"/><circle cx="12" cy="9.5" r="1.1"/></svg>
             </button>
             <button class="icon-btn" id="btn-vault" title="Series in this channel" aria-label="Series in this channel">
-              <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.4h8.4M4 11.6h8.4M4 16.8h5.2"/><path d="M15.2 9.4v6.6l5.6-3.3z"/></svg>
             </button>
             <button class="icon-btn" id="btn-refresh" title="Reload history" aria-label="Reload history">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 12a7.4 7.4 0 1 0 2.1-5.1"/><path d="M4.4 4.4v4.4h4.4"/><path d="M12 8.4v3.8l2.6 1.6"/></svg>
             </button>
+            <span class="head-sep" aria-hidden="true"></span>
             <button type="button" class="icon-btn" id="btn-chat-actions" title="Chat actions" aria-label="Chat actions"
               aria-haspopup="menu" aria-controls="chat-header-menu" aria-expanded="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.6" stroke-linecap="round"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.2" r="1.55" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.55" fill="currentColor" stroke="none"/><circle cx="12" cy="18.8" r="1.55" fill="currentColor" stroke="none"/></svg>
             </button>
           </div>
         </header>
@@ -293,9 +304,27 @@
         </section>
 
         <footer class="composer">
-          <button type="button" class="icon-btn" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
+          <div class="composer-pill">
+          <button type="button" class="icon-btn composer-tool" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
           </button>
+          <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off" spellcheck="false"></textarea>
+          <div class="composer-mirror" id="composer-mirror" dir="auto" aria-hidden="true"></div>
+          <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
+          <div class="voice-bar" id="voice-bar" hidden>
+            <span class="voice-dot" aria-hidden="true"></span>
+            <span class="voice-meter" id="voice-meter" aria-hidden="true"></span>
+            <span class="voice-time" id="voice-time" role="timer">0:00</span>
+            <button type="button" class="icon-btn small" id="voice-cancel" title="Cancel recording" aria-label="Cancel recording"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+            <button type="button" class="send" id="voice-send" title="Send the voice message" aria-label="Send the voice message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg></button>
+          </div>
+          <button type="button" class="icon-btn composer-tool" id="btn-emoji" aria-controls="emoji-pop" aria-expanded="false" title="Emoji" aria-label="Emoji">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
+          </button>
+          <button type="button" class="icon-btn composer-tool" id="btn-sticker" aria-controls="sticker-pop" aria-expanded="false" title="Stickers" aria-label="Stickers">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7.6L14.6 20H6a2 2 0 0 1-2-2z"/><path d="M20 13.6h-3.9A1.5 1.5 0 0 0 14.6 15v5"/></svg>
+          </button>
+          </div>
           <div class="attach-menu" id="attach-menu" role="menu" aria-label="Attach" hidden>
             <button type="button" role="menuitem" id="btn-attach" data-attach="media">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L16 12l3 3"/></svg>
@@ -335,18 +364,11 @@
             <div class="emoji-body" id="emoji-body" role="tabpanel" tabindex="-1"></div>
             <div class="emoji-foot" id="emoji-foot"></div>
           </div>
-          <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off" spellcheck="false"></textarea>
-          <div class="composer-mirror" id="composer-mirror" dir="auto" aria-hidden="true"></div>
-          <span class="composer-count" id="composer-count" role="status" aria-live="polite" hidden></span>
-          <div class="voice-bar" id="voice-bar" hidden>
-            <span class="voice-dot" aria-hidden="true"></span>
-            <span class="voice-time" id="voice-time" role="timer">0:00</span>
-            <button type="button" class="icon-btn small" id="voice-cancel" title="Cancel recording" aria-label="Cancel recording"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-            <button type="button" class="send" id="voice-send" title="Send the voice message" aria-label="Send the voice message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-8 16-2-6-6-2z"/></svg></button>
+          <div class="sticker-pop" id="sticker-pop" tabindex="-1" role="dialog" aria-label="Stickers" hidden>
+            <div class="sticker-body" id="sticker-body" role="tabpanel" tabindex="-1"></div>
+            <p class="sticker-status" id="sticker-status" role="status" aria-live="polite" hidden></p>
+            <div class="sticker-packs" id="sticker-packs" role="tablist" aria-label="Sticker packs"></div>
           </div>
-          <button type="button" class="icon-btn" id="btn-emoji" aria-controls="emoji-pop" aria-expanded="false" title="Emoji" aria-label="Emoji">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.6 2.3 2.4 4 2.4s3-.8 4-2.4M9 9.4h.01M15 9.4h.01"/></svg>
-          </button>
           <button type="button" class="send" id="btn-mic" title="Record a voice message" aria-label="Record a voice message" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>
           </button>
@@ -1219,10 +1241,5 @@
       <button type="button" id="window-close-quit">Quit Uno</button>
     </div>
   </dialog>
-  <script src="/shared-media.js" defer></script>
-  <script src="/window-close.js" defer></script>
-  <script src="/updates.js" defer></script>
-  <script src="/app.js" defer></script>
-  <script src="/shell-layout.js" defer></script>
 </body>
 </html>

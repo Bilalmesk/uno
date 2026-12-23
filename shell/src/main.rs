@@ -176,6 +176,51 @@ fn developer_close_answer() -> Option<bool> {
     }
 }
 
+/// The language a probe launch asks the page to start in, when it asks at all.
+///
+/// Every right-to-left harness in the tree serves the page from disk, so the
+/// window the packaged binary renders had only ever been photographed in
+/// English. The language is a localStorage key the page reads once, before it
+/// draws, so the only way to set it from outside is before the page's own
+/// script runs - which is what the seed below is for.
+///
+/// Two gates, and the second is what keeps this out of a normal launch:
+/// UNO_DEV_PROBE has to say this launch is a probe, and only the two languages
+/// the page knows are recognised. The value is compared against that list and
+/// never interpolated, so no environment text can reach the script.
+fn probe_language(probe: bool, value: Option<&str>) -> Option<&'static str> {
+    if !probe {
+        return None;
+    }
+    match value.map(str::trim) {
+        Some("ar") => Some("ar"),
+        Some("en") => Some("en"),
+        _ => None,
+    }
+}
+
+/// The script that seeds the page's own language key before any of its script
+/// runs, or nothing at all when this launch is not a probe.
+///
+/// It is wrapped because a document that has no storage must not stop the page
+/// from starting: a launch that cannot store the preference is an English
+/// window, not a broken one.
+fn probe_language_script(language: Option<&str>) -> String {
+    match language {
+        Some(tag) => {
+            format!("try {{ localStorage.setItem('uno-lang', '{tag}'); }} catch (e) {{}}")
+        }
+        None => String::new(),
+    }
+}
+
+/// Read only on a launch that is already a probe, so a normal launch reads
+/// neither variable and seeds nothing.
+fn developer_probe_language() -> Option<&'static str> {
+    let probe = std::env::var("UNO_DEV_PROBE").as_deref() == Ok("1");
+    probe_language(probe, std::env::var("UNO_DEV_PROBE_LANG").ok().as_deref())
+}
+
 /// The WebView2 flags the close probe needs, when the probe asks for them.
 ///
 /// WebView2 opens a debugger only when the flag is on the browser process
@@ -1131,6 +1176,16 @@ fn main() {
     let close_document_epoch = Arc::new(AtomicU64::new(0));
     let navigation_epoch = close_document_epoch.clone();
     let ipc_document_epoch = close_document_epoch.clone();
+    // The Arabic picture of the packaged window. A probe launch may ask the page
+    // to start in a language and a normal one may not, so the tag is resolved
+    // once, written to the log before it is used - a run that was meant to be
+    // Arabic says so in its log instead of being noticed in the picture - and
+    // turned into the seed the page reads before it draws.
+    let language_tag = developer_probe_language();
+    if let Some(tag) = language_tag {
+        log_line(&format!("probe: the page starts in '{tag}'"));
+    }
+    let language_seed = probe_language_script(language_tag);
     let mut webview_builder = WebViewBuilder::new();
     // with_additional_browser_args is a Windows extension trait in wry, so both
     // the call and the line that announces it are Windows-only. The flags
@@ -1192,10 +1247,11 @@ fn main() {
             // Handed to the page before any of its own script runs, not added to
             // the URL: the query carries the IPC token and nothing else, and the
             // close-proof fixture refuses any page whose query is not that token
-            // alone. The values are hex, digits and an @, so no escaping is
-            // needed here.
-            "window.__unoBuild = '{}@{}';",
-            BUILD_COMMIT, BUILD_DATE
+            // alone. The values are hex, digits and an @, and the language seed
+            // is built from a fixed list of two tags, so no escaping is needed
+            // here.
+            "window.__unoBuild = '{}@{}';{}",
+            BUILD_COMMIT, BUILD_DATE, language_seed
         ))
         .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
@@ -1897,6 +1953,42 @@ mod tests {
     fn a_build_without_the_probe_feature_cannot_open_a_debugger() {
         assert_eq!(probe_browser_args(true, Some("19011"), false), None);
         assert_eq!(developer_probe_args(), None);
+    }
+
+    // The language seed exists so the packaged window can be photographed in
+    // Arabic, and it must not exist on a launch nobody asked to be a probe: a
+    // normal launch reads neither variable and seeds nothing.
+    #[test]
+    fn a_normal_launch_seeds_no_language() {
+        assert_eq!(probe_language(false, Some("ar")), None);
+        assert_eq!(probe_language(false, None), None);
+        assert_eq!(probe_language_script(probe_language(false, Some("ar"))), "");
+    }
+
+    // A probe launch may only ask for a language the page knows, and the value
+    // is compared rather than pasted into the script the page runs first.
+    #[test]
+    fn a_probe_launch_seeds_only_a_language_the_page_knows() {
+        assert_eq!(probe_language(true, Some("ar")), Some("ar"));
+        assert_eq!(probe_language(true, Some(" en ")), Some("en"));
+        assert_eq!(probe_language(true, None), None);
+        assert_eq!(probe_language(true, Some("")), None);
+        assert_eq!(probe_language(true, Some("AR")), None);
+        assert_eq!(probe_language(true, Some("ar'; alert(1); //")), None);
+    }
+
+    // The seed has to write the key the page reads before it draws, and it has
+    // to be the plain name: the page looks up a per-profile key only once an
+    // account is active, which is never the case for a window that is just
+    // starting.
+    #[test]
+    fn the_language_seed_writes_the_key_the_page_reads() {
+        let script = probe_language_script(probe_language(true, Some("ar")));
+        assert_eq!(
+            script,
+            "try { localStorage.setItem('uno-lang', 'ar'); } catch (e) {}"
+        );
+        assert!(script.contains("'uno-lang'"));
     }
 
     // The close button is the only way most people leave. Choosing "no" to the

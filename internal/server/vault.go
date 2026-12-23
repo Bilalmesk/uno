@@ -61,12 +61,34 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 240*time.Second)
 	defer cancel()
 	scanned, err := s.mgr.ScanChannel(ctx, body.Peer, nil)
+	state, _ := s.st.ScanStateOf(body.Peer)
 	if err != nil {
+		// A scan that ran out of its own budget is not a failed scan. The pages
+		// it read are committed with a cursor that says where to continue, so
+		// the next press carries on instead of starting again. Answering 502
+		// with the raw error showed a person a broken Vault for work that was
+		// saved, and left them nothing to do about it.
+		if vaultScanPaused(r, ctx, err, s.mgr.HasScanCheckpoint(body.Peer)) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"scanned": scanned, "scan": state, "paused": true, "reason": "deadline",
+			})
+			return
+		}
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	state, _ := s.st.ScanStateOf(body.Peer)
 	writeJSON(w, http.StatusOK, map[string]any{"scanned": scanned, "scan": state})
+}
+
+// vaultScanPaused reports whether a scan that stopped can be resumed where it
+// stopped: the work up to that point is durable, and the person is still there
+// to be told. A caller who navigated away gets no answer at all, and an error
+// that is not this request's own deadline is a failure rather than a pause.
+func vaultScanPaused(r *http.Request, ctx context.Context, err error, checkpoint bool) bool {
+	if !checkpoint || r.Context().Err() != nil {
+		return false
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
 
 // handleVaultDownload queues one episode at one quality. It does not fetch

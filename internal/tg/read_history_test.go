@@ -35,7 +35,10 @@ func TestReadThroughDispatch(t *testing.T) {
 				t.Fatalf("calls: %v", f.calls)
 			}
 			if name != "chat" {
-				if row := actionRow(t, m); row.ReadInbox != 12 || row.Unread != 0 || row.UnreadMentions != 3 {
+				// A read chat has no unread mentions left: the @ badge is drawn
+				// from this row, and a chat the reader has just read through is
+				// not one where something still waits for them.
+				if row := actionRow(t, m); row.ReadInbox != 12 || row.Unread != 0 || row.UnreadMentions != 0 {
 					t.Fatalf("read row: %+v", row)
 				}
 			}
@@ -182,8 +185,9 @@ func TestReadThroughPendingOutgoingPreview(t *testing.T) {
 			if name == "local only" && len(f.calls) != 0 {
 				t.Fatal("unexpected network read")
 			}
-			if got := m.matchStandIn(f.key, pending.Text, pending.TS); got != pending.MsgID {
-				t.Fatalf("matched: %d", got)
+			got, dropped, err := m.matchStandIn(f.key, pending.Text, pending.TS, 0)
+			if err != nil || dropped || got != pending.MsgID {
+				t.Fatalf("matched: %d dropped=%t err=%v", got, dropped, err)
 			}
 			if _, err := m.st.GetMessage(f.key, pending.MsgID); err == nil {
 				t.Fatal("placeholder still cached")

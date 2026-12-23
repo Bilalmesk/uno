@@ -374,6 +374,9 @@ const AR = {
   'Delete this message for everyone?': 'هل تريد حذف هذه الرسالة عند الجميع؟',
   'Delete this message for you only?': 'هل تريد حذف هذه الرسالة عندك فقط؟',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
+  'Delete from this device': 'حذف من هذا الجهاز',
+  'Remove this message from this device? It stays on your other devices.': 'هل تريد إزالة هذه الرسالة من هذا الجهاز؟ ستبقى على أجهزتك الأخرى.',
+  'Removed from this device': 'أُزيلت من هذا الجهاز',
   // The message sheet asks the table for these two through a map, not through a
   // literal in a translate call, so neither the string guard nor a reader's eye
   // had caught that they were arriving in English.
@@ -671,7 +674,7 @@ const AR = {
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Copy message link': 'نسخ رابط الرسالة',
   'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
-  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
   'Seek in the audio': 'التقديم داخل الصوت',
@@ -4211,7 +4214,17 @@ function bindChatRowMenu() {
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
-  pin: 'Pin', unpin: 'Unpin' };
+  delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin' };
+
+// A stand-in is this machine's own row for a message it sent before Telegram
+// gave the message an id. Its number is not one Telegram knows, so it cannot be
+// deleted for anyone; it can be removed here, and that removal sticks, because
+// the core drops Telegram's copy when it arrives instead of storing it. The
+// label says only what the action does and claims nothing about other devices.
+const synthBase = 1e12;
+function isStandInID(id) {
+  return Number.isSafeInteger(Number(id)) && Number(id) >= synthBase;
+}
 
 // messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
 // when the chat has no message link (private users and basic groups have none
@@ -4254,7 +4267,7 @@ function messageMenuActions(row, message) {
   // out there rather than showing a success that may not hold. It is never
   // turned into delete-for-everyone.
   const peer = peerOf(message.peer_key);
-  if (message.out === true) actions.push('delete');
+  if (message.out === true) actions.push(isStandInID(message.msg_id) ? 'delete_here' : 'delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
 }
@@ -4332,6 +4345,8 @@ function messageMenuCurrent(target) {
     target.load === state.chatLoad && target.peer === state.active;
 }
 
+const messageMenuTrigger = 'button[data-act="menu"][aria-controls="message-menu"]';
+
 function closeMessageMenu(restore = false) {
   const target = messageMenuTarget;
   if (!target) return;
@@ -4348,10 +4363,17 @@ function closeMessageMenu(restore = false) {
       // A refresh can replace the trigger while the open menu still refers
       // to the same message. Restore focus, never execute the stale action.
       const trigger = target.preview
-        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $('.msg-more', row)
-        : target.trigger && $('.msg-more', row);
-      if (trigger) trigger.focus({ preventScroll: true });
-      else {
+        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $(messageMenuTrigger, row)
+        : target.trigger && $(messageMenuTrigger, row);
+      if (trigger) {
+        // A replacement text row may hide its actions until focus enters it.
+        // Reveal those actions before focusing More; leave media triggers alone.
+        if (trigger.closest('.msg-actions')) {
+          row.tabIndex = -1;
+          row.focus({ preventScroll: true });
+        }
+        trigger.focus({ preventScroll: true });
+      } else {
         row.tabIndex = -1;
         row.focus({ preventScroll: true });
       }
@@ -4416,7 +4438,7 @@ function bindMessageMenu() {
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
     if (request && window.getSelection()?.isCollapsed === false) return;
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
-    const trigger = request && event.target.matches('.msg-more') ? event.target : null;
+    const trigger = request && event.target.matches(messageMenuTrigger) ? event.target : null;
     const row = event.target === history ? visibleTarget() :
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
@@ -4455,6 +4477,7 @@ function bindMessageMenu() {
     }
     if (action === 'delete') void deleteMessage(message.msg_id, true);
     if (action === 'delete_me') void deleteMessage(message.msg_id, false);
+    if (action === 'delete_here') void deleteMessage(message.msg_id, false);
   });
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape' || event.key === 'Tab') {
@@ -9130,14 +9153,20 @@ async function deleteMessage(msgID, forEveryone = true) {
   const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
   const current = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
     signedInAccount() === account && !accountView.changing;
-  const question = t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
+  // A stand-in can only be removed here: Telegram has no id to delete yet, and
+  // the core keeps the removal so the message does not come back when the copy
+  // arrives. Asking "for everyone" of it would be a promise nothing can keep.
+  const local = isStandInID(msgID);
+  const question = local
+    ? t('Remove this message from this device? It stays on your other devices.')
+    : t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
   if (!confirm(question) || !current()) return;
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
-    toast(t('Deleted'));
+    toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
   }
@@ -16366,6 +16395,11 @@ async function loadViewerImage(target, retry = false) {
     if (preview) img.src = preview;
     else img.removeAttribute('src');
     img.hidden = !preview;
+    // The first frame is the row's thumbnail, blown up to the stage: softened,
+    // so the wait reads as that photo arriving rather than as a small one
+    // stretched. The picture itself replaces it below, and the blur goes with it.
+    if (preview) box.dataset.preview = 'thumb';
+    else delete box.dataset.preview;
     const { w, h } = mediaInfoOf(row);
     target.fit = preview && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
     reclampViewerZoom();
@@ -16387,6 +16421,7 @@ async function loadViewerImage(target, retry = false) {
   if (!currentViewerMessage(target)) { refreshOpenViewer(); return; }
   if (!src) {
     box.dataset.state = 'failed';
+    delete box.dataset.preview;
     feedback.hidden = false;
     status.textContent = t('Full image unavailable');
     retryButton.hidden = target.ttl || target.deleted;
@@ -16396,6 +16431,7 @@ async function loadViewerImage(target, retry = false) {
   img.src = src;
   img.hidden = false;
   box.dataset.state = 'ready';
+  delete box.dataset.preview;
   reclampViewerZoom();
   if (document.activeElement === retryButton) $('#viewer-close').focus();
   status.textContent = '';

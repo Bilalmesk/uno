@@ -98,6 +98,57 @@ func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 	return nil
 }
 
+// PurgeStandIns removes the messages a previous run wrote locally before
+// Telegram gave them an id. A stand-in is matched back to Telegram's own copy by
+// a map that lives in memory, so after a restart the row can never be matched
+// again: it sits beside the real message for ever, and deleting it is a request
+// Telegram answers with an invalid id. Telegram's copy is the one that counts, so
+// the leftovers go, and the peers and ids are returned so the open chat can be
+// told.
+func (s *Store) PurgeStandIns(base int) (map[string][]int, error) {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT peer_key, msg_id FROM messages WHERE msg_id >= ?`, base)
+	if err != nil {
+		return nil, err
+	}
+	left := map[string][]int{}
+	for rows.Next() {
+		var peerKey string
+		var msgID int
+		if err := rows.Scan(&peerKey, &msgID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		left[peerKey] = append(left[peerKey], msgID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for peerKey, ids := range left {
+		for _, id := range ids {
+			if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, id); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return left, nil
+}
+
 // DeleteCommonMessages removes account-wide message IDs only from private
 // chats and basic groups. Channels and supergroups have independent IDs.
 // Keeping the row and FTS changes in one transaction avoids stale search hits.

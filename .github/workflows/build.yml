@@ -346,13 +346,13 @@ jobs:
           wix extension add -g WixToolset.UI.wixext/4.0.5
           wix extension add -g WixToolset.Util.wixext/4.0.5
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.77-x64.msi
+        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.79-x64.msi
       # The bootstrapper is the file users are meant to take: one exe that
       # installs the MSI and draws its own setup window.
       - name: Install the bootstrapper extension
         run: wix extension add -g WixToolset.Bal.wixext/4.0.5
       - name: Build the bootstrapper
-        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.77.exe
+        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.79.exe
       # The setup exe is what a person downloads, so its icon is the first thing
       # they see. The released 0.1.60 bootstrapper did carry all nine frames, and
       # a report that it did not is worth answering with bytes rather than a
@@ -487,8 +487,8 @@ jobs:
           name: uno-windows-x64
           path: |
             dist/uno.exe
-            dist/uno-0.1.77-x64.msi
-            dist/Uno-Setup-0.1.77.exe
+            dist/uno-0.1.79-x64.msi
+            dist/Uno-Setup-0.1.79.exe
           retention-days: 7
 
   installer:
@@ -506,7 +506,7 @@ jobs:
       - name: Install with the setup exe and check the result
         shell: pwsh
         run: |
-          $exe = "dist\Uno-Setup-0.1.77.exe"
+          $exe = "dist\Uno-Setup-0.1.79.exe"
           if (-not (Test-Path $exe)) { Write-Error "the setup exe was not built"; exit 1 }
           $log = "$env:TEMP\uno-bundle.log"
           $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList "/quiet","/log",$log -Wait -PassThru
@@ -1149,7 +1149,7 @@ jobs:
             return [Win]::ClickButton($hwnd, $b.Native)
           }
 
-          $exe = Resolve-Path "dist\Uno-Setup-0.1.77.exe"
+          $exe = Resolve-Path "dist\Uno-Setup-0.1.79.exe"
           # Exercise the actual setup bundle, not an already-installed shortcut.
           $proc = Start-Process -FilePath $exe -PassThru
           $hwnd = [IntPtr]::Zero
@@ -1349,6 +1349,7 @@ jobs:
   pipe:
     # freeze-repair: pipe-screenshots
     # freeze-repair: pipe-arabic-capture
+    # freeze-repair: pipe-arabic-divider
     #
     # This job now photographs the packaged window at two explicit sizes with the
     # pointer moved away, because the four files it finally serves change the
@@ -1524,6 +1525,45 @@ jobs:
           $g3.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp3.Save("$PWD\shots\pipe-ar.png")
           $g3.Dispose(); $bmp3.Dispose()
+
+          # The divider, which is the one part of the mirror a pointer-away
+          # picture cannot show: the handle is transparent until it is hovered or
+          # focused, so the picture above proves where the seam is and not where
+          # the handle is. The pointer goes on the seam - the chat list's physical
+          # left edge in this direction, which the layout puts about 492 px from
+          # the left in a 1000 px window - and the accent line that appears is the
+          # handle answering.
+          [void][M]::SetCursorPos(488, 400)
+          Start-Sleep -Milliseconds 500
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp5 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g5 = [System.Drawing.Graphics]::FromImage($bmp5)
+          $g5.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp5.Save("$PWD\shots\pipe-ar-divider.png")
+          $g5.Dispose(); $bmp5.Dispose()
+          # And the drag, which one picture cannot show at all: press on the
+          # handle, walk it 80 px towards the conversation, release, then
+          # photograph the window with the pointer taken away again. Dragging
+          # towards the conversation widens the chat list in this direction, which
+          # is the direction the harness already asserts with a pointer move; the
+          # pair is the evidence, because a drag that missed the handle would
+          # leave the seam exactly where it was and the second picture would say
+          # so.
+          [void][M]::SetCursorPos(488, 400)
+          [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+          for ($x = 488; $x -ge 408; $x -= 8) {
+            [void][M]::SetCursorPos($x, 400)
+            Start-Sleep -Milliseconds 40
+          }
+          [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep -Milliseconds 600
+          [void][M]::SetCursorPos(990, 60)
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp6 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g6 = [System.Drawing.Graphics]::FromImage($bmp6)
+          $g6.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp6.Save("$PWD\shots\pipe-ar-divider-drag.png")
+          $g6.Dispose(); $bmp6.Dispose()
           # Narrow, and 700 tall so the whole window sits above the taskbar: the
           # composer at the bottom is the part of the mirrored layout this
           # picture exists to show.
@@ -1658,7 +1698,7 @@ jobs:
       - name: Install quietly
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.77.exe") -ArgumentList "/quiet" -Wait -PassThru
+          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.79.exe") -ArgumentList "/quiet" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
       - name: Start the app and check it came up
         shell: pwsh

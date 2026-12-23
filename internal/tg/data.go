@@ -30,18 +30,26 @@ import (
 
 // MediaInfo is everything needed to fetch one attachment later.
 type MediaInfo struct {
-	Kind        string `json:"kind"`
-	PhotoID     int64  `json:"photo_id,omitempty"`
-	DocID       int64  `json:"doc_id,omitempty"`
-	AccessHash  int64  `json:"access_hash,omitempty"`
-	FileRef     string `json:"file_ref,omitempty"`
-	DC          int    `json:"dc,omitempty"`
-	Size        int64  `json:"size,omitempty"`
-	Mime        string `json:"mime,omitempty"`
-	Name        string `json:"name,omitempty"`
-	W           int    `json:"w,omitempty"`
-	H           int    `json:"h,omitempty"`
-	Duration    int    `json:"duration,omitempty"`
+	Kind       string `json:"kind"`
+	PhotoID    int64  `json:"photo_id,omitempty"`
+	DocID      int64  `json:"doc_id,omitempty"`
+	AccessHash int64  `json:"access_hash,omitempty"`
+	FileRef    string `json:"file_ref,omitempty"`
+	DC         int    `json:"dc,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	Mime       string `json:"mime,omitempty"`
+	Name       string `json:"name,omitempty"`
+	W          int    `json:"w,omitempty"`
+	H          int    `json:"h,omitempty"`
+	Duration   int    `json:"duration,omitempty"`
+	// Waveform is Telegram's own envelope for a voice note: one byte per slice,
+	// each 0..31, about 63 of them. It travels with the message, so a note that
+	// arrives draws the shape the sender's client measured rather than a guess
+	// this device made. JSON carries it as base64.
+	Waveform []byte `json:"waveform,omitempty"`
+	// Description is a link preview's own summary line. A card that shows only
+	// the site and the title is a headline with no sentence under it.
+	Description string `json:"description,omitempty"`
 	ThumbType   string `json:"thumb_type,omitempty"`
 	PreviewType string `json:"preview_type,omitempty"`
 	// Missing marks a media Telegram named but did not send: an empty photo, an
@@ -387,6 +395,11 @@ var ErrPremiumOnly = errors.New("Custom emoji reactions need Telegram Premium.")
 // wrong in exactly the case that matters. Removal needs no premium, so a lapsed
 // account can always take its own custom reaction off.
 func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, emoji string, docID int64) error {
+	// Same as typing: a cached peer answers without a connection, and the next
+	// line used to be a nil client.
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	peer, err := m.inputPeer(peerKey)
 	if err != nil {
 		return err
@@ -1024,6 +1037,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	switch v := media.(type) {
 	case nil:
 		return "", MediaInfo{}
+
 	case *tg.MessageMediaPhoto:
 		// A photo that is missing, or present as a typed nil, is a real shape
 		// in Telegram's replies and used to take the core down.
@@ -1109,6 +1123,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 				info.Duration = at.Duration
 				if at.Voice {
 					kind = "voice"
+					// The envelope Telegram already carries, kept as it arrived.
+					if len(at.Waveform) > 0 {
+						info.Waveform = append([]byte(nil), at.Waveform...)
+					}
 				} else {
 					kind = "audio"
 					if info.Name == "" {
@@ -1154,8 +1172,17 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			if wp != nil {
 				// The URL is carried so a preview with no site name and no title
 				// still has something to say. Without it the page drew an empty
-				// bubble, which is the one thing a message must never do.
-				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL}
+				// bubble, which is the one thing a message must never do. The
+				// description and the picture are the rest of the card: the same
+				// flat fields a photo message carries, reached by the same
+				// thumbnail path rather than a second one.
+				info := MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL, Description: wp.Description}
+				if wp.Photo != nil {
+					if ph, ok := wp.Photo.AsNotEmpty(); ok && ph != nil {
+						info = withPhotoFields(info, ph)
+					}
+				}
+				return "page", info
 			}
 		case *tg.WebPagePending:
 			// Still being generated. The preview arrives later; until then this
@@ -1824,22 +1851,22 @@ var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat
 // SendFile uploads a local file and sends it to a chat. A silent send asks
 // Telegram to deliver it silently, the same request flag a text send sets.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, silent bool) (store.Message, error) {
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent, nil)
 }
 
 // SendAudio uploads an audio file and asks Telegram to treat it as a music
 // track (DocumentAttributeAudio) instead of a generic document. Duration is in
 // seconds and is clamped to the range Telegram accepts.
-func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool) (store.Message, error) {
+func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool, waveform []byte) (store.Message, error) {
 	if duration < 0 {
 		duration = 0
 	} else if duration > 86400 {
 		duration = 86400
 	}
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent, waveform)
 }
 
-func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool) (store.Message, error) {
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool, waveform []byte) (store.Message, error) {
 	// Before anything is uploaded: a caption over the ceiling costs the whole
 	// file and is refused by Telegram only after it arrives.
 	if err := ValidCaption(caption); err != nil {
@@ -1854,7 +1881,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
-	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration})
+	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration, waveform: waveform})
 }
 
 type fileSend struct {
@@ -1867,6 +1894,9 @@ type fileSend struct {
 	document, audio                 bool
 	silent                          bool
 	duration                        int
+	// waveform is the envelope this device measured while recording, in the same
+	// one-byte-per-slice form Telegram uses, so the other side gets a real shape.
+	waveform []byte
 }
 
 // attachmentBasename keeps only the selected filename. Callers can supply
@@ -1936,6 +1966,9 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: req.name}}
 		if req.audio {
 			track := &tg.DocumentAttributeAudio{Duration: req.duration}
+			if len(req.waveform) > 0 {
+				track.Waveform = req.waveform
+			}
 			if title := strings.TrimSuffix(req.name, filepath.Ext(req.name)); title != "" {
 				track.SetTitle(title)
 			}
@@ -2071,6 +2104,12 @@ func (m *Manager) SendTyping(ctx context.Context, peerKey string) error {
 	// anything touches the network.
 	if m.Ghost().HideTyping {
 		return nil
+	}
+	// The peer is in the cache whether or not there is a connection, so this
+	// used to reach the nil client and panic. Refused here instead, with the
+	// same sentence every other send uses.
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
@@ -2625,7 +2664,70 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		inc = 1
 	}
 	_ = m.st.TouchDialog(key, msg.ID, int64(msg.Date), inc)
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	// The message carries the time Telegram stamped it with; this is when the
+	// process saw the update. Published together so a delay can be attributed to
+	// a side instead of guessed at: a large lag_ms means the update reached us
+	// late, and a large gap between received_at and the page drawing it means the
+	// delay was here or in the pipe between the core and the window.
+	received := time.Now()
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     sm,
+		"received_at": received.UnixMilli(),
+		"lag_ms":      received.UnixMilli() - int64(msg.Date)*1000,
+	}})
+	return nil
+}
+
+// onWebPage resolves a link preview that was still being generated when the
+// message arrived.
+//
+// Telegram sends the finished webpage on its own: the update carries the page and
+// nothing else - no peer and no message id - so the address is the only thing that
+// ties it to the messages waiting for it. Without this the card sits on its
+// loading state forever, because the preview it was promised never arrives
+// through any other door.
+func (m *Manager) onWebPage(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {
+	if update == nil {
+		return nil
+	}
+	page, ok := update.Webpage.(*tg.WebPage)
+	if !ok || page == nil || page.URL == "" {
+		return nil
+	}
+	waiting, err := m.st.PendingPageMessages(page.URL)
+	if err != nil || len(waiting) == 0 {
+		return err
+	}
+	users, chats := entitiesToSlices(e)
+	m.absorbEntities(users, chats)
+	// The same fields an incoming preview fills: what the card draws and the
+	// address it links to. The picture is the card's own half.
+	resolved, err := json.Marshal(MediaInfo{Kind: "page", Name: page.Title, Mime: page.SiteName, URL: page.URL})
+	if err != nil {
+		return err
+	}
+	for _, pending := range waiting {
+		_, applied, err := m.st.UpdateMessagePage(pending.PeerKey, pending.MsgID, func(string) (string, error) {
+			return string(resolved), nil
+		})
+		if err != nil {
+			return err
+		}
+		if !applied {
+			// Deleted, or its media changed, between the read and the write.
+			continue
+		}
+		saved, err := m.st.GetMessage(pending.PeerKey, pending.MsgID)
+		if err != nil {
+			continue
+		}
+		m.hub.Publish(Event{Type: "message", Data: map[string]any{
+			"peer_key": pending.PeerKey,
+			"message":  saved,
+			"edited":   true,
+		}})
+	}
 	return nil
 }
 
@@ -2656,7 +2758,12 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     m.withForwardTitle(sm),
+		"edited":      true,
+		"received_at": time.Now().UnixMilli(),
+	}})
 	return nil
 }
 
@@ -2790,3 +2897,31 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 
 // Now is used by the UI for relative timestamps.
 func Now() time.Time { return time.Now() }
+
+// withPhotoFields fills what a thumbnail fetch needs from a Telegram photo. A
+// link preview's picture travels exactly the way a photo message's does, so
+// /api/media-b64 and fileLocation already know what to do with these fields
+// without a second path for previews.
+func withPhotoFields(info MediaInfo, ph *tg.Photo) MediaInfo {
+	if ph == nil {
+		return info
+	}
+	info.PhotoID = ph.ID
+	info.AccessHash = ph.AccessHash
+	info.FileRef = base64.StdEncoding.EncodeToString(ph.FileReference)
+	info.DC = ph.DCID
+	previewArea := 0
+	for _, size := range ph.Sizes {
+		kind, w, h, bytes := downloadedPhotoSize(size)
+		if kind == "" {
+			continue
+		}
+		if w*h > info.W*info.H {
+			info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
+		}
+		if w <= 320 && h <= 320 && w*h > previewArea {
+			info.PreviewType, previewArea = kind, w*h
+		}
+	}
+	return info
+}

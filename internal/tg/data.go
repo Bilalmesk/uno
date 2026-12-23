@@ -1831,6 +1831,15 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	// reply. Keep it on screen as sent instead of asking the user to reopen.
 	// The local copy carries the same spans, so the bubble does not lose its
 	// styling when the server's copy replaces it.
+	//
+	// A reply can carry the id without the message, and that id is the only
+	// exact correlation there is - so it is kept for the stand-in rather than
+	// dropped on the floor.
+	if id := messageIDFromUpdates(res); id > 0 {
+		m.synthMu.Lock()
+		m.rememberEarlyIDLocked(randomID, id)
+		m.synthMu.Unlock()
+	}
 	sm := m.standInMessage(peerKey, randomID, text, "", "", replyTo)
 	if len(styled) > 0 {
 		sm.Entities = entitiesToJSON(styled)
@@ -2064,6 +2073,11 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 		}
 	}
 	info += "}"
+	if id := messageIDFromUpdates(res); id > 0 {
+		m.synthMu.Lock()
+		m.rememberEarlyIDLocked(randomID, id)
+		m.synthMu.Unlock()
+	}
 	return m.standInMessage(req.peer, randomID, req.caption, kind, info, 0), nil
 }
 

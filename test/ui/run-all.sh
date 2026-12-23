@@ -533,6 +533,7 @@ run node test/ui/theme-migration.js
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+run node test/ui/message-tools.js
 # Self-contained: emoji shortcodes in the composer, including the three colons
 # that are not shortcodes (an address, a time, the middle of a word) and Enter
 # taking the offered row instead of sending.

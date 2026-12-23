@@ -1,0 +1,105 @@
+// Capture uses synthetic tracks only. The stub never contacts Telegram.
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  });
+  try {
+    for (const [width, lang] of [[1240, 'en'], [360, 'ar']]) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(8000);
+      await page.setViewport({ width, height: 720 });
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      await page.evaluateOnNewDocument(lang => {
+        localStorage.setItem('uno-lang', lang);
+        window.captured = [];
+        window.dials = [];
+        window.ends = [];
+        const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async constraints => {
+          const stream = await capture(constraints);
+          captured.push(stream);
+          return stream;
+        };
+        const original = window.fetch;
+        window.fetch = (url, options) => {
+          const path = new URL(url, location.href).pathname;
+          if (path === '/api/call') {
+            dials.push(JSON.parse(options.body));
+            return new Promise(resolve => { window.refuse = () => resolve(Response.json({}, { status: 403 })); });
+          }
+          if (path === '/api/call/end') {
+            ends.push(JSON.parse(options.body));
+            return Promise.resolve(Response.json({ ok: true }));
+          }
+          return original(url, options);
+        };
+      }, lang);
+      await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+      await page.waitForSelector('#btn-chat-actions', { visible: true });
+      await page.waitForSelector('.play.voice');
+      for (const narrow of [320, 390, 540, 901, width]) {
+        await page.setViewport({ width: narrow, height: 720 });
+        const clipped = await page.evaluate(() => {
+          const rect = selector => document.querySelector(selector).getBoundingClientRect();
+          const history = rect('#messages');
+          const voice = rect('.play.voice');
+          const errors = [];
+          if (voice.left < history.left || voice.right > history.right) errors.push('voice note');
+          for (const id of ['btn-peer-profile', 'btn-voice-call', 'btn-video-call', 'btn-chat-actions']) {
+            const b = rect('#' + id);
+            if (b.width < 28 || document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button')?.id !== id) errors.push(id);
+          }
+          return errors;
+        });
+        assert.deepEqual(clipped, [], lang + ' at ' + narrow + 'px');
+      }
+      await page.click('#btn-chat-actions');
+      await page.waitForSelector('#chat-header-menu:not([hidden])');
+      assert.equal(await page.$eval('#btn-chat-actions', el => el.getAttribute('aria-expanded')), 'true');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-chat-actions');
+      assert.equal(await page.$eval('#btn-chat-actions', el => el.getAttribute('aria-expanded')), 'false');
+      await page.$eval('#btn-voice-call', el => el.click());
+      assert.equal(await page.$eval('#outgoing-call', el => el.open), false, 'synthetic clicks cannot place calls');
+      for (const video of [false, true]) {
+        const selector = video ? '#btn-video-call' : '#btn-voice-call';
+        await page.click(selector);
+        await page.waitForSelector('#outgoing-call[open]');
+        assert.equal(await page.evaluate(() => captured.length), Number(video), 'no capture before confirmation');
+        await page.click('#call-start');
+        await page.waitForFunction(n => dials.length === n, {}, video ? 2 : 1);
+        const target = await page.evaluate(() => {
+          const { peer, video, offer } = dials.at(-1);
+          return [peer, video, offer.includes('m=audio '), offer.includes('m=video '), captured.at(-1).getVideoTracks().length];
+        });
+        assert.deepEqual(target, ['user:1', video, true, video, Number(video)]);
+        await page.click('#call-mute');
+        assert.equal(await page.evaluate(() => captured.at(-1).getAudioTracks()[0].enabled), false);
+        if (video) {
+          await page.evaluate(() => handleEvent('outgoing_call', {id: dials[0].id, phase: 'ended'}));
+          assert.equal(await page.$eval('#outgoing-call', el => el.open), true);
+          await page.evaluate(() => window.refuse());
+          await page.waitForSelector('#outgoing-call', { hidden: true });
+        } else {
+          await page.click('#call-end');
+          await page.evaluate(() => window.refuse());
+        }
+        assert.equal(await page.evaluate(() => captured.every(s => s.getTracks().every(t => t.readyState === 'ended'))), true);
+      }
+      assert.equal(await page.evaluate(() => ends[0].id === dials[0].id), true);
+      await page.click('#btn-voice-call');
+      await page.evaluate(() => { handleEvent('peer_deleted', { peer_key: 'user:1' }); });
+      assert.equal(await page.$eval('#outgoing-call', el => el.open), false);
+      assert.equal(await page.$eval('#btn-voice-call', el => el.hidden), true);
+      assert.equal(await page.evaluate(() => dials.length), 2);
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+    console.log('Header actions and confirmed voice/video capture, stale events and cleanup passed.');
+  } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

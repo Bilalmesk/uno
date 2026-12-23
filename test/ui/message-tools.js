@@ -128,7 +128,11 @@ function contrast(a, b) {
         // Reading direction changes which neighbour is which, so the gap is
         // measured between the boxes sorted across the row, not by DOM order.
         const gaps = [];
+        // Only what is on screen: the header can carry a control that this
+        // account cannot use (the call buttons are hidden for a peer that takes
+        // no calls), and a hidden element is not part of the row's spacing.
         const kids = [...cluster.children].map((el) => el.getBoundingClientRect())
+          .filter((r) => r.width > 0)
           .sort((a, b) => a.left - b.left);
         for (let i = 1; i < kids.length; i++) gaps.push(Math.round(kids[i].left - kids[i - 1].right));
         return { cluster: { x: r.x, w: r.width, y: r.y, h: r.height }, head: { x: h.x, w: h.width, h: h.height },

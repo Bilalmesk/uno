@@ -33,6 +33,15 @@
          rules below stay as the fallback for a build that does not answer. -->
     <CustomAction Id="AskUnoToQuit" FileRef="UnoShellExeFile" ExeCommand="--quit"
                   Execute="immediate" Impersonate="yes" Return="ignore" />
+    <!-- A process that is closed is not the same as a file that can be
+         deleted: Windows will not remove an executable that is still mapped,
+         the installer treats that as a warning, and the uninstall reports
+         success with the shell left on disk. This waits for both - the app
+         gone and the files openable for deletion - for a bounded time, and
+         fails the uninstall rather than calling that done. -->
+    <CustomAction Id="WaitUnoExit" BinaryRef="UnoSessionCleanupBinary"
+                  ExeCommand="--wait-exit &quot;[INSTALLFOLDER]&quot;"
+                  Execute="immediate" Impersonate="yes" Return="check" />
     <InstallExecuteSequence>
       <Custom Action="RemoveUnoAccountSessions" After="RemoveFiles"
               Condition='Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
@@ -42,6 +51,10 @@
            are enough. A fresh install finds no exe to run, which is ignored. -->
       <Custom Action="AskUnoToQuit" Before="InstallValidate"
               Condition='NOT (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE)' />
+      <!-- The wait runs wherever files are about to be removed, which is an
+           uninstall and the removal half of a major upgrade. -->
+      <Custom Action="WaitUnoExit" Before="RemoveFiles"
+              Condition='REMOVE="ALL" OR UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
 
     <!-- A real wizard: welcome, licence, setup type, the folder to install

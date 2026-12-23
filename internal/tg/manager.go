@@ -415,6 +415,7 @@ func (m *Manager) setState(s State, errMsg string) {
 		m.mu.Unlock()
 		return
 	}
+	prev := m.state
 	m.state = s
 	m.err = errMsg
 	if s != StateNeedPhone {
@@ -430,6 +431,18 @@ func (m *Manager) setState(s State, errMsg string) {
 		SignOutUnconfirmed:          m.signOutUnconfirmed.Load(),
 	}
 	m.mu.Unlock()
+	if prev != s {
+		// A read that lands while the connection is not ready is refused
+		// outright, and the page can only say it failed. Without the
+		// transitions there is no way to tell how often that happened, or
+		// whether it followed a drop, a throttle or a sign-out.
+		what := string(prev) + " -> " + string(s)
+		reason := errMsg
+		if reason == "" {
+			reason = "no reason given"
+		}
+		log.Printf("uno: telegram state %s: %s", what, reason)
+	}
 	m.hub.Publish(Event{Type: "state", Data: status})
 }
 

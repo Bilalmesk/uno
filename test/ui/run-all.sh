@@ -396,6 +396,9 @@ stop_fixture
 
 start_fixture 8945 app-unread || exit 1
 run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
+# The same landing is a scroll position in the reader's own chat, so it keeps
+# the composer, sends on Enter, and the jump button clears whatever is below.
+run node test/ui/unread-landing.js http://127.0.0.1:8945/#peer=user:2
 stop_fixture
 
 start_fixture 8909 || exit 1

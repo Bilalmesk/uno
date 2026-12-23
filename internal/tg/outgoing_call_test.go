@@ -15,6 +15,19 @@ import (
 	"uno/internal/store"
 )
 
+func TestOutgoingCallReleaseHoldBeforeAnyStoreOrDevice(t *testing.T) {
+	m := &Manager{state: StateReady, self: &Self{ID: 42}} // deliberately no store or Telegram client
+	if m.Status().Caps["outgoing_calls"] {
+		t.Fatal("unverified remote calling was advertised by a normal build")
+	}
+	for _, video := range []bool{false, true} {
+		answer, err := m.StartOutgoingCall(t.Context(), "fixture", "42", "user:8", video, "synthetic offer")
+		if answer != "" || !errors.Is(err, ErrCallUnavailable) || m.activeOutgoing() != nil {
+			t.Fatalf("video=%v answer=%q err=%v; hold must precede store, media and RPC", video, answer, err)
+		}
+	}
+}
+
 func TestCallUser(t *testing.T) {
 	p := store.Peer{Kind: store.KindUser, ID: 8, Key: "user:8", AccessHash: 32}
 	if u, err := callUser(p, p.Key, 42); err != nil || u.UserID != 8 || u.AccessHash != 32 {

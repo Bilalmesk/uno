@@ -163,14 +163,30 @@ async function testVideoMenu(browser, base, lang) {
       player.controls = true;
       player.width = 180;
       player.height = 100;
+      player.muted = true;
+      player.autoplay = true;
+      player.playsInline = true;
+      player.src = URL.createObjectURL(new Blob([new Uint8Array(0)], {type:'video/mp4'}));
       el.replaceWith(player);
+      window.__player = player;
       window.addEventListener('contextmenu', e => { window.nativeVideoMenu = !e.defaultPrevented; }, {once:true});
     });
     await scrollTo(player);
+    const before = await page.evaluate(() => ({ controls: window.__player.controls, paused: window.__player.paused }));
     await page.click(player, {button:'right'});
-    assert.equal(await page.evaluate(() => window.nativeVideoMenu), true);
-    assert.equal(await menuHidden(), true);
-    assert.equal(await page.evaluate(() => window.videoMenuRequests.length), initial + 2);
+    // A playing video is offered the one action the app can authorise: the same
+    // download the video card carries, which asks the core and lets the core's
+    // own check decide. It is not a copy made in the page.
+    assert.equal(await page.evaluate(() => window.nativeVideoMenu), false,
+      'a real player is answered by the app, not the engine');
+    assert.equal(await page.$eval('#surface-menu', el => el.hidden), false, 'the app answers the player');
+    assert.notEqual(await page.$('#surface-menu [data-surface-action="save"]'), null,
+      'the player menu offers Download video');
+    // Answering the right-click must not cost the player its controls, and must
+    // not pause what is playing.
+    assert.deepEqual(await page.evaluate(() => ({ controls: window.__player.controls, paused: window.__player.paused })),
+      before, 'the player keeps its controls and its play state');
+    await page.keyboard.press('Escape');
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

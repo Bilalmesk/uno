@@ -91,8 +91,14 @@ const puppeteer = require('puppeteer-core');
     const search = '.search-field input';
     await page.click(chip('all'), { button: 'right' });
     await page.click(search, { button: 'right' });
-    assert.deepEqual(await page.evaluate(() => window.lastContext), { trusted: true, prevented: false });
-    assert.equal(await page.$eval(menu, el => el.hidden), true);
+    // A text field is a field, and the engine's menus are off, so the app answers
+    // it with its own field menu: Paste on what the page knows, and Cut or Copy
+    // only when something in the field is selected.
+    assert.deepEqual(await page.evaluate(() => window.lastContext), { trusted: true, prevented: true });
+    assert.equal(await page.$eval(menu, el => el.hidden), true, 'the folder menu is not the field menu');
+    await page.waitForSelector('#surface-menu [data-surface-action="paste"]', {visible:true});
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('#surface-menu').hidden);
 
     // A folder refresh can rebuild every button while the settings dialog
     // is open. Closing must return to the replacement of the invoking chip.

@@ -13,6 +13,13 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      measure_scan:
+        # The 20,000-message Vault scan measurement. It needs a runner because
+        # compiling the Telegram client takes about 1.8 GB of compiler memory,
+        # which a small box does not have. Manual only, and never a release.
+        description: 'Measure the 20k Vault scan'
+        type: boolean
+        default: false
       build_calls:
         # A calls-enabled binary for the owner to try, built by hand and never
         # attached to a release. Off unless a person asks for it.
@@ -2451,4 +2458,36 @@ jobs:
           path: |
             dist/uno-calls.exe
             dist/LICENSE-calls.txt
+          retention-days: 7
+
+  # Manual dispatch only. This measures the shipped scan path on 20,000 rows with
+  # the network stubbed, and uploads the log; it is a measurement, not a check the
+  # suite runs, so the test itself lives behind `//go:build measure` and no push,
+  # pull request, tag or release ever starts this job.
+  measure-scan:
+    name: Vault scan measurement (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.measure_scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      # `go test -run` with no matching test exits 0, which would report a
+      # measurement that never ran as a success. The file is checked first.
+      - name: The measurement is in this tree
+        run: |
+          if [ ! -f internal/tg/scan_measure_20k_test.go ]; then
+            echo "internal/tg/scan_measure_20k_test.go is not in this tree" >&2
+            exit 1
+          fi
+      - name: Measure the 20k scan
+        run: |
+          set -o pipefail
+          go test -tags measure ./internal/tg -run TestMeasureVaultScan20k -v -timeout 30m 2>&1 | tee vault-scan-20k.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vault-scan-20k
+          path: vault-scan-20k.log
           retention-days: 7

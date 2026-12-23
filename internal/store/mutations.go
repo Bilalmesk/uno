@@ -10,17 +10,28 @@ import (
 // and folder alone. An incoming item only increases unread if it advances
 // the latest message and has not already been read.
 func (s *Store) TouchDialog(peerKey string, topMessage int, orderTS int64, incUnread int) error {
+	return s.TouchDialogMention(peerKey, topMessage, orderTS, incUnread, 0)
+}
+
+// TouchDialogMention is TouchDialog for a message that mentions the reader. The
+// @ count only arrives with a whole dialog snapshot, so a mention that lands
+// while the app is open would otherwise go unmarked until the next refresh. It
+// takes the same guard as the unread count: a mention in a message at or behind
+// the confirmed read cursor is not new.
+func (s *Store) TouchDialogMention(peerKey string, topMessage int, orderTS int64, incUnread, incMention int) error {
 	_, err := s.db.Exec(`
-INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts)
-VALUES (?, 0, ?, ?, 0, ?)
+INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, unread_mentions)
+VALUES (?, 0, ?, ?, 0, ?, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   top_message = MAX(dialogs.top_message, excluded.top_message),
   order_ts    = CASE WHEN excluded.order_ts > dialogs.order_ts
                       AND (excluded.top_message > dialogs.top_message OR excluded.top_message < 0 OR dialogs.order_ts = 0)
                     THEN excluded.order_ts ELSE dialogs.order_ts END,
   unread      = CASE WHEN excluded.unread > 0 AND excluded.top_message > MAX(dialogs.top_message, dialogs.read_inbox)
-                     THEN dialogs.unread + excluded.unread ELSE dialogs.unread END`,
-		peerKey, maxInt(incUnread, 0), topMessage, orderTS)
+                     THEN dialogs.unread + excluded.unread ELSE dialogs.unread END,
+  unread_mentions = CASE WHEN excluded.unread_mentions > 0 AND excluded.top_message > MAX(dialogs.top_message, dialogs.read_inbox)
+                     THEN dialogs.unread_mentions + excluded.unread_mentions ELSE dialogs.unread_mentions END`,
+		peerKey, maxInt(incUnread, 0), topMessage, orderTS, maxInt(incMention, 0))
 	return err
 }
 
@@ -46,9 +57,10 @@ func (s *Store) SetReadOutbox(peerKey string, maxID int) error {
 	return err
 }
 
-// ClearUnread marks a chat as read in the local cache.
+// ClearUnread marks a chat as read in the local cache. A read chat has no
+// unread mentions left: the @ badge is drawn from the same row.
 func (s *Store) ClearUnread(peerKey string) error {
-	_, err := s.db.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, read_inbox = MAX(read_inbox, top_message) WHERE peer_key = ?`, peerKey)
+	_, err := s.db.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, unread_mentions = 0, read_inbox = MAX(read_inbox, top_message) WHERE peer_key = ?`, peerKey)
 	return err
 }
 
@@ -70,6 +82,11 @@ func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 	var autoDelete bool
 	err = tx.QueryRow(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ? RETURNING auto_delete`, peerKey, msgID).Scan(&autoDelete)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	// A pin is a pointer to a message. Once the message is gone the bar must go
+	// with it, or tapping it says the message is no longer in the cache.
+	if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, msgID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -179,6 +196,9 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 		if _, err = tx.Exec("DELETE FROM messages"+filter, args...); err != nil {
 			return err
 		}
+		if _, err = tx.Exec("UPDATE dialogs SET pinned_message = 0 WHERE pinned_message IN (?"+strings.Repeat(",?", n-1)+")", args...); err != nil {
+			return err
+		}
 		ids = ids[n:]
 	}
 	if err := tx.Commit(); err != nil {
@@ -234,6 +254,9 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 	switch {
 	case err == nil:
 		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, msgID); err != nil {
 			return false, err
 		}
 	case errors.Is(err, sql.ErrNoRows):

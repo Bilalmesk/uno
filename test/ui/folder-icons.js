@@ -1,10 +1,19 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
-// Folder icons (#415). Every custom folder is drawn with something: the icon
-// set here, then the emoticon Telegram synced, then a plain folder. The choice
-// is local, per profile, and tied to the folder it was made for - and nothing
-// here ever writes to the Telegram filter.
+// Folder icons (#415). Every folder in the rail is drawn with something, and no
+// two of them are drawn with the same thing when their meaning differs.
+//
+// The folders Telegram supplies - Unread, Personal, Bots, Groups, Channels -
+// arrive as ordinary filters with no emoticon, which is why every one of them
+// used to be drawn as the same plain folder: a rail of identical rows says
+// nothing about what any of them holds. Their meaning is read from the filter's
+// own switches, not from its title, which is whatever language the folder was
+// activated in. A folder whose rules name no meaning still gets a mark of its
+// own from the palette, handed out so two folders do not share one; a folder a
+// person has set by hand keeps that drawing, remembered per folder and per
+// profile, and "Use Telegram icon" gives it back. Nothing here ever writes to
+// the Telegram filter.
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -12,28 +21,176 @@ const puppeteer = require('puppeteer-core');
     defaultViewport: { width: 1120, height: 820 },
     args: ['--no-sandbox', '--disable-gpu'],
   });
-  const page = await browser.newPage();
-  if (process.env.UNO_FOLDER_COMPACT_AR === '1') {
-    await page.setViewport({ width: 430, height: 560 });
-    await page.evaluateOnNewDocument(() => localStorage.setItem('uno-lang', 'ar'));
-  }
+
+  const dialog = (key, title, order) => ({
+    peer: { key, title, kind: 'user' },
+    dialog: { peer_key: key, order_ts: order, folder: 0, unread: 0 },
+  });
+  const dialogs = [dialog('user:1', 'One', 100), dialog('user:2', 'Two', 90)];
+
+  // What Telegram sends for an account with its recommended folders activated,
+  // beside two folders of its own. "شخصي" is Telegram's Personal folder with the
+  // title the account activated it under: the icon has to come from the rules,
+  // because the title says nothing in a language the app reads.
+  const filtersFor = () => ([
+    { id: 12, title: 'Home', emoticon: '🏠', contacts: true },
+    { id: 0 },
+    { id: 41, title: 'Unread', exclude_read: true },
+    { id: 42, title: 'شخصي', contacts: true },
+    { id: 43, title: 'Bots', bots: true },
+    { id: 44, title: 'Groups', groups: true },
+    { id: 45, title: 'Channels', broadcasts: true },
+    // A folder of its own with no meaning in its rules: two of them have to
+    // come out with two different marks.
+    { id: 40, title: 'Shared', include: ['user:1'] },
+    { id: 47, title: 'Family', include: ['user:2'] },
+    // A flag is not an Extended_Pictographic, so it is not drawn as text: the
+    // folder falls back to what it means rather than vanishing.
+    { id: 15, title: 'Morocco', emoticon: '🇲🇦', contacts: true },
+    // A new folder with no rules at all.
+    { id: 46, title: 'New folder' },
+  ]);
+
+  // The icon a folder is drawn with, as the page drew it: the key of the path
+  // set, or the emoticon it was given as text.
+  const iconOf = (page, id) => page.evaluate((tab) => {
+    const chip = document.querySelector(`#folders [data-folder="${tab}"]`);
+    const glyph = chip?.querySelector('.folder-icon');
+    if (!glyph) return null;
+    const svg = glyph.querySelector('path');
+    return {
+      svg: glyph.dataset.folderIcon || '',
+      emoji: glyph.textContent || '',
+      path: svg ? svg.getAttribute('d') : '',
+      drawn: glyph.getBoundingClientRect().width > 0 && getComputedStyle(glyph).display !== 'none',
+    };
+  }, id);
+
   try {
+    // 1. Every folder in the rail, at both widths and in both languages.
+    for (const [lang, width] of [['en', 1120], ['ar', 1120], ['en', 430], ['ar', 430]]) {
+      const name = `${lang} ${width}`;
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+      let filters = filtersFor();
+      await page.setViewport({ width, height: width < 900 ? 560 : 820 });
+      await page.evaluateOnNewDocument((code) => localStorage.setItem('uno-lang', code), lang);
+      await page.setRequestInterception(true);
+      page.on('request', (req) => {
+        if (new URL(req.url()).pathname !== '/api/dialogs') return req.continue();
+        return req.respond({
+          contentType: 'application/json',
+          body: JSON.stringify({ dialogs, chat_folders: { filters } }),
+        });
+      });
+      await page.goto(process.argv[2] || 'http://127.0.0.1:8947/', { waitUntil: 'networkidle2' });
+      await page.waitForSelector('#folders [data-folder="telegram:40"]');
+      assert.deepEqual(errors, [], `${name} raised no page error: ${errors.join(' | ')}`);
+
+      // The folders Telegram supplies are told apart by what they are.
+      assert.equal((await iconOf(page, 'telegram:41')).svg, 'unread', `${name}: Unread`);
+      assert.equal((await iconOf(page, 'telegram:42')).svg, 'person', `${name}: Personal, titled in Arabic`);
+      assert.equal((await iconOf(page, 'telegram:43')).svg, 'bot', `${name}: Bots`);
+      assert.equal((await iconOf(page, 'telegram:44')).svg, 'groups', `${name}: Groups`);
+      assert.equal((await iconOf(page, 'telegram:45')).svg, 'channels', `${name}: Channels`);
+      // A synced emoticon still wins over the meaning, and a flag that cannot
+      // be drawn falls through to it instead of leaving the row blank.
+      assert.equal((await iconOf(page, 'telegram:12')).emoji, '🏠', `${name}: a synced emoticon is drawn as itself`);
+      assert.equal((await iconOf(page, 'telegram:15')).svg, 'person', `${name}: a flag falls through to the meaning`);
+      // A folder of the account's own is marked, and two of them differ.
+      const shared = await iconOf(page, 'telegram:40');
+      const family = await iconOf(page, 'telegram:47');
+      assert.ok(shared.svg && family.svg, `${name}: a folder with no meaning is still drawn: ${JSON.stringify([shared, family])}`);
+      assert.notEqual(shared.svg, family.svg, `${name}: two folders of the account's own are not the same mark`);
+      // A new folder is a plain folder, and it is never blank.
+      assert.equal((await iconOf(page, 'telegram:46')).svg, 'folder', `${name}: a new folder`);
+      // The app's own tabs keep their own glyphs.
+      assert.equal((await iconOf(page, 'all')).svg, 'all', `${name}: All`);
+      assert.equal((await iconOf(page, 'archive')).svg, 'archive', `${name}: Archive`);
+
+      // Every icon is a real drawing, not an empty path: a missing key would
+      // leave a chip with a box and no picture.
+      const drawn = await page.$$eval('#folders .chip', (chips) => chips.map((chip) => {
+        const glyph = chip.querySelector('.folder-icon');
+        if (!glyph) return { name: '', tab: chip.dataset.folder };
+        const box = glyph.getBoundingClientRect();
+        const path = glyph.querySelector('path');
+        return {
+          tab: chip.dataset.folder,
+          name: glyph.dataset.folderIcon || glyph.textContent,
+          path: path ? path.getAttribute('d') : '',
+          width: Math.round(box.width),
+          display: getComputedStyle(glyph).display,
+        };
+      }));
+      assert.ok(drawn.length >= 10, `${name}: every chip has an icon: ${drawn.length}`);
+      for (const glyph of drawn) {
+        assert.ok(glyph.name, `${name}: an icon has a name: ${JSON.stringify(glyph)}`);
+        assert.ok(glyph.width > 0 && glyph.display !== 'none', `${name}: the icon is painted: ${JSON.stringify(glyph)}`);
+        if (!/\p{Extended_Pictographic}/u.test(glyph.name)) {
+          assert.ok(glyph.path && glyph.path.length > 8, `${name}: ${glyph.name} has a drawing`);
+        }
+      }
+
+      // The marks the rail draws are all offered in the picker, so nothing on
+      // screen is an icon a person cannot also choose.
+      await page.evaluate(() => {
+        const chip = document.querySelector('#folders [data-folder="telegram:43"]');
+        chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }));
+      });
+      await page.waitForSelector('#folder-menu:not([hidden])');
+      await page.click('#folder-menu [data-folder-action="icon"]');
+      await page.waitForSelector('#folder-icon[open]');
+      const offered = await page.$$eval('#folder-icon-grid [data-icon]', (els) => els.map((el) => el.dataset.icon));
+      const onRail = [...new Set(drawn.filter((glyph) => glyph.tab.startsWith('telegram:'))
+        .map((glyph) => glyph.name))].filter((key) => !/\p{Extended_Pictographic}/u.test(key));
+      for (const key of onRail) assert.ok(offered.includes(key), `${name}: the picker offers ${key}: ${JSON.stringify(offered)}`);
+      assert.equal(new Set(offered).size, offered.length, `${name}: the palette has no repeats`);
+      // The picker opens on the folder's own drawing, marked as the drawing
+      // rather than as a choice.
+      assert.equal(await page.$eval('#folder-icon-grid [data-icon="bot"]', (el) => el.dataset.default), 'true',
+        `${name}: the folder's own icon is marked in the picker`);
+      assert.equal(await page.$eval('#folder-icon-grid [data-icon="bot"]', (el) => el.getAttribute('aria-pressed')), 'false',
+        `${name}: and it is not reported as a choice`);
+      await page.keyboard.press('Escape');
+
+      // The name and the icon still sit on one axis in both directions: the
+      // icon leads the row in the interface's direction. The compact rail draws
+      // the icon alone, so there the icon is what the row is.
+      const sides = await page.evaluate(() => {
+        const chip = document.querySelector('#folders [data-folder="telegram:43"]');
+        const label = chip.querySelector('.folder-label');
+        const glyph = chip.querySelector('.folder-icon');
+        return {
+          label: Math.round(label.getBoundingClientRect().left),
+          glyph: Math.round(glyph.getBoundingClientRect().left),
+          labelShown: getComputedStyle(label).display !== 'none',
+          glyphShown: getComputedStyle(glyph).display !== 'none',
+          rtl: getComputedStyle(document.documentElement).direction === 'rtl',
+        };
+      });
+      assert.equal(sides.rtl, lang === 'ar', `${name}: the interface direction is the one asked for`);
+      assert.equal(sides.glyphShown, true, `${name}: the icon is drawn at this width: ${JSON.stringify(sides)}`);
+      if (width >= 900) {
+        assert.equal(sides.glyph < sides.label, lang === 'en', `${name}: the icon leads the row: ${JSON.stringify(sides)}`);
+      } else {
+        assert.equal(sides.labelShown, false, `${name}: the compact rail draws the icon alone: ${JSON.stringify(sides)}`);
+      }
+      assert.deepEqual(errors, [], `${name} still raised no page error`);
+
+      await context.close();
+    }
+
+    // 2. The picker, on one page: a choice is remembered, and it is the folder's
+    // to keep.
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
     const writes = [];
-    const dialog = (key, title, order) => ({
-      peer: { key, title, kind: 'user' },
-      dialog: { peer_key: key, order_ts: order, folder: 0, unread: 0 },
-    });
-    const dialogs = [dialog('user:1', 'One', 100), dialog('user:2', 'Two', 90)];
-    let filters = [
-      { id: 12, title: 'Home', emoticon: '🏠', contacts: true },
-      { id: 0 },
-      { id: 40, title: 'Shared', include: ['user:1'] },
-      // A flag is not an Extended_Pictographic, so it is not drawn as text: the
-      // folder has to fall back rather than vanish.
-      { id: 15, title: 'Morocco', emoticon: '🇲🇦', contacts: true },
-    ];
+    let filters = filtersFor();
     await page.setRequestInterception(true);
     page.on('request', (req) => {
       const path = new URL(req.url()).pathname;
@@ -44,66 +201,52 @@ const puppeteer = require('puppeteer-core');
         body: JSON.stringify({ dialogs, chat_folders: { filters } }),
       });
     });
-    await page.goto(process.argv[2] || 'http://127.0.0.1:8901/', { waitUntil: 'networkidle2' });
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8947/', { waitUntil: 'networkidle2' });
     await page.waitForSelector('#folders [data-folder="telegram:40"]');
 
-    const icon = (tab) => page.evaluate((id) => {
-      const chip = document.querySelector(`#folders [data-folder="${id}"]`);
-      const glyph = chip?.querySelector('.folder-icon');
-      if (!glyph) return null;
-      return { svg: glyph.dataset.folderIcon || '', emoji: glyph.textContent || '' };
-    }, tab);
+    const openPicker = async (id) => {
+      await page.evaluate((tab) => {
+        const chip = document.querySelector(`#folders [data-folder="${tab}"]`);
+        chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }));
+      }, id);
+      await page.waitForSelector('#folder-menu:not([hidden])');
+      await page.click('#folder-menu [data-folder-action="icon"]');
+      await page.waitForSelector('#folder-icon[open]');
+    };
 
-    // 1. Every custom folder is drawn, with or without a synced emoticon.
-    assert.deepEqual(await icon('telegram:12'), { svg: '', emoji: '🏠' }, 'a synced emoticon is drawn as itself');
-    assert.deepEqual(await icon('telegram:40'), { svg: 'folder', emoji: '' }, 'a folder with nothing gets a plain folder');
-    assert.deepEqual(await icon('telegram:15'), { svg: 'folder', emoji: '' }, 'a flag falls back to the plain folder');
-    assert.deepEqual(await icon('all'), { svg: 'all', emoji: '' }, 'the built-in tabs keep their own glyphs');
-
-    // 2. The picker is offered for a Telegram folder and writes only here.
-    await page.evaluate(() => {
-      const chip = document.querySelector('#folders [data-folder="telegram:40"]');
-      chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }));
-    });
-    await page.waitForSelector('#folder-menu:not([hidden])');
-    const actions = await page.$$eval('#folder-menu [data-folder-action]', (els) => els.map((el) => el.dataset.folderAction));
-    assert.ok(actions.includes('icon'), `the menu offers the icon picker: ${JSON.stringify(actions)}`);
-    assert.equal(actions[actions.length - 1], 'settings', 'settings stays last so the keyboard path does not move');
-    await page.click('#folder-menu [data-folder-action="icon"]');
-    await page.waitForSelector('#folder-icon[open]');
+    await openPicker('telegram:40');
     const grid = await page.$$eval('#folder-icon-grid [data-icon]', (els) => els.map((el) => el.dataset.icon));
-    assert.equal(grid.length, 10, `the palette is the whole set: ${JSON.stringify(grid)}`);
+    for (const meaning of ['unread', 'person', 'people', 'bot', 'groups', 'channels']) {
+      assert.ok(grid.includes(meaning), `the palette offers ${meaning}: ${JSON.stringify(grid)}`);
+    }
+    const actions = await page.$$eval('#folder-menu [data-folder-action]', (els) => els.map((el) => el.dataset.folderAction));
+    assert.equal(actions[actions.length - 1], 'settings', 'settings stays last so the keyboard path does not move');
 
     // 3. Choosing an icon draws it on the chip and survives a reload.
     const focusedIcon = () => page.evaluate(() => document.activeElement.dataset.icon || '');
-    for (const [key, name] of [['Space', 'bell'], ['Enter', 'star']]) {
-      await page.focus(`#folder-icon-grid [data-icon="${name}"]`);
+    for (const [key, iconName] of [['Space', 'bell'], ['Enter', 'star']]) {
+      await page.focus(`#folder-icon-grid [data-icon="${iconName}"]`);
       await page.keyboard.press(key);
-      assert.equal(await focusedIcon(), name, `${key} keeps focus on the activated option`);
+      assert.equal(await focusedIcon(), iconName, `${key} keeps focus on the activated option`);
     }
-    assert.deepEqual(await icon('telegram:40'), { svg: 'star', emoji: '' }, 'the chosen icon is drawn');
-    const pressed = await page.$eval('#folder-icon-grid [data-icon="star"]', (el) => el.getAttribute('aria-pressed'));
-    assert.equal(pressed, 'true', 'the choice is announced, not only coloured');
+    assert.equal((await iconOf(page, 'telegram:40')).svg, 'star', 'the chosen icon is drawn');
+    assert.equal(await page.$eval('#folder-icon-grid [data-icon="star"]', (el) => el.getAttribute('aria-pressed')), 'true',
+      'the choice is announced, not only coloured');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForSelector('#folders [data-folder="telegram:40"]');
-    assert.deepEqual(await icon('telegram:40'), { svg: 'star', emoji: '' }, 'the choice is still there after a reload');
+    assert.equal((await iconOf(page, 'telegram:40')).svg, 'star', 'the choice is still there after a reload');
 
-    // 4. "Use Telegram icon" gives the folder back to Telegram's own icon.
-    await page.evaluate(() => {
-      const chip = document.querySelector('#folders [data-folder="telegram:12"]');
-      chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }));
-    });
-    await page.waitForSelector('#folder-menu:not([hidden])');
-    await page.click('#folder-menu [data-folder-action="icon"]');
-    await page.waitForSelector('#folder-icon[open]');
+    // 4. "Use Telegram icon" gives the folder back what it means, not a plain
+    // folder: a Bots folder returns to the robot.
+    await openPicker('telegram:43');
     assert.equal(await page.$eval('#folder-icon-telegram', (el) => el.disabled), true,
       'there is nothing to undo for a folder that has no local icon');
-    await page.click('#folder-icon-grid [data-icon="bell"]');
-    assert.deepEqual(await icon('telegram:12'), { svg: 'bell', emoji: '' }, 'a synced emoticon can be overridden');
+    await page.click('#folder-icon-grid [data-icon="heart"]');
+    assert.equal((await iconOf(page, 'telegram:43')).svg, 'heart', 'a meaning can be overridden');
     await page.focus('#folder-icon-telegram');
     await page.keyboard.press('Enter');
     assert.equal(await focusedIcon(), grid[0], 'disabling the active action returns focus to the choices');
-    assert.deepEqual(await icon('telegram:12'), { svg: '', emoji: '🏠' }, 'and given back to Telegram');
+    assert.equal((await iconOf(page, 'telegram:43')).svg, 'bot', 'and given back to what the folder means');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#folder-icon').open);
 
@@ -112,28 +255,29 @@ const puppeteer = require('puppeteer-core');
     filters = [{ id: 0 }, { id: 40, title: 'Recreated', include: ['user:1'] }];
     await page.evaluate(() => handleEvent('folders', null));
     await page.waitForFunction(() => document.querySelector('[data-folder="telegram:40"]')?.title === 'Recreated');
-    assert.deepEqual(await icon('telegram:40'), { svg: 'folder', emoji: '' },
-      'a reused folder id does not inherit the old folder\'s icon');
+    const recreated = await iconOf(page, 'telegram:40');
+    assert.ok(recreated.svg && recreated.svg !== 'star', `a reused folder id does not inherit the old folder's icon: ${JSON.stringify(recreated)}`);
 
     // 6. Reset clears every icon this profile set, and only then is it enabled.
-    filters = [{ id: 12, title: 'Home', emoticon: '🏠', contacts: true }, { id: 0 }, { id: 40, title: 'Shared', include: ['user:1'] }];
+    // What each folder draws without a choice is what it has to go back to.
+    filters = filtersFor();
     await page.evaluate(() => handleEvent('folders', null));
     await page.waitForFunction(() => document.querySelector('[data-folder="telegram:40"]')?.title === 'Shared');
-    await page.evaluate(() => {
-      const chip = document.querySelector('#folders [data-folder="telegram:12"]');
-      chip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }));
-    });
-    await page.waitForSelector('#folder-menu:not([hidden])');
-    await page.click('#folder-menu [data-folder-action="icon"]');
-    await page.waitForSelector('#folder-icon[open]');
-    await page.click('#folder-icon-grid [data-icon="heart"]');
-    assert.deepEqual(await icon('telegram:12'), { svg: 'heart', emoji: '' }, 'a second folder can be set too');
+    await openPicker('telegram:41');
+    await page.click('#folder-icon-grid [data-icon="gift"]');
+    assert.equal((await iconOf(page, 'telegram:41')).svg, 'gift', 'a second folder can be set too');
     await page.focus('#folder-icon-reset');
     await page.keyboard.press('Enter');
     assert.equal(await focusedIcon(), grid[0], 'disabling the active action returns focus to the choices');
-    assert.deepEqual(await icon('telegram:12'), { svg: '', emoji: '🏠' }, 'reset gives every folder back its own icon');
-    assert.deepEqual(await icon('telegram:40'), { svg: 'folder', emoji: '' }, 'including the one with no emoticon');
+    assert.equal((await iconOf(page, 'telegram:41')).svg, 'unread', 'reset gives a folder back what it means');
+    assert.equal((await iconOf(page, 'telegram:43')).svg, 'bot', 'including the one that was set by hand earlier');
+    assert.equal((await iconOf(page, 'telegram:44')).svg, 'groups', 'and the ones that were never set');
+    const shared = await iconOf(page, 'telegram:40');
+    assert.ok(shared.svg && shared.svg !== 'star' && shared.svg !== 'gift',
+      `a folder of the account's own goes back to its mark: ${JSON.stringify(shared)}`);
     assert.equal(await page.$eval('#folder-icon-reset', (el) => el.disabled), true, 'and there is nothing left to reset');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#folder-icon').open);
 
     // 7. Nothing in any of this talked to Telegram.
     assert.deepEqual(writes, [], `no write reached the core: ${JSON.stringify(writes)}`);
@@ -156,7 +300,6 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(errors, [], `no page errors: ${errors.join(' | ')}`);
     console.log('folder-icons: ok');
   } finally {
-    await page.close();
     await browser.close();
   }
 })().catch((e) => { console.error(e); process.exit(1); });

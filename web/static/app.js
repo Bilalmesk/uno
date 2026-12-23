@@ -18924,20 +18924,22 @@ function bindApp() {
     const box = $('#messages');
     if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
     if (box.scrollTop < 120) loadOlder();
-    // Coming back down into rows the window had dropped: they are drawn again
-    // from memory, so the reader never sees a hole. At the bottom that means
-    // the newest message, not one page of them - a single page leaves the last
-    // row undrawn and no further scroll event comes to fetch it, which is what
-    // a jump to the bottom showed after the window was bounded at 250 rows.
+    // The bottom of the current DOM window is not the end of history.
+    // Extend one contiguous page, not the entire remaining memory cache.
+    // Trimming the head must not move the reader past unread intermediate rows.
+    // Explicit Latest uses its own bounded render below.
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
-      appendWindow(state.memTo, state.messages.length);
+      const anchors = visibleMessageAnchors(box);
+      appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
+      restoreMessageAnchor(box, anchors);
     }
     // Reaching the bottom of a bounded jump window asks the core for the
     // messages newer than the newest loaded row, so scrolling down from an
     // unread landing walks toward the newest messages instead of stalling at
     // the window's edge.
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
-    $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+    const memoryEnd = state.memTo >= state.messages.length;
+    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
+    $('#jump').hidden = memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160;
     paintJumpOffset();
     scanVisibleUnread();
   });

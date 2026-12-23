@@ -1140,6 +1140,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             PENDING_STATES.append(state)
             publish("state", state)
             return self._json({"queued": len(PENDING_STATES)})
+        if route == '/test/live-dialog-reset' and MODE == 'app-live':
+            # The runner retries a harness against the same fixture process.
+            # Reset only this mode's synthetic live dialog between attempts.
+            STATS.pop("live_dialog", None)
+            STATS.pop("live_lists", None)
+            return self._json({"reset": True})
         if route == '/test/live-dialog':
             # Test-only: the chat the live message will land in. The harness
             # asks for it after it has asserted the chat is not there yet.

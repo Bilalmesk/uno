@@ -33,6 +33,11 @@ func TestAScanReportsEachPageWhileItRuns(t *testing.T) {
 		if progress == nil {
 			t.Fatal("the route asked for a scan with no way to report")
 		}
+		// The real scan saves a page's place before it reports the page, which
+		// is what lets the report say whether pressing again would continue.
+		if err := st.PutKV("vault-scan-cursor:"+peer, "201:0:300"); err != nil {
+			t.Fatal(err)
+		}
 		progress(100)
 		progress(200)
 		return 200, nil
@@ -64,10 +69,10 @@ func TestAScanReportsEachPageWhileItRuns(t *testing.T) {
 			t.Fatalf("report %d = %+v, want peer channel:7 scanned %v", i, got[i], want)
 		}
 	}
-	// The report says whether pressing again would continue rather than start
-	// over; this fixture's scan has no checkpoint, so it must say it would not.
-	if resumable, ok := got[0]["resumable"].(bool); !ok || resumable {
-		t.Fatalf("a scan with no checkpoint reported resumable=%v", got[0]["resumable"])
+	// The first report already says pressing again would continue, because the
+	// page's place is saved before the page is reported.
+	if resumable, ok := got[0]["resumable"].(bool); !ok || !resumable {
+		t.Fatalf("the report after a saved page did not say it could continue: %v", got[0]["resumable"])
 	}
 
 	var payload map[string]any

@@ -197,9 +197,6 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			// reached the end. Leave the watermark where it was.
 			return scanned, fmt.Errorf("Telegram did not return an older Vault history page; try again")
 		}
-		if progress != nil {
-			progress(scanned)
-		}
 		// The limit caps the number of rows, not the history. An advancing
 		// short page can have older eligible rows after it. Stop here only
 		// when there can be no integer ID strictly between the two bounds.
@@ -207,6 +204,14 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		// that dies here resumes at the next page rather than at the top.
 		if err := m.saveResumeCursor(peerKey, lastID, minID, newest); err != nil {
 			return scanned, err
+		}
+		// Reported after the save, never before: the report says whether
+		// pressing again would continue, and a report that runs first would say
+		// "no" for a page whose place is saved a moment later. A scan cut off
+		// between the two would then have told the reader the opposite of what
+		// the paused answer tells them.
+		if progress != nil {
+			progress(scanned)
 		}
 		if lastID-minID == 1 {
 			break

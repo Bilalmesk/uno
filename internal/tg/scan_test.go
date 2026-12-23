@@ -559,3 +559,36 @@ func TestAStaleCursorIsNotResumed(t *testing.T) {
 		t.Fatalf("a stale cursor was resumed: the scan asked for %v first, want 0", got)
 	}
 }
+
+// A page is reported only after its place is saved. The report tells the reader
+// whether pressing again would continue, so a report that ran first would say
+// "no" for a page whose place is saved a moment later - and a scan cut off in
+// between would have told them the opposite of what the paused answer says.
+func TestAPageIsReportedAfterItsPlaceIsSaved(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := &Manager{st: st}
+	var mu sync.Mutex
+	var asked []int
+	top := 300
+	fetch := scanFetcher(&top, &asked, &mu)
+	var reports []string
+	_, err = m.scanPages(context.Background(), "chat:9", 0, fetch, func(int) {
+		raw, _ := st.GetKV(scanCursorKey("chat:9"))
+		reports = append(reports, raw)
+	})
+	if err != nil {
+		t.Fatalf("the scan failed: %v", err)
+	}
+	if len(reports) < 2 {
+		t.Fatalf("the scan reported %d pages, want one per page", len(reports))
+	}
+	for i, raw := range reports {
+		if raw == "" {
+			t.Fatalf("report %d fired before the page's place was saved", i)
+		}
+	}
+}

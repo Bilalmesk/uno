@@ -149,7 +149,9 @@ MESSAGES = [
   # A video and a voice note, so playback is exercised: the card has to turn
   # into a real player, and the player has to load the URL the core hands out.
   msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4", "thumb_type": "m"}'),
-  msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2}'),
+  # A voice note arrives with the envelope its sender measured, so this one
+  # carries one: the shape on the bubble is these bytes, not a drawing.
+  msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2, "waveform": "AQYMEhYaHR8fHhwZFRAKBAIIDhMXGx0fHx4bGBQOCQMECg8UGRweHx8dGhcSDQcBBQsRFhodHh8eHBoVEQsF"}'),
 ]
 
 # The quote jump's fixture: a long history served in pages, a reply whose

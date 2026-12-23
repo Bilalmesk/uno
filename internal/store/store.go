@@ -1189,10 +1189,16 @@ func (s *Store) WipeAccount() error {
 	// go before the groups they reference.
 	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services", "join_requests",
 		"vault_duplicate_members", "vault_duplicate_verified", "vault_duplicate_slot_generation", "vault_duplicate_groups",
-		"vault_matches", "vault_items", "vault_scans", "downloads"} {
+		"vault_matches", "vault_items", "vault_scans", "downloads", "stand_in_removals"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}
+	}
+	// A cursor outlives vault_scans in kv unless it is removed explicitly. It
+	// contains a peer's scan state and must never resume in a reused store.
+	// Keep unrelated KV (device/local preferences) intact.
+	if _, err := tx.Exec(`DELETE FROM kv WHERE k GLOB 'vault-scan-cursor:*'`); err != nil {
+		return fmt.Errorf("wipe Vault scan cursors: %w", err)
 	}
 	return tx.Commit()
 }

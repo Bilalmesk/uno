@@ -287,10 +287,12 @@ function serve() {
 
     await page.evaluate(() => closeViewer(false));
     await sleep(200);
+    // The row asks for the picture itself now, so the asks are read from the
+    // moment the chat opens rather than from the moment the page opens.
+    requests.length = 0;
     await page.evaluate(() => openPeer('user:3'));
     await page.waitForSelector('#messages .msg[data-id="907"]');
     await sleep(600);
-    requests.length = 0;
     await page.evaluate(() => openViewer(state.messages.find(m => m.msg_id === 907)));
     await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'failed');
     const stale = await nav();

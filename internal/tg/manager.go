@@ -442,6 +442,7 @@ func (m *Manager) Start() {
 	// edit in a supergroup and a read receipt from either all arrive through
 	// the channel updates, and registering only the private handlers is why
 	// groups and channels never updated live.
+	m.dispatcher.OnMessageID(m.onMessageID)
 	m.dispatcher.OnAnyNewMessage(m.onAnyNewMessage)
 	m.dispatcher.OnAnyEditMessage(m.onAnyEditMessage)
 	m.dispatcher.OnWebPage(func(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {

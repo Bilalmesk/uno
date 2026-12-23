@@ -66,57 +66,69 @@ func TestPurgeStandInsDropsWhatAPreviousRunLeft(t *testing.T) {
 	}
 }
 
-// The removal of a stand-in has to outlive the row and the in-memory map, or a
-// restart brings the message back. The record is keyed by what the arriving copy
-// can still be recognised by: the chat, the text, and a time close to the local
-// row's own clock.
-func TestStandInRemovalIsRecordedAndConsumed(t *testing.T) {
+// The removal of a stand-in is keyed on the exact id Telegram reported for that
+// send and on nothing else. Two sends with the same text a second apart cannot be
+// told apart by their text, so a removal never matches on it: a message that
+// reappears is visible, and a message hidden that the reader kept is not.
+func TestStandInRemovalIsKeyedOnTheExactID(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "uno.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	if err := st.RecordStandInRemoval("user:4", "sent before the id came", 1000); err != nil {
+	if err := st.RecordStandInRemoval("user:4", "OK", 1000, 41); err != nil {
 		t.Fatal(err)
 	}
-	// A different chat, a different text, or a copy far outside the window is
-	// not the message that was removed.
-	for _, miss := range []struct {
-		peer, text string
-		ts         int64
-	}{
-		{"user:5", "sent before the id came", 1002},
-		{"user:4", "something else", 1002},
-		{"user:4", "sent before the id came", 5000},
-	} {
-		got, err := st.TakeStandInRemoval(miss.peer, miss.text, miss.ts)
-		if err != nil || got {
-			t.Fatalf("%+v matched a removal it is not: %t %v", miss, got, err)
-		}
+	// Another send with the same text and a nearby time is not this message.
+	if got, err := st.TakeStandInRemoval("user:4", 42); err != nil || got {
+		t.Fatalf("another id matched the removal: %t %v", got, err)
 	}
-	// The copy that is the same message matches once, and only once: a record
-	// left behind would drop a later message with the same text.
-	got, err := st.TakeStandInRemoval("user:4", "sent before the id came", 1003)
-	if err != nil || !got {
-		t.Fatalf("the copy did not match its removal: %t %v", got, err)
+	if got, err := st.TakeStandInRemoval("user:4", 41); err != nil || !got {
+		t.Fatalf("the removed message's own copy did not match: %t %v", got, err)
 	}
-	again, err := st.TakeStandInRemoval("user:4", "sent before the id came", 1003)
-	if err != nil || again {
-		t.Fatalf("the removal was not consumed: %t %v", again, err)
+	// Consumed once, so a later copy is not swallowed.
+	if got, err := st.TakeStandInRemoval("user:4", 41); err != nil || got {
+		t.Fatalf("the removal was not consumed: %t %v", got, err)
 	}
 
-	// Old records go, so a chat watched for months does not accumulate them.
-	// A record made two days ago, which is what an old one looks like.
-	if _, err := st.db.Exec(`INSERT INTO stand_in_removals (peer_key, text, ts, removed_at) VALUES ('user:6', 'old', 10, ?)`,
+	// A removal recorded before the id arrived suppresses nothing until the id
+	// is written into it, and then suppresses exactly that id.
+	if err := st.RecordStandInRemoval("user:4", "", 2000, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.TakeStandInRemoval("user:4", 51); err != nil || got {
+		t.Fatalf("a removal with no id suppressed a copy: %t %v", got, err)
+	}
+	upgraded, err := st.UpgradeStandInRemoval("user:4", "", 2000, 51)
+	if err != nil || !upgraded {
+		t.Fatalf("the record was not upgraded: %t %v", upgraded, err)
+	}
+	if got, err := st.TakeStandInRemoval("user:4", 51); err != nil || !got {
+		t.Fatalf("the upgraded record did not match: %t %v", got, err)
+	}
+	// Upgrading a record that already carries an id changes nothing.
+	if err := st.RecordStandInRemoval("user:4", "kept", 3000, 61); err != nil {
+		t.Fatal(err)
+	}
+	if upgraded, err := st.UpgradeStandInRemoval("user:4", "kept", 3000, 62); err != nil || upgraded {
+		t.Fatalf("a record with an id was rewritten: %t %v", upgraded, err)
+	}
+
+	// Old records go, so a chat watched for months does not accumulate them -
+	// including the ones whose id never arrived.
+	if _, err := st.db.Exec(`INSERT INTO stand_in_removals (peer_key, text, ts, real_id, removed_at) VALUES ('user:6', 'old', 10, 0, ?)`,
 		time.Now().Add(-48*time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PruneStandInRemovals(time.Now().Add(-time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	gone, err := st.TakeStandInRemoval("user:6", "old", 10)
-	if err != nil || gone {
-		t.Fatalf("a pruned record still matched: %t %v", gone, err)
+	var left int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM stand_in_removals WHERE peer_key = 'user:6'`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("a pruned record survived: %d", left)
 	}
 }

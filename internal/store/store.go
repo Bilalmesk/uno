@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS stand_in_removals (
   peer_key TEXT NOT NULL,
   text TEXT NOT NULL,
   ts INTEGER NOT NULL,
+  real_id INTEGER NOT NULL DEFAULT 0,
   removed_at INTEGER NOT NULL,
   PRIMARY KEY (peer_key, text, ts)
 );

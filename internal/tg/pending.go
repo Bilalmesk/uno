@@ -32,6 +32,11 @@ type standIn struct {
 	// deleted comes back seconds later. The same removal is kept in the store,
 	// because a restart empties this map.
 	Deleted bool
+	// RealID is the id Telegram reported for this send, or 0 until it does.
+	// updateMessageID is the only thing that ties a random id to a real one, and
+	// it is what makes a removal exact: the copy is dropped by its own id, never
+	// by a guess at its text and time.
+	RealID int
 }
 
 // standInMessage keeps a message on screen when Telegram accepted it but the
@@ -61,31 +66,60 @@ func (m *Manager) standInMessage(peerKey string, randomID int64, text, mediaKind
 	return sm
 }
 
+// onMessageID ties a send to the id Telegram gave it. It is the only exact
+// correlation there is: the send's own reply may come back without the message,
+// and two sends of the same text a second apart cannot be told apart by their
+// text. A stand-in that the reader removed is upgraded to this id, so the copy is
+// dropped by its identity rather than by a guess.
+func (m *Manager) onMessageID(_ context.Context, _ tg.Entities, u *tg.UpdateMessageID) error {
+	if u == nil || u.RandomID == 0 || u.ID <= 0 {
+		return nil
+	}
+	m.synthMu.Lock()
+	s, ok := m.synth[u.RandomID]
+	if !ok {
+		m.synthMu.Unlock()
+		return nil
+	}
+	s.RealID = u.ID
+	m.synth[u.RandomID] = s
+	m.synthMu.Unlock()
+	if !s.Deleted {
+		// An ordinary send: the id is enough, and the copy arriving later
+		// removes the stand-in row the usual way.
+		return nil
+	}
+	if _, err := m.st.UpgradeStandInRemoval(s.PeerKey, s.Text, s.TS, u.ID); err != nil {
+		return err
+	}
+	return nil
+}
+
 // matchStandIn reconciles Telegram's copy of a message this machine already put
 // on screen, so the chat shows one bubble and not two. It returns the local id it
 // removed (0 when there was nothing to remove) and whether the arriving copy has
 // to be dropped because the reader removed the message here first.
 //
+// The drop is decided by the copy's own id. Two sends with the same text a
+// second apart are indistinguishable by text, so a removal is never applied on
+// that guess: the worst outcome of a missed match is the message coming back,
+// which the reader can see, and the worst outcome of a wrong one is a message
+// hidden that they never deleted, which they cannot.
+//
 // A store error is returned rather than guessed at: storing the copy would put a
 // deleted message back, and dropping it would throw away a real one.
-func (m *Manager) matchStandIn(peerKey, text string, ts int64) (int, bool, error) {
+func (m *Manager) matchStandIn(peerKey, text string, ts int64, realID int) (int, bool, error) {
 	m.synthMu.Lock()
 	for randomID, s := range m.synth {
-		if s.PeerKey != peerKey || s.Text != text {
-			continue
-		}
-		// A file send carries a caption that may be empty; time alone is
-		// enough when both are empty.
-		if !withinStandInWindow(s.TS, ts) {
+		if s.PeerKey != peerKey || s.RealID == 0 || s.RealID != realID {
 			continue
 		}
 		delete(m.synth, randomID)
 		m.synthMu.Unlock()
 		if s.Deleted {
 			// The removal is in the store as well, for the restart that empties
-			// this map; consuming it here keeps it from dropping a later message
-			// that happens to carry the same text.
-			if _, err := m.st.TakeStandInRemoval(s.PeerKey, s.Text, s.TS); err != nil {
+			// this map; consuming it here keeps it from dropping a later copy.
+			if _, err := m.st.TakeStandInRemoval(s.PeerKey, realID); err != nil {
 				return 0, false, err
 			}
 			return 0, true, nil
@@ -96,13 +130,39 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64) (int, bool, error
 		return s.MsgID, false, nil
 	}
 	m.synthMu.Unlock()
-	// Nothing in the map: a restart emptied it, so the store is the only record
-	// that the reader removed this message here.
-	drop, err := m.st.TakeStandInRemoval(peerKey, text, ts)
+	// No entry with this id: either a restart emptied the map, or the send was
+	// one this run never registered. The store is the only record of a removal
+	// then, and it is keyed by the same exact id.
+	drop, err := m.st.TakeStandInRemoval(peerKey, realID)
 	if err != nil {
 		return 0, false, err
 	}
-	return 0, drop, nil
+	if drop {
+		return 0, true, nil
+	}
+	// Nothing exact: fall back to the text-and-time match only to retire a
+	// stand-in row so the chat shows one bubble. It never suppresses the copy -
+	// that decision is the id's alone - so a wrong match here costs a duplicate
+	// bubble, not a hidden message.
+	m.synthMu.Lock()
+	defer m.synthMu.Unlock()
+	for randomID, s := range m.synth {
+		if s.PeerKey != peerKey || s.Text != text || s.RealID != 0 {
+			continue
+		}
+		if !withinStandInWindow(s.TS, ts) {
+			continue
+		}
+		delete(m.synth, randomID)
+		if s.Deleted {
+			return 0, false, nil
+		}
+		if err := m.st.DeleteMessage(s.PeerKey, s.MsgID); err != nil {
+			return 0, false, err
+		}
+		return s.MsgID, false, nil
+	}
+	return 0, false, nil
 }
 
 // withinStandInWindow reports whether Telegram's stamp and the stand-in's own
@@ -121,7 +181,7 @@ func withinStandInWindow(local, telegram int64) bool {
 // crash between the two leaves a row that can still be removed, not a copy that
 // comes back.
 func (m *Manager) removeStandInHere(peerKey string, msgID int) error {
-	text, ts, found := "", int64(0), false
+	text, ts, realID, found := "", int64(0), 0, false
 	m.synthMu.Lock()
 	for randomID, s := range m.synth {
 		if s.MsgID != msgID || s.PeerKey != peerKey {
@@ -129,21 +189,24 @@ func (m *Manager) removeStandInHere(peerKey string, msgID int) error {
 		}
 		s.Deleted = true
 		m.synth[randomID] = s
-		text, ts, found = s.Text, s.TS, true
+		text, ts, realID, found = s.Text, s.TS, s.RealID, true
 		break
 	}
 	m.synthMu.Unlock()
 	if !found {
 		// No entry in this run - the app restarted since the row was written -
-		// so the row itself is the only thing that knows what to recognise the
-		// copy by.
+		// so the row itself is the only thing that knows what the send was.
 		row, err := m.st.GetMessage(peerKey, msgID)
 		if err != nil {
 			return err
 		}
 		text, ts = row.Text, row.TS
 	}
-	if err := m.st.RecordStandInRemoval(peerKey, text, ts); err != nil {
+	// The record carries the exact id when this run knows it, and waits for it
+	// otherwise (onMessageID writes it in). A record with no id suppresses
+	// nothing: the copy is stored when it arrives, and the message comes back
+	// rather than risk hiding one the reader kept.
+	if err := m.st.RecordStandInRemoval(peerKey, text, ts, realID); err != nil {
 		return err
 	}
 	return m.st.DeleteMessage(peerKey, msgID)

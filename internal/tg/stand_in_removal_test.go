@@ -1,6 +1,7 @@
 package tg
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,131 +11,195 @@ import (
 	"uno/internal/store"
 )
 
-// standInManager is a manager holding one outgoing stand-in in a private chat,
-// registered the way a send that came back without its message registers it.
-func standInManager(t *testing.T, msgID int, text string, ts int64) *Manager {
+// registerStandIn puts a send on screen the way a send that came back without
+// its message does, and returns the local row's id.
+func registerStandIn(t *testing.T, m *Manager, randomID int64, peerKey, text string, ts int64) int {
 	t.Helper()
-	m := deleteManager(t)
+	id := synthBase + int(randomID%1_000_000_000)
 	if err := m.st.UpsertMessage(store.Message{
-		PeerKey: "user:4", MsgID: msgID, Text: text, TS: ts, Out: true,
+		PeerKey: peerKey, MsgID: id, Text: text, TS: ts, Out: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	m.synthMu.Lock()
-	m.synth = map[int64]standIn{77: {PeerKey: "user:4", Text: text, TS: ts, MsgID: msgID}}
+	if m.synth == nil {
+		m.synth = map[int64]standIn{}
+	}
+	m.synth[randomID] = standIn{PeerKey: peerKey, Text: text, TS: ts, MsgID: id}
 	m.synthMu.Unlock()
-	return m
+	return id
 }
 
-// The message a reader removes here must not come back when Telegram's copy
-// arrives seconds later. Storing the copy would put back what they deleted, so
-// the copy is dropped and nothing is published: one removal, and it sticks.
-func TestARemovedStandInDoesNotComeBackWhenTheCopyArrives(t *testing.T) {
-	const synth = synthBase + 8
-	const text = "sent before the id came"
-	m := standInManager(t, synth, text, 1000)
-	events, unsubscribe := m.hub.Subscribe()
-	defer unsubscribe()
+// idFor ties a send to the id Telegram gave it, the way the update stream does.
+func idFor(t *testing.T, m *Manager, randomID int64, realID int) {
+	t.Helper()
+	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: realID}); err != nil {
+		t.Fatalf("updateMessageID: %v", err)
+	}
+}
 
-	if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{synth}, false); err != nil {
-		t.Fatalf("removing the stand-in here reported %v", err)
+// deliver hands the manager Telegram's copy of an outgoing message.
+func deliver(t *testing.T, m *Manager, peerKey string, id int, text string, date int) {
+	t.Helper()
+	if peerKey != "user:4" {
+		t.Fatalf("this fixture delivers to user:4, not %s", peerKey)
 	}
-	if isCached(t, m, "user:4", synth) {
-		t.Fatal("the stand-in is still on screen after the removal")
-	}
-
-	// Telegram's own copy of the same message arrives two seconds later.
-	copyMsg := &tg.Message{
-		ID: 901, PeerID: &tg.PeerUser{UserID: 4}, Message: text, Date: 1002, Out: true,
-	}
-	if err := m.onAnyNewMessage(t.Context(), tg.Entities{}, copyMsg); err != nil {
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, &tg.Message{
+		ID: id, PeerID: &tg.PeerUser{UserID: 4}, Message: text, Date: date, Out: true,
+	}); err != nil {
 		t.Fatalf("the arriving copy reported %v", err)
 	}
-	if isCached(t, m, "user:4", 901) {
-		t.Fatal("the copy was stored, so the message the reader removed is back")
-	}
-	for {
-		select {
-		case ev := <-events:
-			if ev.Type == "message" {
-				t.Fatalf("the removed message was published again: %+v", ev.Data)
+}
+
+func standInManagerFor(t *testing.T) *Manager {
+	t.Helper()
+	return deleteManager(t)
+}
+
+// Two sends in the same chat with the same text a second apart: removing the
+// first must drop the first copy and keep the second. A text-and-time match
+// cannot tell them apart, which is why the removal is keyed on the id Telegram
+// reported for that send.
+func TestTwoIdenticalSendsInTheWindowAreToldApartByTheirIDs(t *testing.T) {
+	for _, order := range []struct {
+		name      string
+		firstCopy int
+	}{
+		{"the removed copy arrives first", 41},
+		{"the kept copy arrives first", 42},
+	} {
+		t.Run(order.name, func(t *testing.T) {
+			m := standInManagerFor(t)
+			const text = "OK"
+			removed := registerStandIn(t, m, 101, "user:4", text, 1000)
+			kept := registerStandIn(t, m, 102, "user:4", text, 1002)
+			if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{removed}, false); err != nil {
+				t.Fatalf("removing the first send reported %v", err)
 			}
-			continue
-		default:
-		}
-		break
+			idFor(t, m, 101, 41)
+			idFor(t, m, 102, 42)
+
+			first, second := 41, 42
+			firstText := text
+			if order.firstCopy == 42 {
+				first, second = 42, 41
+			}
+			deliver(t, m, "user:4", first, firstText, 1000)
+			deliver(t, m, "user:4", second, firstText, 1002)
+
+			if isCached(t, m, "user:4", 41) {
+				t.Fatal("the copy of the removed send was stored, so the message came back")
+			}
+			if !isCached(t, m, "user:4", 42) {
+				t.Fatal("the copy of the send the reader kept was dropped")
+			}
+			if isCached(t, m, "user:4", kept) {
+				t.Fatal("the kept send's stand-in row is still beside its copy")
+			}
+		})
 	}
 }
 
-// A restart empties the map that matched the stand-in to its copy and purges the
-// leftover row, so a removal that lived only in memory would be undone by the
-// restart: the copy would arrive as an ordinary message and the row would come
-// back. The removal is in the store for exactly this.
-func TestARemovalSurvivesARestart(t *testing.T) {
-	const synth = synthBase + 9
-	const text = "sent before the id came"
-	first := standInManager(t, synth, text, 1000)
-	if err := first.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{synth}, false); err != nil {
-		t.Fatalf("removing the stand-in here reported %v", err)
+// The same rule with empty captions, which is what two file sends look like.
+func TestTwoCaptionlessSendsAreToldApartByTheirIDs(t *testing.T) {
+	m := standInManagerFor(t)
+	removed := registerStandIn(t, m, 201, "user:4", "", 1000)
+	registerStandIn(t, m, 202, "user:4", "", 1001)
+	if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{removed}, false); err != nil {
+		t.Fatal(err)
+	}
+	idFor(t, m, 201, 51)
+	idFor(t, m, 202, 52)
+	deliver(t, m, "user:4", 51, "", 1000)
+	deliver(t, m, "user:4", 52, "", 1001)
+	if isCached(t, m, "user:4", 51) {
+		t.Fatal("the removed file came back")
+	}
+	if !isCached(t, m, "user:4", 52) {
+		t.Fatal("the kept file was dropped")
+	}
+}
+
+// A restart empties the map that ties a send to its id, so the removal has to be
+// in the store, keyed on the same exact id.
+func TestARemovalWithAKnownIDSurvivesARestart(t *testing.T) {
+	m := standInManagerFor(t)
+	id := registerStandIn(t, m, 301, "user:4", "sent before the id came", 1000)
+	idFor(t, m, 301, 61)
+	if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{id}, false); err != nil {
+		t.Fatal(err)
 	}
 
-	// The app starts again: the map is empty and the leftovers are purged.
-	restarted := &Manager{st: first.st, hub: NewHub()}
+	restarted := &Manager{st: m.st, hub: NewHub()}
 	restarted.purgeStandIns()
-
-	copyMsg := &tg.Message{
-		ID: 902, PeerID: &tg.PeerUser{UserID: 4}, Message: text, Date: 1001, Out: true,
-	}
-	if err := restarted.onAnyNewMessage(t.Context(), tg.Entities{}, copyMsg); err != nil {
-		t.Fatalf("the arriving copy reported %v", err)
-	}
-	if isCached(t, restarted, "user:4", 902) {
+	deliver(t, restarted, "user:4", 61, "sent before the id came", 1000)
+	if isCached(t, restarted, "user:4", 61) {
 		t.Fatal("the copy was stored after a restart, so the removal was undone")
 	}
-	// The record is consumed with the copy, so a later message that happens to
-	// carry the same text is not dropped.
-	later := &tg.Message{
-		ID: 903, PeerID: &tg.PeerUser{UserID: 4}, Message: text, Date: 4000, Out: true,
+}
+
+// When Telegram never reports the id, nothing can be suppressed: the copy is
+// stored and the message comes back. That is on purpose - a message reappearing
+// is a bug the reader can see, while a message hidden that they never deleted is
+// data loss they cannot see at all.
+func TestARemovalWithNoIDLetsTheCopyComeBack(t *testing.T) {
+	m := standInManagerFor(t)
+	id := registerStandIn(t, m, 401, "user:4", "sent before the id came", 1000)
+	if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{id}, false); err != nil {
+		t.Fatal(err)
 	}
-	if err := restarted.onAnyNewMessage(t.Context(), tg.Entities{}, later); err != nil {
-		t.Fatalf("a later message with the same text reported %v", err)
+	if isCached(t, m, "user:4", id) {
+		t.Fatal("the row the reader removed is still on screen")
 	}
-	if !isCached(t, restarted, "user:4", 903) {
-		t.Fatal("a later message with the same text was dropped as if it were the removed one")
+	// No updateMessageID ever arrives for this send.
+	deliver(t, m, "user:4", 71, "sent before the id came", 1000)
+	if !isCached(t, m, "user:4", 71) {
+		t.Fatal("the copy was swallowed by a removal that has no id to match")
 	}
 }
 
-// A store that cannot record the removal has to be reported. Reporting success
-// would leave the reader with a message that comes back, and dropping the row
-// without the record is the same bug with a delay.
+// The ordinary path must be undisturbed by the update now feeding the map: a
+// send that was never removed learns its id, and its copy still retires the
+// stand-in row so the chat shows one bubble.
+func TestAnOrdinarySendStillReconcilesWithItsCopy(t *testing.T) {
+	m := standInManagerFor(t)
+	id := registerStandIn(t, m, 501, "user:4", "hello there", 1000)
+	idFor(t, m, 501, 81)
+	deliver(t, m, "user:4", 81, "hello there", 1000)
+	if !isCached(t, m, "user:4", 81) {
+		t.Fatal("the copy of an ordinary send was not stored")
+	}
+	if isCached(t, m, "user:4", id) {
+		t.Fatal("the stand-in row is still beside its copy")
+	}
+}
+
+// A removal that cannot be recorded is reported rather than swallowed.
 func TestARemovalThatCannotBeRecordedIsReported(t *testing.T) {
-	const synth = synthBase + 10
-	m := standInManager(t, synth, "sent before the id came", 1000)
+	m := standInManagerFor(t)
+	id := registerStandIn(t, m, 601, "user:4", "sent before the id came", 1000)
 	if err := m.st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{synth}, false)
-	if err == nil {
+	if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{id}, false); err == nil {
 		t.Fatal("a removal whose record could not be written reported success")
 	}
 }
 
-// A delete that removes the stand-in here and then fails on Telegram has to say
-// what happened. A plain failure leaves the reader unsure whether to try again;
-// a plain success would claim the other side lost a message it did not.
+// A delete that removes the stand-in here and then fails on Telegram says what
+// happened instead of reporting plain failure or plain success.
 func TestAMixedDeleteSaysTheLocalMessageWasRemoved(t *testing.T) {
-	const synth = synthBase + 11
-	m := standInManager(t, synth, "sent before the id came", 1000)
+	m := standInManagerFor(t)
+	id := registerStandIn(t, m, 701, "user:4", "sent before the id came", 1000)
 	f := &deleteFake{t: t, fail: errors.New("FLOOD_WAIT_5")}
-
-	err := m.deleteMessages(t.Context(), f, "user:4", []int{5, synth}, false)
+	err := m.deleteMessages(t.Context(), f, "user:4", []int{5, id}, false)
 	if err == nil {
 		t.Fatal("a delete whose Telegram half failed reported success")
 	}
 	if !strings.Contains(err.Error(), "removed from this device") {
 		t.Fatalf("the error does not say what happened: %v", err)
 	}
-	if isCached(t, m, "user:4", synth) {
+	if isCached(t, m, "user:4", id) {
 		t.Fatal("the stand-in stayed on screen although the error says it was removed")
 	}
 	if !isCached(t, m, "user:4", 5) {

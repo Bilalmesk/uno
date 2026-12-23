@@ -2711,7 +2711,7 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 	// If this is the real copy of a message we already put on screen, drop the
 	// local stand-in first so the chat does not show both.
 	if msg.Out {
-		gone, dropped, err := m.matchStandIn(key, msg.Message, int64(msg.Date))
+		gone, dropped, err := m.matchStandIn(key, msg.Message, int64(msg.Date), msg.ID)
 		if err != nil {
 			// Let the update be delivered again rather than choose between
 			// putting a deleted message back and throwing a real one away.

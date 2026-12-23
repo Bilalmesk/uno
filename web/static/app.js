@@ -672,6 +672,8 @@ const AR = {
   'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
+  'You are not connected.': 'لا يوجد اتصال بالإنترنت.',
+  'You are not connected. The unread messages will load when the connection returns.': 'لا يوجد اتصال بالإنترنت. ستُحمّل الرسائل غير المقروءة عند عودة الاتصال.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
@@ -10468,6 +10470,13 @@ function reloadCurrentHistory() {
   if (state.active) void openPeer(state.active);
 }
 
+// A load that failed with no connection is not Telegram refusing to answer:
+// the request never left. They read differently on purpose, because "did not
+// answer" invites a retry that cannot work while the link is down.
+function offlineNow() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 function chatHistoryFailure() {
   if (unreadJumpView?.unresolved && unreadJumpCurrent(unreadJumpView)) {
     return t('Could not open the first unread message. Your unread messages are unchanged.');
@@ -10815,7 +10824,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       if (!state.messages.length) {
         state.chatEmpty = 'failed';
         state.chatError = '';
-        state.chatDetail = t('Telegram did not answer.');
+        state.chatDetail = t(offlineNow() ? 'You are not connected.' : 'Telegram did not answer.');
         applyHistory(key, data, changes);
       } else {
         toast(t('Showing cached messages. Use Reload history to try again.'), true);
@@ -10873,7 +10882,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       unreadJumpView = null;
       setSearchContext(0, null, null);
       state.hasMore = true;
-      toast(t('Telegram did not answer with the unread messages. Opened the newest ones instead.'), true);
+      toast(t(offlineNow()
+        ? 'You are not connected. The unread messages will load when the connection returns.'
+        : 'Telegram did not answer with the unread messages. Opened the newest ones instead.'), true);
       void openPeer(key, 0, { latest: true });
       return true;
     }

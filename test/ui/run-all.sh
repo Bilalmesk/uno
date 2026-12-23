@@ -320,6 +320,8 @@ stop_fixture
 
 start_fixture 8940 app-inline || exit 1
 run node test/ui/inline-keyboard.js http://127.0.0.1:8940/#peer=user:1
+# A bubble's clock belongs above the buttons the message carries.
+run node test/ui/inline-keyboard-time.js http://127.0.0.1:8940/#peer=user:1
 stop_fixture
 
 # Two guards that were written and then never scheduled: links inside a

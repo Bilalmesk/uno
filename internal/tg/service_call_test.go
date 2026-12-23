@@ -157,7 +157,7 @@ func TestDialogRefillCachesLatestPhoneCall(t *testing.T) {
 			if name == "slice" {
 				page = &tg.MessagesDialogsSlice{Dialogs: dialogs, Messages: messages}
 			}
-			applied, err := m.st.ApplyRefillIfCurrent(m.st.CollectRefillEpoch(), func(write func(store.Message) error) error {
+			applied, err := m.st.ApplyRefillIfCurrent(m.st.CollectRefillEpoch(), func(write func(store.Message) error, _ func() error) error {
 				return m.cacheDialogsPageUsing(page, write)
 			})
 			if !applied || err != nil {

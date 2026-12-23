@@ -1,6 +1,9 @@
 package store
 
-import "log"
+import (
+	"fmt"
+	"log"
+)
 
 // autoDeleteRemoval is one row that was removed because it was set to disappear
 // on its own, kept with the generation the removal happened at. A refill that
@@ -66,7 +69,7 @@ func (s *Store) CollectRefillEpoch() uint64 {
 // cannot re-index a timed message still present in the old server snapshot.
 // The callback must not perform network I/O or take the refill lock again.
 // It uses the provided writer rather than calling UpsertMessage itself.
-func (s *Store) ApplyRefillIfCurrent(epoch uint64, apply func(write func(Message) error) error) (bool, error) {
+func (s *Store) ApplyRefillIfCurrent(epoch uint64, apply func(write func(Message) error, flush func() error) error) (bool, error) {
 	s.refillMu.Lock()
 	defer s.refillMu.Unlock()
 	if epoch > s.autoDeleteEpoch || epoch < s.droppedGen {
@@ -84,12 +87,67 @@ func (s *Store) ApplyRefillIfCurrent(epoch uint64, apply func(write func(Message
 	// the same page learning a timer for one of its own rows half way through:
 	// the filter is checked per row, so the row removed a moment ago cannot be
 	// written back by a later duplicate in the same reply.
-	err := apply(func(m Message) error {
+	// A page is written in one transaction, not one per message. The page is what
+	// arrived together, and fifty commits for one arrival is most of the cost of
+	// caching it. Rows removed since the page started are still skipped one by
+	// one, and a failure anywhere rolls the whole page back: a page that
+	// half-landed would leave a gap the reader cannot tell from history that has
+	// not arrived yet.
+	var pending []Message
+	var removed []Message
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for i, m := range pending {
+			if s.removedAfterLocked(epoch, m.PeerKey, m.MsgID) {
+				continue
+			}
+			gone, err := s.upsertMessageTx(tx, m)
+			if err != nil {
+				return fmt.Errorf("message %d of the page (%s %d): %w", i+1, m.PeerKey, m.MsgID, err)
+			}
+			if gone {
+				removed = append(removed, m)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		pending = nil
+		for _, m := range removed {
+			s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
+		}
+		removed = nil
+		return nil
+	}
+	// A row that carries its own path - a service message, or one that may remove
+	// itself as it lands - is written the way it always was, after whatever is
+	// buffered ahead of it. The removal record it writes is then visible to a
+	// later duplicate in the same page, which is the rule that keeps a removed
+	// row from coming back inside one reply.
+	write := func(m Message) error {
 		if s.removedAfterLocked(epoch, m.PeerKey, m.MsgID) {
 			return nil
 		}
-		_, err := s.upsertMessage(m)
-		return err
-	})
-	return true, err
+		if m.AutoDelete || (m.MediaKind == "service" && m.Text == "") {
+			if err := flush(); err != nil {
+				return err
+			}
+			_, err := s.upsertMessage(m)
+			return err
+		}
+		pending = append(pending, m)
+		return nil
+	}
+	err := apply(write, flush)
+	if err != nil {
+		return true, err
+	}
+	return true, flush()
 }

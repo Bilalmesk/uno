@@ -565,7 +565,7 @@ func (m *Manager) syncDialogPages(ctx context.Context, queries ...dialogquery.Qu
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+		applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error, flush func() error) error {
 			return m.cacheDialogsPageUsing(res, write)
 		})
 		if err != nil {
@@ -1515,7 +1515,7 @@ func (m *Manager) readMessagePage(ctx context.Context, rpc historyReadRPC, peerK
 	}
 
 	var page MessagePage
-	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error, flush func() error) error {
 		if ctx.Err() != nil || !current() {
 			return errStaleLinkRead
 		}
@@ -1539,6 +1539,12 @@ func (m *Manager) readMessagePage(ctx context.Context, rpc historyReadRPC, peerK
 			}
 		}
 
+		// The page is written in one transaction, so the read below has to wait
+		// for it: without this the reader would be handed the rows that were
+		// there before the page it just cached.
+		if err := flush(); err != nil {
+			return err
+		}
 		rows, err := m.st.Messages(peerKey, before, limit)
 		if err != nil {
 			return err
@@ -1608,7 +1614,7 @@ func (m *Manager) historyAfterPage(ctx context.Context, rpc historyReadRPC, peer
 	}
 	msgs, users, chats := unpackMessages(res)
 	services := unpackServices(res)
-	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error, flush func() error) error {
 		if !current() {
 			return errStaleLinkRead
 		}
@@ -1676,7 +1682,7 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 	msgs, users, chats := unpackMessages(res)
 	services := unpackServices(res)
 	found := false
-	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error, flush func() error) error {
 		if !current() {
 			return errStaleLinkRead
 		}

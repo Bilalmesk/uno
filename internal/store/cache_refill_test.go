@@ -47,7 +47,7 @@ func TestRefillGenerationTracksOnlyKnownAutoDeleteForThisStore(t *testing.T) {
 	// skipped by identity: one chat's timer must not throw away a page that
 	// never touched that message.
 	applied := false
-	if ok, err := first.ApplyRefillIfCurrent(start, func(write func(Message) error) error {
+	if ok, err := first.ApplyRefillIfCurrent(start, func(write func(Message) error, _ func() error) error {
 		applied = true
 		if err := write(Message{PeerKey: "user:9", MsgID: 2, Text: "resurrected", AutoDelete: true}); err != nil {
 			return err
@@ -65,10 +65,10 @@ func TestRefillGenerationTracksOnlyKnownAutoDeleteForThisStore(t *testing.T) {
 	if msg, err := first.GetMessage("user:9", 4); err != nil || msg.Text != "ordinary page row" {
 		t.Fatalf("the rest of the page did not apply: %+v %v", msg, err)
 	}
-	if ok, err := second.ApplyRefillIfCurrent(other, func(write func(Message) error) error { return nil }); !ok || err != nil {
+	if ok, err := second.ApplyRefillIfCurrent(other, func(write func(Message) error, _ func() error) error { return nil }); !ok || err != nil {
 		t.Fatalf("separate store was incorrectly fenced: ok=%v err=%v", ok, err)
 	}
-	if ok, err := first.ApplyRefillIfCurrent(first.CollectRefillEpoch(), func(write func(Message) error) error { return nil }); !ok || err != nil {
+	if ok, err := first.ApplyRefillIfCurrent(first.CollectRefillEpoch(), func(write func(Message) error, _ func() error) error { return nil }); !ok || err != nil {
 		t.Fatalf("fresh request didn't resume normally: ok=%v err=%v", ok, err)
 	}
 	// A load can discover the timer while applying its own reply. After it
@@ -81,7 +81,7 @@ func TestRefillGenerationTracksOnlyKnownAutoDeleteForThisStore(t *testing.T) {
 	if kept, err := first.MarkDeleted(row.PeerKey, row.MsgID, 100); err != nil || !kept {
 		t.Fatalf("ordinary keep: %v, %v", kept, err)
 	}
-	if ok, err := first.ApplyRefillIfCurrent(first.CollectRefillEpoch(), func(write func(Message) error) error {
+	if ok, err := first.ApplyRefillIfCurrent(first.CollectRefillEpoch(), func(write func(Message) error, _ func() error) error {
 		row.AutoDelete = true
 		if err := write(row); err != nil {
 			return err
@@ -120,7 +120,7 @@ func TestRefillOlderThanTheRemovalRecordIsRejected(t *testing.T) {
 	if got := len(st.removals); got > maxAutoDeleteRemovals {
 		t.Fatalf("the removal record grew to %d entries, past its bound", got)
 	}
-	if ok, err := st.ApplyRefillIfCurrent(start, func(write func(Message) error) error {
+	if ok, err := st.ApplyRefillIfCurrent(start, func(write func(Message) error, _ func() error) error {
 		t.Fatal("a page older than the record was applied")
 		return nil
 	}); ok || err != nil {
@@ -134,7 +134,7 @@ func TestRefillOlderThanTheRemovalRecordIsRejected(t *testing.T) {
 	if err := st.DeleteMessage("user:2", 5000); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := st.ApplyRefillIfCurrent(recent, func(write func(Message) error) error {
+	if ok, err := st.ApplyRefillIfCurrent(recent, func(write func(Message) error, _ func() error) error {
 		return write(Message{PeerKey: "user:3", MsgID: 7, Text: "page row"})
 	}); !ok || err != nil {
 		t.Fatalf("a page inside the record was rejected: ok=%v err=%v", ok, err)

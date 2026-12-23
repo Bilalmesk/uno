@@ -747,6 +747,26 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 		return false, err
 	}
 	defer tx.Rollback()
+	removed, err = s.upsertMessageTx(tx, m)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if removed {
+		s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
+	}
+	return removed, nil
+}
+
+// upsertMessageTx is one message's row and search entry inside a transaction
+// the caller owns. It is the whole of the single-message path: the same media
+// rule, the same upsert and the same search maintenance, so a page written in
+// one transaction cannot behave differently from a message written alone.
+// removed says the row was an already-kept message that learned its timer; the
+// caller records that after the transaction commits.
+func (s *Store) upsertMessageTx(tx *sql.Tx, m Message) (removed bool, err error) {
 	// A message never goes backwards once it has media: a copy that carries less
 	// than the row already holds hands the upsert an empty field, which the
 	// statement below already reads as "nothing to say". The decision is made
@@ -842,10 +862,6 @@ RETURNING text, deleted, auto_delete`,
 		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
-		if err := tx.Commit(); err != nil {
-			return false, err
-		}
-		s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
 		return true, nil
 	}
 	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
@@ -856,7 +872,7 @@ RETURNING text, deleted, auto_delete`,
 			return false, err
 		}
 	}
-	return false, tx.Commit()
+	return false, nil
 }
 
 // Messages returns up to limit cached messages for a peer, oldest first, using

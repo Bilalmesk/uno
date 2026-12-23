@@ -21,7 +21,7 @@ func TestServiceCallFactsSurviveRefetch(t *testing.T) {
 	ended.MediaJSON = `{"kind":"service","name":"callended","call_direction":"in","duration":75}`
 	refill := func(m Message) {
 		t.Helper()
-		ok, err := st.ApplyRefillIfCurrent(st.CollectRefillEpoch(), func(write func(Message) error) error { return write(m) })
+		ok, err := st.ApplyRefillIfCurrent(st.CollectRefillEpoch(), func(write func(Message) error, _ func() error) error { return write(m) })
 		if !ok || err != nil {
 			t.Fatalf("refill: applied=%v, error=%v", ok, err)
 		}
@@ -119,7 +119,7 @@ func TestTimedServiceCannotReappearAfterPartialReplayOrReopen(t *testing.T) {
 	if change, err := st.InsertServiceMessage(conflicting); change != ServiceHidden || err != nil {
 		t.Fatalf("service suppression against ordinary row = %v, %v", change, err)
 	}
-	if ok, err := st.ApplyRefillIfCurrent(epoch, func(write func(Message) error) error { return write(row) }); !ok || err != nil {
+	if ok, err := st.ApplyRefillIfCurrent(epoch, func(write func(Message) error, _ func() error) error { return write(row) }); !ok || err != nil {
 		t.Fatalf("stale refill: %v, %v", ok, err)
 	}
 	if err := st.Close(); err != nil {

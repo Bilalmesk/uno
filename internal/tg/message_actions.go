@@ -82,7 +82,7 @@ func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, cur
 			return nil, ErrMessageActionUnconfirmed
 		}
 		sm := m.messageForCache(toKey, msg)
-		ok, err := m.st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error) error { return write(sm) })
+		ok, err := m.st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error, flush func() error) error { return write(sm) })
 		if err != nil || !ok {
 			continue
 		}
@@ -256,7 +256,7 @@ func (m *Manager) editMessage(ctx context.Context, api messageActionRPC, current
 			// with it.
 			sm.MediaKind, sm.MediaJSON = original.MediaKind, original.MediaJSON
 		}
-		applied, err := m.st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error) error {
+		applied, err := m.st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error, flush func() error) error {
 			prev, err := m.st.GetMessage(key, id)
 			if err != nil || prev.Deleted || prev.EditTS > sm.EditTS || !current() {
 				return ErrMessageActionUnconfirmed

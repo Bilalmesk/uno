@@ -87,11 +87,34 @@ func TestStorePageCost(t *testing.T) {
 	}
 
 	// The cost of caching one incoming page (50 messages), which is what a
-	// history fetch pays before the page can draw it.
-	pageStart := time.Now()
-	for i := n + 1; i <= n+50; i++ {
-		_ = st.UpsertMessage(store.Message{PeerKey: "channel:1", MsgID: i, SenderKey: "channel:1",
-			TS: int64(1700000000 + i*60), Text: fmt.Sprintf("new %d", i)})
+	// history fetch pays before the page can draw it. Measured both ways: one
+	// write per message, and the page written in one transaction through the
+	// refill path the history fetch uses.
+	page := func(base int) []store.Message {
+		rows := make([]store.Message, 0, 50)
+		for i := base; i < base+50; i++ {
+			rows = append(rows, store.Message{PeerKey: "channel:1", MsgID: i, SenderKey: "channel:1",
+				TS: int64(1700000000 + i*60), Text: fmt.Sprintf("new %d", i)})
+		}
+		return rows
 	}
-	t.Logf("cache one incoming page of 50    %6.1f ms", float64(time.Since(pageStart).Microseconds())/1000)
+	pageStart := time.Now()
+	for _, m := range page(n + 1) {
+		_ = st.UpsertMessage(m)
+	}
+	t.Logf("cache one incoming page of 50, one write each   %6.1f ms", float64(time.Since(pageStart).Microseconds())/1000)
+
+	batchedStart := time.Now()
+	epoch := st.CollectRefillEpoch()
+	if _, err := st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error, flush func() error) error {
+		for _, m := range page(n + 101) {
+			if err := write(m); err != nil {
+				return err
+			}
+		}
+		return flush()
+	}); err != nil {
+		t.Fatalf("page: %v", err)
+	}
+	t.Logf("cache one incoming page of 50, one transaction  %6.1f ms", float64(time.Since(batchedStart).Microseconds())/1000)
 }

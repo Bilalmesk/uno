@@ -39,9 +39,12 @@
          success with the shell left on disk. This waits for both - the app
          gone and the files openable for deletion - for a bounded time, and
          fails the uninstall rather than calling that done. -->
+    <!-- Overridable because the same wait is scheduled twice: before the files
+         are removed on an uninstall, and before they are written over on an
+         upgrade. WiX refuses to put one action in the sequence twice without it. -->
     <CustomAction Id="WaitUnoExit" BinaryRef="UnoSessionCleanupBinary"
                   ExeCommand="--wait-exit &quot;[INSTALLFOLDER]&quot;"
-                  Execute="immediate" Impersonate="yes" Return="check" />
+                  Execute="immediate" Impersonate="yes" Return="check" Overridable="yes" />
     <InstallExecuteSequence>
       <Custom Action="RemoveUnoAccountSessions" After="RemoveFiles"
               Condition='Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />

@@ -7434,13 +7434,24 @@ function paintStoredWave(peerKey, msgID) {
   el.innerHTML = waveform(msgID, 0, peaks || []);
   el.classList.remove('pending');
 }
+// A note whose audio cannot be read here still gets a shape: the drawing this
+// row had before the peaks were carried, derived from the message id. Leaving
+// the slot empty was honest about the peaks and wrong about the note - a voice
+// message with no waveform at all is a hole in the conversation, and the shape
+// never claimed to be an analysis of the sound.
+function paintDerivedWave(msgID) {
+  const el = document.querySelector(`.msg[data-id="${msgID}"] .wave`);
+  if (!el) return;
+  el.innerHTML = waveform(msgID, 0);
+  el.removeAttribute('data-wave');
+}
 function pumpVoiceWaves() {
   while (voiceWaveQueue.running < 2 && voiceWaveQueue.waiting.length) {
     const next = voiceWaveQueue.waiting.shift();
     voiceWaveQueue.running++;
     decodeVoicePeaks(next.peerKey, next.msgID)
       .then((peaks) => { saveVoiceWave(next.peerKey, next.msgID, peaks); paintStoredWave(next.peerKey, next.msgID); })
-      .catch(() => { /* the slot stays empty rather than showing a shape */ })
+      .catch(() => { paintDerivedWave(next.msgID); })
       .then(() => { voiceWaveQueue.running--; pumpVoiceWaves(); });
   }
 }

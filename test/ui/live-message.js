@@ -20,6 +20,8 @@ const puppeteer = require('puppeteer-core');
 
     // Shape one: a message for a chat with no dialog row at all.
     assert.equal(await page.$('#chatlist .row[data-peer="user:77"]'), null, 'the new chat starts out absent');
+    // Now the fixture may know the chat, because the message is on its way.
+    await page.evaluate(() => fetch('/test/live-dialog', { method: 'POST' }));
     await page.evaluate(() => window.__unoEvent('message', {
       peer_key: 'user:77',
       message: {

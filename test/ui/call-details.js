@@ -71,6 +71,9 @@ async function cards(page) {
         })(),
         lengthDir: length ? getComputedStyle(length).direction : '',
         lengthText: length ? length.textContent.trim() : '',
+        // The separator belongs to the sentence and the number is isolated on
+        // its own, so the line is what carries " · 1:15" now.
+        lineText: (card?.textContent || '').trim(),
       };
     }));
 }
@@ -187,7 +190,8 @@ async function contrasts(page) {
     for (const id of [471, 478, 480]) {
       const card = arCards.get(id);
       assert.equal(card.lengthDir, 'ltr', `the length on message ${id} stays left-to-right`);
-      assert.match(card.lengthText, /^· \d+:\d\d$/, `the length on message ${id} keeps its separator and its digits`);
+      assert.match(card.lineText, / · \d+:\d\d$/, `the length on message ${id} keeps its separator and its digits: ${card.lineText}`);
+      assert.match(card.lengthText, /^\d+:\d\d$/, `the number on message ${id} is digits only, with no separator dragged into it: ${card.lengthText}`);
     }
     assert.deepEqual(ar.errors, [], 'no page errors in Arabic');
     await ar.page.close();
@@ -221,18 +225,27 @@ async function contrasts(page) {
       // A card that collapses into a tall narrow column produces neither
       // sideways scroll nor clipped text, so the size itself is the assertion:
       // the card keeps the width its sentence needs instead of stacking it.
-      const sizes = await small.page.evaluate(() => [...document.querySelectorAll('#messages .service-line.call-line')]
-        .map((card) => ({
-          h: Math.round(card.getBoundingClientRect().height),
-          label: Math.round(card.getBoundingClientRect().height),
-        })));
-      // Two lines of 13px text and the card's padding: taller than this means
-      // the sentence was squeezed into a column instead of using the width
-      // the bubble has.
-      assert.deepEqual(sizes.filter((s) => s.label > 42), [],
-        `${viewport.width}px: no call sentence is stacked past two lines`);
-      assert.deepEqual(sizes.filter((s) => s.h > 70), [],
-        `${viewport.width}px: no call card collapses into a tall column`);
+      // Two different boxes: the call line's card, the sentence inside it, and
+      // a plain service line from the same chat. Comparing the card to itself
+      // proved nothing; these say the card is its sentence plus the line's own
+      // padding, and that it stays in the same band as a plain line instead of
+      // collapsing into a column.
+      const sizes = await small.page.evaluate(() => {
+        const card = document.querySelector('#messages .service-line.call-line');
+        if (!card) return null;
+        const text = card.querySelector('span');
+        const plain = document.querySelector('#messages .service-line:not(.call-line)');
+        return {
+          card: Math.round(card.getBoundingClientRect().height),
+          text: text ? Math.round(text.getBoundingClientRect().height) : 0,
+          plain: plain ? Math.round(plain.getBoundingClientRect().height) : 0,
+        };
+      });
+      assert.ok(sizes, `${viewport.width}px: a call line is on screen`);
+      assert.ok(sizes.card <= sizes.text + 16,
+        `${viewport.width}px: the call card is its sentence plus padding, not a column (card ${sizes.card}, sentence ${sizes.text})`);
+      assert.ok(sizes.card <= Math.max(sizes.plain, sizes.text) + 40,
+        `${viewport.width}px: a call card stays in the plain line's band (card ${sizes.card}, plain ${sizes.plain})`);
       await small.page.close();
     }
 

@@ -62,6 +62,13 @@ const unoUpdates = (() => {
     if (tag === 'A') {
       const href = node.getAttribute('href') || '';
       const label = (node.textContent || '').trim();
+      // A link that wraps only a picture has no words of its own: the picture is
+      // the whole of it, and it is checked before the words are.
+      const picture = node.querySelector('img');
+      if (picture) {
+        const built = safeNode(picture, doc, links);
+        if (built) return built;
+      }
       if (!label) return null;
       // The sentence keeps the words and never the address: a link becomes a row
       // of its own underneath, which is the only thing that can be tapped.
@@ -143,6 +150,15 @@ const unoUpdates = (() => {
     }
     for (const list of [...fragment.querySelectorAll('ul, ol')]) {
       if (!list.querySelector('li')) list.remove();
+    }
+    // A break at the edge of a block is a blank line with nothing to separate:
+    // the block above already ends where this one starts.
+    for (const child of [...fragment.childNodes]) {
+      if (child.nodeName === 'BR') child.remove();
+    }
+    for (const block of fragment.querySelectorAll('p, h2, h3, li, blockquote')) {
+      while (block.firstChild && block.firstChild.nodeName === 'BR') block.firstChild.remove();
+      while (block.lastChild && block.lastChild.nodeName === 'BR') block.lastChild.remove();
     }
     // Dropping an element leaves the space that was beside it: trim the edges of
     // every block so a line does not start with a gap.

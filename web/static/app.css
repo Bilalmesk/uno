@@ -1920,10 +1920,15 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 #update-details-notes { scroll-padding-block-end: 6px; }
 #update-details-notes p, #update-details-notes :is(h2, h3), #update-details-notes ul { margin: 0; }
 #update-details-notes p { white-space: pre-wrap; }
-#update-details-notes :is(h2, h3) {
+/* A section and a subsection are drawn at different levels, not just named at
+   them: the section is the larger, heavier line and it carries the rule, and a
+   subsection sits a step down and carries none, so a section that only holds
+   subsections reads as the parent of them rather than as an empty heading. */
+#update-details-notes h2 {
   border-block-end: 1px solid var(--line); padding-block: 4px;
-  font-size: 0.95rem;
+  font-size: 1.06rem; font-weight: 700;
 }
+#update-details-notes h3 { font-size: 0.9rem; font-weight: 600; color: var(--text-2); border: 0; }
 /* A list is a list: real markers and an indent. The bar-and-panel shape was the
    old summary block, and applied to list content it made every bullet look like
    a quotation. */

@@ -9607,7 +9607,10 @@ function newMsgCtx() {
 // side at all, so it never gets one.
 function unreadBoundary(m) {
   if (!state.readInboxKnown || m.msg_id <= state.readInbox) return false;
-  return peerOf(m.peer_key)?.self !== true;
+  // Saved Messages is the account's own chat and has no unread side, and it is
+  // recognised the same way the rest of the page recognises it: the self flag
+  // or the account's own key, because a row for it can arrive without the flag.
+  return !(peerOf(m.peer_key)?.self === true || m.peer_key === savedMessagesKey());
 }
 
 // stepCtx is the bookkeeping messageMarkup does, without the markup.

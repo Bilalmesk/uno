@@ -20,6 +20,9 @@ const GROUP = 'channel:900';
 // one of his own, which is the boundary the divider used to skip.
 const FRESH = 'channel:901';
 
+// Saved Messages is the account's own chat and has no unread side. Its key is
+// only known once the page says who is signed in.
+let savedKey = null;
 const PEER = { key: GROUP, id: 900, kind: 'channel', group: true, broadcast: false, title: 'Unread megagroup' };
 const FRESH_PEER = { key: FRESH, id: 901, kind: 'channel', group: true, broadcast: false, title: 'Never opened' };
 // 581..600 are read, 601..621 are not, so the landing is 601.
@@ -46,8 +49,9 @@ const row = (id, key = GROUP, floor = 600) => ({
     page.on('request', (request) => {
       const u = new URL(request.url());
       const asked = u.searchParams.get('peer');
-      if (u.pathname !== '/api/messages' || (asked !== GROUP && asked !== FRESH)) return request.continue();
-      const fresh = asked === FRESH;
+      const saved = asked !== null && asked === savedKey;
+      if (u.pathname !== '/api/messages' || (asked !== GROUP && asked !== FRESH && !saved)) return request.continue();
+      const fresh = asked === FRESH || saved;
       const all = fresh ? FRESH_IDS : IDS;
       const floor = fresh ? 0 : 600;
       const around = Number(u.searchParams.get('around') || 0);
@@ -184,6 +188,36 @@ const row = (id, key = GROUP, floor = 600) => ({
     assert.equal(fresh.firstOut, true, 'the boundary message is one of his own');
     assert.equal(fresh.drawn, true, 'a chat with nothing read still gets its unread divider');
     assert.equal(fresh.aboveFirst, true, 'the divider sits above the first message, not below it');
+
+    // The same fixture for Saved Messages: unread by the numbers, and still no
+    // divider, because it is the account's own chat. Recognised by its key as
+    // well as the self flag - a row for it can arrive without the flag.
+    savedKey = await page.evaluate(() => savedMessagesKey());
+    await page.evaluate((key) => {
+      // No self flag: the row the account's own chat arrives under is the key
+      // alone, which is the case the predicate has to catch.
+      const peer = { key, kind: 'user', id: Number(key.split(':')[1]), title: 'Saved Messages' };
+      state.peers[key] = peer;
+      state.dialogs.unshift({
+        peer,
+        dialog: { peer_key: key, read_inbox: 0, top_message: 3, unread: 3,
+          order_ts: Math.floor(Date.now() / 1000) - 2, pinned: false, folder: 0 },
+      });
+      renderDialogs();
+    }, savedKey);
+    await page.click(`#chatlist .row[data-peer="${savedKey}"]`);
+    await page.waitForSelector('#messages .msg');
+    await new Promise((r) => setTimeout(r, 500));
+    const saved = await page.evaluate(() => ({
+      drawn: !!document.querySelector('#messages .divider.unread'),
+      rows: document.querySelectorAll('#messages .msg').length,
+      readInbox: state.readInbox,
+      known: state.readInboxKnown,
+    }));
+    assert.ok(saved.rows > 0, 'Saved Messages shows its messages');
+    assert.equal(saved.known, true, 'its floor is known');
+    assert.equal(saved.readInbox, 0, 'and it is zero, so the numbers alone would draw a divider');
+    assert.equal(saved.drawn, false, 'Saved Messages draws no unread divider');
 
     assert.deepEqual(errors, [], 'no browser script errors');
     console.log('ok  the unread landing keeps the composer, sends on Enter, the jump button clears it, and the divider has context');

@@ -439,10 +439,17 @@ func (m *Manager) Start() {
 	m.runContext = ctx
 	m.mu.Unlock()
 
+	// A message written by an earlier run, before Telegram gave it an id, cannot
+	// be matched to Telegram's copy once the process that wrote it is gone. It
+	// goes now, so the chat does not show it twice and the reader is not left
+	// with a message nothing can delete.
+	m.purgeStandIns()
+
 	// The any-chat handlers, not the private-chat ones: a channel message, an
 	// edit in a supergroup and a read receipt from either all arrive through
 	// the channel updates, and registering only the private handlers is why
 	// groups and channels never updated live.
+	m.dispatcher.OnMessageID(m.onMessageID)
 	m.dispatcher.OnAnyNewMessage(m.onAnyNewMessage)
 	m.dispatcher.OnAnyEditMessage(m.onAnyEditMessage)
 	m.dispatcher.OnWebPage(func(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {

@@ -14257,6 +14257,7 @@ function applyDialogMeta(payload) {
   // own the count for messages past its limit where the page counted those
   // arrivals as unread, so there the count stands until Telegram reports one.
   let countedPastLimit = false;
+  let cachedCoversTop = true;
   let afterLimit = 0;
   if (payload.read_through != null) {
     const limit = payload.read_through;
@@ -14273,6 +14274,13 @@ function applyDialogMeta(payload) {
       : 0;
     countedPastLimit = d.top_message > limit || after > 0;
     afterLimit = after;
+    // The count may only be replaced by something we can actually see: the
+    // messages past the cursor, or a cache that holds the chat's newest message
+    // and can therefore answer a zero honestly. Where neither holds - a send
+    // still in flight with its placeholder id, a page that has not loaded the
+    // arrival yet - a recount would answer zero and drop a badge the
+    // confirmation never covered, which is the ratchet in the other direction.
+    cachedCoversTop = state.messages.some(m => m.peer_key === payload.peer_key && m.msg_id === d.top_message);
   }
   if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) return;
   const readBefore = d.read_inbox || 0;
@@ -14284,8 +14292,9 @@ function applyDialogMeta(payload) {
     if (name === 'unread' && countedPastLimit) {
       // The confirmation covers up to its own id; the badge is what came after.
       // Where the chat is not the open one there is nothing cached to count, so
-      // the count it carried stands and the next snapshot settles it.
-      if (state.active === payload.peer_key) d.unread = afterLimit;
+      // the count it carried stands and the next snapshot settles it, and the
+      // same is true of an open chat whose cache does not reach its newest row.
+      if (state.active === payload.peer_key && (afterLimit > 0 || cachedCoversTop)) d.unread = afterLimit;
       continue;
     }
     d[name] = payload[name];

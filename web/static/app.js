@@ -5392,7 +5392,9 @@ function showChatHeaderMenu(trigger, point) {
 let outgoingCall = null;
 
 function callablePeer(peer) {
-  return !!peer && peer.kind === 'user' && /^user:[1-9]\d*$/.test(peer.key) &&
+  // Missing or false capability is a privacy hold, not a permission prompt.
+  return state.status?.caps?.outgoing_calls === true && !!signedInAccount() &&
+    !accountView.changing && !!peer && peer.kind === 'user' && /^user:[1-9]\d*$/.test(peer.key) &&
     !peer.bot && !peer.self && !isDeletedPeer(peer) && peer.key !== savedMessagesKey();
 }
 
@@ -6626,10 +6628,14 @@ function peerSubtitle(peer) {
   return 'group';
 }
 
-function renderChatHead(peer) {
+function paintOutgoingCallControls(peer) {
   const canCall = callablePeer(peer);
   $('#btn-voice-call').hidden = $('#btn-video-call').hidden = !canCall;
   if (outgoingCall && (!canCall || outgoingCall.peer !== peer.key)) endOutgoingCall();
+}
+
+function renderChatHead(peer) {
+  paintOutgoingCallControls(peer);
   // The header is painted for the chat that is now open, so this is the one
   // place that knows a roster on screen belongs to a chat nobody is reading:
   // every path that changes the chat repaints it, including the ones that do
@@ -14949,6 +14955,7 @@ function handleEvent(name, payload) {
         // What a gif was paused at belongs to the account that paused it.
         animChoices.clear();
       }
+      paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
       $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();

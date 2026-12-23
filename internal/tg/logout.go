@@ -30,6 +30,8 @@ func (m *Manager) logoutCache() logoutCache {
 			// commit before deleting account rows; later commits fail their scope check.
 			m.pinCommitBarrier.Lock()
 			defer m.pinCommitBarrier.Unlock()
+			m.vaultScanCommitBarrier.Lock()
+			defer m.vaultScanCommitBarrier.Unlock()
 			return m.st.WipeAccount()
 		},
 		wipeSession: func() error {

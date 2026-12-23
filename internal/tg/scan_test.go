@@ -258,7 +258,7 @@ func TestVaultScanRejectsOverlapAndReleasesOnCancellation(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { st.Close() })
-		return &Manager{st: st}
+		return &Manager{st: st, state: StateReady, self: &Self{ID: 42}}
 	}
 	m, other := newManager(), newManager()
 	ctx, cancel := context.WithCancel(t.Context())

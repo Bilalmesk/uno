@@ -15,6 +15,7 @@ import (
 	"uno/internal/bulkplan"
 	"uno/internal/download"
 	"uno/internal/store"
+	"uno/internal/tg"
 )
 
 // The vault's read side and the two actions a person takes from it: scan a
@@ -61,6 +62,12 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 240*time.Second)
 	defer cancel()
 	scanned, err := s.mgr.ScanChannel(ctx, body.Peer, nil)
+	// A retired request must not read or report a replacement account's
+	// checkpoint, even if its original request budget expired at the same time.
+	if errors.Is(err, tg.ErrVaultScanRetired) {
+		fail(w, http.StatusConflict, err)
+		return
+	}
 	state, _ := s.st.ScanStateOf(body.Peer)
 	if err != nil {
 		// A scan that ran out of its own budget is not a failed scan. The pages
@@ -85,7 +92,7 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 // to be told. A caller who navigated away gets no answer at all, and an error
 // that is not this request's own deadline is a failure rather than a pause.
 func vaultScanPaused(r *http.Request, ctx context.Context, err error, checkpoint bool) bool {
-	if !checkpoint || r.Context().Err() != nil {
+	if !checkpoint || r.Context().Err() != nil || errors.Is(err, tg.ErrVaultScanRetired) {
 		return false
 	}
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)

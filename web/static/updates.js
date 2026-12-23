@@ -52,21 +52,15 @@ const unoUpdates = (() => {
     if (tag === 'IMG') {
       const src = node.getAttribute('src') || '';
       if (!/^https:\/\//i.test(src)) return null;
-      const img = doc.createElement('img');
-      img.src = src;
-      img.alt = node.getAttribute('alt') || '';
-      img.loading = 'lazy';
-      img.referrerPolicy = 'no-referrer';
-      // A broken image is worse than no image: the alt text of a failed logo
-      // reads as a fault in the app. If it cannot load it goes.
-      img.addEventListener('error', () => {
-        // The break beside it was only there to put the next line under the
-        // picture; with the picture gone it is a blank line.
-        const beside = img.nextElementSibling;
-        if (beside && beside.nodeName === 'BR') beside.remove();
-        img.remove();
-      }, { once: true });
-      return img;
+      const alt = (node.getAttribute('alt') || '').trim();
+      // HTTPS is not a trust policy. A picture in a release note is served by
+      // whoever wrote the note, and drawing it on open tells that host the
+      // reader's address and that they opened this build's notes. The page's
+      // own policy refuses remote pictures anyway, so the honest thing is the
+      // same thing it does with every other remote address: a row that opens
+      // the picture in the browser, and nothing fetched here at all.
+      links.push({ href: src, label: alt ? t('Picture in the release notes') + ' · ' + alt : t('Picture in the release notes') });
+      return null;
     }
     if (tag === 'A') {
       const href = node.getAttribute('href') || '';

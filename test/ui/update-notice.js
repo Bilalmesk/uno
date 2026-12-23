@@ -19,6 +19,7 @@ const { overflow } = require('./overflow');
     '- الصور تظهر بشكل أوضح',
     '',
     '### الوسائط والتنزيلات',
+    '![Uno logo](https://raw.githubusercontent.com/Bilalmesk/uno/main/web/static/mark.png)',
     '- <img src=example> A download says when it is waiting.',
     '- <script>window.notesExecuted = true</script>',
     '- [Unsafe](https://example.invalid/)',
@@ -34,10 +35,20 @@ const { overflow } = require('./overflow');
   let holdNextLatest = false;
   let heldLatest = null;
   const requested = [];
+  // Every request that would leave the machine is recorded and refused: a note
+  // must not be able to tell a stranger that it was opened.
+  const foreign = [];
   try {
     await page.setRequestInterception(true);
     page.on('request', async (request) => {
-      const p = new URL(request.url()).pathname;
+      const url = new URL(request.url());
+      // data: and blob: addresses are the page's own bytes, not a host.
+      if ((url.protocol === 'http:' || url.protocol === 'https:') &&
+          url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') {
+        foreign.push(request.url());
+        return request.abort();
+      }
+      const p = url.pathname;
       let body;
       if (p === '/api/about') body = { name: 'Uno', version: current };
       else if (p === '/api/updates/latest') {
@@ -69,8 +80,10 @@ const { overflow } = require('./overflow');
     // is never part of the sentence: it lives in a row of its own.
     assert.equal(await page.$('#update-details-notes img, #update-details-notes script'), null);
     const linkRows = await page.$$eval('#update-details-notes .notes-links a', els => els.map(el => ({ href: el.getAttribute('href'), rel: el.getAttribute('rel'), text: el.textContent })));
-    assert.deepEqual(linkRows, [{ href: 'https://example.invalid/', rel: 'noopener noreferrer', text: 'Unsafe' }],
-      'the one link is a row with its address, not a URL in the sentence');
+    assert.deepEqual(linkRows, [
+      { href: 'https://raw.githubusercontent.com/Bilalmesk/uno/main/web/static/mark.png', rel: 'noopener noreferrer', text: 'Picture in the release notes · Uno logo' },
+      { href: 'https://example.invalid/', rel: 'noopener noreferrer', text: 'Unsafe' },
+    ], 'each address is a row of its own, the picture included, and none is a URL in the sentence');
     assert.equal(await page.$eval('#update-details-notes', el => el.textContent.includes('example.invalid')), false,
       'the address never appears in the prose');
     assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
@@ -78,6 +91,11 @@ const { overflow } = require('./overflow');
       assert.equal(await page.$eval('#update-details-notes', (el, text) => el.textContent.includes(text), outside), false,
         `${outside} must stay out of the in-app summary`);
     }
+    // HTTPS is not a trust policy: a picture in a note is a row until the reader
+    // presses it, and until then nothing at all leaves the machine.
+    assert.deepEqual(foreign, [], `opening the notes fetches nothing from another host: ${foreign.join(', ')}`);
+    assert.equal(await page.$('#update-details-notes img'), null, 'no picture is drawn, so none is fetched');
+    assert.equal(await page.$('#update-details-notes .notes-image'), null, 'and there is no image element to press either');
     await page.click('#update-release-page');
     assert.equal(await page.evaluate(() => window.updateTestOpened), 'https://github.com/Bilalmesk/uno/releases/tag/v0.1.51');
     await page.keyboard.press('Escape');

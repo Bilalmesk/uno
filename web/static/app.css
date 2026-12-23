@@ -1878,6 +1878,13 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .update-details > header h3 { overflow-wrap: anywhere; }
 .update-details > header button { flex: none; }
 .update-details::backdrop { background: rgb(0 0 0 / 55%); }
+/* The button that opens the release sits below the notes, not inside them:
+   the body never scrolls, so the footer is always whole and the notes are the
+   only thing that moves. The notes cap leaves room for the header, the button
+   and the body padding inside a window of any height. */
+.update-details { max-block-size: 88vh; }
+.update-details > .modal-body { max-block-size: none; overflow: hidden; }
+.update-details #update-details-notes { max-block-size: min(62vh, calc(88vh - 152px)); }
 /* The region takes the height its notes need, up to a share of the window: a
    fixed slice left more blank than notes on a tall window. */
 .notes-frame { display: grid; min-inline-size: 0; border: 1px solid var(--line); border-radius: 10px; }

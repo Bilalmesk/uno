@@ -59,7 +59,10 @@ type Server struct {
 	// running can be driven by a fake: whether a redundant refresh waits for
 	// that walk or answers from the cache is the difference between a window
 	// that says "busy" to everything and one that keeps working.
-	dialogSync   func(context.Context) error
+	dialogSync func(context.Context) error
+	// vaultScan is the channel scan the Vault route runs, a field for the same
+	// reason: a test drives it to see what the route reports while a scan runs.
+	vaultScan    func(context.Context, string, func(int)) (int, error)
 	joinReq      joinRequestManager
 	peerActions  peerActionManager
 	draft        draftSaver

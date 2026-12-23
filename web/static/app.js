@@ -98,6 +98,7 @@ const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
   'Loading the Vault index…': 'جارٍ تحميل فهرس الخزنة…',
   'Scanning this channel for the Vault…': 'جارٍ فحص هذه القناة للخزنة…',
+  'Scanning this channel… {count} posts read.': 'جارٍ فحص هذه القناة… المنشورات المقروءة: {count}.',
   'Uno could not scan this channel. Try again.': 'تعذّر فحص هذه القناة. حاول مجددًا.',
   'This channel is already scanning. Wait for it to finish and try again.': 'يجري فحص هذه القناة بالفعل. انتظر انتهاء الفحص ثم حاول مجددًا.',
   'Posts indexed in this scan: {count}.': 'عدد المنشورات التي فُهرست في هذا الفحص: {count}.',
@@ -14428,6 +14429,18 @@ function handleEvent(name, payload) {
       }
       break;
     }
+    case 'vault_scan': {
+      // A scan reports each page as it lands, so the window shows movement
+      // while the request is still running instead of one still line for two
+      // minutes and then a total. Only the scan this window started counts.
+      const scan = vaultIndexScan;
+      const scanned = Number(payload?.scanned);
+      if (!scan || payload?.peer !== scan.peer || !Number.isSafeInteger(scanned) || scanned < 0) break;
+      if (!vaultIndexCurrent(vaultIndexView) || !vaultIndexMatchesScan(vaultIndexView, scan)) break;
+      $('#vault-sub').textContent = t('Scanning this channel… {count} posts read.')
+        .replace('{count}', new Intl.NumberFormat(dateLocale()).format(scanned));
+      break;
+    }
     case 'core_exit': {
       cancelUnknownChatRefresh();
       ++linkNavigation;
@@ -14596,7 +14609,7 @@ function connectEvents() {
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
-  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
+  for (const name of ['state', 'sessions_connection', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories', 'vault_scan']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

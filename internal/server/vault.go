@@ -15,6 +15,7 @@ import (
 	"uno/internal/bulkplan"
 	"uno/internal/download"
 	"uno/internal/store"
+	"uno/internal/tg"
 )
 
 // The vault's read side and the two actions a person takes from it: scan a
@@ -60,7 +61,7 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 240*time.Second)
 	defer cancel()
-	scanned, err := s.mgr.ScanChannel(ctx, body.Peer, nil)
+	scanned, err := s.vaultScanNow(ctx, body.Peer)
 	state, _ := s.st.ScanStateOf(body.Peer)
 	if err != nil {
 		// A scan that ran out of its own budget is not a failed scan. The pages
@@ -78,6 +79,31 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"scanned": scanned, "scan": state})
+}
+
+// vaultScanNow reads a channel from its watermark, reporting each page as it
+// lands so the window can show the scan moving instead of a still line for two
+// minutes. The request still runs to the end: this is a report, not a job.
+func (s *Server) vaultScanNow(ctx context.Context, peer string) (int, error) {
+	if s.vaultScan != nil {
+		return s.vaultScan(ctx, peer, s.vaultProgress(peer))
+	}
+	return s.mgr.ScanChannel(ctx, peer, s.vaultProgress(peer))
+}
+
+// vaultProgress publishes one event per page. The smallest shape the page can
+// use: how much has been read, and whether pressing again would continue from a
+// saved place rather than starting over.
+func (s *Server) vaultProgress(peer string) func(int) {
+	if s.hub == nil {
+		return nil
+	}
+	return func(scanned int) {
+		resumable := s.mgr != nil && s.mgr.HasScanCheckpoint(peer)
+		s.hub.Publish(tg.Event{Type: "vault_scan", Data: map[string]any{
+			"peer": peer, "scanned": scanned, "resumable": resumable,
+		}})
+	}
 }
 
 // vaultScanPaused reports whether a scan that stopped can be resumed where it

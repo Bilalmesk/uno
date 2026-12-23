@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -33,4 +34,12 @@ func waitClear(clear func() ([]string, error), timeout, poll time.Duration) erro
 		}
 		time.Sleep(poll)
 	}
+}
+
+// sameImage compares two executable paths. A path on Windows is not
+// case-sensitive and a process reports its own spelling of it, so the comparison
+// folds case - but it compares the whole path, not the file name: a same-named
+// binary in another folder is not the app the installer is removing.
+func sameImage(running, expected string) bool {
+	return strings.EqualFold(filepath.Clean(running), filepath.Clean(expected))
 }

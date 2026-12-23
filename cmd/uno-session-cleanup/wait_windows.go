@@ -25,13 +25,14 @@ var appExes = []string{"uno-shell.exe", "uno.exe"}
 // app, and an uninstall that only asks leaves it running and its files behind.
 func waitExit(dir string, timeout, poll time.Duration) error {
 	clear := func() ([]string, error) {
-		running, err := runningProcesses(appExes)
+		held, err := ourProcesses(dir)
 		if err != nil {
 			return nil, err
 		}
 		var left []string
-		for _, p := range running {
+		for _, p := range held {
 			left = append(left, p.name)
+			windows.CloseHandle(p.handle)
 		}
 		for _, name := range appExes {
 			ok, err := deletable(filepath.Join(dir, name))
@@ -50,49 +51,77 @@ func waitExit(dir string, timeout, poll time.Duration) error {
 	if err := waitClear(clear, graceful, poll); err == nil {
 		return nil
 	}
-	running, err := runningProcesses(appExes)
+	held, err := ourProcesses(dir)
 	if err != nil {
 		return err
 	}
-	for _, p := range running {
-		if proc, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(p.pid)); err == nil {
-			_ = windows.TerminateProcess(proc, 1)
-			windows.CloseHandle(proc)
-		}
+	for _, p := range held {
+		// The handle was opened on this process object, so the pid cannot have
+		// been recycled into someone else's between finding it and ending it.
+		_ = windows.TerminateProcess(p.handle, 1)
+		windows.CloseHandle(p.handle)
 	}
 	return waitClear(clear, timeout-graceful, poll)
 }
 
-// process is one running instance of an app executable.
-type process struct {
-	name string
-	pid  uint32
+// held is a running process of ours, with the handle that identifies it.
+type held struct {
+	name   string
+	handle windows.Handle
 }
 
-// runningProcesses lists the processes running under any of names.
-func runningProcesses(names []string) ([]process, error) {
+// ourProcesses finds the app's own processes and opens each one in the same
+// pass it finds it, so nothing acts on a bare pid afterwards: a pid is a number
+// the system can hand to a different program the moment the first one exits, and
+// an uninstaller that terminated on a stale number would kill a stranger.
+//
+// The image is checked by its full path, not by its name: a same-named binary in
+// another folder is not ours, and the app's files are the ones the installer is
+// removing.
+func ourProcesses(dir string) ([]held, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer windows.CloseHandle(snapshot)
-	want := make(map[string]bool, len(names))
-	for _, name := range names {
-		want[strings.ToLower(name)] = true
+	expected := make(map[string]string, len(appExes))
+	for _, name := range appExes {
+		expected[strings.ToLower(name)] = filepath.Join(dir, name)
 	}
-	var found []process
+	var found []held
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
 		name := strings.ToLower(windows.UTF16ToString(entry.ExeFile[:]))
-		if want[name] {
-			found = append(found, process{name: name, pid: entry.ProcessID})
+		want, ok := expected[name]
+		if !ok {
+			continue
 		}
+		handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
+		if err != nil {
+			continue // it left between the snapshot and the open
+		}
+		running, err := imagePath(handle)
+		if err != nil || !sameImage(running, want) {
+			windows.CloseHandle(handle)
+			continue
+		}
+		found = append(found, held{name: name, handle: handle})
 	}
 	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
 		return nil, err
 	}
 	return found, nil
+}
+
+// imagePath is the full path of the executable a handle refers to.
+func imagePath(handle windows.Handle) (string, error) {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(handle, 0, &buf[0], &size); err != nil {
+		return "", err
+	}
+	return windows.UTF16ToString(buf[:size]), nil
 }
 
 // deletable reports whether the installer would be able to remove the file: an

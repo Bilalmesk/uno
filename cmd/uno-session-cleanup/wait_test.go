@@ -68,3 +68,26 @@ func contains(haystack, needle string) bool {
 	}
 	return false
 }
+
+// A process is ours by its image path, not by its name and never by its pid: a
+// pid is a number the system can hand to another program, and a same-named
+// binary in another folder is somebody else's.
+func TestOnlyTheAppsOwnImageCounts(t *testing.T) {
+	const dir = `C:\Users\bilal\AppData\Local\Uno`
+	cases := []struct {
+		name    string
+		running string
+		want    bool
+	}{
+		{"the app itself", dir + `\uno-shell.exe`, true},
+		{"the same path as Windows reports it", `c:\users\BILAL\appdata\local\uno\UNO-SHELL.EXE`, true},
+		{"a same-named binary somewhere else", `C:\Users\bilal\Downloads\uno-shell.exe`, false},
+		{"another program in the app's own folder", dir + `\uno-session-cleanup.exe`, false},
+		{"a path that only ends the same", `D:\builds\Uno\uno-shell.exe`, false},
+	}
+	for _, c := range cases {
+		if got := sameImage(c.running, dir+`\uno-shell.exe`); got != c.want {
+			t.Fatalf("%s: sameImage(%q) = %v, want %v", c.name, c.running, got, c.want)
+		}
+	}
+}

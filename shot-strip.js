@@ -13,6 +13,10 @@ const puppeteer = require('puppeteer-core');
   await page.evaluate((th) => { document.documentElement.dataset.theme = th === 'light' ? 'telegram-light' : 'telegram-dark'; }, theme);
   if (process.argv[6] !== 'stay') {
   await page.evaluate(() => { const b = document.querySelector('#messages'); b.scrollTop = 0; }); }
+  if (process.argv[6] === 'clamp') await page.evaluate(() => { document.querySelector('#messages').classList.add('keep-divider-label'); });
+  if (process.argv[6] === 'clamp') { const b = await page.$('.divider.unread + .msg .bubble'); if (b) await b.hover(); }
+  await page.evaluate(() => { document.activeElement && document.activeElement.blur(); });
+  await page.mouse.move(5, 5);
   await new Promise(r => setTimeout(r, 700));
   const info = await page.evaluate(() => {
     const jump = document.querySelector('#jump');

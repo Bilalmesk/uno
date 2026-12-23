@@ -1209,6 +1209,15 @@ const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
+// A link dragged out of the window is a browser gesture: it hands the address
+// to the desktop and leaves a ghost of the row behind. The window is an app, so
+// a link only ever opens the way the app opens one - a click that the app
+// answers itself.
+document.addEventListener('dragstart', (event) => {
+  const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  if (target) event.preventDefault();
+}, true);
+
 function toast(text, bad) {
   const key = (bad ? 'bad:' : 'ok:') + text;
   const now = Date.now();

@@ -482,29 +482,24 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 // publishes what it finds, so the caller keeps the list it has and asks again.
 var ErrDialogSyncBusy = errors.New("the chat list is already being refreshed")
 
-// dialogSyncDefaultWait bounds how long a refresh queues behind the walk that is
-// already running. Long enough to cover a normal walk of a large account, short
-// enough that eight queued refreshes cannot hold every IPC slot for a minute.
-const dialogSyncDefaultWait = 15 * time.Second
-
-// beginDialogSync takes the one walk slot, or gives up: when this caller's own
-// context ends, and when the wait for the slot runs out. A waiter that cannot
-// have the slot must not sit on it, because the request it is serving is holding
-// one of the eight IPC slots the whole time.
+// beginDialogSync takes the one walk slot, or refuses at once.
+//
+// A caller that cannot have the slot must not wait for it. The request it serves
+// holds one of the eight IPC slots for the whole wait, so eight refreshes queued
+// behind one walk were the entire pool and every other request - including one
+// that needed nothing from Telegram - was answered "busy". A redundant refresh
+// is a request whose answer the reader already has on screen, so the honest
+// answer is the cached list and "refreshing", not a place in a queue behind a
+// walk that may run for a minute on a large account.
 func (m *Manager) beginDialogSync(ctx context.Context) (func(), error) {
 	m.dialogSyncOnce.Do(func() { m.dialogSyncSlot = make(chan struct{}, 1) })
-	wait := m.dialogSyncWait
-	if wait <= 0 {
-		wait = dialogSyncDefaultWait
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
 	select {
 	case m.dialogSyncSlot <- struct{}{}:
 		return func() { <-m.dialogSyncSlot }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-timer.C:
+	default:
 		return nil, ErrDialogSyncBusy
 	}
 }

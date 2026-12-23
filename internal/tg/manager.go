@@ -178,15 +178,14 @@ type Manager struct {
 	storySource    storiesSource
 
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
-	// One chat-list walk at a time. A plain mutex cannot be waited on with a
-	// deadline, and the wait is long: a walk holds it across the shared flood
-	// gate and the gap between pages, which can be minutes on a large account.
-	// Eight refreshes queued behind one walk held all eight IPC slots, and every
-	// other request was refused with "busy" - a window that answers busy to
-	// everything is a hang from the reader's side. See beginDialogSync.
+	// One chat-list walk at a time, and no queue: a walk holds the slot across
+	// the shared flood gate and the gap between pages, which can be minutes on a
+	// large account, and a refresh that waited for it held an IPC slot the whole
+	// time. Eight of those were the whole pool, and every other request was
+	// answered "busy" - which from the window is a hang. A refresh that cannot
+	// have the slot answers from the cache instead. See beginDialogSync.
 	dialogSyncOnce  sync.Once
 	dialogSyncSlot  chan struct{}
-	dialogSyncWait  time.Duration // how long a refresh queues; zero means the default
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
@@ -578,7 +577,10 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		}()
 		sctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
-		if err := m.SyncDialogs(sctx); err != nil {
+		// A refresh that found a walk already running is not a failure: that
+		// walk publishes what it finds, and announcing "could not refresh" for
+		// it would put an error in front of a list that is about to arrive.
+		if err := m.SyncDialogs(sctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
 		}
 		if err := m.catchUp(sctx); err != nil {

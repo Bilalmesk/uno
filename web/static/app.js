@@ -10718,6 +10718,10 @@ function openArchiveFolder() {
 
 function closeCurrentChat() {
   if (!state.active) return;
+  // What is in the composer is the person's text, and the save that keeps it is
+  // on a 250 ms timer. Closing the chat cancels that timer, so the write happens
+  // here first: a window closed a moment after typing must not lose the draft.
+  flushDraftSave();
   resetConversation();
   renderDialogs();
   const row = $('#chatlist .row[data-peer]');
@@ -13319,7 +13323,14 @@ function worldErrorLine(code, detail) {
   // brackets on screen is a machine talking, and it was in the screenshot he
   // sent: the line has to say what went wrong in words, and the code has to be
   // somewhere a bug report can still find it.
-  if (code || detail) console.warn('uno: directory search failed', code || '', detail || '');
+  if (code || detail) {
+    // An allowlisted shape, not the raw payload: the detail can carry a request
+    // id, an address or a fragment of what was typed, and a console that keeps
+    // whatever arrived is a log that leaks. The code alone is what a bug report
+    // needs to find this line again.
+    const shape = typeof detail === 'string' ? `${detail.length} chars` : typeof detail;
+    console.warn('uno: directory search failed', String(code || 'no-code'), shape);
+  }
   const withDetail = (sentence) => sentence;
   // Every case carries the code, not only the named ones. A failure that says
   // "failed" and nothing else is unreadable in a screenshot and undiagnosable

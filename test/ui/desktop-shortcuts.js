@@ -55,6 +55,25 @@ const puppeteer = require('puppeteer-core');
     await press('w', ['Control']);
     assert.equal(await page.evaluate(() => state.active), null, 'Ctrl+W closes the chat');
 
+    // A chat closed a moment after typing keeps what was typed. The draft save
+    // runs on a 250 ms timer, and closing cancels it, so the close has to write
+    // first: this presses Ctrl+W inside that window and then reopens the chat.
+    const draftChat = await page.evaluate(() => {
+      const key = state.dialogs.map((row) => row.peer.key).find((peer) => peer !== savedMessagesKey());
+      return key;
+    });
+    await page.evaluate((key) => openPeer(key), draftChat);
+    await page.waitForFunction(() => Boolean(state.active));
+    await page.click('#composer');
+    await page.type('#composer', 'half a thought');
+    await press('w', ['Control']);
+    assert.equal(await page.evaluate(() => state.active), null, 'the chat closed before the draft timer ran');
+    await page.evaluate((key) => openPeer(key), draftChat);
+    await page.waitForFunction(() => Boolean(state.active));
+    await page.waitForFunction(() => document.querySelector('#composer').value === 'half a thought', {timeout: 3000}).catch(() => {});
+    assert.equal(await page.$eval('#composer', (el) => el.value), 'half a thought',
+      'a draft typed inside the save window survives the chat being closed');
+
     // The keys the browser used to take are not the app's: nothing happens.
     for (const [key, modifiers, what] of [['p', ['Control'], 'print'], ['r', ['Control'], 'reload'], ['ArrowLeft', ['Alt'], 'back']]) {
       const before = await page.evaluate(() => ({ active: state.active, folder: state.folder }));

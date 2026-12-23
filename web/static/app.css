@@ -1064,7 +1064,9 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 /* Context menus stay in the viewport, outside the scrolling lists. */
 .chat-row-menu {
   position: fixed;
-  z-index: 35;
+  /* Above the composer, which sits at 40 so the field can float over the list:
+     a menu that opens beside the composer must not slide under it. */
+  z-index: 55;
   min-inline-size: min(220px, calc(100vw - 16px));
   max-inline-size: calc(100vw - 16px);
   max-block-size: calc(100vh - 16px);

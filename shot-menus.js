@@ -3,7 +3,7 @@ const puppeteer = require('puppeteer-core');
   const [lang, theme, kind, out] = process.argv.slice(2);
   const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome', headless:'new', args:['--no-sandbox']});
   const p = await b.newPage();
-  await p.setViewport({width:1000,height:760,deviceScaleFactor:2});
+  await p.setViewport({width:1000,height:760});
   await p.evaluateOnNewDocument((l) => {
     Object.defineProperty(Navigator.prototype, 'language', { configurable: true, get: () => l === 'ar' ? 'ar' : 'en-US' });
     localStorage.setItem('uno-lang', l);

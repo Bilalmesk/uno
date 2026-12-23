@@ -344,6 +344,19 @@ async function testLanguage(context, root, lang, width, height) {
   await visible(SURFACE_MENU);
   const filledField = await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction));
   assert.ok(filledField.includes('select-all'), `a field with words offers Select all: ${filledField.join(',')}`);
+  // Every item is on screen and none of them is under the composer: a menu
+  // that loses its last item to the bar beside it is the same defect as one
+  // that shows the browser's.
+  const covering = await page.evaluate((selector) => {
+    const menu = document.querySelector(selector);
+    const items = [...menu.querySelectorAll('[data-surface-action]')];
+    const last = items[items.length - 1];
+    const r = last.getBoundingClientRect();
+    const hit = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+    return { last: last.dataset.surfaceAction, inside: menu.contains(hit), bottom: Math.round(r.bottom), innerHeight };
+  }, SURFACE_MENU);
+  assert.equal(covering.inside, true, `the last item is not covered by the composer: ${JSON.stringify(covering)}`);
+  assert.ok(covering.bottom <= covering.innerHeight - 4, `the menu is inside the window: ${JSON.stringify(covering)}`);
   await page.keyboard.press('Escape');
   await hidden(SURFACE_MENU);
   await page.evaluate(() => { document.querySelector('#composer').value = ''; });

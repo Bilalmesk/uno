@@ -598,6 +598,8 @@ run node test/ui/chat-list-paging.js
 # chat-list reply that was already in flight, moves the cursor so the next
 # arrival counts once, and takes the unread divider with it.
 run node test/ui/unread-read-confirm.js
+# Isolated page state: distinguish unknown, confirmed zero and actual unread.
+run node test/ui/unread-floor-state.js
 # Self-contained: it serves web/static itself. A sticker and a gif are drawn in
 # their own shape while the picture loads, with the words left to a screen
 # reader, and one with no reported dimensions keeps the card.

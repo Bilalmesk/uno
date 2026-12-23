@@ -9785,16 +9785,35 @@ async function deleteMessage(msgID, forEveryone = true) {
 const MESSAGE_DOM_CAP = 250;
 const MESSAGE_PAGE = 50;
 
+// The floor alone cannot mark an outgoing-only tail as unread. Use a scoped
+// positive badge or an actual incoming row beyond the confirmed cursor. This
+// is computed once per window, not once per row or per dialog.
+function hasUnreadBoundary() {
+  if (!state.readInboxKnown || !state.active) return false;
+  const dialog = state.dialogs.find(d => d.peer.key === state.active)?.dialog;
+  if ((dialog?.unread || 0) > 0) return true;
+  // History is chronological, with local placeholders at the end. Scan only
+  // the potentially unread suffix, not all 10,000 already-read rows.
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const m = state.messages[i];
+    const id = telegramCursor(m.msg_id);
+    if (m.peer_key !== state.active || !id) continue;
+    if (id <= state.readInbox) break;
+    if (!m.out && !m.deleted) return true;
+  }
+  return false;
+}
+
 function newMsgCtx() {
-  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false };
+  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false, unreadEligible: hasUnreadBoundary() };
 }
 
 // The divider belongs to the first message past the read floor, whichever way
 // it went: his own message can be the boundary, and skipping those put the
 // divider below messages that were already read. Saved Messages has no unread
 // side at all, so it never gets one.
-function unreadBoundary(m) {
-  if (!state.readInboxKnown || m.msg_id <= state.readInbox) return false;
+function unreadBoundary(m, ctx) {
+  if (!ctx.unreadEligible || m.peer_key !== state.active || telegramCursor(m.msg_id) <= state.readInbox) return false;
   // Saved Messages is the account's own chat and has no unread side, and it is
   // recognised the same way the rest of the page recognises it: the self flag
   // or the account's own key, because a row for it can arrive without the flag.
@@ -9803,7 +9822,7 @@ function unreadBoundary(m) {
 
 // stepCtx is the bookkeeping messageMarkup does, without the markup.
 function stepCtx(ctx, m) {
-  if (unreadBoundary(m)) ctx.unreadMarked = true;
+  if (unreadBoundary(m, ctx)) ctx.unreadMarked = true;
   const day = dayOf(m.ts);
   if (day !== ctx.lastDay) {
     ctx.lastDay = day;
@@ -10038,7 +10057,7 @@ function msgActionButton(act, label, extra = '') {
 
 function messageMarkup(m, ctx) {
   let html = '';
-  if (unreadBoundary(m) && !ctx.unreadMarked) {
+  if (unreadBoundary(m, ctx) && !ctx.unreadMarked) {
     html += `<div class="divider unread"><span>${t('Unread messages')}</span></div>`;
     ctx.unreadMarked = true;
   }
@@ -10255,6 +10274,7 @@ function appendDOM(msgs) {
   const box = messageBox();
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   const ctx = state.msgCtx || newMsgCtx();
+  ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
   for (const m of msgs) html += messageMarkup(m, ctx);
   state.msgCtx = ctx;
@@ -10314,6 +10334,7 @@ function appendWindow(from, to) {
   if (from >= to) return;
   const box = messageBox();
   const ctx = state.msgCtx || ctxBefore(from);
+  ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
   for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
   state.msgCtx = ctx;
@@ -10807,12 +10828,17 @@ function applyHistory(key, data, changes) {
   const messages = [...byID.values()].sort((a, b) => a.msg_id - b.msg_id);
   messages.push(...state.messages.filter((m) => m.msg_id < 0 && !byID.has(m.msg_id)));
   const inbox = data.read_inbox || 0;
-  const inboxKnown = data.read_inbox != null;
+  // Older synthetic/core responses may have a positive cursor but never
+  // prove a zero without the explicit provenance bit. Do not change the
+  // cursor used by read receipt scheduling here; only its display provenance.
+  const validInbox = telegramCursor(data.read_inbox);
+  const inboxKnown = (data.read_inbox_known === true && (data.read_inbox === 0 || validInbox > 0)) ||
+    (data.read_inbox_known == null && validInbox > 0);
   const outbox = state.readOutbox;
   updateReadOutbox(key, data.read_outbox);
   const peers = data.peers || {};
   const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
-    state.readInbox !== inbox || state.readOutbox !== outbox ||
+    state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
       JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
   const wasEmpty = state.messages.length === 0;
@@ -15458,6 +15484,7 @@ function applyDialogMeta(payload) {
   }
   if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) return;
   const readBefore = d.read_inbox || 0;
+  const boundaryBefore = state.active === payload.peer_key && hasUnreadBoundary();
   // A cursor advance still retires notifications. Only a change visible
   // in the list or its filters needs to reconcile the rows.
   let listChanged = false;
@@ -15488,9 +15515,13 @@ function applyDialogMeta(payload) {
   // The divider above the first unread message is drawn from the chat's own
   // cursor, which only the history reply used to write. A confirmed read is the
   // same fact, so the divider follows it instead of staying where it was.
-  if (state.active === payload.peer_key && (d.read_inbox || 0) > (state.readInbox || 0)) {
+  const observedFloor = payload.read_inbox === 0 || telegramCursor(payload.read_inbox) > 0;
+  if (state.active === payload.peer_key && ((d.read_inbox || 0) > (state.readInbox || 0) ||
+      (!state.readInboxKnown && observedFloor && d.read_inbox === state.readInbox))) {
     state.readInbox = d.read_inbox;
-    state.readInboxKnown = true;
+    state.readInboxKnown = telegramCursor(d.read_inbox) > 0 || (observedFloor && d.read_inbox === 0);
+    renderMessages();
+  } else if (state.active === payload.peer_key && boundaryBefore !== hasUnreadBoundary()) {
     renderMessages();
   }
 }
@@ -15520,6 +15551,7 @@ function applyDialogMessage({ msg, edited, unread }) {
 }
 
 function applyDialogs(data, changes = []) {
+  const boundaryBefore = hasUnreadBoundary();
   // Overlapping pages must not give a peer two rows. Events and the
   // keyboard both address the first occurrence of a peer in the snapshot.
   const seen = new Set();
@@ -15550,6 +15582,7 @@ function applyDialogs(data, changes = []) {
   if (activityChanged) sortDialogActivity();
   if (state.status?.state === 'ready' && Object.hasOwn(data, 'chat_folders')) applyChatFolders(data.chat_folders);
   renderDialogs();
+  if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
 }
 
 let pendingDialogSnapshot = null;
@@ -19333,20 +19366,22 @@ function bindApp() {
     const box = $('#messages');
     if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
     if (box.scrollTop < 120) loadOlder();
-    // Coming back down into rows the window had dropped: they are drawn again
-    // from memory, so the reader never sees a hole. At the bottom that means
-    // the newest message, not one page of them - a single page leaves the last
-    // row undrawn and no further scroll event comes to fetch it, which is what
-    // a jump to the bottom showed after the window was bounded at 250 rows.
+    // The bottom of the current DOM window is not the end of history.
+    // Extend one contiguous page, not the entire remaining memory cache.
+    // Trimming the head must not move the reader past unread intermediate rows.
+    // Explicit Latest uses its own bounded render below.
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
-      appendWindow(state.memTo, state.messages.length);
+      const anchors = visibleMessageAnchors(box);
+      appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
+      restoreMessageAnchor(box, anchors);
     }
     // Reaching the bottom of a bounded jump window asks the core for the
     // messages newer than the newest loaded row, so scrolling down from an
     // unread landing walks toward the newest messages instead of stalling at
     // the window's edge.
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
-    $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+    const memoryEnd = state.memTo >= state.messages.length;
+    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
+    $('#jump').hidden = memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160;
     paintJumpOffset();
     scanVisibleUnread();
   });

@@ -105,12 +105,12 @@ func TestChatListPreviewsAndReadMarkers(t *testing.T) {
 	if err != nil || len(peers) != 1 || peers["user:1"].Title != "One" || len(last) != 1 || last["user:1"].Text != "latest" {
 		t.Fatalf("peers=%v last=%v err=%v", peers, last, err)
 	}
-	inbox, outbox, err := s.HistoryReadMarkers(t.Context(), "user:1")
-	if err != nil || inbox != 7 || outbox != 12 {
+	inbox, outbox, known, err := s.HistoryReadMarkers(t.Context(), "user:1")
+	if err != nil || inbox != 7 || outbox != 12 || !known {
 		t.Fatalf("markers %d/%d %v", inbox, outbox, err)
 	}
-	inbox, outbox, err = s.HistoryReadMarkers(t.Context(), "user:3")
-	if err != nil || inbox != 0 || outbox != 0 {
+	inbox, outbox, known, err = s.HistoryReadMarkers(t.Context(), "user:3")
+	if err != nil || inbox != 0 || outbox != 0 || known {
 		t.Fatalf("uncached markers %d/%d %v", inbox, outbox, err)
 	}
 }
@@ -128,8 +128,56 @@ func BenchmarkHistoryReadMarkers(b *testing.B) {
 	}
 	b.ResetTimer()
 	for b.Loop() {
-		if _, _, err := s.HistoryReadMarkers(b.Context(), "user:500"); err != nil {
+		if _, _, _, err := s.HistoryReadMarkers(b.Context(), "user:500"); err != nil {
 			b.Fatal(err)
 		}
 	}
+}
+
+// A default zero from a placeholder row is not an observed read cursor.
+// Snapshot/confirmed updates supply the evidence, and the additive migration
+// keeps old positive real cursors while waiting to observe an old zero again.
+func TestHistoryReadMarkerProvenance(t *testing.T) {
+	s := openTest(t)
+	const key = "channel:17"
+	check := func(wantInbox int, wantKnown bool) {
+		t.Helper()
+		inbox, _, known, err := s.HistoryReadMarkers(t.Context(), key)
+		if err != nil || inbox != wantInbox || known != wantKnown {
+			t.Fatalf("read floor=%d known=%t err=%v; want %d/%t", inbox, known, err, wantInbox, wantKnown)
+		}
+	}
+	check(0, false)
+	if err := s.TouchPendingDialog(key, 1); err != nil {
+		t.Fatal(err)
+	}
+	check(0, false)
+	if err := s.TouchDialog(key, 7, 2, 1); err != nil {
+		t.Fatal(err)
+	}
+	check(0, false)
+	if err := s.UpsertDialog(Dialog{PeerKey: key, TopMessage: 7, Unread: 1, ReadInbox: 0}); err != nil {
+		t.Fatal(err)
+	}
+	check(0, true)
+	if err := s.TouchDialog(key, 8, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	check(0, true)
+	if _, err := s.db.Exec("UPDATE dialogs SET read_inbox_known=0,read_inbox=6 WHERE peer_key=?", key); err != nil {
+		t.Fatal(err)
+	}
+	check(6, true)
+	if _, err := s.db.Exec("UPDATE dialogs SET read_inbox_known=0,read_inbox=0 WHERE peer_key=?", key); err != nil {
+		t.Fatal(err)
+	}
+	check(0, false)
+	if err := s.SetDialogReadInbox(key, 0, 2); err != nil {
+		t.Fatal(err)
+	}
+	check(0, true)
+	if _, err := s.db.Exec("UPDATE dialogs SET read_inbox=9999999999999 WHERE peer_key=?", key); err != nil {
+		t.Fatal(err)
+	}
+	check(9999999999999, false)
 }

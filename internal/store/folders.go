@@ -79,7 +79,7 @@ func (s *Store) SetDialogReadInbox(peerKey string, maxID, remaining int) error {
 	// here. An older build's stand-in ids could leave read_inbox past the repair
 	// bound, which used to ignore every read update for that chat; the same
 	// repair ConfirmReadThrough carries applies here.
-	_, err := s.db.Exec(`UPDATE dialogs SET read_inbox = ?1, unread = ?2,
+	_, err := s.db.Exec(`UPDATE dialogs SET read_inbox = ?1, read_inbox_known = 1, unread = ?2,
  unread_mentions = CASE WHEN ?2 = 0 THEN 0 ELSE unread_mentions END,
  read_provisional = MAX(read_provisional, ?1) WHERE peer_key = ?3 AND (read_inbox <= ?1 OR read_inbox > 2147483647)`, maxID, remaining, peerKey)
 	return err

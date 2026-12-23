@@ -258,6 +258,30 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     const focusRestored = await page.evaluate((selector) => document.activeElement.matches(selector), textMore);
     check('Escape restores focus to the text More trigger', focusRestored);
 
+    // Model the history replacing a row while its menu is open. The
+    // MutationObserver must close the stale menu and focus the replacement
+    // trigger, rather than executing an action or focusing the whole row.
+    await page.keyboard.down('Shift');
+    try { await page.keyboard.press('F10'); }
+    finally { await page.keyboard.up('Shift'); }
+    const beforeReplacement = await page.$eval('#message-menu', el => !el.hidden);
+    check('text More reopens after the keyboard focus return', beforeReplacement);
+    await page.evaluate((selector) => {
+      const row = document.querySelector(selector).closest('.msg');
+      const replacement = row.cloneNode(true);
+      replacement.querySelector('[data-act="menu"]').setAttribute('aria-expanded', 'false');
+      row.replaceWith(replacement);
+    }, textMore);
+    await sleep(200);
+    const replacementFocus = await page.evaluate((selector) => ({
+      closed: document.querySelector('#message-menu').hidden,
+      focused: document.activeElement.matches(selector),
+      expanded: document.querySelector(selector).getAttribute('aria-expanded'),
+    }), textMore);
+    check('a replaced text message restores focus to its new More button',
+      replacementFocus.closed && replacementFocus.focused && replacementFocus.expanded === 'false',
+      JSON.stringify(replacementFocus));
+
     // 9. The other person's message reaches delete-for-me the same way.
     await page.hover('.msg[data-id="601"] .bubble');
     await sleep(200);

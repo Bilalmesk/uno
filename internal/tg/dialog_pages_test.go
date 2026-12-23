@@ -282,39 +282,45 @@ func (f *overlapFixture) MessagesGetDialogs(ctx context.Context, req *tg.Message
 	return &tg.MessagesDialogs{}, nil
 }
 
-func TestOverlappingSyncsDoNotInterleave(t *testing.T) {
+// A second walk is refused rather than queued behind the first. Queueing it is
+// what let eight refreshes hold every IPC slot while they waited: the request
+// that waits is holding a slot the whole time it waits.
+func TestASecondWalkIsRefusedRatherThanQueued(t *testing.T) {
 	m := dialogPageManager(t)
 	f := &overlapFixture{entered: make(chan struct{}, 8), release: make(chan struct{})}
 	var wg sync.WaitGroup
-	errs := make([]error, 2)
-	for i := range errs {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			errs[i] = m.syncDialogFolders(t.Context(), f)
-		}(i)
-	}
-	// The first walk is inside its first request; the second has to be waiting.
+	var firstErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		firstErr = m.syncDialogFolders(t.Context(), f)
+	}()
+	// The first walk is inside its first request.
 	<-f.entered
-	time.Sleep(50 * time.Millisecond)
+	started := time.Now()
+	second := m.syncDialogFolders(t.Context(), f)
+	if !errors.Is(second, ErrDialogSyncBusy) {
+		t.Fatalf("a second walk reported %v, want the busy error", second)
+	}
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("the second walk waited %s; a refusal has to be immediate", waited)
+	}
 	f.mu.Lock()
-	started := f.requests
+	requests := f.requests
 	f.mu.Unlock()
-	if started != 1 {
-		t.Fatalf("the second walk started while the first held the sync: %d requests", started)
+	if requests != 1 {
+		t.Fatalf("the refused walk sent %d requests, want the first walk's one", requests)
 	}
 	close(f.release)
 	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("walk %d: %v", i, err)
-		}
+	if firstErr != nil {
+		t.Fatalf("the first walk: %v", firstErr)
 	}
 	if f.maxInFlight != 1 {
 		t.Fatalf("two walks were in flight at once: %d requests", f.maxInFlight)
 	}
-	if f.requests != 4 {
-		t.Fatalf("got %d requests, want 4 (two folders, two walks)", f.requests)
+	if f.requests != 2 {
+		t.Fatalf("got %d requests, want 2 (two folders, one walk)", f.requests)
 	}
 }
 

@@ -76,7 +76,10 @@ const puppeteer = require('puppeteer-core');
     assert.equal(base.font, null, 'no face is forced by default');
     assert.equal(base.sizeVar, '', 'no size is forced by default');
     assert.equal(base.bubbleSize, 15, 'default bubble text is 15px');
-    assert.equal(base.composerSize, base.composerSize, 'composer measured');
+    // A value compared to itself passes for undefined and NaN, which is what
+    // this row did: the composer font was never measured at all.
+    assert.ok(Number.isFinite(base.composerSize) && base.composerSize > 0,
+      `the composer font must be measured, got ${base.composerSize}`);
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-message-font')), null);
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-message-size')), null);
     const baseComposer = base.composerSize, baseRow = base.rowSize;

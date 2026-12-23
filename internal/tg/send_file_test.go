@@ -180,7 +180,7 @@ func TestSendAudioAddsAudioAttributeAndStandInDuration(t *testing.T) {
 	})
 	client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
 	m := &Manager{st: st, self: &Self{ID: 30}, client: client}
-	msg, err := m.SendAudio(t.Context(), "user:30", path, "C:Nightcall.mp3", "audio/mpeg", "caption", 200, false)
+	msg, err := m.SendAudio(t.Context(), "user:30", path, "C:Nightcall.mp3", "audio/mpeg", "caption", 200, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

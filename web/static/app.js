@@ -16366,6 +16366,11 @@ async function loadViewerImage(target, retry = false) {
     if (preview) img.src = preview;
     else img.removeAttribute('src');
     img.hidden = !preview;
+    // The first frame is the row's thumbnail, blown up to the stage: softened,
+    // so the wait reads as that photo arriving rather than as a small one
+    // stretched. The picture itself replaces it below, and the blur goes with it.
+    if (preview) box.dataset.preview = 'thumb';
+    else delete box.dataset.preview;
     const { w, h } = mediaInfoOf(row);
     target.fit = preview && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
     reclampViewerZoom();
@@ -16387,6 +16392,7 @@ async function loadViewerImage(target, retry = false) {
   if (!currentViewerMessage(target)) { refreshOpenViewer(); return; }
   if (!src) {
     box.dataset.state = 'failed';
+    delete box.dataset.preview;
     feedback.hidden = false;
     status.textContent = t('Full image unavailable');
     retryButton.hidden = target.ttl || target.deleted;
@@ -16396,6 +16402,7 @@ async function loadViewerImage(target, retry = false) {
   img.src = src;
   img.hidden = false;
   box.dataset.state = 'ready';
+  delete box.dataset.preview;
   reclampViewerZoom();
   if (document.activeElement === retryButton) $('#viewer-close').focus();
   status.textContent = '';

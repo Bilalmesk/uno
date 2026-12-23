@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -121,6 +122,13 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 	offsetID := 0
 	newest := watermark
 	scanned := 0
+	// A scan that ran out of budget leaves the page it stopped at behind, so the
+	// next one starts there instead of at the newest message. Without this the
+	// work of every attempt is thrown away and a channel big enough to outlast
+	// the budget can never be read: it starts again from the top, every time.
+	if resumed, ok := m.resumeCursor(peerKey); ok {
+		offsetID, minID = resumed.offset, resumed.minID
+	}
 
 	for {
 		select {
@@ -187,6 +195,11 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		// The limit caps the number of rows, not the history. An advancing
 		// short page can have older eligible rows after it. Stop here only
 		// when there can be no integer ID strictly between the two bounds.
+		// The page is committed with the cursor that points past it, so a scan
+		// that dies here resumes at the next page rather than at the top.
+		if err := m.saveResumeCursor(peerKey, lastID, minID); err != nil {
+			return scanned, err
+		}
 		if lastID-minID == 1 {
 			break
 		}
@@ -205,7 +218,43 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 	if err := m.st.SetScanWatermark(peerKey, newest, scanned, true); err != nil {
 		return scanned, err
 	}
+	// The channel has been read to its beginning, so there is nothing to resume.
+	m.clearResumeCursor(peerKey)
 	return scanned, nil
+}
+
+// scanCursor is where an unfinished scan stopped: the id to continue below, and
+// the floor it was walking to.
+type scanCursor struct {
+	offset int
+	minID  int
+}
+
+func scanCursorKey(peerKey string) string { return "vault-scan-cursor:" + peerKey }
+
+func (m *Manager) resumeCursor(peerKey string) (scanCursor, bool) {
+	raw, ok := m.st.GetKV(scanCursorKey(peerKey))
+	if !ok || raw == "" {
+		return scanCursor{}, false
+	}
+	offset, minID, found := strings.Cut(raw, ":")
+	if !found {
+		return scanCursor{}, false
+	}
+	o, err1 := strconv.Atoi(offset)
+	n, err2 := strconv.Atoi(minID)
+	if err1 != nil || err2 != nil || o <= 0 {
+		return scanCursor{}, false
+	}
+	return scanCursor{offset: o, minID: n}, true
+}
+
+func (m *Manager) saveResumeCursor(peerKey string, offset, minID int) error {
+	return m.st.PutKV(scanCursorKey(peerKey), strconv.Itoa(offset)+":"+strconv.Itoa(minID))
+}
+
+func (m *Manager) clearResumeCursor(peerKey string) {
+	_ = m.st.PutKV(scanCursorKey(peerKey), "")
 }
 
 // vaultHistoryRows preserves the raw page slots: service or empty entries

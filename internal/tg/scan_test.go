@@ -310,3 +310,93 @@ func TestVaultScanRejectsOverlapAndReleasesOnCancellation(t *testing.T) {
 	}
 	try(m, "chat:9", nil, 0)
 }
+
+// A scan that runs out of budget keeps what it read, and the next one starts
+// where it stopped. Without that, every attempt starts at the newest message and
+// throws its work away, so a channel big enough to outlast the budget can never
+// be read however fast one page is.
+func TestAScanThatRunsOutOfBudgetResumesWhereItStopped(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	m := &Manager{st: st}
+
+	page := func(high, low int) []tg.MessageClass {
+		rows := make([]tg.MessageClass, 0, high-low+1)
+		for id := high; id >= low; id-- {
+			rows = append(rows, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
+		}
+		return rows
+	}
+	serve := func(offsetID int) []tg.MessageClass {
+		switch {
+		case offsetID == 0:
+			return page(300, 201)
+		case offsetID == 201:
+			return page(200, 101)
+		case offsetID == 101:
+			return page(100, 1)
+		}
+		return nil
+	}
+
+	// The first scan is cut off as its first page lands: the budget runs out.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	firstFetch := func(ctx context.Context, offsetID, _ int) ([]tg.MessageClass, error) {
+		rows := serve(offsetID)
+		cancel()
+		return rows, nil
+	}
+	scanned, err := m.scanPages(ctx, "chat:9", 0, firstFetch, nil)
+	if err == nil {
+		t.Fatal("a scan cut off by its budget reported success")
+	}
+	if scanned == 0 {
+		t.Fatal("the first page's rows were not recorded before the budget ran out")
+	}
+	items, err := st.VaultItems("chat:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) == 0 {
+		t.Fatal("the first page's work was thrown away with the scan")
+	}
+
+	// The second scan must start below the page the first one reached, not at
+	// the newest message.
+	var asked []int
+	fetch := func(_ context.Context, offsetID, _ int) ([]tg.MessageClass, error) {
+		asked = append(asked, offsetID)
+		return serve(offsetID), nil
+	}
+	if _, err := m.scanPages(context.Background(), "chat:9", 0, fetch, nil); err != nil {
+		t.Fatalf("the resumed scan did not finish: %v", err)
+	}
+	if len(asked) == 0 || asked[0] == 0 {
+		t.Fatalf("the resumed scan started at the top again: %v", asked)
+	}
+	if asked[0] != 201 {
+		t.Fatalf("the resumed scan started at %d, want 201 - the page the first scan stopped at", asked[0])
+	}
+	if want := []int{201, 101}; len(asked) != 2 || asked[0] != want[0] || asked[1] != want[1] {
+		t.Fatalf("the resumed scan asked for %v, want %v", asked, want)
+	}
+	all, err := st.VaultItems("chat:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 300 {
+		t.Fatalf("the channel was read in two attempts and holds %d items, want 300", len(all))
+	}
+	state, _ := st.ScanStateOf("chat:9")
+	if !state.Complete {
+		t.Fatal("the scan that reached the beginning did not record itself complete")
+	}
+	// Nothing left to resume, so the next scan is a normal one from the top.
+	if raw, ok := st.GetKV("vault-scan-cursor:chat:9"); ok && raw != "" {
+		t.Fatalf("the resume cursor outlived the finished scan: %q", raw)
+	}
+}

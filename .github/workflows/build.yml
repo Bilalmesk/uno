@@ -2090,7 +2090,30 @@ jobs:
       # and none of that has ever been run under -race. It costs wall clock, not
       # correctness: this job goes from about two minutes to about four.
       - name: Test the core under the race detector
-        run: go test -race -v ./...
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -race -v ./... 2>&1 | tee "$RUNNER_TEMP/core-test.log"
+      # A red used to say "exit 1" and nothing else: the names were in the log,
+      # which only a person reading the job can see. The failing tests are
+      # printed here and raised as annotations, so the checks API carries them,
+      # and the whole log goes with the run as an artifact.
+      - name: Report the failing tests
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/core-test.log"
+          if [ ! -f "$log" ]; then echo "no test log was written"; exit 0; fi
+          echo "Failing tests and their first lines:"
+          grep -E '^--- FAIL|^    --- FAIL|^ +[A-Za-z0-9_./]+_test\.go:[0-9]+:' "$log" | head -60
+          grep -E '^--- FAIL' "$log" | sed -E 's/^--- FAIL: ([^ ]+).*/::error title=Failing test::\1/' | head -20
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: core-test-log
+          path: ${{ runner.temp }}/core-test.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno ./cmd/uno
       # Kept as a workflow artifact, not a release asset: the download users

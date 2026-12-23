@@ -105,7 +105,7 @@ func TestAScanResumesFromTheWatermark(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer st.Close()
-	if err := st.SetScanWatermark("chat:9", 10, 1, true); err != nil {
+	if err := st.FinishVaultScan("chat:9", 10, 1, scanCursorKey("chat:9")); err != nil {
 		t.Fatalf("watermark: %v", err)
 	}
 	m := &Manager{st: st}
@@ -187,7 +187,7 @@ func TestVaultScanKeepsWatermarkWhenFullPageDoesNotAdvance(t *testing.T) {
 	}
 	defer st.Close()
 	const old = 10
-	if err := st.SetScanWatermark("chat:9", old, 1, true); err != nil {
+	if err := st.FinishVaultScan("chat:9", old, 1, scanCursorKey("chat:9")); err != nil {
 		t.Fatal(err)
 	}
 	first := make([]tg.MessageClass, 0, scanPageSize)
@@ -217,7 +217,7 @@ func TestVaultScanContinuesAfterAnAdvancingShortPage(t *testing.T) {
 	}
 	defer st.Close()
 	const watermark = 20
-	if err := st.SetScanWatermark("chat:9", watermark, 0, true); err != nil {
+	if err := st.FinishVaultScan("chat:9", watermark, 0, scanCursorKey("chat:9")); err != nil {
 		t.Fatal(err)
 	}
 	m := &Manager{st: st}

@@ -66,26 +66,6 @@ func (s *Store) ScanStateOf(peerKey string) (ScanState, error) {
 	return st, nil
 }
 
-// SetScanWatermark records that everything up to and including msgID has been
-// parsed. It is written after the rows, so a crash between the two leaves the
-// watermark behind rather than ahead, and the next scan repeats a few messages
-// instead of skipping them.
-func (s *Store) SetScanWatermark(peerKey string, watermarkID, rows int, complete bool) error {
-	_, err := s.db.Exec(`
-INSERT INTO vault_scans (peer_key, watermark_id, scanned_at, scanned_rows, complete)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(peer_key) DO UPDATE SET
-  watermark_id = MAX(vault_scans.watermark_id, excluded.watermark_id),
-  scanned_at   = excluded.scanned_at,
-  scanned_rows = vault_scans.scanned_rows + excluded.scanned_rows,
-  complete     = excluded.complete`,
-		peerKey, watermarkID, time.Now().Unix(), rows, complete)
-	if err != nil {
-		return fmt.Errorf("set scan watermark: %w", err)
-	}
-	return nil
-}
-
 // FinishVaultScan commits a finished scan's watermark and clears its resume
 // cursor in one transaction.
 //

@@ -21,10 +21,10 @@ func TestRescanningDoesNotDoubleAChannel(t *testing.T) {
 		t.Fatalf("%d rows after a re-scan, want 1", len(items))
 	}
 
-	if err := st.SetScanWatermark("chat:9", 150, 1, false); err != nil {
+	if err := st.FinishVaultScan("chat:9", 150, 1, "vault-scan-cursor:chat:9"); err != nil {
 		t.Fatalf("watermark: %v", err)
 	}
-	if err := st.SetScanWatermark("chat:9", 120, 0, false); err != nil {
+	if err := st.FinishVaultScan("chat:9", 120, 0, "vault-scan-cursor:chat:9"); err != nil {
 		t.Fatalf("watermark backwards: %v", err)
 	}
 	state, _ := st.ScanStateOf("chat:9")

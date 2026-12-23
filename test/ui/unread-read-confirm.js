@@ -194,6 +194,9 @@ const readConfirmed = (limit) => ({
     await sleep(400);
     check('the open chat draws the unread divider before anything is read', await divider(busy));
     app.push('message', { peer_key: 'user:4', message: message('user:4', 905, 'landed while reading', NOW) });
+    // A message the reader sent past the cursor is not unread work for them: the
+    // page never counts its own messages, and neither may this count.
+    app.push('message', { peer_key: 'user:4', message: { ...message('user:4', 906, 'my own reply', NOW), out: true } });
     await sleep(300);
     check('the badge stands while the reader is in the chat', (await badgeOf(busy)) === '99+', await badgeOf(busy));
     app.push('dialog_meta', readConfirmed(904));

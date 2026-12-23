@@ -14172,7 +14172,7 @@ function applyDialogMeta(payload) {
     // hold is newer than X, and falls to the confirmation's own count only when
     // it covers the newest thing we know about.
     const after = state.active === payload.peer_key
-      ? state.messages.filter(m => m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647).length
+      ? state.messages.filter(m => m.peer_key === payload.peer_key && !m.out && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647).length
       : 0;
     countedPastLimit = d.top_message > limit || after > 0;
     afterLimit = after;

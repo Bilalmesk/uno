@@ -1879,6 +1879,24 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* Reply and forward point at the reading direction, so Arabic gets them the
    other way round rather than two arrows pointing backwards. */
 html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [data-act="forward"] { transform: scaleX(-1); }
+
+/* Two shapes for the hover actions, under review side by side. The attribute is
+   set on the group, and nothing in the app sets it, so the shipped row is
+   unchanged until one of these is picked and the other deleted.
+
+   quiet: Telegram's own shape - reply and the menu, everything else lives in the
+   sheet that the menu opens. Two controls, so the row stays calm. */
+.msg-actions[data-variant="quiet"] :is([data-act="react"], [data-act="forward"], [data-act="copy"], .msg-act-sep) { display: none; }
+.msg-actions[data-variant="quiet"] { inset-block-start: -14px; }
+
+/* five: the same five actions, done properly. Bigger targets and a heavier
+   stroke so the glyphs read at a glance, no divider cutting the pill in two, no
+   copy because the sheet has it, and the pill sitting on the bubble's edge
+   rather than floating above it. */
+.msg-actions[data-variant="five"] :is([data-act="copy"], .msg-act-sep) { display: none; }
+.msg-actions[data-variant="five"] { inset-block-start: -16px; gap: 2px; padding: 3px; }
+.msg-actions[data-variant="five"] button { inline-size: 30px; block-size: 30px; }
+.msg-actions[data-variant="five"] button svg { inline-size: 19px; block-size: 19px; stroke-width: 2.1; }
 .bubble a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(91,140,255,.35); }
 .msg.out .bubble a { color: #fff; border-bottom-color: rgba(255,255,255,.4); }
 .bubble b { font-weight: 650; }

@@ -332,6 +332,18 @@ jobs:
       # freeze-repair: release-build-carries-no-tags
       - name: The shipping binary is the held build
         run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=hold --absent uno-calls-build=calls_on
+      # The notice is copied and hashed here, in the job that has a checkout and
+      # therefore a source to compare against; the installer job only downloads
+      # artifacts and could not read the repository even if it wanted to.
+      # freeze-repair: calls-licence-windows-payload
+      - name: The Windows payload carries the call package's notice
+        shell: pwsh
+        run: |
+          Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          $source = (Get-FileHash internal/remote/calls/LICENSE -Algorithm SHA256).Hash
+          $staged = (Get-FileHash dist/LICENSE-calls.txt -Algorithm SHA256).Hash
+          if ($source -ne $staged) { Write-Error "the staged notice is not the repository's"; exit 1 }
+          $source | Out-File -FilePath dist/LICENSE-calls.sha256 -Encoding ascii -NoNewline
       - name: Test native download destinations
         run: go test ./internal/nativeexport
       - name: Verify and build the uninstall cleanup helper
@@ -510,6 +522,7 @@ jobs:
             dist/uno.exe
             dist/uno-0.1.80-x64.msi
             dist/Uno-Setup-0.1.80.exe
+            dist/LICENSE-calls.txt
           retention-days: 7
 
   installer:
@@ -521,6 +534,7 @@ jobs:
         with:
           name: uno-windows-x64
           path: dist
+          if-no-files-found: error
       # An installer nobody ran is a guess. This runs the bundle the same way a
       # person would, then checks that the files are on disk and that Windows
       # registered an uninstall entry.
@@ -550,10 +564,17 @@ jobs:
           # Present is not the same as right: the installed copy has to be the
           # repository's copy, byte for byte. A truncated or substituted notice
           # is the failure a presence check cannot see.
+          # Compared with the digest the Windows job computed from the repository,
+          # shipped in the same artifact: this job has no checkout, so the expected
+          # value has to come to it rather than be looked up here.
+          if (-not (Test-Path "dist/LICENSE-calls.sha256")) {
+            Write-Error "the Windows artifact did not carry the expected digest"; exit 1
+          }
           $installed = (Get-FileHash $notice -Algorithm SHA256).Hash
-          $source = (Get-FileHash "internal/remote/calls/LICENSE" -Algorithm SHA256).Hash
-          if ($installed -ne $source) {
-            Write-Error "the installed notice is not the repository's: $installed vs $source"; exit 1
+          $expected = (Get-Content "dist/LICENSE-calls.sha256" -Raw).Trim()
+          if (-not $expected) { Write-Error "the expected digest is empty"; exit 1 }
+          if ($installed -ne $expected) {
+            Write-Error "the installed notice is not the repository's: $installed vs $expected"; exit 1
           }
           $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
             Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -like "Uno*" }

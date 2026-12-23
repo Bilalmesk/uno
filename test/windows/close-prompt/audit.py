@@ -280,7 +280,8 @@ FREEZE_REPAIR = {
     # it is running in, so a tag that reaches a shipping build fails the job that
     # makes the installer instead of shipping it. Keyed to a marker for the same
     # reason as the entries above: prose is not a key.
-    "windows": '# freeze-repair: release-build-carries-no-tags',
+    "windows": ('# freeze-repair: release-build-carries-no-tags',
+                '# freeze-repair: calls-licence-windows-payload'),
     # The portable folder carries the MIT notice for the vendored call package.
     # The shell job builds that folder, so the copy belongs in the job that makes
     # it rather than in a later step that could be reordered away. Keyed to a

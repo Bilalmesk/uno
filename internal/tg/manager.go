@@ -1387,6 +1387,15 @@ func (m *Manager) catchUp(ctx context.Context) error {
 			refreshed++
 		}
 	}
+	// A pass that never reached a chat because it was abandoned is not a pass
+	// that succeeded: the chats it never ran are exactly the ones this exists
+	// for. A pass that was cancelled partway is reported by the partial check
+	// below, so this only speaks for the one that did nothing at all.
+	if attempted == 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	if ctx.Err() == nil {
 		log.Printf("uno: catch-up refreshed %d of %d chats", refreshed, attempted)
 	}

@@ -176,6 +176,51 @@ const puppeteer = require('puppeteer-core');
       /cannot be deleted for everyone/.test(refused.toasts[0].text),
       `the refusal is shown as an error, not as a delete: ${JSON.stringify(refused.toasts)}`);
 
+    // 9a. A stand-in is this machine's own row for a message it sent before
+    //     Telegram gave it an id. Its number is not one Telegram knows, so it
+    //     cannot be deleted for anyone; the menu offers the action that works,
+    //     removal from this device, and the label claims nothing about the
+    //     account's other devices.
+    const standInMessage = { ...base, msg_id: 1000000000004, out: true, text: 'sent before the id came' };
+    ({ actions } = await menuActions(null, standInMessage));
+    assert.ok(actions.includes('delete_here'), `a stand-in offers removal from this device: ${actions}`);
+    assert.ok(!actions.includes('delete'), `a stand-in does not offer delete for everyone: ${actions}`);
+    const standInLabel = await page.evaluate(() => messageMenuLabels.delete_here);
+    assert.equal(standInLabel, 'Delete from this device', `the label says what it does: ${standInLabel}`);
+
+    // 9b. Choosing it asks first, says where the message is being removed from,
+    //     sends revoke:false, and drops the row.
+    await page.evaluate(() => {
+      const realFetch = window.fetch;
+      const realToast = window.toast;
+      window.__removal = { toasts: [], bodies: [] };
+      window.toast = (text, isError) => { window.__removal.toasts.push({ text, isError: !!isError }); };
+      window.fetch = (url, init) => {
+        if (String(url).includes('/api/delete')) {
+          window.__removal.bodies.push(init?.body ? JSON.parse(init.body) : null);
+          return Promise.resolve(Response.json({ ok: true }));
+        }
+        return realFetch(url, init);
+      };
+      window.__restoreRemoval = () => { window.fetch = realFetch; window.toast = realToast; };
+    });
+    let removalText = '';
+    page.once('dialog', async (d) => { removalText = d.message(); await d.accept(); });
+    await activateMenuAction(null, standInMessage, 'delete_here');
+    await new Promise((r) => setTimeout(r, 250));
+    const removal = await page.evaluate((id) => {
+      const out = { ...window.__removal, still: state.messages.some((m) => m.msg_id === id) };
+      window.__restoreRemoval();
+      return out;
+    }, standInMessage.msg_id);
+    assert.match(removalText, /from this device/, `the removal says what it does: ${removalText}`);
+    assert.ok(removal.bodies.length === 1 && removal.bodies[0].revoke === false,
+      `the removal asks Telegram for nothing: ${JSON.stringify(removal.bodies)}`);
+    assert.ok(!removal.still, 'the row is gone after the removal');
+    assert.ok(removal.toasts.length === 1 && !removal.toasts[0].isError &&
+      /Removed from this device/.test(removal.toasts[0].text),
+      `the removal is reported as a local one: ${JSON.stringify(removal.toasts)}`);
+
     // 8. A delayed delete answer must not touch a different view: after a chat
     //    switch (same message id), after an account change, and after a chat
     //    reload, the answer is ignored — no filter of the new chat, no toast.

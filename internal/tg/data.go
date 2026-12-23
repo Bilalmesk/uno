@@ -2040,6 +2040,17 @@ func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int,
 	return m.deleteMessages(ctx, api, peerKey, ids, revoke)
 }
 
+// partialDeleteError says what actually happened when the messages on this
+// device were removed and the ones on Telegram were not. A plain failure leaves
+// the reader unsure whether to try again; a plain success would claim the other
+// side lost a message it did not.
+func partialDeleteError(removedHere int, err error) error {
+	if removedHere == 0 {
+		return err
+	}
+	return fmt.Errorf("%d message(s) were removed from this device, but Telegram did not delete the rest: %w", removedHere, err)
+}
+
 // deleteMessages is DeleteMessages against a named client, so a test can see
 // which call a chat actually makes.
 func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey string, ids []int, revoke bool) error {
@@ -2073,7 +2084,9 @@ func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey str
 		}
 	}
 	for _, id := range local {
-		_ = m.st.DeleteMessage(peerKey, id)
+		if err := m.removeStandInHere(peerKey, id); err != nil {
+			return err
+		}
 	}
 	if len(real) == 0 {
 		if len(local) > 0 {
@@ -2083,7 +2096,7 @@ func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey str
 	}
 	ids = real
 	if api == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+		return partialDeleteError(len(local), errors.New("not connected to Telegram yet, try again in a moment"))
 	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
@@ -2101,17 +2114,19 @@ func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey str
 				Channel: &tg.InputChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash},
 				ID:      ids,
 			}); err != nil {
-				return humanError(err)
+				return partialDeleteError(len(local), humanError(err))
 			}
 		}
 	} else if _, err := api.MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
 		Revoke: revoke,
 		ID:     ids,
 	}); err != nil {
-		return humanError(err)
+		return partialDeleteError(len(local), humanError(err))
 	}
 	for _, id := range ids {
-		_ = m.st.DeleteMessage(peerKey, id)
+		if err := m.st.DeleteMessage(peerKey, id); err != nil {
+			return err
+		}
 	}
 	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": append(ids, local...)}})
 	return nil
@@ -2696,8 +2711,20 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 	// If this is the real copy of a message we already put on screen, drop the
 	// local stand-in first so the chat does not show both.
 	if msg.Out {
-		if gone := m.matchStandIn(key, msg.Message, int64(msg.Date)); gone != 0 {
+		gone, dropped, err := m.matchStandIn(key, msg.Message, int64(msg.Date))
+		if err != nil {
+			// Let the update be delivered again rather than choose between
+			// putting a deleted message back and throwing a real one away.
+			return err
+		}
+		if gone != 0 {
 			m.hub.Publish(Event{Type: "message_gone", Data: map[string]any{"peer_key": key, "msg_id": gone}})
+		}
+		if dropped {
+			// The reader removed this message here before Telegram's copy
+			// arrived. Storing the copy would put back what they deleted, so it
+			// is dropped and nothing is published.
+			return nil
 		}
 	}
 	sm := m.cacheMessage(key, msg)

@@ -213,6 +213,13 @@ CREATE TABLE IF NOT EXISTS kv (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS stand_in_removals (
+  peer_key TEXT NOT NULL,
+  text TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  removed_at INTEGER NOT NULL,
+  PRIMARY KEY (peer_key, text, ts)
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   text, peer_key UNINDEXED, msg_id UNINDEXED, tokenize='unicode61'
 );

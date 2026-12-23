@@ -374,6 +374,9 @@ const AR = {
   'Delete this message for everyone?': 'هل تريد حذف هذه الرسالة عند الجميع؟',
   'Delete this message for you only?': 'هل تريد حذف هذه الرسالة عندك فقط؟',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
+  'Delete from this device': 'حذف من هذا الجهاز',
+  'Remove this message from this device? It stays on your other devices.': 'هل تريد إزالة هذه الرسالة من هذا الجهاز؟ ستبقى على أجهزتك الأخرى.',
+  'Removed from this device': 'أُزيلت من هذا الجهاز',
   // The message sheet asks the table for these two through a map, not through a
   // literal in a translate call, so neither the string guard nor a reader's eye
   // had caught that they were arriving in English.
@@ -4211,7 +4214,17 @@ function bindChatRowMenu() {
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
-  pin: 'Pin', unpin: 'Unpin' };
+  delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin' };
+
+// A stand-in is this machine's own row for a message it sent before Telegram
+// gave the message an id. Its number is not one Telegram knows, so it cannot be
+// deleted for anyone; it can be removed here, and that removal sticks, because
+// the core drops Telegram's copy when it arrives instead of storing it. The
+// label says only what the action does and claims nothing about other devices.
+const synthBase = 1e12;
+function isStandInID(id) {
+  return Number.isSafeInteger(Number(id)) && Number(id) >= synthBase;
+}
 
 // messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
 // when the chat has no message link (private users and basic groups have none
@@ -4254,7 +4267,7 @@ function messageMenuActions(row, message) {
   // out there rather than showing a success that may not hold. It is never
   // turned into delete-for-everyone.
   const peer = peerOf(message.peer_key);
-  if (message.out === true) actions.push('delete');
+  if (message.out === true) actions.push(isStandInID(message.msg_id) ? 'delete_here' : 'delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
 }
@@ -4464,6 +4477,7 @@ function bindMessageMenu() {
     }
     if (action === 'delete') void deleteMessage(message.msg_id, true);
     if (action === 'delete_me') void deleteMessage(message.msg_id, false);
+    if (action === 'delete_here') void deleteMessage(message.msg_id, false);
   });
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape' || event.key === 'Tab') {
@@ -9139,14 +9153,20 @@ async function deleteMessage(msgID, forEveryone = true) {
   const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
   const current = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
     signedInAccount() === account && !accountView.changing;
-  const question = t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
+  // A stand-in can only be removed here: Telegram has no id to delete yet, and
+  // the core keeps the removal so the message does not come back when the copy
+  // arrives. Asking "for everyone" of it would be a promise nothing can keep.
+  const local = isStandInID(msgID);
+  const question = local
+    ? t('Remove this message from this device? It stays on your other devices.')
+    : t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
   if (!confirm(question) || !current()) return;
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
-    toast(t('Deleted'));
+    toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
   }

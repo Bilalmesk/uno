@@ -236,6 +236,26 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     await page.keyboard.press('Escape');
     await sleep(200);
 
+    // The text-message More button supports the same keyboard shortcut and
+    // Escape focus return as the media-message More button.
+    const textMore = '.msg[data-id="602"] .msg-actions [data-act="menu"]';
+    await page.evaluate((selector) => {
+      const button = document.querySelector(selector);
+      button.closest('.msg').focus();
+      button.focus();
+    }, textMore);
+    await page.keyboard.press('Shift+F10');
+    await sleep(200);
+    const keyboardSheet = await page.evaluate((selector) => ({
+      open: !document.querySelector('#message-menu').hidden,
+      expanded: document.querySelector(selector).getAttribute('aria-expanded'),
+    }), textMore);
+    check('Shift+F10 on text More opens its message sheet',
+      keyboardSheet.open && keyboardSheet.expanded === 'true', JSON.stringify(keyboardSheet));
+    await page.keyboard.press('Escape');
+    const focusRestored = await page.evaluate((selector) => document.activeElement.matches(selector), textMore);
+    check('Escape restores focus to the text More trigger', focusRestored);
+
     // 9. The other person's message reaches delete-for-me the same way.
     await page.hover('.msg[data-id="601"] .bubble');
     await sleep(200);

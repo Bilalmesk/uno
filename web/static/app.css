@@ -2784,8 +2784,9 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .msg .bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
 .shot { position: relative; display: block; line-height: 0; }
 /* The picture's footprint before it arrives, and after it is gone: the shape of
-   the photo itself, taken from the message's own dimensions. A photo that has
-   not loaded yet is a soft blur of that shape, never a card of another size. */
+   the photo itself, taken from the message's own dimensions, never a card of
+   another size. While the full picture is on its way the box holds the
+   thumbnail, softened - see [data-state="thumb"] below. */
 /* A shaped photo takes the column, so the height its aspect asks for has a
    width to be derived from. Without this the box is fit-content with nothing
    inside it and collapses to a sliver. */
@@ -2799,6 +2800,10 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
    inside a bubble that was already the column's - edge to edge is what the
    photo is supposed to be. */
 .shot.shaped .inline-image-open { inline-size: 100%; block-size: 100%; }
+/* The row holds the thumbnail, and the viewer opens on it before the picture
+   itself arrives: the same photo, softened, so the wait reads as that photo
+   arriving rather than as a small one stretched to the stage. */
+.viewer[data-preview="thumb"] #viewer-img { filter: blur(14px); }
 /* Every state of a shaped photo fills the same box: the picture is on its way,
    it failed, or it is gone. A card of another size in place of the picture is
    what made the bubble jump in the first place. */

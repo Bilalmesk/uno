@@ -4484,7 +4484,8 @@ function bindChatRowMenu() {
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
-  delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin' };
+  delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
+  forward: 'Forward', copy: 'Copy text', save_media: 'Save image', copy_image: 'Copy image' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
@@ -4515,7 +4516,12 @@ function messageLinkFor(message) {
 }
 
 function messageMenuActions(row, message) {
-  const actions = ['reply', 'react'];
+  const actions = ['reply', 'react', 'forward'];
+  // The text of a message is what most people right-click for, and a photo
+  // carries the two actions a photo has. Both already exist on the hover pill;
+  // the menu is where a person looks for them.
+  if (typeof message.text === 'string' && message.text.trim()) actions.push('copy');
+  if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media', 'copy_image');
   // Don't add clipboard actions: the cache doesn't retain Telegram's
   // content-protection flags. The existing editor still checks Telegram on save.
   // A media message's text is its caption, and Telegram edits captions through
@@ -4734,6 +4740,16 @@ function bindMessageMenu() {
       startEdit(message.msg_id, message);
     }
     if (action === 'reply') startReply(message.msg_id);
+    if (action === 'forward') startForward(message.msg_id);
+    if (action === 'copy') {
+      navigator.clipboard.writeText(message.text || '')
+        .then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    }
+    if (action === 'save_media' || action === 'copy_image') {
+      const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
+      if (action === 'save_media') saveDataImage(src, message.msg_id);
+      else void copyImageSrc(src);
+    }
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
     if (action === 'react') {
@@ -10658,6 +10674,42 @@ function reloadCurrentHistory() {
 // answer" invites a retry that cannot work while the link is down.
 function offlineNow() {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+
+// The four desktop shortcuts the window answers itself, since the browser's
+// accelerators no longer reach the page.
+function openSavedMessages() {
+  const key = savedMessagesKey();
+  if (!key) return;
+  void openPeer(key);
+}
+
+function openArchiveFolder() {
+  closeFolderPreview();
+  state.folder = 'archive';
+  renderDialogs();
+  revealFolderChip($('#folders'));
+}
+
+function closeCurrentChat() {
+  if (!state.active) return;
+  resetConversation();
+  renderDialogs();
+  const row = $('#chatlist .row[data-peer]');
+  if (row) row.focus({ preventScroll: true });
+}
+
+// Alt+Up and Alt+Down walk the chat list the way the arrow keys walk it from
+// inside: the visible order, one chat at a time.
+function stepChat(direction) {
+  const rows = $$('#chatlist .row[data-peer]');
+  if (!rows.length) return;
+  const at = rows.findIndex((row) => row.dataset.peer === state.active);
+  const next = at < 0 ? (direction > 0 ? 0 : rows.length - 1)
+    : Math.min(rows.length - 1, Math.max(0, at + direction));
+  const row = rows[next];
+  if (row) void openPeer(row.dataset.peer);
 }
 
 function chatHistoryFailure() {
@@ -17478,14 +17530,21 @@ async function surfaceMenuAction(action) {
   if (action === 'copy-image') {
     const src = target.image.currentSrc || target.image.src;
     closeSurfaceMenu(true);
-    try {
-      const response = await fetch(src);
-      const blob = await response.blob();
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
-      toast(t('Copied'));
-    } catch (err) {
-      toast(t('Could not copy the image.'), true);
-    }
+    void copyImageSrc(src);
+  }
+}
+
+// Copying a picture puts the bytes the page already holds on the clipboard; a
+// runtime that refuses the clipboard says so instead of pretending.
+async function copyImageSrc(src) {
+  if (!src) { toast(t('Could not copy the image.'), true); return; }
+  try {
+    const response = await fetch(src);
+    const blob = await response.blob();
+    await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
+    toast(t('Copied'));
+  } catch (err) {
+    toast(t('Could not copy the image.'), true);
   }
 }
 
@@ -19524,9 +19583,24 @@ function bindApp() {
       e.preventDefault();
       openSearch();
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && state.active && !$('#app').hidden) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !$('#app').hidden) {
       e.preventDefault();
-      openSearch(state.active);
+      // Search works with no chat open too: it is the app's search, not the
+      // chat's, and the window no longer has a browser find bar behind it.
+      openSearch(state.active || null);
+    }
+    // The browser's own accelerators are off in the shell, so what is left is
+    // what the app binds here. A window that answers no key would be less
+    // responsive than the page it replaced.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      if (e.key === '0') { e.preventDefault(); openSavedMessages(); return; }
+      if (e.key === '9') { e.preventDefault(); openArchiveFolder(); return; }
+      if (e.key.toLowerCase() === 'w') { e.preventDefault(); closeCurrentChat(); return; }
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      stepChat(e.key === 'ArrowUp' ? -1 : 1);
+      return;
     }
     if (e.key === 'Escape') {
       if (!$('#overlay').hidden && !state.forwardID) {

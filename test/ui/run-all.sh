@@ -201,6 +201,7 @@ run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/desktop-shortcuts.js http://127.0.0.1:8901/#peer=user:1
 # Desktop pane resize; narrow layout remains a single reading surface.
 run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1

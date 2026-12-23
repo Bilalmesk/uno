@@ -233,7 +233,7 @@ func withinStandInWindow(local, telegram int64) bool {
 func (m *Manager) removeStandInHere(peerKey string, msgID int) error {
 	text, ts, realID, found := "", int64(0), 0, false
 	m.synthMu.Lock()
-	for randomID, s := range m.synth {
+	for _, s := range m.synth {
 		if s.MsgID != msgID || s.PeerKey != peerKey {
 			continue
 		}

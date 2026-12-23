@@ -1740,12 +1740,22 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	// The stream's own content type has to reach the wire before anything is
+	// written. writeJSON sets application/json and Cache-Control: no-store, so
+	// sending the opening state through it replaced both headers and handed the
+	// browser a JSON document where it had asked for a stream: EventSource
+	// closes on a wrong content type and the page never hears an event again.
+	w.WriteHeader(http.StatusOK)
 
 	ch, cancel := s.hub.Subscribe()
 	defer cancel()
 
-	writeJSON(w, http.StatusOK, s.mgr.Status())
-	flusher.Flush()
+	// The opening state is an event like any other, in the frame the page reads:
+	// its data is the payload, not the envelope the hub carries internally.
+	if raw, err := json.Marshal(s.mgr.Status()); err == nil {
+		fmt.Fprintf(w, "event: state\ndata: %s\n\n", raw)
+		flusher.Flush()
+	}
 
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
@@ -1757,7 +1767,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			raw, err := json.Marshal(ev)
+			// The page parses the frame's data as the event's payload and hands
+			// it to its handler, so the envelope stays here: sending it would put
+			// a type and a data field in front of every payload.
+			raw, err := json.Marshal(ev.Data)
 			if err != nil {
 				continue
 			}

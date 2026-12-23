@@ -215,6 +215,7 @@ run node test/ui/draft-sync.js http://127.0.0.1:8901/#peer=user:1
 # only after an in-flight save, and text typed during the send is not wiped.
 run node test/ui/draft-send-order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-empty-states.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/offline-state.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1

@@ -14160,16 +14160,22 @@ function applyDialogMeta(payload) {
   // own the count for messages past its limit where the page counted those
   // arrivals as unread, so there the count stands until Telegram reports one.
   let countedPastLimit = false;
+  let afterLimit = 0;
   if (payload.read_through != null) {
     const limit = payload.read_through;
     if (!signedInAccount() || accountView.changing || !telegramCursor(limit)) return;
     // Older builds used local placeholder IDs as real dialog cursors.
     if (d.top_message > 2147483647) d.top_message = limit;
     if (d.read_inbox > 2147483647) d.read_inbox = 0;
-    countedPastLimit = state.active !== payload.peer_key
-      ? d.top_message > limit
-      : state.searchTarget > 0 && state.messages.some(m =>
-        m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647);
+    // A confirmation for message X marks read everything up to X and nothing
+    // after it, whatever the chat is doing. The count stands while anything we
+    // hold is newer than X, and falls to the confirmation's own count only when
+    // it covers the newest thing we know about.
+    const after = state.active === payload.peer_key
+      ? state.messages.filter(m => m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647).length
+      : 0;
+    countedPastLimit = d.top_message > limit || after > 0;
+    afterLimit = after;
   }
   if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) return;
   const readBefore = d.read_inbox || 0;
@@ -14178,7 +14184,13 @@ function applyDialogMeta(payload) {
   let listChanged = false;
   for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
     if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
-    if (name === 'unread' && countedPastLimit) continue;
+    if (name === 'unread' && countedPastLimit) {
+      // The confirmation covers up to its own id; the badge is what came after.
+      // Where the chat is not the open one there is nothing cached to count, so
+      // the count it carried stands and the next snapshot settles it.
+      if (state.active === payload.peer_key) d.unread = afterLimit;
+      continue;
+    }
     d[name] = payload[name];
     if (name !== 'read_inbox') listChanged = true;
   }

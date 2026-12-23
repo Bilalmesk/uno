@@ -198,8 +198,14 @@ const readConfirmed = (limit) => ({
     check('the badge stands while the reader is in the chat', (await badgeOf(busy)) === '99+', await badgeOf(busy));
     app.push('dialog_meta', readConfirmed(904));
     await sleep(400);
-    check('a read confirmation behind our own newest message still clears the badge',
-      (await badgeOf(busy)) === '', await badgeOf(busy));
+    // A confirmation for message X marks read everything up to X and nothing
+    // after it. Message 905 arrived after the read was asked for, so it stays
+    // unread and the badge is the one message past the cursor - not the 99+ it
+    // was, and not zero. This row used to assert zero, because the old rule was
+    // "the chat is open, so the arrival is read"; that rule is what let an old
+    // confirmation wipe the count for messages the reader had not seen.
+    check('a confirmation behind our own newest message leaves that message counted',
+      (await badgeOf(busy)) === '1', await badgeOf(busy));
     app.push('dialog_meta', readConfirmed(905));
     await sleep(400);
     check('the unread divider goes when the read is confirmed', !(await divider(busy)));

@@ -2753,6 +2753,9 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
    the picture fills it once it decodes, so nothing below it moves. */
 .inline-anim.shaped { position: relative; aspect-ratio: var(--shot-ratio, 16 / 9); inline-size: min(320px, 70vw); }
 .inline-anim.shaped video { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
+/* The picture fills the shaped box, so the controls have to sit above it: an
+   absolutely positioned video paints over the bar and swallows the click. */
+.inline-anim.shaped .inline-anim-controls { position: relative; z-index: 1; }
 .inline-anim.shaped .inline-preview-fallback {
   position: absolute; inset: 0; min-inline-size: 0; min-block-size: 0;
   place-content: center; padding: 0; background: transparent;

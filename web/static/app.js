@@ -671,7 +671,7 @@ const AR = {
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Copy message link': 'نسخ رابط الرسالة',
   'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
-  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
   'Seek in the audio': 'التقديم داخل الصوت',
@@ -4332,6 +4332,8 @@ function messageMenuCurrent(target) {
     target.load === state.chatLoad && target.peer === state.active;
 }
 
+const messageMenuTrigger = 'button[data-act="menu"][aria-controls="message-menu"]';
+
 function closeMessageMenu(restore = false) {
   const target = messageMenuTarget;
   if (!target) return;
@@ -4348,10 +4350,17 @@ function closeMessageMenu(restore = false) {
       // A refresh can replace the trigger while the open menu still refers
       // to the same message. Restore focus, never execute the stale action.
       const trigger = target.preview
-        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $('.msg-more', row)
-        : target.trigger && $('.msg-more', row);
-      if (trigger) trigger.focus({ preventScroll: true });
-      else {
+        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $(messageMenuTrigger, row)
+        : target.trigger && $(messageMenuTrigger, row);
+      if (trigger) {
+        // A replacement text row may hide its actions until focus enters it.
+        // Reveal those actions before focusing More; leave media triggers alone.
+        if (trigger.closest('.msg-actions')) {
+          row.tabIndex = -1;
+          row.focus({ preventScroll: true });
+        }
+        trigger.focus({ preventScroll: true });
+      } else {
         row.tabIndex = -1;
         row.focus({ preventScroll: true });
       }
@@ -4416,7 +4425,7 @@ function bindMessageMenu() {
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
     if (request && window.getSelection()?.isCollapsed === false) return;
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
-    const trigger = request && event.target.matches('.msg-more') ? event.target : null;
+    const trigger = request && event.target.matches(messageMenuTrigger) ? event.target : null;
     const row = event.target === history ? visibleTarget() :
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;

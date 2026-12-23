@@ -10469,12 +10469,14 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   // messages, which is a chat the reader could not answer until they found
   // Back to latest.
   $('#chat-pane').classList.toggle('search-context', id > 0 && !unreadJump);
-  $('#search-context').hidden = !id;
-  $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' :
-    unreadJump ? 'First unread message' : 'Cached search result');
-  $('#search-latest').hidden = linkedPost?.verifyAccess === true;
-  // An unread jump keeps its own back-to-latest exit, in the chat's language.
-  $('#search-latest').textContent = t(unreadJump ? 'Back to latest' : 'Latest messages');
+  // An unread landing already says both things where they belong: the divider
+  // names the line and the button above the composer carries the count and the
+  // way out. A strip that repeats them was the combined bar that read as one
+  // control. A search or linked-post window still says which window it is, and
+  // it no longer offers a second way back from inside that strip.
+  $('#search-context').hidden = !id || !!unreadJump;
+  $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' : 'Cached search result');
+  $('#search-latest').hidden = true;
   paintChannelFinalRead();
   paintJumpOffset();
 }

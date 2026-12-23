@@ -1965,6 +1965,13 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
+/* The action pill sits on the bubble's top edge, and a divider's label sits on
+   the line just above it: on the first unread message the two land in the same
+   place and the pill covers the label. The label is the thing that says what the
+   line means, so it steps aside while that row's controls are open and comes
+   back when they close. */
+#messages .divider:has(+ .msg:hover) span,
+#messages .divider:has(+ .msg:focus-within) span { visibility: hidden; }
 .msg-actions button { inline-size: 26px; block-size: 26px; border-radius: 8px; color: var(--text-2); display: grid; place-items: center; transition: background .12s ease, color .12s ease; }
 .msg-actions button svg { inline-size: 17px; block-size: 17px; }
 .msg-actions button:hover { background: var(--fill-2); color: var(--text); }

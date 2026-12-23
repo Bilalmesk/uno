@@ -590,7 +590,7 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		if err := m.SyncDialogs(sctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
 		}
-		if err := m.catchUp(sctx); err != nil {
+		if err := m.catchUp(sctx); err != nil && sctx.Err() == nil {
 			// The chat list is on screen already, and opening a chat re-fetches
 			// its history, so a catch-up that left history behind is logged
 			// here rather than announced: the reader can act on the list, and
@@ -1387,14 +1387,12 @@ func (m *Manager) catchUp(ctx context.Context) error {
 			refreshed++
 		}
 	}
-	// A pass that never reached a chat because it was abandoned is not a pass
-	// that succeeded: the chats it never ran are exactly the ones this exists
-	// for. A pass that was cancelled partway is reported by the partial check
-	// below, so this only speaks for the one that did nothing at all.
-	if attempted == 0 {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	// A pass that was abandoned is not a pass that succeeded, however far it
+	// got: the chats it never reached are exactly the ones this exists for. The
+	// caller suppresses this when its own context ended, so a cancelled pass
+	// stays quiet in the log without the pass pretending it finished.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if ctx.Err() == nil {
 		log.Printf("uno: catch-up refreshed %d of %d chats", refreshed, attempted)

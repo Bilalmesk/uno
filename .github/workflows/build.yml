@@ -2104,9 +2104,28 @@ jobs:
         run: |
           log="$RUNNER_TEMP/core-test.log"
           if [ ! -f "$log" ]; then echo "no test log was written"; exit 0; fi
-          echo "Failing tests and their first lines:"
-          grep -E '^--- FAIL|^    --- FAIL|^ +[A-Za-z0-9_./]+_test\.go:[0-9]+:' "$log" | head -60
-          grep -E '^--- FAIL' "$log" | sed -E 's/^--- FAIL: ([^ ]+).*/::error title=Failing test::\1/' | head -20
+          fails=$(grep -E '^ *--- FAIL' "$log" || true)
+          if [ -n "$fails" ]; then
+            echo "Failing tests and their first lines:"
+            grep -E '^ *--- FAIL|^ +[A-Za-z0-9_./]+_test\.go:[0-9]+:' "$log" | head -60
+            printf '%s\n' "$fails" | sed -E 's/^ *--- FAIL: ([^ ]+).*/::error title=Failing test::\1/' | head -20
+            exit 0
+          fi
+          # A tree that does not compile never reaches a FAIL line. go prints the
+          # package header and the diagnostics under it, and a reporter that
+          # only knows how to read test failures is silent on exactly the failure
+          # that stops every test from running at all.
+          build=$(grep -E '^# [^ ]|^[^[:space:]]+\.go:[0-9]+:[0-9]+:' "$log" || true)
+          if [ -n "$build" ]; then
+            echo "The tree did not compile. Build errors:"
+            printf '%s\n' "$build" | head -40
+            printf '%s\n' "$build" | grep -E '^[^[:space:]]+\.go:[0-9]+:[0-9]+:' \
+              | sed -E 's/^([^:]+:[0-9]+:[0-9]+: .*)$/::error title=Build error::\1/' | head -20
+            exit 0
+          fi
+          # Neither shape: say what the log ended with rather than "exit 1".
+          echo "The step failed with no FAIL line and no compile error; last 40 lines of the log:"
+          tail -40 "$log"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

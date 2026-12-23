@@ -65,6 +65,7 @@ func TestPinRPCAndChannelUpdates(t *testing.T) {
 		t.Fatalf("retired result: %v", err)
 	}
 	check(80)
+	m.pinSource = func(context.Context, string) (int, bool) { return 0, true }
 	if err := m.handleRawUpdates(t.Context(), update(false, 40, 80)); err != nil {
 		t.Fatal(err)
 	}
@@ -149,5 +150,90 @@ func TestUnpinningTheLastMessageClearsTheBanner(t *testing.T) {
 	rows, err := st.Dialogs()
 	if err != nil || len(rows) != 1 || rows[0].PinnedMessage != 0 {
 		t.Fatalf("want no pin left, got %+v, %v", rows, err)
+	}
+}
+
+func TestUnpinLookupPublishesOnlyAnAuthoritativeCurrentResult(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		known  bool
+		answer int
+		change string
+		want   int
+		events []int
+	}{
+		{name: "unknown", want: 80},
+		{name: "confirmed empty", known: true, want: 0, events: []int{0}},
+		{name: "replacement", known: true, answer: 40, want: 40, events: []int{40}},
+		{name: "newer pin", known: true, answer: 40, change: "newer", want: 91, events: []int{91}},
+		{name: "same id pinned again", known: true, answer: 40, change: "same", want: 80, events: []int{80}},
+		{name: "newer cached pin", known: true, change: "cache", want: 91},
+		{name: "retired account", known: true, answer: 40, change: "retire", want: 80},
+		{name: "canceled dispatch", known: true, answer: 40, change: "cancel", want: 80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const key = "channel:7"
+			m, st := keepManager(t)
+			if err := st.UpsertDialog(store.Dialog{PeerKey: key, TopMessage: 92, PinnedMessage: 80}); err != nil {
+				t.Fatal(err)
+			}
+			events, unsubscribe := m.hub.Subscribe()
+			defer unsubscribe()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			m.pinSource = func(askCtx context.Context, k string) (int, bool) {
+				if _, hasDeadline := askCtx.Deadline(); !hasDeadline || k != key {
+					t.Fatalf("lookup deadline=%v key=%s", hasDeadline, k)
+				}
+				rows, err := st.Dialogs()
+				if err != nil || len(rows) != 1 || rows[0].PinnedMessage != 80 {
+					t.Fatalf("banner changed before lookup: %+v, %v", rows, err)
+				}
+				switch tc.change {
+				case "newer", "same":
+					id := 91
+					if tc.change == "same" {
+						id = 80
+					}
+					if err := m.applyPinUpdate(ctx, key, true, []int{id}); err != nil {
+						t.Fatal(err)
+					}
+				case "cache":
+					if err := st.SetDialogPinnedMessage(key, 91); err != nil {
+						t.Fatal(err)
+					}
+				case "retire":
+					m.mu.Lock()
+					m.self = &Self{ID: 42}
+					m.mu.Unlock()
+				case "cancel":
+					cancel()
+				}
+				return tc.answer, tc.known
+			}
+			if err := m.applyPinUpdate(ctx, key, false, []int{80}); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := st.Dialogs()
+			if err != nil || len(rows) != 1 || rows[0].PinnedMessage != tc.want {
+				t.Fatalf("want banner %d, got %+v, %v", tc.want, rows, err)
+			}
+			for _, want := range tc.events {
+				select {
+				case ev := <-events:
+					data, ok := ev.Data.(map[string]any)
+					if ev.Type != "dialog_meta" || !ok || data["peer_key"] != key || data["pinned_message"] != want {
+						t.Fatalf("want exact pin event %d, got %+v", want, ev)
+					}
+				default:
+					t.Fatalf("missing pin event for %d", want)
+				}
+			}
+			select {
+			case ev := <-events:
+				t.Fatalf("unexpected pin event: %+v", ev)
+			default:
+			}
+		})
 	}
 }

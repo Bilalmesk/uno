@@ -35,7 +35,10 @@ func TestReadThroughDispatch(t *testing.T) {
 				t.Fatalf("calls: %v", f.calls)
 			}
 			if name != "chat" {
-				if row := actionRow(t, m); row.ReadInbox != 12 || row.Unread != 0 || row.UnreadMentions != 3 {
+				// A read chat has no unread mentions left: the @ badge is drawn
+				// from this row, and a chat the reader has just read through is
+				// not one where something still waits for them.
+				if row := actionRow(t, m); row.ReadInbox != 12 || row.Unread != 0 || row.UnreadMentions != 0 {
 					t.Fatalf("read row: %+v", row)
 				}
 			}

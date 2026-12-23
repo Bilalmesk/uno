@@ -96,6 +96,10 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Stickers': 'الملصقات', 'Sticker packs': 'حزم الملصقات',
+  'Loading stickers…': 'جارٍ تحميل الملصقات…',
+  'This pack has no stickers.': 'لا توجد ملصقات في هذه الحزمة.',
+  'No sticker packs yet. Add one from a sticker link and it appears here.': 'لا توجد حزم ملصقات بعد. أضف واحدة من رابط ملصق وستظهر هنا.',
   'Loading the Vault index…': 'جارٍ تحميل فهرس الخزنة…',
   'Scanning this channel for the Vault…': 'جارٍ فحص هذه القناة للخزنة…',
   'Scanning this channel… {count} posts read.': 'جارٍ فحص هذه القناة… المنشورات المقروءة: {count}.',
@@ -5682,6 +5686,154 @@ function moveShortcode(delta) {
   if (!shortcodePicks.length) return;
   shortcodePick = (shortcodePick + delta + shortcodePicks.length) % shortcodePicks.length;
   paintShortcodeList();
+}
+
+// Stickers: the packs the account has installed, one pack drawn at a time, and
+// a send by reference. The page never sees an access hash or a file reference:
+// it names a pack and a document by id, and the core holds what Telegram needs.
+let stickerCurrent = null;
+let stickerPacks = [];
+let stickerOpenSet = 0;
+// Pictures are kept per document id, not per pack: switching back to a pack
+// that was already drawn costs no request, and a theme change repaints the same
+// bytes rather than asking again.
+const stickerArt = new Map();
+
+function closeStickers(restore = false) {
+  stickerCurrent = null;
+  const pop = $('#sticker-pop');
+  if (pop.hidden) return;
+  pop.hidden = true;
+  const trigger = $('#btn-sticker');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restore) trigger.focus({ preventScroll: true });
+}
+
+function stickerStatus(text) {
+  const line = $('#sticker-status');
+  line.textContent = text || '';
+  line.hidden = !text;
+}
+
+function stickerButtons() {
+  return [...$('#sticker-body').querySelectorAll('button[data-sticker-doc]')];
+}
+
+function paintStickerPacks() {
+  const strip = $('#sticker-packs');
+  strip.hidden = stickerPacks.length === 0;
+  strip.innerHTML = stickerPacks.map((pack) => `<button type="button" role="tab" tabindex="${pack.id === stickerOpenSet ? '0' : '-1'}" data-sticker-set="${esc(String(pack.id))}" aria-controls="sticker-body" aria-selected="${String(pack.id === stickerOpenSet)}" title="${esc(pack.title)}">${esc(pack.title)}</button>`).join('');
+}
+
+function paintStickerGrid(docs) {
+  const body = $('#sticker-body');
+  if (!docs.length) {
+    body.innerHTML = `<p class="sticker-empty">${esc(t('This pack has no stickers.'))}</p>`;
+    return;
+  }
+  body.innerHTML = docs.map((doc) => {
+    const art = stickerArt.get(String(doc.doc));
+    const name = doc.alt || t('Sticker');
+    const inner = art && art.data
+      ? `<img src="data:${esc(art.mime)};base64,${art.data}" alt="" draggable="false" />`
+      : `<span class="sticker-missing" aria-hidden="true"></span>`;
+    return `<button type="button" tabindex="-1" data-sticker-doc="${esc(String(doc.doc))}" aria-label="${esc(name)}" title="${esc(name)}">${inner}</button>`;
+  }).join('');
+}
+
+// One request for the pictures a pack needs, in the order they are drawn, and
+// what the core defers is asked for once more rather than left blank.
+async function loadStickerArt(docs) {
+  const wanted = docs.map((doc) => String(doc.doc)).filter((id) => !stickerArt.has(id));
+  for (let start = 0; start < wanted.length; start += 40) {
+    const batch = wanted.slice(start, start + 40);
+    if (!batch.length) break;
+    let reply;
+    try {
+      reply = await api(`/api/sticker?doc=${batch.map(encodeURIComponent).join(',')}`);
+    } catch {
+      return;
+    }
+    const found = reply?.stickers || {};
+    for (const id of batch) {
+      const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
+      stickerArt.set(id, one);
+    }
+  }
+}
+
+async function openStickerSet(id) {
+  stickerOpenSet = id;
+  paintStickerPacks();
+  stickerStatus('');
+  const body = $('#sticker-body');
+  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  let docs = [];
+  try {
+    const reply = await api(`/api/sticker-set?set=${encodeURIComponent(String(id))}`);
+    docs = Array.isArray(reply?.stickers) ? reply.stickers : [];
+  } catch (err) {
+    body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
+    return;
+  }
+  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
+  paintStickerGrid(docs);
+  await loadStickerArt(docs);
+  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
+  paintStickerGrid(docs);
+}
+
+async function openStickers() {
+  const body = $('#sticker-body');
+  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  try {
+    const reply = await api('/api/stickers');
+    stickerPacks = Array.isArray(reply?.packs) ? reply.packs : [];
+  } catch (err) {
+    stickerPacks = [];
+    paintStickerPacks();
+    body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
+    return;
+  }
+  if ($('#sticker-pop').hidden) return;
+  if (!stickerPacks.length) {
+    paintStickerPacks();
+    body.innerHTML = `<p class="sticker-empty">${esc(t('No sticker packs yet. Add one from a sticker link and it appears here.'))}</p>`;
+    return;
+  }
+  const remembered = Number(localStorage.getItem(profileKey('sticker-pack')) || 0);
+  const open = stickerPacks.some((pack) => pack.id === remembered) ? remembered : stickerPacks[0].id;
+  await openStickerSet(open);
+}
+
+// A sticker is sent as it is: no caption, no upload. The bubble appears only
+// when the core says it went, so a failure leaves no sticker-shaped hole in the
+// conversation, and the reason is said in the panel the person is looking at.
+async function sendSticker(docID) {
+  const peer = state.active;
+  const current = textSendView(peer);
+  if (!current) return closeStickers();
+  const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
+  if (button) button.disabled = true;
+  stickerStatus('');
+  try {
+    const data = await api('/api/send-sticker', {
+      method: 'POST',
+      body: JSON.stringify({ peer, doc: Number(docID), silent: state.silent === true }),
+    });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
+    closeStickers(true);
+    if (message) {
+      state.messages.push(message);
+      state.pinBottom = true;
+      renderMessages();
+      touchDialog(peer, message);
+    }
+  } catch (err) {
+    if (button) button.disabled = false;
+    stickerStatus(err.message);
+  }
 }
 
 let emojiCurrent = null;
@@ -18048,6 +18200,9 @@ function bindApp() {
     emojiCurrent = textSendView(state.active);
     if (!emojiCurrent) return;
     renderEmoji();
+    // The sticker picker closes in the other direction; do it here too rather
+    // than lean on the outside-click handler, which a stopped click never sees.
+    closeStickers();
     pop.hidden = false;
     e.currentTarget.setAttribute('aria-expanded', 'true');
     (emojiButtons()[0] || $('#emoji-search')).focus();
@@ -18061,6 +18216,42 @@ function bindApp() {
   }
   document.addEventListener('focusin', dismissOutsideEmoji);
   document.addEventListener('click', dismissOutsideEmoji);
+  // The sticker button opens the packs beside the emoji picker, and the two
+  // close each other: two popovers over one field is one too many.
+  $('#btn-sticker').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#sticker-pop');
+    if (!pop.hidden) return closeStickers(true);
+    stickerCurrent = textSendView(state.active);
+    if (!stickerCurrent) return;
+    closeEmoji();
+    closeAttachMenu();
+    pop.hidden = false;
+    e.currentTarget.setAttribute('aria-expanded', 'true');
+    openStickers();
+    pop.focus({ preventScroll: true });
+  });
+  $('#sticker-pop').addEventListener('click', (ev) => {
+    const pack = ev.target.closest('[data-sticker-set]');
+    if (pack) {
+      const id = Number(pack.dataset.stickerSet);
+      if (!id || id === stickerOpenSet) return;
+      localStorage.setItem(profileKey('sticker-pack'), String(id));
+      openStickerSet(id);
+      return;
+    }
+    const sticker = ev.target.closest('button[data-sticker-doc]');
+    if (!sticker) return;
+    if (!stickerCurrent?.()) return closeStickers();
+    sendSticker(sticker.dataset.stickerDoc);
+  });
+  function dismissOutsideStickers(e) {
+    const pop = $('#sticker-pop');
+    if (!e.target.isConnected) return;
+    if (!pop.hidden && !pop.contains(e.target) && !$('#btn-sticker').contains(e.target)) closeStickers();
+  }
+  document.addEventListener('focusin', dismissOutsideStickers);
+  document.addEventListener('click', dismissOutsideStickers);
   // One plus opens the three ways to send a file, and the silent switch, which
   // is a state rather than an action and so lives inside the menu.
   const attachMenu = $('#attach-menu');
@@ -18732,6 +18923,11 @@ function bindApp() {
       if (!$('#emoji-pop').hidden) {
         e.preventDefault();
         closeEmoji(true);
+        return;
+      }
+      if (!$('#sticker-pop').hidden) {
+        e.preventDefault();
+        closeStickers(true);
         return;
       }
       if (state.editing) cancelEdit();

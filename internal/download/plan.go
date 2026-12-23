@@ -9,6 +9,7 @@ package download
 
 import (
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -106,6 +107,12 @@ func Align(offset, length int64) (int64, int64) {
 // draws from the same allowance. Sleeping in one worker while the others keep
 // sending just extends the throttle, so all of them wait on one timestamp.
 type Gate struct {
+	// mu guards the pause itself. Every bulk path in the app waits on this one
+	// gate while another path notes a throttle on it, so the timestamp is read
+	// and written from different goroutines: without the lock the race detector
+	// is right to call it a data race, and a waiter could read the pause in the
+	// middle of it being extended.
+	mu     sync.Mutex
 	until  time.Time
 	reason string
 }
@@ -114,6 +121,8 @@ type Gate struct {
 // throttle boundary, so it does not immediately trip again.
 func (g *Gate) Note(wait time.Duration, reason string) {
 	until := time.Now().Add(wait + time.Second)
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if until.After(g.until) {
 		g.until = until
 		g.reason = reason
@@ -121,22 +130,35 @@ func (g *Gate) Note(wait time.Duration, reason string) {
 }
 
 // Until is when the pause ends, for storing it across a restart.
-func (g *Gate) Until() (time.Time, string) { return g.until, g.reason }
+func (g *Gate) Until() (time.Time, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.until, g.reason
+}
 
 // Restore puts back a pause that was in force when the app closed. Without it a
 // relaunch mid-throttle hammers the account again.
 func (g *Gate) Restore(until time.Time, reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if until.After(g.until) {
 		g.until = until
 		g.reason = reason
 	}
 }
 
+// paused reports how long is left, under the lock.
+func (g *Gate) paused() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return time.Until(g.until)
+}
+
 // Wait blocks until the pause is over. It sleeps in short slices so a cancel is
 // noticed in a quarter of a second rather than after a full throttle.
 func (g *Gate) Wait(cancelled func() bool) bool {
 	for {
-		left := time.Until(g.until)
+		left := g.paused()
 		if left <= 0 {
 			return true
 		}

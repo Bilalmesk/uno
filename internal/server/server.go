@@ -169,6 +169,10 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	// asked for a picture and got nothing it could decode.
 	s.mux.HandleFunc("GET /api/media-b64", s.handleMediaBase64)
 	s.mux.HandleFunc("GET /api/emoji", s.handleEmoji)
+	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("GET /api/sticker-set", s.handleStickerSet)
+	s.mux.HandleFunc("GET /api/sticker", s.handleSticker)
+	s.mux.HandleFunc("POST /api/send-sticker", s.handleSendSticker)
 	s.mux.HandleFunc("GET /api/avatar-b64", s.handleAvatarBase64)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
 	s.mux.HandleFunc("GET /api/search/public", s.handlePublicSearch)
@@ -1667,6 +1671,143 @@ func writeFileBase64(w http.ResponseWriter, path, mime string) {
 		"size": len(raw),
 		"data": base64.StdEncoding.EncodeToString(raw),
 	})
+}
+
+// Stickers in the composer: the packs, one pack's documents, their pictures,
+// and the send. The page names a pack and a document by id and never holds an
+// access hash or a file reference, the same split custom emoji use.
+func (s *Server) handleStickerPacks(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	packs, err := s.mgr.StickerPacks(ctx)
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrUploadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"packs": packs})
+}
+
+func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
+	set, err := strconv.ParseInt(r.URL.Query().Get("set"), 10, 64)
+	if err != nil || set <= 0 {
+		fail(w, http.StatusBadRequest, errors.New("a sticker pack is required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	stickers, err := s.mgr.Stickers(ctx, set)
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrUploadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	// The page gets what it draws a cell with and nothing that identifies the
+	// account's document to anyone else.
+	out := make([]map[string]any, 0, len(stickers))
+	for _, info := range stickers {
+		out = append(out, map[string]any{
+			"doc":  info.DocID,
+			"w":    info.W,
+			"h":    info.H,
+			"mime": info.Mime,
+			"alt":  info.Alt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stickers": out})
+}
+
+// handleSticker serves sticker pictures by document id, several at a time, the
+// way handleEmoji serves custom emoji: the pipe carries JSON, so the bytes are
+// encoded, and what does not fit the budget is named so the page can ask again
+// rather than drawing a cell that never arrives.
+func (s *Server) handleSticker(w http.ResponseWriter, r *http.Request) {
+	var ids []int64
+	for _, part := range strings.Split(r.URL.Query().Get("doc"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		ids = append(ids, id)
+		if len(ids) >= 60 {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		fail(w, http.StatusBadRequest, errors.New("doc is required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	const budget = 4 << 20
+	out := make(map[string]any, len(ids))
+	deferred := make([]string, 0)
+	total := 0
+	for _, id := range ids {
+		key := strconv.FormatInt(id, 10)
+		if total >= budget {
+			deferred = append(deferred, key)
+			continue
+		}
+		path, mime, err := s.mgr.StickerPreview(ctx, id)
+		if err != nil {
+			out[key] = map[string]any{"error": err.Error()}
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			out[key] = map[string]any{"error": err.Error()}
+			continue
+		}
+		if total+len(raw) > budget && total > 0 {
+			deferred = append(deferred, key)
+			continue
+		}
+		total += len(raw)
+		out[key] = map[string]any{"mime": mime, "size": len(raw), "data": base64.StdEncoding.EncodeToString(raw)}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stickers": out, "deferred": deferred})
+}
+
+func (s *Server) handleSendSticker(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer   string `json:"peer"`
+		Doc    int64  `json:"doc"`
+		Silent bool   `json:"silent"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Doc <= 0 {
+		fail(w, http.StatusBadRequest, errors.New("no sticker was chosen"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	msg, err := s.mgr.SendSticker(ctx, req.Peer, req.Doc, req.Silent)
+	if err != nil {
+		status := http.StatusBadGateway
+		switch {
+		case errors.Is(err, tg.ErrStickerNotLoaded):
+			status = http.StatusConflict
+		case errors.Is(err, tg.ErrUploadOffline):
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {

@@ -184,7 +184,13 @@ func (s *Store) GetDownload(id int64) (Download, bool, error) {
 SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
 FROM downloads WHERE id = ?`, id).Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
-		return Download{}, false, nil
+		// Only "there is no such row" is an answer. A closed database or a broken
+		// statement used to come back as the same false, which told the caller the
+		// download does not exist and hid the reason it could not be read.
+		if errors.Is(err, sql.ErrNoRows) {
+			return Download{}, false, nil
+		}
+		return Download{}, false, fmt.Errorf("read download %d: %w", id, err)
 	}
 	return d, true, nil
 }

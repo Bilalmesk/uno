@@ -209,10 +209,44 @@ const actionState = (page, id) => page.evaluate((msgId) => {
       !blurred.focusWithin && blurred.display === 'none',
       `msg ${afterEscape.id}: focus-within=${blurred.focusWithin} display=${blurred.display}`);
 
-    // 7. Your own message carries the actions only yours have.
+    // 7. The row is a hierarchy now: the four things a reader does to a
+    //    message are one press, and the rest live in the sheet the ellipsis
+    //    opens. What matters is that nothing fell off the way.
     const mine = await actionState(page, 602);
-    check('an outgoing message offers edit and delete for everyone',
-      mine.buttons.includes('edit') && mine.buttons.includes('delete'), mine.buttons.join(','));
+    check('the row carries the reading actions and one door to the rest',
+      ['react', 'reply', 'forward', 'copy', 'menu'].every((act) => mine.buttons.includes(act)),
+      mine.buttons.join(','));
+
+    // 8. The sheet behind that door is the message menu, and it still holds
+    //    every action the old seven-button row carried.
+    await page.hover('.msg[data-id="602"] .bubble');
+    await sleep(200);
+    await page.click('.msg[data-id="602"] .msg-actions [data-act="menu"]');
+    await sleep(300);
+    const sheet = await page.evaluate(() => {
+      const menu = document.querySelector('#message-menu');
+      return {
+        open: !menu.hidden,
+        actions: [...menu.querySelectorAll('[data-message-menu-action]')].map((b) => b.dataset.messageMenuAction),
+      };
+    });
+    check('the ellipsis opens the message sheet', sheet.open, sheet.open ? 'open' : 'still hidden');
+    check('select, edit and delete for everyone are still reachable there',
+      ['select', 'edit', 'delete'].every((act) => sheet.actions.includes(act)), sheet.actions.join(','));
+    await page.keyboard.press('Escape');
+    await sleep(200);
+
+    // 9. The other person's message reaches delete-for-me the same way.
+    await page.hover('.msg[data-id="601"] .bubble');
+    await sleep(200);
+    await page.click('.msg[data-id="601"] .msg-actions [data-act="menu"]');
+    await sleep(300);
+    const incoming = await page.evaluate(() =>
+      [...document.querySelectorAll('#message-menu [data-message-menu-action]')].map((b) => b.dataset.messageMenuAction));
+    check('delete for me is reachable from the sheet on an incoming message',
+      incoming.includes('delete_me'), incoming.join(','));
+    await page.keyboard.press('Escape');
+    await sleep(200);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

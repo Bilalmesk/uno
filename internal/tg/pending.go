@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"uno/internal/diag"
 	"uno/internal/store"
 )
 
@@ -68,6 +69,25 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64) int {
 		}
 	}
 	return 0
+}
+
+// purgeStandIns drops what a previous run left behind: a message written here
+// before Telegram gave it an id is matched to Telegram's copy by a map in memory,
+// and a restart empties that map. The row could then never be matched, so the
+// chat showed the message twice and the copy could not be deleted - its id is
+// not one Telegram knows. The real copy is the one that counts.
+func (m *Manager) purgeStandIns() {
+	if m.st == nil {
+		return
+	}
+	left, err := m.st.PurgeStandIns(synthBase)
+	if err != nil {
+		diag.LogError("uno: could not clear the messages left mid-send", err)
+		return
+	}
+	for peerKey, ids := range left {
+		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
+	}
 }
 
 func (m *Manager) selfSenderKey() string {

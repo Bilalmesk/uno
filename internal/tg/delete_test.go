@@ -234,3 +234,49 @@ func TestADeleteInAChannelReachesChannelsDeleteMessages(t *testing.T) {
 		t.Fatal("the message is still cached after a delete Telegram accepted")
 	}
 }
+
+// A message that arrived as a stand-in has an id this machine made up. Sending
+// that id in a delete is a request Telegram refuses, so the message could not be
+// deleted at all; it is removed from the cache here and never sent.
+func TestDeletingAStandInNeverReachesTheServer(t *testing.T) {
+	m := deleteManager(t)
+	f := &deleteFake{t: t}
+	const synth = synthBase + 4
+	if err := m.st.UpsertMessage(store.Message{PeerKey: "user:4", MsgID: synth, Text: "sent before the id came"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.deleteMessages(t.Context(), f, "user:4", []int{synth}, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("a stand-in delete made %v; its id is not one Telegram knows", f.calls)
+	}
+	if isCached(t, m, "user:4", synth) {
+		t.Fatal("the stand-in is still on screen after a delete")
+	}
+}
+
+// A delete that names both a real message and a stand-in sends only the real id,
+// and removes both.
+func TestDeletingARealMessageAndAStandInSendsOnlyTheRealId(t *testing.T) {
+	m := deleteManager(t)
+	f := &deleteFake{t: t}
+	const synth = synthBase + 5
+	if err := m.st.UpsertMessage(store.Message{PeerKey: "user:4", MsgID: synth, Text: "sent before the id came"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.deleteMessages(t.Context(), f, "user:4", []int{5, synth}, true); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"messages.deleteMessages"}; !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("the delete made %v; want %v", f.calls, want)
+	}
+	if !reflect.DeepEqual(f.ids, []int{5}) {
+		t.Fatalf("the delete carried ids %v; the stand-in is not Telegram's to delete", f.ids)
+	}
+	if isCached(t, m, "user:4", 5) || isCached(t, m, "user:4", synth) {
+		t.Fatal("both messages have to be gone from the cache")
+	}
+}

@@ -2040,6 +2040,29 @@ func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey str
 	if len(ids) == 0 {
 		return nil
 	}
+	// A stand-in is this machine's own row, written before Telegram gave the
+	// message an id. Its number is not one Telegram knows, so sending it in a
+	// delete is a request Telegram refuses - which is why a message that arrived
+	// as a stand-in could not be deleted at all. It is removed here instead, and
+	// only the ids Telegram knows are sent.
+	var real, local []int
+	for _, id := range ids {
+		if id >= synthBase {
+			local = append(local, id)
+		} else {
+			real = append(real, id)
+		}
+	}
+	for _, id := range local {
+		_ = m.st.DeleteMessage(peerKey, id)
+	}
+	if len(real) == 0 {
+		if len(local) > 0 {
+			m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": local}})
+		}
+		return nil
+	}
+	ids = real
 	if api == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -2071,7 +2094,7 @@ func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey str
 	for _, id := range ids {
 		_ = m.st.DeleteMessage(peerKey, id)
 	}
-	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": append(ids, local...)}})
 	return nil
 }
 

@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/gotd/td/bin"
-	"github.com/gotd/td/telegram/calls"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
+	"uno/internal/remote/calls"
 
 	"uno/internal/store"
 )
@@ -22,11 +22,9 @@ var (
 	errCallPrivate     = errors.New("direct calling unavailable")
 )
 
-// Release hold: gotd's remote ICE gatherer currently adds Google's public
-// STUN servers with no verified opt-out. The local WebView bridge is not that
-// remote connection. Keep normal builds fail closed until the opt-out and
-// real-call safety evidence are reviewed. Synthetic media tests call their
-// isolated helpers directly and never enable this capability.
+// Release hold: the remote STUN opt-out is wired below, but normal builds
+// stay fail closed until actual product-path and native call safety evidence
+// are independently reviewed. Synthetic tests use only isolated fixtures.
 const outgoingCallsEnabled = false
 
 // One outgoing call per signed-in manager. The UI knows only its own random
@@ -54,6 +52,13 @@ func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
 	return tg.InputUser{UserID: p.ID, AccessHash: p.AccessHash}, nil
 }
 
+// newRemoteCallClient is the single remote transport constructor for outgoing
+// voice and video. Unlike the loopback bridge, this gathers real ICE candidates.
+// Never add the library's hardcoded public Google STUN servers.
+func newRemoteCallClient(c *outgoingCall) *calls.Client {
+	return calls.NewClient(tg.NewClient(c), calls.Options{DisablePublicSTUN: true})
+}
+
 func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string, video bool, offer string) (string, error) {
 	if !outgoingCallsEnabled {
 		return "", ErrCallUnavailable
@@ -76,7 +81,7 @@ func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string
 	lifetime, cancel := context.WithCancel(m.runContext)
 	c := &outgoingCall{id: id, account: account, ctx: lifetime, stop: cancel, hub: m.hub,
 		user: user, video: video, rpc: m.client.API().Invoker(), signals: make(chan *tg.UpdatePhoneCallSignalingData, 64)}
-	c.client = calls.NewClient(tg.NewClient(c), calls.Options{})
+	c.client = newRemoteCallClient(c)
 	m.outgoing = c
 	m.mu.Unlock()
 

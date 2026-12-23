@@ -71,6 +71,41 @@ const bareYou = /[?:]\s*'You'\s*:|\|\|\s*'You'/.test(source);
 check('the quote header and the self name ask the table for "You"', !bareYou,
   bareYou ? "a bare 'You' literal is still in the page" : '');
 
+// Appended checks: the words the page writes directly into an element.
+//
+// t('...') is only half the story. A label assigned straight to textContent, an
+// aria-label or a placeholder is never translated, and the table check above
+// cannot see it because it only reads t() calls. The TMDB panel reached him that
+// way: eight English strings in an Arabic interface, every one of them a literal
+// with no t() around it.
+//
+// This reads the source for those three shapes and fails on a literal that is
+// not asking the table. A handful of values are not words and are listed
+// instead of translated.
+const NOT_WORDS = new Set([
+  '0:00',   // a clock, written the same in every language
+  '✓✓',     // a read receipt
+  'Premium', // the product name Telegram uses
+]);
+
+const direct = [];
+for (const [pattern, where] of [
+  [/\.textContent\s*=\s*'((?:[^'\\]|\\.){2,})'/g, 'textContent'],
+  [/aria-label="((?:[^"$]|\$\{[^}]*\}){2,})"/g, 'aria-label'],
+  [/placeholder="([^"]{2,})"/g, 'placeholder'],
+]) {
+  for (const m of source.matchAll(pattern)) {
+    const value = m[1];
+    if (value.includes('${t(') || value.includes('${esc(t(')) continue;
+    if (NOT_WORDS.has(value)) continue;
+    direct.push(`${where}: ${value}`);
+  }
+}
+
+check('every word the page writes into a label or a field asks the table',
+  direct.length === 0,
+  direct.length ? `${direct.length} not translated: ${direct.join(' | ')}` : 'none');
+
 const failed = results.filter((r) => !r.ok);
 for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

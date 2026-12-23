@@ -337,6 +337,7 @@ run node test/ui/appearance-preview.js http://127.0.0.1:8907/
 run node test/ui/gif-controls.js
 run node test/ui/audio-playback.js http://127.0.0.1:8907/
 run node test/ui/audio-scrub.js
+run node test/ui/audio-player.js
 run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
@@ -514,6 +515,9 @@ stop_fixture
 
 # Read-only polls, contacts and pins, including cached rows without a payload.
 run node test/ui/media-cards.js
+# A link preview is a card with a picture in it: it serves its own pictures so
+# the case where the bytes arrive late is a fact in the harness, not a hope.
+run node test/ui/link-preview.js
 run node test/ui/contract.js
 # Three self-contained harnesses: each serves web/static itself, so they need
 # no stub and no fixed port. They hold the states a theme can break to the same

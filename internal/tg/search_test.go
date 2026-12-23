@@ -78,8 +78,10 @@ func TestPublicSearchKeepsHisChatsApartFromTheDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The flags narrow the answer; asking for broadcasts and bots only is how a
+	// person's name stopped matching. The query is sent with neither set.
 	if len(fixture.searches) != 1 || fixture.searches[0].Q != "news channel" ||
-		fixture.searches[0].Limit != publicSearchLimit || !fixture.searches[0].Broadcasts || !fixture.searches[0].Bots {
+		fixture.searches[0].Limit != publicSearchLimit || fixture.searches[0].Broadcasts || fixture.searches[0].Bots {
 		t.Fatalf("the directory query was %+v", fixture.searches)
 	}
 	if len(fixture.resolved) != 0 {

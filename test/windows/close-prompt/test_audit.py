@@ -458,17 +458,34 @@ class AuditNormalisation(unittest.TestCase):
             "    name: The shell's own picture path is exercised")
         self.write(first)
         first_repair = self.commit("ci: photograph the packaged window")
-        self.write(first.replace(
+        second_text = first.replace(
             "    # freeze-repair: pipe-screenshots\n",
             "    # freeze-repair: pipe-screenshots\n"
             "    # freeze-repair: pipe-arabic-capture\n").replace(
-            "    needs: shell\n", "    timeout-minutes: 25\n    needs: shell\n"))
+            "    needs: shell\n", "    timeout-minutes: 25\n    needs: shell\n")
+        self.write(second_text)
         second = self.commit("ci: photograph it in Arabic too")
         result = self.audit(first_repair, second)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("pipe-arabic-capture", result.stdout)
         # The first marker is in the baseline, so it is not what allowed this.
         self.assertNotIn("pipe-screenshots", result.stdout.split("Workflow comparison")[-1])
+        # And a third repair, which is the shape the tree that photographs the
+        # divider arrived in: two markers already landed, one more to name.
+        self.write(second_text.replace(
+            "    # freeze-repair: pipe-arabic-capture\n",
+            "    # freeze-repair: pipe-arabic-capture\n"
+            "    # freeze-repair: pipe-arabic-divider\n").replace(
+            "    timeout-minutes: 25\n", "    timeout-minutes: 30\n"))
+        third = self.commit("ci: photograph the divider too")
+        result = self.audit(second, third)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pipe-arabic-divider", result.stdout)
+        # The two earlier markers are in the baseline now, so neither is what
+        # allowed this one.
+        tail = result.stdout.split("Workflow comparison")[-1]
+        self.assertNotIn("pipe-screenshots", tail)
+        self.assertNotIn("pipe-arabic-capture", tail)
 
     def test_a_frozen_job_is_never_reported_as_an_allowed_change(self):
         # A release bump touches a frozen job's artifact filenames. That has to

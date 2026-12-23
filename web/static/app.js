@@ -729,6 +729,7 @@ Object.assign(AR, {
   'Telegram refused the directory search.': 'رفض تيليجرام البحث في الدليل.',
   'Telegram could not look up that username.': 'تعذّر على تيليجرام البحث عن اسم المستخدم هذا.',
   'The directory search failed.': 'فشل البحث في الدليل.',
+  'Telegram is asking you to wait before searching again.': 'يطلب تيليجرام الانتظار قبل البحث مرة أخرى.',
   'Telegram is not connected yet. Try again in a moment.': 'تيليجرام غير متصل بعد. حاول مرة أخرى بعد لحظة.',
   'The directory took too long to answer. Try again.': 'استغرق الدليل وقتًا طويلًا للإجابة. حاول مرة أخرى.',
   'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
@@ -869,6 +870,21 @@ Object.assign(AR, {
   '1 story': 'قصة واحدة',
   'Story {n} of {total}': 'القصة {n} من {total}',
   'Telegram asks you to wait {seconds} seconds.': 'يطلب تيليجرام الانتظار {seconds} ثانية.',
+  'TMDB title': 'عنوان TMDB',
+  'Media type': 'نوع العمل',
+  'TV series': 'مسلسل',
+  'Search TMDB': 'ابحث في TMDB',
+  'Search sends this title to TMDB.': 'يرسل البحث هذا العنوان إلى TMDB.',
+  'Looking up titles…': 'جارٍ البحث عن العناوين…',
+  'Choose the match to save it to the Vault.': 'اختر المطابقة لحفظها في الخزنة.',
+  'No matches. Try a different title or media type.': 'لا نتائج. جرّب عنوانًا أو نوع عمل آخر.',
+  'Could not search TMDB.': 'تعذّر البحث في TMDB.',
+  'Could not save this match.': 'تعذّر حفظ هذه المطابقة.',
+  'Enter a TMDB API key or Read Access Token.': 'أدخل مفتاح واجهة TMDB أو رمز الوصول للقراءة.',
+  'Could not update the TMDB setting.': 'تعذّر تحديث إعداد TMDB.',
+  'That download could not be queued.': 'تعذّر وضع هذا التنزيل في قائمة الانتظار.',
+  'You can try again now.': 'يمكنك المحاولة الآن مجددًا.',
+  'Saving to your Telegram account…': 'جارٍ الحفظ في حسابك على تيليجرام…',
 });
 
 function pickLang() {
@@ -1450,8 +1466,39 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   }
 }, { rootMargin: '240px' });
 
+// A preview's picture is a band inside a card, not a photo to open: it loads
+// when it is near the viewport, through the same queue and cache as every other
+// picture, and it fills a box the card has already sized.
+const pageMediaObserver = new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!target.isConnected || isIntersecting) observer.unobserve(target);
+    if (target.isConnected && isIntersecting) void showPageMedia(target);
+  }
+}, { rootMargin: '240px' });
+
+// The card is on screen with its words before this runs, and nothing here can
+// make it wait: a picture that will not load takes its own band away instead of
+// leaving a grey box where a photograph was promised.
+async function showPageMedia(box) {
+  if (box.dataset.state !== 'new') return;
+  box.dataset.state = 'loading';
+  const image = $('img[data-page-media]', box);
+  if (!image) return;
+  const src = await mediaSrc(image.dataset.pageMedia);
+  if (!box.isConnected) return;
+  if (!src) {
+    box.hidden = true;
+    box.dataset.state = 'failed';
+    return;
+  }
+  image.src = src;
+  image.hidden = false;
+  box.dataset.state = 'ready';
+}
+
 function hydrateImages(root) {
   $$('.inline-preview[data-state="new"]', root).forEach((card) => inlinePreviewObserver.observe(card));
+  $$('.page-media[data-state="new"]', root).forEach((box) => pageMediaObserver.observe(box));
   // Custom emoji are documents too, and they are drawn once the rows exist.
   paintCustomEmoji();
 }
@@ -1737,7 +1784,7 @@ function startWait(seconds) {
     if (left <= 0) {
       clearInterval(state.waitTimer);
       state.waitTimer = null;
-      field.textContent = 'You can try again now.';
+      field.textContent = t('You can try again now.');
       $$('#login button.primary').forEach((b) => { b.disabled = false; });
       return;
     }
@@ -7077,6 +7124,15 @@ async function playVideo(btn) {
   player.src = source;
 }
 
+// The shortest bar a quiet slice draws, as a percentage of the wave's height,
+// and the two states of the one control the player has. A silent slice is still
+// a bar: the floor is the drawing's, not a claim about the audio.
+const AUDIO_FLOOR = 6;
+const AUDIO_ICON = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5h3.4v13H7zM13.6 5.5H17v13h-3.4z" fill="currentColor"/></svg>',
+};
+
 // Voice messages and audio tracks use the same local audio controls, but
 // leave the original card and its facts available if preparation fails.
 async function playMedia(btn) {
@@ -7101,23 +7157,23 @@ async function playMedia(btn) {
     if (!current() || !btn.isConnected) return;
     const src = playbackURL(result?.url);
     if (!src) { failed(); return; }
-    const player = document.createElement('audio');
-    player.className = 'player';
-    player.controls = true;
-    player.preload = 'auto';
-    player.tabIndex = 0;
-    player.setAttribute('aria-label', btn.getAttribute('aria-label'));
-    const visible = () => current() && player.isConnected;
-    let scrub = null;
+    // Named before the button leaves the row: after the swap the button has no
+    // ancestor, so the sender and the time would both come back empty and the
+    // name would fall back to the chat for every note in it.
+    const label = audioScrubLabel(btn);
+    const focused = document.activeElement === btn;
+    const ui = audioPlayer(btn, label);
+    const player = ui.player;
+    const visible = () => current() && ui.row.isConnected;
     player.addEventListener('error', () => {
       if (!visible()) return;
-      const focused = document.activeElement === player;
-      if (scrub && scrub.isConnected) scrub.remove();
-      player.replaceWith(btn);
+      const wasFocused = ui.ownsFocus();
+      ui.destroy();
+      ui.row.replaceWith(btn);
       player.removeAttribute('src');
       player.load();
       failed();
-      if (focused) btn.focus({ preventScroll: true });
+      if (wasFocused) btn.focus({ preventScroll: true });
     }, { once: true });
     player.addEventListener('canplay', () => {
       if (!visible()) return;
@@ -7130,15 +7186,8 @@ async function playMedia(btn) {
       }
     }, { once: true });
     player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
-    const focused = document.activeElement === btn;
-    // Named before the button leaves the row: after replaceWith the button has
-    // no ancestor, so the sender and the time would both come back empty and
-    // the name would fall back to the chat for every note in it.
-    const label = audioScrubLabel(btn);
-    btn.replaceWith(player);
-    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0, label);
-    player.after(scrub);
-    if (focused) player.focus({ preventScroll: true });
+    btn.replaceWith(ui.row);
+    if (focused) ui.toggle.focus({ preventScroll: true });
     player.src = src;
   } catch (_) {
     failed();
@@ -7148,46 +7197,113 @@ async function playMedia(btn) {
   }
 }
 
-/* Scrubbing inside a voice note or an audio track. The audio element stays the
-   source of truth: this reads its duration and its currentTime and writes only
-   currentTime, so moving the pointer over it fetches nothing and starts
-   nothing, and a click sets a position rather than playing. */
-/* What the slider is for, in words a screen reader can use: the note is named
-   by whoever sent it and when, because a chat can hold a dozen of them and
-   "seek in the audio" alone says nothing about which. */
-function audioScrubLabel(btn) {
-  const row = btn.closest('.msg');
-  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
-  const chat = sender || ($('#chat-title')?.textContent || '').trim();
-  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
-  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
-  const parts = [t('Seek in the audio')];
-  if (chat) parts.push(chat);
-  if (time) parts.push(time);
-  return parts.join(', ');
+/* One bar per slice the note carries, in the order it carries them. The count
+   is the sender's, not the card's: a note with sixty-three slices draws
+   sixty-three bars and the row sizes them, so nothing about the sound is
+   averaged away to fit a width. */
+function audioWaveBars(peaks) {
+  let out = '';
+  for (const peak of peaks) {
+    const height = Math.max(AUDIO_FLOOR, Math.min(100, Math.round(peak)));
+    out += `<i style="height:${height}%"></i>`;
+  }
+  return out;
 }
 
-function audioScrubber(player, seed, seconds, label) {
+/* One drawing of the wave, used twice: the quiet bars, and a copy above them
+   that is clipped to the played part. Two copies rather than a class on each
+   bar, because the playhead moves on every animation frame and repainting
+   thirty-six bars sixty times a second is a cost the sound does not need.
+
+   No peaks is a real case - an old message, or a client that never set the
+   attribute - and it draws no bars at all: the slot stays empty and asks for
+   them, and a shape that would pass for a real one is the thing this
+   replaces. */
+function waveSpan(peaks, played) {
+  const bars = Array.isArray(peaks) && peaks.length ? audioWaveBars(peaks) : '';
+  return `<span class="wave${bars ? '' : ' is-empty'}${played ? ' wave-played' : ''}"${bars ? '' : ' data-wave="pending"'} aria-hidden="true">${bars}</span>`;
+}
+
+/* The player that replaces the card's play control. It is one component: the
+   conversation and the sender's own bubble are drawn by the same function, so
+   they cannot drift apart, and the only difference between them is the bubble's
+   own colours.
+
+   The audio element stays the source of truth for the length and the position.
+   This draws it: the playhead is read on an animation frame so it moves with
+   the sound instead of stepping four times a second, and a drag paints where
+   the pointer is without writing anything until it is released. */
+function audioPlayer(btn, label) {
+  const voice = btn.dataset.kind === 'voice';
+  const seconds = Math.max(0, Number(btn.dataset.seconds) || 0);
+  const row = document.createElement('div');
+  row.className = 'audio-player';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'audio-toggle';
+  const main = document.createElement('div');
+  main.className = 'audio-main';
+  // An audio track keeps its name and its size while it plays; a voice note has
+  // nothing to say beyond its length, which the clock now says twice over.
+  const facts = $('.play-text', btn);
+  if (!voice && facts) main.appendChild(facts.cloneNode(true));
   const scrub = document.createElement('div');
   scrub.className = 'audio-scrub';
   scrub.tabIndex = 0;
   scrub.setAttribute('role', 'slider');
   scrub.setAttribute('aria-label', label || t('Seek in the audio'));
   scrub.setAttribute('aria-valuemin', '0');
-  scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(seconds))));
+  scrub.setAttribute('aria-valuemax', String(Math.round(seconds)));
   scrub.setAttribute('aria-valuenow', '0');
-  scrub.innerHTML = `<span class="wave" aria-hidden="true">${waveform(seed, seconds)}</span><i class="audio-scrub-fill"></i>`;
+  // The bars the card is already drawing travel into the player, so the two
+  // cannot disagree, and a note whose peaks arrive later fills both at once.
+  const card = $('.wave', btn);
+  const quiet = card ? card.cloneNode(true) : null;
+  const lit = quiet ? quiet.cloneNode(true) : null;
+  if (lit) lit.classList.add('wave-played');
+  scrub.innerHTML = (quiet ? quiet.outerHTML : waveSpan(null, false)) +
+    (lit ? lit.outerHTML : waveSpan(null, true)) + '<i class="audio-scrub-fill"></i>';
   const fill = $('.audio-scrub-fill', scrub);
+  const times = document.createElement('span');
+  times.className = 'audio-times';
+  times.innerHTML = '<span class="audio-elapsed">0:00</span>' +
+    `<span class="audio-remaining">-${mediaDuration(Math.round(seconds)) || '0:00'}</span>`;
+  const elapsed = $('.audio-elapsed', times), remaining = $('.audio-remaining', times);
+  const player = document.createElement('audio');
+  player.className = 'player';
+  player.preload = 'auto';
+  // The page draws the transport, so the engine carries no chrome of its own and
+  // stays out of the tab order: the play control and the slider are the two
+  // things a keyboard reaches, in that order.
+  player.tabIndex = -1;
+  player.hidden = true;
+  main.append(scrub, times);
+  row.append(toggle, main, player);
+
   const clock = (value) => mediaDuration(Math.round(value)) || '0:00';
-  let dragging = false;
   const length = () => (Number.isFinite(player.duration) && player.duration > 0 ? player.duration : seconds);
+  let dragging = false;
+  let frame = 0;
+  let lastSecond = -1;
+  let lastTotal = -1;
   const paint = (value) => {
     const total = length();
     const fraction = total > 0 ? Math.min(1, Math.max(0, value / total)) : 0;
     fill.style.width = (fraction * 100) + '%';
+    scrub.style.setProperty('--played', (fraction * 100) + '%');
     scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(total))));
     scrub.setAttribute('aria-valuenow', String(Math.max(0, Math.round(value))));
     scrub.setAttribute('aria-valuetext', `${clock(value)} / ${clock(total)}`);
+    // The two clocks are text, so they are written when the second or the
+    // length changes rather than on every frame.
+    const second = Math.floor(value);
+    const whole = Math.round(total);
+    if (second !== lastSecond || whole !== lastTotal) {
+      lastSecond = second;
+      lastTotal = whole;
+      elapsed.textContent = clock(value);
+      remaining.textContent = '-' + clock(Math.max(0, total - value));
+    }
   };
   const seek = (value) => {
     const total = length();
@@ -7201,7 +7317,6 @@ function audioScrubber(player, seed, seconds, label) {
     const raw = (event.clientX - rect.left) / rect.width;
     return Math.min(1, Math.max(0, rtl() ? 1 - raw : raw)) * length();
   };
-  const preview = (value) => { fill.dataset.preview = String(value); paint(value); };
   const finish = (commit) => {
     if (!dragging) return;
     dragging = false;
@@ -7214,10 +7329,15 @@ function audioScrubber(player, seed, seconds, label) {
     if (!(length() > 0)) return;
     dragging = true;
     try { scrub.setPointerCapture(event.pointerId); } catch (_) { /* capture is a convenience */ }
-    preview(at(event));
+    fill.dataset.preview = String(at(event));
+    paint(Number(fill.dataset.preview));
     event.preventDefault();
   });
-  scrub.addEventListener('pointermove', (event) => { if (dragging) preview(at(event)); });
+  scrub.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    fill.dataset.preview = String(at(event));
+    paint(Number(fill.dataset.preview));
+  });
   scrub.addEventListener('pointerup', () => finish(true));
   // A cancelled pointer, or one the window took away, puts the marker back
   // where the audio actually is instead of leaving a position nothing
@@ -7241,11 +7361,68 @@ function audioScrubber(player, seed, seconds, label) {
     seek(value);
     paint(player.currentTime || value);
   });
+
+  // The playhead follows the sound, so it is read from the element rather than
+  // from an event that arrives four times a second.
+  const tick = () => {
+    frame = 0;
+    if (!player.isConnected || player.paused) return;
+    if (!dragging) paint(player.currentTime || 0);
+    frame = requestAnimationFrame(tick);
+  };
+  const run = () => {
+    if (!frame && !player.paused && player.isConnected) frame = requestAnimationFrame(tick);
+  };
+  const paintToggle = () => {
+    const paused = player.paused;
+    toggle.innerHTML = `<span class="play-ico">${paused ? AUDIO_ICON.play : AUDIO_ICON.pause}</span>`;
+    // The name is the action the press takes, not the state it is in.
+    toggle.setAttribute('aria-label', t(paused ? 'Play' : 'Pause'));
+    row.dataset.state = paused ? 'paused' : 'playing';
+  };
+  toggle.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (player.paused) player.play().catch(() => { /* the status line says why */ });
+    else player.pause();
+  });
   for (const name of ['timeupdate', 'loadedmetadata', 'seeked', 'durationchange']) {
     player.addEventListener(name, () => { if (!dragging) paint(player.currentTime || 0); });
   }
-  paint(player.currentTime || 0);
-  return scrub;
+  player.addEventListener('play', () => { paintToggle(); run(); });
+  player.addEventListener('playing', () => { paintToggle(); run(); });
+  player.addEventListener('pause', () => { paintToggle(); paint(player.currentTime || 0); });
+  player.addEventListener('ended', () => {
+    player.currentTime = 0;
+    paintToggle();
+    paint(0);
+  });
+  paintToggle();
+  paint(0);
+  return {
+    row, toggle, scrub, player,
+    ownsFocus: () => document.activeElement === toggle || document.activeElement === scrub,
+    destroy: () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      try { player.pause(); } catch (_) { /* already stopped */ }
+    },
+  };
+}
+
+/* What the slider is for, in words a screen reader can use: the note is named
+   by whoever sent it and when, because a chat can hold a dozen of them and
+   "seek in the audio" alone says nothing about which. */
+function audioScrubLabel(btn) {
+  const row = btn.closest('.msg');
+  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
+  const chat = sender || ($('#chat-title')?.textContent || '').trim();
+  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
+  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
+  const parts = [t('Seek in the audio')];
+  if (chat) parts.push(chat);
+  if (time) parts.push(time);
+  return parts.join(', ');
 }
 
 // What the window says about a mouse, in the same line the playback probe
@@ -7427,12 +7604,17 @@ async function decodeVoicePeaks(peerKey, msgID) {
 const VOICE_WAVE_QUEUE_LIMIT = 24;
 const voiceWaveQueue = { waiting: [], running: 0, asked: new Set() };
 function paintStoredWave(peerKey, msgID) {
-  const el = document.querySelector(`.msg[data-id="${msgID}"] .wave`);
-  if (!el) return;
+  const row = document.querySelector(`.msg[data-id="${msgID}"]`);
   const peaks = voiceWave(peerKey, msgID);
-  if (!peaks) return;
-  el.innerHTML = waveform(msgID, 0, peaks || []);
-  el.classList.remove('pending');
+  if (!row || !peaks) return;
+  // Every wave in the row: a note that is playing holds two copies of one
+  // drawing - the quiet one, and the played one clipped over it - and the card
+  // holds a third until it is pressed.
+  for (const el of row.querySelectorAll('.wave')) {
+    el.innerHTML = audioWaveBars(peaks);
+    el.classList.remove('is-empty');
+    el.removeAttribute('data-wave');
+  }
 }
 // A note whose audio cannot be read here still gets a shape: the drawing this
 // row had before the peaks were carried, derived from the message id. Leaving
@@ -7480,28 +7662,6 @@ function queueVoiceWaves() {
   }
 }
 
-// A stable shape for a voice note. When this device recorded it, the shape is the
-// captured peaks; otherwise it is derived from the id and length so it does not
-// change between redraws - a drawing, not an analysis of the audio.
-function waveform(seed, seconds, peaks) {
-  if (Array.isArray(peaks)) {
-    // An empty list means the audio has not been read yet: draw nothing and fill
-    // in when it lands. A shape derived from the message id would look exactly
-    // like a real one while saying nothing about the sound.
-    let bars = '';
-    for (const height of peaks) bars += `<i style="height:${Math.max(6, Math.min(100, height))}%"></i>`;
-    return bars;
-  }
-  let x = (seed * 2654435761) % 4294967296;
-  const count = Math.max(12, Math.min(34, Math.round((seconds || 2) * 9)));
-  let out = '';
-  for (let i = 0; i < count; i++) {
-    x = (x * 1103515245 + 12345) % 4294967296;
-    const h = 20 + Math.round((x / 4294967296) * 80);
-    out += `<i style="height:${h}%"></i>`;
-  }
-  return out;
-}
 
 function mediaInfoOf(m) {
   try {
@@ -7955,18 +8115,23 @@ function bubbleContent(m) {
     if (m.media_kind === 'voice' || m.media_kind === 'audio') {
       const voice = m.media_kind === 'voice';
       const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
-      const title = named || t(voice ? 'Voice message' : 'Audio');
+      const title = named || t('Audio');
       const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
+      // The envelope Telegram carried with the note, or the peaks this device
+      // kept from its own recording. Neither is a shape derived from the id.
       const carried = voice ? voiceWaveFromInfo(info) : null;
       const kept = voice ? voiceWave(m.peer_key, m.msg_id) : null;
-      const bars = voice
-        ? `<span class="wave"${carried || kept ? '' : ' data-wave="pending"'} aria-hidden="true">${waveform(m.msg_id, info.duration || 0, carried || kept || [])}</span>`
-        : '';
+      const peaks = carried || kept;
+      // A voice note says how long it is and nothing more: "Voice message" is a
+      // label for a shape everyone already recognises, and the size of a note is
+      // not a fact anyone reads. A track keeps its name, its size and its length.
+      const facts = voice ? length : sub;
+      const bars = voice ? waveSpan(peaks, false) : '';
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
-          data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
-          <span class="play-ico">${ico}</span>${bars}
-          <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${sub ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(sub)}</span>` : ''}</span>
+          data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${facts ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
+          <span class="play-ico">${AUDIO_ICON.play}</span>${bars}
+          <span class="play-text">${voice ? '' : `<span class="play-title" dir="auto">${esc(title)}</span>`}${facts ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(facts)}</span>` : ''}</span>
         </button>
         <p class="audio-status" role="status"></p>
       </div>`;
@@ -7994,25 +8159,7 @@ function bubbleContent(m) {
       html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
     }
   } else if (m.media_kind === 'page') {
-    const info = mediaInfoOf(m);
-    if (info.pending === true) {
-      // A preview Telegram is still generating is a loading state, not a
-      // message that lost something: the real preview replaces it when it lands.
-      after = `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
-    } else {
-      const site = typeof info.mime === 'string' ? info.mime.trim() : '';
-      const title = typeof info.name === 'string' ? info.name.trim() : '';
-      const repeatsText = title !== '' && title === (m.text || '').trim();
-      if (site || (title && !repeatsText)) {
-        after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
-      } else {
-        // A preview with no site name, no title and no text of its own used to
-        // draw an empty bubble: a message that arrived and showed nothing. The
-        // domain is enough to say what it is, and the address is already here.
-        const host = linkHost(info.url);
-        after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
-      }
-    }
+    after = pagePreviewHTML(m);
   } else if (m.media_kind === 'dice') {
     const { game, value, rolling, result } = dicePresentation(m);
     html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
@@ -8062,6 +8209,67 @@ function bubbleContent(m) {
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
+}
+
+// The picture's box is laid out from the page's own proportions before a byte
+// of it arrives, so a preview that lands a second later fills a space that is
+// already there instead of pushing the conversation down when it does. A page
+// reports whatever it likes as its size, so the band a chat row can hold is
+// bounded at both ends: a tall poster and a wide banner both stay a preview.
+function pageRatio(info) {
+  const w = Number(info.w);
+  const h = Number(info.h);
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0) return '1.9';
+  return String(Math.min(2.4, Math.max(1.15, w / h)).toFixed(2));
+}
+
+// A link preview is a card: the page's picture, the site's name, the page's
+// title and a line about it, and the whole card is the link. It goes under the
+// message text, which keeps the address where Telegram put it, and it opens
+// through the same handler a link in the text does - the app's own, never the
+// browser behind the app's back.
+//
+// No picture is an ordinary page, not a failure: a page with no image, or one
+// whose picture has not arrived, is a card of words. A page Telegram knows
+// nothing about still names itself rather than drawing an empty bubble.
+function pagePreviewHTML(m) {
+  const info = mediaInfoOf(m);
+  if (info.pending === true) {
+    // A preview Telegram is still generating is a loading state, not a
+    // message that lost something: the real preview replaces it when it lands.
+    // It carries no address yet, so there is nothing to press.
+    return `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
+  }
+  // The core sends the page's facts flat, the way it sends a photo's; a nested
+  // shape is read too so a card is never empty because two halves of this
+  // feature were written a day apart.
+  const web = info.webpage && typeof info.webpage === 'object' ? info.webpage : {};
+  const words = (value) => (typeof value === 'string' ? value.trim() : '');
+  const title = words(info.name) || words(web.title);
+  const site = words(info.mime) || words(web.site_name);
+  const description = words(info.description) || words(web.description);
+  const url = words(info.url) || words(web.url);
+  // A page's own title is often the address again, and Telegram fills it in
+  // when it has nothing better. Saying it twice is worse than not saying it.
+  const heading = title !== (m.text || '').trim() ? title : '';
+  const picture = Number(info.photo_id) > 0 || Number(web.photo_id) > 0;
+  const host = linkHost(url);
+  const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
+  const media = picture
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" hidden /></span>`
+    : '';
+  const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
+    (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
+    (description ? `<span class="page-desc">${esc(description)}</span>` : '');
+  if (!lines) return '';
+  // A page with a picture, a title or a line about it is a card. A page that
+  // is only an address is a caption: a bordered box with one word in it reads
+  // as a card that failed to load.
+  const sole = !picture && !heading && !description;
+  const name = sole ? 'page-preview page-sole' : 'page-preview';
+  const href = safeHref(url);
+  const open = href ? messageLinkTag(href, name) : `<div class="${name}">`;
+  return `${open}${media}<span class="page-body">${lines}</span>${href ? '</a>' : '</div>'}`;
 }
 
 // linkHost is the readable part of a link preview's address, or empty when the
@@ -12297,12 +12505,19 @@ function worldErrorLine(code, detail) {
   // The plain sentence first, the technical token after it in brackets, so the
   // line still reads as English and still names the cause in a screenshot.
   const withDetail = (sentence) => (detail ? sentence + ' (' + detail + ')' : sentence);
+  // Every case carries the code, not only the named ones. A failure that says
+  // "failed" and nothing else is unreadable in a screenshot and undiagnosable
+  // afterwards, which is what turned three different faults into one sentence.
   switch (code) {
-    case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
-    case 'search_timeout': return t('The directory took too long to answer. Try again.');
+    case 'search_offline': return withDetail(t('Telegram is not connected yet. Try again in a moment.'));
+    case 'search_timeout': return withDetail(t('The directory took too long to answer. Try again.'));
     case 'search_no_answer': return withDetail(t('Telegram did not answer the directory request. Try again in a moment.'));
     case 'search_refused': return withDetail(t('Telegram refused the directory search.'));
     case 'search_username': return withDetail(t('Telegram could not look up that username.'));
+    // A wait is not a failure: the request was fine and the account is being
+    // asked to stop for a while. It used to fall through to "the search failed",
+    // which is the one answer that tells the person nothing they can act on.
+    case 'search_flood': return withDetail(t('Telegram is asking you to wait before searching again.'));
     default: return withDetail(t('The directory search failed.'));
   }
 }
@@ -13636,7 +13851,7 @@ async function saveReadTimePrivacy() {
   const hide = choice.value === 'hide';
   choice.disabled = true;
   save.disabled = true;
-  status.textContent = 'Saving to your Telegram account…';
+  status.textContent = t('Saving to your Telegram account…');
   const isCurrent = () => request === readTimeSettings.request && signedInAccount() === account;
   try {
     const data = await api('/api/privacy/read-time', {
@@ -15587,7 +15802,7 @@ async function changeTMDBSettings(remove) {
   const status = $('#tmdb-settings-status');
   const value = input.value.trim();
   if (!remove && !value) {
-    status.textContent = 'Enter a TMDB API key or Read Access Token.';
+    status.textContent = t('Enter a TMDB API key or Read Access Token.');
     input.focus();
     return;
   }
@@ -15600,7 +15815,7 @@ async function changeTMDBSettings(remove) {
     await api('/api/vault/tmdb', remove ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify({ credential: value }) });
     await loadTMDBSettings();
   } catch (err) {
-    status.textContent = err.message || 'Could not update the TMDB setting.';
+    status.textContent = err.message || t('Could not update the TMDB setting.');
     $('#tmdb-remove').disabled = false;
   } finally {
     $('#tmdb-save').disabled = false;
@@ -15616,12 +15831,12 @@ function showTMDBLookup(button) {
   const form = document.createElement('form');
   form.className = 'vault-tmdb-form';
   form.innerHTML = `<div class="tmdb-actions">
-    <input required maxlength="150" aria-label="TMDB title">
-    <select aria-label="Media type"><option value="tv">TV series</option><option value="movie">Film</option></select>
-    <button class="ghost tmdb-submit" type="submit">Search TMDB</button>
-    <button class="ghost tmdb-cancel" type="button">Cancel</button>
+    <input required maxlength="150" aria-label="${esc(t('TMDB title'))}">
+    <select aria-label="${esc(t('Media type'))}"><option value="tv">${esc(t('TV series'))}</option><option value="movie">${esc(t('Film'))}</option></select>
+    <button class="ghost tmdb-submit" type="submit">${esc(t('Search TMDB'))}</button>
+    <button class="ghost tmdb-cancel" type="button">${esc(t('Cancel'))}</button>
   </div>
-  <p class="tmdb-lookup-status" role="status">Search sends this title to TMDB.</p>
+  <p class="tmdb-lookup-status" role="status">${esc(t('Search sends this title to TMDB.'))}</p>
   <div class="tmdb-matches"></div>`;
   const field = form.querySelector('input');
   const kind = form.querySelector('select');
@@ -15643,7 +15858,7 @@ function showTMDBLookup(button) {
     if (submit.disabled) return;
     submit.disabled = true;
     choices.replaceChildren();
-    status.textContent = 'Looking up titles…';
+    status.textContent = t('Looking up titles…');
     const current = () => form.isConnected && !$('#vault').hidden;
     try {
       const query = field.value.trim();
@@ -15652,7 +15867,7 @@ function showTMDBLookup(button) {
       }) });
       if (!current()) return;
       const matches = data.results || [];
-      status.textContent = matches.length ? 'Choose the match to save it to the Vault.' : 'No matches. Try a different title or media type.';
+      status.textContent = matches.length ? t('Choose the match to save it to the Vault.') : t('No matches. Try a different title or media type.');
       for (const match of matches) {
         const row = document.createElement('div');
         const pick = document.createElement('button');
@@ -15681,7 +15896,7 @@ function showTMDBLookup(button) {
               updated?.querySelector('.vault-tmdb-open')?.focus();
             }
           } catch (err) {
-            if (current()) status.textContent = err.message || 'Could not save this match.';
+            if (current()) status.textContent = err.message || t('Could not save this match.');
           } finally {
             for (const option of buttons) option.disabled = false;
             submit.disabled = false;
@@ -15690,7 +15905,7 @@ function showTMDBLookup(button) {
         choices.append(row);
       }
     } catch (err) {
-      if (current()) status.textContent = err.message || 'Could not search TMDB.';
+      if (current()) status.textContent = err.message || t('Could not search TMDB.');
     } finally { submit.disabled = false; }
   });
 }
@@ -15716,7 +15931,7 @@ async function queueVaultDownload(btn) {
     await refreshDownloads();
   } catch (err) {
     btn.disabled = false;
-    btn.title = err.message || 'That download could not be queued.';
+    btn.title = err.message || t('That download could not be queued.');
   }
 }
 

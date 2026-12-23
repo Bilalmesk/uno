@@ -3293,6 +3293,9 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #messages:has(> .hit-empty):not(:has(.msg)) { display: flex; flex-direction: column; justify-content: center; }
 .hit-empty-empty, .hit-empty-failed { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .hit-empty .btn-ghost { align-self: center; }
+/* The reason a chat could not load is body text under the sentence, at the
+   same weight the empty states use, so it is read rather than hovered for. */
+.hit-empty-detail { color: var(--muted); font-size: .92em; max-inline-size: 34ch; }
 .btn-ghost { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 9px;
   border: 1px solid var(--line); background: var(--panel-2, transparent); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
 .btn-ghost:hover { background: var(--panel); }

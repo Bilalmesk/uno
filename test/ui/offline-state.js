@@ -30,13 +30,14 @@ const puppeteer = require('puppeteer-core');
   };
   try {
     const offline = await open(false);
-    const offlineTitle = await offline.$eval('.hit-empty-failed', (el) => el.getAttribute('title'));
+    // Visible text, not a tooltip: a person on a train does not hover.
+    const offlineTitle = await offline.$eval('.hit-empty-failed .hit-empty-detail', (el) => el.textContent);
     assert.equal(offlineTitle, 'You are not connected.',
-      `with no connection the chat says so: ${offlineTitle}`);
+      `with no connection the chat says so, visibly: ${offlineTitle}`);
     await offline.close();
 
     const online = await open(true);
-    const onlineTitle = await online.$eval('.hit-empty-failed', (el) => el.getAttribute('title'));
+    const onlineTitle = await online.$eval('.hit-empty-failed .hit-empty-detail', (el) => el.textContent);
     assert.equal(onlineTitle, 'Telegram did not answer.',
       `with a connection a timeout is still Telegram's: ${onlineTitle}`);
     await online.close();

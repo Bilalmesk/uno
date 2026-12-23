@@ -10015,9 +10015,12 @@ function renderMessages(forceFrom) {
       ? chatHistoryFailure()
       : state.historyBefore > 0 ? t('No messages in this part of the history.')
         : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
-    const detail = failed && state.chatDetail ? ` title="${esc(state.chatDetail)}"` : '';
+    // The reason is a sentence the reader can see, not a tooltip: a failure that
+    // only explains itself on hover explains itself to nobody.
+    const detail = failed && state.chatDetail
+      ? `<span class="hit-empty-detail">${esc(state.chatDetail)}</span>` : '';
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
-    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
+    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${esc(message)}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   box.innerHTML = olderHistoryControls() + html;
   paintOlderHistoryControl();

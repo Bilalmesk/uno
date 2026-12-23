@@ -17507,26 +17507,6 @@ function saveViewerImage(target) {
 
 /* ---------- the menu every other surface gets ---------- */
 
-// A playing video's file, saved the way a photo is: an anchor the page owns, so
-// the app decides the name and the engine never opens a page of its own.
-function saveVideoFile(src) {
-  if (!src) { toast(t('Could not save the video.'), true); return; }
-  const ext = /^data:video\/([a-z0-9.+-]+)/i.exec(String(src))?.[1] || 'mp4';
-  const link = document.createElement('a');
-  link.href = src;
-  link.download = `uno-video-${Date.now()}.${/^[a-z0-9]+$/i.test(ext) ? ext : 'mp4'}`;
-  link.hidden = true;
-  document.body.append(link);
-  try {
-    link.click();
-  } catch (err) {
-    link.remove();
-    toast(t('Could not save the video.'), true);
-    return;
-  }
-  link.remove();
-  toast(t('Video saved.'));
-}
 
 // WebView2's own menu is off, so a right-click the app does not answer does
 // nothing at all. The specific menus above deliberately pass over a link, a
@@ -17577,18 +17557,22 @@ function surfaceMenuModel(event) {
     // one-time item, not removed, not no-forwards, and a picture it can draw.
     // An image the app cannot prove is offered nothing at all.
     const message = surfaceMenuRow(image);
-    if (!message || message.ttl || message.deleted || message.noforwards || !viewerImage(message)) return null;
+    // ttl and deleted are real: the store keeps both, and a one-time or removed
+    // picture is not offered a menu at all. noforwards is not kept by the store,
+    // so nothing here reads it; what it would protect is protected by offering
+    // no copy or save to any picture.
+    if (!message || message.ttl || message.deleted || !viewerImage(message)) return null;
     return { kind: 'image', image, message, origin: image };
   }
   // A playing video is a real element in the conversation, and the engine's
   // menu is off, so without this a right-click on it answers nothing at all.
   // It gets the one thing the player cannot do for itself: save the file.
+  // A playing video gets no menu from here. Saving it is a copy, and the cache
+  // does not keep Telegram's protection flag, so the app cannot tell a protected
+  // video from any other one: the item is withheld until the flag is stored.
+  // The message's own Download, which existed before this menu, still applies.
   const player = event.target instanceof Element ? event.target.closest('video') : null;
-  if (player && (player.currentSrc || player.src)) {
-    const message = surfaceMenuRow(player);
-    if (!message || message.ttl || message.deleted || message.noforwards) return null;
-    return { kind: 'video', player, message, origin: player };
-  }
+  if (player) return null;
   // The conversation behind the messages: the two things it can really do.
   // Paste is the one a person expects there, and Select all only exists when
   // there is something to select.
@@ -17630,14 +17614,6 @@ function surfaceMenuModel(event) {
   return null;
 }
 
-// The message a menu was opened on, still the same one: same account, same
-// scope, same chat, same load, same picture revision. Anything else is a stale
-// menu and gets no action.
-function surfaceMenuPhotoCurrent(target) {
-  if (!surfaceMenuCurrent(target) || !target.message) return null;
-  const proved = currentViewerMessage(viewerTargetFor(target.message));
-  return proved && proved.msg_id === target.message.msg_id ? proved : null;
-}
 
 function surfaceMenuRow(image) {
   const row = image.closest('.msg[data-id]');
@@ -17736,57 +17712,11 @@ async function surfaceMenuAction(action) {
     else toast(t('That photo cannot be opened here.'), true);
     return;
   }
-  if (action === 'save' && target.kind === 'video') {
-    const src = target.player.currentSrc || target.player.src;
-    const proved = surfaceMenuPhotoCurrent(target);
-    closeSurfaceMenu(true);
-    if (!proved) return;
-    saveVideoFile(src);
-    return;
-  }
-  if (action === 'save') {
-    const src = target.image.currentSrc || target.image.src;
-    const proved = surfaceMenuPhotoCurrent(target);
-    closeSurfaceMenu(true);
-    // Only the bytes the page already holds: a data URL this message's own
-    // picture carries. Nothing is fetched to save it.
-    if (!proved || !/^data:image\//i.test(String(src || ''))) {
-      toast(t('Could not save the image.'), true);
-      return;
-    }
-    saveDataImage(src, proved.msg_id);
-    return;
-  }
-  if (action === 'copy-image') {
-    const src = target.image.currentSrc || target.image.src;
-    const proved = surfaceMenuPhotoCurrent(target);
-    closeSurfaceMenu(true);
-    if (!proved || !/^data:image\//i.test(String(src || ''))) {
-      toast(t('Could not copy the image.'), true);
-      return;
-    }
-    void copyOwnedImage(src);
-    return;
-  }
+  // No save or copy for a picture or a video: the cache does not keep the
+  // protection flag, so the app cannot tell one that may not be copied from any
+  // other. The actions come back when the flag is stored, which is its own PR.
 }
 
-// Copying a picture puts the bytes the page already holds on the clipboard: the
-// data URL this message's own picture carries, decoded here. Nothing is fetched
-// from the element's src, so a menu cannot be turned into a request.
-async function copyOwnedImage(src) {
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
-  if (!match) { toast(t('Could not copy the image.'), true); return; }
-  try {
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    const blob = new Blob([bytes], { type: match[1].toLowerCase() });
-    await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
-    toast(t('Copied'));
-  } catch (err) {
-    toast(t('Could not copy the image.'), true);
-  }
-}
 
 // A picture the page already holds as bytes is saved from those bytes; nothing
 // is fetched to save it.
@@ -17850,10 +17780,9 @@ function bindSurfaceMenu() {
       ? model.actions.map((action) => [action,
         t(action === 'cut' ? 'Cut' : action === 'copy' ? 'Copy' : action === 'paste' ? 'Paste' : 'Select all'), 'copy'])
       : model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
-      : model.kind === 'video' ? [['save', t('Save video'), 'copy']]
       : model.kind === 'link'
         ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
-        : [['view', t('Open in viewer'), 'open'], ['save', t('Save image'), 'copy'], ['copy-image', t('Copy image'), 'copy']];
+        : [['view', t('Open in viewer'), 'open']];
     surfaceMenuTarget = { ...model, ...surfaceMenuContext() };
     menu.innerHTML = items.map(([action, label, icon]) =>
       menuItemMarkup('data-surface-action', action, label, surfaceMenuIcons[icon])).join('');

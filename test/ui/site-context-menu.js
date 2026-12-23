@@ -562,10 +562,19 @@ async function testLanguage(context, root, lang, width, height) {
   await page.click('#messages .msg[data-id="7900"] img', { button: 'right' });
   await visible(SURFACE_MENU);
   assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction)),
-    ['view', 'save', 'copy-image'], 'a photo offers Open in viewer, Save image and Copy image');
+    ['view'], 'a photo offers Open in viewer and nothing that copies or saves it');
+  // The proof is the withholding, not a flag being read: an ordinary photo - no
+  // one-time timer, not deleted, nothing special about it - is offered no Save
+  // and no Copy image either, because the cache does not keep Telegram's
+  // protection flag and so cannot tell a protected picture from this one.
+  assert.equal(await page.$(`${SURFACE_MENU} [data-surface-action="save"]`), null,
+    'an ordinary photo is offered no Save image');
+  assert.equal(await page.$(`${SURFACE_MENU} [data-surface-action="copy-image"]`), null,
+    'an ordinary photo is offered no Copy image');
 
   // Copy image works from the bytes the page already holds and asks the network
-  // for nothing; a picture the page only has an address for is refused.
+  // Nothing on this menu can copy or save, so there is no clipboard write and no
+  // fetch to watch for: the only action is the viewer.
   await page.evaluate(() => {
     window.__fetches = 0;
     const realFetch = window.fetch;
@@ -577,27 +586,18 @@ async function testLanguage(context, root, lang, width, height) {
         write: (items) => { window.__copiedImages.push(items.length); return Promise.resolve(); } },
     });
   });
-  await page.click(`${SURFACE_MENU} [data-surface-action="copy-image"]`);
-  await waitUntil(async () => (await page.evaluate(() => window.__copiedImages)).length > 0, 'Copy image writes the page\'s own bytes');
-  assert.deepEqual(await page.evaluate(() => window.__copiedImages), [1], 'Copy image puts one picture on the clipboard');
-  assert.equal(await page.evaluate(() => window.__fetches), 0, 'Copy image fetches nothing');
-
-  // A picture the page only knows the address of is not the page's bytes.
-  await page.evaluate(() => {
-    const image = document.querySelector('#messages .msg[data-id="7900"] img');
-    image.src = 'https://cdn.example/photo-7900.png';
-    window.__copiedImages = [];
-  });
-  await page.click('#messages .msg[data-id="7900"] img', { button: 'right' });
-  await visible(SURFACE_MENU);
-  await page.click(`${SURFACE_MENU} [data-surface-action="copy-image"]`);
+  // Opening the menu asks the network for nothing at all.
+  assert.equal(await page.evaluate(() => window.__fetches), 0, 'opening a photo menu fetches nothing');
+  await page.click(`${SURFACE_MENU} [data-surface-action="view"]`).catch(() => {});
   await sleep(300);
   assert.deepEqual(await page.evaluate(() => window.__copiedImages), [],
-    'a picture the page does not hold is not copied from its address');
-  assert.equal(await page.evaluate(() => window.__fetches), 0, 'and nothing is fetched to try');
+    'nothing on a photo menu puts a picture on the clipboard');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { const v = document.querySelector('#viewer'); if (v && v.open) v.close(); });
 
-  // A one-time or no-forwards photo is not offered Save or Copy image at all.
-  for (const flag of ['noforwards', 'ttl', 'deleted']) {
+  // A one-time or deleted photo is not offered a menu at all. Both flags are real
+  // - the store keeps them - so this is the guard working on data that exists.
+  for (const flag of ['ttl', 'deleted']) {
     await page.evaluate((name) => {
       const message = state.messages.find(m => m.msg_id === 7900);
       message[name] = true;

@@ -106,6 +106,21 @@ check('every word the page writes into a label or a field asks the table',
   direct.length === 0,
   direct.length ? `${direct.length} not translated: ${direct.join(' | ')}` : 'none');
 
+// A map whose values are handed to t() where they are used is invisible to the
+// scan above: it reads t(messageMenuLabels[a]), never the words themselves. The
+// message sheet reached an Arabic reader that way - "Pin" in English between two
+// Arabic rows - while every check here passed.
+const mapAt = source.indexOf('const messageMenuLabels = {');
+const mapEnd = mapAt >= 0 ? source.indexOf('};', mapAt) : -1;
+const mapped = [];
+if (mapAt >= 0 && mapEnd > mapAt) {
+  for (const m of source.slice(mapAt, mapEnd).matchAll(/:\s*'((?:[^'\\]|\\.)*)'/g)) mapped.push(m[1]);
+}
+check('the message sheet labels were found', mapped.length >= 5, `${mapped.length} labels`);
+const unmapped = mapped.filter((k) => !keys.has(k));
+check('every label the message sheet asks the table for has an Arabic entry', unmapped.length === 0,
+  unmapped.length ? `${unmapped.length} missing: ${unmapped.join(' | ')}` : `${mapped.length} checked`);
+
 const failed = results.filter((r) => !r.ok);
 for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

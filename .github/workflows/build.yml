@@ -325,6 +325,13 @@ jobs:
         run: python scripts/check-release-build-tags.py
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # The guarantee, rather than the tripwire above: this reads the bytes that
+      # would ship and fails unless they carry the hold stamp and do not carry
+      # the calls one. A build that somehow carried the tag cannot pass, and a
+      # check looking for the wrong string fails instead of passing quietly.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The shipping binary is the held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=hold --absent uno-calls-build=calls_on
       - name: Test native download destinations
         run: go test ./internal/nativeexport
       - name: Verify and build the uninstall cleanup helper
@@ -2379,6 +2386,8 @@ jobs:
         run: go test -tags calls_on ./internal/tg -run TestOutgoingCallsEnabledByTheCallsTag
       - name: Build the core with calls on
         run: go build -tags calls_on -trimpath -ldflags "-s -w" -o dist/uno-calls.exe ./cmd/uno
+      - name: The manual binary is the calls build
+        run: python scripts/check-binary-marker.py --file dist/uno-calls.exe --present uno-calls-build=calls_on --absent uno-calls-build=hold
       - uses: actions/upload-artifact@v4
         with:
           name: uno-calls-manual

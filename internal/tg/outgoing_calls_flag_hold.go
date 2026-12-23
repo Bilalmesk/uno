@@ -10,3 +10,8 @@ package tg
 // compiles this file, because its constraint is the negation, so a future
 // feature tag cannot turn calling on by accident.
 const outgoingCallsEnabled = false
+
+// The build's calling state, as a string that lives in the binary's own bytes.
+// A release is proved not to carry the calls build by looking for the other one,
+// and a person can see which build they are running.
+const outgoingCallsBuild = "uno-calls-build=hold"

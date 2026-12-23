@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Fail when a build that ships carries build tags.
+"""A tripwire for the obvious edit, not the guarantee.
 
-`-tags calls_on` is the only thing that turns outgoing calls on, and the
-installer everyone downloads must not have it. A release that carries a tag is a
-release that can dial, so this runs inside the release job itself rather than as
-a separate lint: a red step stops the installer being built at all.
+`-tags calls_on` is the only thing that turns outgoing calls on, and the installer
+everyone downloads must not have it. This catches the plain case: a tag written
+next to `go build` on one line. It does not catch a `run: |` block that puts the
+tag on its own line, or GOFLAGS, or a script that adds it - and it is not meant
+to. The guarantee is the artifact check in the same job, which reads the bytes
+that would ship and fails unless they carry the hold stamp.
 
 The manual calls build is the one job allowed to carry a tag. It is named here,
 so allowing it is a decision written down rather than a hole in a pattern.
@@ -53,7 +55,7 @@ def main():
         for problem in problems:
             print("a build that ships carries build tags - " + problem, file=sys.stderr)
         return 1
-    print("no build that ships carries build tags")
+    print("no build that ships writes -tags next to go build (tripwire only; the artifact check is the guarantee)")
     return 0
 
 

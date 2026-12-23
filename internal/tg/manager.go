@@ -67,11 +67,16 @@ type Status struct {
 	// calls will want the same seam. Voice means the send path can take a voice
 	// note; the microphone itself belongs to the page, which still refuses to
 	// draw a mic without a recorder.
-	Caps       map[string]bool `json:"caps,omitempty"`
-	Self       *Self           `json:"self,omitempty"`
-	HasAPIID   bool            `json:"has_api_id"`
-	Configured bool            `json:"configured"`
-	DeviceName string          `json:"device_name"`
+	Caps map[string]bool `json:"caps,omitempty"`
+	// Which build this is for calling. Every build that ships says hold; only a
+	// build made with -tags calls_on says calls_on. It is in the status so the
+	// page and a person can see it, and in the binary so a release can be proved
+	// by looking for it rather than by trusting the command line.
+	CallsBuild string `json:"calls_build"`
+	Self       *Self  `json:"self,omitempty"`
+	HasAPIID   bool   `json:"has_api_id"`
+	Configured bool   `json:"configured"`
+	DeviceName string `json:"device_name"`
 	// A sign-out could not finish removing local data.
 	LogoutCleanupPending bool `json:"logout_cleanup_pending,omitempty"`
 	// The saved sign-in may remain available on disk until cleanup succeeds.
@@ -367,6 +372,7 @@ func (m *Manager) Status() Status {
 		// side of an audio upload, which only a real account can show - so the
 		// first one is best sent in Saved Messages.
 		Caps:                        map[string]bool{"voice": true, "outgoing_calls": outgoingCallsEnabled},
+		CallsBuild:                  outgoingCallsBuild,
 		ProtectedAtRest:             secret.Protected(),
 		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
 		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,

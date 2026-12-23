@@ -99,10 +99,15 @@ ON CONFLICT(peer_key) DO UPDATE SET
 	return tx.Commit()
 }
 
-// VaultSeriesClusters is what a scan resolves each parsed post against, so a
-// second copy of an episode joins the series that already exists instead of
-// starting a second one. Built once per scan: the work is in the matching, and
-// the vault does not change under a scan except by the scan itself.
+// VaultSeriesClusters builds the series clusterer from the series the vault
+// already has.
+//
+// Nothing on this branch calls it, on purpose: a scan keeps the parser's own key
+// for every row, because a fuzzy title match is not evidence that two posts are
+// one series and it was writing wrong identities into source rows (#614). It is
+// kept for the exact-document overlay in #615, which will group copies of one
+// episode by verified provider identity rather than by a spelling, and will feed
+// that identity to this clusterer.
 func (s *Store) VaultSeriesClusters() (*titles.Clusters, error) {
 	names, err := s.VaultSeriesNames()
 	if err != nil {

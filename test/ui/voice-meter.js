@@ -171,6 +171,21 @@ const sine = (amplitude) => `Array.from({length: 1024}, (_, i) => ${amplitude} *
   check('a decoded signal fills the same shape at any amplitude, because it is normalised',
     decoded.quiet.join(',') === decoded.loud.join(','), 'quiet and loud differ');
 
+  // 2e. A live message carries two timestamps so a delay names its side.
+  const latency = await page.evaluate(() => {
+    const now = Math.floor(Date.now() / 1000);
+    const base = { peer_key: 'user:1', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0, sender_key: 'user:1', out: false, text: 'live', entities: '', reactions: '', ttl: 0 };
+    const received = Date.now() - 40;
+    window.__unoEvent('message', { peer_key: 'user:1', received_at: received, lag_ms: 120, message: { ...base, msg_id: 9120, ts: now + 9120 } });
+    return window.__unoLatency;
+  });
+  const sample = Array.isArray(latency) ? latency[latency.length - 1] : null;
+  check('a live message records both halves of the delay',
+    sample && sample.telegramToCoreMs === 120 && sample.coreToPageMs >= 30 && sample.coreToPageMs < 5000,
+    sample && `telegram->core ${sample.telegramToCoreMs} ms, core->page ${sample.coreToPageMs} ms`);
+  check('the samples are kept rather than overwritten', Array.isArray(latency) && latency.length >= 1,
+    `${Array.isArray(latency) ? latency.length : 'not a ring'} sample(s)`);
+
   // 3. Theme and direction: the bars take the theme's accent, and in Arabic they
   // run from the right, which is the inline start in that direction.
   const themed = await page.evaluate(() => {

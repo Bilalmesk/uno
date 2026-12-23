@@ -1,8 +1,11 @@
 package tg
 
 import (
+	"context"
 	"strconv"
 	"time"
+
+	"github.com/gotd/td/tg"
 
 	"uno/internal/diag"
 	"uno/internal/store"

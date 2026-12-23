@@ -537,11 +537,12 @@ jobs:
     runs-on: windows-latest
     needs: windows
     steps:
+      # No if-no-files-found here: that is an upload-artifact input, and the
+      # download action already fails when nothing matches the name.
       - uses: actions/download-artifact@v4
         with:
           name: uno-windows-x64
           path: dist
-          if-no-files-found: error
       # An installer nobody ran is a guess. This runs the bundle the same way a
       # person would, then checks that the files are on disk and that Windows
       # registered an uninstall entry.

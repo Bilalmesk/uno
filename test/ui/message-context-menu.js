@@ -175,7 +175,13 @@ const puppeteer = require('puppeteer-core');
         assert.equal(await page.evaluate(() => window.nativeMessageContext), true, selector + ' keeps its native context menu');
         assert.equal(await page.$eval(menu, el => el.hidden), true);
       };
-      await nativeContext('#composer');
+      // The composer is a text field, and the engine's menus are off, so it is
+      // answered here: Paste, on the strength of what the page knows, and no
+      // clipboard read until Paste is actually chosen.
+      await page.click('#composer', {button:'right'});
+      await page.waitForSelector('#surface-menu [data-surface-action="paste"]', {visible:true});
+      assert.equal(await page.$eval(menu, el => el.hidden), true, 'the composer answers with its own menu, not the message menu');
+      await page.keyboard.press('Escape');
       // The shell turns the engine's menus off, so a link in a message is
       // answered by the app's own menu: Open, Copy link, Open in browser.
       await page.$eval('.msg[data-id="408"] .body a', el => el.scrollIntoView({block:'center'}));

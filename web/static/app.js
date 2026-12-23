@@ -17515,6 +17515,22 @@ function closeSurfaceMenu(restore = false) {
   if (restore && target.origin?.isConnected) target.origin.focus({ preventScroll: true });
 }
 
+// What the menu was opened on, not what the window happens to be showing when a
+// person picks an item. An account switch, a chat switch or a reload between the
+// right-click and the pick retires the menu rather than acting on whatever is
+// current: the clipboard and the photo bytes belong to the chat the menu was
+// opened in.
+function surfaceMenuContext() {
+  return { account: signedInAccount(), scope: chatMenuScope(), chat: state.active, load: state.chatLoad };
+}
+
+function surfaceMenuCurrent(target) {
+  if (!target) return false;
+  if (accountView.changing || state.status?.state !== 'ready') return false;
+  return target.account === signedInAccount() && target.scope === chatMenuScope() &&
+    target.chat === state.active && target.load === state.chatLoad;
+}
+
 function surfaceMenuModel(event) {
   const selected = window.getSelection();
   if (selected && !selected.isCollapsed && String(selected).trim()) {
@@ -17527,12 +17543,23 @@ function surfaceMenuModel(event) {
     return { kind: 'link', href, origin: link };
   }
   const image = event.target instanceof Element ? event.target.closest('img[data-media], .shot img') : null;
-  if (image) return { kind: 'image', image, origin: image };
+  if (image) {
+    // The same proof the viewer works from: a message this window holds, not a
+    // one-time item, not removed, not no-forwards, and a picture it can draw.
+    // An image the app cannot prove is offered nothing at all.
+    const message = surfaceMenuRow(image);
+    if (!message || message.ttl || message.deleted || message.noforwards || !viewerImage(message)) return null;
+    return { kind: 'image', image, message, origin: image };
+  }
   // A playing video is a real element in the conversation, and the engine's
   // menu is off, so without this a right-click on it answers nothing at all.
   // It gets the one thing the player cannot do for itself: save the file.
   const player = event.target instanceof Element ? event.target.closest('video') : null;
-  if (player && (player.currentSrc || player.src)) return { kind: 'video', player, origin: player };
+  if (player && (player.currentSrc || player.src)) {
+    const message = surfaceMenuRow(player);
+    if (!message || message.ttl || message.deleted || message.noforwards) return null;
+    return { kind: 'video', player, message, origin: player };
+  }
   // The conversation behind the messages: the two things it can really do.
   // Paste is the one a person expects there, and Select all only exists when
   // there is something to select.
@@ -17551,9 +17578,10 @@ function surfaceMenuModel(event) {
       : Boolean(picked && !picked.isCollapsed && field.contains(picked.anchorNode));
     if (inside) actions.push('cut', 'copy');
     const value = typeof field.value === 'string' ? field.value : field.textContent || '';
-    // Paste and Select all are decided when the menu is built, not here: one
-    // needs the clipboard and the other needs to know the field has words in
-    // it, and an item that cannot work is the defect this whole change is about.
+    // Paste is offered on the strength of what the page knows, never by reading
+    // the clipboard to decide whether to draw an item: the clipboard is touched
+    // when Paste is chosen, and not before. Select all needs words in the field,
+    // which the page can see.
     return { kind: 'editing', field, actions, hasText: Boolean(value.trim()), origin: field };
   }
   const pane = event.target instanceof Element
@@ -17566,6 +17594,15 @@ function surfaceMenuModel(event) {
   return null;
 }
 
+// The message a menu was opened on, still the same one: same account, same
+// scope, same chat, same load, same picture revision. Anything else is a stale
+// menu and gets no action.
+function surfaceMenuPhotoCurrent(target) {
+  if (!surfaceMenuCurrent(target) || !target.message) return null;
+  const proved = currentViewerMessage(viewerTargetFor(target.message));
+  return proved && proved.msg_id === target.message.msg_id ? proved : null;
+}
+
 function surfaceMenuRow(image) {
   const row = image.closest('.msg[data-id]');
   if (!row || !state.active) return null;
@@ -17576,12 +17613,19 @@ function surfaceMenuRow(image) {
 async function surfaceMenuAction(action) {
   const target = surfaceMenuTarget;
   if (!target) return;
+  // The account, the chat and the load the menu was opened in. If any of them
+  // has changed, the menu is retired and nothing happens: acting on what is
+  // current now would put this chat's text into another one.
+  if (!surfaceMenuCurrent(target)) { closeSurfaceMenu(false); return; }
   if (action === 'paste') {
+    const field = target.field || $('#composer');
     closeSurfaceMenu(true);
     try {
       const text = await navigator.clipboard.readText();
+      // The clipboard resolves after the await, so the context is checked again
+      // here, and the text only ever goes into the field the menu was opened on.
+      if (!surfaceMenuCurrent(target) || !field || !field.isConnected) { toast(t('Nothing to paste'), true); return; }
       if (!text) { toast(t('Nothing to paste'), true); return; }
-      const field = target.field || $('#composer');
       if (field) field.focus({ preventScroll: true });
       insertAtCursor(field || $('#composer'), text);
     } catch (err) {
@@ -17589,10 +17633,14 @@ async function surfaceMenuAction(action) {
     }
     return;
   }
-  if (action === 'cut' || action === 'copy') {
+  // A field's Cut and Copy go through the field's own selection. A link or a
+  // selection is not a field, and used to fall into this branch and do nothing:
+  // the copy below was unreachable. The branch now says what it acts on.
+  if ((action === 'cut' || action === 'copy') && target.kind === 'editing' && target.field) {
     const field = target.field;
     closeSurfaceMenu(true);
-    if (field) field.focus({ preventScroll: true });
+    if (!field.isConnected) return;
+    field.focus({ preventScroll: true });
     try {
       document.execCommand(action);
     } catch (err) {
@@ -17654,43 +17702,49 @@ async function surfaceMenuAction(action) {
   }
   if (action === 'save' && target.kind === 'video') {
     const src = target.player.currentSrc || target.player.src;
+    const proved = surfaceMenuPhotoCurrent(target);
     closeSurfaceMenu(true);
+    if (!proved) return;
     saveVideoFile(src);
     return;
   }
   if (action === 'save') {
     const src = target.image.currentSrc || target.image.src;
+    const proved = surfaceMenuPhotoCurrent(target);
     closeSurfaceMenu(true);
-    saveDataImage(src, target.image.closest('.msg[data-id]')?.dataset.id || 'photo');
+    // Only the bytes the page already holds: a data URL this message's own
+    // picture carries. Nothing is fetched to save it.
+    if (!proved || !/^data:image\//i.test(String(src || ''))) {
+      toast(t('Could not save the image.'), true);
+      return;
+    }
+    saveDataImage(src, proved.msg_id);
     return;
   }
   if (action === 'copy-image') {
     const src = target.image.currentSrc || target.image.src;
+    const proved = surfaceMenuPhotoCurrent(target);
     closeSurfaceMenu(true);
-    void copyImageSrc(src);
+    if (!proved || !/^data:image\//i.test(String(src || ''))) {
+      toast(t('Could not copy the image.'), true);
+      return;
+    }
+    void copyOwnedImage(src);
+    return;
   }
 }
 
-// Whether there is anything to paste. A runtime that will not say leaves the
-// item in: the click asks then, which is the same question one step later.
-async function clipboardHasText() {
+// Copying a picture puts the bytes the page already holds on the clipboard: the
+// data URL this message's own picture carries, decoded here. Nothing is fetched
+// from the element's src, so a menu cannot be turned into a request.
+async function copyOwnedImage(src) {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
+  if (!match) { toast(t('Could not copy the image.'), true); return; }
   try {
-    const status = await navigator.permissions?.query?.({ name: 'clipboard-read' });
-    if (status && status.state === 'denied') return true;
-    const text = await navigator.clipboard.readText();
-    return Boolean(text && text.length);
-  } catch (err) {
-    return true;
-  }
-}
-
-// Copying a picture puts the bytes the page already holds on the clipboard; a
-// runtime that refuses the clipboard says so instead of pretending.
-async function copyImageSrc(src) {
-  if (!src) { toast(t('Could not copy the image.'), true); return; }
-  try {
-    const response = await fetch(src);
-    const blob = await response.blob();
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const blob = new Blob([bytes], { type: match[1].toLowerCase() });
     await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
     toast(t('Copied'));
   } catch (err) {
@@ -17750,7 +17804,7 @@ function bindSurfaceMenu() {
     const model = surfaceMenuModel(event);
     if (!model) return;
     if (model.kind === 'editing') {
-      if (await clipboardHasText()) model.actions.push('paste');
+      model.actions.push('paste');
       if (model.hasText) model.actions.push('select-all');
     }
     // Literal t() calls, not a label passed through a variable: the string
@@ -17764,7 +17818,7 @@ function bindSurfaceMenu() {
       : model.kind === 'link'
         ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
         : [['view', t('Open in viewer'), 'open'], ['save', t('Save image'), 'copy'], ['copy-image', t('Copy image'), 'copy']];
-    surfaceMenuTarget = { ...model, account: signedInAccount(), scope: chatMenuScope() };
+    surfaceMenuTarget = { ...model, ...surfaceMenuContext() };
     menu.innerHTML = items.map(([action, label, icon]) =>
       menuItemMarkup('data-surface-action', action, label, surfaceMenuIcons[icon])).join('');
     menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection'

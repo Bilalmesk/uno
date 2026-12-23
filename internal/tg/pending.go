@@ -62,7 +62,13 @@ func (m *Manager) standInMessage(peerKey string, randomID int64, text, mediaKind
 	if m.synth == nil {
 		m.synth = map[int64]standIn{}
 	}
-	m.synth[randomID] = standIn{PeerKey: peerKey, Text: text, TS: sm.TS, MsgID: id}
+	entry := standIn{PeerKey: peerKey, Text: text, TS: sm.TS, MsgID: id}
+	// An id that arrived while the send was open belongs to this stand-in.
+	if realID, ok := m.earlyIDs[randomID]; ok {
+		entry.RealID = realID
+		delete(m.earlyIDs, randomID)
+	}
+	m.synth[randomID] = entry
 	m.synthMu.Unlock()
 	_ = m.st.UpsertMessage(sm)
 	_ = m.st.TouchPendingDialog(peerKey, sm.TS)
@@ -81,6 +87,11 @@ func (m *Manager) onMessageID(_ context.Context, _ tg.Entities, u *tg.UpdateMess
 	m.synthMu.Lock()
 	s, ok := m.synth[u.RandomID]
 	if !ok {
+		// The id can arrive before the send that owns it: the update comes
+		// through the dispatcher while the send's own call is still in flight,
+		// and the reply can carry an ID-only message. Keeping it means the
+		// stand-in is created already knowing its id instead of losing it.
+		m.rememberEarlyIDLocked(u.RandomID, u.ID)
 		m.synthMu.Unlock()
 		return nil
 	}
@@ -96,6 +107,42 @@ func (m *Manager) onMessageID(_ context.Context, _ tg.Entities, u *tg.UpdateMess
 		return err
 	}
 	return nil
+}
+
+// rememberEarlyIDLocked keeps an id for a random id no stand-in exists for yet.
+// Called with synthMu held. The map is cleared when it grows past its bound: an
+// id is only useful for a send that is still open, and a send that never
+// produced a stand-in leaves nothing to attach it to.
+func (m *Manager) rememberEarlyIDLocked(randomID int64, id int) {
+	if randomID == 0 || id <= 0 {
+		return
+	}
+	if m.earlyIDs == nil {
+		m.earlyIDs = make(map[int64]int)
+	}
+	if len(m.earlyIDs) >= earlyIDLimit {
+		m.earlyIDs = make(map[int64]int)
+	}
+	m.earlyIDs[randomID] = id
+}
+
+// earlyIDLimit bounds the ids kept for sends that have not registered yet.
+const earlyIDLimit = 64
+
+// messageIDFromUpdates pulls the id out of a send reply that carried only
+// UpdateMessageID, which is the other shape a send can answer with. The message
+// itself is not in it, so the id is the only thing worth keeping.
+func messageIDFromUpdates(updates tg.UpdatesClass) int {
+	u, ok := updates.(*tg.Updates)
+	if !ok || u == nil {
+		return 0
+	}
+	for _, item := range u.Updates {
+		if id, ok := item.(*tg.UpdateMessageID); ok && id != nil && id.ID > 0 {
+			return id.ID
+		}
+	}
+	return 0
 }
 
 // matchStandIn reconciles Telegram's copy of a message this machine already put
@@ -190,8 +237,9 @@ func (m *Manager) removeStandInHere(peerKey string, msgID int) error {
 		if s.MsgID != msgID || s.PeerKey != peerKey {
 			continue
 		}
-		s.Deleted = true
-		m.synth[randomID] = s
+		// Not marked deleted yet: the bit says the removal is durable, and a
+		// failure below must not leave an entry eligible to suppress the real
+		// copy while the reader was told the removal failed.
 		text, ts, realID, found = s.Text, s.TS, s.RealID, true
 		break
 	}
@@ -212,7 +260,22 @@ func (m *Manager) removeStandInHere(peerKey string, msgID int) error {
 	if err := m.st.RecordStandInRemoval(peerKey, text, ts, realID); err != nil {
 		return err
 	}
-	return m.st.DeleteMessage(peerKey, msgID)
+	if err := m.st.DeleteMessage(peerKey, msgID); err != nil {
+		return err
+	}
+	// Both writes landed: now the entry can say the reader removed it, which is
+	// what lets a later id upgrade the record instead of the copy coming back.
+	m.synthMu.Lock()
+	for randomID, s := range m.synth {
+		if s.MsgID != msgID || s.PeerKey != peerKey {
+			continue
+		}
+		s.Deleted = true
+		m.synth[randomID] = s
+		break
+	}
+	m.synthMu.Unlock()
+	return nil
 }
 
 // purgeStandIns drops what a previous run left behind: a message written here

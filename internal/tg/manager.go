@@ -219,8 +219,13 @@ type Manager struct {
 
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
-	synthMu   sync.Mutex
-	synth     map[int64]standIn
+	synthMu sync.Mutex
+	synth   map[int64]standIn
+	// earlyIDs keeps the ids Telegram gave a send before this run had a stand-in
+	// to attach them to: the update can arrive while the send is still in
+	// flight, and the reply can carry an ID-only message. Guarded by synthMu,
+	// bounded, and only useful for a send that is still open.
+	earlyIDs  map[int64]int
 	botStarts botAttempts
 
 	phone           string

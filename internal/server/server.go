@@ -54,6 +54,12 @@ type Server struct {
 	// than a direct call on mgr so the route's status contract can be driven by
 	// a fake: the mapping from an error to a status is user-visible, and it is
 	// the part that goes wrong quietly.
+	// dialogSync is the chat-list walk the sync route runs. A field rather than
+	// a direct call on mgr so the route's answer to a walk that is already
+	// running can be driven by a fake: whether a redundant refresh waits for
+	// that walk or answers from the cache is the difference between a window
+	// that says "busy" to everything and one that keeps working.
+	dialogSync   func(context.Context) error
 	joinReq      joinRequestManager
 	peerActions  peerActionManager
 	draft        draftSaver
@@ -446,18 +452,50 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
+// syncDialogsNow runs the chat-list walk this route serves.
+func (s *Server) syncDialogsNow(ctx context.Context) error {
+	if s.dialogSync != nil {
+		return s.dialogSync(ctx)
+	}
+	return s.mgr.SyncDialogs(ctx)
+}
+
 // handleSync pulls the chat list now and returns it, so a caller can show the
 // result or the error instead of an empty screen.
+//
+// A refresh that finds a walk already running answers from the cache at once.
+// Waiting for that walk is what made a redundant refresh expensive: the request
+// held one of the eight IPC slots for as long as the walk ran, so a handful of
+// refreshes took the pool and every other request - one that needed nothing
+// from Telegram included - was refused as "busy". The answer a redundant
+// refresh can give is the list already on screen, so it gives it, and the
+// running walk publishes what it finds when it is done.
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	syncErr := s.mgr.SyncDialogs(ctx)
+	syncErr := s.syncDialogsNow(ctx)
 	dialogs, err := s.st.Dialogs()
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	payload := map[string]any{"dialogs": len(dialogs), "status": s.mgr.Status()}
+	// A refresh that found the walk already running is not a failure of the chat
+	// list: the running walk publishes what it finds. Answering an error here is
+	// what showed a chat list that was busy with itself as a broken chat list.
+	if errors.Is(syncErr, tg.ErrDialogSyncBusy) {
+		payload["refreshing"] = true
+		if len(dialogs) == 0 {
+			// Nothing cached to answer with, so the caller has to know the list
+			// is still coming rather than read an empty one as the result.
+			payload["error"] = "Uno is still loading your chats."
+			payload["code"] = "dialogs_loading"
+			writeJSON(w, http.StatusServiceUnavailable, payload)
+			return
+		}
+		writeJSON(w, http.StatusOK, payload)
+		return
+	}
 	if syncErr != nil {
 		payload["error"] = syncErr.Error()
 		writeJSON(w, http.StatusBadGateway, payload)

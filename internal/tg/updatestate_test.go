@@ -392,3 +392,45 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("condition did not hold in time")
 }
+
+// A gap that lands while the chat-list walk is already running is not a failed
+// refresh: the walk in flight publishes the list. Reporting it as one put "Uno
+// couldn't refresh your chat list" in front of a reader whose list was coming.
+func TestAGapDuringAWalkIsNotAFailedRefresh(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	for i, peer := range []string{"user:1", "user:2"} {
+		if err := st.UpsertDialog(store.Dialog{PeerKey: peer, TopMessage: i + 1, OrderTS: int64(10 - i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Manager{st: st, hub: NewHub()}
+	m.catchUpDialogs = func(context.Context) error { return ErrDialogSyncBusy }
+	asked := 0
+	m.catchUpHistory = func(context.Context, string, int, int) ([]store.Message, error) {
+		asked++
+		return nil, nil
+	}
+
+	if err := m.syncAndCatchUp(t.Context()); err != nil {
+		t.Fatalf("a walk already running is not a failure of the catch-up: %v", err)
+	}
+	if asked != 2 {
+		t.Fatalf("the history this pass owns still has to run, asked for %d chats", asked)
+	}
+	if outcome := reloadGap(t.Context(), m.syncAndCatchUp); outcome == "failed" {
+		t.Fatal("the reader was told the chat list could not be refreshed while it was being refreshed")
+	}
+
+	// And it does not hide a real failure: history that fails under a walk that
+	// is running is still the partial outcome.
+	m.catchUpHistory = func(context.Context, string, int, int) ([]store.Message, error) {
+		return nil, errors.New("synthetic history failure")
+	}
+	if outcome := reloadGap(t.Context(), m.syncAndCatchUp); outcome != "partial" {
+		t.Fatalf("a walk running over failed history reported %q, want partial", outcome)
+	}
+}

@@ -137,6 +137,10 @@ const puppeteer = require('puppeteer-core');
     await page.setViewport({ width: 340, height: 490 });
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForSelector(chip('telegram:9'), { visible: true });
+    // page.click scrolls the strip to reach the chip and then clicks where the
+    // chip used to be, so a chip a few pixels past the window edge opens no menu
+    // at all - and the assertion below then measures a menu that is not there
+    // rather than one in the wrong place. Measure the chip if this fails.
     await page.click(chip('telegram:9'), { button: 'right' });
     assert.equal(await page.$eval('#folder-menu-title', el => el.textContent), title);
     assert.equal(await page.$('#folder-menu img'), null, 'folder labels stay text');

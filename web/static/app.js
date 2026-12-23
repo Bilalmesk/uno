@@ -19396,3 +19396,20 @@ function renderAppearancePreview() {
     <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">12:30</span></div></div>
     <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">12:31</span></div></div>`;
 }
+
+// The scrollbar's thumb is transparent until something scrolls, so a list at
+// rest draws nothing at all. One capture-phase listener on the document sees
+// every scroller in the app, including the ones added later, which is the point
+// of doing it here rather than per component.
+(() => {
+  const root = document.documentElement;
+  let timer = null;
+  document.addEventListener('scroll', () => {
+    root.classList.add('scrolling');
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      root.classList.remove('scrolling');
+    }, 700);
+  }, { capture: true, passive: true });
+})();

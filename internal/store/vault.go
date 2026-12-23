@@ -86,6 +86,37 @@ ON CONFLICT(peer_key) DO UPDATE SET
 	return nil
 }
 
+// FinishVaultScan commits a finished scan's watermark and clears its resume
+// cursor in one transaction.
+//
+// The two belong together. A cursor that outlives its watermark starts the next
+// scan at an offset whose floor is no longer the committed one, and a watermark
+// that outlives its cursor leaves a scan resuming below what it has already
+// parsed. Either order as two statements leaves a window where a crash produces
+// one of those.
+func (s *Store) FinishVaultScan(peerKey string, watermarkID, rows int, cursorKey string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
+INSERT INTO vault_scans (peer_key, watermark_id, scanned_at, scanned_rows, complete)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(peer_key) DO UPDATE SET
+  watermark_id = MAX(vault_scans.watermark_id, excluded.watermark_id),
+  scanned_at   = excluded.scanned_at,
+  scanned_rows = vault_scans.scanned_rows + excluded.scanned_rows,
+  complete     = excluded.complete`,
+		peerKey, watermarkID, time.Now().Unix(), rows, true); err != nil {
+		return fmt.Errorf("set scan watermark: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO kv (k, v) VALUES (?, '') ON CONFLICT(k) DO UPDATE SET v = ''`, cursorKey); err != nil {
+		return fmt.Errorf("clear the scan cursor: %w", err)
+	}
+	return tx.Commit()
+}
+
 // PutVaultItem records one parsed post. Scanning the same message again updates
 // the row instead of adding a second one, so a re-scan cannot double a channel.
 func (s *Store) PutVaultItem(it VaultItem) error {

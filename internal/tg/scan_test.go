@@ -418,3 +418,144 @@ func TestAScanThatRunsOutOfBudgetResumesWhereItStopped(t *testing.T) {
 		t.Fatalf("the scan after a finished one changed the vault: %d items, %v", len(again), err)
 	}
 }
+
+// scanFetcher answers the way Telegram does - ids below offsetID and above
+// minID, newest first, one page at a time - for a channel whose newest id is
+// top, and records what it was asked for.
+func scanFetcher(top *int, asked *[]int, mu *sync.Mutex) func(context.Context, int, int) ([]tg.MessageClass, error) {
+	return func(_ context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		mu.Lock()
+		*asked = append(*asked, offsetID)
+		high := *top
+		mu.Unlock()
+		if offsetID > 0 {
+			high = offsetID - 1
+		}
+		var rows []tg.MessageClass
+		for id := high; id > minID && len(rows) < 100; id-- {
+			rows = append(rows, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
+		}
+		return rows, nil
+	}
+}
+
+// A scan cut off by its budget, then a restart, then a new post: the resumed
+// scan finishes the backfill at the old top, and the post that arrived while it
+// was paused is read exactly once by the next normal scan. Without that the
+// channel either never finishes or re-reads its top on every scan.
+func TestAResumedScanFinishesTheBackfillAndTheNewPostIsReadOnce(t *testing.T) {
+	path := t.TempDir() + "/uno.db"
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	var mu sync.Mutex
+	var asked []int
+	top := 300
+	fetch := scanFetcher(&top, &asked, &mu)
+	asks := func() []int {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]int(nil), asked...)
+	}
+
+	// The first attempt is cut off as its first page lands, and the app closes.
+	ctx, cancel := context.WithCancel(context.Background())
+	firstFetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		rows, err := fetch(ctx, offsetID, minID)
+		cancel()
+		return rows, err
+	}
+	if _, err := (&Manager{st: st}).scanPages(ctx, "chat:9", 0, firstFetch, nil); err == nil {
+		t.Fatal("a scan cut off by its budget reported success")
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The app starts again on the same database, and a new post arrives while
+	// the scan is paused.
+	reopened, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer reopened.Close()
+	m := &Manager{st: reopened}
+	mu.Lock()
+	top = 301
+	asked = nil
+	mu.Unlock()
+
+	if _, err := m.scanPages(context.Background(), "chat:9", 0, fetch, nil); err != nil {
+		t.Fatalf("the resumed scan did not finish after the restart: %v", err)
+	}
+	if got := asks(); len(got) == 0 || got[0] != 201 {
+		t.Fatalf("after the restart the scan asked for %v first, want 201", got)
+	}
+	state, err := reopened.ScanStateOf("chat:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.WatermarkID != 300 {
+		t.Fatalf("the backfill finished with the watermark at %d, want 300: the post that arrived while paused belongs to the next scan", state.WatermarkID)
+	}
+
+	// The next normal scan reads the new post, once.
+	mu.Lock()
+	asked = nil
+	mu.Unlock()
+	if _, err := m.scanPages(context.Background(), "chat:9", state.WatermarkID, fetch, nil); err != nil {
+		t.Fatalf("the scan after the backfill failed: %v", err)
+	}
+	if got := asks(); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("the scan after the backfill asked for %v, want one request from the top", got)
+	}
+	items, err := reopened.VaultItems("chat:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := false
+	for _, it := range items {
+		if it.MsgID == 301 {
+			read = true
+		}
+	}
+	if !read {
+		t.Fatal("the post that arrived while paused was not read by the scan after the backfill")
+	}
+}
+
+// A cursor left behind by a crash between the watermark and the clear would
+// start the next scan at a floor the committed watermark has moved past. It is
+// stale, and it is ignored rather than resumed.
+func TestAStaleCursorIsNotResumed(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := &Manager{st: st}
+	var mu sync.Mutex
+	var asked []int
+	top := 300
+	fetch := scanFetcher(&top, &asked, &mu)
+
+	// The scan finished and committed its watermark, and a cursor from the
+	// attempt before it was left behind by the crash between the two writes.
+	if err := st.FinishVaultScan("chat:9", 300, 0, scanCursorKey("chat:9")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutKV(scanCursorKey("chat:9"), "201:0:300"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.scanPages(context.Background(), "chat:9", 300, fetch, nil); err != nil {
+		t.Fatalf("the scan failed: %v", err)
+	}
+	mu.Lock()
+	got := append([]int(nil), asked...)
+	mu.Unlock()
+	if len(got) == 0 || got[0] != 0 {
+		t.Fatalf("a stale cursor was resumed: the scan asked for %v first, want 0", got)
+	}
+}

@@ -1068,7 +1068,9 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 /* Context menus stay in the viewport, outside the scrolling lists. */
 .chat-row-menu {
   position: fixed;
-  z-index: 35;
+  /* Above the composer, which sits at 40 so the field can float over the list:
+     a menu that opens beside the composer must not slide under it. */
+  z-index: 55;
   min-inline-size: min(220px, calc(100vw - 16px));
   max-inline-size: calc(100vw - 16px);
   max-block-size: calc(100vh - 16px);
@@ -4048,7 +4050,6 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   .chat-head .avatar { width: 32px; height: 32px; flex-shrink: 0; }
   .chat-head-actions { gap: 0; }
   .chat-head-actions .icon-btn { width: 31px; }
-  .chat-head-actions #btn-refresh { display: none; }
   .messages { padding-inline: 12px; }
   .msg:has(> .bubble > .play.voice) { max-inline-size: 100%; }
   .msg > .bubble:has(> .play.voice), .bubble .play.voice { min-inline-size: 0; }

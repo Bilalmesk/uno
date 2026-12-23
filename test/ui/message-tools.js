@@ -72,7 +72,7 @@ function serve() {
   return { server };
 }
 
-const HEADER_TOOLS = ['btn-chat-search', 'btn-shared-media', 'btn-vault', 'btn-refresh', 'btn-chat-actions'];
+const HEADER_TOOLS = ['btn-chat-search', 'btn-shared-media', 'btn-vault', 'btn-chat-actions'];
 const ROW_TOOLS = ['react', 'reply', 'forward', 'copy', 'menu'];
 
 // Luminance of an rgb() string, and the contrast between two of them.
@@ -110,7 +110,8 @@ function contrast(a, b) {
       await sleep(400);
       const tag = `${width}x${height} ${lang}`;
 
-      // ---- The header: five tools in one cluster, inside the header. ----
+      // ---- The header: four tools in one cluster, inside the header. Reload
+      // moved into the chat-actions menu, which is where a person looks for it. ----
       const head = await page.evaluate((ids) => {
         const head = document.querySelector('.chat-head');
         const cluster = document.querySelector('.chat-head-actions');
@@ -139,12 +140,12 @@ function contrast(a, b) {
           buttons, gaps, dir: document.documentElement.dir, sep: !!cluster.querySelector('.head-sep') };
       }, HEADER_TOOLS);
       const inside = head.cluster.x >= head.head.x - 1 && head.cluster.x + head.cluster.w <= head.head.x + head.head.w + 1;
-      check(`${tag}: the header's five tools are all there, each with a drawn icon`,
-        head.buttons.length === 5 && head.buttons.every((b) => !b.missing && b.shapes > 0 && b.svg >= 15),
+      check(`${tag}: the header's four tools are all there, each with a drawn icon`,
+        head.buttons.length === HEADER_TOOLS.length && head.buttons.every((b) => !b.missing && b.shapes > 0 && b.svg >= 15),
         head.buttons.map((b) => `${b.id}:${b.svg}px/${b.shapes}`).join(' '));
       check(`${tag}: the tools sit in one cluster inside the header`,
         inside && head.sep, `cluster ${Math.round(head.cluster.w)}px at ${Math.round(head.cluster.x)} in ${Math.round(head.head.w)}px`);
-      check(`${tag}: the tools are spaced as one row, not five islands`,
+      check(`${tag}: the tools are spaced as one row, not four islands`,
         head.gaps.every((g) => g >= 0 && g <= 8), head.gaps.join(','));
       check(`${tag}: every header tool is a full hit target`,
         head.buttons.every((b) => b.w >= 28 && b.h >= 28), head.buttons.map((b) => `${b.w}x${b.h}`).join(' '));

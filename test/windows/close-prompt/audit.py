@@ -258,7 +258,16 @@ FREEZE_REPAIR = {
     # carry more than one repair: each marker is its own hole, the one that
     # applies is the one the baseline does not carry yet, and a baseline that
     # already carries it is compared byte for byte, so neither can be used twice.
-    "pipe": ('# freeze-repair: pipe-screenshots', '# freeze-repair: pipe-arabic-capture'),
+    #
+    # The third repair is the divider and its drag. The Arabic picture cannot
+    # show either: the handle is transparent until it is hovered, and a drag is
+    # only ever visible as a before and an after. The first two repairs had
+    # landed by the time this one was written, so it is a third marker on a tree
+    # of its own rather than an addition to a branch that had already merged -
+    # the same rule, one more hole named.
+    "pipe": ('# freeze-repair: pipe-screenshots',
+             '# freeze-repair: pipe-arabic-capture',
+             '# freeze-repair: pipe-arabic-divider'),
     # The line that refuses to publish without the reviewed notes. Reviewed in
     # #456, where the publish job was frozen again with that requirement. Both the
     # unrepaired job and the repaired one name the notes file; what separates
@@ -630,10 +639,10 @@ for key in sorted(FROZEN_JOBS):
             # baseline's copy of the job does not carry it yet and this one does.
             print(
                 "The release-path job {k} ({w}) is frozen, and this tree changes it because the "
-                "baseline's copy does not yet carry its repair ({r!r}). Every property is still "
+                "baseline's copy does not yet carry its repair ({r}). Every property is still "
                 "asserted below, and a tree whose baseline already has the repair is compared "
                 "byte for byte, so this exemption cannot be used twice.".format(
-                    k=key, w=FROZEN_JOBS[key], r=fresh[0]))
+                    k=key, w=FROZEN_JOBS[key], r=", ".join(repr(m) for m in fresh)))
             repair_allowed.add(key)
             continue
         raise AssertionError(

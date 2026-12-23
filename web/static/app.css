@@ -799,7 +799,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
 .folder-tip { display: none; }
 
-.sidebar[data-width="compact"] .folder-list { align-items: center; overflow-x: visible; }
+.sidebar[data-width="compact"] .folder-list { align-items: center; }
 .sidebar[data-width="compact"] .folder-list .chip { grid-template-columns: 1fr; place-items: center; inline-size: 44px; min-block-size: 44px; padding: 0; }
 .sidebar[data-width="compact"] .folder-list .chip svg { grid-column: 1; }
 .sidebar[data-width="compact"] .folder-list .chip .folder-label,
@@ -814,12 +814,9 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   border-radius: 50%;
   background: var(--accent);
 }
-.sidebar[data-width="compact"] .folder-list .chip:is(:hover, :focus-visible) .folder-tip {
-  display: block;
-  position: absolute;
-  inset-inline-start: calc(100% + 10px);
-  inset-block-start: 50%;
-  transform: translateY(-50%);
+.compact-folder-tip {
+  position: fixed;
+  max-inline-size: min(360px, calc(100vw - 84px));
   padding: 7px 10px;
   border-radius: 9px;
   background: var(--panel-2);
@@ -827,7 +824,8 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   box-shadow: 0 10px 24px rgba(0, 0, 0, .32);
   z-index: 70;
   pointer-events: none;

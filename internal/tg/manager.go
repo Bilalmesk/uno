@@ -167,7 +167,12 @@ type Manager struct {
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
 	// where the chat itself is asked.
-	pinSource pinSource
+	pinSource  pinSource
+	pinLookups map[string]*int // active requests only, guarded by mu
+	// pinGates serializes the banner writes for one chat, so two authoritative
+	// pin writes for the same chat land in the order they arrived without the
+	// store's busy timeout landing on every other caller. Guarded by mu.
+	pinGates map[string]*pinGate
 
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
@@ -177,7 +182,7 @@ type Manager struct {
 	storiesViewMu  sync.Mutex
 	storySource    storiesSource
 
-	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
+	credentialsMu sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	// One chat-list walk at a time, and no queue: a walk holds the slot across
 	// the shared flood gate and the gap between pages, which can be minutes on a
 	// large account, and a refresh that waited for it held an IPC slot the whole
@@ -186,7 +191,7 @@ type Manager struct {
 	// have the slot answers from the cache instead. See beginDialogSync.
 	dialogSyncOnce  sync.Once
 	dialogSyncSlot  chan struct{}
-	credentialsRoot string     // account set root; empty for local-only setup
+	credentialsRoot string // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
 	uploadWait      uploadWaitState    // guarded by mu; only for the client Telegram throttled

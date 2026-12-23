@@ -10210,6 +10210,9 @@ function renderMessages(forceFrom) {
   // The banner shows what the chat pins, so it is redrawn with the window it
   // refers to rather than kept as its own piece of state.
   renderPinnedBar();
+  // A window that opened on a failure screen has no list to measure, so the way
+  // out is decided here as well as on scroll.
+  paintJumpVisibility();
   // The waves that are not known yet are asked for after the paint, never before.
   queueVoiceWaves();
 }
@@ -10438,6 +10441,26 @@ function paintJumpOffset() {
   paintJumpCount();
 }
 
+// The bubble says one thing: the newest message is not on screen. A landing
+// whose window would not open has no list to measure, and a landing always has
+// messages below it, so both keep the button even when the list is short. It is
+// the only way out of an unread landing now that the strip above the history is
+// gone.
+function jumpShouldShow() {
+  const box = $('#messages');
+  if (!box) return false;
+  if (box.querySelector('#chat-retry')) return true;
+  if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) return true;
+  return box.scrollHeight - box.scrollTop - box.clientHeight >= 160;
+}
+
+function paintJumpVisibility() {
+  const jump = $('#jump');
+  if (!jump) return;
+  jump.hidden = !jumpShouldShow();
+  if (!jump.hidden) paintJumpOffset();
+}
+
 function scrollToLatest() {
   const box = $('#messages');
   if (!box) return;
@@ -10474,9 +10497,15 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   // way out. A strip that repeats them was the combined bar that read as one
   // control. A search or linked-post window still says which window it is, and
   // it no longer offers a second way back from inside that strip.
-  $('#search-context').hidden = !id || !!unreadJump;
-  $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' : 'Cached search result');
-  $('#search-latest').hidden = true;
+  $('#search-context-label').textContent = t(unreadJump ? 'First unread message'
+    : linkedPost ? 'Linked Telegram post' : 'Cached search result');
+  // A cached search result keeps its way back: the bubble over the composer has
+  // no business in somebody else's message, so without this the window would be
+  // a dead end. A linked post gets its way back only once the post itself
+  // opened - a failed private link must not offer latest history from here - and
+  // an unread landing has the bubble instead of a strip at all.
+  $('#search-latest').hidden = !!unreadJump || !!linkedPost;
+  paintContextStrip();
   paintChannelFinalRead();
   paintJumpOffset();
 }
@@ -10493,6 +10522,18 @@ function unreadJumpCurrent(view) {
     state.chatLoad === view.load && state.active === view.peer && state.searchTarget === view.post;
 }
 
+// The strip says which window the reader is in, or how a read confirmation is
+// going. An unread landing is neither a window nor a second way back - the
+// divider names the line and the button over the composer carries the count -
+// so it has no strip until there is a read receipt to report, and then the
+// strip is the only place that report appears.
+function paintContextStrip() {
+  const strip = $('#search-context');
+  if (!strip) return;
+  const landing = !!unreadJumpView && unreadJumpCurrent(unreadJumpView);
+  strip.hidden = !state.searchTarget || (landing && !(unreadJumpView && unreadJumpView.finalRead));
+}
+
 function paintChannelFinalRead() {
   const button = $('#retry-channel-read');
   if (!button) return;
@@ -10506,6 +10547,7 @@ function paintChannelFinalRead() {
   const status = $('#channel-read-status');
   status.textContent = receipt ? t(pending ? 'Confirming read…' :
     receipt.status === 'failed' ? 'Could not confirm the read.' : 'Read not yet confirmed.') : '';
+  paintContextStrip();
 }
 
 async function submitChannelFinalRead(view) {
@@ -11072,6 +11114,14 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       const failure = linkView && err.code === 'history_refill_stale'
         ? t('The chat changed while opening this post. Try again.') : chatHistoryFailure();
       box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(failure)} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
+      // A landing whose window would not open still needs its way out. The strip
+      // above the history used to carry it; with the strip gone the button over
+      // the composer does, and a retry screen with no messages to scroll is
+      // exactly where the bubble would otherwise stay hidden.
+      if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) {
+        $('#jump').hidden = false;
+        paintJumpOffset();
+      }
     }
     return false;
   } finally {
@@ -18912,19 +18962,26 @@ function bindApp() {
     // unread landing walks toward the newest messages instead of stalling at
     // the window's edge.
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
-    $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-    paintJumpOffset();
+    paintJumpVisibility();
     scanVisibleUnread();
   });
   $('#jump').addEventListener('click', () => {
-    if (unreadJumpView) unreadJumpView.scrollIntent = null;
+    // Leaving an unread landing is an explicit exit to the newest messages, the
+    // same way out the strip above the history used to give: the landing's
+    // window is bounded around the anchor, so scrolling inside it stops at the
+    // end of that window instead of at the newest message. Anywhere else the
+    // button is what it looks like, a scroll to the bottom of the list.
     const box = $('#messages');
+    if (box.querySelector('#chat-retry') || (unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
+      if (unreadJumpView) unreadJumpView.scrollIntent = null;
+      void openPeer(state.active, 0, null, { latest: true });
+      return;
+    }
     if (state.memTo < state.messages.length) {
       renderMessages(Math.max(0, state.messages.length - MESSAGE_DOM_CAP));
     }
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     box.scrollTo({ top: box.scrollHeight, behavior: reduceMotion ? 'instant' : 'smooth' });
-    if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) void loadNewer();
   });
 
   // The rail's Chats button is gone: the sidebar is the list's own chrome now.

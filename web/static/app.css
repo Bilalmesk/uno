@@ -1436,7 +1436,16 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* The row exists only so the button can be its own size and centred: a flex
    item forced onto its own line would otherwise stretch the pill across the
    whole composer. */
-.jump-row { flex: 1 0 100%; order: -1; display: flex; justify-content: center; padding-block-end: 8px; }
+/* The bubble floats over the messages on its own. The row that holds it is out
+   of the composer's flow and above its top edge, so the composer keeps its
+   surface for the pill alone: no band of any colour sits behind the button in
+   either theme, and the button keeps only its own fill and shadow. */
+.jump-row {
+  position: absolute; inset-block-end: 100%; inset-inline: 0;
+  display: flex; justify-content: center; padding-block-end: 8px;
+  background: none; pointer-events: none;
+}
+.jump-row > .jump { pointer-events: auto; }
 .jump-row:has(> .jump[hidden]) { display: none; }
 .jump { display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 14px 6px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line);

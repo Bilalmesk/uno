@@ -84,21 +84,25 @@ func TestVaultIndexStatsDistinguishesScanCompletion(t *testing.T) {
 			t.Fatalf("stats for %s: got %+v, err %v; want %+v", peer, got, err, want)
 		}
 	}
-	if err := st.SetScanWatermark(other, 7, 0, true); err != nil {
+	if err := st.FinishVaultScan(other, 7, 0, "vault-scan-cursor:"+other); err != nil {
 		t.Fatal(err)
 	}
 	check(VaultIndexStats{}) // another peer's completed scan does not count
 	if err := st.PutVaultItem(VaultItem{PeerKey: peer, MsgID: 1, Size: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetScanWatermark(peer, 0, 0, false); err != nil {
+	// A scan that has indexed rows but has not finished. Nothing writes this
+	// state any more - a scan either commits its watermark and completes, or
+	// writes no watermark at all - so it is created directly.
+	if _, err := st.db.Exec(`INSERT INTO vault_scans (peer_key, watermark_id, scanned_at, scanned_rows, complete)
+VALUES (?, 0, 0, 0, 0) ON CONFLICT(peer_key) DO UPDATE SET complete = 0`, peer); err != nil {
 		t.Fatal(err)
 	}
 	check(VaultIndexStats{IndexedPosts: 1, IndexedVariants: 1, KnownBytes: 5})
 	if _, err := st.db.Exec("DELETE FROM vault_items WHERE peer_key = ?", peer); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetScanWatermark(peer, 7, 0, true); err != nil {
+	if err := st.FinishVaultScan(peer, 7, 0, "vault-scan-cursor:"+peer); err != nil {
 		t.Fatal(err)
 	}
 	check(VaultIndexStats{ScanCompleted: true})

@@ -40,7 +40,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.77"
+	Version = "0.1.79"
 	Commit  = "dev"
 )
 
@@ -54,6 +54,12 @@ type Server struct {
 	// than a direct call on mgr so the route's status contract can be driven by
 	// a fake: the mapping from an error to a status is user-visible, and it is
 	// the part that goes wrong quietly.
+	// dialogSync is the chat-list walk the sync route runs. A field rather than
+	// a direct call on mgr so the route's answer to a walk that is already
+	// running can be driven by a fake: whether a redundant refresh waits for
+	// that walk or answers from the cache is the difference between a window
+	// that says "busy" to everything and one that keeps working.
+	dialogSync   func(context.Context) error
 	joinReq      joinRequestManager
 	peerActions  peerActionManager
 	draft        draftSaver
@@ -450,18 +456,50 @@ func (s *Server) handleDialogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, payload)
 }
 
+// syncDialogsNow runs the chat-list walk this route serves.
+func (s *Server) syncDialogsNow(ctx context.Context) error {
+	if s.dialogSync != nil {
+		return s.dialogSync(ctx)
+	}
+	return s.mgr.SyncDialogs(ctx)
+}
+
 // handleSync pulls the chat list now and returns it, so a caller can show the
 // result or the error instead of an empty screen.
+//
+// A refresh that finds a walk already running answers from the cache at once.
+// Waiting for that walk is what made a redundant refresh expensive: the request
+// held one of the eight IPC slots for as long as the walk ran, so a handful of
+// refreshes took the pool and every other request - one that needed nothing
+// from Telegram included - was refused as "busy". The answer a redundant
+// refresh can give is the list already on screen, so it gives it, and the
+// running walk publishes what it finds when it is done.
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	syncErr := s.mgr.SyncDialogs(ctx)
+	syncErr := s.syncDialogsNow(ctx)
 	dialogs, err := s.st.Dialogs()
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	payload := map[string]any{"dialogs": len(dialogs), "status": s.mgr.Status()}
+	// A refresh that found the walk already running is not a failure of the chat
+	// list: the running walk publishes what it finds. Answering an error here is
+	// what showed a chat list that was busy with itself as a broken chat list.
+	if errors.Is(syncErr, tg.ErrDialogSyncBusy) {
+		payload["refreshing"] = true
+		if len(dialogs) == 0 {
+			// Nothing cached to answer with, so the caller has to know the list
+			// is still coming rather than read an empty one as the result.
+			payload["error"] = "Uno is still loading your chats."
+			payload["code"] = "dialogs_loading"
+			writeJSON(w, http.StatusServiceUnavailable, payload)
+			return
+		}
+		writeJSON(w, http.StatusOK, payload)
+		return
+	}
 	if syncErr != nil {
 		payload["error"] = syncErr.Error()
 		writeJSON(w, http.StatusBadGateway, payload)
@@ -1155,6 +1193,30 @@ func failUpload(w http.ResponseWriter, err error) {
 	}
 }
 
+// voiceWaveform reads the envelope a recording measured into the form Telegram
+// uses: one byte per slice, each 0..31. A field that is not that shape is an
+// error rather than something to clamp, because a wave drawn from a malformed
+// envelope would be a shape nothing measured. An absent field is not an error:
+// the note simply has no envelope and the page draws nothing.
+func voiceWaveform(field string) ([]byte, error) {
+	if strings.TrimSpace(field) == "" {
+		return nil, nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(field)
+	if err != nil {
+		return nil, errors.New("the waveform is not base64")
+	}
+	if len(raw) == 0 || len(raw) > 128 {
+		return nil, errors.New("the waveform has the wrong length")
+	}
+	for _, slice := range raw {
+		if slice > 31 {
+			return nil, errors.New("a waveform slice is above 31")
+		}
+	}
+	return raw, nil
+}
+
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
@@ -1165,6 +1227,14 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	caption := r.FormValue("caption")
 	audio := r.FormValue("audio") == "1"
 	duration, _ := strconv.Atoi(r.FormValue("duration"))
+	// The recording's envelope, in the same one-byte-per-slice form Telegram
+	// uses. Refused rather than clamped when it is not that shape: a wave drawn
+	// from a malformed envelope would be a shape nothing measured.
+	waveform, err := voiceWaveform(r.FormValue("waveform"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	silent := r.FormValue("silent") == "1"
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -1197,7 +1267,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	mime := mimeOf(header)
 	var msg store.Message
 	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent)
+		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent, waveform)
 	} else {
 		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
@@ -1223,6 +1293,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		Audio    bool   `json:"audio"`
 		Duration int    `json:"duration"`
 		Silent   bool   `json:"silent"`
+		Waveform []byte `json:"waveform"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -1271,7 +1342,7 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	var msg store.Message
 	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent)
+		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent, req.Waveform)
 	} else {
 		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}
@@ -1881,12 +1952,22 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	// The stream's own content type has to reach the wire before anything is
+	// written. writeJSON sets application/json and Cache-Control: no-store, so
+	// sending the opening state through it replaced both headers and handed the
+	// browser a JSON document where it had asked for a stream: EventSource
+	// closes on a wrong content type and the page never hears an event again.
+	w.WriteHeader(http.StatusOK)
 
 	ch, cancel := s.hub.Subscribe()
 	defer cancel()
 
-	writeJSON(w, http.StatusOK, s.mgr.Status())
-	flusher.Flush()
+	// The opening state is an event like any other, in the frame the page reads:
+	// its data is the payload, not the envelope the hub carries internally.
+	if raw, err := json.Marshal(s.mgr.Status()); err == nil {
+		fmt.Fprintf(w, "event: state\ndata: %s\n\n", raw)
+		flusher.Flush()
+	}
 
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
@@ -1898,7 +1979,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			raw, err := json.Marshal(ev)
+			// The page parses the frame's data as the event's payload and hands
+			// it to its handler, so the envelope stays here: sending it would put
+			// a type and a data field in front of every payload.
+			raw, err := json.Marshal(ev.Data)
 			if err != nil {
 				continue
 			}

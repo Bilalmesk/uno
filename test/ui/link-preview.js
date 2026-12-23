@@ -304,7 +304,24 @@ async function open(browser, port, lang, width, height) {
   const popups = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404|Failed to load resource/.test(m.text())) errors.push(m.text()); });
-  page.on('popup', async (p) => { popups.push(p.url()); await p.close().catch(() => {}); });
+  // A popup's URL is read after it has loaded, and a runner with no network
+  // turns any address into chrome-error://chromewebdata/. So both halves are
+  // recorded: the address the popup was asked for, and where it ended up. An
+  // error page is only accepted for the card's own address - accepting it on
+  // its own would wave through a popup opened somewhere else, which is the bug
+  // this row exists to catch.
+  page.on('popup', async (p) => {
+    const asked = new Promise((resolve) => {
+      let seen = false;
+      p.on('request', (r) => {
+        if (!seen && r.isNavigationRequest()) { seen = true; resolve(r.url()); }
+      });
+      setTimeout(() => { if (!seen) resolve(''); }, 2000);
+    });
+    const requested = await asked;
+    popups.push({ requested, landed: p.url() });
+    await p.close().catch(() => {});
+  });
   await page.setViewport({ width, height, deviceScaleFactor: 1 });
   if (lang) await page.evaluateOnNewDocument((value) => localStorage.setItem('uno-lang', value), lang);
   await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
@@ -434,9 +451,22 @@ const shoot = async (page, name) => {
     await sleep(300);
     check('pressing the card sends the page address to the app\'s link handler',
       app.opens.length === 1 && app.opens[0] === FULL_URL, JSON.stringify(app.opens));
+    // The card's own handler must be the only thing that saw the address. A
+    // popup asked for the same address - landing on it, or on the error page
+    // where that address failed to load - is not a second navigation. One asked
+    // for any other address is. Where the runner cannot report the requested
+    // address at all, the popup is judged on where it landed, and only one such
+    // popup is allowed: one click opens one browser, so a second popup is a
+    // second navigation however it ended.
+    const elsewhere = en.popups.filter((popup) => {
+      if (popup.requested === FULL_URL) return false;
+      if (!popup.requested && (popup.landed === FULL_URL || popup.landed === 'about:blank')) return false;
+      if (!popup.requested && /^chrome-error:/.test(popup.landed || '')) return false;
+      return true;
+    });
+    const unexplained = en.popups.filter((popup) => !popup.requested && /^chrome-error:/.test(popup.landed || '')).length;
     check('the browser is not opened behind the app\'s back',
-      en.popups.length === 0 || en.popups.every((u) => u === FULL_URL || u === 'about:blank'),
-      JSON.stringify(en.popups));
+      elsewhere.length === 0 && unexplained <= 1, JSON.stringify(en.popups));
 
     // A preview with no picture whose picture request fails must not leave a box.
     const broken = msg(8109, {

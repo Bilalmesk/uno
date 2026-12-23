@@ -57,9 +57,16 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   check('reply bar opens with the target text', replyVisible && replyText.includes('what about media'), replyText);
   await page.click('#reply-cancel');
 
-  // edit
-  await page.hover('.msg[data-id="402"]');
-  await page.click('.msg[data-id="402"] [data-act="edit"]');
+  // edit: it lives in the sheet now, the way Telegram's own context menu carries
+  // it, so the second press is the behaviour and not a side effect. Scroll the
+  // row into view first, the way delete-confirm-ar.js does: hovering a row that
+  // is still off screen leaves the click landing on a node the list is free to
+  // replace under it.
+  await page.$eval('.msg[data-id="402"] .bubble', (el) => el.scrollIntoView({ block: 'center' }));
+  await page.hover('.msg[data-id="402"] .bubble');
+  await page.click('.msg[data-id="402"] .msg-actions [data-act="menu"]');
+  await page.waitForSelector('#message-menu [data-message-menu-action="edit"]', { timeout: 4000 });
+  await page.click('#message-menu [data-message-menu-action="edit"]');
   const editVisible = await page.$eval('#edit-bar', (el) => !el.hidden);
   const composer = await page.$eval('#composer', (el) => el.value);
   check('edit loads the text into the composer', editVisible && composer.length > 10, composer.slice(0, 40));
@@ -79,10 +86,13 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const overlayClosed = await page.$eval('#overlay', (el) => el.hidden);
   check('picking a chat closes the picker', overlayClosed);
 
-  // delete
+  // delete, from the same sheet, for the same reason.
   const before = (await page.$$('.msg')).length;
-  await page.hover('.msg[data-id="404"]');
-  await page.click('.msg[data-id="404"] [data-act="delete"]');
+  await page.$eval('.msg[data-id="404"] .bubble', (el) => el.scrollIntoView({ block: 'center' }));
+  await page.hover('.msg[data-id="404"] .bubble');
+  await page.click('.msg[data-id="404"] .msg-actions [data-act="menu"]');
+  await page.waitForSelector('#message-menu [data-message-menu-action="delete"]', { timeout: 4000 });
+  await page.click('#message-menu [data-message-menu-action="delete"]');
   await new Promise((r) => setTimeout(r, 500));
   const after = (await page.$$('.msg')).length;
   check('delete removes the message', after === before - 1, `${before} -> ${after}`);

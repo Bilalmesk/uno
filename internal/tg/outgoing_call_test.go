@@ -91,24 +91,31 @@ func TestOutgoingCallCapabilityAndAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	answer, err := m.StartOutgoingCall(ctx, "accepted-fixture", "42", "user:8", false, offer.SDP)
-	if err != nil || !strings.Contains(answer, "a=candidate:") {
-		t.Fatalf("eligible synthetic call did not reach loopback media: %v", err)
-	}
-	active := m.activeOutgoing()
-	if active == nil || active.account != "42" || active.user.UserID != 8 || active.input.Load() != nil {
-		t.Fatal("wrong call scope, or remote request before local media readiness")
-	}
-	m.EndOutgoingCall("accepted-fixture", "42")
-	drained := make(chan struct{})
-	go func() { m.background.Wait(); close(drained) }()
-	select {
-	case <-drained:
-	case <-ctx.Done():
-		t.Fatal("canceled media did not drain")
-	}
-	if m.activeOutgoing() != nil || active.input.Load() != nil {
-		t.Fatal("canceled local media remained active or acquired a remote handle")
+	for _, id := range []string{"accepted-fixture", "second-fixture"} {
+		// A cancel racing before admission is a harmless no-op. Without
+		// applying the answer, the browser cannot connect the local leg.
+		// Cancel after admission must drain the attempt, and the next must
+		// be able to use the same account without retaining its handle.
+		m.EndOutgoingCall(id, "42")
+		answer, err := m.StartOutgoingCall(ctx, id, "42", "user:8", false, offer.SDP)
+		if err != nil || !strings.Contains(answer, "a=candidate:") {
+			t.Fatalf("eligible synthetic call did not reach loopback media: %v", err)
+		}
+		active := m.activeOutgoing()
+		if active == nil || active.id != id || active.account != "42" || active.user.UserID != 8 || active.input.Load() != nil {
+			t.Fatal("wrong call scope, or remote request before local media readiness")
+		}
+		m.EndOutgoingCall(id, "42")
+		drained := make(chan struct{})
+		go func() { m.background.Wait(); close(drained) }()
+		select {
+		case <-drained:
+		case <-ctx.Done():
+			t.Fatal("canceled media did not drain")
+		}
+		if m.activeOutgoing() != nil || active.input.Load() != nil {
+			t.Fatal("canceled local media remained active or acquired a remote handle")
+		}
 	}
 	stop()
 	if m.Status().Caps["outgoing_calls"] {

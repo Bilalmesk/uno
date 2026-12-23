@@ -134,9 +134,20 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('#outgoing-call', { hidden: true });
       assert.equal(await page.evaluate(() => dials.length), 2, 'denied device does not dial');
 
+      // Explicit Cancel while the permission promise is pending. It must
+      // retire the attempt even if a real synthetic stream arrives later.
+      await page.evaluate(() => { window.deferNextCapture = true; delete window.grantCapture; });
+      await page.click('#btn-voice-call');
+      await page.click('#call-start');
+      await page.waitForFunction(() => typeof window.grantCapture === 'function');
+      await page.click('#call-end');
+      await page.evaluate(() => window.grantCapture());
+      await page.waitForFunction(() => captured.at(-1).getTracks().every(t => t.readyState === 'ended'));
+      assert.equal(await page.evaluate(() => dials.length), 2, 'late device grant cannot dial after Cancel');
+
       // A delayed camera grant arrives only after an account transition.
       // Distinct fake tracks must be stopped, with no dial in either account.
-      await page.evaluate(() => { window.deferNextCapture = true; });
+      await page.evaluate(() => { window.deferNextCapture = true; delete window.grantCapture; });
       await page.click('#btn-video-call');
       await page.click('#call-start');
       await page.waitForFunction(() => typeof window.grantCapture === 'function');
@@ -150,11 +161,20 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => dials.length), 2, 'late device grant does not dial after account change');
       await page.evaluate(status => handleEvent('state', status), originalStatus);
 
+      // The same account can start a new normal attempt after both late
+      // grants have been retired; its own fake dial and cleanup still work.
+      await page.click('#btn-voice-call');
+      await page.click('#call-start');
+      await page.waitForFunction(() => dials.length === 3);
+      await page.click('#call-end');
+      await page.evaluate(() => window.refuse());
+      assert.equal(await page.evaluate(() => captured.every(s => s.getTracks().every(t => t.readyState === 'ended'))), true);
+
       await page.click('#btn-voice-call');
       await page.evaluate(() => { handleEvent('peer_deleted', { peer_key: 'user:1' }); });
       assert.equal(await page.$eval('#outgoing-call', el => el.open), false);
       assert.equal(await page.$eval('#btn-voice-call', el => el.hidden), true);
-      assert.equal(await page.evaluate(() => dials.length), 2);
+      assert.equal(await page.evaluate(() => dials.length), 3);
       assert.deepEqual(errors, []);
       await page.close();
     }

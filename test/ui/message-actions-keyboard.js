@@ -236,6 +236,52 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     await page.keyboard.press('Escape');
     await sleep(200);
 
+    // The text-message More button supports the same keyboard shortcut and
+    // Escape focus return as the media-message More button.
+    const textMore = '.msg[data-id="602"] .msg-actions [data-act="menu"]';
+    await page.evaluate((selector) => {
+      const button = document.querySelector(selector);
+      button.closest('.msg').focus();
+      button.focus();
+    }, textMore);
+    await page.keyboard.down('Shift');
+    try { await page.keyboard.press('F10'); }
+    finally { await page.keyboard.up('Shift'); }
+    await sleep(200);
+    const keyboardSheet = await page.evaluate((selector) => ({
+      open: !document.querySelector('#message-menu').hidden,
+      expanded: document.querySelector(selector).getAttribute('aria-expanded'),
+    }), textMore);
+    check('Shift+F10 on text More opens its message sheet',
+      keyboardSheet.open && keyboardSheet.expanded === 'true', JSON.stringify(keyboardSheet));
+    await page.keyboard.press('Escape');
+    const focusRestored = await page.evaluate((selector) => document.activeElement.matches(selector), textMore);
+    check('Escape restores focus to the text More trigger', focusRestored);
+
+    // Model the history replacing a row while its menu is open. The
+    // MutationObserver must close the stale menu and focus the replacement
+    // trigger, rather than executing an action or focusing the whole row.
+    await page.keyboard.down('Shift');
+    try { await page.keyboard.press('F10'); }
+    finally { await page.keyboard.up('Shift'); }
+    const beforeReplacement = await page.$eval('#message-menu', el => !el.hidden);
+    check('text More reopens after the keyboard focus return', beforeReplacement);
+    await page.evaluate((selector) => {
+      const row = document.querySelector(selector).closest('.msg');
+      const replacement = row.cloneNode(true);
+      replacement.querySelector('[data-act="menu"]').setAttribute('aria-expanded', 'false');
+      row.replaceWith(replacement);
+    }, textMore);
+    await sleep(200);
+    const replacementFocus = await page.evaluate((selector) => ({
+      closed: document.querySelector('#message-menu').hidden,
+      focused: document.activeElement.matches(selector),
+      expanded: document.querySelector(selector).getAttribute('aria-expanded'),
+    }), textMore);
+    check('a replaced text message restores focus to its new More button',
+      replacementFocus.closed && replacementFocus.focused && replacementFocus.expanded === 'false',
+      JSON.stringify(replacementFocus));
+
     // 9. The other person's message reaches delete-for-me the same way.
     await page.hover('.msg[data-id="601"] .bubble');
     await sleep(200);

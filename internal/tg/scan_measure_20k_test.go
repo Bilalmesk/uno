@@ -245,7 +245,11 @@ func TestMeasureVaultScan20k(t *testing.T) {
 		pagesC++
 		return measurePage(offsetID, minID), nil
 	}
-	ctxC, cancelC := context.WithTimeout(context.Background(), 60*time.Second)
+	// The deadline must be shorter than the whole scan, or it never fires: at 60
+	// seconds the scan finished first and C reported no deadline at all. A real
+	// expiry is a cut-off part way through, so the budget here is deliberately
+	// well under the measured wall clock.
+	ctxC, cancelC := context.WithTimeout(context.Background(), 20*time.Second)
 	startC := time.Now()
 	scannedC, errC := mC.scanChannel(ctxC, measurePeer,
 		func(string) (vaultHistoryFetch, error) { return fetchC, nil }, nil)
@@ -282,18 +286,38 @@ func TestMeasureVaultScan20k(t *testing.T) {
 	if errD != nil {
 		t.Fatalf("run D: resume failed: %v", errD)
 	}
+	// D must continue from where C stopped, not start at the top. Offset 0 is the
+	// newest message, so a restart would show up as first_request_offset=0.
+	if firstOffsetD == 0 {
+		t.Fatalf("run D: resumed at the top (offset=0) instead of below the cursor C left at offset=%d", curC.offset)
+	}
+	if firstOffsetD != curC.offset {
+		t.Fatalf("run D: first request offset=%d, want the cursor C left, offset=%d", firstOffsetD, curC.offset)
+	}
+	// pagesC is what C actually fetched before the deadline; scannedD is what D
+	// reported. Together they must cover the channel exactly once.
+	if got := pagesC*scanPageSize + scannedD; got != measureTotal {
+		t.Fatalf("run D: C fetched %d pages (%d rows) and D scanned %d rows, %d in total, want %d (a gap or a repeat)",
+			pagesC, pagesC*scanPageSize, scannedD, got, measureTotal)
+	}
 	stateD, _ := stC.ScanStateOf(measurePeer)
 	rawD, presentD := stC.GetKV(scanCursorKey(measurePeer))
 	t.Logf("D resume first_request_offset=%d first_request_min=%d (cursor_after_C=%d) pages=%d scanned=%d elapsed=%.3fs",
 		firstOffsetD, firstMinD, curC.offset, pagesD, scannedD, elapsedD.Seconds())
-	t.Logf("D totals scanned_C_plus_D=%d want=%d watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
-		scannedC+scannedD, measureTotal, stateD.WatermarkID, stateD.Complete, rawD, presentD, mC.HasScanCheckpoint(measurePeer))
+	t.Logf("D totals scanned_C_plus_D=%d want=%d (C rows from %d fetched pages, D rows %d) watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
+		pagesC*scanPageSize+scannedD, measureTotal, pagesC, scannedD, stateD.WatermarkID, stateD.Complete, rawD, presentD, mC.HasScanCheckpoint(measurePeer))
 
 	// ---- Budget answer, and the largest channel that fits.
 	fitMessages := int(measureBudget/perPage) * scanPageSize
 	t.Logf("BUDGET measured=%.1fs budget=%.0fs fits=%v headroom=%.1fs largest_channel_that_fits=%d messages (%d pages) dominant_cost=%s",
 		elapsedA.Seconds(), measureBudget.Seconds(), elapsedA < measureBudget,
 		measureBudget.Seconds()-elapsedA.Seconds(), fitMessages, int(measureBudget/perPage), dominant(paceSum, rowSum, fetchSum))
+	// An extrapolation from the measured per-page cost, not a measurement: a
+	// channel large enough to hit the budget outright. It assumes the cost stays
+	// linear in page count, which it does while pacing is the dominant share
+	// (93.9% of B), since pacing is one fixed gap per page.
+	t.Logf("EXTRAPOLATION budget_hit_at=%d messages (%d pages) from per_page=%dms x %d rows per page; assumption=linear in pages because %s dominates",
+		fitMessages, int(measureBudget/perPage), perPage.Milliseconds(), scanPageSize, dominant(paceSum, rowSum, fetchSum))
 }
 
 func dominant(pace, rows, fetch time.Duration) string {

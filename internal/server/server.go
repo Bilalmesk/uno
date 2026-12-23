@@ -752,6 +752,10 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		return
 	}
 	refreshFailed := false
+	// refreshReason says why the live page was not the one served. The window
+	// shows a rate limit or a slow answer as a wait, and says nothing at all
+	// about a view the reader already left, so neither reads as a failure.
+	refreshReason := ""
 	var nextBefore *int
 	rawAfterPresent := r.URL.Query().Get("after") != ""
 	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
@@ -779,6 +783,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			fail(w, http.StatusBadGateway, ferr)
 			return
 		} else {
+			refreshReason = tg.HistoryFailureCategory(ctx, ferr)
 			// The initial cache read can predate a deletion, even when
 			// the network failed instead of delivering a rejected reply.
 			msgs, err = s.st.Messages(peer, before, limit)
@@ -811,6 +816,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	body := map[string]any{
 		"messages": msgs, "peers": peers,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,
+	}
+	if refreshReason != "" {
+		body["refresh_reason"] = refreshReason
 	}
 	if nextBefore != nil {
 		body["next_before"] = *nextBefore

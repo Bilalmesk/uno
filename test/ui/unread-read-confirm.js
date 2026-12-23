@@ -184,6 +184,29 @@ const readConfirmed = (limit) => ({
     await sleep(300);
     check('a confirmation behind a later arrival keeps that arrival unread',
       (await badgeOf(quiet)) === '1', await badgeOf(quiet));
+
+    // The order things happened is the order they are replayed in. Here a read
+    // lands while the list reply is in flight, and an arrival follows it: the
+    // badge is that one arrival. Replaying every message and then every read put
+    // the arrival first, and the read then looked like it was behind it, so the
+    // count it carried stood - the snapshot's 120.
+    app.push('dialogs', null);
+    await sleep(120);
+    app.push('dialog_meta', readConfirmed(905));
+    app.push('message', { peer_key: 'user:4', message: message('user:4', 906, 'after the read', NOW) });
+    await sleep(1400);
+    check('a read then an arrival, replayed in the order they happened, leaves one unread',
+      (await badgeOf(quiet)) === '1', await badgeOf(quiet));
+
+    // The other interleaving, so the fix cannot be one that only ever reads then
+    // writes: the arrival came first and the read covers it, so nothing is left.
+    app.push('dialogs', null);
+    await sleep(120);
+    app.push('message', { peer_key: 'user:4', message: message('user:4', 907, 'before the read', NOW) });
+    app.push('dialog_meta', readConfirmed(907));
+    await sleep(1400);
+    check('an arrival then a read that covers it leaves nothing unread',
+      (await badgeOf(quiet)) === '', await badgeOf(quiet));
     await quiet.close();
 
     // The reader is in the chat and a message lands between the read and its

@@ -14293,7 +14293,7 @@ function handleEvent(name, payload) {
       // recorded, because the snapshot rebuilds every row from the reply and
       // would otherwise put back the count it read before the read happened.
       if (!payload?.provisional_read && pendingDialogSnapshot?.current()) {
-        pendingDialogSnapshot.reads.push(payload);
+        pendingDialogSnapshot.journal.push({ read: payload });
       }
       applyDialogMeta(payload);
       break;
@@ -14321,7 +14321,7 @@ function handleEvent(name, payload) {
       // Told once, and only for a chat that is not already on screen in
       // front of the person.
       if (!edited) notifyOfMessage(msg);
-      if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.changes.push(change);
+      if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.journal.push({ change });
       if (applyDialogMessage(change)) {
         sortDialogActivity();
         renderDialogs();
@@ -14763,17 +14763,25 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
   const scope = chatMenuScope();
   const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
   if (!current() || !stillCurrent()) return false;
-  const request = { current, changes: [], reads: [] };
+  const request = { current, journal: [] };
   pendingDialogSnapshot = request;
   try {
     const data = await api('/api/dialogs');
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;
     // A reply can contain the same arrival; top_message makes replay idempotent.
-    // Replay edits that arrived after this read was requested over its snapshot,
-    // and every read confirmation: a read is authoritative and the reply was
-    // built before it.
-    applyDialogs(data, request.changes);
-    for (const meta of request.reads) applyDialogMeta(meta);
+    // Everything that landed while this reply was in flight is replayed in the
+    // order it happened, from one journal: a read that arrived before a message
+    // has to be applied before it. Replaying all messages and then all reads
+    // invented an order the reader never had, and a read that was already
+    // behind an arrival then looked like it covered it - or, with a badge
+    // counted past the cursor, like it never happened at all.
+    applyDialogs(data);
+    let activityChanged = false;
+    for (const entry of request.journal) {
+      if (entry.read) { applyDialogMeta(entry.read); continue; }
+      activityChanged = applyDialogMessage(entry.change) || activityChanged;
+    }
+    if (activityChanged) { sortDialogActivity(); renderDialogs(); }
     return true;
   } catch (err) {
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;

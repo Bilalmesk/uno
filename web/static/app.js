@@ -374,6 +374,10 @@ const AR = {
   'Delete this message for everyone?': 'هل تريد حذف هذه الرسالة عند الجميع؟',
   'Delete this message for you only?': 'هل تريد حذف هذه الرسالة عندك فقط؟',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
+  // The message sheet asks the table for these two through a map, not through a
+  // literal in a translate call, so neither the string guard nor a reader's eye
+  // had caught that they were arriving in English.
+  'Pin': 'تثبيت', 'Unpin': 'إلغاء التثبيت',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Message is too long': 'الرسالة طويلة جدًا',
   'Send message': 'إرسال الرسالة',

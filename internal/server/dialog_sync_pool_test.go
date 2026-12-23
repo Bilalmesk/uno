@@ -92,9 +92,9 @@ func TestARefreshBurstDoesNotStarveACachedRead(t *testing.T) {
 		_ = outW.Close()
 	}()
 	enc := json.NewEncoder(inW)
-	send := func(id int64, path string) {
+	send := func(id int64, method, path string) {
 		t.Helper()
-		if err := enc.Encode(ipc.Request{ID: id, Path: path, Scope: "current", Body: json.RawMessage("{}")}); err != nil {
+		if err := enc.Encode(ipc.Request{ID: id, Method: method, Path: path, Scope: "current", Body: json.RawMessage("{}")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,7 +129,7 @@ func TestARefreshBurstDoesNotStarveACachedRead(t *testing.T) {
 	}
 
 	// The first refresh holds the walk.
-	send(1, "/api/sync")
+	send(1, http.MethodPost, "/api/sync")
 	select {
 	case <-walking:
 	case <-time.After(5 * time.Second):
@@ -139,9 +139,9 @@ func TestARefreshBurstDoesNotStarveACachedRead(t *testing.T) {
 	// Seven more refreshes arrive while it runs, then a cached read that asks
 	// Telegram for nothing.
 	for id := int64(2); id <= 8; id++ {
-		send(id, "/api/sync")
+		send(id, http.MethodPost, "/api/sync")
 	}
-	send(9, "/api/dialogs")
+	send(9, http.MethodGet, "/api/dialogs")
 	got := waitFor(2, 3, 4, 5, 6, 7, 8, 9)
 	for id := int64(2); id <= 8; id++ {
 		reply := got[id]
@@ -181,7 +181,7 @@ func TestARefreshWithNothingCachedSaysTheListIsComing(t *testing.T) {
 	enc := json.NewEncoder(inW)
 	send := func(id int64) {
 		t.Helper()
-		if err := enc.Encode(ipc.Request{ID: id, Path: "/api/sync", Scope: "current", Body: json.RawMessage("{}")}); err != nil {
+		if err := enc.Encode(ipc.Request{ID: id, Method: http.MethodPost, Path: "/api/sync", Scope: "current", Body: json.RawMessage("{}")}); err != nil {
 			t.Fatal(err)
 		}
 	}

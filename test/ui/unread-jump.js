@@ -52,10 +52,12 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
       }
       const divider = box.querySelector('.divider.unread');
       const dividerFirst = divider && divider.nextElementSibling;
+      const dividerOnScreen = !!divider && divider.getBoundingClientRect().top >= boxRect.top - 1;
       const ids = [...box.querySelectorAll('.msg[data-id]')].map((r) => Number(r.dataset.id));
       return {
         atTop,
         dividerBeforeUnread: divider ? Number(dividerFirst?.dataset.id) : null,
+        dividerOnScreen,
         lastOnScreen: [...box.querySelectorAll('.msg[data-id]')].some((row) =>
           Number(row.dataset.id) === 640 && row.getBoundingClientRect().top < boxRect.bottom),
         contextLabel: document.querySelector('#search-context-label')?.textContent,
@@ -64,8 +66,12 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
         count: ids.length, oldest: Math.min(...ids), newest: Math.max(...ids),
       };
     });
-    assert.equal(landed.atTop, 601, `the reader lands on the first unread message, got ${landed.atTop}`);
+    // The landing starts on the last read message so the divider and the first
+    // unseen message are both in view, with real context above them. The first
+    // unread message is still the one the landing is named for.
+    assert.equal(landed.atTop, 600, `the landing starts one message above the boundary, got ${landed.atTop}`);
     assert.equal(landed.dividerBeforeUnread, 601, 'the unread divider leads the first unseen message');
+    assert.equal(landed.dividerOnScreen, true, 'the divider is on screen, not scrolled off above');
     assert.equal(landed.lastOnScreen, false, 'the bottom of the chat is not on screen');
     assert.equal(landed.contextLabel, 'First unread message');
     assert.equal(landed.contextVisible, true, 'the context bar says where the reader is');

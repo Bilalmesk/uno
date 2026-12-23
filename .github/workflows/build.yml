@@ -146,11 +146,10 @@ jobs:
     # This step's path check must not become a workflow trigger filter: the
     # shared workflow also builds releases on version tags.
     if: >-
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
-      needs.changes.outputs.shell == 'true'
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
-    needs: [shell, changes]
+    needs: shell
     timeout-minutes: 30
     outputs:
       executed: ${{ steps.probe.outputs.executed }}
@@ -1594,11 +1593,12 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Which trees this change touched. The Windows probes below are not required
-  # checks and nothing required needs them, so they run only when the shell they
-  # exercise actually changed - on a docs or web-only pull request they cost a
-  # Windows runner and prove nothing. A skipped check here can never block a
-  # merge, because none of these names is in the required list.
+  # Which trees this change touched. The debugger probe below is not a required
+  # check and nothing required needs it, so it runs only when the shell it
+  # exercises actually changed - on a docs or web-only pull request it would take
+  # a Windows runner to prove something about a binary it did not touch. A
+  # skipped check here cannot block a merge, because the name is not in main's
+  # required list.
   changes:
     name: Which trees changed
     runs-on: ubuntu-latest
@@ -1617,7 +1617,7 @@ jobs:
             base="${{ github.event.before }}"
           fi
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "no usable base commit, so the probes run"
+            echo "no usable base commit, so the probe runs"
             echo "shell=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -1628,8 +1628,12 @@ jobs:
           fi
 
   harness:
-    name: The interface is exercised, not just compiled (all harnesses)
+    name: The interface is exercised, not just compiled (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -1644,19 +1648,18 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
           SHOT_DIR: ${{ github.workspace }}/shots
-          # One runner runs every registered harness. The shard count was three
-          # when the suite was long enough to need it; the split cost two extra
-          # runners per pull request and two extra setup steps, and the required
-          # check is the gate below, whose name does not change with the count.
-          SHARD_INDEX: 0
-          SHARD_COUNT: 1
+          # Each shard runs every third registered harness. On its own runner it
+          # needs no port offset; PORT_BASE is there for running two shards on
+          # one machine.
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: 3
         run: |
           mkdir -p shots
           bash test/ui/run-all.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: harness-screenshots
+          name: harness-screenshots-${{ matrix.shard }}
           path: |
             shots/*.png
           retention-days: 7

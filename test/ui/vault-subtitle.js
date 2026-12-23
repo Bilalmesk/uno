@@ -81,6 +81,23 @@ async function testPage(browser, lang) {
     await open();
     await send(7, vault, { error: rawError }, 500);
     await expect('Uno could not read the Vault index.', 'تعذّرت قراءة فهرس الخزنة.');
+    // A scan that hits its own deadline with a saved checkpoint is a pause, not
+    // a failure: it says so, keeps the rows it saved, and offers Resume as the
+    // only way on. Nothing retries by itself.
+    await close();
+    await open();
+    await send(8, vault, { series, scan: { complete: false, watermark_id: 23456 } });
+    await scan();
+    await send(9, scanPath, { paused: true, reason: 'deadline', scanned: 42 });
+    await send(10, vault, { series, scan: { complete: false, watermark_id: 23456 } });
+    await expect('Scan paused. Progress saved.', 'توقف الفحص. تم حفظ التقدم.');
+    assert.equal(await page.$eval('#vault-scan', (el) => el.textContent),
+      lang === 'ar' ? 'استئناف الفحص' : 'Resume scan', 'the only way on is an explicit resume');
+    await scan();
+    await send(11, scanPath, { scanned: 7 });
+    await send(12, vault, { series, scan: { complete: true, watermark_id: 23456 } });
+    await expect('Posts indexed in this scan: 7. Index saved through message 23456. Indexed series: 1.',
+      'عدد المنشورات التي فُهرست في هذا الفحص: 7. حُفظ الفهرس حتى الرسالة 23456. عدد المسلسلات المفهرسة: 1.');
     assert.deepEqual(errors, [], 'no browser script errors');
   } finally {
     await page.close();

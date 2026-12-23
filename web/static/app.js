@@ -106,6 +106,8 @@ const AR = {
   'No sticker packs yet. Add one from a sticker link and it appears here.': 'لا توجد حزم ملصقات بعد. أضف واحدة من رابط ملصق وستظهر هنا.',
   'Loading the Vault index…': 'جارٍ تحميل فهرس الخزنة…',
   'Scanning this channel for the Vault…': 'جارٍ فحص هذه القناة للخزنة…',
+  'Scan paused. Progress saved.': 'توقف الفحص. تم حفظ التقدم.',
+  'Resume scan': 'استئناف الفحص',
   'Uno could not scan this channel. Try again.': 'تعذّر فحص هذه القناة. حاول مجددًا.',
   'This channel is already scanning. Wait for it to finish and try again.': 'يجري فحص هذه القناة بالفعل. انتظر انتهاء الفحص ثم حاول مجددًا.',
   'Posts indexed in this scan: {count}.': 'عدد المنشورات التي فُهرست في هذا الفحص: {count}.',
@@ -15878,6 +15880,10 @@ async function openLink(raw, origin = document.activeElement) {
 const vaultState = { peer: '', data: null, request: 0 };
 let vaultIndexView = null;
 let vaultIndexScan = null;
+// A scan that hit its own deadline with a durable checkpoint. Held here rather
+// than in the view because the subtitle is repainted by every refresh, and a
+// pause has to survive those repaints until the reader resumes or moves on.
+let vaultPaused = null;
 
 function vaultIndexCurrent(view) {
   return !!view?.peer && view === vaultIndexView && !$('#vault').hidden && !accountView.changing &&
@@ -15966,6 +15972,7 @@ async function openVault(peer) {
     peer: vaultState.peer, scope: chatMenuScope(), owner: signedInAccount(),
     expanded: false, data: null, pending: null, failed: false,
   };
+  vaultPaused = null;
   box.hidden = false;
   renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
@@ -16181,7 +16188,16 @@ function renderVault(data, scannedPosts) {
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
-  $('#vault-sub').textContent = vaultSubtitle(scan, series.length, scannedPosts);
+  // A pause is not an error and not a finished scan: say it paused, keep the
+  // rows that were saved, and leave Resume as the only way on. No retry is
+  // started from here and no request goes to Telegram for it.
+  const paused = !!vaultPaused && vaultPaused.peer === vaultState.peer &&
+    vaultPaused.owner === signedInAccount() && vaultPaused.scope === chatMenuScope();
+  $('#vault-sub').textContent = paused
+    ? t('Scan paused. Progress saved.')
+    : vaultSubtitle(scan, series.length, scannedPosts);
+  const scanButton = $('#vault-scan');
+  if (scanButton) scanButton.textContent = paused ? t('Resume scan') : t('Scan channel');
   if (!series.length) {
     body.innerHTML = `<p class="vault-empty">${esc(t('No series in this index yet.'))}</p>`;
     return;
@@ -18065,10 +18081,16 @@ function bindApp() {
       const scan = vaultIndexScan;
       const current = () => vaultIndexCurrent(vaultIndexView) && vaultIndexMatchesScan(vaultIndexView, scan);
       vaultScan.disabled = true;
+      vaultPaused = null;
       $('#vault-sub').textContent = t('Scanning this channel for the Vault…');
       try {
         const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: scan.peer }) });
-        if (current()) await refreshVault(res?.scanned);
+        if (current()) {
+          if (res && res.paused === true) {
+            vaultPaused = { peer: scan.peer, scope: scan.scope, owner: scan.owner };
+          }
+          await refreshVault(res?.scanned);
+        }
       } catch (err) {
         if (current()) {
           // The duplicate-scan guard may report this known retry instruction.

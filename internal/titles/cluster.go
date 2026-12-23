@@ -51,12 +51,15 @@ func (c *Clusters) Resolve(title string) string {
 	if key == "" {
 		return ""
 	}
-	if _, ok := c.exact[key]; ok {
-		return key
+	if idx, ok := c.exact[key]; ok {
+		// The entry's key, not the caller's: a spelling that joined a series on a
+		// near match is in this map too, and answering with its own key the second
+		// time would split it back out into a series of its own.
+		return c.entries[idx].key
 	}
 	if best, ok := c.nearest(key); ok {
 		c.exact[key] = c.exact[best]
-		return best
+		return c.entries[c.exact[best]].key
 	}
 	c.add(key)
 	return key
@@ -128,19 +131,17 @@ func digitsOf(key string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// similarity is one minus the edit distance over the longer key, so 1 is the
-// same string. It is the same measure the person's registry uses, without the
-// quadratic block matching: the keys are short and this runs once per post.
+// similarity is one minus the edit distance over the two keys together, so 1 is
+// the same string and two unrelated keys of equal length sit near a half. It is
+// the measure the person's registry uses - difflib's ratio - in the form that
+// keeps the threshold meaning the same thing: a space a channel left out, or one
+// it added, is a small distance rather than a different show.
 func similarity(a, b string) float64 {
 	ra, rb := []rune(a), []rune(b)
 	if len(ra) == 0 || len(rb) == 0 {
 		return 0
 	}
-	longest := len(ra)
-	if len(rb) > longest {
-		longest = len(rb)
-	}
-	return 1 - float64(editDistance(ra, rb))/float64(longest)
+	return 1 - float64(editDistance(ra, rb))/float64(len(ra)+len(rb))
 }
 
 func editDistance(a, b []rune) int {

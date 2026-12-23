@@ -72,3 +72,17 @@ func TestExactSpellingIsExact(t *testing.T) {
 		t.Fatalf("nothing resolved to %q", got)
 	}
 }
+
+// The same misspelling twice is what a channel posting one variant twice looks
+// like. It joined the series on the first call, so it has to answer with that
+// series on the second - a test that resolves each spelling once cannot see a
+// function that changes its answer on the second call.
+func TestTheSameMisspellingTwiceStaysOneSeries(t *testing.T) {
+	clusters := NewClusters([]Series{{Key: "al hayba", Title: "Al Hayba"}})
+	first := clusters.Resolve("Al Haybaa")
+	second := clusters.Resolve("Al Haybaa")
+	third := clusters.Resolve("AL HAYBAA")
+	if first != "al hayba" || second != first || third != first {
+		t.Fatalf("the same misspelling made %q, %q and %q", first, second, third)
+	}
+}

@@ -23,6 +23,7 @@ func TestASecondCopyOfAnEpisodeLandsUnderTheSeriesThatExists(t *testing.T) {
 	}
 	put(10, "Al Hayba", "1080p")
 	put(11, "AlHayba", "720p") // the second copy, spelled without the space
+	put(12, "AlHayba", "480p") // and the same misspelling again, as a channel does
 
 	series, err := st.VaultSeriesOf("chat:7")
 	if err != nil {
@@ -34,7 +35,7 @@ func TestASecondCopyOfAnEpisodeLandsUnderTheSeriesThatExists(t *testing.T) {
 	if got := series[0].Title; got != "Al Hayba" {
 		t.Fatalf("series title is %q, want the spelling a person used", got)
 	}
-	if len(series[0].Seasons) != 1 || len(series[0].Seasons[0].Episodes) != 2 {
+	if len(series[0].Seasons) != 1 || len(series[0].Seasons[0].Episodes) != 3 {
 		t.Fatalf("want one season with both copies of the episode: %+v", series[0])
 	}
 }

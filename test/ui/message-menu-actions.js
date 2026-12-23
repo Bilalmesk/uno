@@ -141,6 +141,41 @@ const puppeteer = require('puppeteer-core');
     assert.match(dialogText, /Delete this message for you only\?/, `the delete confirms first: ${dialogText}`);
     assert.ok(!posts.includes('/api/delete'), 'dismissing the confirmation does not delete');
 
+    // 9. A message that is still a stand-in cannot be deleted for everyone: the
+    //    server refuses, and the interface must not claim it went. The bubble
+    //    stays and the refusal is what the reader is told.
+    const refused = await page.evaluate(async () => {
+      const realFetch = window.fetch;
+      const realConfirm = window.confirm;
+      const realToast = window.toast;
+      const toasts = [];
+      window.confirm = () => true;
+      window.toast = (text, isError) => { toasts.push({ text, isError: !!isError }); };
+      window.fetch = (url, init) => {
+        if (String(url).includes('/api/delete')) {
+          return Promise.resolve(Response.json(
+            { error: 'this message is still being confirmed by Telegram, so it cannot be deleted for everyone yet' },
+            { status: 409 }));
+        }
+        return realFetch(url, init);
+      };
+      const standIn = { peer_key: 'user:1', msg_id: 1000000000004, sender_key: 'user:1', ts: 1700000000,
+        text: 'sent before the id came', media_kind: '', media_json: '', out: true, reply_to: 0, edit_ts: 0 };
+      state.active = 'user:1';
+      state.chatLoad = 21;
+      state.messages = [standIn];
+      await deleteMessage(1000000000004, true);
+      const result = { toasts, still: state.messages.some((m) => m.msg_id === 1000000000004) };
+      window.fetch = realFetch;
+      window.confirm = realConfirm;
+      window.toast = realToast;
+      return result;
+    });
+    assert.ok(refused.still, `a refused delete for everyone leaves the message on screen: ${JSON.stringify(refused)}`);
+    assert.ok(refused.toasts.length === 1 && refused.toasts[0].isError &&
+      /cannot be deleted for everyone/.test(refused.toasts[0].text),
+      `the refusal is shown as an error, not as a delete: ${JSON.stringify(refused.toasts)}`);
+
     // 8. A delayed delete answer must not touch a different view: after a chat
     //    switch (same message id), after an account change, and after a chat
     //    reload, the answer is ignored — no filter of the new chat, no toast.

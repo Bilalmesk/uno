@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -64,8 +65,10 @@ func TestAScanReportsEachPageWhileItRuns(t *testing.T) {
 			t.Fatalf("only %d progress reports arrived: %+v", len(got), got)
 		}
 	}
-	for i, want := range []float64{100, 200} {
-		if got[i]["peer"] != "channel:7" || got[i]["scanned"] != want {
+	// The event's data is a Go value on this side of the hub, not JSON, so the
+	// count arrives as an int and is compared as one.
+	for i, want := range []int{100, 200} {
+		if got[i]["peer"] != "channel:7" || fmt.Sprint(got[i]["scanned"]) != fmt.Sprint(want) {
 			t.Fatalf("report %d = %+v, want peer channel:7 scanned %v", i, got[i], want)
 		}
 	}
@@ -110,7 +113,7 @@ func TestAScanReportSaysWhenPressingAgainContinues(t *testing.T) {
 	select {
 	case ev := <-events:
 		data, _ := ev.Data.(map[string]any)
-		if data["peer"] != "channel:8" || data["scanned"] != float64(100) {
+		if data["peer"] != "channel:8" || fmt.Sprint(data["scanned"]) != "100" {
 			t.Fatalf("the report = %+v", data)
 		}
 		if resumable, ok := data["resumable"].(bool); !ok || !resumable {

@@ -529,6 +529,10 @@ async function testLanguage(context, root, lang, width, height) {
     link.textContent = 'a link';
     const image = document.createElement('img');
     image.setAttribute('data-media', '');
+    // Its own line and its own size: in a narrow window an inline picture shares
+    // a line with the link, and a click lands on the link instead.
+    image.style.cssText = 'display:block;width:48px;height:48px';
+    link.style.display = 'block';
     image.src = src;
     bubble.append(link, image);
     row.append(bubble);

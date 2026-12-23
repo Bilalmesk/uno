@@ -17584,6 +17584,13 @@ function surfaceMenuModel(event) {
     // which the page can see.
     return { kind: 'editing', field, actions, hasText: Boolean(value.trim()), origin: field };
   }
+  // A video or voice card's own control is not the conversation background: its
+  // menu is the message's, and where the message cannot offer one the control
+  // keeps the engine's. Falling through to the pane menu would put Paste and
+  // Select all over a play button.
+  const control = event.target instanceof Element
+    ? event.target.closest('video, audio, .play') : null;
+  if (control) return null;
   const pane = event.target instanceof Element
     ? event.target.closest('#messages, .chat-pane, #chat-empty') : null;
   if (pane && state.active) {

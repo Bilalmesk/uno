@@ -209,15 +209,44 @@ const readConfirmed = (limit) => ({
     // confirmation wipe the count for messages the reader had not seen.
     check('a confirmation behind our own newest message leaves that message counted',
       (await badgeOf(busy)) === '1', await badgeOf(busy));
+    // The other half of the same rule: where the only thing past the cursor is
+    // the reader's own reply and the cache holds that newest row, the count we can
+    // see is a real zero and the badge goes. A rule that only ever recounts a
+    // count it can see above zero would leave this one standing forever.
+    await busy.evaluate(() => {
+      const row = state.dialogs.find((d) => d.peer.key === 'user:4').dialog;
+      Object.assign(row, { top_message: 906, unread: 2, read_inbox: 904 });
+    });
+    app.push('dialog_meta', readConfirmed(905));
+    await sleep(400);
+    await busy.evaluate(() => renderDialogs());
+    await sleep(150);
+    check('a confirmation clears the count when the cache can vouch for a zero',
+      (await badgeOf(busy)) === '', await badgeOf(busy));
+    // Where something past the cursor is in the cache but the row's newest id is
+    // not (a send in flight), the count we can see is the answer: one arrival
+    // past the read, not the standing count.
+    app.push('message', { peer_key: 'user:4', message: message('user:4', 907, 'one more again', NOW) });
+    await sleep(300);
+    await busy.evaluate(() => {
+      const row = state.dialogs.find((d) => d.peer.key === 'user:4').dialog;
+      Object.assign(row, { top_message: 2147483000, unread: 99, read_inbox: 905 });
+    });
+    app.push('dialog_meta', readConfirmed(905));
+    await sleep(400);
+    await busy.evaluate(() => renderDialogs());
+    await sleep(150);
+    check('a confirmation recounts what the cache can see past the cursor',
+      (await badgeOf(busy)) === '1', await badgeOf(busy));
     // The cache can only answer the count where it holds the chat's newest
     // message. A send still in flight carries a placeholder id, so a real arrival
     // is read as a replay and never reaches the cache; a confirmation then has
     // nothing to count, and answering zero there drops a badge it never covered.
     await busy.evaluate(() => {
       const row = state.dialogs.find((d) => d.peer.key === 'user:4').dialog;
-      Object.assign(row, { top_message: 2147483000, unread: 4, read_inbox: 905 });
+      Object.assign(row, { top_message: 2147483000, unread: 4, read_inbox: 907 });
     });
-    app.push('dialog_meta', readConfirmed(905));
+    app.push('dialog_meta', readConfirmed(907));
     await sleep(400);
     // Redraw, because the count this row is about is the one the list will show
     // next: the event itself only asks for a redraw when a field it owns changes.
@@ -225,7 +254,7 @@ const readConfirmed = (limit) => ({
     await sleep(150);
     check('a confirmation behind a newest message the cache cannot see keeps the count',
       (await badgeOf(busy)) === '4', await badgeOf(busy));
-    app.push('dialog_meta', readConfirmed(905));
+    app.push('dialog_meta', readConfirmed(907));
     await sleep(400);
     check('the unread divider goes when the read is confirmed', !(await divider(busy)));
     await busy.close();

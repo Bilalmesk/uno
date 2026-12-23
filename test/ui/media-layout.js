@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 // How media looks, not just that it is there: a photo runs to the bubble edge with
 // its time on the picture, a voice note has a shape, a video has a poster and a
@@ -172,17 +173,32 @@ const puppeteer = require('puppeteer-core');
 
       // A deleted mark and the superseded prefix are interface words, so they are
       // Arabic in the Arabic interface like everything else.
-      const marks = await page.evaluate(() => ({
-        deleted: document.querySelector('.deleted-mark')?.textContent || '',
-        superseded: document.querySelector('.superseded')?.textContent?.trim() || '',
-      }));
-      assert.ok(marks.deleted.length > 0, `${lang} ${width}: the deleted mark is missing`);
+      const marks = await page.evaluate(() => {
+        const mark = document.querySelector('.deleted-mark');
+        return {
+          deleted: mark?.getAttribute('aria-label') || '',
+          deletedText: mark?.textContent?.trim() || '',
+          deletedIcon: !!mark?.querySelector('svg'),
+          superseded: document.querySelector('.superseded')?.textContent?.trim() || '',
+        };
+      });
+      assert.ok(marks.deleted.length > 0, `${lang} ${width}: the deleted mark has no name`);
+      assert.ok(marks.deletedIcon, `${lang} ${width}: the deleted mark draws no icon`);
+      assert.equal(marks.deletedText, '', `${lang} ${width}: the deleted mark still shows a word`);
       if (lang === 'ar') {
         assert.ok(/[\u0600-\u06FF]/.test(marks.deleted), `ar: the deleted mark is still English: ${marks.deleted}`);
         assert.ok(/[\u0600-\u06FF]/.test(marks.superseded), `ar: the superseded prefix is still English: ${marks.superseded}`);
       }
       assert.match(video.dur, /0:02/, `${lang} ${width}: video length is not formatted as a clock`);
       assert.equal(await page.evaluate(() => mediaDuration(8045)), '2:14:05');
+      // The playback probe's report carries what the window says about a mouse,
+      // which is the only place that answer is real. Every key has to be there,
+      // or the log line the launch gate prints says nothing usable.
+      const note = await page.evaluate(() => windowMediaNote());
+      for (const key of ['hover=', 'hoverNone=', 'coarse=', 'fine=']) {
+        assert.ok(note.includes(key), `${lang} ${width}: the probe note is missing ${key}: ${note}`);
+      }
+      assert.match(note, /^ \(window hover=(yes|no) hoverNone=(yes|no) coarse=(yes|no) fine=(yes|no)\)$/, `${lang} ${width}: the probe note reads ${note}`);
       assert.equal(await page.evaluate(() => {
         const m = state.messages.find((row) => row.msg_id === 412);
         return bubbleContent({ ...m, media_json: '{"duration":8045}' }).includes('data-media=');
@@ -196,7 +212,8 @@ const puppeteer = require('puppeteer-core');
         return row.left >= chat.left && row.right <= chat.right;
       }), `${lang} ${width}: the video card overflows sideways`);
       if (width !== 390) {
-        assert.equal(await page.$eval('#messages', el => el.scrollWidth <= el.clientWidth + 2), true, `${lang} ${width}: the media rows overflow sideways`);
+        const rows = await overflow(page, '#messages', 2);
+        assert.equal(rows.horizontal, false, `${lang} ${width}: the media rows overflow sideways: ${JSON.stringify(rows)}`);
       }
       const caption = await page.evaluate(() => {
         document.documentElement.setAttribute('data-wide-messages', '');

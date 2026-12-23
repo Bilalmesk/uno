@@ -2,8 +2,11 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gotd/td/tg"
@@ -20,6 +23,35 @@ const scanPageSize = 100
 // reads back to back, and neither does this one.
 const scanPace = 250 * time.Millisecond
 
+// ErrVaultScanBusy reports that this channel already has a scan in progress.
+var ErrVaultScanBusy = errors.New("This channel is already scanning. Wait for it to finish and try again.")
+
+type vaultScanRegistry struct {
+	mu    sync.Mutex
+	peers map[string]struct{}
+}
+
+func (s *vaultScanRegistry) begin(peer string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, busy := s.peers[peer]; busy {
+		return false
+	}
+	if s.peers == nil {
+		s.peers = make(map[string]struct{})
+	}
+	s.peers[peer] = struct{}{}
+	return true
+}
+
+func (s *vaultScanRegistry) end(peer string) {
+	s.mu.Lock()
+	delete(s.peers, peer)
+	s.mu.Unlock()
+}
+
+type vaultHistoryFetch func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error)
+
 // ScanChannel reads a channel from its watermark and records what the captions
 // say, then moves the watermark.
 //
@@ -28,19 +60,41 @@ const scanPace = 250 * time.Millisecond
 // written after the rows, so a crash repeats a few messages rather than
 // skipping them.
 func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func(scanned int)) (int, error) {
+	return m.scanChannel(ctx, peerKey, m.vaultHistoryFetcher, progress)
+}
+
+func (m *Manager) scanChannel(ctx context.Context, peerKey string, prepare func(string) (vaultHistoryFetch, error), progress func(scanned int)) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	// Take the slot before reading the watermark, and keep it until the scan
+	// has committed the new watermark or returned without advancing it.
+	if !m.vaultScans.begin(peerKey) {
+		return 0, ErrVaultScanBusy
+	}
+	defer m.vaultScans.end(peerKey)
+
 	state, err := m.st.ScanStateOf(peerKey)
 	if err != nil {
 		return 0, err
 	}
-	client := m.connectedClient()
-	if client == nil {
-		return 0, fmt.Errorf("not connected to Telegram")
-	}
-	ip, err := m.inputPeer(peerKey)
+	fetch, err := prepare(peerKey)
 	if err != nil {
 		return 0, err
 	}
-	fetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+	return m.scanPages(ctx, peerKey, state.WatermarkID, fetch, progress)
+}
+
+func (m *Manager) vaultHistoryFetcher(peerKey string) (vaultHistoryFetch, error) {
+	client := m.connectedClient()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to Telegram")
+	}
+	ip, err := m.inputPeer(peerKey)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
 		res, err := client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 			Peer:     ip,
 			OffsetID: offsetID,
@@ -51,8 +105,7 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 			return nil, err
 		}
 		return vaultHistoryRows(res)
-	}
-	return m.scanPages(ctx, peerKey, state.WatermarkID, fetch, progress)
+	}, nil
 }
 
 // scanPages walks a channel one page at a time, pacing itself and waiting out a
@@ -69,6 +122,21 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 	offsetID := 0
 	newest := watermark
 	scanned := 0
+	// A scan that ran out of budget leaves the page it stopped at behind, so the
+	// next one starts there instead of at the newest message. Without this the
+	// work of every attempt is thrown away and a channel big enough to outlast
+	// the budget can never be read: it starts again from the top, every time.
+	if resumed, ok := m.resumeCursor(peerKey); ok && resumed.minID == watermark {
+		offsetID, minID = resumed.offset, resumed.minID
+		// The watermark this scan writes has to say what the whole sequence of
+		// attempts read, not just what this one read. A resumed attempt starts
+		// below everything the earlier one parsed, so a watermark grown only
+		// from this attempt's rows would sit under them and every later scan
+		// would re-read them.
+		if resumed.newest > newest {
+			newest = resumed.newest
+		}
+	}
 
 	for {
 		select {
@@ -135,6 +203,11 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		// The limit caps the number of rows, not the history. An advancing
 		// short page can have older eligible rows after it. Stop here only
 		// when there can be no integer ID strictly between the two bounds.
+		// The page is committed with the cursor that points past it, so a scan
+		// that dies here resumes at the next page rather than at the top.
+		if err := m.saveResumeCursor(peerKey, lastID, minID, newest); err != nil {
+			return scanned, err
+		}
 		if lastID-minID == 1 {
 			break
 		}
@@ -150,10 +223,59 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		}
 	}
 
-	if err := m.st.SetScanWatermark(peerKey, newest, scanned, true); err != nil {
+	// The channel has been read to its beginning, so there is nothing to resume.
+	// The watermark and the clear are one commit: a cursor left behind by a
+	// crash between them would start the next scan at a floor the committed
+	// watermark has moved past.
+	if err := m.st.FinishVaultScan(peerKey, newest, scanned, scanCursorKey(peerKey)); err != nil {
 		return scanned, err
 	}
 	return scanned, nil
+}
+
+// HasScanCheckpoint reports whether this channel has a durable place to resume
+// from. It is what makes a scan that ran out of budget a pause rather than a
+// failure: the work is saved, so there is something to continue.
+func (m *Manager) HasScanCheckpoint(peerKey string) bool {
+	_, ok := m.resumeCursor(peerKey)
+	return ok
+}
+
+// scanCursor is where an unfinished scan stopped: the id to continue below, the
+// floor it was walking to, and the highest id the sequence of attempts has read.
+// A cursor whose floor is not the committed watermark is stale - a scan finished
+// after it was written - and is ignored rather than resumed.
+// The last of those is what keeps the finished scan's watermark honest, so a
+// channel read across two attempts is not re-read on every scan after it.
+type scanCursor struct {
+	offset int
+	minID  int
+	newest int
+}
+
+func scanCursorKey(peerKey string) string { return "vault-scan-cursor:" + peerKey }
+
+func (m *Manager) resumeCursor(peerKey string) (scanCursor, bool) {
+	raw, ok := m.st.GetKV(scanCursorKey(peerKey))
+	if !ok || raw == "" {
+		return scanCursor{}, false
+	}
+	parts := strings.Split(raw, ":")
+	if len(parts) != 3 {
+		return scanCursor{}, false
+	}
+	o, err1 := strconv.Atoi(parts[0])
+	n, err2 := strconv.Atoi(parts[1])
+	top, err3 := strconv.Atoi(parts[2])
+	if err1 != nil || err2 != nil || err3 != nil || o <= 0 {
+		return scanCursor{}, false
+	}
+	return scanCursor{offset: o, minID: n, newest: top}, true
+}
+
+func (m *Manager) saveResumeCursor(peerKey string, offset, minID, newest int) error {
+	raw := strconv.Itoa(offset) + ":" + strconv.Itoa(minID) + ":" + strconv.Itoa(newest)
+	return m.st.PutKV(scanCursorKey(peerKey), raw)
 }
 
 // vaultHistoryRows preserves the raw page slots: service or empty entries

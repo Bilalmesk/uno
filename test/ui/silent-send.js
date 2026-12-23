@@ -42,7 +42,7 @@ const puppeteer = require('puppeteer-core');
       await page.goto(process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1', { waitUntil: 'networkidle2' });
       await page.waitForSelector('.msg');
 
-      const pressed = () => page.$eval('#btn-silent', (el) => el.getAttribute('aria-pressed'));
+      const pressed = () => page.$eval('#btn-silent', (el) => el.getAttribute('aria-checked'));
       const title = () => page.$eval('#btn-silent', (el) => el.getAttribute('title'));
       const sends = () => page.evaluate(() => window.sent.length);
       const lastSend = () => page.evaluate(() => window.sent[window.sent.length - 1] || null);
@@ -64,6 +64,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal((await lastSend()).silent, false, 'a message sent with the mode off is not silent');
 
       // Turned on, it stays on and every send carries the flag.
+      if (!(await page.$eval('#attach-menu', (el) => !el.hidden))) await page.click('#btn-plus');
       await page.click('#btn-silent');
       assert.equal(await pressed(), 'true', 'the button shows the mode is on');
       assert.equal(await title(), sendingLabel, 'the label says what the next send will do');
@@ -86,6 +87,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal((await lastSend()).silent, true, 'a retried silent message stays silent');
 
       // Off again, and the flag goes with it.
+      if (!(await page.$eval('#attach-menu', (el) => !el.hidden))) await page.click('#btn-plus');
       await page.click('#btn-silent');
       assert.equal(await pressed(), 'false');
       assert.equal(await title(), silentLabel);
@@ -105,10 +107,12 @@ const puppeteer = require('puppeteer-core');
         await page.waitForFunction((n) => window.uploads.length > n, {}, before);
         return (await uploads()).pop();
       };
+      if (!(await page.$eval('#attach-menu', (el) => !el.hidden))) await page.click('#btn-plus');
       await page.click('#btn-silent');
       assert.equal(await pressed(), 'true', 'the mode is on for the attachment half');
       const quietFile = await attach();
       assert.equal(quietFile.silent, '1', 'an attachment sent with the mode on carries the flag');
+      if (!(await page.$eval('#attach-menu', (el) => !el.hidden))) await page.click('#btn-plus');
       await page.click('#btn-silent');
       assert.equal(await pressed(), 'false', 'the mode is off again for the ordinary attachment');
       const loudFile = await attach();

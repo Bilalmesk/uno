@@ -10,7 +10,7 @@ const puppeteer = require('puppeteer-core');
     const page = await browser.newPage();
     await page.setViewport({ width: 385, height: 740, deviceScaleFactor: 1.5 });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
-    await page.waitForSelector('#btn-attach', { visible: true });
+    await page.waitForSelector('#btn-plus', { visible: true });
     await page.evaluate(() => {
       window.attempts = [];
       window.readyFile = () => reviewAttachment(new File(['0123456789'], 'example.bin'), attachmentTarget());

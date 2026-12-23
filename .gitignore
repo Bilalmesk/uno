@@ -27,3 +27,6 @@ __pycache__/
 .go/
 .gopath/
 .browsers/
+
+# a clone of this repository inside it is not project content
+origin/

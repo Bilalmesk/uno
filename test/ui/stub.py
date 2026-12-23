@@ -149,7 +149,9 @@ MESSAGES = [
   # A video and a voice note, so playback is exercised: the card has to turn
   # into a real player, and the player has to load the URL the core hands out.
   msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4", "thumb_type": "m"}'),
-  msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2}'),
+  # A voice note arrives with the envelope its sender measured, so this one
+  # carries one: the shape on the bubble is these bytes, not a drawing.
+  msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2, "waveform": "AQYMEhYaHR8fHhwZFRAKBAIIDhMXGx0fHx4bGBQOCQMECg8UGRweHx8dGhcSDQcBBQsRFhodHh8eHBoVEQsF"}'),
 ]
 
 # The quote jump's fixture: a long history served in pages, a reply whose
@@ -696,7 +698,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
-            return self._json({'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
+            return self._json({'caps': {'voice': True},
+             'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
@@ -874,6 +877,49 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             read_inbox = 600 if MODE == 'app-unread' else 404
             return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": read_inbox})
+        if p == '/api/stickers':
+            # The packs the account has installed. Two of them, in Telegram's
+            # order, so the strip has something to switch between.
+            return self._json({"packs": [
+                {"id": 7001, "title": "Course cats", "count": 3},
+                {"id": 7002, "title": "Long pack name for the strip", "count": 2},
+            ]})
+        if p == '/api/sticker-set':
+            query = parse_qs(urlparse(self.path).query)
+            want = (query.get('set') or [''])[0]
+            STATS.setdefault("sticker_sets", []).append(want)
+            if want == '7001':
+                docs = [
+                    {"doc": 9001, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": 9002, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F44D"},
+                    {"doc": 9003, "w": 512, "h": 512, "mime": "application/x-tgsticker", "alt": "\U0001F525"},
+                ]
+            elif want == '7002':
+                docs = [
+                    {"doc": 9101, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": 9102, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                ]
+            else:
+                self.send_response(404); self.end_headers()
+                self.wfile.write(b'{"error":"that sticker pack is not installed"}')
+                return
+            return self._json({"stickers": docs})
+        if p == '/api/sticker':
+            # Pictures by document id, in the batch the page is meant to ask in.
+            query = parse_qs(urlparse(self.path).query)
+            ids = [i for i in (query.get('doc') or [''])[0].split(',') if i]
+            STATS.setdefault("sticker_requests", []).append(ids)
+            png = base64.b64encode(_make_png(96, 96)).decode()
+            out = {}
+            for doc in ids:
+                if doc == '9003':
+                    # An animated sticker with no thumbnail: the core refuses
+                    # it and the cell stays empty rather than drawing a lottie
+                    # file as a picture.
+                    out[doc] = {"error": "this sticker has no preview"}
+                    continue
+                out[doc] = {"mime": "image/png", "size": 0, "data": png}
+            return self._json({"stickers": out, "deferred": []})
         if p == '/api/emoji':
             # The core answers by document id; two ids in one request is the
             # batch the page is supposed to make.
@@ -1135,6 +1181,26 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 pass
             return self._json({"ok": True})
+        if route == '/api/send-sticker':
+            body = {}
+            try:
+                body = json.loads(raw or b'{}')
+            except Exception:
+                pass
+            STATS.setdefault("stickers_sent", []).append(body)
+            if os.environ.get("STICKER_MODE") == "fail":
+                self.send_response(502); self.end_headers()
+                self.wfile.write(b'{"error":"Telegram refused the sticker."}')
+                return
+            peer = body.get("peer") or ""
+            doc = body.get("doc") or 0
+            n = STATS.setdefault("sent", 0) + 1
+            STATS["sent"] = n
+            return self._json({"message": {
+                "msg_id": 70000 + n, "peer_key": peer, "sender_key": "user:5012345678",
+                "text": "", "ts": int(_t.time()), "out": True, "silent": bool(body.get("silent")),
+                "media_kind": "sticker", "media_json": '{"sticker_id":%d}' % doc,
+            }})
         if route == '/api/send':
             # SEND_MODE: "settle" answers after a pause with the message the
             # server stored; "silent" answers with no message at all, the case

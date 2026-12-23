@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 
 (async () => {
   const b = await puppeteer.launch({
@@ -90,14 +91,23 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#update-details-notes li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
     assert.equal(await page.$$eval('#update-details-notes h4', els => getComputedStyle(els[2]).direction), 'rtl');
     await page.setViewport({ width: 360, height: 480 });
-    assert.ok(await page.$eval('#update-details', el => el.scrollWidth <= el.clientWidth));
+    const details = await overflow(page, '#update-details');
+    assert.equal(details.horizontal, false, JSON.stringify(details));
     await page.setViewport({ width: 800, height: 600 });
     await page.keyboard.press('Escape');
     await page.reload({ waitUntil: 'networkidle2' });
     assert.ok(await page.$eval('#update-notice', el => el.hidden));
     assert.ok(requested.includes('installed'));
     // The daily check has an off switch, and it is on until someone turns it off.
-    await page.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
     await page.waitForSelector('#update-auto', { visible: true });
     const auto = () => page.$eval('#update-auto', (el) => el.checked);
@@ -108,7 +118,15 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => localStorage.getItem('uno-release-auto')), '0');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg');
-    await page.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
     await page.waitForSelector('#update-auto', { visible: true });
     assert.equal(await auto(), false, 'turning the daily check off must survive a reload');
@@ -151,7 +169,15 @@ const puppeteer = require('puppeteer-core');
     await beginCheck();
     await page.keyboard.press('Escape');
     await page.waitForSelector('#settings:not([open])');
-    await page.click('#btn-settings');
+          // Reading view below 900 hides the sidebar and the gear on it: back first.
+      if (await page.evaluate(() => {
+        const gear = document.querySelector('#btn-settings');
+        return !!gear && gear.getBoundingClientRect().width === 0;
+      })) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+      }
+      await page.click('#btn-settings');
     await page.click('#settings-tab-updates');
     const reopenFocus = await focused();
     await answerCheck('0.1.53');
@@ -209,6 +235,50 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.evaluate(() => window.updateTestOpened), 'https://github.com/Bilalmesk/uno/releases/tag/v0.1.56');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement.id === 'update-check');
+    // The update notice and the toast stack share one corner. Before this
+    // column existed, both were fixed at the same inset and a toast drew
+    // straight across "An update is ready. Restart to install it." - muting a
+    // chat while an update waits is an ordinary pair. Neither may cover the
+    // other, in either direction and at either width.
+    for (const lang of ['en', 'ar']) {
+      for (const width of [900, 420]) {
+        const stackPage = await b.newPage();
+        try {
+          await stackPage.setViewport({ width, height: 800 });
+          await stackPage.setRequestInterception(true);
+          stackPage.on('request', async (request) => {
+            const p = new URL(request.url()).pathname;
+            let body;
+            if (p === '/api/about') body = { name: 'Uno', version: '0.1.50' };
+            else if (p === '/api/updates/latest') body = { current: '0.1.50', available: { version: '0.1.51', notes: summaryNotes, url: 'https://example.invalid/' } };
+            else if (p === '/api/updates/current') body = { version: '0.1.50', notes: summaryNotes };
+            else return request.continue();
+            await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+          });
+          await stackPage.evaluateOnNewDocument(l => { localStorage.clear(); localStorage.setItem('uno-lang', l); }, lang);
+          await stackPage.goto(process.argv[2], { waitUntil: 'networkidle2' });
+          await stackPage.waitForSelector('#update-notice', { visible: true });
+          for (const kind of ['a toast', 'a catch-up toast']) {
+            const rects = await stackPage.evaluate((k) => {
+              document.querySelector('#toasts').replaceChildren();
+              if (k === 'a toast') toast('Chat muted');
+              else handleEvent('notice', { kind: 'catch-up-fallback', outcome: 'partial', text: 'raw server text must not be displayed' });
+              const notice = document.querySelector('#update-notice').getBoundingClientRect();
+              const el = document.querySelector('#toasts .toast');
+              if (!el) return { missing: true };
+              const t = el.getBoundingClientRect();
+              return { noticeTop: notice.top, noticeBottom: notice.bottom, toastTop: t.top, toastBottom: t.bottom };
+            }, kind);
+            assert.equal(rects.missing, undefined, `${lang}@${width}: ${kind} must be drawn with the update notice up`);
+            const overlaps = Math.min(rects.noticeBottom, rects.toastBottom) - Math.max(rects.noticeTop, rects.toastTop);
+            assert.ok(overlaps <= 0.5,
+              `${lang}@${width}: ${kind} must not cover the update notice, notice ${rects.noticeTop}-${rects.noticeBottom} toast ${rects.toastTop}-${rects.toastBottom}`);
+            assert.ok(rects.toastTop >= rects.noticeBottom - 0.5,
+              `${lang}@${width}: ${kind} must sit under the update notice in the corner stack, notice ${rects.noticeTop}-${rects.noticeBottom} toast ${rects.toastTop}-${rects.toastBottom}`);
+          }
+        } finally { await stackPage.close(); }
+      }
+    }
     console.log('Update notices: marked release summary, safe release links, saved preference, retired Settings requests and keyboard return focus passed.');
   } finally { await b.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -8,7 +8,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.75" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
+  <Package Name="Uno" Manufacturer="Bilal" Version="0.1.79" UpgradeCode="8f2f7f4e-3f2a-4a1c-9d3e-6f1b2c4d5e70" Scope="perUser">
     <!-- Install the new product before removing the old one. Keep the
          UnoSession component GUID and registry key path stable across versions:
          its uninstall-only file removals must not run on a shared component
@@ -33,15 +33,39 @@
          rules below stay as the fallback for a build that does not answer. -->
     <CustomAction Id="AskUnoToQuit" FileRef="UnoShellExeFile" ExeCommand="--quit"
                   Execute="immediate" Impersonate="yes" Return="ignore" />
+    <!-- A process that is closed is not the same as a file that can be deleted:
+         Windows will not remove an executable that is still mapped, the
+         installer treats that as a warning, and an uninstall can report success
+         with the shell left on disk. The app is asked to leave above; this is
+         the backstop for when it does not - it waits, bounded, for the app's own
+         processes to be gone, and ends what is left.
+         Return="ignore": the wait is a backstop, not a gate. It cannot abort an
+         uninstall, because its bound expiring says nothing about why - an
+         antivirus, an ACL, a profile that never logged in - and the failure it
+         would raise would name the app when the truth is elsewhere. The file
+         removal is the gate that knows: it fails on the real path with the real
+         reason, and that is the failure worth reporting. -->
+    <CustomAction Id="WaitUnoExit" BinaryRef="UnoSessionCleanupBinary"
+                  ExeCommand="--wait-exit &quot;[INSTALLFOLDER]&quot;"
+                  Execute="immediate" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="RemoveUnoAccountSessions" After="RemoveFiles"
               Condition='Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
-      <!-- On a major upgrade the new package sees Installed as false, so the
-           condition cannot be Installed: it runs for an install or an upgrade
-           and is skipped for a plain uninstall, where the close rules below
-           are enough. A fresh install finds no exe to run, which is ignored. -->
-      <Custom Action="AskUnoToQuit" Before="InstallValidate"
-              Condition='NOT (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE)' />
+      <!-- Asked on every path, including a plain uninstall. Leaving that one out
+           is why the shell was still running when the files were removed: the
+           app was never told to leave, CloseApplication did not end it, and the
+           uninstall finished with uno-shell.exe still installed. A fresh install
+           finds no exe to run, which is ignored. -->
+      <Custom Action="AskUnoToQuit" Before="InstallValidate" />
+      <!-- One row, because the InstallExecuteSequence table is keyed by the
+           action name: an action appears once, and two declarations of it are
+           what WiX refused with WIX0170. It sits after InstallValidate - where
+           the app has been asked to leave - and before both InstallFiles, which
+           writes over a mapped exe on an upgrade, and RemoveFiles, which removes
+           one on an uninstall. WIX_UPGRADE_DETECTED is the installing package's
+           own view of a major upgrade. -->
+      <Custom Action="WaitUnoExit" After="InstallValidate"
+              Condition='REMOVE="ALL" OR WIX_UPGRADE_DETECTED OR Installed' />
     </InstallExecuteSequence>
 
     <!-- A real wizard: welcome, licence, setup type, the folder to install

@@ -252,6 +252,40 @@ class AuditNormalisation(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("the release-path job windows", result.stderr)
 
+    def test_the_manifest_may_wait_for_the_probe_only_with_its_marker(self):
+        # The microphone probe is a gate only if the release waits for it. That is
+        # a change to a frozen job, so it is allowed by its marker - and the
+        # exemption has to be load-bearing: delete the marker, keep the needs
+        # change, and the audit must refuse. A marker that is not required is a
+        # comment, not a key.
+        with_marker = WORKFLOW.replace(
+            "  manifest:\n    name: The release manifest names the commit and the hashes",
+            "  manifest:\n    # freeze-repair: manifest-needs-mic-probe\n"
+            "    name: The release manifest names the commit and the hashes")
+        self.assertNotEqual(with_marker, WORKFLOW, "the fixture's manifest job moved; fix this case")
+        marked = with_marker.replace(
+            "    needs: [windows, setup-ui, setup-window]",
+            "    needs: [windows, setup-ui, setup-window, mic-probe]")
+        # Both replacements are asserted, because either one silently not
+        # applying would leave this case green while testing nothing: without
+        # the marker there is no exemption to prove load-bearing, and without
+        # the needs change there is no change to exempt.
+        self.assertNotEqual(marked, with_marker, "the fixture's manifest needs line moved; fix this case")
+        self.write(marked)
+        allowed = self.commit("wait for the probe, with the marker")
+        result = self.audit(self.first, allowed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("manifest-needs-mic-probe", result.stdout)
+
+        # Same change, marker deleted.
+        without_marker = marked.replace("    # freeze-repair: manifest-needs-mic-probe\n", "")
+        self.assertNotEqual(without_marker, marked, "the marker line moved; fix this case")
+        self.write(without_marker)
+        unmarked = self.commit("drop the marker")
+        refused = self.audit(allowed, unmarked)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn("the release-path job manifest", refused.stderr)
+
     def test_a_job_off_the_release_path_may_change_and_is_named(self):
         # The guard is about the release path. A harness job that is not on it
         # may be fixed, and the log has to say which job changed and why that is
@@ -264,6 +298,21 @@ class AuditNormalisation(unittest.TestCase):
         self.assertIn("Workflow job format changed", result.stdout)
         self.assertIn("not on the release path", result.stdout)
         self.assertIn("Release path frozen, job by job", result.stdout)
+
+    def test_a_comment_above_a_job_belongs_to_that_job_not_the_one_before(self):
+        # A comment sits above the job it describes, so it lands at the end of the
+        # block before it. The job above `format` here is `audit`, which is on the
+        # release path and frozen: before this case existed, rewording the comment
+        # failed the audit as if the frozen job had been edited.
+        self.write(WORKFLOW.replace(
+            "  format:\n",
+            "  # Formatting runs on every push, before anything is built.\n  format:\n"))
+        edited = self.commit("document the format job")
+        result = self.audit(self.first, edited)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Nothing about a job changed: the comment belongs to format's block, and
+        # with the split fixed it is the same on both sides.
+        self.assertNotIn("Workflow job audit changed", result.stdout)
 
     def test_a_new_job_may_be_added(self):
         self.write(WORKFLOW + """  extra:
@@ -363,6 +412,80 @@ class AuditNormalisation(unittest.TestCase):
         result = self.audit(self.first, edited)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("release-path job installer-upgrade-predecessor", result.stderr)
+
+    def test_the_pipe_job_may_not_change_without_its_marker(self):
+        # The pipe job photographs the packaged window, so it is on the release
+        # path. A change to it with no marker is the edit the freeze exists to
+        # stop, and it has to say which job.
+        self.write(WORKFLOW.replace(
+            "    name: The shell's own picture path is exercised",
+            "    name: The shell's own picture path is exercised (edited)"))
+        edited = self.commit("ci: edit the pipe job")
+        result = self.audit(self.first, edited)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job pipe", result.stderr)
+
+    def test_the_tree_that_installs_the_arabic_capture_may_change_the_pipe_job_once(self):
+        # The second repair on one frozen job: the Arabic picture is taken by the
+        # same job, so the exemption is per marker and the tree that installs it
+        # is allowed through - named in the log, not passed silently.
+        marked = WORKFLOW.replace(
+            "  pipe:\n    name: The shell's own picture path is exercised",
+            "  pipe:\n    # freeze-repair: pipe-arabic-capture\n"
+            "    name: The shell's own picture path is exercised")
+        self.write(marked)
+        installed = self.commit("ci: photograph the packaged window in Arabic")
+        result = self.audit(self.first, installed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pipe-arabic-capture", result.stdout)
+        # One repair, one tree: once the baseline carries the marker, the next
+        # edit to the same job is red again rather than exempt forever.
+        self.write(marked.replace(
+            "    needs: shell\n", "    timeout-minutes: 25\n    needs: shell\n"))
+        later = self.commit("ci: edit the pipe job after the repair landed")
+        result = self.audit(installed, later)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job pipe", result.stderr)
+
+    def test_a_job_may_carry_more_than_one_repair_and_each_is_its_own_hole(self):
+        # The first repair is already in the baseline. A tree that carries both
+        # markers is allowed by the second one, and the log still names the entry
+        # it matched - a dict that quietly replaced the first repair would lose
+        # the record of it, so the entry names both.
+        first = WORKFLOW.replace(
+            "  pipe:\n    name: The shell's own picture path is exercised",
+            "  pipe:\n    # freeze-repair: pipe-screenshots\n"
+            "    name: The shell's own picture path is exercised")
+        self.write(first)
+        first_repair = self.commit("ci: photograph the packaged window")
+        second_text = first.replace(
+            "    # freeze-repair: pipe-screenshots\n",
+            "    # freeze-repair: pipe-screenshots\n"
+            "    # freeze-repair: pipe-arabic-capture\n").replace(
+            "    needs: shell\n", "    timeout-minutes: 25\n    needs: shell\n")
+        self.write(second_text)
+        second = self.commit("ci: photograph it in Arabic too")
+        result = self.audit(first_repair, second)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pipe-arabic-capture", result.stdout)
+        # The first marker is in the baseline, so it is not what allowed this.
+        self.assertNotIn("pipe-screenshots", result.stdout.split("Workflow comparison")[-1])
+        # And a third repair, which is the shape the tree that photographs the
+        # divider arrived in: two markers already landed, one more to name.
+        self.write(second_text.replace(
+            "    # freeze-repair: pipe-arabic-capture\n",
+            "    # freeze-repair: pipe-arabic-capture\n"
+            "    # freeze-repair: pipe-arabic-divider\n").replace(
+            "    timeout-minutes: 25\n", "    timeout-minutes: 30\n"))
+        third = self.commit("ci: photograph the divider too")
+        result = self.audit(second, third)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pipe-arabic-divider", result.stdout)
+        # The two earlier markers are in the baseline now, so neither is what
+        # allowed this one.
+        tail = result.stdout.split("Workflow comparison")[-1]
+        self.assertNotIn("pipe-screenshots", tail)
+        self.assertNotIn("pipe-arabic-capture", tail)
 
     def test_a_frozen_job_is_never_reported_as_an_allowed_change(self):
         # A release bump touches a frozen job's artifact filenames. That has to

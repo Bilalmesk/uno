@@ -79,7 +79,10 @@ function serve() {
   return { server };
 }
 
-const badge = (page, tab) => page.$eval(`#folders [data-folder="${tab}"] .folder-badge`, (el) => (el.hidden ? null : el.textContent.trim()));
+// The count column is fixed now, so an empty badge keeps its space with
+// visibility rather than the hidden attribute: read it the way it is drawn.
+const badge = (page, tab) => page.$eval(`#folders [data-folder="${tab}"] .folder-badge`,
+  (el) => (getComputedStyle(el).visibility === 'hidden' ? null : el.textContent.trim()));
 const rowBadges = (page) => page.$$eval('#chatlist .row[data-peer]', (els) => els.reduce((acc, el) => {
   const b = el.querySelector('.badge');
   acc[el.dataset.peer] = b ? b.textContent.trim() : null;

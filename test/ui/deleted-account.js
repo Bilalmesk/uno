@@ -80,8 +80,14 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('.hit[data-peer="user:10"] .hit-title', n => n.textContent), 'Unclassified fixture');
       await page.keyboard.press('Escape');
 
-      // A compact reading pane hides the list. The real Back button exposes it.
-      await page.click('[data-nav="chats"]');
+      // A compact reading pane hides the list and the sidebar, so the chat
+      // header's back control is the way out; at a wide width the sidebar is on
+      // screen and the folder you are already in does the same job.
+      if (await page.$eval('#chat-back', el => getComputedStyle(el).display !== 'none')) {
+        await page.click('#chat-back');
+      } else {
+        await page.$eval('#folders .chip.active', el => el.click());
+      }
       await page.click('.row[data-peer="chat:19"]');
       await page.waitForSelector('.msg[data-id="803"]');
       await page.waitForFunction(() => !state.pendingHistory);

@@ -2,7 +2,10 @@
 // number out of the tab; the count stays in the chip's accessible name, and the
 // space the number held stays too, so a tab never shifts when the count changes.
 //
-// What has to be true: the badge is not painted, a pointer at its centre lands
+// What has to be true now: the sidebar draws the count in a fixed column, so the
+// badge is a painted box inside its row and a pointer at its centre lands on it.
+// The tab strip kept the number for assistive technology only; the redesign gives
+// every row a count, and the decision moved with it.
 // on something else, the name still carries the count in both languages, and
 // the chip's width does not move between a one-digit and a three-digit count.
 //
@@ -60,17 +63,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const withCount = drawn.filter((b) => !b.hidden && b.text);
       check(`the fixture draws a folder count (${lang})`, withCount.length > 0,
         JSON.stringify(drawn.map((b) => ({ text: b.text, hidden: b.hidden }))));
-      // Out of flow and clipped to nothing, the way a control is hidden from the
-      // eye but kept for assistive technology: a 1px box the clip removes.
-      const unpainted = (b) => {
+      // A real box in the row's count column, not the clipped 1px node the strip
+      // kept for screen readers.
+      const painted = (b) => {
         const [w, h] = String(b.box).split('x').map(Number);
-        return b.visibility === 'hidden' || b.opacity === '0' ||
-          (/inset\(50%\)/.test(b.clip || '') && w <= 1 && h <= 1);
+        return b.visibility !== 'hidden' && b.opacity !== '0' &&
+          !/inset\(50%\)/.test(b.clip || '') && w > 1 && h > 1;
       };
-      check(`no folder count is painted (${lang})`, drawn.every(unpainted),
+      check(`every drawn count is painted in its row (${lang})`, withCount.every(painted),
         JSON.stringify(drawn.map((b) => ({ visibility: b.visibility, clip: b.clip, box: b.box }))));
-      check(`a pointer at the count's centre lands on something else (${lang})`,
-        drawn.every((b) => !b.isBadge), JSON.stringify(drawn.map((b) => b.hit)));
+      check(`a pointer at the count's centre lands on the badge, inside the row (${lang})`,
+        drawn.every((b) => b.hidden || !b.text || b.isBadge), JSON.stringify(drawn.map((b) => b.hit)));
 
       const named = await page.evaluate(() => {
         return Array.from(document.querySelectorAll('#folders .chip')).map((chip) => {

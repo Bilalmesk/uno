@@ -48,7 +48,7 @@ func (s *Store) ConfirmReadThrough(ctx context.Context, key string, maxID int) (
 	// read_inbox. Repair only a proven boundary in this exact chat. An older
 	// receipt must not consume a newer cached row, even between insertion and
 	// TouchDialog. The composite (peer_key,msg_id) index bounds both checks.
-	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET unread=0, unread_mark=0, read_inbox=?2,
+	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET unread=0, unread_mark=0, unread_mentions=0, read_inbox=?2,
  read_provisional = CASE WHEN read_provisional < ?2 THEN ?2 ELSE read_provisional END,
  top_message=CASE WHEN top_message>2147483647 THEN ?2 ELSE top_message END
  WHERE peer_key=?1 AND (read_inbox<=?2 OR read_inbox>2147483647)
@@ -117,7 +117,9 @@ func (s *Store) ClearDialogHistory(key string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, unread_mentions = 0,
+	// The pin goes with the history: a bar left pointing at a message that no
+	// longer exists opens onto "this message is not in the cache".
+	if _, err := tx.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, unread_mentions = 0, pinned_message = 0,
 top_message = 0, read_inbox = 0, read_outbox = 0 WHERE peer_key = ?`, key); err != nil {
 		return err
 	}

@@ -105,7 +105,11 @@ jobs:
           $baseline = Join-Path $proof 'baseline-shell.exe'
           $candidate = Join-Path $proof 'candidate-shell.exe'
           Copy-Item $built $baseline
-          cargo build --locked --release --manifest-path shell/Cargo.toml --target-dir $target
+          # The candidate carries the probe's debugger only because this build
+          # asks for the feature: a shipped build is built without it and has no
+          # code path that can open a port, whatever its environment says. The
+          # baseline gets the same debugger from the patch above.
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir $target
           if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
           Copy-Item $built $candidate
           python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
@@ -205,8 +209,8 @@ jobs:
           $baseDir = Join-Path $proof 'base'
           $target = Join-Path $proof 'target'
           $out = Join-Path $proof 'result'
-          $candidate = Join-Path $env:RUNNER_TEMP 'uno-close-production-shell/uno-shell.exe'
-          if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Production shell artifact is missing' }
+          $shipped = Join-Path $env:RUNNER_TEMP 'uno-close-production-shell/uno-shell.exe'
+          if (-not (Test-Path -LiteralPath $shipped -PathType Leaf)) { throw 'Production shell artifact is missing' }
           New-Item -ItemType Directory -Path $proof | Out-Null
           git worktree add --detach $baseDir $base
           if ($LASTEXITCODE -ne 0) { throw 'Baseline checkout failed' }
@@ -232,6 +236,16 @@ jobs:
           $built = Join-Path $target 'release/uno-shell.exe'
           $baseline = Join-Path $proof 'baseline-shell.exe'
           Copy-Item $built $baseline
+          # The shipped artifact cannot be driven any more, by design: the
+          # probe's debugger is compiled only with the `probe` feature, which no
+          # shipped build enables, so a release binary has no port to talk to.
+          # The candidate is the same commit built with the feature on - the
+          # code under test is identical and only the debugger is added - and
+          # the shipped binary is checked separately by release-without-probe.
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir $target
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate shell failed to build' }
+          $candidate = Join-Path $proof 'candidate-shell.exe'
+          Copy-Item (Join-Path $target 'release/uno-shell.exe') $candidate
           python test/windows/close-prompt/verify.py --root $PWD --baseline $baseline --candidate $candidate --baseline-sha $base --candidate-sha $head --out $out --execute
           $code = $LASTEXITCODE
           $result = Join-Path $out 'close-results.json'
@@ -248,9 +262,13 @@ jobs:
             throw 'The Windows close probe exited cleanly but did not write its result'
           }
           if ($code -eq 0) {
-            python test/windows/close-prompt/production_proof.py --proof $result --production-shell $candidate --baseline-source $base --candidate-source $head
+            # The proof is told both binaries: the one the cases ran on, and the
+            # one that ships. They are different files by design - the shipped
+            # artifact has no debugger to drive - so the proof names each by
+            # digest and refuses to let them be confused.
+            python test/windows/close-prompt/production_proof.py --proof $result --production-shell $shipped --executed-shell $candidate --cargo-lock shell/Cargo.lock --baseline-source $base --candidate-source $head
             if ($LASTEXITCODE -ne 0) { throw 'No complete native close proof for the current-run production shell' }
-            Write-Host "Verified uno-shell artifact from workflow run $env:GITHUB_RUN_ID (probe attempt $env:GITHUB_RUN_ATTEMPT)"
+            Write-Host "Native close proof: the eleven cases ran on the probe build of $head; the artifact from workflow run $env:GITHUB_RUN_ID (probe attempt $env:GITHUB_RUN_ATTEMPT) was recorded by digest and was not executed"
             'executed=true' >> $env:GITHUB_OUTPUT
           }
           exit $code
@@ -328,13 +346,13 @@ jobs:
           wix extension add -g WixToolset.UI.wixext/4.0.5
           wix extension add -g WixToolset.Util.wixext/4.0.5
       - name: Build the MSI
-        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.75-x64.msi
+        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.79-x64.msi
       # The bootstrapper is the file users are meant to take: one exe that
       # installs the MSI and draws its own setup window.
       - name: Install the bootstrapper extension
         run: wix extension add -g WixToolset.Bal.wixext/4.0.5
       - name: Build the bootstrapper
-        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.75.exe
+        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.79.exe
       # The setup exe is what a person downloads, so its icon is the first thing
       # they see. The released 0.1.60 bootstrapper did carry all nine frames, and
       # a report that it did not is worth answering with bytes rather than a
@@ -469,8 +487,8 @@ jobs:
           name: uno-windows-x64
           path: |
             dist/uno.exe
-            dist/uno-0.1.75-x64.msi
-            dist/Uno-Setup-0.1.75.exe
+            dist/uno-0.1.79-x64.msi
+            dist/Uno-Setup-0.1.79.exe
           retention-days: 7
 
   installer:
@@ -488,7 +506,7 @@ jobs:
       - name: Install with the setup exe and check the result
         shell: pwsh
         run: |
-          $exe = "dist\Uno-Setup-0.1.75.exe"
+          $exe = "dist\Uno-Setup-0.1.79.exe"
           if (-not (Test-Path $exe)) { Write-Error "the setup exe was not built"; exit 1 }
           $log = "$env:TEMP\uno-bundle.log"
           $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList "/quiet","/log",$log -Wait -PassThru
@@ -609,14 +627,44 @@ jobs:
           )
           foreach ($file in $keep + $purge) { Set-Content -LiteralPath $file -Value 'synthetic' }
 
+          # freeze-repair: uninstall-precondition
           # Both processes running, so the uninstall has to close them itself.
+          # This waits for the app rather than sleeping at it: a fixed sleep is
+          # either longer than the app needs or shorter than it needs, and it
+          # cannot tell the difference between an app that started and one that
+          # did not. The wait starts false - neither process is known to be
+          # running - and ends true, and reaching the ceiling is a failure rather
+          # than permission to carry on.
           $shell = Start-Process -FilePath (Join-Path $dir "uno-shell.exe") -PassThru
-          Start-Sleep -Seconds 8
           Write-Host "started the app, pid $($shell.Id)"
+          $pollMs = 100
+          $startCeiling = [DateTime]::Now.AddSeconds(45)
+          $live = @()
+          while ([DateTime]::Now -lt $startCeiling) {
+            $live = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+            if (($live | Where-Object { $_.Name -eq 'uno-shell' }) -and ($live | Where-Object { $_.Name -eq 'uno' })) { break }
+            Start-Sleep -Milliseconds $pollMs
+          }
+
+          # Before uninstalling anything, prove there is something to close. A
+          # run where the app never finished starting also ends with zero
+          # surviving processes, and "the uninstall closed both" would then be a
+          # claim about a launch that never happened. Both are named, so the
+          # failure says which one is missing.
+          if (-not ($live | Where-Object { $_.Name -eq 'uno-shell' })) {
+            throw "the shell was not running within 45 s of starting it (polled every $pollMs ms), so nothing here would prove the uninstall closed it"
+          }
+          if (-not ($live | Where-Object { $_.Name -eq 'uno' })) {
+            throw "the shell's core was not running within 45 s of starting the shell (polled every $pollMs ms), so nothing here would prove the uninstall closed it"
+          }
+          Write-Host "before the uninstall: $(($live | ForEach-Object { "$($_.Name) pid $($_.Id)" }) -join ', ')"
 
           # The uninstall command is the bundle itself with a quoted path, so
           # it is run through cmd rather than split by hand.
           $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $cmd -Wait -PassThru
+          # The instant the command returned, taken here rather than after the
+          # file checks below: the message about the wait is about this moment.
+          $uninstallReturned = [DateTime]::Now
           Write-Host "uninstall exit code: $($proc.ExitCode)"
 
           $ok = $true
@@ -642,8 +690,59 @@ jobs:
           foreach ($file in $keep) {
             if ((Get-Content -LiteralPath $file -Raw).Trim() -ne 'synthetic') { throw "uninstall changed unrelated account data" }
           }
-          $left = Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue
-          if ($left) { Write-Error "an Uno process is still running after the uninstall: $($left.Name -join ', ')"; $ok = $false }
+          # A process that is gone and a process that has not finished going are
+          # different findings, and one sample cannot tell them apart. The
+          # uninstaller asks the running shell to quit through a helper that is
+          # itself uno-shell.exe and waits up to 20 seconds for it, so the check
+          # waits for the same window and prints how long it took.
+          # The uninstaller's courtesy quit is `uno-shell.exe --quit`, and it
+          # logs what it saw. Its exit code belongs to CloseApplication's
+          # decision, not to this check - a wedged app must not be able to block
+          # its own uninstall - but the information should not disappear with
+          # the process, so it is printed here either way.
+          $appLog = Join-Path $state "uno.log"
+          $quitLines = @()
+          if (Test-Path -LiteralPath $appLog) {
+            $quitLines = @(Select-String -LiteralPath $appLog -Pattern 'close: quit asked from outside' |
+              ForEach-Object { $_.Line })
+          }
+          if ($quitLines.Count -gt 0) {
+            Write-Host "the uninstaller's quit request logged: $($quitLines[-1])"
+          } else {
+            Write-Host "the uninstaller's quit helper left no line in $appLog; CloseApplication with TerminateProcess is the backstop that closed the app"
+          }
+
+          # Two different instants, and the message below is about the second:
+          # when the uninstall command returned. Subtracting StartTime measured
+          # the whole uninstall and reported it as a wait after the return.
+          $uninstallStarted = $proc.StartTime
+          $deadline = [DateTime]::Now.AddSeconds(30)
+          $left = @()
+          do {
+            $left = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+            if (-not $left) { break }
+            Start-Sleep -Milliseconds 250
+          } while ([DateTime]::Now -lt $deadline)
+          if ($left) {
+            foreach ($p in $left) {
+              $started = try { $p.StartTime.ToString('HH:mm:ss') } catch { 'unknown' }
+              $age = try { [int](([DateTime]::Now - $p.StartTime).TotalSeconds) } catch { -1 }
+              # A process started after the uninstall began is the quit helper,
+              # not the app that was supposed to be closed. Say which it is
+              # rather than leaving the next reader to guess.
+              $kind = if ($age -ge 0 -and $p.StartTime -ge $uninstallStarted) { 'started during the uninstall (the quit helper)' } else { 'was running before the uninstall' }
+              Write-Error "an Uno process is still running after the uninstall: $($p.Name) pid $($p.Id), started $started, $age s ago, $kind"
+            }
+            $ok = $false
+          } else {
+            $goneAt = [DateTime]::Now
+            # The granularity is printed with the number: the loop polls every
+            # 250 ms, so the figure is an upper bound on the wait rather than a
+            # measurement of it, and a reader who is not told that will read it as
+            # one - which already happened once on this PR.
+            Write-Host ("uninstall command returned at {0:HH:mm:ss.fff}, both Uno processes gone at {1:HH:mm:ss.fff}, {2} ms later (polled every 250 ms, so this is an upper bound)" -f `
+              $uninstallReturned, $goneAt, [int](($goneAt - $uninstallReturned).TotalMilliseconds))
+          }
           if (-not $ok) { exit 1 }
           Write-Host "the uninstall closed both processes, removed the session, and kept the settings"
 
@@ -1050,7 +1149,7 @@ jobs:
             return [Win]::ClickButton($hwnd, $b.Native)
           }
 
-          $exe = Resolve-Path "dist\Uno-Setup-0.1.75.exe"
+          $exe = Resolve-Path "dist\Uno-Setup-0.1.79.exe"
           # Exercise the actual setup bundle, not an already-installed shortcut.
           $proc = Start-Process -FilePath $exe -PassThru
           $hwnd = [IntPtr]::Zero
@@ -1248,6 +1347,21 @@ jobs:
   # with a stand-in core and real picture bytes, so the app's own picture route
   # is exercised on every build instead of being assumed.
   pipe:
+    # freeze-repair: pipe-screenshots
+    # freeze-repair: pipe-arabic-capture
+    # freeze-repair: pipe-arabic-divider
+    #
+    # This job now photographs the packaged window at two explicit sizes with the
+    # pointer moved away, because the four files it finally serves change the
+    # layout it renders. The repair is keyed to the marker above rather than to
+    # any sentence in the job, so improving the wording later cannot silently put
+    # this job back under byte comparison.
+    #
+    # It photographs it in Arabic too, on a second launch of the same binary,
+    # because every right-to-left harness in the tree serves the page from disk
+    # and the window the binary renders had never been seen in the language the
+    # user asked for first. That is the second marker: one repair, one hole, and
+    # each of them is compared against the baseline on its own.
     name: The shell's own picture path is exercised
     runs-on: windows-latest
     needs: shell
@@ -1290,11 +1404,24 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
           }
           "@
           [void][M]::SetForegroundWindow($proc.MainWindowHandle)
-          Start-Sleep -Seconds 1
-          [void][M]::SetCursorPos(150, 222)
+          # An explicit size rather than the runner's screen: a maximised window is
+          # as tall as the screen, and the taskbar covers the bottom of it, which is
+          # where the composer sits. Both pictures are taken at a height the whole
+          # window fits in, so nothing is hidden behind the taskbar in either.
+          # After Add-Type, because [M] does not exist until it runs.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 0, 0, 1000, 700, 0x0040)
+          Start-Sleep -Seconds 2
+          # The chat list now starts after the sidebar and is the width the page
+          # gives it: the divider was never served before, so this window used to
+          # lay out without it and 150 landed on the first chat. With the real
+          # layout the sidebar ends at about 190 and the list runs to about 510,
+          # so the click goes in the middle of the list rather than at a number
+          # that happened to work when a stylesheet was missing.
+          [void][M]::SetCursorPos(350, 222)
           [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
           [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
           $want = @("asked-avatar.txt", "asked-messages.txt", "asked-photo.txt")
@@ -1304,11 +1431,151 @@ jobs:
           }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
+          # The pointer is moved off the list before the picture: a hover highlight
+          # reads as a selection in a screenshot, and the next person should not have
+          # to ask which row is open. One capture, not two: the first version took a
+          # picture, then took another over the top of it without disposing the
+          # first bitmap.
+          [void][M]::SetCursorPos(990, 60)
+          Start-Sleep -Milliseconds 400
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\shots\pipe.png")
+          $g.Dispose(); $bmp.Dispose()
+          # The same window at a narrow width, because the four files that were
+          # never served include a divider and a stored chat-list width: the wide
+          # picture alone cannot say whether the narrow layout still holds.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 40, 40, 480, 720, 0x0040)
+          Start-Sleep -Seconds 3
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+          $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp2.Save("$PWD\shots\pipe-narrow.png")
+          $g2.Dispose(); $bmp2.Dispose()
+
+          # Arabic, on the same binary and the same stand-in core. Every
+          # right-to-left harness in the tree serves the page from disk, so the
+          # window the packaged app renders had never been photographed in
+          # Arabic at all - and the layout files that were finally served are
+          # exactly where a mirroring defect would hide. The shell seeds the
+          # page's language key from UNO_DEV_PROBE_LANG, which it reads only on a
+          # launch that is already a probe; this build carries no debugger, so
+          # the flag's only effect here is that seed. The log line below is the
+          # shell saying it did, and the job stops without it rather than
+          # shipping an English picture labelled Arabic.
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Wait-Process -Id $proc.Id -Timeout 20 -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Remove-Item -Force -Path (Join-Path $dir 'asked-*.txt') -ErrorAction SilentlyContinue
+          $env:UNO_DEV_PROBE = "1"
+          $env:UNO_DEV_PROBE_LANG = "ar"
+          $proc = Start-Process -FilePath "$dir\uno-shell.exe" -PassThru
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the Arabic window never showed"; exit 1 }
+          Start-Sleep -Seconds 6
+          if (-not (Select-String -Path $log -Pattern "probe: the page starts in 'ar'" -Quiet)) {
+            Write-Error "the shell did not seed the page's language, so this picture would be English"; exit 1
+          }
+          [void][M]::SetForegroundWindow($proc.MainWindowHandle)
+          # The same size as the English picture, at the same place, so the two
+          # can be compared side by side.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 0, 0, 1000, 700, 0x0040)
+          Start-Sleep -Seconds 2
+          # Which side the chat list is on is one of the things being
+          # photographed, so the click is not assumed to have moved with it: both
+          # candidates are tried, the marker is cleared before each one so the
+          # file that appears is the one that click caused, and the log says
+          # which point opened a chat. A page that reopened its last chat by
+          # itself needs no click at all, and says so rather than crediting one.
+          $photo = Join-Path $dir 'asked-photo.txt'
+          if (Test-Path $photo) {
+            Write-Host "arabic: the page reopened the last chat by itself, so no click was needed"
+          } else {
+            $opened = ""
+            foreach ($x in @(350, 650)) {
+              Remove-Item -Force -Path $photo -ErrorAction SilentlyContinue
+              [void][M]::SetCursorPos($x, 222)
+              [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+              [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+              for ($i = 0; $i -lt 20; $i++) {
+                Start-Sleep -Seconds 1
+                if (Test-Path $photo) { break }
+              }
+              if (Test-Path $photo) { $opened = "$($x),222"; break }
+            }
+            if (-not $opened) { Write-Error "the Arabic window never opened a chat"; exit 1 }
+            Write-Host "arabic: the first chat opened from a click at $opened"
+          }
+          # The pointer goes where the English picture puts it: the top of the
+          # rail, never a list row. In this direction the rail is on the right,
+          # so the same point is still off the list, and a layout that did not
+          # mirror puts it over the conversation header instead.
+          [void][M]::SetCursorPos(990, 60)
+          Start-Sleep -Milliseconds 400
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp3 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g3 = [System.Drawing.Graphics]::FromImage($bmp3)
+          $g3.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp3.Save("$PWD\shots\pipe-ar.png")
+          $g3.Dispose(); $bmp3.Dispose()
+
+          # The divider, which is the one part of the mirror a pointer-away
+          # picture cannot show: the handle is transparent until it is hovered or
+          # focused, so the picture above proves where the seam is and not where
+          # the handle is. The pointer goes on the seam - the chat list's physical
+          # left edge in this direction, which the layout puts about 492 px from
+          # the left in a 1000 px window - and the accent line that appears is the
+          # handle answering.
+          [void][M]::SetCursorPos(488, 400)
+          Start-Sleep -Milliseconds 500
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp5 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g5 = [System.Drawing.Graphics]::FromImage($bmp5)
+          $g5.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp5.Save("$PWD\shots\pipe-ar-divider.png")
+          $g5.Dispose(); $bmp5.Dispose()
+          # And the drag, which one picture cannot show at all: press on the
+          # handle, walk it 80 px towards the conversation, release, then
+          # photograph the window with the pointer taken away again. Dragging
+          # towards the conversation widens the chat list in this direction, which
+          # is the direction the harness already asserts with a pointer move; the
+          # pair is the evidence, because a drag that missed the handle would
+          # leave the seam exactly where it was and the second picture would say
+          # so.
+          [void][M]::SetCursorPos(488, 400)
+          [M]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+          for ($x = 488; $x -ge 408; $x -= 8) {
+            [void][M]::SetCursorPos($x, 400)
+            Start-Sleep -Milliseconds 40
+          }
+          [M]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep -Milliseconds 600
+          [void][M]::SetCursorPos(990, 60)
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp6 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g6 = [System.Drawing.Graphics]::FromImage($bmp6)
+          $g6.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp6.Save("$PWD\shots\pipe-ar-divider-drag.png")
+          $g6.Dispose(); $bmp6.Dispose()
+          # Narrow, and 700 tall so the whole window sits above the taskbar: the
+          # composer at the bottom is the part of the mirrored layout this
+          # picture exists to show.
+          [void][M]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, 40, 10, 480, 700, 0x0040)
+          Start-Sleep -Seconds 3
+          [void][M]::SetCursorPos(990, 60)
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp4 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g4 = [System.Drawing.Graphics]::FromImage($bmp4)
+          $g4.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp4.Save("$PWD\shots\pipe-ar-narrow.png")
+          $g4.Dispose(); $bmp4.Dispose()
           Write-Host "--- app log ---"
           if (Test-Path $log) { Get-Content $log | Select-Object -Last 20 }
           $ok = $true
@@ -1316,7 +1583,7 @@ jobs:
             if (-not (Test-Path (Join-Path $dir $f))) { Write-Error "the page never asked the core for $f"; $ok = $false }
           }
           if (-not $ok) { exit 1 }
-          Write-Host "the page asked the core for a profile picture and for a photo, over the shell's own pipe"
+          Write-Host "the page asked the core for a profile picture and for a photo, over the shell's own pipe, in English and in Arabic"
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: always()
@@ -1327,8 +1594,12 @@ jobs:
           if-no-files-found: ignore
 
   harness:
-    name: The interface is exercised, not just compiled
+    name: The interface is exercised, not just compiled (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -1343,17 +1614,45 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
           SHOT_DIR: ${{ github.workspace }}/shots
+          # Each shard runs every third registered harness. On its own runner it
+          # needs no port offset; PORT_BASE is there for running two shards on
+          # one machine.
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: 3
         run: |
           mkdir -p shots
           bash test/ui/run-all.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: harness-screenshots
+          name: harness-screenshots-${{ matrix.shard }}
           path: |
             shots/*.png
           retention-days: 7
           if-no-files-found: ignore
+
+  # One required check for the release gate: every shard must pass, and the
+  # gate's name does not change when the shard count does.
+  harness-gate:
+    name: The interface is exercised, not just compiled
+    runs-on: ubuntu-latest
+    needs: harness
+    # Without this the gate is skipped when a shard fails, and a skipped required
+    # check is accepted by branch protection: the check that carries the release
+    # gate's name could never report a failure. `always()` makes it run whatever
+    # the shards did, and the step turns anything but success into a failure.
+    if: always()
+    steps:
+      - name: Every shard passed
+        shell: bash
+        env:
+          SHARDS: ${{ needs.harness.result }}
+        run: |
+          if [ "$SHARDS" != "success" ]; then
+            echo "the interface shards did not all pass: $SHARDS"
+            exit 1
+          fi
+          echo "all interface shards passed"
 
   launch:
     name: The installed app starts and talks to its core
@@ -1399,7 +1698,7 @@ jobs:
       - name: Install quietly
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.75.exe") -ArgumentList "/quiet" -Wait -PassThru
+          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.79.exe") -ArgumentList "/quiet" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
       - name: Start the app and check it came up
         shell: pwsh
@@ -1624,6 +1923,160 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  mic-probe:
+    # The browser harnesses fake capture, so they cannot say whether WebView2
+    # ever lets the page have a device. This runs the real page in the probe
+    # build and records from a synthetic microphone.
+    #
+    # The control is the same tree with one line removed - the call that installs
+    # the permission policy - rather than the head before the handler existed.
+    # That head differs in more ways than the handler, so a red there would not
+    # say which difference mattered; this isolates the one line under test, and
+    # it has to fail for the probe to mean anything.
+    name: The microphone works in the built shell
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: The verdict itself, before any microphone
+        working-directory: test/windows/mic-probe
+        run: python -m unittest test_verify.py
+      - name: Build the probe shell
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-mic
+          if ($LASTEXITCODE -ne 0) { throw 'the probe shell failed to build' }
+          New-Item -ItemType Directory -Force -Path out/candidate | Out-Null
+          # A probe that could not ask the page is a fact about the runner, not
+          # about the build: the harness verdict means the debugger or the
+          # document never came up. That one gets a second attempt, once, and the
+          # attempt count goes into the summary so a retried run says it was
+          # retried rather than looking like a first-time pass. Everything else -
+          # a refusal, no device, no bytes, a device left running - is a result
+          # and is not retried.
+          $attempt = 0
+          $why = 'none'
+          while ($true) {
+            $attempt++
+            python test/windows/mic-probe/mic_probe.py --root $PWD --shell (Join-Path $PWD 'target-mic/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/candidate --expect audio --execute
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { break }
+            $why = 'unknown'
+            if (Test-Path 'out/candidate/mic-probe.json') {
+              $probe = Get-Content -LiteralPath 'out/candidate/mic-probe.json' -Raw | ConvertFrom-Json
+              if ($probe.outcome) { $why = $probe.outcome }
+            }
+            if ($why -ne 'harness' -or $attempt -ge 2) { break }
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "The probe could not ask the page on attempt $attempt (harness), so it ran once more."
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Mic probe: $attempt attempt(s), outcome code $why."
+          if ($code -ne 0) { throw "the microphone does not work in the built shell (outcome $why after $attempt attempt(s))" }
+      - name: Build the control with the permission policy removed, and expect it to fail
+        shell: pwsh
+        run: |
+          $f = 'shell/src/main.rs'
+          $text = Get-Content -LiteralPath $f -Raw
+          $removed = $text -replace '(?m)^[ \t]*install_permission_policy\(&webview\);\r?\n', ''
+          if ($removed -eq $text) { throw 'the permission policy call was not found, so the control would not be a control' }
+          Set-Content -LiteralPath $f -Value $removed -NoNewline
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-control
+          if ($LASTEXITCODE -ne 0) { throw 'the control shell failed to build' }
+          New-Item -ItemType Directory -Force -Path out/control | Out-Null
+          # The control gets the candidate's policy, for the candidate's reason.
+          # A control that could not ask the page is a fact about the runner -
+          # the debugger or the document never came up - and failing the release
+          # on it is exactly what the retry above exists to prevent. Only
+          # 'harness' is retried, once, and the attempt count is written down so
+          # a retried run does not read as a first-time pass. Everything else is
+          # a result: a control that recorded, or that hung where a refusal was
+          # expected, is a fact about the build and is not retried.
+          $attempt = 0
+          $why = 'none'
+          while ($true) {
+            $attempt++
+            python test/windows/mic-probe/mic_probe.py --root $PWD --shell (Join-Path $PWD 'target-control/release/uno-shell.exe') --shell-sha "${{ github.sha }}+no-permission-policy" --out out/control --expect no-audio --execute
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { break }
+            $why = 'unknown'
+            if (Test-Path 'out/control/mic-probe.json') {
+              $probe = Get-Content -LiteralPath 'out/control/mic-probe.json' -Raw | ConvertFrom-Json
+              if ($probe.outcome) { $why = $probe.outcome }
+            }
+            if ($why -ne 'harness' -or $attempt -ge 2) { break }
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "The control could not ask the page on attempt $attempt (harness), so it ran once more."
+          }
+          if ($code -ne 0) {
+            # The artifact is a token download away, and the run page should not
+            # need one. Say why it failed where the failure is read.
+            $why = 'the control failed and left no artifact'
+            if (Test-Path 'out/control/mic-probe.json') {
+              $probe = Get-Content -LiteralPath 'out/control/mic-probe.json' -Raw | ConvertFrom-Json
+              $why = "verdict=$($probe.verdict) code=$($probe.control_failure) detail=$($probe.detail)"
+              if ($probe.failure) { $why = "$why failure=$($probe.failure): $($probe.failure_detail)" }
+              if ($probe.connect_attempts) { $why = "$why connect=$($probe.connect_attempts -join ' | ')" }
+              if ($probe.listener_at_failure) { $why = "$why listening=$($probe.listener_at_failure -replace '\s+', ' ')" }
+            }
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### The microphone control failed on attempt $attempt`n`n``````$why``````"
+            throw "the control did not behave as a control: $why (after $attempt attempt(s))"
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Mic probe: the built shell records; the same tree without the permission policy does not (control attempt(s): $attempt)."
+      - name: Keep the probe's evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mic-probe
+          path: out/**/mic-probe.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  release-without-probe:
+    # A debugging port on a window that holds a Telegram session must not exist
+    # in a shipped build. The `probe` feature is what compiles it in, and nothing
+    # on the release path asks for it - but that is a claim about a build command
+    # a later edit can quietly change, so this reads the shipped binary itself.
+    # The last step builds the same source with the feature on and finds the same
+    # marks, so the first step is known to be able to see them.
+    name: The shipped shell cannot open a debugger
+    runs-on: windows-latest
+    needs: shell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: shipped
+      - name: Read the shipped binary for the debugger it must not have
+        shell: pwsh
+        run: |
+          $exe = "shipped\uno-shell.exe"
+          if (-not (Test-Path $exe)) { Write-Error "the shipped shell is missing"; exit 1 }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $marks = @("remote-debugging-port", "UNO_DEV_PROBE_PORT")
+          $found = @($marks | Where-Object { $text.Contains($_) })
+          Write-Host "shipped shell: $($bytes.Length) bytes; debugger marks: $(if ($found.Count -gt 0) { $found -join ', ' } else { 'none' })"
+          if ($found.Count -gt 0) {
+            Write-Error "the shipped shell carries the probe debugger ($($found -join ', ')); a build that can open a DevTools port on the session window must not ship"
+            exit 1
+          }
+      - name: Build with the probe feature and find the same marks
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-probe
+          if ($LASTEXITCODE -ne 0) { Write-Error "the probe build failed"; exit 1 }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path "target-probe\release\uno-shell.exe"))
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $marks = @("remote-debugging-port", "UNO_DEV_PROBE_PORT")
+          $found = @($marks | Where-Object { $text.Contains($_) })
+          Write-Host "probe build: $($bytes.Length) bytes; debugger marks: $(if ($found.Count -gt 0) { $found -join ', ' } else { 'none' })"
+          if ($found.Count -lt 1) {
+            Write-Error "a build with the probe feature carries no debugger marks, so the check above proves nothing"
+            exit 1
+          }
   linux:
     name: Linux core
     runs-on: ubuntu-latest
@@ -1704,9 +2157,15 @@ jobs:
   # run whose gates were all green. It ties the installer hashes to the commit
   # and the run, which is what "this release came from that build" rests on.
   manifest:
+    # freeze-repair: manifest-needs-mic-probe
+    #
+    # The microphone probe is a release gate or it is a report. Before this, a red
+    # probe stopped nothing: the manifest - and therefore publish - did not wait
+    # for it. The repair is keyed to the marker above so improving the wording
+    # cannot put the job back under byte comparison.
     name: The release manifest names the commit and the hashes
     runs-on: ubuntu-latest
-    needs: [setup-ui, windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit]
+    needs: [setup-ui, windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit, mic-probe]
     steps:
       - uses: actions/download-artifact@v4
         with:

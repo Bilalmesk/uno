@@ -300,9 +300,20 @@ class Win:
 
 class LoopbackWebSocket:
     """Small stdlib-only CDP client for a verified local WebView2 endpoint."""
-    def __init__(self, url, port):
+    def __init__(self, url, port, connect_timeout=5, handshake_timeout=20):
         require(is_fixture_socket(url, port), "CDP socket is not the exact loopback fixture")
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        # The bound is a parameter because a cold runtime on a loaded runner can
+        # take longer to open its debug port than any DOM query; five seconds
+        # stays the default so every existing caller is unchanged.
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=connect_timeout)
+        self.connect_timeout = connect_timeout
+        # The upgrade is a separate wait with its own failure: the runtime can
+        # accept the connection and still not answer the handshake, and that is
+        # a different fault from never opening the port. Five seconds is the
+        # connect bound; the handshake gets its own, because a debug endpoint
+        # that has accepted a socket has already proved it is there.
+        self.sock.settimeout(handshake_timeout)
+        self.handshake_timeout = handshake_timeout
         self.stream = self.sock.makefile("rb")
         try:
             key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -312,7 +323,12 @@ class LoopbackWebSocket:
                 f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
                 "Sec-WebSocket-Version: 13\r\n\r\n"
             ).encode("ascii"))
-            status = self.stream.readline(512).split()
+            try:
+                status = self.stream.readline(512).split()
+            except TimeoutError:
+                raise TimeoutError(
+                    f"the WebSocket upgrade was not answered within {handshake_timeout}s "
+                    "although the port accepted the connection") from None
             require(len(status) >= 2 and status[1] == b"101", "CDP upgrade refused")
             headers = {}
             for _ in range(32):
@@ -329,6 +345,16 @@ class LoopbackWebSocket:
         except BaseException:
             self.close()
             raise
+
+    def set_timeout(self, seconds):
+        """The socket timeout is the deadline for every read, not only the connect.
+
+        A call that may legitimately wait longer than the connect bound has to
+        widen it, or it dies as "timed out" before its own deadline: the control
+        did exactly that, waiting on a getUserMedia that never resolves because
+        the build has no permission handler to answer it.
+        """
+        self.sock.settimeout(seconds)
 
     def _write(self, opcode, payload):
         require(len(payload) <= 1 << 20, "oversized CDP frame")
@@ -378,8 +404,27 @@ class LoopbackWebSocket:
         self.sock.close()
 
 
+def listeners(port):
+    """What the platform says is listening on a port, at this moment.
+
+    Used when a connect fails: "nothing was listening" and "something was
+    listening but not yet answering" are different faults, and the difference is
+    the whole question when a cold runtime is slow to open its debug port.
+    """
+    try:
+        done = subprocess.run(
+            [system_powershell(), "-NoProfile", "-NonInteractive", "-Command",
+             f"Get-NetTCPConnection -State Listen -LocalPort {int(port)} -ErrorAction SilentlyContinue | "
+             "Select-Object -Property LocalAddress,LocalPort,OwningProcess | Format-Table -AutoSize | Out-String"],
+            capture_output=True, text=True, timeout=12)
+        text = (done.stdout or "").strip()
+        return text or f"nothing is listening on port {port}"
+    except Exception as exc:  # the check must never be the thing that breaks the run
+        return f"the listener on port {port} could not be read: {type(exc).__name__}: {exc}"
+
+
 class Cdp:
-    def __init__(self, port, shell_pid, alive):
+    def __init__(self, port, shell_pid, alive, connect_timeout=5, retry_timeout=20):
         # The three ways this can fail are different faults with different fixes,
         # and one sentence for all of them is not a diagnosis. Keep the last state
         # seen and put it in the timeout message.
@@ -436,21 +481,49 @@ class Cdp:
                        check=True, timeout=12, capture_output=True)
         uri = p.get("webSocketDebuggerUrl")
         require(is_fixture_socket(uri, port), "non-loopback or unrecognized CDP endpoint")
-        self.ws = LoopbackWebSocket(uri, port)
+        # One retry, and what was listening on each attempt, because a connect
+        # that times out on a cold runtime has two very different readings: no
+        # listener at all (the runtime never opened its port) or a listener that
+        # appeared just after the bound expired (the bound was too short). The
+        # record says which, so the fix is a decision rather than a guess.
+        self.connect_attempts = []
+        for attempt, bound in enumerate((connect_timeout, retry_timeout)):
+            try:
+                self.ws = LoopbackWebSocket(uri, port, bound, handshake_timeout=max(bound, 20))
+                self.connect_attempts.append(f"attempt {attempt + 1}: connected within {bound}s")
+                break
+            except OSError as exc:
+                self.connect_attempts.append(
+                    f"attempt {attempt + 1} ({bound}s): {type(exc).__name__}: {exc}; listening: {listeners(port)}")
+                if attempt:
+                    raise
         self.counter = 0
 
     def call(self, method, **params):
+        # The bound is a parameter because a cold getUserMedia on a loaded runner
+        # is slower than any DOM query, and the worst legitimate case is what a
+        # bound comes from. Eight seconds stays the default, so every existing
+        # caller is unchanged.
+        timeout = params.pop("timeout", 8)
         self.counter += 1
         i = self.counter
-        self.ws.send(json.dumps({"id": i, "method": method, "params": params}))
-        until = time.monotonic() + 8
-        while time.monotonic() < until:
-            msg = json.loads(self.ws.recv())
-            if msg.get("id") != i:
-                continue
-            # Do not print CDP URLs or payloads: the document query has an IPC token.
-            require("error" not in msg, f"CDP {method} refused")
-            return msg.get("result", {})
+        # The socket's own timeout has to cover the call's whole bound. Without
+        # this the socket dies at the connect bound - five seconds - and a call
+        # that was allowed twenty-five reports "timed out", which is a harness
+        # fault wearing the costume of a result.
+        self.ws.set_timeout(timeout + 1)
+        try:
+            self.ws.send(json.dumps({"id": i, "method": method, "params": params}))
+            until = time.monotonic() + timeout
+            while time.monotonic() < until:
+                msg = json.loads(self.ws.recv())
+                if msg.get("id") != i:
+                    continue
+                # Do not print CDP URLs or payloads: the document query has an IPC token.
+                require("error" not in msg, f"CDP {method} refused")
+                return msg.get("result", {})
+        finally:
+            self.ws.set_timeout(self.ws.connect_timeout)
         raise TimeoutError(f"CDP reply timeout: {method}")
 
     def js(self, expression):
@@ -505,7 +578,7 @@ class App:
         (fixture / "local").mkdir()
         self.port = self.hwnd = None
 
-    def start(self, web=True):
+    def start(self, web=True, connect_timeout=5):
         self.win.require_clean_namespace()
         require(self.proc is None, "an earlier fixture process is still registered")
         with socket.socket() as s:
@@ -524,7 +597,8 @@ class App:
         self.hwnd = await_(lambda: self.win.windows(self.proc.pid, "Uno"), "main Uno window absent")
         if web:
             report_webview2(self.proc.pid)
-            self.cdp = Cdp(self.port, self.proc.pid, lambda: self.proc.poll() is None)
+            self.cdp = Cdp(self.port, self.proc.pid, lambda: self.proc.poll() is None,
+                           connect_timeout=connect_timeout)
             await_(lambda: self.cdp.js("document.readyState === 'complete' && !!document.querySelector('#tb-close')"),
                    "fixture document is not interactive")
         return self
@@ -762,7 +836,11 @@ def main():
     ))
     require(other.returncode == 0, "a pre-existing Uno or inaccessible process check makes the session unsafe")
     a.out.mkdir(parents=True, exist_ok=True)
+    # The commit the candidate was diffed and audited against. It is the merge's
+    # own first parent, which can be newer than the event's base, and a failure
+    # months from now has to be reproducible without guessing which tree ran.
     results = {"baseline_source": a.baseline_sha, "candidate_source": a.candidate_sha,
+               "candidate_base": os.environ.get("UNO_CLOSE_AUDIT_BASE_SHA", ""),
                "baseline_exe_sha256": sha(base), "candidate_exe_sha256": sha(candidate), "cases": {}}
     win = Win()
     with tempfile.TemporaryDirectory(prefix="uno-close-proof-", ignore_cleanup_errors=True) as folder:

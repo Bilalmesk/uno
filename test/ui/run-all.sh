@@ -19,7 +19,7 @@ if [ "$#" -eq 0 ]; then
     [ -e "$candidate" ] || continue
     name=$(basename "$candidate")
     case "$name" in
-      shoot-docs.js|site-screenshots.js|unread-boundary.js) continue ;;
+      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js) continue ;;
     esac
     if ! grep -q "test/ui/$name" "$0"; then
       echo "test/ui/$name is a harness this script never runs" >&2
@@ -37,6 +37,18 @@ fi
 # A broken lock must fail the run before launching any harness.
 npm ci --prefix test/ui --no-audit --no-fund || exit 1
 
+# Sharding: a shard runs every SHARD_COUNT-th registered harness, starting at
+# SHARD_INDEX. Defaults keep the script exactly as it was (one shard, all of
+# it). PORT_BASE moves every fixture port, so two shards can share one machine
+# without fighting over 8901-8943; on separate runners it can stay 0.
+shard_index=${SHARD_INDEX:-0}
+shard_count=${SHARD_COUNT:-1}
+port_base=${PORT_BASE:-0}
+if (( shard_count < 1 )) || (( shard_index < 0 )) || (( shard_index >= shard_count )); then
+  echo "SHARD_INDEX/SHARD_COUNT are not a valid split" >&2
+  exit 2
+fi
+
 # Chrome's video decoder can spike past the runner's memory during playback,
 # and the OOM killer takes the whole job mid-harness with nothing printed.
 # Swap absorbs the spike; the runner user has passwordless sudo. Say what the
@@ -48,7 +60,11 @@ sudo swapon /swapfile
 free -h
 fail=0
 run_harness() {
+  # The arguments are printed as they are, and one of them is a harness mode
+  # named "fail": a reader took that for the verdict once already, so the verdict
+  # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
+  local verdict=passed
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -64,10 +80,11 @@ run_harness() {
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    if ! setsid timeout -k 10 180 "$@"; then fail=1; echo "FAILED: $*"; fi
+    if ! setsid timeout -k 10 180 "$@"; then fail=1; verdict=failed; echo "FAILED: $*"; fi
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
+  echo "harness verdict: $verdict"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.
@@ -184,6 +201,9 @@ run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
+# Desktop pane resize; narrow layout remains a single reading surface.
+run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/history-cursor.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
@@ -204,6 +224,9 @@ run node test/ui/search-world.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/deleted-account.js http://127.0.0.1:8901/
 run node test/ui/chat-folders.js http://127.0.0.1:8901/
 run node test/ui/folder-presentation.js http://127.0.0.1:8901/
+# The row spec for the folder rail: one box, one axis, one label edge, and a row
+# whose title is a placeholder still reads as a name (#428).
+run node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
 run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
@@ -261,6 +284,8 @@ ORDER=desc start_fixture 8902 app || exit 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/stickers.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/update-notice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-review.js http://127.0.0.1:8902/#peer=user:1
@@ -313,11 +338,15 @@ run node test/ui/appearance-preview.js http://127.0.0.1:8907/
 run node test/ui/gif-controls.js
 run node test/ui/audio-playback.js http://127.0.0.1:8907/
 run node test/ui/audio-scrub.js
+run node test/ui/audio-player.js
 run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/overflow.test.js
+run node test/ui/shared-media.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/shared-media-work.js
 run node test/ui/playback-unrelated-edit.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-keyboard.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/chat-context-menu.js http://127.0.0.1:8907/#peer=user:1
@@ -337,6 +366,8 @@ start_fixture 8908 || exit 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+run node test/ui/vault-subtitle.js http://127.0.0.1:8908/#peer=user:1
 # A whole season at one quality: priced before anything is queued, and the
 # answer counts what happened rather than what was planned (#495).
 run node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1
@@ -344,6 +375,10 @@ stop_fixture
 
 start_fixture 8942 || exit 1
 run node test/ui/archive-section.js http://127.0.0.1:8942/
+stop_fixture
+
+start_fixture 8966 || exit 1
+run node test/ui/row-archive-pointer.js http://127.0.0.1:8966/
 stop_fixture
 
 # Opening an unread chat lands on its first unread message and stays unread
@@ -356,6 +391,7 @@ stop_fixture
 start_fixture 8965 app-shape || exit 1
 run node test/ui/message-shape.js http://127.0.0.1:8965/#peer=user:1
 run node test/ui/media-shape.js http://127.0.0.1:8965/#peer=user:1
+run node test/ui/cinema-card.js http://127.0.0.1:8965/#peer=user:1
 stop_fixture
 
 start_fixture 8945 app-unread || exit 1
@@ -364,6 +400,9 @@ stop_fixture
 
 start_fixture 8909 || exit 1
 run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
+# The recording meter's level, and that the drawing follows it: silence has to
+# read flat, and a louder signal has to read higher.
+run node test/ui/voice-meter.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
@@ -477,16 +516,25 @@ stop_fixture
 
 # Read-only polls, contacts and pins, including cached rows without a payload.
 run node test/ui/media-cards.js
+# A link preview is a card with a picture in it: it serves its own pictures so
+# the case where the bytes arrive late is a fact in the harness, not a hope.
+run node test/ui/link-preview.js
 run node test/ui/contract.js
 # Three self-contained harnesses: each serves web/static itself, so they need
 # no stub and no fixed port. They hold the states a theme can break to the same
 # 4.5:1 bar the chat already holds its timestamps to, keep the message action
 # row reachable without a mouse, and keep Ctrl+K navigable by keyboard.
 run node test/ui/theme-state-contrast.js
+# The one-time move of the old default palette. Every other theme harness opts
+# out of it by setting the marker, so this is the only place the move itself is
+# driven: a fresh install, the old default following once, a chosen palette left
+# alone, and going back sticking.
+run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
 run node test/ui/message-actions-keyboard.js
+run node test/ui/message-tools.js
 # Self-contained: emoji shortcodes in the composer, including the three colons
 # that are not shortcodes (an address, a time, the middle of a word) and Enter
 # taking the offered row instead of sending.
@@ -533,9 +581,26 @@ run node test/ui/chat-row-swipe.js
 # Self-contained: it serves web/static itself. A long chat list answers Page Up
 # and Page Down with a screenful, and the arrows still move one row.
 run node test/ui/chat-list-paging.js
+# Self-contained: it serves web/static itself. A read confirmation survives the
+# chat-list reply that was already in flight, moves the cursor so the next
+# arrival counts once, and takes the unread divider with it.
+run node test/ui/unread-read-confirm.js
+# Self-contained: it serves web/static itself. A sticker and a gif are drawn in
+# their own shape while the picture loads, with the words left to a screen
+# reader, and one with no reported dimensions keeps the card.
+run node test/ui/media-shapes.js
 # Self-contained: it serves web/static itself. Settings has a Keyboard shortcuts
 # page, and two of the keys it lists are pressed to prove they do what it says.
 run node test/ui/settings-shortcuts.js
+# Self-contained: it serves web/static itself. The About box names the build the
+# shell stamped into itself, not the core's "dev", and a page with no stamp, an
+# unknown stamp or a commit without a date each fall back the way they should.
+run node test/ui/build-stamp.js
+# Self-contained: it serves web/static itself. A voice note recorded in a chat
+# reaches the upload API addressed to that chat, a note is never posted into a
+# chat the person navigated to, and a recorder that cannot be built releases the
+# microphone instead of leaving it open. Only capture is stubbed.
+run node test/ui/voice-send.js
 # Self-contained: it serves web/static itself. A photo in the viewer zooms with a
 # double-click, the wheel and the + and - keys, drags when zoomed, and opens fitted.
 run node test/ui/viewer-zoom.js
@@ -591,16 +656,28 @@ for i in "${!groups[@]}"; do
     reap_fixture
     if (( group != 0 )); then
       ORDER=${orders[group]} SEND_MODE=${sends[group]} \
-        launch_fixture "${ports[group]}" "${modes[group]}" || exit 1
+        launch_fixture "$((ports[group] + port_base))" "${modes[group]}" || exit 1
     fi
     active=$group
   fi
+  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
+    offset=$((offset + argc[i]))
+    continue
+  fi
   started=$SECONDS
-  run_harness "${argv[@]:offset:argc[i]}"
-  printf 'harness time: %ss group=%s mode=%s port=%s %s\n' \
-    "$((SECONDS - started))" "$group" "${modes[group]}" "${ports[group]}" "${argv[offset+1]}"
+  # Rewrite this group's fixture port so a shard can run on its own base.
+  args=("${argv[@]:offset:argc[i]}")
+  if (( port_base != 0 )); then
+    for a in "${!args[@]}"; do
+      args[a]=${args[a]//127.0.0.1:${ports[group]}/127.0.0.1:$((ports[group] + port_base))}
+    done
+  fi
+  run_harness "${args[@]}"
+  printf 'harness time: %ss group=%s mode=%s port=%s shard=%s/%s %s\n' \
+    "$((SECONDS - started))" "$group" "${modes[group]}" "$((ports[group] + port_base))" \
+    "$shard_index" "$shard_count" "${args[1]}"
   offset=$((offset + argc[i]))
 done
 reap_fixture
-echo "harness result: $([ $fail -eq 0 ] && echo all passed || echo failures)"
+echo "harness result: shard ${shard_index}/${shard_count}: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

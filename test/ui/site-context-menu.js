@@ -153,8 +153,19 @@ async function testLanguage(context, root, lang, width, height) {
       const rect = button.getBoundingClientRect();
       const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
       if (center?.closest('button') !== button) errors.push('blocked message menu');
+      const quoted = history.querySelectorAll('.msg > .bubble:has(> .quote)');
+      if (!quoted.length) errors.push('missing quoted bubble');
+      for (const bubble of quoted) {
+        const box = bubble.getBoundingClientRect();
+        if (box.left < bounds.left - 1 || box.right > bounds.right + 1) {
+          errors.push('quoted bubble outside history');
+        }
+      }
       if (history.scrollWidth > history.clientWidth) errors.push('horizontal scroll');
       for (const button of document.querySelectorAll('.chat-head button')) {
+        // The back control only exists below the breakpoint; a control that is
+        // not rendered has no box to check.
+        if (!button.getClientRects().length) continue;
         const b = button.getBoundingClientRect();
         if (b.width < 28 || document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button') !== button) errors.push(button.id);
       }
@@ -206,6 +217,60 @@ async function testLanguage(context, root, lang, width, height) {
   await hidden(HEADER_MENU);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-peer-profile',
     'Escape returns focus to the button under the header menu');
+
+  // A short window clips the action list. Move focus with actual keys and
+  // require the popup (not the document or chat history) to follow it.
+  const compact = { width: lang === 'ar' ? 380 : 600, height: 480 };
+  // Resize closes this menu. Wait for that event as well as the dimensions
+  // before reopening; innerWidth can change before its resize handler runs.
+  await page.evaluate(() => {
+    window.__compactPopupResizeSeen = false;
+    window.addEventListener('resize', () => { window.__compactPopupResizeSeen = true; }, { once: true });
+  });
+  await page.setViewport(compact);
+  await page.waitForFunction(({ width, height }) =>
+    window.__compactPopupResizeSeen && innerWidth === width && innerHeight === height, {}, compact);
+  // Constrain the real list so overflow is deterministic across fonts and DPI.
+  await page.$eval(HEADER_MENU, menu => { menu.style.maxBlockSize = '110px'; });
+  const historyPosition = () => page.evaluate(() =>
+    [window.scrollX, window.scrollY, document.querySelector('#messages').scrollTop]);
+  const focusedIsVisible = () => page.$eval(HEADER_MENU, menu => {
+    const row = document.activeElement;
+    if (!menu.contains(row)) return false;
+    const { top, bottom } = row.getBoundingClientRect();
+    const visibleTop = menu.getBoundingClientRect().top + menu.clientTop;
+    return top >= visibleTop - 0.5 && bottom <= visibleTop + menu.clientHeight + 0.5;
+  });
+  await page.focus('#btn-peer-profile');
+  await contextKey();
+  await visible(HEADER_MENU);
+  await page.waitForFunction(selector => {
+    const menu = document.querySelector(selector);
+    return menu.scrollHeight > menu.clientHeight;
+  }, { timeout: 6000 }, HEADER_MENU);
+  const beforeCompactKeys = await historyPosition();
+  await page.keyboard.press('End');
+  assert.equal(await activeAction('chatHeaderAction'), 'reload');
+  assert.ok(await focusedIsVisible(), `${lang}: End should reveal the focused action`);
+  assert.ok(await page.$eval(HEADER_MENU, menu => menu.scrollTop > 0), `${lang}: only the popup scrolls`);
+  await page.keyboard.press('Home');
+  assert.equal(await activeAction('chatHeaderAction'), 'copy_name');
+  assert.ok(await focusedIsVisible(), `${lang}: Home should reveal the focused action`);
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await activeAction('chatHeaderAction'), 'reload', 'ArrowUp wraps to the last action');
+  assert.ok(await focusedIsVisible(), `${lang}: wrapping should reveal the focused action`);
+  assert.deepEqual(await historyPosition(), beforeCompactKeys);
+  await page.keyboard.press('Escape');
+  await hidden(HEADER_MENU);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-peer-profile');
+  await contextKey();
+  await visible(HEADER_MENU);
+  assert.equal(await page.$eval(HEADER_MENU, menu => menu.scrollTop), 0, 'reopened menu starts at the top');
+  assert.ok(await focusedIsVisible(), `${lang}: reopened menu shows its first action`);
+  await page.keyboard.press('Escape');
+  await hidden(HEADER_MENU);
+  await page.$eval(HEADER_MENU, menu => menu.style.removeProperty('max-block-size'));
+  await page.setViewport({ width, height });
 
   // Right-click another header button and restore focus to that button.
   await page.click('#btn-chat-search', { button: 'right' });

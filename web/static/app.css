@@ -16,6 +16,9 @@
   --text: #ffffff;
   --text-2: #aaaaaa;
   --muted: #717579;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #7f8387;
   --accent: #8774e1;
   --accent-2: #766ac8;
   --accent-soft: rgba(135, 116, 225, 0.16);
@@ -76,6 +79,9 @@
   --text: #000000;
   --text-2: #707579;
   --muted: #a2acb4;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #666f77;
   --control-text: #535d67;
   --control-focus: #285f9c;
   --composer-send: linear-gradient(135deg, #2370bd, #2953a8);
@@ -134,6 +140,9 @@
   --text: #e9edf5;
   --text-2: #aab3c4;
   --muted: #6f7b90;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #727e93;
   --accent: #5b8cff;
   --accent-2: #8b5bff;
   --accent-soft: rgba(91, 140, 255, 0.14);
@@ -171,6 +180,9 @@
   --text: #e9edf5;
   --text-2: #aab3c4;
   --muted: #6f7b90;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #748095;
   --accent: #ff9f43;
   --accent-2: #ff6b6b;
   --accent-soft: rgba(255, 159, 67, 0.13);
@@ -218,6 +230,9 @@
   --text: #2e221d;
   --text-2: #564339;
   --muted: #675043;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #675043;
   --accent: #853d2b;
   --accent-2: #653e70;
   --accent-soft: #f5dccc;
@@ -264,6 +279,9 @@
   --text: #ecf9fc;
   --text-2: #c0d7e0;
   --muted: #9bbac8;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #9bbac8;
   --accent: #82def0;
   --accent-2: #6bc7df;
   --accent-soft: #214151;
@@ -312,6 +330,9 @@
   --text: #eff9ef;
   --text-2: #c6dfcb;
   --muted: #a5bfae;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #a5bfae;
   --accent: #c6df91;
   --accent-2: #9ac86e;
   --accent-soft: #354932;
@@ -347,10 +368,122 @@
   --deleted-border: rgba(255, 205, 140, .42);
 }
 
-:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) :is(.primary, .send, .badge, .bubble .play-ico) {
+/* The two palettes from Bilal's redesign references. Uno Mint is design 1's
+   charcoal and mint, the palette the whole window is read in; Cinema is design
+   4's violet with the apricot Send. Both name every token the shared rules read,
+   for the reason Tideline and Fern do: :root is Telegram Dark, so a token a
+   theme leaves out is not neutral, it is another theme's value. */
+[data-theme="uno-mint"] {
+  color-scheme: dark;
+  --bg: #101419;
+  --bg-2: #0b0f13;
+  --panel: #191f26;
+  --panel-2: #212932;
+  --line: #2b3440;
+  --line-soft: #232b35;
+  --text: #f2f7f8;
+  --text-2: #a8b6bd;
+  --muted: #7a8c95;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #7a8c95;
+  --accent: #63e5cb;
+  --accent-2: #3fbfa7;
+  --accent-soft: #163936;
+  --accent-foreground: #08211c;
+  --danger: #ff8f8f;
+  --ok: #3ecf8e;
+  --bubble-in: #191f26;
+  --chat-bg: #0b0f13;
+  --bubble-out: #1b4a43;
+  --bubble-out-text: #f0fffc;
+  --bubble-out-meta: #b9e8e0;
+  --bubble-in-time: #93a4ac;
+  --bubble-out-time: #cfeee8;
+  --bubble-out-link: #9df3e3;
+  --quote-text: #8b9ea7;
+  --quote-out-text: rgba(240, 255, 252, 0.78);
+  --popup-bg: #191f26;
+  --popup-border: rgba(255, 255, 255, 0.10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --fill-1: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.10);
+  --fill-3: rgba(255, 255, 255, 0.14);
+  --code-surface: rgba(0, 0, 0, 0.35);
+  --text-dim: var(--text-2);
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffb3b3;
+  --error-bg: rgba(255, 107, 107, .10);
+  --error-border: rgba(255, 107, 107, .28);
+  --reaction-mine-fg: #b8fff2;
+  --reaction-mine-bg: rgba(99, 229, 203, .16);
+  --reaction-mine-border: rgba(99, 229, 203, .42);
+  --deleted-foreground: #ffcf9a;
+  --deleted-background: rgba(255, 180, 110, .12);
+  --deleted-border: rgba(255, 180, 110, .42);
+}
+
+[data-theme="cinema"] {
+  color-scheme: dark;
+  --bg: #15151d;
+  --bg-2: #111118;
+  --panel: #22222d;
+  --panel-2: #2a2a37;
+  --line: #35353f;
+  --line-soft: #2a2a34;
+  --text: #f3f1fb;
+  --text-2: #b9b4cc;
+  --muted: #918ba8;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #918ba8;
+  --accent: #b7a4ff;
+  --accent-2: #9a83f0;
+  --accent-soft: #2a2440;
+  --accent-foreground: #1a1330;
+  /* Design 4 keeps lavender for selection and unread counts and reserves the
+     apricot for Send, so Send stops borrowing the accent here. */
+  --composer-send: #ffa477;
+  --danger: #ff9aa8;
+  --ok: #7fe3c0;
+  --bubble-in: #22222d;
+  --chat-bg: #111118;
+  --bubble-out: #2b2340;
+  --bubble-out-text: #f6f2ff;
+  --bubble-out-meta: #d9cffa;
+  --bubble-in-time: #b0aac4;
+  --bubble-out-time: #d9cffa;
+  --bubble-out-link: #d3c4ff;
+  --quote-text: #9d97b3;
+  --quote-out-text: rgba(246, 242, 255, 0.78);
+  --popup-bg: #22222d;
+  --popup-border: rgba(255, 255, 255, 0.10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --fill-1: rgba(243, 241, 251, 0.06);
+  --fill-2: rgba(243, 241, 251, 0.10);
+  --fill-3: rgba(243, 241, 251, 0.15);
+  --code-surface: rgba(0, 0, 0, 0.35);
+  --text-dim: var(--text-2);
+  --radius: 16px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-fg: #ffb6c0;
+  --error-bg: rgba(255, 154, 168, .12);
+  --error-border: rgba(255, 154, 168, .34);
+  --reaction-mine-fg: #ded2ff;
+  --reaction-mine-bg: rgba(183, 164, 255, .18);
+  --reaction-mine-border: rgba(183, 164, 255, .42);
+  --deleted-foreground: #ffc79a;
+  --deleted-background: rgba(255, 165, 110, .12);
+  --deleted-border: rgba(255, 165, 110, .42);
+}
+
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"], [data-theme="uno-mint"], [data-theme="cinema"]) :is(.primary, .send, .badge, .bubble .play-ico) {
   color: var(--accent-foreground);
 }
-:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"]) .msg.out .bubble :is(a, .mention) {
+:is([data-theme="parchment"], [data-theme="tideline"], [data-theme="fern"], [data-theme="uno-mint"], [data-theme="cinema"]) .msg.out .bubble :is(a, .mention) {
   color: var(--bubble-out-link);
 }
 
@@ -431,6 +564,10 @@ a { color: var(--accent); }
 
 /* app shell */
 .app { display: grid; grid-template-columns: 68px 336px 1fr; grid-template-rows: minmax(0, 1fr); height: 100%; }
+/* The sidebar's width, in one place: the grid column and the sidebar itself
+   must never disagree, or the sidebar paints over the chat list. */
+.app { --uno-sidebar-width: 184px; }
+.app[data-sidebar="compact"] { --uno-sidebar-width: 60px; }
 
 .rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; background: var(--bg-2); border-inline-end: 1px solid var(--line-soft); }
 .rail-logo { width: 34px; height: 34px; border-radius: 11px; background: url(mark.png) center / cover no-repeat; margin-bottom: 10px; box-shadow: 0 6px 18px rgba(91, 140, 255, .24); }
@@ -488,6 +625,148 @@ a { color: var(--accent); }
 .search-field svg { width: 17px; height: 17px; }
 kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radius: 5px; background: var(--bg-2); border: 1px solid var(--line); color: var(--muted); }
 
+/* The sidebar is one list at two widths. Expanded gives each row a 20px icon, a
+   flexible label and a fixed count column; compact keeps the same order as icons
+   and shows the name and count on hover or keyboard focus. Only the folder list
+   scrolls: Settings and the account stay pinned at the bottom. */
+.sidebar {
+  --uno-sidebar-row: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  inline-size: var(--uno-sidebar-width, 184px);
+  min-block-size: 0;
+  padding: 12px 10px 10px;
+  background: var(--bg-2);
+  border-inline-end: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+.sidebar[data-width="compact"] { --uno-sidebar-width: 60px; padding-inline: 6px; align-items: center; }
+.sidebar-head { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 0 2px 10px; }
+.sidebar-logo { inline-size: 28px; block-size: 28px; flex: none; border-radius: 9px; background: url(mark.png) center / cover no-repeat; }
+.sidebar-wordmark { font-size: 16px; font-weight: 700; letter-spacing: .2px; }
+.sidebar-collapse { margin-inline-start: auto; }
+.sidebar-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; padding: 2px 6px 6px; }
+.sidebar-section { font-size: 12px; font-weight: 600; color: var(--muted); }
+.sidebar-spacer { flex: 1; }
+.sidebar-sep { inline-size: 100%; block-size: 1px; background: var(--line-soft); margin: 6px 0; }
+.sidebar-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  text-align: start;
+}
+.sidebar-row svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.sidebar-row:hover { background: var(--panel); }
+.sidebar-account { grid-template-columns: 30px minmax(0, 1fr) auto; position: relative; }
+.sidebar-avatar { inline-size: 30px; block-size: 30px; border-radius: 50%; background: var(--panel-2) center / cover no-repeat; display: grid; place-items: center; font-size: 12px; font-weight: 650; color: var(--text-2); overflow: hidden; }
+.sidebar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sidebar-switch { inline-size: 16px; block-size: 16px; color: var(--muted); }
+.sidebar[data-width="compact"] :is(.sidebar-wordmark, .sidebar-label, .sidebar-section, .sidebar-add, .sidebar-name, .sidebar-switch) { display: none; }
+.sidebar[data-width="compact"] .sidebar-head { justify-content: center; padding-bottom: 12px; }
+.sidebar[data-width="compact"] .sidebar-collapse { display: none; }
+.sidebar[data-width="compact"] .sidebar-section-head { display: none; }
+.sidebar[data-width="compact"] .sidebar-row { grid-template-columns: 1fr; place-items: center; inline-size: 44px; padding: 0; }
+
+/* The folder list. Rows when expanded, icon-only buttons when compact, with the
+   name and unread count on hover or focus so nothing is lost by collapsing. */
+.folder-list { display: flex; flex-direction: column; gap: 2px; inline-size: 100%; min-block-size: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.folder-list .chip {
+  --folder-marker: var(--control-focus, var(--accent));
+  position: relative;
+  display: grid;
+  /* The count column is fixed, not auto: a row with a count and a row without
+     one have to end their labels on the same axis, or the list reads as two
+     shapes. 28px holds three digits and a plus; 18px clips a busy folder. */
+  grid-template-columns: 20px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: var(--uno-sidebar-row);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  text-align: start;
+  transition: background .16s;
+}
+.folder-list .chip:hover { background: var(--panel); }
+.folder-list .chip.active { background: var(--accent-soft); font-weight: 700; transition: none; }
+.folder-list .chip.active::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 8px;
+  inline-size: 3px;
+  border-radius: 2px;
+  background: var(--folder-marker);
+}
+/* The icon, the label and the count keep fixed columns whether or not the folder
+   has an icon of its own, so a built-in folder never collapses its name into the
+   icon slot. */
+.folder-list .chip svg { grid-column: 1; grid-row: 1; }
+.folder-list .chip .folder-label { grid-column: 2; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-list .chip .folder-badge { grid-column: 3; grid-row: 1; }
+.folder-list .chip .folder-icon { inline-size: 20px; block-size: 20px; }
+.folder-list .chip .folder-icon svg { inline-size: 20px; block-size: 20px; }
+/* The built-in glyphs are the app's own drawings; the strip hid them and the
+   side rail showed them. The sidebar is the rail now, so it shows them, at the
+   metadata tone rather than --muted: every folder now draws an icon that says
+   what it is, and in the light themes --muted is a 2:1 grey. */
+.folder-list .chip .folder-icon-default { display: inline-grid; color: var(--text-meta); }
+.folder-list .chip.active .folder-icon-default { color: var(--accent); }
+.folder-list .chip .folder-badge { inline-size: 100%; font-size: 12px; font-weight: 650; color: var(--text-meta); text-align: end; }
+/* On the selected row the count sits on the accent tint, where --text-meta does
+   not clear 4.5:1 in seven themes (worst 3.21 in graphite); the row's own text
+   colour does, at 8.65 or better everywhere. */
+.folder-list .chip.active .folder-badge { color: var(--text); }
+.folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
+.folder-tip { display: none; }
+
+.sidebar[data-width="compact"] .folder-list { align-items: center; overflow-x: visible; }
+.sidebar[data-width="compact"] .folder-list .chip { grid-template-columns: 1fr; place-items: center; inline-size: 44px; min-block-size: 44px; padding: 0; }
+.sidebar[data-width="compact"] .folder-list .chip svg { grid-column: 1; }
+.sidebar[data-width="compact"] .folder-list .chip .folder-label,
+.sidebar[data-width="compact"] .folder-list .chip .folder-badge { display: none; }
+.sidebar[data-width="compact"] .folder-list .chip[data-unread="1"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 7px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sidebar[data-width="compact"] .folder-list .chip:is(:hover, :focus-visible) .folder-tip {
+  display: block;
+  position: absolute;
+  inset-inline-start: calc(100% + 10px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .32);
+  z-index: 70;
+  pointer-events: none;
+}
+
 /* Folders are filters. Keep names, unread counts and the selected marker
    separately legible instead of relying on tint or on the title's direction. */
 .folders { display: flex; gap: 5px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
@@ -527,6 +806,19 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-icon-default { display: none; color: var(--control-text, var(--text-2)); }
 .folder-icon svg { inline-size: 14px; block-size: 14px; }
 .folder-label { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: match-parent; }
+/* In the sidebar the count is drawn: the design gives every row a fixed count
+   column, and a folder list without its numbers cannot answer the question it is
+   there for. The tab strip kept the count for the screen reader only. */
+.folder-list .chip .folder-badge {
+  position: static;
+  inline-size: auto;
+  block-size: auto;
+  margin: 0;
+  overflow: visible;
+  clip-path: none;
+  display: inline-block;
+}
+
 /* The count is not drawn: AyuGram's folder-counter removal takes the number out
    of the tab. The element keeps its text and its hidden flag, so a screen reader
    still hears the count in the chip's name and the harnesses that read the count
@@ -545,9 +837,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   white-space: nowrap;
 }
 
-/* One set of folder buttons, whichever side of the chat list hosts it. */
-.app[data-folder-position="side"] { grid-template-columns: 130px 336px minmax(0, 1fr); }
-.app[data-folder-position="side"] .rail { min-block-size: 0; }
 .folder-rail { display: flex; inline-size: 100%; min-block-size: 0; flex: 0 1 auto; padding-inline: 6px; }
 .folder-rail .folders {
   flex: 1;
@@ -563,8 +852,18 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 }
 .folder-rail .folders::-webkit-scrollbar { display: block; width: 5px; }
 .folder-rail .folders::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
+/* The row spec for the rail, in one place so the next person does not invent a
+   fourth alignment. Every row is the same box: one height, one padding, one
+   icon slot on a fixed axis, one label that starts at the same edge, and the
+   count where a count goes. The slot is drawn whether or not the folder has an
+   icon - an empty slot is what keeps a folder with no icon in the same column
+   as its neighbours instead of sliding its name into the icon's place. */
 .folder-rail .chip { min-block-size: 36px; gap: 4px; padding: 5px; padding-inline-start: 7px; border-radius: 8px; font-size: 12.5px; }
-.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 1px auto; inline-size: 2px; block-size: auto; }
+/* The active row is the same box as its neighbours, marked by its surface and
+   one accent bar at the inline start - not by a different inset or height,
+   which is what made it look like it belonged to another list. */
+.folder-rail .chip.active { background: var(--fill-2); }
+.folder-rail .chip.active::before { inset-block: 7px; inset-inline: 0 auto; inline-size: 2px; block-size: auto; border-radius: 2px; }
 .folder-rail .folder-icon { inline-size: 13px; }
 .folder-rail .folder-icon-default { display: inline-grid; }
 /* Reserve the capped count plus padding even in wider system fonts. A new
@@ -579,6 +878,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   text-overflow: ellipsis;
 }
 .folders .chip:focus-visible { outline: 2px solid var(--folder-marker); outline-offset: -2px; }
+/* The sidebar's rows are the folder list now, and they were drawn without a
+   focus ring: the rule above only ever matched the strip's container. */
+.folder-list .chip:focus-visible { outline: 2px solid var(--folder-marker); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .folder-list .chip:focus-visible { outline-color: Highlight; }
+}
 @media (forced-colors: active) {
   .folders .chip.active { border-color: Highlight; }
   .folders .chip:focus-visible { outline-color: Highlight; }
@@ -615,7 +920,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-name { font-weight: 600; font-size: 14px; line-height: 19px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-preview { margin-top: 3px; font-size: 12.8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.row-time { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.row-time { font-size: 11.5px; color: var(--text-meta); display: inline-flex; align-items: center; gap: 4px; }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
 /* One-click way to move a chat into or out of the archive. Hidden until the
    row is hovered or focused on pointer devices, always reachable on touch. */
@@ -630,10 +935,23 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-archive:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
 .row-archive[aria-pressed="true"] { color: var(--accent); }
 .row-archive[aria-busy="true"] { opacity: 1; cursor: wait; }
-@media (hover: none) { .row-archive { opacity: .85; } }
+/* A finger cannot hover, so on a touch screen the button stays out. A window
+   that reports no hover but still has a fine pointer - a webview launched
+   without one, a headless browser - is not a touch screen, and showing it there
+   put a small box beside every chat in the list. */
+@media (hover: none) and (pointer: coarse) { .row-archive { opacity: .85; } }
 /* Back out of the archive section from its header. */
 .archive-back { flex: none; }
 html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
+
+/* Two chevrons that were never mirrored: the way back to the chat list in a
+   narrow window, and the glyph that collapses the rail. Both sit at the start
+   edge in Arabic, so both have to point the other way - the archive chevrons
+   above already do, and leaving these two out made them point into the content
+   they were meant to leave. A chevron's bounding box is the same either way, so
+   the harness asks for the transform rather than for geometry. */
+html[dir="rtl"] #chat-back svg,
+html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .pin { color: var(--muted); width: 13px; height: 13px; }
 .muted-icon { color: var(--muted); width: 13px; height: 13px; flex: none; }
 .verified { width: 13px; height: 13px; color: var(--accent); }
@@ -661,7 +979,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 .avatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
-.avatar img, .rail-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* The sidebar's account circle hydrates its photo the same way: without this
+   the picture draws at its natural size and the circle shows a corner of it. */
+.avatar img, .rail-avatar img, .sidebar-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .avatar.sm { width: 30px; height: 30px; font-size: 11.5px; }
 
 /* Context menus stay in the viewport, outside the scrolling lists. */
@@ -716,6 +1036,9 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .empty-chat h3 { margin: 6px 0 0; font-size: 16px; }
 .empty-chat p { margin: 0; max-width: 340px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 
+/* The way back from a chat at widths where the sidebar is hidden with it; the
+   narrow block below turns it on. */
+.chat-head .chat-back { display: none; }
 .chat-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; position: relative; }
 /* The list scrolls to the newest message, so the top edge cuts whatever was
    above it. A short fade makes that edge deliberate instead of a sliced bubble
@@ -749,7 +1072,16 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .chat-head-text { flex: 1; min-width: 0; }
 /* The header's buttons sit in a row. They had no rule and stacked in a column,
    which made the header three buttons tall. */
-.chat-head-actions { display: flex; align-items: center; gap: 4px; }
+/* The header's tools are one cluster, not five buttons that happen to sit
+   together: a quiet well around them, a hairline before the menu that holds
+   the rest, and the window's own icon grammar inside. */
+.chat-head-actions { display: flex; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; background: var(--fill-1); border: 1px solid var(--line-soft); }
+.chat-head-actions .icon-btn { width: 30px; height: 30px; border-radius: 9px; color: var(--text-2); }
+.chat-head-actions .icon-btn svg { inline-size: 17px; block-size: 17px; }
+.chat-head-actions .icon-btn:is(:hover, :focus-visible) { background: var(--fill-2); color: var(--text); }
+.chat-head-actions .icon-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
+.chat-head-actions .icon-btn:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+.chat-head-actions .head-sep { inline-size: 1px; block-size: 16px; margin-inline: 3px; background: var(--line); flex: none; }
 #btn-chat-actions[aria-expanded="true"] { background: var(--fill-2); color: var(--text); }
 .chat-head-text h3 { margin: 0; font-size: 15px; line-height: 20px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-head-text p { margin: 2px 0 0; font-size: 12.2px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -797,6 +1129,8 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.grouped .bubble { border-start-start-radius: 8px; }
 .msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }
 .bubble .sender { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
+/* A quoted bubble must shrink beside its avatar instead of forcing history sideways. */
+.msg > .bubble:has(> .quote) { min-inline-size: 0; }
 .quote { margin: 0 0 6px; padding: 5px 8px; border-inline-start: 3px solid var(--quote-colour, var(--accent)); border-radius: 6px; background: transparent; display: flex; flex-direction: column; gap: 1px; width: 100%; border-block: 0; border-inline-end: 0; font: inherit; text-align: start; cursor: pointer; }
 /* The quote keeps a hover tint as its only pointer affordance, and no fill at
    rest: a reply in Telegram is a bar, a name and the text, nothing behind it. */
@@ -895,11 +1229,51 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .msg.out .bubble .poll-pct, .msg.out .bubble .poll-voters, .msg.out .bubble .poll-meta { color: rgba(255, 255, 255, .75); }
 .msg.out .bubble .poll-mark { color: #cde7ff; }
 .msg:has(> .bubble > .poll-card) > .bubble { inline-size: fit-content; max-inline-size: min(420px, 100%); }
-/* A link preview inside a text message: a quiet block under the text, not a
-   media card, so the bubble and the message's own buttons stay. */
-.bubble .page-preview { display: flex; flex-direction: column; gap: 1px; margin-block-start: 5px; padding-inline-start: 8px; border-inline-start: 2px solid var(--muted); min-inline-size: 0; }
-.bubble .page-site { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.bubble .page-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+/* A link preview is a card: the page's picture over its site name, title and a
+   line about it, under the message text so the address Telegram put there
+   stays where it is. It is not a media message: the bubble keeps its own
+   buttons, its quote and its caption. */
+.bubble .page-preview {
+  display: block; margin-block-start: 6px; min-inline-size: 0;
+  border: 1px solid var(--line); border-radius: 11px; background: var(--fill-1);
+  overflow: hidden;
+}
+/* The whole card is the link, so it is the card that answers a press, not a
+   line of it. The bubble's own link colour and underline are for a word in a
+   sentence; a card wears its surface and its own type instead. */
+.bubble a.page-preview { color: inherit; text-decoration: none; border-color: var(--line); }
+.bubble a.page-preview:hover { border-color: var(--control-focus, var(--accent)); }
+.bubble a.page-preview:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+.msg.out .bubble a.page-preview { color: inherit; border-color: color-mix(in srgb, currentColor 26%, transparent); background: color-mix(in srgb, currentColor 13%, transparent); }
+.msg.out .bubble a.page-preview:hover { border-color: color-mix(in srgb, currentColor 55%, transparent); }
+/* The picture's band is laid out from the page's proportions before the bytes
+   arrive, and the picture is taken out of the flow inside it: it cannot move
+   the conversation when it lands, and a page whose picture never comes loses
+   the band rather than leaving a hole. */
+.bubble .page-media { position: relative; display: block; inline-size: 100%; aspect-ratio: var(--page-ratio, 1.9); max-block-size: 210px; background: var(--fill-2); overflow: hidden; }
+.bubble .page-media img { position: absolute; inset: 0; display: block; inline-size: 100%; block-size: 100%; max-inline-size: none; object-fit: cover; }
+.bubble .page-body { --page-align: left; display: flex; flex-direction: column; gap: 1px; padding: 7px 9px 8px; min-inline-size: 0; }
+/* Each line keeps its own reading order (an English title in an Arabic chat
+   still reads left to right) while the card's text stays on the message's
+   side, which is what makes the card mirror with the chat around it. The
+   alignment is physical on purpose: `start` would follow each line's own
+   direction and leave an English title on the left in an Arabic chat. */
+html[dir="rtl"] .bubble .page-body { --page-align: right; }
+.bubble .page-site { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; unicode-bidi: plaintext; text-align: var(--page-align); }
+/* Two lines each is what a preview is worth: a page's own description can be a
+   paragraph, and the message is the thing being read. */
+.bubble .page-title { unicode-bidi: plaintext; text-align: var(--page-align); font-size: 13.5px; font-weight: 600; line-height: 1.32; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.bubble .page-desc { unicode-bidi: plaintext; text-align: var(--page-align); font-size: 12.5px; line-height: 1.35; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.msg.out .bubble .page-desc { color: color-mix(in srgb, currentColor 78%, transparent); }
+/* A page that is only an address is a caption, and a preview the core is still
+   waiting on has no facts to lay out yet: neither is a card, so neither draws
+   an empty one. */
+.bubble .page-preview.page-sole { display: block; padding-inline-start: 8px; border: 0; border-inline-start: 2px solid var(--muted); border-radius: 0; background: none; }
+.msg.out .bubble a.page-preview.page-sole { background: none; }
+.bubble .page-preview.page-pending { display: flex; flex-direction: column; gap: 1px; padding-inline-start: 8px; border: 0; border-inline-start: 2px solid var(--muted); border-radius: 0; background: none; }
+/* A card gives the bubble a width to be a card in; the text alone would make a
+   column one word wide. */
+.msg:has(> .bubble > .page-preview:not(.page-pending, .page-sole)) > .bubble { min-inline-size: min(270px, 100%); }
 /* Polls, shared contacts and pins. Same card vocabulary as the file card
    and the link preview: a quiet block under the text, never a new visual
    language. */
@@ -991,25 +1365,97 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* A locked composer has to look locked: the bar promises "Join to post". */
 #composer:disabled { opacity: .55; cursor: not-allowed; }
 #btn-send:disabled { opacity: .45; cursor: not-allowed; }
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; flex: none; --composer-pad: 18px; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px var(--composer-pad) 14px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; z-index: 40; flex: none; --composer-pad: 18px; }
+/* One pill around the field and the two tools that belong to it. The row used
+   to be four separately-drawn boxes standing next to each other - a bordered
+   square for the plus, a bordered square for the emoji, a bordered pill for the
+   field and a rounded square for send - which read as four things rather than
+   one control. The pill is the surface now, the tools are glyphs inside it with
+   no box of their own, and only the send keeps a shape because it is the one
+   thing that commits something. */
+.composer-pill {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 1;
+  min-inline-size: 0;
+  padding: 3px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  position: relative;
+  transition: border-color .16s, box-shadow .16s;
+}
+.composer-pill:focus-within { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) {
-  inline-size: var(--composer-tool-size, 48px);
-  block-size: var(--composer-tool-size, 48px);
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--panel);
+/* The plus and the emoji belong to the field: a line of text tall, no border,
+   no panel of their own, and they take a fill only on hover. */
+.composer-tool {
+  /* The target stays 48px, which is what the row has always promised a
+     pointer: what shrinks is the drawn control inside it. background-clip
+     paints only the 34px content box, so the hover fill is a small circle while
+     the button that answers a click is still the full 48. The negative block
+     margin lets that target overhang the pill instead of making the pill as
+     tall as a button. */
+  inline-size: 48px;
+  block-size: 48px;
+  padding: 7px;
+  margin-block: -4px 0;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  background-clip: content-box;
+  transition: background-color .15s, color .15s;
 }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent):hover { background: var(--panel-2); }
-.composer > :is(#btn-emoji, #btn-attach, #btn-audio, #btn-silent) svg {
-  inline-size: var(--composer-glyph-size, 28px);
-  block-size: var(--composer-glyph-size, 28px);
-  stroke-width: 1.9;
-  pointer-events: none;
-}
+.composer-tool:hover { background-color: var(--fill-2); }
+.composer-tool svg { inline-size: 26px; block-size: 26px; stroke-width: 1.7; pointer-events: none; }
 .composer > :is(.icon-btn, .send) { flex: none; }
-.composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
+/* One attach control, as the redesign's row has: a plus that opens the three
+   things you can send and the silent-send switch. The switch used to be a
+   button of its own, which is a state dressed as an action and took a slot the
+   reference gives to the field. */
+.attach-menu {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-start: var(--composer-pad);
+  inline-size: 236px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 14px;
+  box-shadow: var(--popup-shadow);
+  z-index: 30;
+}
+.attach-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 9px 10px;
+  border-radius: 9px;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: start;
+}
+.attach-menu button:hover,
+.attach-menu button:focus-visible { background: var(--fill-2); }
+.attach-menu button svg { inline-size: 20px; block-size: 20px; flex: none; color: var(--text-2); }
+.attach-menu #btn-silent[aria-checked="true"] { background: var(--accent-soft); }
+.attach-menu #btn-silent[aria-checked="true"]::after {
+  content: "";
+  margin-inline-start: auto;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.attach-sep { block-size: 1px; margin: 5px 4px; background: var(--line-soft); }
+
+.composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 36px; padding: 7px 4px; background: transparent; border: 0; border-radius: 0; outline: none; font-size: 15px; line-height: 21px; }
 .composer textarea::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
 
 /* The textarea stays the source of truth for the caret, selection and IME, so
@@ -1019,11 +1465,11 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 /* The textarea keeps its own box, background and placeholder. Its glyphs are
    transparent and a mirror positioned over that exact box draws the text with
    the formatting; the caret and the selection stay the browser's. */
-.composer > #composer { color: transparent; caret-color: var(--text); }
-.composer > #composer::selection { background: rgba(64, 132, 214, .38); }
+.composer #composer { color: transparent; caret-color: var(--text); }
+.composer #composer::selection { background: rgba(64, 132, 214, .38); }
 .composer-mirror {
   position: absolute; z-index: 2; pointer-events: none; overflow: hidden;
-  padding: 13px 18px; border: 1px solid transparent; border-radius: 24px; font-size: 15px; line-height: 21px;
+  padding: 7px 4px; border: 0; border-radius: 0; font-size: 15px; line-height: 21px;
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
   unicode-bidi: plaintext; text-align: start;
 }
@@ -1035,8 +1481,29 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .composer-mirror .fmt-pre { display: block; padding: 6px 8px; margin: 2px 0; white-space: pre-wrap; }
 .composer-mirror .fmt-spoiler { background: var(--panel-2); border-radius: 4px; color: transparent; }
 .composer-mirror .fmt-quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 6px; color: var(--text-2); }
-.composer textarea:focus { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
-.send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
+
+/* The recording bar takes the whole row: a timer, Cancel and Stop-and-send,
+   with the editor and the other controls out of the way while it runs. */
+.voice-bar { display: flex; align-items: center; gap: 10px; flex: 1; padding: 0 4px 0 10px; }
+.voice-bar[hidden] { display: none; }
+.voice-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-time { font-variant-numeric: tabular-nums; font-size: 15px; min-width: 44px; }
+/* The meter follows the microphone's level, one bar per reading, the newest at
+   the inline end. It is drawn in the theme's accent so it belongs to the row it
+   sits in, and it mirrors with the rest of the layout because the bars are laid
+   out in the row's own direction rather than in physical order. */
+.voice-meter { display: flex; align-items: center; gap: 2px; flex: 1; max-width: 140px; height: 22px; color: var(--accent); }
+.voice-meter i { display: block; flex: 1 1 0; min-width: 1px; border-radius: 1px; background: currentColor; opacity: .9; }
+/* A level that could not be read says so in words: a drawn floor would be
+   indistinguishable from a muted microphone, and only one of those is the
+   person's to fix. */
+.voice-meter.unavailable { color: var(--text-2); font-size: 12px; align-items: center; }
+/* Stop-and-send sits at the reading end, where Send sits in the row. */
+.voice-bar #voice-send { margin-inline-start: auto; }
+@keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
+
+.send { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }
 /* The counter only appears near the ceiling: a quiet number beside Send that
    turns red at Telegram's 4096-unit limit, where Send stops and the server
@@ -1052,46 +1519,32 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
    default, which is a thin line that vanishes on most of these surfaces. One
    ring, the same colour the rest of the window already uses. */
 :is(.icon-btn, .jump, .retry, .link-btn, .ghost, .ghost-btn, .vault-ep, .rail-avatar,
-    .tb-controls button, .emoji-pop button, .react-picker button):focus-visible {
+    .tb-controls button, .emoji-pop button, .sticker-pop button, .react-picker button):focus-visible {
   outline: 2px solid var(--control-focus, var(--accent));
   outline-offset: 2px;
 }
 @media (max-width: 460px) {
-  /* Keep the larger hit areas without taking width from the editor. */
+  /* The pill keeps its shape and gives the width to the field: the tools lose
+     a few pixels each rather than the editor losing a column. */
   .composer {
-    --composer-pad: 7px;
-    --composer-tool-size: 46px;
-    --composer-glyph-size: 26px;
-    gap: 3px;
+    --composer-pad: 8px;
+    gap: 6px;
     padding-block: 8px;
   }
-  .composer textarea { padding-inline: 10px; }
-}
-@media (max-width: 380px) {
-  /* Four controls plus the editor no longer fit on one row on the narrowest
-     windows. Keep the 46px targets and give the editor the first row. */
-  .composer {
-    display: grid;
-    grid-template-columns: repeat(4, var(--composer-tool-size)) 1fr;
-    grid-template-areas:
-      "input input input input send"
-      "emoji attach audio silent .";
-    align-items: center;
-    row-gap: 6px;
-  }
-  .composer > #btn-emoji { grid-area: emoji; }
-  .composer > #btn-attach { grid-area: attach; }
-  .composer > #btn-audio { grid-area: audio; }
-  .composer > #btn-silent { grid-area: silent; }
-  .composer > #btn-send { grid-area: send; }
-  .composer > textarea { grid-area: input; }
+  /* The drawn glyph keeps its size at every width: below 26px the row's own
+     harness stops counting it as a drawn icon, and a smaller one is a guess
+     rather than a control. Only the padding around it gives way. */
+  .composer-tool { padding: 6px; }
+  .composer > .send { width: 38px; height: 38px; }
+  .composer textarea { padding-inline: 3px; }
+  .composer-mirror { padding-inline: 3px; }
 }
 .reply-bar { position: absolute; inset-inline: 18px; bottom: 100%; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--panel-2); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 9px; font-size: 12.5px; color: var(--text-2); }
 .reply-bar span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Use the contrast-checked bubble metadata colors for attachment sizes too. */
-.chat-pane .bubble :is(.file-sub, .play-sub) { color: var(--bubble-in-time, var(--text-2)); }
-.chat-pane .msg.out .bubble :is(.file-sub, .play-sub) { color: var(--bubble-out-time, var(--bubble-out-text)); }
+.chat-pane .bubble :is(.file-sub, .play-sub, .audio-times) { color: var(--bubble-in-time, var(--text-2)); }
+.chat-pane .msg.out .bubble :is(.file-sub, .play-sub, .audio-times) { color: var(--bubble-out-time, var(--bubble-out-text)); }
 
 /* overlays */
 .overlay { position: fixed; inset: 0; background: rgba(5, 7, 11, .62); backdrop-filter: blur(6px); display: grid; place-items: start center; padding-top: 12vh; z-index: 40; }
@@ -1322,7 +1775,20 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   .attachment-review .modal-body { gap: 9px; }
 }
 
-.update-notice { position: fixed; inset-block-end: 72px; inset-inline-end: 18px; z-index: 20; max-inline-size: min(390px, calc(100vw - 36px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
+/* One corner stack holds the update notice and the toasts, in that order, so
+   the two can never be drawn on top of each other. The bottom offset lives
+   here once; nothing else in this file may pick its own number. */
+.corner-stack {
+  --corner-stack-bottom: 96px;
+  position: fixed; inset-block-end: var(--corner-stack-bottom); inset-inline-end: 18px;
+  z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  inline-size: min(390px, calc(100vw - 36px));
+  /* The column is wider than its contents. It must not swallow clicks in the
+     corner it spans: only the notice and the toasts themselves take them. */
+  pointer-events: none;
+}
+.corner-stack > * { pointer-events: auto; }
+.update-notice { max-inline-size: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 9px; }
 .update-details { color: var(--text); padding: 0; }
 .update-details > header {
@@ -1350,7 +1816,14 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
   background: color-mix(in srgb, var(--accent) 7%, var(--panel));
 }
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
-.toasts { position: fixed; inset-inline-end: 18px; inset-block-end: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+/* Inside the corner stack, so a toast sits above the update notice instead of
+   across it, and both stay above the composer row: the row carries the emoji
+   and the send button at this corner now, and a toast that covers a control is
+   a toast that blocks the thing a person was about to do. */
+/* A toast is a sentence, not a control: it must never take the click meant for
+   the thing under it. */
+.toasts, .toast { pointer-events: none; }
+.toasts { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .toast { padding: 11px 15px; border-radius: 11px; background: var(--popup-bg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; max-width: 360px; animation: rise .2s ease both; }
 .toast.bad { border-color: var(--error-border); color: var(--error-fg); }
 
@@ -1359,16 +1832,26 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 60px 1fr; }
-  .app[data-folder-position="side"] { grid-template-columns: 112px minmax(0, 1fr); }
-  .app.reading[data-folder-position="side"] { grid-template-columns: 60px minmax(0, 1fr); }
-  .app.reading .folder-rail { display: none; }
+  /* The column follows the sidebar's own width. A fixed 60px here left the
+     chat list under a 184px sidebar by 124px whenever it was expanded. */
+  .app { grid-template-columns: var(--uno-sidebar-width) minmax(0, 1fr); }
   /* In the compact side rail, text is more useful than a decorative icon. */
+  /* Narrower window: the icon is dropped, the icon slot is not - the label
+     stays on the same axis, so a row does not change shape when the window
+     does. */
   .folder-rail .folder-icon { display: none; }
   .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
+  /* Exactly one pane below the breakpoint, and the one that is absent is
+     absent properly: a chat pane at zero width that is still displayed holds
+     focus and can be tabbed into. */
   .chat { display: none; }
-  .app.reading .list { display: none; }
+  .app.reading .list, .app.reading .sidebar { display: none; }
+  .app.reading { grid-template-columns: minmax(0, 1fr); }
   .app.reading .chat { display: flex; }
+  /* The way back, since the sidebar that carries the folder list is gone here. */
+  .app.reading .chat-back { display: inline-grid; }
+  /* Nothing to divide when the conversation is not on screen. */
+  #chat-list-divider { display: none; }
 }
 @media (max-width: 460px) {
   .app[data-folder-position="side"] .search-field kbd { display: none; }
@@ -1376,15 +1859,28 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 
 /* message actions, formatting and quotes */
 .bubble { position: relative; }
-.msg-actions { position: absolute; top: -10px; inset-inline-end: 6px; display: none; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+/* The message's own control. It is one pill clipped onto the bubble's top edge
+   at the corner that bubble belongs to, not a toolbar parked over the text:
+   the four actions a reader uses while reading (react, reply, forward, copy)
+   are one press, and the rarer ones live in the sheet the ellipsis opens, so
+   nothing is lost and the row is not six buttons wide. */
+.msg-actions { position: absolute; inset-block-start: -24px; inset-inline-end: 10px; z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
 /* A `display: none` subtree leaves the tab order, so a rule keyed to
-   :hover alone made these seven buttons unreachable to anyone who never
+   :hover alone made these buttons unreachable to anyone who never
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
-.msg-actions button { width: 24px; height: 22px; border-radius: 6px; font-size: 12px; color: var(--text-2); display: grid; place-items: center; }
-.msg-actions button:hover { background: var(--panel); color: var(--text); }
+.msg-actions button { inline-size: 26px; block-size: 26px; border-radius: 8px; color: var(--text-2); display: grid; place-items: center; transition: background .12s ease, color .12s ease; }
+.msg-actions button svg { inline-size: 17px; block-size: 17px; }
+.msg-actions button:hover { background: var(--fill-2); color: var(--text); }
+.msg-actions button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .msg-actions button:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+/* The hairline separates what you do with the conversation from what you do
+   with this one message, so five icons read as two groups rather than five. */
+.msg-act-sep { inline-size: 1px; block-size: 15px; margin-inline: 3px; background: var(--line); flex: none; }
+/* Reply and forward point at the reading direction, so Arabic gets them the
+   other way round rather than two arrows pointing backwards. */
+html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [data-act="forward"] { transform: scaleX(-1); }
 .bubble a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(91,140,255,.35); }
 .msg.out .bubble a { color: #fff; border-bottom-color: rgba(255,255,255,.4); }
 .bubble b { font-weight: 650; }
@@ -1452,26 +1948,116 @@ html[dir="rtl"] .archive-back svg { transform: scaleX(-1); }
 .shortcode-pop .shortcode-name { font-variant-numeric: tabular-nums; }
 
 /* emoji picker */
+/* The picker is the row's own surface: a search field, the category strip, the
+   grid and the skin-tone row, in the same grammar as the rest of the window
+   instead of a bare grid of system-font glyphs. */
 .emoji-pop {
   position: absolute;
   inset-block-end: calc(100% + 8px);
-  inset-inline-start: var(--composer-pad);
-  inline-size: min(322px, calc(100% - 2 * var(--composer-pad)));
-  max-block-size: min(232px, calc(100vh - 214px));
-  overflow-y: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(32px, 1fr));
-  justify-items: center;
-  gap: 2px;
-  padding: 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
+  inset-inline-end: var(--composer-pad);
+  inline-size: min(320px, calc(100% - 2 * var(--composer-pad)));
+  max-block-size: min(364px, calc(100vh - 214px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 16px;
+  box-shadow: var(--popup-shadow);
   z-index: 20;
 }
-.emoji-pop button { width: 32px; height: 32px; border-radius: 8px; font-size: 19px; line-height: 1; display: grid; place-items: center; }
-.emoji-pop button:hover { background: var(--panel-2); }
+.emoji-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-block-end: 1px solid var(--line-soft); }
+.emoji-head svg { inline-size: 17px; block-size: 17px; flex: none; color: var(--muted); }
+.emoji-head input { inline-size: 100%; min-inline-size: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
+.emoji-head input::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
+.emoji-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-block-end: 1px solid var(--line-soft); }
+.emoji-tabs button { padding: 7px 10px 9px; font-size: 12.5px; color: var(--text-2); border-radius: 8px 8px 0 0; border-block-end: 2px solid transparent; }
+.emoji-tabs button:hover { color: var(--text); background: var(--fill-1); }
+.emoji-tabs button[aria-selected="true"] { color: var(--text); border-block-end-color: var(--accent); }
+.emoji-body { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; padding: 8px; overflow-y: auto; min-block-size: 0; }
+.emoji-body button { inline-size: 100%; block-size: 36px; border-radius: 9px; font-size: 22px; line-height: 1; display: grid; place-items: center; }
+.emoji-body button:hover { background: var(--fill-2); }
+.emoji-empty { grid-column: 1 / -1; margin: 0; padding: 20px 10px; text-align: center; color: var(--text-2); font-size: 13px; }
+.emoji-foot { display: flex; gap: 4px; padding: 7px 8px; border-block-start: 1px solid var(--line-soft); }
+.emoji-foot button { inline-size: 30px; block-size: 30px; border-radius: 50%; font-size: 17px; line-height: 1; display: grid; place-items: center; }
+.emoji-foot button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* The sticker picker is the emoji picker's sibling: same anchor, same popup
+   surface, so a theme that colours one colours both. The grid is four across
+   because a sticker is square and a 70px cell is the size a person can aim at;
+   the pack strip is the bottom edge, which is where Telegram puts it and where
+   a mirrored layout expects the run to start. */
+.sticker-pop {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-end: var(--composer-pad);
+  inline-size: min(320px, calc(100% - 2 * var(--composer-pad)));
+  max-block-size: min(364px, calc(100vh - 214px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 16px;
+  box-shadow: var(--popup-shadow);
+  z-index: 20;
+}
+.sticker-body {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 10px;
+  overflow-y: auto;
+  min-block-size: 0;
+  flex: 1;
+}
+.sticker-body button {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  padding: 4px;
+}
+.sticker-body button:hover { background: var(--fill-2); }
+.sticker-body img { inline-size: 100%; block-size: 100%; object-fit: contain; pointer-events: none; }
+.sticker-body .sticker-missing {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 8px;
+  background: var(--fill-1);
+}
+.sticker-empty, .sticker-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 18px 10px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.sticker-status { padding: 0 10px 10px; color: var(--danger, var(--text-2)); }
+.sticker-packs {
+  display: flex;
+  gap: 4px;
+  padding: 7px 8px;
+  border-block-start: 1px solid var(--line-soft);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sticker-packs::-webkit-scrollbar { display: none; }
+.sticker-packs button {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.sticker-packs button:hover { background: var(--fill-1); color: var(--text); }
+.sticker-packs button[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 
 /* secondary action inside a login pane */
 .link-btn { display: block; width: 100%; margin-top: 10px; padding: 8px; font-size: 13px; color: var(--text-2); border-radius: 9px; }
@@ -1869,19 +2455,22 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .folder-icon-modal { inline-size: min(360px, 92vw); }
 .folder-icon-modal #folder-icon-folder { display: block; margin-block-start: 2px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #folder-icon-grid {
-  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; justify-items: center;
   margin: 14px 0; padding: 0;
 }
 .folder-icon-choice {
-  display: grid; place-items: center; aspect-ratio: 1; padding: 0;
+  display: grid; place-items: center; inline-size: 56px; block-size: 56px; padding: 0;
   border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
   color: var(--text-2); cursor: pointer; transition: background .14s, border-color .14s;
 }
 .folder-icon-choice svg { inline-size: 22px; block-size: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 .folder-icon-choice:hover { background: var(--bg-2); }
 .folder-icon-choice[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* The folder's own drawing, not a choice: the grid says which one the rail is
+   showing without pretending it was picked. */
+.folder-icon-choice[data-default="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--text); }
 .folder-icon-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.folder-icon-modal footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.folder-icon-modal footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding-block-start: 4px; }
 .folder-preview-list { flex: 1; min-block-size: 0; overflow-y: auto; margin-block-start: 10px; }
 .folder-preview-row {
   display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center;
@@ -1904,6 +2493,27 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-head h3 { min-inline-size: 0; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .vault-head-actions { display: flex; align-items: center; gap: 8px; }
 .vault-sub { padding: 0 18px 10px; color: var(--muted); font-size: 12.5px; }
+.vault-index { padding: 0 18px 10px; font-size: 12.5px; }
+#vault-index-toggle::after {
+  content: "";
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 8px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  vertical-align: 0.18em;
+  transform: rotate(45deg);
+}
+#vault-index-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+.vault-index-panel { margin-block-start: 6px; padding: 8px 10px; background: var(--fill-2); border-radius: 8px; }
+.vault-index-panel p { color: var(--text-2); margin: 0; }
+.vault-index-panel p:empty { display: none; }
+.vault-index-panel button { margin-block-start: 6px; }
+.vault-index-totals { margin: 0; display: grid; gap: 4px; }
+.vault-index-totals > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.vault-index-totals dt { color: var(--text-2); }
+.vault-index-totals dd { margin: 0; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
 .vault-body { flex: 1; overflow-y: auto; padding: 0 18px 12px; }
 .vault-empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
 .vault-series { border-top: 1px solid var(--line-soft); padding: 12px 0; }
@@ -1973,7 +2583,12 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .extra-row em { display: block; margin-top: 2px; font-style: normal; font-size: 12px; line-height: 1.45; color: var(--muted); }
 
 /* A message the other person deleted but Uno kept, and the text an edit replaced. */
-.deleted-mark { display: inline-block; margin: 0 0 4px; padding: 1px 7px; border-radius: 9px; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
+/* One icon instead of the word, so the mark reads the same in every language and
+   the message text beside it stays the only text on the row. */
+/* Its own line above the text: an icon set against the first word would read as
+   part of what the person wrote. */
+.deleted-mark { display: flex; inline-size: max-content; max-inline-size: 100%; align-items: center; margin: 0 0 4px; padding: 2px 5px; border-radius: 9px; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
+.deleted-mark-icon { display: block; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .msg:has(.deleted-mark) .body { opacity: .72; }
 .superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); text-decoration: line-through; opacity: .8; }
 
@@ -2251,8 +2866,9 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .msg .bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
 .shot { position: relative; display: block; line-height: 0; }
 /* The picture's footprint before it arrives, and after it is gone: the shape of
-   the photo itself, taken from the message's own dimensions. A photo that has
-   not loaded yet is a soft blur of that shape, never a card of another size. */
+   the photo itself, taken from the message's own dimensions, never a card of
+   another size. While the full picture is on its way the box holds the
+   thumbnail, softened - see [data-state="thumb"] below. */
 /* A shaped photo takes the column, so the height its aspect asks for has a
    width to be derived from. Without this the box is fit-content with nothing
    inside it and collapses to a sliver. */
@@ -2266,6 +2882,10 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
    inside a bubble that was already the column's - edge to edge is what the
    photo is supposed to be. */
 .shot.shaped .inline-image-open { inline-size: 100%; block-size: 100%; }
+/* The row holds the thumbnail, and the viewer opens on it before the picture
+   itself arrives: the same photo, softened, so the wait reads as that photo
+   arriving rather than as a small one stretched to the stage. */
+.viewer[data-preview="thumb"] #viewer-img { filter: blur(14px); }
 /* Every state of a shaped photo fills the same box: the picture is on its way,
    it failed, or it is gone. A card of another size in place of the picture is
    what made the bubble jump in the first place. */
@@ -2291,9 +2911,33 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
 .inline-sticker img { max-inline-size: 150px; background: none; }
+/* A sticker keeps its own shape while it loads, taken from the sticker's own
+   dimensions, so the row does not change size when the picture arrives. The
+   words move to the shape: a glyph fills it and the status is only spoken. */
+.inline-sticker.shaped { position: relative; aspect-ratio: var(--shot-ratio, 1 / 1); inline-size: min(150px, 40vw); }
+.inline-sticker.shaped img { inline-size: 100%; block-size: 100%; max-inline-size: 100%; object-fit: contain; }
+.inline-sticker.shaped:not([data-state="ready"]) .inline-preview-fallback {
+  position: absolute; inset: 0; min-inline-size: 0; min-block-size: 0;
+  place-content: center; padding: 0; background: transparent;
+}
 /* A playing gif or video sticker sits where the picture would. */
 .inline-anim { display: block; line-height: 0; max-inline-size: min(320px, 70vw); }
 .inline-anim video { display: block; max-inline-size: 100%; height: auto; border-radius: 10px; }
+/* The same for a gif or a video sticker: the box is the picture's own shape, and
+   the picture fills it once it decodes, so nothing below it moves. */
+.inline-anim.shaped { position: relative; aspect-ratio: var(--shot-ratio, 16 / 9); inline-size: min(320px, 70vw); }
+.inline-anim.shaped video { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
+/* The picture fills the shaped box, so the controls have to sit above it: an
+   absolutely positioned video paints over the bar and swallows the click. */
+.inline-anim.shaped .inline-anim-controls { position: relative; z-index: 1; }
+.inline-anim.shaped .inline-preview-fallback {
+  position: absolute; inset: 0; min-inline-size: 0; min-block-size: 0;
+  place-content: center; padding: 0; background: transparent;
+}
+.inline-anim.shaped .inline-preview-status {
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
 /* A gif plays by itself; these are the two things a person wants to do about
    that. They sit under the picture, not over it, so nothing is covered at any
    size, and they are real buttons so the keyboard reaches them. */
@@ -2312,7 +2956,32 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }
 
 .bubble.media:has(.shot) .body { display: block; padding: 6px 10px 8px; }
+
+/* Cinema layout is scoped to one captioned still photo. The card, not the
+   app or viewport, decides when there is room to put the caption beside it. */
+@supports (container-type: inline-size) {
+  .msg:has(> .bubble > .cinema-photo) { inline-size: min(800px, 100%); max-inline-size: 100%; }
+  .msg .bubble.media:has(> .cinema-photo .shot.shaped) {
+    inline-size: min(720px, 100%); max-inline-size: 100%; box-sizing: border-box;
+  }
+  .cinema-photo { container: cinema-photo / inline-size; }
+  .cinema-photo-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .cinema-photo-layout .shot.shaped {
+    justify-self: center; max-inline-size: 384px; max-block-size: min(60vh, 460px); background: var(--fill-2);
+  }
+  .cinema-photo-layout .shot.shaped img { object-fit: contain; }
+  .cinema-photo-copy { min-inline-size: 0; overflow-wrap: anywhere; }
+  @container cinema-photo (min-width: 640px) {
+    .cinema-photo-layout { grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); gap: 12px; }
+    .cinema-photo-layout .shot.shaped { max-inline-size: none; }
+    .cinema-photo-copy { padding-block: 8px; padding-inline-end: 8px; }
+  }
+}
 .shot-time { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; background: rgba(0, 0, 0, .55); color: #fff; padding: 1px 6px; border-radius: 9px; font-size: 11px; line-height: 1.5 }
+/* The time is read against the picture, not against the theme: the bubble's own
+   muted ink is more specific than the rule above and painted it dark grey on the
+   chip's dark glass, which in a light window was a smudge on every photo. */
+.bubble .meta.shot-time, .msg.out .bubble .meta.shot-time { color: #fff }
 /* An album is one post, so it is timed once. Only its last tile carries the
    timestamp; the rest are joined to it. */
 .msg.album:not(.album-last) .shot-time { display: none; }
@@ -2330,17 +2999,47 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
    RTL bubble has to be pinned to that bubble's end explicitly. */
 html[dir="rtl"] .bubble .meta { float: left; margin-left: 0; margin-right: 10px; }
 
-/* A voice note looks like one: a play control, a shape, and its length. */
+/* A voice note looks like one: a play control, the peaks it carries, and its
+   length. The bars are the note's own, stored with the message, so a silence
+   reads flat and a loud word reads tall; a note that carries none draws the seek
+   track alone rather than a shape that would pass for a real one. */
 .bubble .play.voice { min-inline-size: 230px; }
-.bubble .play.voice .wave { display: flex; align-items: center; gap: 2px; block-size: 26px; flex: 1; }
-.bubble .play.voice .wave i { inline-size: 2px; border-radius: 1px; background: var(--accent); opacity: .7; }
+.bubble .wave { display: flex; align-items: center; justify-content: space-between; gap: 1px; block-size: 20px; flex: 1 1 auto; min-inline-size: 0; }
+/* One bar per slice the note carries, so the row is as dense as the note is: a
+   voice note from Telegram arrives with about sixty-three of them, and they size
+   themselves to the width the card has, down to a hairline. */
+.bubble .wave i { flex: 1 1 0; min-inline-size: 1px; max-inline-size: 3px; border-radius: 1px; background: currentColor; opacity: .5; }
+/* A note that carries no peaks keeps the same row and draws one rule across it:
+   the shape of a wave is a claim about the sound, and there is none to make. */
+.bubble .wave.is-empty::after { content: ''; inline-size: 100%; block-size: 2px; border-radius: 1px; background: currentColor; opacity: .4; }
 .bubble .play-ico svg { inline-size: 16px; block-size: 16px; }
+/* The transport's glyph is drawn a little larger than the card's: at 16px a
+   pause drawn to the same optical weight as the triangle closes up into a
+   block at one pixel of separation. */
+.bubble .audio-toggle .play-ico svg { inline-size: 18px; block-size: 18px; }
 
 .bubble .audio-surface .play { max-inline-size: 100%; min-inline-size: min(230px, 100%); }
 .bubble .audio-surface .audio-track .play-text { flex: 1; max-inline-size: none; }
-.bubble .audio-surface audio { display: block; }
+/* The engine has no chrome of its own and never takes a line of the bubble. */
+.bubble .audio-surface audio { display: none; }
 .bubble .audio-status { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .bubble .audio-status:not(:empty) { padding: 4px; }
+
+/* The player. One component: the conversation and the sender's own bubble are
+   drawn by the same function, so the only difference between them is the
+   bubble's own colours. The control sits on the start edge, the wave and the
+   clock take the rest, and a track keeps its name above them. */
+.bubble .audio-player { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; inline-size: 230px; max-inline-size: 100%; padding: 1px 0; }
+.bubble .audio-player.is-track { inline-size: auto; min-inline-size: 230px; }
+.bubble .audio-toggle { grid-column: 1; grid-row: 1; display: grid; place-items: center; inline-size: 40px; block-size: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.bubble .audio-toggle:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
+.bubble .audio-main { grid-column: 2; grid-row: 1; display: grid; gap: 1px; min-inline-size: 0; }
+.bubble .audio-main .play-text { max-inline-size: none; }
+.bubble .audio-times { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 14px; font-variant-numeric: tabular-nums; }
+/* A clock is digits and a colon. Laid out left to right and isolated from the
+   Arabic around it, so a negative mark follows the digits instead of jumping to
+   the other end of them. */
+.bubble .audio-times > span { direction: ltr; unicode-bidi: isolate; }
 
 /* The optional download action rides the top edge of the video frame.
    Feedback remains below it, clear of the native player controls. */
@@ -2492,13 +3191,23 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
    column instead of pushing the shape onto a second row. */
 .bubble .play.voice { flex-wrap: nowrap; align-items: center; }
 .bubble .play.voice .wave { min-inline-size: 0; }
-/* Scrubbing under a loaded voice note or audio track. The native player above
-   it keeps its own controls; this is a second surface for the same element, so
-   it paints where the audio is and writes currentTime, nothing else. */
-.audio-scrub { position: relative; margin: 8px 12px 2px; padding: 5px 0; border-radius: 8px; cursor: pointer; touch-action: none; }
-.audio-scrub .wave { display: flex; align-items: center; justify-content: space-between; gap: 2px; block-size: 24px; }
-.audio-scrub .wave i { flex: none; inline-size: 2px; border-radius: 1px; background: var(--text-2); opacity: .55; }
-.audio-scrub-fill { position: absolute; inset-block: 5px; inset-inline-start: 0; inline-size: 0; border-inline-end: 2px solid var(--accent); background: var(--accent-soft); pointer-events: none; border-start-start-radius: 4px; border-end-start-radius: 4px; }
+/* The wave is the seek control. The audio element stays the source of truth for
+   the length and the position: this paints where it is and writes currentTime,
+   nothing else, and it writes nothing at all until a drag is released. */
+.audio-scrub { position: relative; padding: 6px 0; border-radius: 8px; cursor: pointer; touch-action: none; --played: 0%; }
+.audio-scrub .wave { block-size: 20px; }
+.audio-scrub .wave i { opacity: .32; }
+/* The played part is the same drawing, clipped rather than re-laid out, so the
+   two copies cannot drift apart by a pixel as the width changes. */
+.audio-scrub .wave-played { position: absolute; inset-block: 6px; inset-inline: 0; clip-path: inset(0 calc(100% - var(--played)) 0 0); pointer-events: none; }
+html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - var(--played))); }
+.audio-scrub .wave-played i { background: var(--accent); opacity: 1; }
+/* On the sender's own bubble the accent is the bubble, so the played part is
+   the bubble's own text colour instead: bright against the dim rest of the
+   wave, in every theme. */
+.msg.out .audio-scrub .wave-played i { background: currentColor; opacity: .95; }
+.audio-scrub-fill { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 0; border-inline-end: 2px solid var(--accent); pointer-events: none; }
+.msg.out .audio-scrub-fill { border-inline-end-color: currentColor; }
 .audio-scrub:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 /* No direction override: `inset-inline-start` anchors the fill at the edge the
    text starts from, so `border-inline-end` is already the progress edge in
@@ -2552,12 +3261,14 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* A message with media carries no action row over its picture. The actions live
    in the message menu, and a single button beside the bubble opens it, so the
    photo runs edge to edge with nothing drawn on top of it. */
-.msg-more { align-self: flex-start; margin-top: 2px; inline-size: 22px; block-size: 22px; border-radius: 6px;
-  border: 1px solid var(--line); background: var(--panel-2, transparent); color: var(--text-2);
-  font-size: 13px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s ease; }
+.msg-more { align-self: flex-start; margin-top: 2px; inline-size: 26px; block-size: 26px; border-radius: 9px;
+  border: 1px solid var(--popup-border); background: var(--popup-bg); color: var(--text-2);
+  display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s ease, background .12s ease, color .12s ease; }
+.msg-more svg { inline-size: 17px; block-size: 17px; }
 .msg:hover .msg-more, .msg:focus-within .msg-more, .msg-more:focus-visible, .msg-more[aria-expanded="true"] { opacity: 1; }
 .msg-more:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
-.msg-more:hover { background: var(--panel); color: var(--text); }
+.msg-more:hover { background: var(--fill-2); color: var(--text); }
+.msg-more[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .msg.out .msg-more { order: -1; }
 
 /* Read-only chat profile; keep the data in this modal's lifetime only. */
@@ -2724,7 +3435,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .peer-profile-entry { gap: 7px; }
   .chat-head .avatar { width: 32px; height: 32px; flex-shrink: 0; }
   .chat-head-actions { gap: 0; }
-  .chat-head-actions .icon-btn { width: 32px; }
+  .chat-head-actions .icon-btn { width: 28px; }
   .messages { padding-inline: 12px; }
   /* Keep space beside the bubble for its avatar and message menu. */
   .msg:has(> .bubble > :is(.audio-surface, .quote, .poll-card)) { max-inline-size: 100%; }
@@ -2881,6 +3592,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --text: #ffffff;
   --text-2: #b0b0b0;
   --muted: #808080;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #808080;
   --accent: #8f7cf0;
   --accent-2: #766ac8;
   --accent-soft: rgba(143, 124, 240, 0.18);
@@ -2928,6 +3642,9 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   --text: #1f1a16;
   --text-2: #665c52;
   --muted: #8f857a;
+  /* Small metadata text on the sidebar: derived from --muted by moving
+     lightness only, until it clears 4.6:1 on --bg-2 (the sidebar surface). */
+  --text-meta: #73695f;
   --control-text: #55493f;
   --control-focus: #8a5a1e;
   --composer-send: linear-gradient(135deg, #d08a3c, #a8621c);
@@ -3127,6 +3844,33 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .player-volume:not(:hover, :focus-within) .player-volume-range { display: none; }
   .player-time { font-size: 11px; }
 }
+
+/* The folder rail: one card per folder, each with its own tint, the applied
+   one lifted with a shadow and a hairline accent. One shape ships - there is no
+   style switch and no stored key, so a fresh install and an existing account
+   see the same rail. */
+.folder-rail .folders { gap: 8px; }
+.folder-rail .chip {
+  min-block-size: 44px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--fill-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.folder-rail .chip:nth-child(3n+2) { background: color-mix(in srgb, var(--accent) 4%, var(--fill-1)); }
+.folder-rail .chip:nth-child(3n) { background: color-mix(in srgb, var(--accent) 10%, var(--fill-1)); }
+.folder-rail .chip > .folder-label { font-weight: 600; }
+.folder-rail .chip > .folder-icon { inline-size: 20px; block-size: 20px; }
+.folder-rail .chip > .folder-icon svg { inline-size: 18px; block-size: 18px; }
+.folder-rail .chip.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .3), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* The applied card keeps the accent bar as well as its lift: a difference in
+   shape and position, not only in colour, for anyone who cannot separate the
+   tints. */
+.folder-rail .chip.active::before { inset-block: 10px; inset-inline: 0 auto; inline-size: 3px; block-size: auto; border-radius: 2px; }
 
 /* A whole season at one quality. The picker and the button sit on the season's
    own line; the panel below them is where the cost is shown before anything is

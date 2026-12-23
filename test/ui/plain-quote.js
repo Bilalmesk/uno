@@ -85,7 +85,9 @@ function serve() {
       page.on('pageerror', (e) => errors.push(String(e)));
       await page.evaluateOnNewDocument((l, t) => {
         localStorage.setItem('uno-lang', l);
+        // Chosen, not defaulted, so the one-time move of the old default stays out of it.
         localStorage.setItem('uno-theme', t);
+        localStorage.setItem('uno-theme-followed-default', '1');
       }, lang, theme);
       await page.goto(base, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.quote', { timeout: 20000 });
@@ -213,13 +215,15 @@ function serve() {
     // daylight shares telegram-light's block today, so its numbers match by
     // construction. It is measured anyway: the day it grows a bubble colour of
     // its own, nothing else in this file would notice.
-    for (const theme of ['telegram-light', 'daylight', 'telegram-dark', 'uno', 'graphite', 'parchment', 'tideline', 'fern']) {
+    for (const theme of ['telegram-light', 'daylight', 'telegram-dark', 'uno', 'graphite', 'parchment', 'tideline', 'fern', 'uno-mint', 'cinema']) {
       const context = await browser.createBrowserContext();
       const page = await context.newPage();
       page.setDefaultTimeout(20000);
       await page.evaluateOnNewDocument((t) => {
         localStorage.setItem('uno-lang', 'en');
+        // Chosen, not defaulted, so the one-time move of the old default stays out of it.
         localStorage.setItem('uno-theme', t);
+        localStorage.setItem('uno-theme-followed-default', '1');
       }, theme);
       await page.goto(base, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('.quote-text', { timeout: 20000 });

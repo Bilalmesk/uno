@@ -57,9 +57,16 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   check('reply bar opens with the target text', replyVisible && replyText.includes('what about media'), replyText);
   await page.click('#reply-cancel');
 
-  // edit
-  await page.hover('.msg[data-id="402"]');
-  await page.click('.msg[data-id="402"] [data-act="edit"]');
+  // edit: it lives in the sheet now, the way Telegram's own context menu carries
+  // it, so the second press is the behaviour and not a side effect. Scroll the
+  // row into view first, the way delete-confirm-ar.js does: hovering a row that
+  // is still off screen leaves the click landing on a node the list is free to
+  // replace under it.
+  await page.$eval('.msg[data-id="402"] .bubble', (el) => el.scrollIntoView({ block: 'center' }));
+  await page.hover('.msg[data-id="402"] .bubble');
+  await page.click('.msg[data-id="402"] .msg-actions [data-act="menu"]');
+  await page.waitForSelector('#message-menu [data-message-menu-action="edit"]', { timeout: 4000 });
+  await page.click('#message-menu [data-message-menu-action="edit"]');
   const editVisible = await page.$eval('#edit-bar', (el) => !el.hidden);
   const composer = await page.$eval('#composer', (el) => el.value);
   check('edit loads the text into the composer', editVisible && composer.length > 10, composer.slice(0, 40));
@@ -79,10 +86,13 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   const overlayClosed = await page.$eval('#overlay', (el) => el.hidden);
   check('picking a chat closes the picker', overlayClosed);
 
-  // delete
+  // delete, from the same sheet, for the same reason.
   const before = (await page.$$('.msg')).length;
-  await page.hover('.msg[data-id="404"]');
-  await page.click('.msg[data-id="404"] [data-act="delete"]');
+  await page.$eval('.msg[data-id="404"] .bubble', (el) => el.scrollIntoView({ block: 'center' }));
+  await page.hover('.msg[data-id="404"] .bubble');
+  await page.click('.msg[data-id="404"] .msg-actions [data-act="menu"]');
+  await page.waitForSelector('#message-menu [data-message-menu-action="delete"]', { timeout: 4000 });
+  await page.click('#message-menu [data-message-menu-action="delete"]');
   await new Promise((r) => setTimeout(r, 500));
   const after = (await page.$$('.msg')).length;
   check('delete removes the message', after === before - 1, `${before} -> ${after}`);
@@ -99,13 +109,62 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   check('read ticks distinguish read from sent', readTick === 'tick read:✓✓' && sentTick === 'tick:✓', `${readTick} / ${sentTick}`);
 
   // emoji picker
+  // One category at a time, and the rule is Recent when there is history and
+  // Faces when there is none: the Recent tab only exists while it has items, so
+  // an empty store falls through to the first real category. Assert both.
+  const recentsKey = await page.evaluate(() => profileKey('emoji-recents'));
+  await page.evaluate((key) => localStorage.setItem(key, JSON.stringify(['😀', '🔥'])), recentsKey);
   await page.click('#btn-emoji');
   await page.waitForSelector('#emoji-pop button[data-emoji]', { timeout: 3000 });
-  const emojiCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  const openTab = await page.$eval('#emoji-tabs [aria-selected="true"]', (el) => el.dataset.emojiTab);
+  const recentCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  check('the picker opens on Recent when there is history', openTab === 'recent' && recentCount === 2, `${openTab}: ${recentCount} tiles`);
+
+  await page.evaluate((key) => localStorage.removeItem(key), recentsKey);
+  await page.click('#btn-emoji');   // close: the picker only repaints on open
+  await page.click('#btn-emoji');   // reopen with an empty store
+  await page.waitForFunction(() => !document.querySelector('#emoji-pop').hidden, { timeout: 3000 });
+  const emptyTab = await page.$eval('#emoji-tabs [aria-selected="true"]', (el) => el.dataset.emojiTab);
+  const facesCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  check('with no history it opens on Faces, with a full grid', emptyTab === 'faces' && facesCount >= 90, `${emptyTab}: ${facesCount} tiles`);
+
+  // Keyboard: the strip is one tab stop on the open category and the arrows move
+  // between categories, so a keyboard user is not stuck on the one it opened on.
+  const stripStops = await page.$$eval('#emoji-tabs [data-emoji-tab]', (els) => els.filter((el) => el.tabIndex === 0).map((el) => el.dataset.emojiTab));
+  check('the strip is a single tab stop, on the open category', stripStops.length === 1 && stripStops[0] === emptyTab, stripStops.join(',') || 'none');
+  await page.focus('#emoji-tabs [aria-selected="true"]');
+  await page.keyboard.press('ArrowRight');
+  const afterRight = await page.evaluate(() => ({
+    tab: document.querySelector('#emoji-tabs [aria-selected="true"]')?.dataset.emojiTab,
+    focused: document.activeElement?.dataset?.emojiTab || '',
+  }));
+  const stripOrder = await page.$$eval('#emoji-tabs [data-emoji-tab]', (els) => els.map((el) => el.dataset.emojiTab));
+  const nextTab = stripOrder[stripOrder.indexOf(emptyTab) + 1];
+  check('an arrow moves to the next category and keeps focus on it', nextTab && afterRight.tab === nextTab && afterRight.focused === nextTab, `${afterRight.tab} / focused ${afterRight.focused}, wanted ${nextTab}`);
+  await page.keyboard.press('Home');
+  const afterHome = await page.$eval('#emoji-tabs [aria-selected="true"]', (el) => el.dataset.emojiTab);
+  check('Home returns to the first category', afterHome === 'faces', afterHome);
+  await page.keyboard.press('ArrowDown');
+  const inGrid = await page.evaluate(() => document.activeElement?.dataset?.emoji || '');
+  await page.keyboard.press('ArrowUp');
+  const backOnStrip = await page.evaluate(() => document.activeElement?.dataset?.emojiTab || '');
+  check('Down enters the grid and Up out of its top row returns to the strip', inGrid.length > 0 && backOnStrip === 'faces', `${inGrid ? 'tile' : 'no tile'} / ${backOnStrip || 'nowhere'}`);
+
+  // Six tone buttons have to be six different controls, not six "Skin tone".
+  const toneNames = await page.$$eval('#emoji-foot [data-emoji-tone]', (els) => els.map((el) => el.getAttribute('aria-label')));
+  const toneGroup = await page.$eval('#emoji-foot', (el) => `${el.getAttribute('role')}:${el.getAttribute('aria-label')}`);
+  check('the six tones are named and sit in a labelled group', toneNames.length === 6 && new Set(toneNames).size === 6 && toneGroup === 'group:Skin tone', `${toneNames.join(' / ')} in ${toneGroup}`);
+
+  // Fire lives in Things, so the tab switch is part of the path. Then the tile
+  // that was clicked has to be the value that lands.
+  await page.click('#emoji-tabs [data-emoji-tab="things"]');
+  const thingsCount = (await page.$$('#emoji-pop button[data-emoji]')).length;
+  const fireTile = await page.$('#emoji-pop button[data-emoji="🔥"]');
+  check('switching tabs shows the other category', thingsCount >= 25 && fireTile !== null, `${thingsCount} tiles, fire ${fireTile ? 'present' : 'missing'}`);
   await page.click('#emoji-pop button[data-emoji="🔥"]');
   const composed = await page.$eval('#composer', (el) => el.value);
   const popHidden = await page.$eval('#emoji-pop', (el) => el.hidden);
-  check('the emoji picker inserts into the composer', emojiCount > 100 && composed.includes('🔥') && popHidden, `${emojiCount} emoji, value "${composed}"`);
+  check('the emoji picker inserts the clicked tile into the composer', composed === '🔥' && popHidden, `value "${composed}"`);
   await page.$eval('#composer', (el) => { el.value = ''; });
 
   // unread divider

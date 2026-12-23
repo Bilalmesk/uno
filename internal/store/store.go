@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,11 @@ type Peer struct {
 	Status    string `json:"status"`
 	StatusAt  int64  `json:"status_at"`
 	UpdatedAt int64  `json:"updated_at"`
+	// PhotoKnown says this row states the peer's photo state: it carries a
+	// photo, or it carries an explicit "no photo" (UserProfilePhotoEmpty).
+	// Without it a row that simply did not include the photo cannot be told
+	// from a person who removed theirs, and the old avatar stays drawn.
+	PhotoKnown bool `json:"-"`
 }
 
 // Dialog is one row in the chat list.
@@ -150,6 +156,7 @@ CREATE TABLE IF NOT EXISTS peers (
   phone       TEXT NOT NULL DEFAULT '',
   photo_id    INTEGER NOT NULL DEFAULT 0,
   photo_dc    INTEGER NOT NULL DEFAULT 0,
+  photo_known INTEGER NOT NULL DEFAULT 0,
   bot         INTEGER NOT NULL DEFAULT 0,
   self        INTEGER NOT NULL DEFAULT 0,
   verified    INTEGER NOT NULL DEFAULT 0,
@@ -212,6 +219,15 @@ CREATE TABLE IF NOT EXISTS kv (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS stand_in_removals (
+  peer_key TEXT NOT NULL,
+  text TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  real_id INTEGER NOT NULL DEFAULT 0,
+  removed_at INTEGER NOT NULL,
+  PRIMARY KEY (peer_key, text, ts, real_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS stand_in_removals_exact ON stand_in_removals (peer_key, real_id) WHERE real_id > 0;
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   text, peer_key UNINDEXED, msg_id UNINDEXED, tokenize='unicode61'
 );
@@ -288,6 +304,61 @@ CREATE TABLE IF NOT EXISTS vault_matches (
   confirmed  INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
+-- Remember replaced/deleted slots, including slots only captured for review.
+-- An unchanged rescan does not write a generation row.
+CREATE TABLE IF NOT EXISTS vault_duplicate_slot_generation (
+  peer_key   TEXT NOT NULL,
+  msg_id     INTEGER NOT NULL,
+  quality    TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK(typeof(generation) = 'integer' AND generation > 0),
+  PRIMARY KEY (peer_key, msg_id, quality)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS vault_duplicate_slot_replaced
+AFTER UPDATE OF peer_key, msg_id, quality, file_id, size ON vault_items
+WHEN OLD.peer_key IS NOT NEW.peer_key OR OLD.msg_id IS NOT NEW.msg_id
+  OR OLD.quality IS NOT NEW.quality OR OLD.file_id IS NOT NEW.file_id OR OLD.size IS NOT NEW.size
+BEGIN
+  INSERT INTO vault_duplicate_slot_generation(peer_key, msg_id, quality, generation)
+  VALUES (OLD.peer_key, OLD.msg_id, OLD.quality, 1)
+  ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET generation = generation + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS vault_duplicate_slot_deleted
+AFTER DELETE ON vault_items
+BEGIN
+  INSERT INTO vault_duplicate_slot_generation(peer_key, msg_id, quality, generation)
+  VALUES (OLD.peer_key, OLD.msg_id, OLD.quality, 1)
+  ON CONFLICT(peer_key, msg_id, quality) DO UPDATE SET generation = generation + 1;
+END;
+CREATE VIEW IF NOT EXISTS vault_duplicate_current_sources AS
+SELECT v.peer_key, v.msg_id, v.quality, v.file_id, v.size, COALESCE(g.generation, 0) AS generation
+FROM vault_items v LEFT JOIN vault_duplicate_slot_generation g USING(peer_key, msg_id, quality);
+CREATE TABLE IF NOT EXISTS vault_duplicate_verified (
+  peer_key    TEXT NOT NULL,
+  msg_id      INTEGER NOT NULL CHECK(msg_id > 0),
+  quality     TEXT NOT NULL,
+  file_id     INTEGER NOT NULL CHECK(file_id > 0),
+  size        INTEGER NOT NULL CHECK(size > 0),
+  generation  INTEGER NOT NULL CHECK(generation >= 0),
+  provider    TEXT NOT NULL CHECK(provider = 'tmdb'),
+  media_kind  TEXT NOT NULL CHECK(media_kind IN ('movie', 'tv')),
+  provider_id INTEGER NOT NULL CHECK(provider_id > 0),
+  PRIMARY KEY (peer_key, msg_id, quality, file_id, size, generation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS vault_duplicate_verified_identity ON vault_duplicate_verified(provider, media_kind, provider_id, peer_key, msg_id, quality, file_id, size, generation);
+CREATE TABLE IF NOT EXISTS vault_duplicate_groups (
+  id INTEGER PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS vault_duplicate_members (
+  peer_key TEXT NOT NULL,
+  msg_id   INTEGER NOT NULL CHECK(msg_id > 0),
+  quality  TEXT NOT NULL,
+  file_id  INTEGER NOT NULL CHECK(file_id > 0),
+  size     INTEGER NOT NULL CHECK(size > 0),
+  generation INTEGER NOT NULL CHECK(generation >= 0),
+  group_id INTEGER NOT NULL REFERENCES vault_duplicate_groups(id),
+  PRIMARY KEY (peer_key, msg_id, quality, file_id, size, generation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS vault_duplicate_members_group ON vault_duplicate_members(group_id, peer_key, msg_id, quality, file_id, size, generation);
 `
 
 // Open creates or opens the database at path.
@@ -306,6 +377,7 @@ func Open(path string) (*Store, error) {
 		{"peers", "is_contact", "INTEGER"},
 		{"peers", "is_deleted", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "join_request", "INTEGER NOT NULL DEFAULT 0"},
+		{"peers", "photo_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mentions", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "mute_until", "INTEGER"},
@@ -404,7 +476,101 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{db: db}, nil
+	st := &Store{db: db}
+	if err := st.foldSearchIndex(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// searchFoldVersion is the fold the search index was built with. A cache written
+// before the index was folded holds raw text in messages_fts, where the article
+// and the hamza decide whether a search finds anything, so that index is rebuilt
+// once - otherwise the fix would only help messages that arrive after the
+// upgrade, and the ones already on disk are the ones someone is searching.
+const searchFoldVersion = "1"
+
+// reindexBatch is how many messages the rebuild reads at a time. The whole
+// corpus is never held: a cache is the one thing here that can be large, and
+// opening it must not cost memory proportional to it.
+const reindexBatch = 2000
+
+// foldSearchIndex rewrites the search index in the folded form, once per fold
+// version. The marker is a row in kv, so a cache that already matches is not
+// touched again on every start, and a later change to the fold is a version bump
+// rather than a guess.
+//
+// The rebuild reads one batch of messages at a time and writes it before reading
+// the next, so its memory is one batch and not the corpus. It is one
+// transaction, so a failure halfway leaves the previous index in place rather
+// than a half-built one.
+func (s *Store) foldSearchIndex() error {
+	var version string
+	err := s.db.QueryRow(`SELECT v FROM kv WHERE k = 'search_fold'`).Scan(&version)
+	if err == nil && version == searchFoldVersion {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the search fold version: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("reindex the search: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts`); err != nil {
+		return fmt.Errorf("clear the search index: %w", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare the search index: %w", err)
+	}
+	defer stmt.Close()
+	type message struct {
+		peerKey string
+		msgID   int64
+		text    string
+	}
+	// Keyset paging on the primary key: no OFFSET, so a batch costs the same at
+	// the end of the corpus as at the start, and the page cannot skip a row when
+	// one is written underneath it.
+	lastPeer, lastID := "", int64(0)
+	for {
+		rows, err := tx.Query(`SELECT peer_key, msg_id, text FROM messages
+WHERE TRIM(text) <> '' AND (peer_key, msg_id) > (?, ?)
+ORDER BY peer_key, msg_id LIMIT ?`, lastPeer, lastID, reindexBatch)
+		if err != nil {
+			return fmt.Errorf("read the messages to reindex: %w", err)
+		}
+		batch := make([]message, 0, reindexBatch)
+		for rows.Next() {
+			var row message
+			if err := rows.Scan(&row.peerKey, &row.msgID, &row.text); err != nil {
+				rows.Close()
+				return fmt.Errorf("read a message to reindex: %w", err)
+			}
+			batch = append(batch, row)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read the messages to reindex: %w", err)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, row := range batch {
+			if _, err := stmt.Exec(foldSearchText(row.text), row.peerKey, row.msgID); err != nil {
+				return fmt.Errorf("reindex message %d: %w", row.msgID, err)
+			}
+		}
+		last := batch[len(batch)-1]
+		lastPeer, lastID = last.peerKey, last.msgID
+	}
+	if _, err := tx.Exec(`INSERT INTO kv (k, v) VALUES ('search_fold', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, searchFoldVersion); err != nil {
+		return fmt.Errorf("record the search fold version: %w", err)
+	}
+	return tx.Commit()
 }
 
 // Close releases the database.
@@ -452,21 +618,22 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
   username    = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.username != '' THEN excluded.username ELSE peers.username END,
   phone       = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.phone != '' THEN excluded.phone ELSE peers.phone END,
-  -- A photo is only replaced by a row that carries one. Telegram sends
-  -- UserEmpty and ChannelForbidden objects, which have no photo at all, for
-  -- people and channels it is only naming; taking their zero would wipe an
-  -- avatar that is still correct. A person who removes their photo keeps the
-  -- old one here until the peer is dropped: telling "no photo" from "photo not
-  -- included" needs a flag on the write, which is the next step if that shows.
-  photo_id    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_id != 0 THEN excluded.photo_id ELSE peers.photo_id END,
-  photo_dc    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_id != 0 THEN excluded.photo_dc ELSE peers.photo_dc END,
+  -- A photo is replaced only by a row that states the photo state: one that
+  -- carries a photo, or one that says there is none. Telegram sends UserEmpty
+  -- and ChannelForbidden objects, which have no photo field at all, for people
+  -- and channels it is only naming; taking their zero would wipe an avatar that
+  -- is still correct. A person who removes their photo arrives as
+  -- UserProfilePhotoEmpty, which sets photo_known, so the avatar goes with it.
+  photo_id    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_known = 1 THEN excluded.photo_id WHEN excluded.photo_id != 0 THEN excluded.photo_id ELSE peers.photo_id END,
+  photo_dc    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_known = 1 THEN excluded.photo_dc WHEN excluded.photo_id != 0 THEN excluded.photo_dc ELSE peers.photo_dc END,
+  photo_known = CASE WHEN excluded.photo_known = 1 THEN 1 ELSE peers.photo_known END,
   bot         = excluded.bot,
   self        = excluded.self,
   verified    = excluded.verified,
@@ -480,7 +647,7 @@ ON CONFLICT(key) DO UPDATE SET
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
+		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
 	if err != nil {
 		return false, err
 	}
@@ -532,9 +699,16 @@ INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, re
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   pinned = excluded.pinned,
-  unread = excluded.unread,
+  -- A page fetched before a message arrived must not reset the badge to the
+  -- count it saw: the message is still unread. A snapshot at or past the
+  -- newest message we hold is authoritative and may lower the count, which is
+  -- how a read on another device reaches this cache. An older one may only
+  -- raise it.
+  unread = CASE WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
+                THEN MAX(dialogs.unread, excluded.unread) ELSE excluded.unread END,
   unread_mark = excluded.unread_mark,
-  unread_mentions = excluded.unread_mentions,
+  unread_mentions = CASE WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
+                THEN MAX(dialogs.unread_mentions, excluded.unread_mentions) ELSE excluded.unread_mentions END,
   mute_until = excluded.mute_until,
   top_message = CASE WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
   folder = excluded.folder,
@@ -702,7 +876,7 @@ RETURNING text, deleted, auto_delete`,
 		return false, err
 	}
 	if strings.TrimSpace(text) != "" {
-		if _, err := tx.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, text, m.PeerKey, m.MsgID); err != nil {
+		if _, err := tx.Exec(`INSERT INTO messages_fts (text, peer_key, msg_id) VALUES (?, ?, ?)`, foldSearchText(text), m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
 	}
@@ -847,17 +1021,91 @@ func (s *Store) Search(query string, limit int) ([]SearchHit, error) {
 	return s.SearchPeer(query, "", limit)
 }
 
-// SearchPeer restricts cached full-text search to one chat when peerKey is set.
-func (s *Store) SearchPeer(query, peerKey string, limit int) ([]SearchHit, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 40
-	}
-	q := `
+// searchHitSelect is the shape of a hit, shared by the two ways of matching:
+// the word index, and the scan that runs when the word index found nothing.
+const searchHitSelect = `
 SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts, m.edit_hide,
        COALESCE(p.title, ''), COALESCE(p.is_deleted, 0)
 FROM messages_fts f
 JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
-LEFT JOIN peers p ON p.key = m.peer_key
+LEFT JOIN peers p ON p.key = m.peer_key`
+
+// SearchPeer restricts cached full-text search to one chat when peerKey is set.
+//
+// Two ways of matching, and the answer is their union. The word index answers
+// first, because it is what a prefix search is for. The same words are then
+// looked for inside the text as well, because Arabic attaches its article and
+// its prepositions to the noun: "كتاب" and "وبالكتاب" are one word to a person
+// and two to a tokenizer, so the index alone misses messages the person means.
+// Telegram matches inside the text, which is why the same query finds them
+// there.
+//
+// It is a union and not a fallback. Returning the index's answer whenever it had
+// one made the result set shrink when a message arrived: with one message in the
+// chat the index found nothing and the scan found it, and with two the index
+// found one and the scan never ran, so the first hit disappeared from a search
+// that had just got more data.
+//
+// There is no bound on the scan, and that is deliberate. Skipping the scan when
+// the word index already fills the page looks free - the page is full either way
+// - but it is not: the scan's hits are newer or older than the index's, and the
+// page is the newest `limit` of the union. A full page of index hits plus one
+// newer message that only the scan finds means the scan's hit belongs on the
+// page and the oldest index hit does not, so skipping the scan loses the row the
+// search was just asked for. The scan costs what it costs; a search that answers
+// a different question than the one asked is not cheaper, it is wrong.
+func (s *Store) SearchPeer(query, peerKey string, limit int) ([]SearchHit, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	words, err := s.searchPeerWords(query, peerKey, limit)
+	if err != nil {
+		return nil, err
+	}
+	contains, err := s.searchPeerContains(query, peerKey, limit)
+	if err != nil {
+		return nil, err
+	}
+	return mergeSearchHits(words, contains, limit), nil
+}
+
+// mergeSearchHits is the union of the two answers: every message once, newest
+// first, in the same order both queries return. Two messages from different
+// chats can share an id, so the key is the pair.
+func mergeSearchHits(wordHits, containsHits []SearchHit, limit int) []SearchHit {
+	type key struct {
+		peerKey string
+		msgID   int
+	}
+	seen := make(map[key]bool, len(wordHits)+len(containsHits))
+	merged := make([]SearchHit, 0, len(wordHits)+len(containsHits))
+	for _, list := range [][]SearchHit{wordHits, containsHits} {
+		for _, hit := range list {
+			k := key{hit.PeerKey, hit.MsgID}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			merged = append(merged, hit)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].TS != merged[j].TS {
+			return merged[i].TS > merged[j].TS
+		}
+		if merged[i].PeerKey != merged[j].PeerKey {
+			return merged[i].PeerKey < merged[j].PeerKey
+		}
+		return merged[i].MsgID > merged[j].MsgID
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	return merged
+}
+
+func (s *Store) searchPeerWords(query, peerKey string, limit int) ([]SearchHit, error) {
+	q := searchHitSelect + `
 WHERE messages_fts MATCH ?`
 	args := []any{ftsQuery(query)}
 	if peerKey != "" {
@@ -866,6 +1114,44 @@ WHERE messages_fts MATCH ?`
 	}
 	q += " ORDER BY m.ts DESC, m.peer_key, m.msg_id DESC LIMIT ?"
 	args = append(args, limit)
+	return s.searchHits(q, args)
+}
+
+// searchPeerContains looks for every word inside the indexed text rather than at
+// the start of a token.
+//
+// Nothing here can reach LIKE as a wildcard: foldedWords keeps letters and
+// digits and drops the rest, so a typed % or _ is already gone by the time the
+// pattern is built.
+//
+// What it costs is the cache, not the query. On a 100k-message cache the word
+// index answers in 0.2 ms and this scan measures about 50 ms when nothing
+// matches and about 110 ms when many rows do, because the newest matches have to
+// be found before the limit can apply. That is why the word index still answers
+// first and fills the page when it can, and why the search box waits 180 ms
+// after the last keystroke before asking: the scan is paid once per pause, not
+// once per letter.
+func (s *Store) searchPeerContains(query, peerKey string, limit int) ([]SearchHit, error) {
+	words := foldedWords(query)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	q := searchHitSelect + "\nWHERE 1 = 1"
+	args := make([]any, 0, len(words)+2)
+	for _, word := range words {
+		q += " AND f.text LIKE ?"
+		args = append(args, "%"+word+"%")
+	}
+	if peerKey != "" {
+		q += " AND m.peer_key = ?"
+		args = append(args, peerKey)
+	}
+	q += " ORDER BY m.ts DESC, m.peer_key, m.msg_id DESC LIMIT ?"
+	args = append(args, limit)
+	return s.searchHits(q, args)
+}
+
+func (s *Store) searchHits(q string, args []any) ([]SearchHit, error) {
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -896,7 +1182,14 @@ func (s *Store) WipeAccount() error {
 		return fmt.Errorf("wipe account: %w", err)
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services", "join_requests"} {
+	// Every table that holds one account's own data, not only the chat cache.
+	// The Vault index and the download queue are the account's private
+	// messages too: a listing that survives a sign-out names posts from a
+	// channel the next person on this machine cannot even open. Duplicate rows
+	// go before the groups they reference.
+	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services", "join_requests",
+		"vault_duplicate_members", "vault_duplicate_verified", "vault_duplicate_slot_generation", "vault_duplicate_groups",
+		"vault_matches", "vault_items", "vault_scans", "downloads"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}
@@ -947,23 +1240,73 @@ func boolInt(b bool) int {
 // ftsQuery turns arbitrary user input into a safe prefix query: only letters
 // and digits survive, each term becomes a prefix, and everything is ANDed.
 func ftsQuery(q string) string {
+	words := foldedWords(q)
+	if len(words) == 0 {
+		return "\"\""
+	}
+	out := make([]string, 0, len(words))
+	for _, word := range words {
+		out = append(out, word+"*")
+	}
+	return strings.Join(out, " ")
+}
+
+// foldedWords is the query the way the index stores text: folded, and reduced
+// to what a tokenizer keeps, one word per element. A query of punctuation and
+// emoji therefore has no words at all rather than a syntax error.
+func foldedWords(q string) []string {
 	fields := strings.Fields(q)
 	out := make([]string, 0, len(fields))
-	for _, f := range fields {
+	for _, field := range fields {
 		clean := strings.Map(func(r rune) rune {
 			if unicode.IsLetter(r) || unicode.IsDigit(r) {
 				return r
 			}
 			return -1
-		}, f)
+		}, foldSearchText(field))
 		if clean != "" {
-			out = append(out, clean+"*")
+			out = append(out, clean)
 		}
 	}
-	if len(out) == 0 {
-		return "\"\""
+	return out
+}
+
+// foldSearchText is the form the search index stores and the form every query
+// is folded to, so both sides agree on what a word is.
+//
+// Arabic writes one word several ways: with or without the hamza on the alef,
+// with the ta marbuta or the ha, with the alef maqsura or the ya, with or
+// without the short vowels, and with tatweel stretched through it. A tokenizer
+// treats each of those as a different word, so a search for what the person
+// typed misses what was actually sent - and the default search scope is this
+// index, so that is the search they get.
+//
+// Only the index's copy and the query go through this. messages.text keeps the
+// characters that were sent: the bubble shows them, a copy hands them back, and
+// nothing here is allowed to rewrite a message.
+func foldSearchText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == 0x0640:
+			continue // tatweel: a stretch, not a letter
+		case r >= 0x064B && r <= 0x065F, r == 0x0670, r >= 0x06D6 && r <= 0x06ED:
+			continue // harakat and Quranic marks: vowels, not consonants
+		case r == 0x0622 || r == 0x0623 || r == 0x0625 || r == 0x0671:
+			r = 0x0627 // alef with madda, hamza above, hamza below, wasla -> bare alef
+		case r == 0x0649:
+			r = 0x064A // alef maqsura -> ya
+		case r == 0x0629:
+			r = 0x0647 // ta marbuta -> ha
+		case r >= 0x0660 && r <= 0x0669:
+			r = '0' + (r - 0x0660) // Arabic-Indic digits
+		case r >= 0x06F0 && r <= 0x06F9:
+			r = '0' + (r - 0x06F0) // Extended Arabic-Indic digits
+		}
+		b.WriteRune(r)
 	}
-	return strings.Join(out, " ")
+	return b.String()
 }
 
 // ensureColumn adds a column to an existing table when it is missing, so an
@@ -1005,28 +1348,30 @@ func (s *Store) SetDialogPinnedMessage(peerKey string, msgID int) error {
 	return err
 }
 
-// ClearDialogPinIfListed clears the banner only when the update actually
-// unpins its message. Telegram may unpin another message in the same chat.
-func (s *Store) ClearDialogPinIfListed(peerKey string, ids []int) (bool, error) {
+// DialogPinIfListed reads the banner without changing it.
+func (s *Store) DialogPinIfListed(peerKey string, ids []int) (int, error) {
 	var pinned int
 	err := s.db.QueryRow(`SELECT pinned_message FROM dialogs WHERE peer_key = ?`, peerKey).Scan(&pinned)
 	if err == sql.ErrNoRows {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil || pinned == 0 {
-		return false, err
+		return 0, err
 	}
 	for _, id := range ids {
-		if id != pinned {
-			continue
+		if id == pinned {
+			return pinned, nil
 		}
-		// A concurrent pin must survive even if it arrived after the read.
-		res, err := s.db.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, pinned)
-		if err != nil {
-			return false, err
-		}
-		n, err := res.RowsAffected()
-		return n == 1, err
 	}
-	return false, nil
+	return 0, nil
+}
+
+// CompareDialogPin replaces only the banner observed before the lookup.
+func (s *Store) CompareDialogPin(peerKey string, observed, remaining int) (bool, error) {
+	res, err := s.db.Exec(`UPDATE dialogs SET pinned_message = ? WHERE peer_key = ? AND pinned_message = ?`, remaining, peerKey, observed)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }

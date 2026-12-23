@@ -22,12 +22,16 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('.msg[data-id="405"]', { visible: true });
       await page.waitForFunction(() => state.status?.state === 'ready');
       // Pick an incoming message for "for me" and the own 406 for "for everyone".
-      const selector = own ? '.msg[data-id="406"] .msg-actions [data-act="delete"]' : '.msg[data-id="405"] .msg-actions [data-act="delete-me"]';
+      // Delete lives in the message sheet the row's ellipsis opens now.
+      const rowID = own ? '406' : '405';
+      const selector = `#message-menu [data-message-menu-action="${own ? 'delete' : 'delete_me'}"]`;
       let message = '';
       page.once('dialog', async (d) => { message = d.message(); await d.dismiss(); });
       const bubble = own ? '.msg[data-id="406"] .bubble' : '.msg[data-id="405"] .bubble';
       await page.$eval(bubble, (el) => el.scrollIntoView({ block: 'center' }));
       await page.hover(bubble);
+      await page.click(`.msg[data-id="${rowID}"] .msg-actions [data-act="menu"]`);
+      await page.waitForSelector(selector, { visible: true, timeout: 4000 });
       await page.click(selector);
       await new Promise((r) => setTimeout(r, 300));
       assert.ok(message, `${lang} own=${own}: the delete confirmation appeared`);

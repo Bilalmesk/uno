@@ -202,8 +202,74 @@ FROZEN_JOBS = {
 # second time. Every property below is still asserted on the candidate, so the
 # only change this lets through is an unrepaired publish job becoming a repaired
 # one.
+def repair_markers(entry):
+    """The markers one job's entry names: one repair, or several.
+
+    A job may need a second reviewed change after the first has landed, and the
+    exemption is per marker rather than per job: the one that applies is the one
+    the baseline does not carry yet. Naming them all keeps the record of the
+    first repair in the file instead of replacing it.
+    """
+    if not entry:
+        return ()
+    return (entry,) if isinstance(entry, str) else tuple(entry)
+
+
 FREEZE_REPAIR = {
-    # The line that refuses to publish without the reviewed notes. Both the
+    # The interface job's shard count. It is the critical path on every merge and
+    # a single job of ~900 s is the reason; the tree that splits it names the
+    # count, and the gate keeps its name through harness-gate. A baseline that
+    # already carries the split is compared byte for byte, so the exemption
+    # cannot be used twice, and dropping the split again is red because the
+    # baseline would then carry it and this tree would not.
+    # Reviewed in #544, which split the interface job into three shards and put
+    # harness-gate behind them.
+    "harness": "SHARD_COUNT: 3",
+
+    # The uninstall check's positive precondition. A run where the app never
+    # finished starting also ends with zero surviving processes, so "the
+    # uninstall closed both" would be a claim about a launch that never
+    # happened. The tree that adds that precondition is this one; a baseline
+    # that already carries it is compared byte for byte, so the exemption
+    # cannot be used twice.
+    #
+    # Keyed to a marker rather than to a sentence: the first version of this
+    # exemption borrowed the failure message, and the next change to that
+    # message - a better wording, nothing more - silently put a frozen job back
+    # under byte comparison. A marker exists to be matched, so it is written to
+    # be matched, and the prose around it stays free to be read by a person.
+    # Reviewed in #546, which replaced a fixed sleep in the uninstall step with a
+    # bounded wait that starts false and ends true.
+    "installer": '# freeze-repair: uninstall-precondition',
+    # Reviewed in #540, which added the microphone probe, and here, which makes
+    # the release wait for it: a probe that cannot stop a release is a report.
+    "manifest": '# freeze-repair: manifest-needs-mic-probe',
+    # The pipe job's photographs. It drives the packaged shell, and the four
+    # files that job finally serves change the layout it renders, so the job has
+    # to photograph two explicit window sizes with the pointer moved away. Keyed
+    # to a marker for the same reason as the entry above: prose is not a key.
+    # Reviewed in #552, which serves the four files the page had always asked for
+    # and so changes the layout the pipe job photographs.
+    #
+    # The second repair is the Arabic picture. The same job launches the same
+    # binary a second time with the page's language seeded, because every
+    # right-to-left harness in the tree serves the page from disk and the window
+    # the binary renders had never been photographed in Arabic at all. A job may
+    # carry more than one repair: each marker is its own hole, the one that
+    # applies is the one the baseline does not carry yet, and a baseline that
+    # already carries it is compared byte for byte, so neither can be used twice.
+    #
+    # The third repair is the divider and its drag. The Arabic picture cannot
+    # show either: the handle is transparent until it is hovered, and a drag is
+    # only ever visible as a before and an after. The first two repairs had
+    # landed by the time this one was written, so it is a third marker on a tree
+    # of its own rather than an addition to a branch that had already merged -
+    # the same rule, one more hole named.
+    "pipe": ('# freeze-repair: pipe-screenshots',
+             '# freeze-repair: pipe-arabic-capture',
+             '# freeze-repair: pipe-arabic-divider'),
+    # The line that refuses to publish without the reviewed notes. Reviewed in
+    # #456, where the publish job was frozen again with that requirement. Both the
     # unrepaired job and the repaired one name the notes file; what separates
     # them is what happens when it is missing - a fallback to generated notes
     # before, a stop here after.
@@ -342,7 +408,7 @@ FIXTURE_ASSERTIONS = {
         "throw 'The candidate must be newer than the test-only predecessor Setup'",
     ),
     'the exact prior installation was registered once': (
-        "if ($oldEntries.Count -ne 1) { throw 'The exact helper-capable prior installation was not registered' }",
+        'throw "Setup: the $Label predecessor at $Version was not registered before the upgrade (saw $($entry.Count) matching entries - $allSeen)."',
     ),
     'the installed predecessor binaries match the manifest payloads': (
         'throw "Installed predecessor $exe did not match the fixture payload"',
@@ -402,11 +468,34 @@ def job_blocks(text):
     for index, match in enumerate(found):
         end = found[index + 1].start() if index + 1 < len(found) else len(body)
         key = match.group(1).decode()
-        blocks[key] = body[match.start():end].rstrip(b"\n")
+        blocks[key] = without_trailing_comments(body[match.start():end]).rstrip(b"\n")
         order.append(key)
     return blocks, order
 
 
+def without_trailing_comments(block):
+    """Drop the comment lines at job indent that follow a job's last line.
+
+    A comment sits above the job it describes, which means it lands at the end of
+    the block before it. Rewording one used to change the frozen block of the job
+    above - a comparison that fails for a reason that is not a change to that job.
+    Comments inside a job are indented further and are left alone.
+    """
+    lines = block.split(b"\n")
+    while lines and (not lines[-1].strip() or re.fullmatch(rb"\s{0,2}#.*", lines[-1])):
+        lines.pop()
+    return b"\n".join(lines)
+
+
+# Printed on every run, not only when one applies: a reviewer of an unrelated
+# pull request should be able to see the list of holes in the freeze and notice
+# when it grows. An exemption nobody sees is a door.
+print(
+    "Freeze repairs allowed, keyed to markers in the jobs they name: "
+    + ", ".join(
+        "{job} ({marker})".format(job=job, marker=", ".join(repair_markers(marker)))
+        for job, marker in sorted(FREEZE_REPAIR.items())
+    ))
 base_workflow, draft_workflow = [source(ref, workflow) for ref in (baseline, candidate)]
 base_text, draft_text = without_probe_jobs(base_workflow), without_probe_jobs(draft_workflow)
 base_perms, base_perms_text = top_permissions(base_text)
@@ -541,16 +630,19 @@ for key in sorted(FROZEN_JOBS):
                     k=key, w=FROZEN_JOBS[key]))
             verbose_allowed.add(key)
             continue
-        repair = FREEZE_REPAIR.get(key)
-        if repair and repair.encode() not in base_jobs[key] and repair.encode() in draft_jobs[key]:
+        fresh = [
+            marker for marker in repair_markers(FREEZE_REPAIR.get(key))
+            if marker.encode() not in base_jobs[key] and marker.encode() in draft_jobs[key]
+        ]
+        if fresh:
             # The tree that installs the repair, and only that tree: the
             # baseline's copy of the job does not carry it yet and this one does.
             print(
                 "The release-path job {k} ({w}) is frozen, and this tree changes it because the "
-                "baseline's copy does not yet carry its repair ({r!r}). Every property is still "
+                "baseline's copy does not yet carry its repair ({r}). Every property is still "
                 "asserted below, and a tree whose baseline already has the repair is compared "
                 "byte for byte, so this exemption cannot be used twice.".format(
-                    k=key, w=FROZEN_JOBS[key], r=repair))
+                    k=key, w=FROZEN_JOBS[key], r=", ".join(repr(m) for m in fresh)))
             repair_allowed.add(key)
             continue
         raise AssertionError(

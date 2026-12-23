@@ -2,6 +2,7 @@
 // actual process. Native WebView2 and liveness tests are a separate gate.
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
 const base = process.argv[2];
 const shot = process.env.UNO_CLOSE_SCREENSHOTS;
 const token = 'de'.repeat(16), a = 'aa'.repeat(16), b = 'bb'.repeat(16), c = 'cc'.repeat(16), p = 'f1'.repeat(16);
@@ -123,10 +124,16 @@ async function run() {
       const rc = d.getBoundingClientRect();
       return {rtl: getComputedStyle(d).direction === 'rtl', lang:d.lang, forced:matchMedia('(forced-colors: active)').matches,
         onScreen:rc.left >= 0 && rc.right <= innerWidth && rc.top >= 0 && rc.bottom <= innerHeight,
-        fits: d.scrollWidth === d.clientWidth,
-        hasArabic: /[\u0600-\u06ff]/.test(d.textContent), noWrapLoss: document.querySelector('#window-close-keep').scrollWidth <= document.querySelector('#window-close-keep').clientWidth};
+        hasArabic: /[\u0600-\u06ff]/.test(d.textContent)};
     });
-    assert.deepEqual(layout, {rtl:true, lang:'ar', forced:true, onScreen:true, fits:true, hasArabic:true, noWrapLoss:true});
+    assert.deepEqual(layout, {rtl:true, lang:'ar', forced:true, onScreen:true, hasArabic:true});
+    // Two claims this used to make with scrollWidth, which does not grow when a
+    // word runs out past the box's start edge - the right in Arabic: the prompt
+    // fits, and nothing wrapped out of the keep button.
+    const prompt = await overflow(page, '#window-close-confirm');
+    assert.equal(prompt.horizontal, false, 'the Arabic prompt does not fit: ' + JSON.stringify(prompt));
+    const keep = await overflow(page, '#window-close-keep');
+    assert.equal(keep.horizontal, false, 'the Arabic keep button does not fit: ' + JSON.stringify(keep));
     if (shot) await page.screenshot({path: shot + '/uno-close-ar-high-contrast.png'});
     await dismiss(a);
     assert.equal(await isOpen(), true, 'an old dismissal cannot close the new prompt');

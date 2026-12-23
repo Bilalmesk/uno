@@ -1,0 +1,40 @@
+#!/bin/sh
+# Nothing that belongs to a machine rather than to the project gets committed.
+#
+# A nested clone is the dangerous one: it is a second copy of a repository,
+# including its .git, and `git add -A` is exactly how it - and whatever sits
+# beside it - reaches a public commit. The rest of the list is the same species:
+# session files, local databases, environment files and credentials.
+#
+# Enable it once per clone: git config core.hooksPath scripts/hooks
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$staged" ] || exit 0
+
+status=0
+
+nested=$(git diff --cached --raw --diff-filter=ACMR | awk '$2 == "160000" { print $6 }')
+if [ -n "$nested" ]; then
+  echo "pre-commit: a nested repository is staged: $nested" >&2
+  echo "pre-commit: a clone inside the project is a whole second copy of it, .git and all" >&2
+  status=1
+fi
+
+for path in $staged; do
+  case "$path" in
+    .env|.env.*|*.env|session.json|*/session.json)
+      echo "pre-commit: $path is machine state or a credential" >&2
+      status=1
+      ;;
+    *.db|*.db-wal|*.db-shm|*.pem|*.key|*.p12|*.pfx|id_rsa*|*.cookies)
+      echo "pre-commit: $path looks like a key, a database or a session" >&2
+      status=1
+      ;;
+  esac
+done
+
+if [ "$status" -ne 0 ]; then
+  echo "pre-commit: nothing was committed. Add the paths you meant to change, not -A." >&2
+fi
+exit $status

@@ -106,7 +106,10 @@ async function runLanguage(context, width, height, lang) {
   const hidden = () => page.waitForSelector(menu, { hidden: true });
   const backToList = async () => {
     if (await page.$eval('#app', el => el.classList.contains('reading'))) {
-      await page.click('[data-nav="chats"]');
+      // The rail's Chats button is gone: choosing the folder you are already in
+      // leaves the conversation. Dispatched on the element because a menu or
+      // dialog opened by the previous step can still cover the sidebar.
+      await page.$eval('#folders .chip.active', el => el.click());
       await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
     }
   };

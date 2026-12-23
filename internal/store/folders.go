@@ -73,8 +73,14 @@ func (s *Store) SetDialogUnreadMark(peerKey string, unread bool) error {
 
 func (s *Store) SetDialogReadInbox(peerKey string, maxID, remaining int) error {
 	// A confirmed read cursor is at least as far as any provisional viewport
-	// progress already made: keep the provisional floor from trailing it.
-	_, err := s.db.Exec(`UPDATE dialogs SET read_inbox = ?, unread = ?,
- read_provisional = MAX(read_provisional, ?) WHERE peer_key = ? AND read_inbox <= ?`, maxID, remaining, maxID, peerKey, maxID)
+	// progress already made: keep the provisional floor from trailing it. The @
+	// count clears only when nothing is left unread, because the mentions among
+	// the remaining messages are still unread and their count is not reported
+	// here. An older build's stand-in ids could leave read_inbox past the repair
+	// bound, which used to ignore every read update for that chat; the same
+	// repair ConfirmReadThrough carries applies here.
+	_, err := s.db.Exec(`UPDATE dialogs SET read_inbox = ?1, unread = ?2,
+ unread_mentions = CASE WHEN ?2 = 0 THEN 0 ELSE unread_mentions END,
+ read_provisional = MAX(read_provisional, ?1) WHERE peer_key = ?3 AND (read_inbox <= ?1 OR read_inbox > 2147483647)`, maxID, remaining, peerKey)
 	return err
 }

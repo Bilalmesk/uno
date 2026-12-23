@@ -182,8 +182,13 @@ func (m *Manager) searchPublic(ctx context.Context, rpc publicSearchRPC, query s
 			return PublicSearch{}, errStaleLinkRead
 		}
 	}
+	// No filters. `broadcasts` and `bots` narrow the answer to channels and to
+	// bots; leaving them unset asks the directory for everything, which is what a
+	// person typing a name expects. Setting both was the reason a person's name or
+	// a group's name could never match while the same word found them in Telegram
+	// and in other clients: the request had already excluded them.
 	found, err := rpc.ContactsSearch(ctx, &tg.ContactsSearchRequest{
-		Q: name, Limit: publicSearchLimit, Broadcasts: true, Bots: true,
+		Q: name, Limit: publicSearchLimit,
 	})
 	if err != nil {
 		return PublicSearch{}, err

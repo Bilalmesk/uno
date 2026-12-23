@@ -209,10 +209,90 @@ const actionState = (page, id) => page.evaluate((msgId) => {
       !blurred.focusWithin && blurred.display === 'none',
       `msg ${afterEscape.id}: focus-within=${blurred.focusWithin} display=${blurred.display}`);
 
-    // 7. Your own message carries the actions only yours have.
+    // 7. The row is a hierarchy now: the four things a reader does to a
+    //    message are one press, and the rest live in the sheet the ellipsis
+    //    opens. What matters is that nothing fell off the way.
     const mine = await actionState(page, 602);
-    check('an outgoing message offers edit and delete for everyone',
-      mine.buttons.includes('edit') && mine.buttons.includes('delete'), mine.buttons.join(','));
+    check('the row carries the reading actions and one door to the rest',
+      ['react', 'reply', 'forward', 'copy', 'menu'].every((act) => mine.buttons.includes(act)),
+      mine.buttons.join(','));
+
+    // 8. The sheet behind that door is the message menu, and it still holds
+    //    every action the old seven-button row carried.
+    await page.hover('.msg[data-id="602"] .bubble');
+    await sleep(200);
+    await page.click('.msg[data-id="602"] .msg-actions [data-act="menu"]');
+    await sleep(300);
+    const sheet = await page.evaluate(() => {
+      const menu = document.querySelector('#message-menu');
+      return {
+        open: !menu.hidden,
+        actions: [...menu.querySelectorAll('[data-message-menu-action]')].map((b) => b.dataset.messageMenuAction),
+      };
+    });
+    check('the ellipsis opens the message sheet', sheet.open, sheet.open ? 'open' : 'still hidden');
+    check('select, edit and delete for everyone are still reachable there',
+      ['select', 'edit', 'delete'].every((act) => sheet.actions.includes(act)), sheet.actions.join(','));
+    await page.keyboard.press('Escape');
+    await sleep(200);
+
+    // The text-message More button supports the same keyboard shortcut and
+    // Escape focus return as the media-message More button.
+    const textMore = '.msg[data-id="602"] .msg-actions [data-act="menu"]';
+    await page.evaluate((selector) => {
+      const button = document.querySelector(selector);
+      button.closest('.msg').focus();
+      button.focus();
+    }, textMore);
+    await page.keyboard.down('Shift');
+    try { await page.keyboard.press('F10'); }
+    finally { await page.keyboard.up('Shift'); }
+    await sleep(200);
+    const keyboardSheet = await page.evaluate((selector) => ({
+      open: !document.querySelector('#message-menu').hidden,
+      expanded: document.querySelector(selector).getAttribute('aria-expanded'),
+    }), textMore);
+    check('Shift+F10 on text More opens its message sheet',
+      keyboardSheet.open && keyboardSheet.expanded === 'true', JSON.stringify(keyboardSheet));
+    await page.keyboard.press('Escape');
+    const focusRestored = await page.evaluate((selector) => document.activeElement.matches(selector), textMore);
+    check('Escape restores focus to the text More trigger', focusRestored);
+
+    // Model the history replacing a row while its menu is open. The
+    // MutationObserver must close the stale menu and focus the replacement
+    // trigger, rather than executing an action or focusing the whole row.
+    await page.keyboard.down('Shift');
+    try { await page.keyboard.press('F10'); }
+    finally { await page.keyboard.up('Shift'); }
+    const beforeReplacement = await page.$eval('#message-menu', el => !el.hidden);
+    check('text More reopens after the keyboard focus return', beforeReplacement);
+    await page.evaluate((selector) => {
+      const row = document.querySelector(selector).closest('.msg');
+      const replacement = row.cloneNode(true);
+      replacement.querySelector('[data-act="menu"]').setAttribute('aria-expanded', 'false');
+      row.replaceWith(replacement);
+    }, textMore);
+    await sleep(200);
+    const replacementFocus = await page.evaluate((selector) => ({
+      closed: document.querySelector('#message-menu').hidden,
+      focused: document.activeElement.matches(selector),
+      expanded: document.querySelector(selector).getAttribute('aria-expanded'),
+    }), textMore);
+    check('a replaced text message restores focus to its new More button',
+      replacementFocus.closed && replacementFocus.focused && replacementFocus.expanded === 'false',
+      JSON.stringify(replacementFocus));
+
+    // 9. The other person's message reaches delete-for-me the same way.
+    await page.hover('.msg[data-id="601"] .bubble');
+    await sleep(200);
+    await page.click('.msg[data-id="601"] .msg-actions [data-act="menu"]');
+    await sleep(300);
+    const incoming = await page.evaluate(() =>
+      [...document.querySelectorAll('#message-menu [data-message-menu-action]')].map((b) => b.dataset.messageMenuAction));
+    check('delete for me is reachable from the sheet on an incoming message',
+      incoming.includes('delete_me'), incoming.join(','));
+    await page.keyboard.press('Escape');
+    await sleep(200);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

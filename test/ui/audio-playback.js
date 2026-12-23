@@ -62,11 +62,28 @@ const puppeteer = require('puppeteer-core');
       await answer(0,'/clip.mp4');
       await page.waitForFunction(sel => !!document.querySelector(sel+' .player'),{},row(41));
       assert.equal(await page.$eval(row(41)+' .player',el=>el.tagName),'AUDIO','a regular track must use genuine audio controls, not a blank video frame');
-      assert.equal(await page.$eval(row(41)+' audio',el =>
-        el.getBoundingClientRect().width <= el.closest('.bubble').getBoundingClientRect().width),true);
+      // The player, not the hidden engine: a row that measured a display:none
+      // element would pass whatever the layout did.
+      assert.equal(await page.$eval(row(41)+' .audio-player',el =>
+        el.getBoundingClientRect().width <= el.closest('.bubble').getBoundingClientRect().width),true,
+        'the player must fit inside the bubble it is drawn in');
       await page.waitForFunction(sel => document.querySelector(sel+' audio')?.duration > 0,{},row(41));
       assert.equal(await text(row(41)+' .body'),'Synthetic audio caption');
-      assert.equal(await page.$eval(row(41)+' audio',el=>el.controls && el === document.activeElement),true);
+      // The page draws the transport now, so the engine carries no chrome of its
+      // own and the keyboard lands on the player's own play button. A native
+      // control bar here would be a second transport beside the one in the
+      // bubble, which is what the player replaced.
+      assert.deepEqual(await page.evaluate(sel => {
+        const audio = document.querySelector(sel+' audio');
+        const toggle = document.querySelector(sel+' .audio-toggle');
+        return {
+          native: audio.controls,
+          focused: document.activeElement === toggle,
+          label: toggle.getAttribute('aria-label'),
+          slider: !!document.querySelector(sel+' .audio-scrub[role="slider"]'),
+        };
+      }, row(41)), {native:false, focused:true, label: lang === 'ar' ? 'إيقاف مؤقت' : 'Pause', slider:true},
+        'the player draws its own transport and the keyboard lands on it');
 
       await activate(42);
       await wasRequested(2);
@@ -104,6 +121,6 @@ const puppeteer = require('puppeteer-core');
         [['user:1','41','GET','a'.repeat(32)],...Array.from({length:3},()=>['user:1','42','GET','a'.repeat(32)]), ['user:2','42','GET','a'.repeat(32)]]);
       await context.close();
     }
-    console.log('Audio tracks use native audio controls; localized wait and retry preserve caption, duration and focus, and ignore stale chat replies.');
+    console.log('Audio tracks and voice notes use the same player, whose transport the page draws itself; localized wait and retry preserve caption, duration and focus, and ignore stale chat replies.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode=1; });

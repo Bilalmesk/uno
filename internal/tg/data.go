@@ -30,18 +30,26 @@ import (
 
 // MediaInfo is everything needed to fetch one attachment later.
 type MediaInfo struct {
-	Kind        string `json:"kind"`
-	PhotoID     int64  `json:"photo_id,omitempty"`
-	DocID       int64  `json:"doc_id,omitempty"`
-	AccessHash  int64  `json:"access_hash,omitempty"`
-	FileRef     string `json:"file_ref,omitempty"`
-	DC          int    `json:"dc,omitempty"`
-	Size        int64  `json:"size,omitempty"`
-	Mime        string `json:"mime,omitempty"`
-	Name        string `json:"name,omitempty"`
-	W           int    `json:"w,omitempty"`
-	H           int    `json:"h,omitempty"`
-	Duration    int    `json:"duration,omitempty"`
+	Kind       string `json:"kind"`
+	PhotoID    int64  `json:"photo_id,omitempty"`
+	DocID      int64  `json:"doc_id,omitempty"`
+	AccessHash int64  `json:"access_hash,omitempty"`
+	FileRef    string `json:"file_ref,omitempty"`
+	DC         int    `json:"dc,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	Mime       string `json:"mime,omitempty"`
+	Name       string `json:"name,omitempty"`
+	W          int    `json:"w,omitempty"`
+	H          int    `json:"h,omitempty"`
+	Duration   int    `json:"duration,omitempty"`
+	// Waveform is Telegram's own envelope for a voice note: one byte per slice,
+	// each 0..31, about 63 of them. It travels with the message, so a note that
+	// arrives draws the shape the sender's client measured rather than a guess
+	// this device made. JSON carries it as base64.
+	Waveform []byte `json:"waveform,omitempty"`
+	// Description is a link preview's own summary line. A card that shows only
+	// the site and the title is a headline with no sentence under it.
+	Description string `json:"description,omitempty"`
 	ThumbType   string `json:"thumb_type,omitempty"`
 	PreviewType string `json:"preview_type,omitempty"`
 	// Missing marks a media Telegram named but did not send: an empty photo, an
@@ -387,6 +395,11 @@ var ErrPremiumOnly = errors.New("Custom emoji reactions need Telegram Premium.")
 // wrong in exactly the case that matters. Removal needs no premium, so a lapsed
 // account can always take its own custom reaction off.
 func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, emoji string, docID int64) error {
+	// Same as typing: a cached peer answers without a connection, and the next
+	// line used to be a nil client.
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	peer, err := m.inputPeer(peerKey)
 	if err != nil {
 		return err
@@ -435,15 +448,20 @@ func (m *Manager) refreshDialogs(ctx context.Context, reportFailure bool) error 
 	if ctxErr := ctx.Err(); ctxErr != nil && !reportFailure {
 		return ctxErr // No status update from a retired fallback.
 	}
+	// A refresh that found the walk already running is not a failure of the chat
+	// list: the running walk publishes what it finds. Recording it as one put a
+	// "could not load your chats" line in front of a reader whose chats were
+	// there all along.
+	busy := errors.Is(err, ErrDialogSyncBusy)
 	m.mu.Lock()
 	m.lastSyncAt = time.Now().Unix()
-	if err != nil {
+	if err != nil && !busy {
 		m.lastSyncErr = err.Error()
-	} else {
+	} else if err == nil {
 		m.lastSyncErr = ""
 	}
 	m.mu.Unlock()
-	if err != nil && reportFailure {
+	if err != nil && !busy && reportFailure {
 		m.hub.Publish(Event{Type: "notice", Data: map[string]string{
 			"text": "Could not load your chats: " + err.Error(),
 		}})
@@ -457,6 +475,33 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 		return errors.New("not connected to Telegram")
 	}
 	return m.syncDialogFolders(ctx, client.API())
+}
+
+// ErrDialogSyncBusy is what a refresh returns when the walk already running has
+// not finished in time. It is not a failure of the chat list: the running walk
+// publishes what it finds, so the caller keeps the list it has and asks again.
+var ErrDialogSyncBusy = errors.New("the chat list is already being refreshed")
+
+// beginDialogSync takes the one walk slot, or refuses at once.
+//
+// A caller that cannot have the slot must not wait for it. The request it serves
+// holds one of the eight IPC slots for the whole wait, so eight refreshes queued
+// behind one walk were the entire pool and every other request - including one
+// that needed nothing from Telegram - was answered "busy". A redundant refresh
+// is a request whose answer the reader already has on screen, so the honest
+// answer is the cached list and "refreshing", not a place in a queue behind a
+// walk that may run for a minute on a large account.
+func (m *Manager) beginDialogSync(ctx context.Context) (func(), error) {
+	m.dialogSyncOnce.Do(func() { m.dialogSyncSlot = make(chan struct{}, 1) })
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case m.dialogSyncSlot <- struct{}{}:
+		return func() { <-m.dialogSyncSlot }, nil
+	default:
+		return nil, ErrDialogSyncBusy
+	}
 }
 
 type dialogFolderRPC interface {
@@ -476,8 +521,11 @@ type dialogFolderRPC interface {
 // of the shared one, and the worst case is a redundant walk rather than a
 // chat list that empties because someone navigated away mid-sync.
 func (m *Manager) syncDialogFolders(ctx context.Context, api dialogFolderRPC) error {
-	m.dialogSyncMu.Lock()
-	defer m.dialogSyncMu.Unlock()
+	release, err := m.beginDialogSync(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	folder := func(id int) dialogquery.QueryFunc {
 		return func(ctx context.Context, req dialogquery.Request) (tg.MessagesDialogsClass, error) {
 			r := &tg.MessagesGetDialogsRequest{
@@ -1024,6 +1072,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 	switch v := media.(type) {
 	case nil:
 		return "", MediaInfo{}
+
 	case *tg.MessageMediaPhoto:
 		// A photo that is missing, or present as a typed nil, is a real shape
 		// in Telegram's replies and used to take the core down.
@@ -1109,6 +1158,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 				info.Duration = at.Duration
 				if at.Voice {
 					kind = "voice"
+					// The envelope Telegram already carries, kept as it arrived.
+					if len(at.Waveform) > 0 {
+						info.Waveform = append([]byte(nil), at.Waveform...)
+					}
 				} else {
 					kind = "audio"
 					if info.Name == "" {
@@ -1154,8 +1207,17 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			if wp != nil {
 				// The URL is carried so a preview with no site name and no title
 				// still has something to say. Without it the page drew an empty
-				// bubble, which is the one thing a message must never do.
-				return "page", MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL}
+				// bubble, which is the one thing a message must never do. The
+				// description and the picture are the rest of the card: the same
+				// flat fields a photo message carries, reached by the same
+				// thumbnail path rather than a second one.
+				info := MediaInfo{Kind: "page", Name: wp.Title, Mime: wp.SiteName, URL: wp.URL, Description: wp.Description}
+				if wp.Photo != nil {
+					if ph, ok := wp.Photo.AsNotEmpty(); ok && ph != nil {
+						info = withPhotoFields(info, ph)
+					}
+				}
+				return "page", info
 			}
 		case *tg.WebPagePending:
 			// Still being generated. The preview arrives later; until then this
@@ -1404,6 +1466,12 @@ func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass
 // ErrHistoryRefillStale says an already-started history request crossed a
 // confirmed local auto-delete and its contents were not applied.
 var ErrHistoryRefillStale = errors.New("chat history changed while it was loading")
+
+// ErrStandInDeleteForEveryone is what "delete for everyone" gets when the
+// message is still one this machine wrote before Telegram gave it an id. The
+// message reached the other side; its copy cannot be reached from here, and
+// saying it was deleted would be a claim about something that did not happen.
+var ErrStandInDeleteForEveryone = errors.New("this message is still being confirmed by Telegram, so it cannot be deleted for everyone yet")
 
 // MessagePage carries an exclusive server history cursor independently of
 // the number and age of the rows Uno can display.
@@ -1824,22 +1892,22 @@ var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat
 // SendFile uploads a local file and sends it to a chat. A silent send asks
 // Telegram to deliver it silently, the same request flag a text send sets.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, silent bool) (store.Message, error) {
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent, nil)
 }
 
 // SendAudio uploads an audio file and asks Telegram to treat it as a music
 // track (DocumentAttributeAudio) instead of a generic document. Duration is in
 // seconds and is clamped to the range Telegram accepts.
-func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool) (store.Message, error) {
+func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool, waveform []byte) (store.Message, error) {
 	if duration < 0 {
 		duration = 0
 	} else if duration > 86400 {
 		duration = 86400
 	}
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent, waveform)
 }
 
-func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool) (store.Message, error) {
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool, waveform []byte) (store.Message, error) {
 	// Before anything is uploaded: a caption over the ceiling costs the whole
 	// file and is refused by Telegram only after it arrives.
 	if err := ValidCaption(caption); err != nil {
@@ -1854,7 +1922,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
-	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration})
+	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration, waveform: waveform})
 }
 
 type fileSend struct {
@@ -1867,6 +1935,9 @@ type fileSend struct {
 	document, audio                 bool
 	silent                          bool
 	duration                        int
+	// waveform is the envelope this device measured while recording, in the same
+	// one-byte-per-slice form Telegram uses, so the other side gets a real shape.
+	waveform []byte
 }
 
 // attachmentBasename keeps only the selected filename. Callers can supply
@@ -1936,6 +2007,9 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: req.name}}
 		if req.audio {
 			track := &tg.DocumentAttributeAudio{Duration: req.duration}
+			if len(req.waveform) > 0 {
+				track.Waveform = req.waveform
+			}
 			if title := strings.TrimSuffix(req.name, filepath.Ext(req.name)); title != "" {
 				track.SetTitle(title)
 			}
@@ -2001,14 +2075,63 @@ func (m *Manager) DeleteMessages(ctx context.Context, peerKey string, ids []int,
 	return m.deleteMessages(ctx, api, peerKey, ids, revoke)
 }
 
+// partialDeleteError says what actually happened when the messages on this
+// device were removed and the ones on Telegram were not. A plain failure leaves
+// the reader unsure whether to try again; a plain success would claim the other
+// side lost a message it did not.
+func partialDeleteError(removedHere int, err error) error {
+	if removedHere == 0 {
+		return err
+	}
+	return fmt.Errorf("%d message(s) were removed from this device, but Telegram did not delete the rest: %w", removedHere, err)
+}
+
 // deleteMessages is DeleteMessages against a named client, so a test can see
 // which call a chat actually makes.
 func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey string, ids []int, revoke bool) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	// A stand-in is this machine's own row, written before Telegram gave the
+	// message an id. Its number is not one Telegram knows, so sending it in a
+	// delete is a request Telegram refuses.
+	//
+	// "Delete for everyone" cannot be honoured for one, and it must not be
+	// pretended: the message was delivered - that is what a stand-in means - so
+	// removing the local row and reporting success would be a claim about the
+	// recipient's copy that is not true. The caller is told, and nothing is
+	// removed.
+	if revoke {
+		for _, id := range ids {
+			if id >= synthBase {
+				return ErrStandInDeleteForEveryone
+			}
+		}
+	}
+	// "Delete for me" is this machine's own row and nothing else, so a stand-in
+	// is removed here, and only the ids Telegram knows are sent.
+	var real, local []int
+	for _, id := range ids {
+		if id >= synthBase {
+			local = append(local, id)
+		} else {
+			real = append(real, id)
+		}
+	}
+	for _, id := range local {
+		if err := m.removeStandInHere(peerKey, id); err != nil {
+			return err
+		}
+	}
+	if len(real) == 0 {
+		if len(local) > 0 {
+			m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": local}})
+		}
+		return nil
+	}
+	ids = real
 	if api == nil {
-		return errors.New("not connected to Telegram yet, try again in a moment")
+		return partialDeleteError(len(local), errors.New("not connected to Telegram yet, try again in a moment"))
 	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
@@ -2026,19 +2149,21 @@ func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey str
 				Channel: &tg.InputChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash},
 				ID:      ids,
 			}); err != nil {
-				return humanError(err)
+				return partialDeleteError(len(local), humanError(err))
 			}
 		}
 	} else if _, err := api.MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
 		Revoke: revoke,
 		ID:     ids,
 	}); err != nil {
-		return humanError(err)
+		return partialDeleteError(len(local), humanError(err))
 	}
 	for _, id := range ids {
-		_ = m.st.DeleteMessage(peerKey, id)
+		if err := m.st.DeleteMessage(peerKey, id); err != nil {
+			return err
+		}
 	}
-	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": ids}})
+	m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": peerKey, "ids": append(ids, local...)}})
 	return nil
 }
 
@@ -2071,6 +2196,12 @@ func (m *Manager) SendTyping(ctx context.Context, peerKey string) error {
 	// anything touches the network.
 	if m.Ghost().HideTyping {
 		return nil
+	}
+	// The peer is in the cache whether or not there is a connection, so this
+	// used to reach the nil client and panic. Refused here instead, with the
+	// same sentence every other send uses.
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {
@@ -2615,8 +2746,20 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 	// If this is the real copy of a message we already put on screen, drop the
 	// local stand-in first so the chat does not show both.
 	if msg.Out {
-		if gone := m.matchStandIn(key, msg.Message, int64(msg.Date)); gone != 0 {
+		gone, dropped, err := m.matchStandIn(key, msg.Message, int64(msg.Date), msg.ID)
+		if err != nil {
+			// Let the update be delivered again rather than choose between
+			// putting a deleted message back and throwing a real one away.
+			return err
+		}
+		if gone != 0 {
 			m.hub.Publish(Event{Type: "message_gone", Data: map[string]any{"peer_key": key, "msg_id": gone}})
+		}
+		if dropped {
+			// The reader removed this message here before Telegram's copy
+			// arrived. Storing the copy would put back what they deleted, so it
+			// is dropped and nothing is published.
+			return nil
 		}
 	}
 	sm := m.cacheMessage(key, msg)
@@ -2625,7 +2768,70 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		inc = 1
 	}
 	_ = m.st.TouchDialog(key, msg.ID, int64(msg.Date), inc)
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	// The message carries the time Telegram stamped it with; this is when the
+	// process saw the update. Published together so a delay can be attributed to
+	// a side instead of guessed at: a large lag_ms means the update reached us
+	// late, and a large gap between received_at and the page drawing it means the
+	// delay was here or in the pipe between the core and the window.
+	received := time.Now()
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     sm,
+		"received_at": received.UnixMilli(),
+		"lag_ms":      received.UnixMilli() - int64(msg.Date)*1000,
+	}})
+	return nil
+}
+
+// onWebPage resolves a link preview that was still being generated when the
+// message arrived.
+//
+// Telegram sends the finished webpage on its own: the update carries the page and
+// nothing else - no peer and no message id - so the address is the only thing that
+// ties it to the messages waiting for it. Without this the card sits on its
+// loading state forever, because the preview it was promised never arrives
+// through any other door.
+func (m *Manager) onWebPage(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {
+	if update == nil {
+		return nil
+	}
+	page, ok := update.Webpage.(*tg.WebPage)
+	if !ok || page == nil || page.URL == "" {
+		return nil
+	}
+	waiting, err := m.st.PendingPageMessages(page.URL)
+	if err != nil || len(waiting) == 0 {
+		return err
+	}
+	users, chats := entitiesToSlices(e)
+	m.absorbEntities(users, chats)
+	// The same fields an incoming preview fills: what the card draws and the
+	// address it links to. The picture is the card's own half.
+	resolved, err := json.Marshal(MediaInfo{Kind: "page", Name: page.Title, Mime: page.SiteName, URL: page.URL})
+	if err != nil {
+		return err
+	}
+	for _, pending := range waiting {
+		_, applied, err := m.st.UpdateMessagePage(pending.PeerKey, pending.MsgID, func(string) (string, error) {
+			return string(resolved), nil
+		})
+		if err != nil {
+			return err
+		}
+		if !applied {
+			// Deleted, or its media changed, between the read and the write.
+			continue
+		}
+		saved, err := m.st.GetMessage(pending.PeerKey, pending.MsgID)
+		if err != nil {
+			continue
+		}
+		m.hub.Publish(Event{Type: "message", Data: map[string]any{
+			"peer_key": pending.PeerKey,
+			"message":  saved,
+			"edited":   true,
+		}})
+	}
 	return nil
 }
 
@@ -2656,7 +2862,12 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     m.withForwardTitle(sm),
+		"edited":      true,
+		"received_at": time.Now().UnixMilli(),
+	}})
 	return nil
 }
 
@@ -2790,3 +3001,31 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 
 // Now is used by the UI for relative timestamps.
 func Now() time.Time { return time.Now() }
+
+// withPhotoFields fills what a thumbnail fetch needs from a Telegram photo. A
+// link preview's picture travels exactly the way a photo message's does, so
+// /api/media-b64 and fileLocation already know what to do with these fields
+// without a second path for previews.
+func withPhotoFields(info MediaInfo, ph *tg.Photo) MediaInfo {
+	if ph == nil {
+		return info
+	}
+	info.PhotoID = ph.ID
+	info.AccessHash = ph.AccessHash
+	info.FileRef = base64.StdEncoding.EncodeToString(ph.FileReference)
+	info.DC = ph.DCID
+	previewArea := 0
+	for _, size := range ph.Sizes {
+		kind, w, h, bytes := downloadedPhotoSize(size)
+		if kind == "" {
+			continue
+		}
+		if w*h > info.W*info.H {
+			info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
+		}
+		if w <= 320 && h <= 320 && w*h > previewArea {
+			info.PreviewType, previewArea = kind, w*h
+		}
+	}
+	return info
+}

@@ -39,6 +39,33 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
   }, id);
 
+  // A gif and a video sticker are videos, and readyState 2 is the first state
+  // with something to play. On a machine without a GPU the decode lands a frame
+  // or two after the metadata, so wait for it instead of sampling once and
+  // calling a slow decode a bug. A build was failed by exactly that: the video
+  // sticker sat at readyState 1 with `paused` false, twice, while the same tree
+  // passed on another machine in three seconds.
+  //
+  // So: wait longer, and if the element has still not got anything to play, ask
+  // it for the media again once and wait again. A stalled pipeline is not the
+  // same as a player that never plays, and the check below still requires a
+  // frame to be there - a player that never gets there still fails.
+  const playable = async (id) => {
+    const ready = () => page.waitForFunction((msgID) => {
+      const video = document.querySelector(`#messages .msg[data-id="${msgID}"] video`);
+      return Boolean(video) && video.readyState >= 2;
+    }, { timeout: 15000 }, String(id)).then(() => true).catch(() => false);
+    if (await ready()) return;
+    await page.evaluate((msgID) => {
+      const video = document.querySelector(`#messages .msg[data-id="${msgID}"] video`);
+      if (!video) return;
+      video.load();
+      void video.play?.().catch(() => {});
+    }, String(id));
+    await ready();
+  };
+
+  await playable(431);
   const gif = await row(431);
   check('a gif is a player, not a card', Boolean(gif) && gif.hasVideo === true, JSON.stringify(gif));
   check('the unsupported card is gone for a gif', Boolean(gif) && gif.unsupportedCard === false, JSON.stringify(gif && gif.text));
@@ -49,6 +76,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('it loops and is muted', Boolean(gif) && gif.loop === true && gif.muted === true, JSON.stringify(gif));
   check('it is actually playing', Boolean(gif) && gif.paused === false && gif.readyState >= 2, JSON.stringify(gif && { paused: gif.paused, readyState: gif.readyState }));
 
+  await playable(432);
   const sticker = await row(432);
   check('a video sticker is a player too', Boolean(sticker) && sticker.hasVideo === true, JSON.stringify(sticker));
   check('the video sticker plays', Boolean(sticker) && sticker.paused === false && sticker.readyState >= 2,

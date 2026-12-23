@@ -330,6 +330,7 @@ const AR = {
   'Medium': 'متوسط', 'Medium dark': 'متوسط غامق', 'Dark': 'غامق',
   'Folders': 'المجلدات', 'Expand folders': 'توسيع المجلدات', 'Collapse folders': 'طيّ المجلدات',
   'Record a voice message': 'تسجيل رسالة صوتية', 'Cancel recording': 'إلغاء التسجيل',
+  'The level cannot be read': 'لا يمكن قراءة المستوى',
   'Send the voice message': 'إرسال الرسالة الصوتية',
   'Attach': 'إرفاق',
   'Attach a photo, file or music (Ctrl+V pastes a screenshot)': 'أرفق صورة أو ملفًا أو موسيقى (Ctrl+V للصق لقطة شاشة)',
@@ -373,6 +374,13 @@ const AR = {
   'Delete this message for everyone?': 'هل تريد حذف هذه الرسالة عند الجميع؟',
   'Delete this message for you only?': 'هل تريد حذف هذه الرسالة عندك فقط؟',
   'Copy': 'نسخ', 'Delete for me': 'حذف عندي', 'Delete for everyone': 'حذف عند الجميع',
+  'Delete from this device': 'حذف من هذا الجهاز',
+  'Remove this message from this device? It stays on your other devices.': 'هل تريد إزالة هذه الرسالة من هذا الجهاز؟ ستبقى على أجهزتك الأخرى.',
+  'Removed from this device': 'أُزيلت من هذا الجهاز',
+  // The message sheet asks the table for these two through a map, not through a
+  // literal in a translate call, so neither the string guard nor a reader's eye
+  // had caught that they were arriving in English.
+  'Pin': 'تثبيت', 'Unpin': 'إلغاء التثبيت',
   'Cancel': 'إلغاء', 'Cancel reply': 'إلغاء الرد', 'Write a message': 'اكتب رسالة', 'Send (Enter)': 'إرسال (Enter)',
   'Message is too long': 'الرسالة طويلة جدًا',
   'Send message': 'إرسال الرسالة',
@@ -666,7 +674,7 @@ const AR = {
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Copy message link': 'نسخ رابط الرسالة',
   'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
-  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة',
+  'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
   'Seek in the audio': 'التقديم داخل الصوت',
@@ -728,6 +736,7 @@ Object.assign(AR, {
   'Telegram refused the directory search.': 'رفض تيليجرام البحث في الدليل.',
   'Telegram could not look up that username.': 'تعذّر على تيليجرام البحث عن اسم المستخدم هذا.',
   'The directory search failed.': 'فشل البحث في الدليل.',
+  'Telegram is asking you to wait before searching again.': 'يطلب تيليجرام الانتظار قبل البحث مرة أخرى.',
   'Telegram is not connected yet. Try again in a moment.': 'تيليجرام غير متصل بعد. حاول مرة أخرى بعد لحظة.',
   'The directory took too long to answer. Try again.': 'استغرق الدليل وقتًا طويلًا للإجابة. حاول مرة أخرى.',
   'Exact username': 'اسم المستخدم المطابق', 'Channels and groups': 'القنوات والمجموعات', 'People': 'الأشخاص',
@@ -868,6 +877,21 @@ Object.assign(AR, {
   '1 story': 'قصة واحدة',
   'Story {n} of {total}': 'القصة {n} من {total}',
   'Telegram asks you to wait {seconds} seconds.': 'يطلب تيليجرام الانتظار {seconds} ثانية.',
+  'TMDB title': 'عنوان TMDB',
+  'Media type': 'نوع العمل',
+  'TV series': 'مسلسل',
+  'Search TMDB': 'ابحث في TMDB',
+  'Search sends this title to TMDB.': 'يرسل البحث هذا العنوان إلى TMDB.',
+  'Looking up titles…': 'جارٍ البحث عن العناوين…',
+  'Choose the match to save it to the Vault.': 'اختر المطابقة لحفظها في الخزنة.',
+  'No matches. Try a different title or media type.': 'لا نتائج. جرّب عنوانًا أو نوع عمل آخر.',
+  'Could not search TMDB.': 'تعذّر البحث في TMDB.',
+  'Could not save this match.': 'تعذّر حفظ هذه المطابقة.',
+  'Enter a TMDB API key or Read Access Token.': 'أدخل مفتاح واجهة TMDB أو رمز الوصول للقراءة.',
+  'Could not update the TMDB setting.': 'تعذّر تحديث إعداد TMDB.',
+  'That download could not be queued.': 'تعذّر وضع هذا التنزيل في قائمة الانتظار.',
+  'You can try again now.': 'يمكنك المحاولة الآن مجددًا.',
+  'Saving to your Telegram account…': 'جارٍ الحفظ في حسابك على تيليجرام…',
 });
 
 function pickLang() {
@@ -1449,8 +1473,39 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   }
 }, { rootMargin: '240px' });
 
+// A preview's picture is a band inside a card, not a photo to open: it loads
+// when it is near the viewport, through the same queue and cache as every other
+// picture, and it fills a box the card has already sized.
+const pageMediaObserver = new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!target.isConnected || isIntersecting) observer.unobserve(target);
+    if (target.isConnected && isIntersecting) void showPageMedia(target);
+  }
+}, { rootMargin: '240px' });
+
+// The card is on screen with its words before this runs, and nothing here can
+// make it wait: a picture that will not load takes its own band away instead of
+// leaving a grey box where a photograph was promised.
+async function showPageMedia(box) {
+  if (box.dataset.state !== 'new') return;
+  box.dataset.state = 'loading';
+  const image = $('img[data-page-media]', box);
+  if (!image) return;
+  const src = await mediaSrc(image.dataset.pageMedia);
+  if (!box.isConnected) return;
+  if (!src) {
+    box.hidden = true;
+    box.dataset.state = 'failed';
+    return;
+  }
+  image.src = src;
+  image.hidden = false;
+  box.dataset.state = 'ready';
+}
+
 function hydrateImages(root) {
   $$('.inline-preview[data-state="new"]', root).forEach((card) => inlinePreviewObserver.observe(card));
+  $$('.page-media[data-state="new"]', root).forEach((box) => pageMediaObserver.observe(box));
   // Custom emoji are documents too, and they are drawn once the rows exist.
   paintCustomEmoji();
 }
@@ -1736,7 +1791,7 @@ function startWait(seconds) {
     if (left <= 0) {
       clearInterval(state.waitTimer);
       state.waitTimer = null;
-      field.textContent = 'You can try again now.';
+      field.textContent = t('You can try again now.');
       $$('#login button.primary').forEach((b) => { b.disabled = false; });
       return;
     }
@@ -4159,7 +4214,17 @@ function bindChatRowMenu() {
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
-  pin: 'Pin', unpin: 'Unpin' };
+  delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin' };
+
+// A stand-in is this machine's own row for a message it sent before Telegram
+// gave the message an id. Its number is not one Telegram knows, so it cannot be
+// deleted for anyone; it can be removed here, and that removal sticks, because
+// the core drops Telegram's copy when it arrives instead of storing it. The
+// label says only what the action does and claims nothing about other devices.
+const synthBase = 1e12;
+function isStandInID(id) {
+  return Number.isSafeInteger(Number(id)) && Number(id) >= synthBase;
+}
 
 // messageLinkFor returns the t.me URL of a channel or supergroup post, or ''
 // when the chat has no message link (private users and basic groups have none
@@ -4202,7 +4267,7 @@ function messageMenuActions(row, message) {
   // out there rather than showing a success that may not hold. It is never
   // turned into delete-for-everyone.
   const peer = peerOf(message.peer_key);
-  if (message.out === true) actions.push('delete');
+  if (message.out === true) actions.push(isStandInID(message.msg_id) ? 'delete_here' : 'delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
   return actions;
 }
@@ -4280,6 +4345,8 @@ function messageMenuCurrent(target) {
     target.load === state.chatLoad && target.peer === state.active;
 }
 
+const messageMenuTrigger = 'button[data-act="menu"][aria-controls="message-menu"]';
+
 function closeMessageMenu(restore = false) {
   const target = messageMenuTarget;
   if (!target) return;
@@ -4296,10 +4363,17 @@ function closeMessageMenu(restore = false) {
       // A refresh can replace the trigger while the open menu still refers
       // to the same message. Restore focus, never execute the stale action.
       const trigger = target.preview
-        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $('.msg-more', row)
-        : target.trigger && $('.msg-more', row);
-      if (trigger) trigger.focus({ preventScroll: true });
-      else {
+        ? $('.play.video[data-kind="video"]:not([hidden])', row) || $(messageMenuTrigger, row)
+        : target.trigger && $(messageMenuTrigger, row);
+      if (trigger) {
+        // A replacement text row may hide its actions until focus enters it.
+        // Reveal those actions before focusing More; leave media triggers alone.
+        if (trigger.closest('.msg-actions')) {
+          row.tabIndex = -1;
+          row.focus({ preventScroll: true });
+        }
+        trigger.focus({ preventScroll: true });
+      } else {
         row.tabIndex = -1;
         row.focus({ preventScroll: true });
       }
@@ -4364,7 +4438,7 @@ function bindMessageMenu() {
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
     if (request && window.getSelection()?.isCollapsed === false) return;
     if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
-    const trigger = request && event.target.matches('.msg-more') ? event.target : null;
+    const trigger = request && event.target.matches(messageMenuTrigger) ? event.target : null;
     const row = event.target === history ? visibleTarget() :
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
@@ -4403,6 +4477,7 @@ function bindMessageMenu() {
     }
     if (action === 'delete') void deleteMessage(message.msg_id, true);
     if (action === 'delete_me') void deleteMessage(message.msg_id, false);
+    if (action === 'delete_here') void deleteMessage(message.msg_id, false);
   });
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape' || event.key === 'Tab') {
@@ -4523,6 +4598,7 @@ function placePopupMenu(menu, point, bounds) {
 }
 
 function focusMenuFirst(menu) {
+  menu.scrollTop = 0;
   menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
 }
 
@@ -4548,7 +4624,17 @@ function bindPopupMenuKeys(menu, close) {
       default: return;
     }
     event.preventDefault();
-    items[next]?.focus({ preventScroll: true });
+    const item = items[next];
+    if (!item) return;
+    item.focus({ preventScroll: true });
+    // Keep the history and outer layers still. Only reveal the focused row
+    // within this popup, which can be shorter than its list of actions.
+    if (menu.scrollHeight <= menu.clientHeight) return;
+    const top = menu.getBoundingClientRect().top + menu.clientTop;
+    const bottom = top + menu.clientHeight;
+    const row = item.getBoundingClientRect();
+    if (row.top < top) menu.scrollTop += Math.floor(row.top - top);
+    else if (row.bottom > bottom) menu.scrollTop += Math.ceil(row.bottom - bottom);
   });
   menu.addEventListener('focusout', event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) close(false);
@@ -7076,6 +7162,15 @@ async function playVideo(btn) {
   player.src = source;
 }
 
+// The shortest bar a quiet slice draws, as a percentage of the wave's height,
+// and the two states of the one control the player has. A silent slice is still
+// a bar: the floor is the drawing's, not a claim about the audio.
+const AUDIO_FLOOR = 6;
+const AUDIO_ICON = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.5v9l7-4.5-7-4.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5h3.4v13H7zM13.6 5.5H17v13h-3.4z" fill="currentColor"/></svg>',
+};
+
 // Voice messages and audio tracks use the same local audio controls, but
 // leave the original card and its facts available if preparation fails.
 async function playMedia(btn) {
@@ -7100,23 +7195,23 @@ async function playMedia(btn) {
     if (!current() || !btn.isConnected) return;
     const src = playbackURL(result?.url);
     if (!src) { failed(); return; }
-    const player = document.createElement('audio');
-    player.className = 'player';
-    player.controls = true;
-    player.preload = 'auto';
-    player.tabIndex = 0;
-    player.setAttribute('aria-label', btn.getAttribute('aria-label'));
-    const visible = () => current() && player.isConnected;
-    let scrub = null;
+    // Named before the button leaves the row: after the swap the button has no
+    // ancestor, so the sender and the time would both come back empty and the
+    // name would fall back to the chat for every note in it.
+    const label = audioScrubLabel(btn);
+    const focused = document.activeElement === btn;
+    const ui = audioPlayer(btn, label);
+    const player = ui.player;
+    const visible = () => current() && ui.row.isConnected;
     player.addEventListener('error', () => {
       if (!visible()) return;
-      const focused = document.activeElement === player;
-      if (scrub && scrub.isConnected) scrub.remove();
-      player.replaceWith(btn);
+      const wasFocused = ui.ownsFocus();
+      ui.destroy();
+      ui.row.replaceWith(btn);
       player.removeAttribute('src');
       player.load();
       failed();
-      if (focused) btn.focus({ preventScroll: true });
+      if (wasFocused) btn.focus({ preventScroll: true });
     }, { once: true });
     player.addEventListener('canplay', () => {
       if (!visible()) return;
@@ -7129,15 +7224,8 @@ async function playMedia(btn) {
       }
     }, { once: true });
     player.addEventListener('playing', () => { if (visible()) status.textContent = ''; });
-    const focused = document.activeElement === btn;
-    // Named before the button leaves the row: after replaceWith the button has
-    // no ancestor, so the sender and the time would both come back empty and
-    // the name would fall back to the chat for every note in it.
-    const label = audioScrubLabel(btn);
-    btn.replaceWith(player);
-    scrub = audioScrubber(player, Number(btn.dataset.id) || 1, Number(btn.dataset.seconds) || 0, label);
-    player.after(scrub);
-    if (focused) player.focus({ preventScroll: true });
+    btn.replaceWith(ui.row);
+    if (focused) ui.toggle.focus({ preventScroll: true });
     player.src = src;
   } catch (_) {
     failed();
@@ -7147,46 +7235,113 @@ async function playMedia(btn) {
   }
 }
 
-/* Scrubbing inside a voice note or an audio track. The audio element stays the
-   source of truth: this reads its duration and its currentTime and writes only
-   currentTime, so moving the pointer over it fetches nothing and starts
-   nothing, and a click sets a position rather than playing. */
-/* What the slider is for, in words a screen reader can use: the note is named
-   by whoever sent it and when, because a chat can hold a dozen of them and
-   "seek in the audio" alone says nothing about which. */
-function audioScrubLabel(btn) {
-  const row = btn.closest('.msg');
-  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
-  const chat = sender || ($('#chat-title')?.textContent || '').trim();
-  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
-  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
-  const parts = [t('Seek in the audio')];
-  if (chat) parts.push(chat);
-  if (time) parts.push(time);
-  return parts.join(', ');
+/* One bar per slice the note carries, in the order it carries them. The count
+   is the sender's, not the card's: a note with sixty-three slices draws
+   sixty-three bars and the row sizes them, so nothing about the sound is
+   averaged away to fit a width. */
+function audioWaveBars(peaks) {
+  let out = '';
+  for (const peak of peaks) {
+    const height = Math.max(AUDIO_FLOOR, Math.min(100, Math.round(peak)));
+    out += `<i style="height:${height}%"></i>`;
+  }
+  return out;
 }
 
-function audioScrubber(player, seed, seconds, label) {
+/* One drawing of the wave, used twice: the quiet bars, and a copy above them
+   that is clipped to the played part. Two copies rather than a class on each
+   bar, because the playhead moves on every animation frame and repainting
+   thirty-six bars sixty times a second is a cost the sound does not need.
+
+   No peaks is a real case - an old message, or a client that never set the
+   attribute - and it draws no bars at all: the slot stays empty and asks for
+   them, and a shape that would pass for a real one is the thing this
+   replaces. */
+function waveSpan(peaks, played) {
+  const bars = Array.isArray(peaks) && peaks.length ? audioWaveBars(peaks) : '';
+  return `<span class="wave${bars ? '' : ' is-empty'}${played ? ' wave-played' : ''}"${bars ? '' : ' data-wave="pending"'} aria-hidden="true">${bars}</span>`;
+}
+
+/* The player that replaces the card's play control. It is one component: the
+   conversation and the sender's own bubble are drawn by the same function, so
+   they cannot drift apart, and the only difference between them is the bubble's
+   own colours.
+
+   The audio element stays the source of truth for the length and the position.
+   This draws it: the playhead is read on an animation frame so it moves with
+   the sound instead of stepping four times a second, and a drag paints where
+   the pointer is without writing anything until it is released. */
+function audioPlayer(btn, label) {
+  const voice = btn.dataset.kind === 'voice';
+  const seconds = Math.max(0, Number(btn.dataset.seconds) || 0);
+  const row = document.createElement('div');
+  row.className = 'audio-player';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'audio-toggle';
+  const main = document.createElement('div');
+  main.className = 'audio-main';
+  // An audio track keeps its name and its size while it plays; a voice note has
+  // nothing to say beyond its length, which the clock now says twice over.
+  const facts = $('.play-text', btn);
+  if (!voice && facts) main.appendChild(facts.cloneNode(true));
   const scrub = document.createElement('div');
   scrub.className = 'audio-scrub';
   scrub.tabIndex = 0;
   scrub.setAttribute('role', 'slider');
   scrub.setAttribute('aria-label', label || t('Seek in the audio'));
   scrub.setAttribute('aria-valuemin', '0');
-  scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(seconds))));
+  scrub.setAttribute('aria-valuemax', String(Math.round(seconds)));
   scrub.setAttribute('aria-valuenow', '0');
-  scrub.innerHTML = `<span class="wave" aria-hidden="true">${waveform(seed, seconds)}</span><i class="audio-scrub-fill"></i>`;
+  // The bars the card is already drawing travel into the player, so the two
+  // cannot disagree, and a note whose peaks arrive later fills both at once.
+  const card = $('.wave', btn);
+  const quiet = card ? card.cloneNode(true) : null;
+  const lit = quiet ? quiet.cloneNode(true) : null;
+  if (lit) lit.classList.add('wave-played');
+  scrub.innerHTML = (quiet ? quiet.outerHTML : waveSpan(null, false)) +
+    (lit ? lit.outerHTML : waveSpan(null, true)) + '<i class="audio-scrub-fill"></i>';
   const fill = $('.audio-scrub-fill', scrub);
+  const times = document.createElement('span');
+  times.className = 'audio-times';
+  times.innerHTML = '<span class="audio-elapsed">0:00</span>' +
+    `<span class="audio-remaining">-${mediaDuration(Math.round(seconds)) || '0:00'}</span>`;
+  const elapsed = $('.audio-elapsed', times), remaining = $('.audio-remaining', times);
+  const player = document.createElement('audio');
+  player.className = 'player';
+  player.preload = 'auto';
+  // The page draws the transport, so the engine carries no chrome of its own and
+  // stays out of the tab order: the play control and the slider are the two
+  // things a keyboard reaches, in that order.
+  player.tabIndex = -1;
+  player.hidden = true;
+  main.append(scrub, times);
+  row.append(toggle, main, player);
+
   const clock = (value) => mediaDuration(Math.round(value)) || '0:00';
-  let dragging = false;
   const length = () => (Number.isFinite(player.duration) && player.duration > 0 ? player.duration : seconds);
+  let dragging = false;
+  let frame = 0;
+  let lastSecond = -1;
+  let lastTotal = -1;
   const paint = (value) => {
     const total = length();
     const fraction = total > 0 ? Math.min(1, Math.max(0, value / total)) : 0;
     fill.style.width = (fraction * 100) + '%';
+    scrub.style.setProperty('--played', (fraction * 100) + '%');
     scrub.setAttribute('aria-valuemax', String(Math.max(0, Math.round(total))));
     scrub.setAttribute('aria-valuenow', String(Math.max(0, Math.round(value))));
     scrub.setAttribute('aria-valuetext', `${clock(value)} / ${clock(total)}`);
+    // The two clocks are text, so they are written when the second or the
+    // length changes rather than on every frame.
+    const second = Math.floor(value);
+    const whole = Math.round(total);
+    if (second !== lastSecond || whole !== lastTotal) {
+      lastSecond = second;
+      lastTotal = whole;
+      elapsed.textContent = clock(value);
+      remaining.textContent = '-' + clock(Math.max(0, total - value));
+    }
   };
   const seek = (value) => {
     const total = length();
@@ -7200,7 +7355,6 @@ function audioScrubber(player, seed, seconds, label) {
     const raw = (event.clientX - rect.left) / rect.width;
     return Math.min(1, Math.max(0, rtl() ? 1 - raw : raw)) * length();
   };
-  const preview = (value) => { fill.dataset.preview = String(value); paint(value); };
   const finish = (commit) => {
     if (!dragging) return;
     dragging = false;
@@ -7213,10 +7367,15 @@ function audioScrubber(player, seed, seconds, label) {
     if (!(length() > 0)) return;
     dragging = true;
     try { scrub.setPointerCapture(event.pointerId); } catch (_) { /* capture is a convenience */ }
-    preview(at(event));
+    fill.dataset.preview = String(at(event));
+    paint(Number(fill.dataset.preview));
     event.preventDefault();
   });
-  scrub.addEventListener('pointermove', (event) => { if (dragging) preview(at(event)); });
+  scrub.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    fill.dataset.preview = String(at(event));
+    paint(Number(fill.dataset.preview));
+  });
   scrub.addEventListener('pointerup', () => finish(true));
   // A cancelled pointer, or one the window took away, puts the marker back
   // where the audio actually is instead of leaving a position nothing
@@ -7240,11 +7399,68 @@ function audioScrubber(player, seed, seconds, label) {
     seek(value);
     paint(player.currentTime || value);
   });
+
+  // The playhead follows the sound, so it is read from the element rather than
+  // from an event that arrives four times a second.
+  const tick = () => {
+    frame = 0;
+    if (!player.isConnected || player.paused) return;
+    if (!dragging) paint(player.currentTime || 0);
+    frame = requestAnimationFrame(tick);
+  };
+  const run = () => {
+    if (!frame && !player.paused && player.isConnected) frame = requestAnimationFrame(tick);
+  };
+  const paintToggle = () => {
+    const paused = player.paused;
+    toggle.innerHTML = `<span class="play-ico">${paused ? AUDIO_ICON.play : AUDIO_ICON.pause}</span>`;
+    // The name is the action the press takes, not the state it is in.
+    toggle.setAttribute('aria-label', t(paused ? 'Play' : 'Pause'));
+    row.dataset.state = paused ? 'paused' : 'playing';
+  };
+  toggle.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (player.paused) player.play().catch(() => { /* the status line says why */ });
+    else player.pause();
+  });
   for (const name of ['timeupdate', 'loadedmetadata', 'seeked', 'durationchange']) {
     player.addEventListener(name, () => { if (!dragging) paint(player.currentTime || 0); });
   }
-  paint(player.currentTime || 0);
-  return scrub;
+  player.addEventListener('play', () => { paintToggle(); run(); });
+  player.addEventListener('playing', () => { paintToggle(); run(); });
+  player.addEventListener('pause', () => { paintToggle(); paint(player.currentTime || 0); });
+  player.addEventListener('ended', () => {
+    player.currentTime = 0;
+    paintToggle();
+    paint(0);
+  });
+  paintToggle();
+  paint(0);
+  return {
+    row, toggle, scrub, player,
+    ownsFocus: () => document.activeElement === toggle || document.activeElement === scrub,
+    destroy: () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      try { player.pause(); } catch (_) { /* already stopped */ }
+    },
+  };
+}
+
+/* What the slider is for, in words a screen reader can use: the note is named
+   by whoever sent it and when, because a chat can hold a dozen of them and
+   "seek in the audio" alone says nothing about which. */
+function audioScrubLabel(btn) {
+  const row = btn.closest('.msg');
+  const sender = row ? ($('.sender', row)?.textContent || '').trim() : '';
+  const chat = sender || ($('#chat-title')?.textContent || '').trim();
+  const meta = row ? ($('.meta', row)?.textContent || '').trim() : '';
+  const time = (meta.match(/\d{1,2}:\d{2}/) || [''])[0];
+  const parts = [t('Seek in the audio')];
+  if (chat) parts.push(chat);
+  if (time) parts.push(time);
+  return parts.join(', ');
 }
 
 // What the window says about a mouse, in the same line the playback probe
@@ -7325,19 +7541,154 @@ function bubbleCounters(m) {
   return html;
 }
 
-// A stable shape for a voice note, derived from its id and length so it does not
-// change between redraws. It is a drawing, not an analysis of the audio.
-function waveform(seed, seconds) {
-  let x = (seed * 2654435761) % 4294967296;
-  const bars = Math.max(12, Math.min(34, Math.round((seconds || 2) * 9)));
-  let out = '';
-  for (let i = 0; i < bars; i++) {
-    x = (x * 1103515245 + 12345) % 4294967296;
-    const h = 20 + Math.round((x / 4294967296) * 80);
-    out += `<i style="height:${h}%"></i>`;
-  }
-  return out;
+// The peaks of a voice note this device recorded, kept per message so the bubble
+// draws the sound that was actually captured rather than a shape derived from the
+// message id. Stored locally: Telegram carries the audio, not our envelope, so a
+// message sent from another device has no peaks here and keeps the derived shape.
+const VOICE_WAVE_LIMIT = 400;
+function voiceWaveStore() {
+  try {
+    const raw = localStorage.getItem(profileKey('uno-voice-waves'));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) { return {}; }
 }
+function saveVoiceWave(peerKey, msgID, peaks) {
+  if (!peerKey || !Number.isSafeInteger(msgID) || !Array.isArray(peaks) || !peaks.length) return;
+  const store = voiceWaveStore();
+  store[`${peerKey}:${msgID}`] = peaks.map((level) => Math.round(Math.max(0, Math.min(1, level)) * 100));
+  const keys = Object.keys(store);
+  for (const stale of keys.slice(0, Math.max(0, keys.length - VOICE_WAVE_LIMIT))) delete store[stale];
+  try { localStorage.setItem(profileKey('uno-voice-waves'), JSON.stringify(store)); } catch (e) { /* full or blocked */ }
+}
+// The envelope Telegram carries with a voice note: one byte per slice, each
+// 0..31, base64 in media_json. It is the same bytes on both ends, so the shape
+// the sender's client measured is the shape the other side draws.
+function voiceWaveFromInfo(info) {
+  const raw = info && typeof info.waveform === 'string' ? info.waveform : '';
+  if (!raw) return null;
+  try {
+    const binary = atob(raw);
+    if (!binary.length) return null;
+    const out = [];
+    for (let i = 0; i < binary.length; i++) out.push(Math.round((binary.charCodeAt(i) / 31) * 100));
+    return out;
+  } catch (e) { return null; }
+}
+
+// The recording's peaks, in the form Telegram carries them: one byte per slice.
+function voiceWaveformField(peaks) {
+  if (!Array.isArray(peaks) || !peaks.length) return '';
+  const bytes = peaks.map((height) => Math.max(0, Math.min(31, Math.round((height / 100) * 31))));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function voiceWave(peerKey, msgID) {
+  if (!peerKey || !Number.isSafeInteger(msgID)) return null;
+  const peaks = voiceWaveStore()[`${peerKey}:${msgID}`];
+  return Array.isArray(peaks) && peaks.length ? peaks : null;
+}
+
+// The wave of a note this device did not record comes from the audio: decode it
+// once, take the peaks from the samples, and keep them in the same store the
+// recording fills. Nothing is added to the wire and the core's upload path does
+// not change, because the audio is already there.
+function peaksFromAudioBuffer(buffer, bars) {
+  const count = bars || 32;
+  const channel = buffer.getChannelData(0);
+  const size = Math.max(1, Math.floor(channel.length / count));
+  const out = [];
+  let loudest = 0;
+  for (let i = 0; i < count; i++) {
+    const start = i * size;
+    const end = Math.min(channel.length, start + size);
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += channel[j] * channel[j];
+    const rms = end > start ? Math.sqrt(sum / (end - start)) : 0;
+    out.push(rms);
+    if (rms > loudest) loudest = rms;
+  }
+  // Normalised against the loudest part of the note: a quiet recording still
+  // reads as a shape, and silence is silence.
+  if (!(loudest > 0)) return out.map(() => 0);
+  return out.map((value) => Math.round(Math.min(1, value / loudest) * 100));
+}
+
+async function decodeVoicePeaks(peerKey, msgID) {
+  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}`);
+  if (!response.ok) throw new Error('the note could not be read');
+  const body = await response.json();
+  const binary = atob(body.data || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) throw new Error('no decoder');
+  const ctx = new Context();
+  try {
+    const buffer = await ctx.decodeAudioData(bytes.buffer);
+    return peaksFromAudioBuffer(buffer);
+  } finally {
+    try { ctx.close(); } catch (e) { /* already closed */ }
+  }
+}
+
+// Decoding is off the drawing path: a conversation with twenty voice notes must
+// not decode twenty files before it paints. Two at a time, and a queue that drops
+// its oldest waiters rather than growing without bound - a note whose peaks never
+// arrive keeps the empty slot, which is honest, instead of a shape that is not
+// the audio.
+const VOICE_WAVE_QUEUE_LIMIT = 24;
+const voiceWaveQueue = { waiting: [], running: 0, asked: new Set() };
+function paintStoredWave(peerKey, msgID) {
+  const row = document.querySelector(`.msg[data-id="${msgID}"]`);
+  const peaks = voiceWave(peerKey, msgID);
+  if (!row || !peaks) return;
+  // Every wave in the row: a note that is playing holds two copies of one
+  // drawing - the quiet one, and the played one clipped over it - and the card
+  // holds a third until it is pressed.
+  for (const el of row.querySelectorAll('.wave')) {
+    el.innerHTML = audioWaveBars(peaks);
+    el.classList.remove('is-empty');
+    el.removeAttribute('data-wave');
+  }
+}
+function pumpVoiceWaves() {
+  while (voiceWaveQueue.running < 2 && voiceWaveQueue.waiting.length) {
+    const next = voiceWaveQueue.waiting.shift();
+    voiceWaveQueue.running++;
+    decodeVoicePeaks(next.peerKey, next.msgID)
+      .then((peaks) => { saveVoiceWave(next.peerKey, next.msgID, peaks); paintStoredWave(next.peerKey, next.msgID); })
+      .catch(() => { /* the slot stays empty rather than showing a shape */ })
+      .then(() => { voiceWaveQueue.running--; pumpVoiceWaves(); });
+  }
+}
+function scheduleVoiceWave(peerKey, msgID) {
+  if (!peerKey || !Number.isSafeInteger(msgID)) return;
+  const key = `${peerKey}:${msgID}`;
+  if (voiceWave(peerKey, msgID) || voiceWaveQueue.asked.has(key)) return;
+  voiceWaveQueue.asked.add(key);
+  voiceWaveQueue.waiting.push({ peerKey, msgID });
+  while (voiceWaveQueue.waiting.length > VOICE_WAVE_QUEUE_LIMIT) {
+    const dropped = voiceWaveQueue.waiting.shift();
+    voiceWaveQueue.asked.delete(`${dropped.peerKey}:${dropped.msgID}`);
+  }
+  pumpVoiceWaves();
+}
+// Every voice or audio note in the window that has no peaks yet asks for them.
+// Called after the list is drawn, so the drawing path never waits on a decode.
+function queueVoiceWaves() {
+  for (const row of document.querySelectorAll('.msg[data-id]')) {
+    const id = Number(row.dataset.id);
+    const peerKey = row.dataset.peer || state.active;
+    if (!Number.isSafeInteger(id) || !peerKey) continue;
+    const wave = row.querySelector('.wave');
+    if (!wave || wave.getAttribute('data-wave') !== 'pending') continue;
+    scheduleVoiceWave(peerKey, id);
+  }
+}
+
 
 function mediaInfoOf(m) {
   try {
@@ -7380,9 +7731,13 @@ function inlineImage(m, kind) {
   const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
   // When metadata is missing or invalid, keep the bounded CSS ratio for
   // the life of this row. A decoded image fits inside it without cropping.
+  // The dimensions belong to the picture, not to the kind of picture: a sticker
+  // arrives with them too, so it can hold its own shape while it loads instead
+  // of being drawn as a card of some other size.
   const w = Number(info.w);
   const h = Number(info.h);
-  const knownRatio = photo && Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const knownRatio = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const ratio = knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : '';
   // A photo whose file is gone is still a photo: the same shape, with what the
   // reader needs to know inside it, rather than a card of a different size that
   // replaces the picture the message used to be.
@@ -7392,7 +7747,10 @@ function inlineImage(m, kind) {
   // after a script has looked at it: a row drawn by any path - a live message, a
   // re-render, a restored cache - says why it is empty, and the retry is offered
   // without waiting for a loader that has nothing to load.
-  return `<div class="inline-preview${photo ? (knownRatio ? ' shot shaped' : ' shot shaped unknown-ratio') : ' inline-sticker'}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  const classes = photo
+    ? `inline-preview shot shaped${knownRatio ? '' : ' unknown-ratio'}`
+    : `inline-preview inline-sticker${knownRatio ? ' shaped' : ''}`;
+  return `<div class="${classes}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
@@ -7418,11 +7776,19 @@ function animationHTML(m, label) {
       <button type="button" data-anim-speed aria-label="${esc(t('Playback speed'))}">${esc(t('1x'))}</button>
     </div>`
     : '';
-  return `<div class="inline-preview inline-anim" data-state="new">
+  // A gif or a video sticker holds its own shape while it decodes, so the row
+  // does not jump when it arrives. Where Telegram reported no dimensions the
+  // label stays, because a card is all there is to draw.
+  const info = mediaInfoOf(m);
+  const w = Number(info.w);
+  const h = Number(info.h);
+  const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">
-      <strong>${esc(label)}</strong>
+      ${shaped ? glyph : `<strong>${esc(label)}</strong>`}
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
       <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
     </div>
@@ -7791,14 +8157,23 @@ function bubbleContent(m) {
     if (m.media_kind === 'voice' || m.media_kind === 'audio') {
       const voice = m.media_kind === 'voice';
       const named = !voice && typeof info.name === 'string' && info.name.trim() ? info.name : '';
-      const title = named || t(voice ? 'Voice message' : 'Audio');
+      const title = named || t('Audio');
       const action = t(voice ? 'Play voice message' : 'Play audio') + (named ? ': ' + named : '');
-      const bars = voice ? `<span class="wave" aria-hidden="true">${waveform(m.msg_id, info.duration || 0)}</span>` : '';
+      // The envelope Telegram carried with the note, or the peaks this device
+      // kept from its own recording. Neither is a shape derived from the id.
+      const carried = voice ? voiceWaveFromInfo(info) : null;
+      const kept = voice ? voiceWave(m.peer_key, m.msg_id) : null;
+      const peaks = carried || kept;
+      // A voice note says how long it is and nothing more: "Voice message" is a
+      // label for a shape everyone already recognises, and the size of a note is
+      // not a fact anyone reads. A track keeps its name, its size and its length.
+      const facts = voice ? length : sub;
+      const bars = voice ? waveSpan(peaks, false) : '';
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
-          data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${sub ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
-          <span class="play-ico">${ico}</span>${bars}
-          <span class="play-text"><span class="play-title" dir="auto">${esc(title)}</span>${sub ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(sub)}</span>` : ''}</span>
+          data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${facts ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
+          <span class="play-ico">${AUDIO_ICON.play}</span>${bars}
+          <span class="play-text">${voice ? '' : `<span class="play-title" dir="auto">${esc(title)}</span>`}${facts ? `<span class="play-sub" dir="ltr" id="audio-facts-${m.msg_id}">${esc(facts)}</span>` : ''}</span>
         </button>
         <p class="audio-status" role="status"></p>
       </div>`;
@@ -7826,25 +8201,7 @@ function bubbleContent(m) {
       html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
     }
   } else if (m.media_kind === 'page') {
-    const info = mediaInfoOf(m);
-    if (info.pending === true) {
-      // A preview Telegram is still generating is a loading state, not a
-      // message that lost something: the real preview replaces it when it lands.
-      after = `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
-    } else {
-      const site = typeof info.mime === 'string' ? info.mime.trim() : '';
-      const title = typeof info.name === 'string' ? info.name.trim() : '';
-      const repeatsText = title !== '' && title === (m.text || '').trim();
-      if (site || (title && !repeatsText)) {
-        after = `<div class="page-preview">${site ? `<span class="page-site">${esc(site)}</span>` : ''}${title && !repeatsText ? `<span class="page-title">${esc(title)}</span>` : ''}</div>`;
-      } else {
-        // A preview with no site name, no title and no text of its own used to
-        // draw an empty bubble: a message that arrived and showed nothing. The
-        // domain is enough to say what it is, and the address is already here.
-        const host = linkHost(info.url);
-        after = `<div class="page-preview"><span class="page-site">${esc(host || t('Link preview'))}</span></div>`;
-      }
-    }
+    after = pagePreviewHTML(m);
   } else if (m.media_kind === 'dice') {
     const { game, value, rolling, result } = dicePresentation(m);
     html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
@@ -7894,6 +8251,67 @@ function bubbleContent(m) {
   html += after;
   if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
   return html;
+}
+
+// The picture's box is laid out from the page's own proportions before a byte
+// of it arrives, so a preview that lands a second later fills a space that is
+// already there instead of pushing the conversation down when it does. A page
+// reports whatever it likes as its size, so the band a chat row can hold is
+// bounded at both ends: a tall poster and a wide banner both stay a preview.
+function pageRatio(info) {
+  const w = Number(info.w);
+  const h = Number(info.h);
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0) return '1.9';
+  return String(Math.min(2.4, Math.max(1.15, w / h)).toFixed(2));
+}
+
+// A link preview is a card: the page's picture, the site's name, the page's
+// title and a line about it, and the whole card is the link. It goes under the
+// message text, which keeps the address where Telegram put it, and it opens
+// through the same handler a link in the text does - the app's own, never the
+// browser behind the app's back.
+//
+// No picture is an ordinary page, not a failure: a page with no image, or one
+// whose picture has not arrived, is a card of words. A page Telegram knows
+// nothing about still names itself rather than drawing an empty bubble.
+function pagePreviewHTML(m) {
+  const info = mediaInfoOf(m);
+  if (info.pending === true) {
+    // A preview Telegram is still generating is a loading state, not a
+    // message that lost something: the real preview replaces it when it lands.
+    // It carries no address yet, so there is nothing to press.
+    return `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
+  }
+  // The core sends the page's facts flat, the way it sends a photo's; a nested
+  // shape is read too so a card is never empty because two halves of this
+  // feature were written a day apart.
+  const web = info.webpage && typeof info.webpage === 'object' ? info.webpage : {};
+  const words = (value) => (typeof value === 'string' ? value.trim() : '');
+  const title = words(info.name) || words(web.title);
+  const site = words(info.mime) || words(web.site_name);
+  const description = words(info.description) || words(web.description);
+  const url = words(info.url) || words(web.url);
+  // A page's own title is often the address again, and Telegram fills it in
+  // when it has nothing better. Saying it twice is worse than not saying it.
+  const heading = title !== (m.text || '').trim() ? title : '';
+  const picture = Number(info.photo_id) > 0 || Number(web.photo_id) > 0;
+  const host = linkHost(url);
+  const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
+  const media = picture
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" hidden /></span>`
+    : '';
+  const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
+    (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
+    (description ? `<span class="page-desc">${esc(description)}</span>` : '');
+  if (!lines) return '';
+  // A page with a picture, a title or a line about it is a card. A page that
+  // is only an address is a caption: a bordered box with one word in it reads
+  // as a card that failed to load.
+  const sole = !picture && !heading && !description;
+  const name = sole ? 'page-preview page-sole' : 'page-preview';
+  const href = safeHref(url);
+  const open = href ? messageLinkTag(href, name) : `<div class="${name}">`;
+  return `${open}${media}<span class="page-body">${lines}</span>${href ? '</a>' : '</div>'}`;
 }
 
 // linkHost is the readable part of a link preview's address, or empty when the
@@ -8735,14 +9153,20 @@ async function deleteMessage(msgID, forEveryone = true) {
   const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
   const current = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
     signedInAccount() === account && !accountView.changing;
-  const question = t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
+  // A stand-in can only be removed here: Telegram has no id to delete yet, and
+  // the core keeps the removal so the message does not come back when the copy
+  // arrives. Asking "for everyone" of it would be a promise nothing can keep.
+  const local = isStandInID(msgID);
+  const question = local
+    ? t('Remove this message from this device? It stays on your other devices.')
+    : t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
   if (!confirm(question) || !current()) return;
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
-    toast(t('Deleted'));
+    toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
   }
@@ -8982,6 +9406,29 @@ function forwardOriginHTML(m) {
   return `<div class="forward-origin">${label}</div>`;
 }
 
+// The message's own controls, drawn in the app's one icon grammar: a 24-box,
+// round caps and joins, nothing filled except the ellipsis, which is a row of
+// dots by definition. Before this the row was font glyphs - a smiley, a ballot
+// box, two arrows - so six buttons were six drawings in six weights.
+const msgActionIcons = {
+  react: '<circle cx="12" cy="12" r="8.1"/><path d="M9.1 10h.01M14.9 10h.01" stroke-width="2.2"/><path d="M8.7 13.9a4.1 4.1 0 0 0 6.6 0"/>',
+  reply: '<path d="m9.4 6.6-5.2 5.4 5.2 5.4"/><path d="M4.2 12h9.6A6.2 6.2 0 0 0 20 5.8V5"/>',
+  forward: '<path d="m14.6 6.6 5.2 5.4-5.2 5.4"/><path d="M19.8 12h-9.6A6.2 6.2 0 0 1 4 5.8V5"/>',
+  copy: '<rect x="8.6" y="8.6" width="11.4" height="11.4" rx="2.8"/><path d="M15.6 8.6V6.8A2.8 2.8 0 0 0 12.8 4H6.8A2.8 2.8 0 0 0 4 6.8v6a2.8 2.8 0 0 0 2.8 2.8h1.8"/>',
+  more: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
+  menu: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
+  select: '<rect x="4" y="4" width="16" height="16" rx="4.2"/><path d="m8.4 12.2 2.6 2.6 4.6-5.2"/>',
+  edit: '<path d="M5 19h3.3l9.2-9.2a2.4 2.4 0 0 0-3.3-3.3L5 15.7z"/><path d="m13.3 7.4 3.3 3.3"/>',
+  delete: '<path d="M4.6 7h14.8"/><path d="M9.6 7V5.4A1.4 1.4 0 0 1 11 4h2a1.4 1.4 0 0 1 1.4 1.4V7"/><path d="m6.4 7 .9 11.1A1.9 1.9 0 0 0 9.2 20h5.6a1.9 1.9 0 0 0 1.9-1.9L17.6 7"/><path d="M10.4 11v5M13.6 11v5"/>',
+};
+
+// One button of the message's control. The label is both the tooltip and the
+// accessible name: an icon alone does not say what it does.
+function msgActionButton(act, label, extra = '') {
+  return `<button type="button" data-act="${act}" title="${esc(t(label))}" aria-label="${esc(t(label))}"${extra}>` +
+    `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons[act] || ''}</svg></button>`;
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -9020,17 +9467,16 @@ function messageMarkup(m, ctx) {
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
         ${keyboard ? bubbleTime(m) : ''}
-        ${media ? '' : `<div class="msg-actions">
-          <button data-act="react" title="Add a reaction">☺</button>
-          <button data-act="select" title="Select">☐</button>
-          <button data-act="reply" title="Reply">↩</button>
-          <button data-act="forward" title="Forward">➦</button>
-          ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
-          ${m.out && m.text ? '<button data-act="edit" title="Edit">✎</button>' : ''}
-          ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : '<button data-act="delete-me" title="Delete for me">✕</button>'}
+        ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
+          ${msgActionButton('react', 'Add a reaction')}
+          ${msgActionButton('reply', 'Reply')}
+          ${msgActionButton('forward', 'Forward')}
+          ${m.text ? msgActionButton('copy', 'Copy text') : ''}
+          <span class="msg-act-sep" aria-hidden="true"></span>
+          ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
       </div>
-      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false">⋯</button>` : ''}
+      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons.more}</svg></button>` : ''}
     </div>`;
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
@@ -9185,6 +9631,8 @@ function renderMessages(forceFrom) {
   // The banner shows what the chat pins, so it is redrawn with the window it
   // refers to rather than kept as its own piece of state.
   renderPinnedBar();
+  // The waves that are not known yet are asked for after the paint, never before.
+  queueVoiceWaves();
 }
 
 // appendDOM adds messages to the bottom and leaves everything above untouched.
@@ -10429,6 +10877,101 @@ function messageTextUnits(text) {
 // the page keeps at state.status: `caps: { voice: true }`, absent or empty when
 // nothing is supported. Video calls will want the same seam.
 let voiceCapture = null;
+// The meter's number is the microphone's own level, not an animation: the root
+// mean square of the samples the analyser delivered, on a 0..1 scale. A muted or
+// dead microphone delivers zeros and the meter reads flat, which is the point - a
+// meter that moves when nothing is captured is worse than no meter at all.
+const VOICE_SILENCE_RMS = 0.004;
+const VOICE_FULL_RMS = 0.25;
+const VOICE_METER_BARS = 28;
+function voiceLevelFromSamples(samples) {
+  if (!samples || !samples.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  const rms = Math.sqrt(sum / samples.length);
+  if (!(rms > VOICE_SILENCE_RMS)) return 0;
+  // A conversational voice sits well below full scale, so the curve is a square
+  // root: quiet speech still shows, and a loud one stops short of the ceiling.
+  return Math.min(1, Math.sqrt((rms - VOICE_SILENCE_RMS) / VOICE_FULL_RMS));
+}
+// The meter is a short history of those numbers, oldest first, the newest at the
+// inline end. Heights are percentages so the drawing follows the theme's box.
+function voiceMeterShape(levels) {
+  const out = [];
+  for (let i = 0; i < VOICE_METER_BARS; i++) {
+    const level = (levels && levels[levels.length - VOICE_METER_BARS + i]) || 0;
+    out.push(Math.round(Math.max(6, Math.min(100, level * 100))));
+  }
+  return out;
+}
+function paintVoiceMeter(levels) {
+  const meter = $('#voice-meter');
+  if (!meter) return;
+  meter.classList.remove('unavailable');
+  meter.removeAttribute('title');
+  let html = '';
+  for (const height of voiceMeterShape(levels)) html += `<i style="height:${height}%"></i>`;
+  meter.innerHTML = html;
+}
+// A flat meter has two possible causes and they look identical: the microphone
+// is muted or dead, or the meter never got a buffer at all. Only the first is
+// the person's to fix, so the second says so in words instead of drawing a
+// floor that would read as silence.
+function paintVoiceMeterUnavailable() {
+  const meter = $('#voice-meter');
+  if (!meter) return;
+  meter.classList.add('unavailable');
+  meter.textContent = t('The level cannot be read');
+  meter.title = t('The level cannot be read');
+}
+// The analyser reads the same stream the recorder is writing, so the meter cannot
+// disagree with the recording. If the runtime has no analyser the recording goes
+// ahead and the meter stays flat, rather than showing a level nothing measured.
+function startVoiceMeter(session) {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context || !session.stream) {
+    paintVoiceMeterUnavailable();
+    return;
+  }
+  try {
+    const ctx = new Context();
+    const source = ctx.createMediaStreamSource(session.stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    const levels = [];
+    session.meter = {
+      ctx,
+      timer: setInterval(() => {
+        try {
+          analyser.getFloatTimeDomainData(samples);
+          levels.push(voiceLevelFromSamples(samples));
+          if (levels.length > VOICE_METER_BARS) levels.shift();
+          session.peaks = levels.slice();
+          paintVoiceMeter(levels);
+        } catch (e) { /* a meter that cannot read must not stop the recording */ }
+      }, 60),
+    };
+  } catch (e) {
+    // No analyser on this runtime: the recording continues and the bar says the
+    // level cannot be read, rather than showing a silence nobody measured.
+    session.meter = null;
+    paintVoiceMeterUnavailable();
+  }
+}
+// The harness reads the same two functions the meter uses, so the mapping is
+// tested as a number rather than by looking at pixels: a louder signal must read
+// higher and silence must read flat, whatever the drawing does with it.
+window.__unoVoice = { levelFromSamples: voiceLevelFromSamples, meterShape: voiceMeterShape, paint: paintVoiceMeter, unavailable: paintVoiceMeterUnavailable, save: saveVoiceWave, wave: voiceWave, peaks: peaksFromAudioBuffer, fromInfo: voiceWaveFromInfo, field: voiceWaveformField };
+function stopVoiceMeter(session) {
+  const meter = session.meter;
+  session.meter = null;
+  if (!meter) return;
+  clearInterval(meter.timer);
+  try { meter.ctx.close(); } catch (e) { /* already closed */ }
+  paintVoiceMeter([]);
+}
 let voiceRecording = null;   // { startedAt, tick }
 // A recorder that could use a microphone is not a microphone. The row asks for
 // the device list at boot and again whenever it changes, so a machine with no
@@ -10493,6 +11036,7 @@ function installVoiceCapture() {
   // an immediate allow, because the runtime still has to bring capture up.
   let pending = null;
   const release = (session) => {
+    stopVoiceMeter(session);
     try { session.stream?.getTracks().forEach((track) => track.stop()); } catch (e) { /* already gone */ }
     session.stream = null;
   };
@@ -10543,6 +11087,7 @@ function installVoiceCapture() {
         release(session);
         throw error;
       }
+      startVoiceMeter(session);
       current = session;
       return session;
     },
@@ -10565,7 +11110,7 @@ function installVoiceCapture() {
           resolve(blob);
         }, { once: true });
         try { recorder.stop(); } catch (e) { release(session); resolve(null); }
-      }).then((blob) => sendVoiceNote(blob, seconds, session.target));
+      }).then((blob) => sendVoiceNote(blob, seconds, session.target, session.peaks));
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
@@ -10595,7 +11140,7 @@ function installVoiceCapture() {
 
 // A voice note goes out on the audio path that already exists, as a file the
 // review flow would have produced, with the duration the timer showed.
-async function sendVoiceNote(blob, seconds, target) {
+async function sendVoiceNote(blob, seconds, target, peaks) {
   // The attachment path takes a structured destination - the peer, the account,
   // the scope and the loaded chat - and validates it against the live one before
   // it uploads. `textSendView` returns a predicate, not that object: handing it
@@ -10610,7 +11155,8 @@ async function sendVoiceNote(blob, seconds, target) {
   }
   const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
   const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
-  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false };
+  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false,
+    wave: Array.isArray(peaks) && peaks.length ? peaks.slice() : null };
   await sendAttachment();
 }
 
@@ -11334,6 +11880,10 @@ async function sendAttachment() {
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
+    // The envelope the recording measured, in the form Telegram carries it, so
+    // the other side draws the shape that was actually recorded.
+    const envelope = voiceWaveformField(draft.wave);
+    if (envelope) form.append('waveform', envelope);
   }
   const large = draft.file.size > SINGLE_UPLOAD;
   draft.preparingLarge = large;
@@ -11377,6 +11927,7 @@ async function sendAttachment() {
       $('#composer').value = '';
       saveDraft();
     }
+    if (draft.wave && data?.message) saveVoiceWave(data.message.peer_key, data.message.msg_id, draft.wave);
     discardAttachment();
     if (data?.message) appendMessage(data.message);
   } catch (err) {
@@ -12024,12 +12575,19 @@ function worldErrorLine(code, detail) {
   // The plain sentence first, the technical token after it in brackets, so the
   // line still reads as English and still names the cause in a screenshot.
   const withDetail = (sentence) => (detail ? sentence + ' (' + detail + ')' : sentence);
+  // Every case carries the code, not only the named ones. A failure that says
+  // "failed" and nothing else is unreadable in a screenshot and undiagnosable
+  // afterwards, which is what turned three different faults into one sentence.
   switch (code) {
-    case 'search_offline': return t('Telegram is not connected yet. Try again in a moment.');
-    case 'search_timeout': return t('The directory took too long to answer. Try again.');
+    case 'search_offline': return withDetail(t('Telegram is not connected yet. Try again in a moment.'));
+    case 'search_timeout': return withDetail(t('The directory took too long to answer. Try again.'));
     case 'search_no_answer': return withDetail(t('Telegram did not answer the directory request. Try again in a moment.'));
     case 'search_refused': return withDetail(t('Telegram refused the directory search.'));
     case 'search_username': return withDetail(t('Telegram could not look up that username.'));
+    // A wait is not a failure: the request was fine and the account is being
+    // asked to stop for a while. It used to fall through to "the search failed",
+    // which is the one answer that tells the person nothing they can act on.
+    case 'search_flood': return withDetail(t('Telegram is asking you to wait before searching again.'));
     default: return withDetail(t('The directory search failed.'));
   }
 }
@@ -13363,7 +13921,7 @@ async function saveReadTimePrivacy() {
   const hide = choice.value === 'hide';
   choice.disabled = true;
   save.disabled = true;
-  status.textContent = 'Saving to your Telegram account…';
+  status.textContent = t('Saving to your Telegram account…');
   const isCurrent = () => request === readTimeSettings.request && signedInAccount() === account;
   try {
     const data = await api('/api/privacy/read-time', {
@@ -13797,50 +14355,13 @@ function handleEvent(name, payload) {
       break;
     }
     case 'dialog_meta': {
-      const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
-      if (!d) break;
-      if (payload.provisional_read) {
-        // Viewport progress from an unread jump, local only: it never moves the
-        // confirmed cursor or the badge. Telegram's own read update (the plain
-        // dialog_meta below) is the only thing that clears or recounts unread.
-        if (!signedInAccount() || accountView.changing) break;
-        if (telegramCursor(payload.read_provisional) &&
-            payload.read_provisional > (d.read_provisional || 0)) {
-          d.read_provisional = payload.read_provisional;
-        }
-        break;
+      // A confirmation that lands while a whole snapshot is in flight is
+      // recorded, because the snapshot rebuilds every row from the reply and
+      // would otherwise put back the count it read before the read happened.
+      if (!payload?.provisional_read && pendingDialogSnapshot?.current()) {
+        pendingDialogSnapshot.journal.push({ read: payload });
       }
-      if (payload.read_through != null) {
-        const limit = payload.read_through;
-        if (!signedInAccount() || accountView.changing || !telegramCursor(limit) ||
-            (d.top_message <= 2147483647 && d.top_message > limit) ||
-            (state.active === payload.peer_key && state.messages.some(m =>
-              m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647))) break;
-        // Older builds used local placeholder IDs as real dialog cursors.
-        if (d.top_message > 2147483647) d.top_message = limit;
-        if (d.read_inbox > 2147483647) d.read_inbox = 0;
-      }
-      if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) break;
-      const readBefore = d.read_inbox || 0;
-      // A cursor advance still retires notifications. Only a change visible
-      // in the list or its filters needs to reconcile the rows.
-      let listChanged = false;
-      for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
-        if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
-        d[name] = payload[name];
-        if (name !== 'read_inbox') listChanged = true;
-      }
-      if (Object.hasOwn(payload, 'pinned_message')) {
-        d.pinned_message = payload.pinned_message;
-        if (state.active === payload.peer_key) renderPinnedBar();
-      }
-      // The core has confirmed the read cursor, which is the only thing that
-      // makes the toast stale. A navigation that never loaded changes nothing.
-      if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
-      // A confirmed cursor is at least as far as provisional viewport progress.
-      if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
-      confirmChannelFinalRead(payload, d);
-      if (listChanged) renderDialogs();
+      applyDialogMeta(payload);
       break;
     }
     case 'service_added':
@@ -13855,6 +14376,26 @@ function handleEvent(name, payload) {
         state.pendingHistory?.push({ message: msg, edited });
         appendMessage(msg, edited);
       }
+      // Two numbers, so a delay names its side rather than being guessed at:
+      // the core's lag from Telegram's own timestamp on the message, and the gap
+      // from the core seeing it to this window handling it. Nothing here delays
+      // or retries anything; it only records what happened.
+      if (Number.isFinite(payload.lag_ms) || Number.isFinite(payload.received_at)) {
+        const now = Date.now();
+        // A ring, not a single value: an intermittent delay is exactly the kind
+        // that a last-value-only record has already overwritten by the time
+        // anyone looks. The last twenty arrivals are kept.
+        const samples = Array.isArray(window.__unoLatency) ? window.__unoLatency : [];
+        samples.push({
+          msgID: msg.msg_id,
+          peerKey: msg.peer_key,
+          telegramToCoreMs: Number.isFinite(payload.lag_ms) ? payload.lag_ms : null,
+          coreToPageMs: Number.isFinite(payload.received_at) ? now - payload.received_at : null,
+          at: now,
+        });
+        while (samples.length > 20) samples.shift();
+        window.__unoLatency = samples;
+      }
       // A message landing while the reader is in a historical view (an unread
       // jump, a linked post or a search hit) is not on screen: it belongs on
       // the badge until the chat is actually read to the bottom, the same as a
@@ -13866,7 +14407,7 @@ function handleEvent(name, payload) {
       // Told once, and only for a chat that is not already on screen in
       // front of the person.
       if (!edited) notifyOfMessage(msg);
-      if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.changes.push(change);
+      if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.journal.push({ change });
       if (applyDialogMessage(change)) {
         sortDialogActivity();
         renderDialogs();
@@ -14157,6 +14698,94 @@ function flushUnknownChatRefresh(job) {
   void fetchDialogSnapshot(current).then(finish, () => finish(false));
 }
 
+// applyDialogMeta applies one confirmed change to a chat row: a read cursor, an
+// unread count, a folder, a mute or a pin. It is applied from the event and
+// again from a snapshot that was already in flight when the event landed, so it
+// has to be idempotent: every field is compared before it is written.
+function applyDialogMeta(payload) {
+  const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
+  if (!d) return;
+  if (payload.provisional_read) {
+    // Viewport progress from an unread jump, local only: it never moves the
+    // confirmed cursor or the badge. Telegram's own read update (the plain
+    // dialog_meta below) is the only thing that clears or recounts unread.
+    if (!signedInAccount() || accountView.changing) return;
+    if (telegramCursor(payload.read_provisional) &&
+        payload.read_provisional > (d.read_provisional || 0)) {
+      d.read_provisional = payload.read_provisional;
+    }
+    return;
+  }
+  // A message can arrive between the read and its confirmation, which puts our
+  // copy of the chat past the confirmed cursor. The confirmation still owns the
+  // cursor: dropping it whole is what made the badge ratchet, because every
+  // later arrival was counted against a cursor that never moved. It does not
+  // own the count for messages past its limit where the page counted those
+  // arrivals as unread, so there the count stands until Telegram reports one.
+  let countedPastLimit = false;
+  let cachedCoversTop = true;
+  let afterLimit = 0;
+  if (payload.read_through != null) {
+    const limit = payload.read_through;
+    if (!signedInAccount() || accountView.changing || !telegramCursor(limit)) return;
+    // Older builds used local placeholder IDs as real dialog cursors.
+    if (d.top_message > 2147483647) d.top_message = limit;
+    if (d.read_inbox > 2147483647) d.read_inbox = 0;
+    // A confirmation for message X marks read everything up to X and nothing
+    // after it, whatever the chat is doing. The count stands while anything we
+    // hold is newer than X, and falls to the confirmation's own count only when
+    // it covers the newest thing we know about.
+    const after = state.active === payload.peer_key
+      ? state.messages.filter(m => m.peer_key === payload.peer_key && !m.out && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647).length
+      : 0;
+    countedPastLimit = d.top_message > limit || after > 0;
+    afterLimit = after;
+    // The count may only be replaced by something we can actually see: the
+    // messages past the cursor, or a cache that holds the chat's newest message
+    // and can therefore answer a zero honestly. Where neither holds - a send
+    // still in flight with its placeholder id, a page that has not loaded the
+    // arrival yet - a recount would answer zero and drop a badge the
+    // confirmation never covered, which is the ratchet in the other direction.
+    cachedCoversTop = state.messages.some(m => m.peer_key === payload.peer_key && m.msg_id === d.top_message);
+  }
+  if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) return;
+  const readBefore = d.read_inbox || 0;
+  // A cursor advance still retires notifications. Only a change visible
+  // in the list or its filters needs to reconcile the rows.
+  let listChanged = false;
+  for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
+    if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
+    if (name === 'unread' && countedPastLimit) {
+      // The confirmation covers up to its own id; the badge is what came after.
+      // Where the chat is not the open one there is nothing cached to count, so
+      // the count it carried stands and the next snapshot settles it, and the
+      // same is true of an open chat whose cache does not reach its newest row.
+      if (state.active === payload.peer_key && (afterLimit > 0 || cachedCoversTop)) d.unread = afterLimit;
+      continue;
+    }
+    d[name] = payload[name];
+    if (name !== 'read_inbox') listChanged = true;
+  }
+  if (Object.hasOwn(payload, 'pinned_message')) {
+    d.pinned_message = payload.pinned_message;
+    if (state.active === payload.peer_key) renderPinnedBar();
+  }
+  // The core has confirmed the read cursor, which is the only thing that
+  // makes the toast stale. A navigation that never loaded changes nothing.
+  if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
+  // A confirmed cursor is at least as far as provisional viewport progress.
+  if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
+  confirmChannelFinalRead(payload, d);
+  if (listChanged) renderDialogs();
+  // The divider above the first unread message is drawn from the chat's own
+  // cursor, which only the history reply used to write. A confirmed read is the
+  // same fact, so the divider follows it instead of staying where it was.
+  if (state.active === payload.peer_key && (d.read_inbox || 0) > (state.readInbox || 0)) {
+    state.readInbox = d.read_inbox;
+    renderMessages();
+  }
+}
+
 function applyDialogMessage({ msg, edited, unread }) {
   const row = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   if (!row) return false;
@@ -14220,14 +14849,25 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
   const scope = chatMenuScope();
   const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
   if (!current() || !stillCurrent()) return false;
-  const request = { current, changes: [] };
+  const request = { current, journal: [] };
   pendingDialogSnapshot = request;
   try {
     const data = await api('/api/dialogs');
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;
     // A reply can contain the same arrival; top_message makes replay idempotent.
-    // Replay edits that arrived after this read was requested over its snapshot.
-    applyDialogs(data, request.changes);
+    // Everything that landed while this reply was in flight is replayed in the
+    // order it happened, from one journal: a read that arrived before a message
+    // has to be applied before it. Replaying all messages and then all reads
+    // invented an order the reader never had, and a read that was already
+    // behind an arrival then looked like it covered it - or, with a badge
+    // counted past the cursor, like it never happened at all.
+    applyDialogs(data);
+    let activityChanged = false;
+    for (const entry of request.journal) {
+      if (entry.read) { applyDialogMeta(entry.read); continue; }
+      activityChanged = applyDialogMessage(entry.change) || activityChanged;
+    }
+    if (activityChanged) { sortDialogActivity(); renderDialogs(); }
     return true;
   } catch (err) {
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;
@@ -15294,7 +15934,7 @@ async function changeTMDBSettings(remove) {
   const status = $('#tmdb-settings-status');
   const value = input.value.trim();
   if (!remove && !value) {
-    status.textContent = 'Enter a TMDB API key or Read Access Token.';
+    status.textContent = t('Enter a TMDB API key or Read Access Token.');
     input.focus();
     return;
   }
@@ -15307,7 +15947,7 @@ async function changeTMDBSettings(remove) {
     await api('/api/vault/tmdb', remove ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify({ credential: value }) });
     await loadTMDBSettings();
   } catch (err) {
-    status.textContent = err.message || 'Could not update the TMDB setting.';
+    status.textContent = err.message || t('Could not update the TMDB setting.');
     $('#tmdb-remove').disabled = false;
   } finally {
     $('#tmdb-save').disabled = false;
@@ -15323,12 +15963,12 @@ function showTMDBLookup(button) {
   const form = document.createElement('form');
   form.className = 'vault-tmdb-form';
   form.innerHTML = `<div class="tmdb-actions">
-    <input required maxlength="150" aria-label="TMDB title">
-    <select aria-label="Media type"><option value="tv">TV series</option><option value="movie">Film</option></select>
-    <button class="ghost tmdb-submit" type="submit">Search TMDB</button>
-    <button class="ghost tmdb-cancel" type="button">Cancel</button>
+    <input required maxlength="150" aria-label="${esc(t('TMDB title'))}">
+    <select aria-label="${esc(t('Media type'))}"><option value="tv">${esc(t('TV series'))}</option><option value="movie">${esc(t('Film'))}</option></select>
+    <button class="ghost tmdb-submit" type="submit">${esc(t('Search TMDB'))}</button>
+    <button class="ghost tmdb-cancel" type="button">${esc(t('Cancel'))}</button>
   </div>
-  <p class="tmdb-lookup-status" role="status">Search sends this title to TMDB.</p>
+  <p class="tmdb-lookup-status" role="status">${esc(t('Search sends this title to TMDB.'))}</p>
   <div class="tmdb-matches"></div>`;
   const field = form.querySelector('input');
   const kind = form.querySelector('select');
@@ -15350,7 +15990,7 @@ function showTMDBLookup(button) {
     if (submit.disabled) return;
     submit.disabled = true;
     choices.replaceChildren();
-    status.textContent = 'Looking up titles…';
+    status.textContent = t('Looking up titles…');
     const current = () => form.isConnected && !$('#vault').hidden;
     try {
       const query = field.value.trim();
@@ -15359,7 +15999,7 @@ function showTMDBLookup(button) {
       }) });
       if (!current()) return;
       const matches = data.results || [];
-      status.textContent = matches.length ? 'Choose the match to save it to the Vault.' : 'No matches. Try a different title or media type.';
+      status.textContent = matches.length ? t('Choose the match to save it to the Vault.') : t('No matches. Try a different title or media type.');
       for (const match of matches) {
         const row = document.createElement('div');
         const pick = document.createElement('button');
@@ -15388,7 +16028,7 @@ function showTMDBLookup(button) {
               updated?.querySelector('.vault-tmdb-open')?.focus();
             }
           } catch (err) {
-            if (current()) status.textContent = err.message || 'Could not save this match.';
+            if (current()) status.textContent = err.message || t('Could not save this match.');
           } finally {
             for (const option of buttons) option.disabled = false;
             submit.disabled = false;
@@ -15397,7 +16037,7 @@ function showTMDBLookup(button) {
         choices.append(row);
       }
     } catch (err) {
-      if (current()) status.textContent = err.message || 'Could not search TMDB.';
+      if (current()) status.textContent = err.message || t('Could not search TMDB.');
     } finally { submit.disabled = false; }
   });
 }
@@ -15423,7 +16063,7 @@ async function queueVaultDownload(btn) {
     await refreshDownloads();
   } catch (err) {
     btn.disabled = false;
-    btn.title = err.message || 'That download could not be queued.';
+    btn.title = err.message || t('That download could not be queued.');
   }
 }
 
@@ -15755,6 +16395,11 @@ async function loadViewerImage(target, retry = false) {
     if (preview) img.src = preview;
     else img.removeAttribute('src');
     img.hidden = !preview;
+    // The first frame is the row's thumbnail, blown up to the stage: softened,
+    // so the wait reads as that photo arriving rather than as a small one
+    // stretched. The picture itself replaces it below, and the blur goes with it.
+    if (preview) box.dataset.preview = 'thumb';
+    else delete box.dataset.preview;
     const { w, h } = mediaInfoOf(row);
     target.fit = preview && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
     reclampViewerZoom();
@@ -15776,6 +16421,7 @@ async function loadViewerImage(target, retry = false) {
   if (!currentViewerMessage(target)) { refreshOpenViewer(); return; }
   if (!src) {
     box.dataset.state = 'failed';
+    delete box.dataset.preview;
     feedback.hidden = false;
     status.textContent = t('Full image unavailable');
     retryButton.hidden = target.ttl || target.deleted;
@@ -15785,6 +16431,7 @@ async function loadViewerImage(target, retry = false) {
   img.src = src;
   img.hidden = false;
   box.dataset.state = 'ready';
+  delete box.dataset.preview;
   reclampViewerZoom();
   if (document.activeElement === retryButton) $('#viewer-close').focus();
   status.textContent = '';

@@ -274,6 +274,13 @@ FREEZE_REPAIR = {
     # them is what happens when it is missing - a fallback to generated notes
     # before, a stop here after.
     "publish": 'if [ ! -f "$notes" ]; then',
+    # The release build's refusal to carry build tags. `-tags calls_on` is the
+    # only thing that turns outgoing calls on, and a release that carries it is a
+    # release that can dial and open the microphone. The check reads the workflow
+    # it is running in, so a tag that reaches a shipping build fails the job that
+    # makes the installer instead of shipping it. Keyed to a marker for the same
+    # reason as the entries above: prose is not a key.
+    "windows": '# freeze-repair: release-build-carries-no-tags',
 }
 
 # One frozen job carries a reviewed change: the Linux job's test command now

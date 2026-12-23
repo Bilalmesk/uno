@@ -160,7 +160,89 @@ func TestAWaitLongerThanTheReadHasLeftIsReportedAtOnce(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("asked %d times for a wait that outlasts the read", calls)
 	}
-	if until, reason := m.gate.Until(); !until.IsZero() || reason != "" {
-		t.Fatalf("a wait that was never taken was put on the gate: %q until %s", reason, until)
+	until, reason := m.gate.Until()
+	if reason != "history flood wait" || time.Until(until) < 59*time.Minute {
+		t.Fatalf("server pause lost because this read needed to return: %q until %s", reason, until)
+	}
+	if saved, ok := st.GetKV(floodKey); !ok || saved == "" {
+		t.Fatal("long server wait was not saved")
+	}
+	// A second independent read must report the still-running wait, not
+	// issue another RPC or sleep until its own deadline.
+	checkPaused := func(manager *Manager) {
+		t.Helper()
+		next, finish := context.WithTimeout(t.Context(), 2*time.Second)
+		defer finish()
+		_, e := manager.readMessagePage(next, fixture, key, 0, 3, func() bool { return true })
+		var pending *WaitError
+		if !errors.As(e, &pending) || pending.D < 59*time.Minute || calls != 1 {
+			t.Fatalf("paused read retried or hid the wait: %v calls=%d", e, calls)
+		}
+	}
+	checkPaused(m)
+	// Reconstruct the queue with a fresh manager and the same disposable
+	// store, exercising the actual persisted-gate restore entry point.
+	relaunched := &Manager{st: st, hub: NewHub()}
+	NewQueue(relaunched)
+	checkPaused(relaunched)
+}
+
+// Retire the manager after the RPC has returned and the view callback is
+// admitted, but before the pause can be committed. A callback that was true
+// when queried cannot authorize a write into a replacement account.
+func TestHistoryFloodCommitRejectsRetirementDuringAdmission(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	m.self, m.state = &Self{ID: 42}, StateReady
+	admitted := make(chan struct{})
+	resume := make(chan struct{})
+	checks := 0
+	current := func() bool {
+		checks++
+		if checks == 3 {
+			close(admitted)
+			<-resume
+		}
+		return true
+	}
+	fixture := historyWireFunc(func(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error) {
+		return nil, tgerr.New(420, "FLOOD_WAIT_3600")
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, e := m.readMessagePage(ctx, fixture, key, 0, 3, current)
+		done <- e
+	}()
+	select {
+	case <-admitted:
+		m.mu.Lock()
+		m.self = &Self{ID: 43}
+		m.vaultScanEpoch++
+		m.mu.Unlock()
+		close(resume)
+	case err := <-done:
+		t.Fatalf("returned before testing the admission/retirement boundary: %v", err)
+	case <-ctx.Done():
+		close(resume)
+		t.Fatal("did not reach commit admission")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errStaleLinkRead) {
+			t.Fatalf("retired history wait: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("retired scope did not finish")
+	}
+	if until, _ := m.gate.Until(); !until.IsZero() {
+		t.Fatal("replacement account inherited a late pause")
+	}
+	if _, ok := st.GetKV(floodKey); ok {
+		t.Fatal("retired pause reached durable storage")
 	}
 }

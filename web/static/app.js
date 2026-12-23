@@ -8573,6 +8573,31 @@ function serviceIconPath(name) {
   return SERVICE_ICONS.dot;
 }
 
+// A service message is not a message: it is one line saying what happened. No
+// bubble, no avatar, no time, no box - small grey text in the middle of the
+// conversation, which is what Telegram draws and what the reader expects. The
+// card it replaced put a box around a sentence and gave it a timestamp it does
+// not have.
+function serviceLineHTML(m) {
+  const info = mediaInfoOf(m);
+  const isCall = typeof info.name === 'string' && info.kind === 'service' &&
+    (info.call_direction || info.call_reason || info.video);
+  if (isCall) {
+    const duration = mediaDuration(info.duration);
+    // The separator belongs to the sentence, not to the number. Inside the
+    // number's run the interpunct is a neutral between an Arabic word and a
+    // Latin-digit run, so bidi floats it to the far end and the digits end up
+    // touching the word. Here the sentence carries " · " and the duration is
+    // isolated on its own with the digits' direction.
+    const length = duration
+      ? ` · <bdi class="call-duration" dir="ltr">${esc(duration)}</bdi>`
+      : '';
+    return `<div class="service-line call-line${callAttention(info) ? ' call-attention' : ''}"><span dir="auto">${esc(callSentence(info))}${length}</span></div>`;
+  }
+  const label = t(Object.hasOwn(SERVICE_LABELS, info.name) ? SERVICE_LABELS[info.name] : 'A service message.');
+  return `<div class="service-line"><span dir="auto">${esc(label)}</span></div>`;
+}
+
 function serviceCardHTML(name) {
   const label = t(Object.hasOwn(SERVICE_LABELS, name) ? SERVICE_LABELS[name] : 'A service message.');
   return `<div class="service-card"><svg viewBox="0 0 24 24" aria-hidden="true">${serviceIconPath(name)}</svg><span class="service-label">${esc(label)}</span></div>`;
@@ -10072,6 +10097,13 @@ function messageMarkup(m, ctx) {
     html += `<div class="divider"><span>${esc(day)}</span></div>`;
     ctx.lastDay = day;
     ctx.lastSender = '';
+  }
+  if (m.media_kind === 'service') {
+    html += `<div class="msg service" data-id="${m.msg_id}">${serviceLineHTML(m)}</div>`;
+    // A line of centred text ends a run: the next message draws its avatar.
+    ctx.lastSender = '';
+    ctx.lastTs = m.ts;
+    return html;
   }
   const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
   const video = m.media_kind === 'video' || m.media_kind === 'round';

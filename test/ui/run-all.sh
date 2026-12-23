@@ -284,6 +284,8 @@ ORDER=desc start_fixture 8902 app || exit 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
+# Send follows the composer on a build that cannot record voice, too.
+run node test/ui/send-without-voice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/stickers.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
@@ -320,6 +322,8 @@ stop_fixture
 
 start_fixture 8940 app-inline || exit 1
 run node test/ui/inline-keyboard.js http://127.0.0.1:8940/#peer=user:1
+# A bubble's clock belongs above the buttons the message carries.
+run node test/ui/inline-keyboard-time.js http://127.0.0.1:8940/#peer=user:1
 stop_fixture
 
 # Two guards that were written and then never scheduled: links inside a
@@ -396,6 +400,9 @@ stop_fixture
 
 start_fixture 8945 app-unread || exit 1
 run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
+# The same landing is a scroll position in the reader's own chat, so it keeps
+# the composer, sends on Enter, and the jump button clears whatever is below.
+run node test/ui/unread-landing.js http://127.0.0.1:8945/#peer=user:2
 stop_fixture
 
 start_fixture 8909 || exit 1
@@ -403,6 +410,9 @@ run node test/ui/rtl.js http://127.0.0.1:8909/#peer=user:1
 # The recording meter's level, and that the drawing follows it: silence has to
 # read flat, and a louder signal has to read higher.
 run node test/ui/voice-meter.js http://127.0.0.1:8909/#peer=user:1
+# One scrollbar for the whole app, and a walk that fails when a scroller keeps
+# the default because a panel was added without it.
+run node test/ui/scrollbars.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1

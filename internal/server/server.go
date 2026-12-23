@@ -40,7 +40,7 @@ import (
 //
 //	go build -ldflags "-X uno/internal/server.Commit=$(git rev-parse --short HEAD)"
 var (
-	Version = "0.1.79"
+	Version = "0.1.80"
 	Commit  = "dev"
 )
 
@@ -755,7 +755,20 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		if fetched, ferr := history.HistoryPage(ctx, peer, before, limit); ferr == nil {
+		started := time.Now()
+		fetched, ferr := history.HistoryPage(ctx, peer, before, limit)
+		if ferr != nil && r.Context().Err() == nil {
+			// Support logs need the failure shape, not a chat identity,
+			// message cursor, or upstream text (even in debug mode).
+			kind := "ready"
+			if history.Status().State != tg.StateReady {
+				kind = "not_ready"
+			}
+			code := tg.HistoryFailureCategory(ctx, ferr)
+			log.Printf("uno: live history page failed: code=%s elapsed=%s limit=%d state=%s",
+				code, time.Since(started).Round(time.Millisecond), limit, kind)
+		}
+		if ferr == nil {
 			msgs, nextBefore = fetched.Messages, &fetched.NextBefore
 		} else if r.Context().Err() != nil {
 			// The reader switched chats. A second cache lookup would be discarded.

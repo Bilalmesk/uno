@@ -448,15 +448,20 @@ func (m *Manager) refreshDialogs(ctx context.Context, reportFailure bool) error 
 	if ctxErr := ctx.Err(); ctxErr != nil && !reportFailure {
 		return ctxErr // No status update from a retired fallback.
 	}
+	// A refresh that found the walk already running is not a failure of the chat
+	// list: the running walk publishes what it finds. Recording it as one put a
+	// "could not load your chats" line in front of a reader whose chats were
+	// there all along.
+	busy := errors.Is(err, ErrDialogSyncBusy)
 	m.mu.Lock()
 	m.lastSyncAt = time.Now().Unix()
-	if err != nil {
+	if err != nil && !busy {
 		m.lastSyncErr = err.Error()
-	} else {
+	} else if err == nil {
 		m.lastSyncErr = ""
 	}
 	m.mu.Unlock()
-	if err != nil && reportFailure {
+	if err != nil && !busy && reportFailure {
 		m.hub.Publish(Event{Type: "notice", Data: map[string]string{
 			"text": "Could not load your chats: " + err.Error(),
 		}})

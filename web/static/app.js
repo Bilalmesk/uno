@@ -16075,6 +16075,17 @@ function vaultIndexMatchesScan(view, scan) {
   return !!view && !!scan && view.peer === scan.peer && view.scope === scan.scope && view.owner === scan.owner;
 }
 
+// The scan response is authoritative about a saved pause even if reading the
+// catalogue is slow or fails. Paint only within that account/peer scope.
+function paintVaultPause(refreshFailed = false) {
+  if (!vaultIndexCurrent(vaultIndexView) || !vaultIndexMatchesScan(vaultIndexView, vaultPaused)) return false;
+  $('#vault-sub').textContent = t('Scan paused. Progress saved.') +
+    (refreshFailed ? ' ' + t('Uno could not read the Vault index.') : '');
+  const button = $('#vault-scan');
+  if (button) button.textContent = t('Resume scan');
+  return true;
+}
+
 function renderVaultIndex() {
   const view = vaultIndexView;
   const expanded = vaultIndexCurrent(view) && view.expanded;
@@ -16155,6 +16166,8 @@ async function openVault(peer) {
   };
   vaultPaused = null;
   box.hidden = false;
+  const scanButton = $('#vault-scan');
+  if (scanButton) scanButton.textContent = t('Scan channel');
   renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
   $('#vault-sub').textContent = t('Loading the Vault index…');
@@ -16173,15 +16186,17 @@ function closeVault() {
 }
 
 async function refreshVault(scannedPosts) {
-  if (!vaultState.peer) return;
+  const view = vaultIndexView;
+  if (!vaultIndexCurrent(view)) return;
   const request = ++vaultState.request;
+  const current = () => request === vaultState.request && vaultIndexCurrent(view);
   try {
-    const data = await api(`/api/vault?peer=${encodeURIComponent(vaultState.peer)}`);
-    if (request !== vaultState.request) return;
+    const data = await api(`/api/vault?peer=${encodeURIComponent(view.peer)}`);
+    if (!current()) return;
     vaultState.data = data;
     renderVault(data, scannedPosts);
   } catch (_) {
-    if (request === vaultState.request) $('#vault-sub').textContent = t('Uno could not read the Vault index.');
+    if (current() && !paintVaultPause(true)) $('#vault-sub').textContent = t('Uno could not read the Vault index.');
     return;
   }
   await refreshDownloads();
@@ -16372,13 +16387,11 @@ function renderVault(data, scannedPosts) {
   // A pause is not an error and not a finished scan: say it paused, keep the
   // rows that were saved, and leave Resume as the only way on. No retry is
   // started from here and no request goes to Telegram for it.
-  const paused = !!vaultPaused && vaultPaused.peer === vaultState.peer &&
-    vaultPaused.owner === signedInAccount() && vaultPaused.scope === chatMenuScope();
-  $('#vault-sub').textContent = paused
-    ? t('Scan paused. Progress saved.')
-    : vaultSubtitle(scan, series.length, scannedPosts);
-  const scanButton = $('#vault-scan');
-  if (scanButton) scanButton.textContent = paused ? t('Resume scan') : t('Scan channel');
+  if (!paintVaultPause()) {
+    $('#vault-sub').textContent = vaultSubtitle(scan, series.length, scannedPosts);
+    const scanButton = $('#vault-scan');
+    if (scanButton) scanButton.textContent = t('Scan channel');
+  }
   if (!series.length) {
     body.innerHTML = `<p class="vault-empty">${esc(t('No series in this index yet.'))}</p>`;
     return;
@@ -18262,13 +18275,22 @@ function bindApp() {
       const scan = vaultIndexScan;
       const current = () => vaultIndexCurrent(vaultIndexView) && vaultIndexMatchesScan(vaultIndexView, scan);
       vaultScan.disabled = true;
+      // A previous pause's optional catalogue read must not paint over the
+      // new explicit scan, even when the two requests are for the same peer.
+      ++vaultState.request;
       vaultPaused = null;
+      vaultScan.textContent = t('Scan channel');
       $('#vault-sub').textContent = t('Scanning this channel for the Vault…');
       try {
         const res = await api('/api/vault/scan', { method: 'POST', body: JSON.stringify({ peer: scan.peer }) });
         if (current()) {
           if (res && res.paused === true) {
             vaultPaused = { peer: scan.peer, scope: scan.scope, owner: scan.owner };
+            paintVaultPause();
+            // The checkpoint is already durable. Release the scan button in
+            // finally while the optional local index read settles.
+            void refreshVault(res?.scanned);
+            return;
           }
           await refreshVault(res?.scanned);
         }

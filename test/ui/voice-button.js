@@ -38,7 +38,9 @@ const puppeteer = require('puppeteer-core');
 
     // 1. No capability: no mic, and Send behaves exactly as it did before voice
     //    existed, so nothing changes for a build that cannot record.
-    assert.deepEqual(await row(), { mic: false, send: true, sendDisabled: false, bar: false, composer: true, time: '0:00' },
+    // No recorder, so no mic - and an empty composer still disables Send: the
+    // capability decides the mic, not whether there is anything to send.
+    assert.deepEqual(await row(), { mic: false, send: true, sendDisabled: true, bar: false, composer: true, time: '0:00' },
       'a build without voice support draws no mic and leaves Send alone');
     assert.equal(await page.evaluate(() => {
       startVoice();
@@ -170,7 +172,7 @@ const puppeteer = require('puppeteer-core');
       voiceCapture = null;
       updateComposerCount();
     });
-    assert.deepEqual(await row(), { mic: false, send: true, sendDisabled: false, bar: false, composer: true, time: '0:00' },
+    assert.deepEqual(await row(), { mic: false, send: true, sendDisabled: true, bar: false, composer: true, time: '0:00' },
       'without the capability the row is what it was before');
 
     // 8. The capture plumbing, with a recorder the harness supplies. This proves

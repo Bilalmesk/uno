@@ -39,12 +39,9 @@
          success with the shell left on disk. This waits for both - the app
          gone and the files openable for deletion - for a bounded time, and
          fails the uninstall rather than calling that done. -->
-    <!-- Overridable because the same wait is scheduled twice: before the files
-         are removed on an uninstall, and before they are written over on an
-         upgrade. WiX refuses to put one action in the sequence twice without it. -->
     <CustomAction Id="WaitUnoExit" BinaryRef="UnoSessionCleanupBinary"
                   ExeCommand="--wait-exit &quot;[INSTALLFOLDER]&quot;"
-                  Execute="immediate" Impersonate="yes" Return="check" Overridable="yes" />
+                  Execute="immediate" Impersonate="yes" Return="check" />
     <InstallExecuteSequence>
       <Custom Action="RemoveUnoAccountSessions" After="RemoveFiles"
               Condition='Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
@@ -54,20 +51,17 @@
            are enough. A fresh install finds no exe to run, which is ignored. -->
       <Custom Action="AskUnoToQuit" Before="InstallValidate"
               Condition='NOT (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE)' />
-      <!-- The wait runs wherever files are about to be removed, which is an
-           uninstall and the removal half of a major upgrade. UPGRADINGPRODUCTCODE
-           is the old product's own view of being removed for an upgrade, and the
-           removal itself is performed by the older package's tables - so this
-           half runs the wait from a release that carries it onward. -->
-      <Custom Action="WaitUnoExit" Before="RemoveFiles"
-              Condition='REMOVE="ALL" OR UPGRADINGPRODUCTCODE' />
-      <!-- An upgrade writes the new files over the old ones, and a mapped exe
-           refuses to be replaced: the same refusal that leaves a file behind on
-           uninstall is what turns an upgrade into a stuck one. This is the new
-           package's own view of a major upgrade, and it runs before the files
-           are written rather than after the fact. -->
-      <Custom Action="WaitUnoExit" Before="InstallFiles"
-              Condition='WIX_UPGRADE_DETECTED' />
+      <!-- One row, because the InstallExecuteSequence table is keyed by the
+           action name: an action appears once, and two declarations of it are
+           what WiX refused with WIX0170. It sits after InstallValidate, which is
+           where the app has been asked to leave and terminated, and before both
+           InstallFiles and RemoveFiles - so it covers an upgrade writing over a
+           mapped exe and an uninstall removing one, without a second row.
+           WIX_UPGRADE_DETECTED is the installing package's own view of a major
+           upgrade; UPGRADINGPRODUCTCODE is the removed package's, which is why
+           the old product's removal only waits from a release that carries it. -->
+      <Custom Action="WaitUnoExit" After="InstallValidate"
+              Condition='REMOVE="ALL" OR WIX_UPGRADE_DETECTED OR Installed' />
     </InstallExecuteSequence>
 
     <!-- A real wizard: welcome, licence, setup type, the folder to install

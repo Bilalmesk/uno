@@ -89,13 +89,23 @@ func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, i
 			return nil
 		}
 		delete(m.pinLookups, key) // Even a new pin of the same ID supersedes the lookup.
-		if err := m.st.SetDialogPinnedMessage(key, id); err != nil {
+		// The write happens with the manager mutex released: the store waits out
+		// its busy timeout under contention, and holding mu across it stalls every
+		// caller for up to five seconds, which is the app looking frozen. A pin the
+		// update names is authoritative, so there is nothing to compare here; what
+		// the lock still does is keep the event ordered against the ticket map.
+		m.mu.Unlock()
+		err := m.st.SetDialogPinnedMessage(key, id)
+		m.mu.Lock()
+		if err != nil {
 			return err
 		}
 		m.publishDialogPin(key, id)
 		return nil
 	}
+	m.mu.Unlock()
 	observed, err := m.st.DialogPinIfListed(key, ids)
+	m.mu.Lock()
 	if err != nil || observed == 0 {
 		m.mu.Unlock()
 		return err
@@ -132,9 +142,17 @@ func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, i
 	return m.replaceDialogPin(key, observed, value)
 }
 
-// replaceDialogPin is called with mu held so the event follows the write.
+// replaceDialogPin is called with mu held and returns with it held. It drops the
+// lock for the write and takes it again to publish, so a contended store write
+// cannot hold the manager mutex for the store's busy timeout. The
+// compare-and-swap is the guarantee that a newer banner is not overwritten; the
+// cost of not covering write and publish with one lock is that an event for an
+// older banner can reach the window just after a newer one, which the next
+// refresh corrects.
 func (m *Manager) replaceDialogPin(key string, observed, remaining int) error {
+	m.mu.Unlock()
 	written, err := m.st.CompareDialogPin(key, observed, remaining)
+	m.mu.Lock()
 	if err == nil && written {
 		m.publishDialogPin(key, remaining)
 	}

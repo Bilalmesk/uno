@@ -366,7 +366,7 @@ func (m *Manager) Status() Status {
 		// start releases the device. What that leaves unproven is Telegram's own
 		// side of an audio upload, which only a real account can show - so the
 		// first one is best sent in Saved Messages.
-		Caps:                        map[string]bool{"voice": true},
+		Caps:                        map[string]bool{"voice": true, "outgoing_calls": outgoingCallsEnabled},
 		ProtectedAtRest:             secret.Protected(),
 		LogoutCleanupPending:        m.state == StateNeedPhone && m.logoutCleanup != 0,
 		LogoutSessionCleanupPending: m.state == StateNeedPhone && m.logoutCleanup&wipeLogoutSession != 0,

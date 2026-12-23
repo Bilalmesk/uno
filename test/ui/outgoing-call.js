@@ -42,6 +42,23 @@ const puppeteer = require('puppeteer-core');
       await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
       await page.waitForSelector('#btn-chat-actions', { visible: true });
       await page.waitForSelector('.play.voice');
+      // The real core advertises false and older cores omit the capability.
+      // Exercise both before granting the browser-only synthetic test cap.
+      for (const caps of [{}, { outgoing_calls: false }, { outgoing_calls: 'true' }]) {
+        await page.evaluate(caps => {
+          handleEvent('state', { ...state.status, caps });
+          showOutgoingCall(false);
+          showOutgoingCall(true);
+        }, caps);
+        assert.deepEqual(await page.evaluate(() => [
+          document.querySelector('#btn-voice-call').hidden,
+          document.querySelector('#btn-video-call').hidden,
+          document.querySelector('#outgoing-call').open, captured.length, dials.length,
+        ]), [true, true, false, 0, 0], 'unverified calling never opens devices or a dial request');
+      }
+      await page.evaluate(() => handleEvent('state', {
+        ...state.status, caps: { ...state.status.caps, outgoing_calls: true },
+      }));
       for (const narrow of [320, 390, 540, 901, width]) {
         await page.setViewport({ width: narrow, height: 720 });
         const clipped = await page.evaluate(() => {
@@ -92,6 +109,16 @@ const puppeteer = require('puppeteer-core');
         assert.equal(await page.evaluate(() => captured.every(s => s.getTracks().every(t => t.readyState === 'ended'))), true);
       }
       assert.equal(await page.evaluate(() => ends[0].id === dials[0].id), true);
+      // A capability loss after opening the confirmation retires it before
+      // there is any opportunity to request a microphone or camera.
+      await page.click('#btn-voice-call');
+      await page.waitForSelector('#outgoing-call[open]');
+      await page.evaluate(() => handleEvent('state', { ...state.status, caps: { outgoing_calls: false } }));
+      assert.deepEqual(await page.evaluate(() => [
+        document.querySelector('#outgoing-call').open,
+        document.querySelector('#btn-voice-call').hidden, captured.length, dials.length,
+      ]), [false, true, 2, 2]);
+      await page.evaluate(() => handleEvent('state', { ...state.status, caps: { outgoing_calls: true } }));
       await page.click('#btn-voice-call');
       await page.evaluate(() => { handleEvent('peer_deleted', { peer_key: 'user:1' }); });
       assert.equal(await page.$eval('#outgoing-call', el => el.open), false);

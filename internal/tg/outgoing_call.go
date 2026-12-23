@@ -22,6 +22,13 @@ var (
 	errCallPrivate     = errors.New("direct calling unavailable")
 )
 
+// Release hold: gotd's remote ICE gatherer currently adds Google's public
+// STUN servers with no verified opt-out. The local WebView bridge is not that
+// remote connection. Keep normal builds fail closed until the opt-out and
+// real-call safety evidence are reviewed. Synthetic media tests call their
+// isolated helpers directly and never enable this capability.
+const outgoingCallsEnabled = false
+
 // One outgoing call per signed-in manager. The UI knows only its own random
 // request ID. Telegram call handles and signaling data stay in the core.
 type outgoingCall struct {
@@ -48,6 +55,9 @@ func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
 }
 
 func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string, video bool, offer string) (string, error) {
+	if !outgoingCallsEnabled {
+		return "", ErrCallUnavailable
+	}
 	peer, err := m.st.GetPeer(key)
 	if err != nil {
 		return "", ErrCallUnavailable

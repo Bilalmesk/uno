@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 )
 
@@ -216,5 +217,45 @@ func TestAReadUpdateRepairsAPoisonedCursor(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].ReadInbox != 10 || rows[0].Unread != 0 {
 		t.Fatalf("after the read update: %+v", rows)
+	}
+}
+
+// A read that lands on a chat must take the count to zero and leave it there.
+// The snapshot path had this; the read path did not, and a count that only ever
+// came down on a whole dialog refresh is the "unread count does not decrease"
+// report. The mention badge is the half that was left standing by a read, so it
+// is asserted here with the count, and the row is read back from the store to
+// show the zero survives the round trip.
+func TestAReadThroughZeroesTheRowAndItStaysZero(t *testing.T) {
+	st := openTest(t)
+	const key = "user:4"
+	if err := st.UpsertDialog(Dialog{PeerKey: key, Unread: 2, UnreadMentions: 1, TopMessage: 11, OrderTS: 30, ReadInbox: 9}); err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := st.ConfirmReadThrough(context.Background(), key, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !confirmed {
+		t.Fatalf("the read did not confirm the row")
+	}
+	after, err := st.Dialogs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 {
+		t.Fatalf("%d dialogs after the read", len(after))
+	}
+	if after[0].Unread != 0 || after[0].UnreadMentions != 0 {
+		t.Fatalf("after a read: unread %d mentions %d, want 0 and 0", after[0].Unread, after[0].UnreadMentions)
+	}
+	// Read back from the store, the way a reload does: a value that only lived
+	// in the response would pass the first check and fail this one.
+	again, err := st.Dialogs()
+	if err != nil {
+		t.Fatalf("re-reading the row: %v", err)
+	}
+	if len(again) != 1 || again[0].Unread != 0 || again[0].UnreadMentions != 0 {
+		t.Fatalf("after re-reading the row: %+v, want unread 0 and mentions 0", again)
 	}
 }

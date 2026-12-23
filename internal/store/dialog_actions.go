@@ -33,7 +33,7 @@ func (s *Store) DialogReadCursors(ctx context.Context, key string) (readInbox, p
 // CacheDialogActionRead preserves a newer message or read event that arrives
 // while the per-dialog network request is in flight.
 func (s *Store) CacheDialogActionRead(ctx context.Context, key string, top, inbox, unread int, mark bool) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE dialogs SET read_inbox = MAX(read_inbox, ?),
+	_, err := s.db.ExecContext(ctx, `UPDATE dialogs SET read_inbox = MAX(read_inbox, ?), read_inbox_known = 1,
 	  read_provisional = MAX(read_provisional, ?),
 	  unread_mark = ?, unread = CASE WHEN top_message <= ? THEN ? ELSE unread END
 	  WHERE peer_key = ? AND read_inbox <= ?`, inbox, inbox, boolInt(mark), top, unread, key, inbox)
@@ -48,7 +48,7 @@ func (s *Store) ConfirmReadThrough(ctx context.Context, key string, maxID int) (
 	// read_inbox. Repair only a proven boundary in this exact chat. An older
 	// receipt must not consume a newer cached row, even between insertion and
 	// TouchDialog. The composite (peer_key,msg_id) index bounds both checks.
-	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET unread=0, unread_mark=0, unread_mentions=0, read_inbox=?2,
+	result, err := s.db.ExecContext(ctx, `UPDATE dialogs SET unread=0, unread_mark=0, unread_mentions=0, read_inbox=?2, read_inbox_known=1,
  read_provisional = CASE WHEN read_provisional < ?2 THEN ?2 ELSE read_provisional END,
  top_message=CASE WHEN top_message>2147483647 THEN ?2 ELSE top_message END
  WHERE peer_key=?1 AND (read_inbox<=?2 OR read_inbox>2147483647)
@@ -120,7 +120,7 @@ func (s *Store) ClearDialogHistory(key string) error {
 	// The pin goes with the history: a bar left pointing at a message that no
 	// longer exists opens onto "this message is not in the cache".
 	if _, err := tx.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, unread_mentions = 0, pinned_message = 0,
-top_message = 0, read_inbox = 0, read_outbox = 0 WHERE peer_key = ?`, key); err != nil {
+top_message = 0, read_inbox = 0, read_inbox_known = 0, read_outbox = 0 WHERE peer_key = ?`, key); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

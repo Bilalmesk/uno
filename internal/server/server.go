@@ -803,14 +803,14 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	if peerErr != nil {
 		diag.LogError("uno: could not read history senders", peerErr)
 	}
-	readInbox, readOutbox, err := s.st.HistoryReadMarkers(r.Context(), peer)
+	readInbox, readOutbox, readInboxKnown, err := s.st.HistoryReadMarkers(r.Context(), peer)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	body := map[string]any{
 		"messages": msgs, "peers": peers,
-		"read_outbox": readOutbox, "read_inbox": readInbox, "refresh_failed": refreshFailed,
+		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,
 	}
 	if nextBefore != nil {
 		body["next_before"] = *nextBefore

@@ -315,3 +315,29 @@ func TestHistoryCursorIsReportedOnlyForSuccessfulLiveHistory(t *testing.T) {
 		t.Fatalf("unexpected history requests %v", calls)
 	}
 }
+
+func TestHistoryResponseDistinguishesUnknownAndConfirmedZero(t *testing.T) {
+	const key = "chat:19"
+	st, handler := fixtureMessageHistoryHandler(t, []store.Message{{PeerKey: key, MsgID: 1, SenderKey: "user:1"}}, messageHistoryFixture{})
+	check := func(want bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+key+"&cached=1", nil))
+		var body struct {
+			ReadInbox int   `json:"read_inbox"`
+			Known     *bool `json:"read_inbox_known"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK || body.ReadInbox != 0 || body.Known == nil || *body.Known != want {
+			t.Fatalf("floor provenance: status=%d body=%s error=%v", w.Code, w.Body.String(), err)
+		}
+	}
+	check(false)
+	if err := st.TouchDialog(key, 1, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := st.UpsertDialog(store.Dialog{PeerKey: key, TopMessage: 1, ReadInbox: 0, Unread: 1}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}

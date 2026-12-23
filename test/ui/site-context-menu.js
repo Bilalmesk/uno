@@ -516,6 +516,21 @@ async function testLanguage(context, root, lang, width, height) {
   await hidden(SURFACE_MENU);
   await page.evaluate(() => { window.__surfaceRow.remove(); delete window.__surfaceRow; });
 
+  // The conversation background: Paste, and Select all when there is something
+  // to select. Nothing else, because nothing else is real there.
+  await page.evaluate(() => {
+    const box = document.querySelector('#messages');
+    const bounds = box.getBoundingClientRect();
+    window.__panePoint = { x: Math.round(bounds.left + 20), y: Math.round(bounds.top + 8) };
+  });
+  const panePoint = await page.evaluate(() => window.__panePoint);
+  await page.mouse.click(panePoint.x, panePoint.y, { button: 'right' });
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction)),
+    ['paste', 'select-all'], 'the conversation background offers Paste and Select all, and nothing invented');
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
+
   // One-time and deleted media keep their protection: no Save action.
   for (const [id, extra, label] of [[7777, { ttl: true }, 'one-time'], [7778, { deleted: true }, 'deleted']]) {
     await page.evaluate(({ id, extra }) => {

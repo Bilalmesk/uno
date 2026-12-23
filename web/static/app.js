@@ -690,8 +690,10 @@ const AR = {
   'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
+  'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
+  'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
@@ -17477,6 +17479,20 @@ function surfaceMenuModel(event) {
   }
   const image = event.target instanceof Element ? event.target.closest('img[data-media], .shot img') : null;
   if (image) return { kind: 'image', image, origin: image };
+  // The conversation behind the messages: the two things it can really do.
+  // Paste is the one a person expects there, and Select all only exists when
+  // there is something to select.
+  // A text field keeps its own behaviour: the composer is not the background,
+  // and a menu that pasted for it would be guessing where the caret is.
+  const editing = event.target instanceof Element &&
+    event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
+  const pane = !editing && event.target instanceof Element
+    ? event.target.closest('#messages, .chat-pane, #chat-empty') : null;
+  if (pane && state.active) {
+    const actions = ['paste'];
+    if ($('#messages') && $('#messages').textContent.trim()) actions.push('select-all');
+    return { kind: 'pane', actions, origin: pane };
+  }
   return null;
 }
 
@@ -17490,6 +17506,29 @@ function surfaceMenuRow(image) {
 async function surfaceMenuAction(action) {
   const target = surfaceMenuTarget;
   if (!target) return;
+  if (action === 'paste') {
+    closeSurfaceMenu(true);
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) { toast(t('Nothing to paste'), true); return; }
+      insertAtCursor($('#composer'), text);
+      $('#composer').focus({ preventScroll: true });
+    } catch (err) {
+      toast(t('Nothing to paste'), true);
+    }
+    return;
+  }
+  if (action === 'select-all') {
+    closeSurfaceMenu(true);
+    const box = $('#messages');
+    if (!box) return;
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return;
+  }
   if (action === 'copy') {
     const text = target.kind === 'selection' ? target.text : target.href;
     closeSurfaceMenu(true);
@@ -17598,14 +17637,17 @@ function bindSurfaceMenu() {
     // Literal t() calls, not a label passed through a variable: the string
     // guard reads the page's own source, and a label it cannot see is a label
     // that ships untranslated.
-    const items = model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
+    const items = model.kind === 'pane'
+      ? model.actions.map((action) => action === 'paste'
+        ? ['paste', t('Paste'), 'copy'] : ['select-all', t('Select all'), 'copy'])
+      : model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
       : model.kind === 'link'
         ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
         : [['view', t('Open in viewer'), 'open'], ['save', t('Save image'), 'copy'], ['copy-image', t('Copy image'), 'copy']];
     surfaceMenuTarget = { ...model, account: signedInAccount(), scope: chatMenuScope() };
     menu.innerHTML = items.map(([action, label, icon]) =>
       menuItemMarkup('data-surface-action', action, label, surfaceMenuIcons[icon])).join('');
-    menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection' : model.kind === 'link' ? 'Link' : 'Photo')}`);
+    menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection' : model.kind === 'link' ? 'Link' : model.kind === 'pane' ? 'Conversation' : 'Photo')}`);
     menu.hidden = false;
     placePopupMenu(menu, { x: event.clientX, y: event.clientY }, model.origin.getBoundingClientRect());
     focusMenuFirst(menu);

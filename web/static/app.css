@@ -1880,10 +1880,13 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .update-details::backdrop { background: rgb(0 0 0 / 55%); }
 /* The region takes the height its notes need, up to a share of the window: a
    fixed slice left more blank than notes on a tall window. */
+.notes-frame { display: grid; min-inline-size: 0; border: 1px solid var(--line); border-radius: 10px; }
 #update-details-notes {
   display: grid; gap: 10px; align-content: start; max-block-size: 62vh; overflow: auto;
-  min-inline-size: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+  min-inline-size: 0; padding: 12px; border-radius: 0; border: 0;
   line-height: 1.55; overflow-wrap: anywhere; scrollbar-gutter: stable;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 }
 #update-details-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* The notes arrive as markdown with HTML in it, so every shape the renderer can
@@ -1901,8 +1904,17 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   color: var(--accent); text-decoration: none; overflow-wrap: anywhere;
 }
 #update-details-notes .notes-links a:hover { background: var(--panel-2); }
-#update-details-notes .notes-installer { color: var(--muted); font-size: 0.9em; }
-#update-details-notes .notes-installer a { color: var(--accent); }
+/* The installer line is an action too, so it wears the same row as the link
+   above it and carries the same chevron: it opens the release page, where the
+   installer lives. */
+#update-details-notes .notes-installer { font-size: 0.9em; }
+#update-details-notes .notes-installer a {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
+  color: var(--accent); text-decoration: none; overflow-wrap: anywhere;
+}
+#update-details-notes .notes-installer a:hover { background: var(--panel-2); }
+#update-details-notes .notes-chevron { color: var(--muted); }
 /* The scroll region ends where the content does, so a line cut by the edge reads
    as the end of the region rather than as a clipped bug. */
 #update-details-notes { scroll-padding-block-end: 6px; }

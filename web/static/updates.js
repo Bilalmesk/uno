@@ -59,7 +59,13 @@ const unoUpdates = (() => {
       img.referrerPolicy = 'no-referrer';
       // A broken image is worse than no image: the alt text of a failed logo
       // reads as a fault in the app. If it cannot load it goes.
-      img.addEventListener('error', () => img.remove(), { once: true });
+      img.addEventListener('error', () => {
+        // The break beside it was only there to put the next line under the
+        // picture; with the picture gone it is a blank line.
+        const beside = img.nextElementSibling;
+        if (beside && beside.nodeName === 'BR') beside.remove();
+        img.remove();
+      }, { once: true });
       return img;
     }
     if (tag === 'A') {
@@ -237,8 +243,14 @@ const unoUpdates = (() => {
       anchor.href = typeof release.url === 'string' ? release.url : '';
       anchor.rel = 'noopener noreferrer';
       anchor.target = '_blank';
-      anchor.textContent = t('Installer for this version') + ' · ' + release.version;
-      line.append(anchor, doc.createTextNode(' ›'));
+      const label = doc.createElement('span');
+      label.textContent = t('Installer for this version') + ' · ' + release.version;
+      const chevron = doc.createElement('span');
+      chevron.className = 'notes-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = '›';
+      anchor.append(label, chevron);
+      line.append(anchor);
       fragment.append(line);
     }
 

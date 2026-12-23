@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
-// Folder icons (#415). Every folder in the rail is drawn with something, and no
-// two of them are drawn with the same thing when their meaning differs.
+// Folder icons (#415). Every folder in the rail has a visible glyph. Semantic
+// glyphs come from the rules; automatic marks are stable, not necessarily unique.
 //
 // The folders Telegram supplies - Unread, Personal, Bots, Groups, Channels -
 // arrive as ordinary filters with no emoticon, which is why every one of them
@@ -29,7 +29,7 @@ const puppeteer = require('puppeteer-core');
   const dialogs = [dialog('user:1', 'One', 100), dialog('user:2', 'Two', 90)];
 
   // What Telegram sends for an account with its recommended folders activated,
-  // beside two folders of its own. "شخصي" is Telegram's Personal folder with the
+  // beside custom folders of its own. "شخصي" is Telegram's Personal folder with the
   // title the account activated it under: the icon has to come from the rules,
   // because the title says nothing in a language the app reads.
   const filtersFor = () => ([
@@ -40,10 +40,11 @@ const puppeteer = require('puppeteer-core');
     { id: 43, title: 'Bots', bots: true },
     { id: 44, title: 'Groups', groups: true },
     { id: 45, title: 'Channels', broadcasts: true },
-    // A folder of its own with no meaning in its rules: two of them have to
-    // exercise two stable marks.
+    // Custom folders, including two IDs that collide in the current palette.
+    // Each still has a visible glyph and remains independently actionable.
     { id: 40, title: 'Shared', include: ['user:1'] },
     { id: 47, title: 'Family', include: ['user:2'] },
+    { id: 56, title: 'Neighbors', include: ['user:1'] },
     // A flag is not an Extended_Pictographic, so it is not drawn as text: the
     // folder falls back to what it means rather than vanishing.
     { id: 15, title: 'Morocco', emoticon: '🇲🇦', contacts: true },
@@ -99,11 +100,12 @@ const puppeteer = require('puppeteer-core');
       // be drawn falls through to it instead of leaving the row blank.
       assert.equal((await iconOf(page, 'telegram:12')).emoji, '🏠', `${name}: a synced emoticon is drawn as itself`);
       assert.equal((await iconOf(page, 'telegram:15')).svg, 'person', `${name}: a flag falls through to the meaning`);
-      // A folder of the account's own is marked, and two of them differ.
+      // Every custom folder is marked, including colliding defaults.
       const shared = await iconOf(page, 'telegram:40');
       const family = await iconOf(page, 'telegram:47');
       assert.ok(shared.svg && family.svg, `${name}: a folder with no meaning is still drawn: ${JSON.stringify([shared, family])}`);
-      assert.notEqual(shared.svg, family.svg, `${name}: two folders of the account's own are not the same mark`);
+      const neighbors = await iconOf(page, 'telegram:56');
+      assert.ok(neighbors.svg && neighbors.drawn, `${name}: a colliding default is also drawn`);
       // A new folder is a plain folder, and it is never blank.
       assert.equal((await iconOf(page, 'telegram:46')).svg, 'folder', `${name}: a new folder`);
       // The app's own tabs keep their own glyphs.
@@ -218,11 +220,14 @@ const puppeteer = require('puppeteer-core');
     // uses the exact icon of a neighboring folder. Reload and rename that
     // untouched folder as well: neither changes its ID or its meaning.
     const initialFamily = (await iconOf(page, 'telegram:47')).svg;
+    const initialNeighbors = (await iconOf(page, 'telegram:56')).svg;
+    assert.ok(initialNeighbors, 'the second custom folder also has a mark');
     assert.ok(initialFamily, 'the untouched folder has an automatic mark');
     await openPicker('telegram:43');
     await page.click(`#folder-icon-grid [data-icon="${initialFamily}"]`);
     assert.equal((await iconOf(page, 'telegram:43')).svg, initialFamily, 'the chosen mark is applied');
     assert.equal((await iconOf(page, 'telegram:47')).svg, initialFamily, 'another choice cannot reshuffle a default');
+    assert.equal((await iconOf(page, 'telegram:56')).svg, initialNeighbors, 'another choice cannot reshuffle the second default');
     await page.keyboard.press('Escape');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForSelector('#folders [data-folder="telegram:47"]');
@@ -231,6 +236,7 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => handleEvent('folders', null));
     await page.waitForFunction(() => document.querySelector('[data-folder="telegram:47"]')?.title === 'العائلة Family links');
     assert.equal((await iconOf(page, 'telegram:47')).svg, initialFamily, 'renaming without changing rules retains its mark');
+    assert.equal((await iconOf(page, 'telegram:56')).svg, initialNeighbors, 'renaming a neighboring folder keeps this mark');
     await openPicker('telegram:43');
     await page.click('#folder-icon-telegram');
     assert.equal((await iconOf(page, 'telegram:43')).svg, 'bot', 'semantic icon returns on reset');

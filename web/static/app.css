@@ -1878,8 +1878,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .update-details > header h3 { overflow-wrap: anywhere; }
 .update-details > header button { flex: none; }
 .update-details::backdrop { background: rgb(0 0 0 / 55%); }
+/* The region takes the height its notes need, up to a share of the window: a
+   fixed slice left more blank than notes on a tall window. */
 #update-details-notes {
-  display: grid; gap: 10px; max-block-size: 52vh; overflow: auto;
+  display: grid; gap: 10px; align-content: start; max-block-size: 62vh; overflow: auto;
   min-inline-size: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
   line-height: 1.55; overflow-wrap: anywhere; scrollbar-gutter: stable;
 }
@@ -1900,17 +1902,17 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 }
 #update-details-notes .notes-links a:hover { background: var(--panel-2); }
 #update-details-notes .notes-installer { color: var(--muted); font-size: 0.9em; }
-#update-details-notes p, #update-details-notes h4, #update-details-notes ul { margin: 0; }
+#update-details-notes p, #update-details-notes :is(h2, h3), #update-details-notes ul { margin: 0; }
 #update-details-notes p { white-space: pre-wrap; }
-#update-details-notes h4 {
+#update-details-notes :is(h2, h3) {
   border-block-end: 1px solid var(--line); padding-block: 4px;
   font-size: 0.95rem;
 }
-#update-details-notes ul { list-style: none; display: grid; gap: 6px; padding: 0; }
-#update-details-notes li {
-  padding: 6px 10px; border-radius: 6px; border-inline-start: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
-}
+/* A list is a list: real markers and an indent. The bar-and-panel shape was the
+   old summary block, and applied to list content it made every bullet look like
+   a quotation. */
+#update-details-notes ul { list-style: disc; padding-inline-start: 1.2em; display: grid; gap: 3px; }
+#update-details-notes li { padding: 0; border: 0; background: none; margin: 2px 0; }
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
 /* Inside the corner stack, so a toast sits above the update notice instead of
    across it, and both stay above the composer row: the row carries the emoji

@@ -57,6 +57,9 @@ const unoUpdates = (() => {
       img.alt = node.getAttribute('alt') || '';
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
+      // A broken image is worse than no image: the alt text of a failed logo
+      // reads as a fault in the app. If it cannot load it goes.
+      img.addEventListener('error', () => img.remove(), { once: true });
       return img;
     }
     if (tag === 'A') {
@@ -87,22 +90,38 @@ const unoUpdates = (() => {
     return el;
   }
 
-  // Markdown, reduced to the shapes the notes actually use. Everything it
-  // produces is handed to the whitelist above, so a mistake here cannot put an
-  // element on the page that the whitelist would not allow.
+  // Markdown, reduced to the shapes the notes actually use. Line by line, so a
+  // run of "- " lines becomes one real list with real markers, a heading becomes
+  // a heading and a line of prose becomes a paragraph - not one element per line.
   function markdownToHTML(text) {
-    return text
-      .replace(/^\s*#{1,6}\s+(.+)$/gm, '<h2>$1</h2>')
+    const inline = (value) => value
       .replace(/!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)/g, '<img src="$2" alt="$1">')
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/^\s*[-*]\s+(.+)$/gm, (_, item) => `<li>${item.trim()}</li>`)
-      .replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g, '<ul>$1</ul>')
-      .split(/\n{2,}/)
-      .map((block) => (/^\s*<(h2|ul|img)/.test(block) ? block : `<p>${block.replace(/\n/g, '<br>')}</p>`))
-      .join('\n');
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+    const out = [];
+    let list = null;
+    const close = () => {
+      if (list) {
+        out.push(`<ul>${list.join('')}</ul>`);
+        list = null;
+      }
+    };
+    for (const line of text.split('\n')) {
+      const heading = /^\s*#{1,6}\s+(.+)$/.exec(line);
+      const item = /^\s*[-*]\s+(.+)$/.exec(line);
+      if (item) {
+        list = list || [];
+        list.push(`<li>${inline(item[1].trim())}</li>`);
+        continue;
+      }
+      close();
+      if (heading) out.push(`<h2>${inline(heading[1].trim())}</h2>`);
+      else if (line.trim()) out.push(`<p>${inline(line.trim())}</p>`);
+    }
+    close();
+    return out.join('\n');
   }
 
   // The download lines are three sentences that say the same thing in three

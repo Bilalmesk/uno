@@ -2112,7 +2112,9 @@ jobs:
             echo "This run has no Linux core job to read."
             exit 0
           fi
-          if ! gh api "repos/$REPO/actions/jobs/$job/logs" > raw.log 2>err.txt; then
+          # --allow-escape-sequences is required: the log carries terminal colour codes and gh
+          # refuses the request without it, which is exactly what the first hosted run showed.
+          if ! gh api "repos/$REPO/actions/jobs/$job/logs" --allow-escape-sequences > raw.log 2>err.txt; then
             echo "Could not read the log of job $job, so nothing can be reported from it."
             head -3 err.txt || true
             exit 0

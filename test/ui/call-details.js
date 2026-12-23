@@ -221,17 +221,15 @@ async function contrasts(page) {
       assert.ok(calls.some((call) => Math.abs(call.ratio - plain.ratio) > 0.01),
         `${theme}: the call lines differ from the plain line (plain ${plain.ratio}:1, call ${calls.map((c) => c.ratio).join('/')})`);
       measured.push(`${theme} plain ${plain.ratio}:1, call worst ${Math.min(...calls.map((c) => c.ratio))}:1`);
+      // Every service line, call or plain, is text a person reads: 4.5:1 on the
+      // surface it is painted on, on every palette. No escape clause.
+      if (plain.ratio < 4.5) failures.push(`${theme} plain service line: ${plain.ratio}:1`);
       for (const call of calls) {
-        // Readable on its own (4.5:1), or at worst painted exactly like the
-        // app's own plain service line in that palette. A call sentence may
-        // never be dimmer than both.
-        if (call.ratio < 4.5 && call.ratio + 0.01 < plain.ratio) {
-          failures.push(`${theme} call ${call.id}: ${call.ratio}:1, dimmer than the plain line's ${plain.ratio}:1`);
-        }
+        if (call.ratio < 4.5) failures.push(`${theme} call ${call.id}: ${call.ratio}:1`);
       }
     }
     assert.deepEqual(failures, [],
-      `no call sentence is dimmer than a plain service line on any palette: ${failures.join(', ')}`);
+      `every service line clears 4.5:1 on the surface it is painted on: ${failures.join(', ')}`);
     assert.equal(measured.length, THEMES.length, `every palette was measured: ${measured.join(' | ')}`);
     await themed.close();
 

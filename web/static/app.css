@@ -132,9 +132,13 @@
 
 [data-theme="telegram-light"],
 [data-theme="daylight"] {
-  /* --danger is 4.2:1 on this palette's white bubble; a call line that wants
-     attention has to clear 4.5:1. */
-  --call-attention: #d32f2f;
+  /* A service line is text a person reads, so it clears 4.5:1 on the surface it
+     is painted on, which in these two palettes is the chat behind it (#e9eef6)
+     and not a bubble. --text-2 is 4.0:1 there; this is the same grey, darker,
+     at 4.72:1. The attention red moves with it: #d32f2f is 4.27:1 on the chat,
+     and #c62b2b is 4.77:1, the same hue one step down. */
+  --service-text: #636a6f;
+  --call-attention: #c62b2b;
   color-scheme: light;
   --bg: #ffffff;
   --bg-2: #f4f4f5;
@@ -1233,7 +1237,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 /* A service message is a line, not a bubble: small grey centred text with no
    box, no border and no timestamp, in the conversation's own flow. */
 .msg.service { display: block; padding: 2px 16px; text-align: center; }
-.service-line { display: inline-block; max-inline-size: 100%; color: var(--text-2);
+.service-line { display: inline-block; max-inline-size: 100%; color: var(--service-text, var(--text-2));
   font-size: 12px; line-height: 1.5; }
 .service-line .call-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .service-line.call-attention { color: var(--call-attention, var(--danger)); }

@@ -2089,13 +2089,13 @@ jobs:
   # and exits zero.
   report-failures:
     name: Report the failing tests
-    needs: linux
-    if: failure()
+    needs: [linux, harness]
+    if: always() && (needs.linux.result == 'failure' || needs.harness.result == 'failure')
     runs-on: ubuntu-latest
     permissions:
       actions: read
     steps:
-      - name: Read the failed job's log and say what failed
+      - name: Read the failed jobs' logs and say what failed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -2103,40 +2103,54 @@ jobs:
         run: |
           set -uo pipefail
           if ! gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json 2>err.txt; then
-            echo "Could not read this run's jobs, so nothing can be reported from its log."
+            echo "Could not read this run's jobs, so nothing can be reported from their logs."
             head -3 err.txt || true
             exit 0
           fi
-          job=$(jq -r '[.jobs[] | select(.name == "Linux core")][0].id // empty' jobs.json)
-          if [ -z "$job" ]; then
-            echo "This run has no Linux core job to read."
+          # Both the frozen Linux core job and every interface shard can carry the
+          # name of a failing test, and a red in either has to be named here. The
+          # first hosted run of this job proved the point twice: gh refuses a log
+          # that carries colour codes unless --allow-escape-sequences is passed, and
+          # a harness red never reaches a job that only needs linux.
+          jq -r '.jobs[]
+            | select(.conclusion == "failure")
+            | select((.name == "Linux core") or (.name | startswith("The interface is exercised, not just compiled")))
+            | "\(.id)\t\(.name)"' jobs.json > failed.tsv
+          if [ ! -s failed.tsv ]; then
+            echo "No failed core or interface job in this run, so there is no failing test to name."
             exit 0
           fi
-          # --allow-escape-sequences is required: the log carries terminal colour codes and gh
-          # refuses the request without it, which is exactly what the first hosted run showed.
-          if ! gh api "repos/$REPO/actions/jobs/$job/logs" --allow-escape-sequences > raw.log 2>err.txt; then
-            echo "Could not read the log of job $job, so nothing can be reported from it."
-            head -3 err.txt || true
-            exit 0
-          fi
-          sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' raw.log > clean.log
-          fails=$(grep -E '^ *--- FAIL' clean.log || true)
-          if [ -n "$fails" ]; then
-            echo "Failing tests and their first lines:"
-            grep -E '^ *--- FAIL|^ +[A-Za-z0-9_./]+_test\.go:[0-9]+:' clean.log | head -60
-            printf '%s\n' "$fails" | sed -E 's/^ *--- FAIL: ([^ ]+).*/::error title=Failing test::\1/' | head -20
-            exit 0
-          fi
-          build=$(grep -E '^# [^ ]|^[^[:space:]]+\.go:[0-9]+:[0-9]+:' clean.log || true)
-          if [ -n "$build" ]; then
-            echo "The tree did not compile. Build errors:"
-            printf '%s\n' "$build" | head -40
-            printf '%s\n' "$build" | grep -E '^[^[:space:]]+\.go:[0-9]+:[0-9]+:' \
-              | sed -E 's/^([^:]+:[0-9]+:[0-9]+: .*)$/::error title=Build error::\1/' | head -20
-            exit 0
-          fi
-          echo "The Linux core job failed with no FAIL line and no compile error; last 40 lines of its log:"
-          tail -40 clean.log
+          tab=$(printf '\t')
+          while IFS="$tab" read -r job name; do
+            echo "=== $name (job $job)"
+            if ! gh api "repos/$REPO/actions/jobs/$job/logs" --allow-escape-sequences > raw.log 2>err.txt; then
+              echo "Could not read the log of job $job, so nothing can be reported from it."
+              head -3 err.txt || true
+              continue
+            fi
+            sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' raw.log > clean.log
+            fails=$(grep -E '^ *--- FAIL' clean.log || true)
+            if [ -n "$fails" ]; then
+              echo "Failing tests:"
+              printf '%s\n' "$fails" | sed -E 's/^ *--- FAIL: ([^ ]+).*/::error title=Failing test::\1/' | head -20
+              continue
+            fi
+            build=$(grep -E '^# [^ ]|^[^[:space:]]+\.go:[0-9]+:[0-9]+:' clean.log || true)
+            if [ -n "$build" ]; then
+              echo "The tree did not compile. Build errors:"
+              printf '%s\n' "$build" | grep -E '^[^[:space:]]+\.go:[0-9]+:[0-9]+:' \
+                | sed -E 's/^([^:]+:[0-9]+:[0-9]+: .*)$/::error title=Build error::\1/' | head -20
+              continue
+            fi
+            harness=$(grep -E '^FAILED: node test/ui/|^(AssertionError|TimeoutError)' clean.log || true)
+            if [ -n "$harness" ]; then
+              echo "The interface harness failed:"
+              printf '%s\n' "$harness" | sed -E 's/^FAILED: node (test\/ui\/[^ ]+).*/::error title=Failing harness::\1/' | head -20
+              continue
+            fi
+            echo "Job $job failed with no FAIL line, no compile error and no harness line; last 40 lines:"
+            tail -40 clean.log
+          done < failed.tsv
 
   linux:
     name: Linux core

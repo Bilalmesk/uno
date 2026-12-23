@@ -42,6 +42,11 @@ type MediaInfo struct {
 	W          int    `json:"w,omitempty"`
 	H          int    `json:"h,omitempty"`
 	Duration   int    `json:"duration,omitempty"`
+	// Waveform is Telegram's own envelope for a voice note: one byte per slice,
+	// each 0..31, about 63 of them. It travels with the message, so a note that
+	// arrives draws the shape the sender's client measured rather than a guess
+	// this device made. JSON carries it as base64.
+	Waveform []byte `json:"waveform,omitempty"`
 	// Description is a link preview's own summary line. A card that shows only
 	// the site and the title is a headline with no sentence under it.
 	Description string `json:"description,omitempty"`
@@ -1134,6 +1139,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 				info.Duration = at.Duration
 				if at.Voice {
 					kind = "voice"
+					// The envelope Telegram already carries, kept as it arrived.
+					if len(at.Waveform) > 0 {
+						info.Waveform = append([]byte(nil), at.Waveform...)
+					}
 				} else {
 					kind = "audio"
 					if info.Name == "" {
@@ -1858,22 +1867,22 @@ var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat
 // SendFile uploads a local file and sends it to a chat. A silent send asks
 // Telegram to deliver it silently, the same request flag a text send sets.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, silent bool) (store.Message, error) {
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, false, 0, silent, nil)
 }
 
 // SendAudio uploads an audio file and asks Telegram to treat it as a music
 // track (DocumentAttributeAudio) instead of a generic document. Duration is in
 // seconds and is clamped to the range Telegram accepts.
-func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool) (store.Message, error) {
+func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool, waveform []byte) (store.Message, error) {
 	if duration < 0 {
 		duration = 0
 	} else if duration > 86400 {
 		duration = 86400
 	}
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, true, duration, silent, waveform)
 }
 
-func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool) (store.Message, error) {
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, audio bool, duration int, silent bool, waveform []byte) (store.Message, error) {
 	// Before anything is uploaded: a caption over the ceiling costs the whole
 	// file and is refused by Telegram only after it arrives.
 	if err := ValidCaption(caption); err != nil {
@@ -1888,7 +1897,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
-	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration})
+	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, audio: audio, silent: silent, duration: duration, waveform: waveform})
 }
 
 type fileSend struct {
@@ -1901,6 +1910,9 @@ type fileSend struct {
 	document, audio                 bool
 	silent                          bool
 	duration                        int
+	// waveform is the envelope this device measured while recording, in the same
+	// one-byte-per-slice form Telegram uses, so the other side gets a real shape.
+	waveform []byte
 }
 
 // attachmentBasename keeps only the selected filename. Callers can supply
@@ -1970,6 +1982,9 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: req.name}}
 		if req.audio {
 			track := &tg.DocumentAttributeAudio{Duration: req.duration}
+			if len(req.waveform) > 0 {
+				track.Waveform = req.waveform
+			}
 			if title := strings.TrimSuffix(req.name, filepath.Ext(req.name)); title != "" {
 				track.SetTitle(title)
 			}
@@ -2672,7 +2687,18 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		}
 	}
 	_ = m.st.TouchDialogMention(key, msg.ID, int64(msg.Date), inc, mention)
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": sm}})
+	// The message carries the time Telegram stamped it with; this is when the
+	// process saw the update. Published together so a delay can be attributed to
+	// a side instead of guessed at: a large lag_ms means the update reached us
+	// late, and a large gap between received_at and the page drawing it means the
+	// delay was here or in the pipe between the core and the window.
+	received := time.Now()
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     sm,
+		"received_at": received.UnixMilli(),
+		"lag_ms":      received.UnixMilli() - int64(msg.Date)*1000,
+	}})
 	return nil
 }
 
@@ -2755,7 +2781,12 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
-	m.hub.Publish(Event{Type: "message", Data: map[string]any{"peer_key": key, "message": m.withForwardTitle(sm), "edited": true}})
+	m.hub.Publish(Event{Type: "message", Data: map[string]any{
+		"peer_key":    key,
+		"message":     m.withForwardTitle(sm),
+		"edited":      true,
+		"received_at": time.Now().UnixMilli(),
+	}})
 	return nil
 }
 

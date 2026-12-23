@@ -1,0 +1,199 @@
+package tg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
+)
+
+// A sticker is sent by reference, so the whole feature rests on two things: the
+// pack listing fills a cache the send reads, and a document that was never
+// listed is refused rather than guessed at. These tests drive both through the
+// same middleware seam the file sends use: no connection, no account.
+
+func stickerTestManager(t *testing.T, mock telegram.Middleware) *Manager {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
+	return &Manager{st: st, self: &Self{ID: 30}, client: client, dir: dir}
+}
+
+func stickerDocument(id int64, mime string, thumbs ...tg.PhotoSizeClass) *tg.Document {
+	doc := &tg.Document{
+		ID:            id,
+		AccessHash:    id * 10,
+		FileReference: []byte{byte(id), 2, 3},
+		MimeType:      mime,
+		Size:          900,
+		Thumbs:        thumbs,
+		Attributes: []tg.DocumentAttributeClass{
+			&tg.DocumentAttributeImageSize{W: 512, H: 512},
+			&tg.DocumentAttributeSticker{Alt: "\U0001F600"},
+		},
+	}
+	return doc
+}
+
+func TestStickerPacksSkipsEmptySetsAndKeepsTelegramsOrder(t *testing.T) {
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			if _, ok := in.(*tg.MessagesGetAllStickersRequest); !ok {
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+			out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+				{ID: 1, AccessHash: 11, Title: "Recent cats", Count: 3},
+				// An installed pack with nothing in it: a tab that opens onto
+				// an empty grid is a bug the picker must not be handed.
+				{ID: 2, AccessHash: 22, Title: "Empty", Count: 0},
+				{ID: 3, AccessHash: 33, Title: "Dogs", Count: 12},
+			}}
+			return nil
+		}
+	})
+	m := stickerTestManager(t, mock)
+	packs, err := m.StickerPacks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packs) != 2 || packs[0].Title != "Recent cats" || packs[1].Title != "Dogs" {
+		t.Fatalf("packs = %+v; want the two non-empty packs in Telegram's order", packs)
+	}
+	if packs[0].Count != 3 || packs[1].Count != 12 {
+		t.Fatalf("counts = %d, %d; the strip shows how many each pack holds", packs[0].Count, packs[1].Count)
+	}
+	// The access hash stays in the core, so the page can name a pack by id.
+	if hash, ok := m.stickerPacks[1]; !ok || hash != 11 {
+		t.Fatalf("pack 1 access hash = %d (found %v); want 11 kept in the core", hash, ok)
+	}
+}
+
+func TestStickersCachesDocumentsSoASendNeedsNoHash(t *testing.T) {
+	var sent *tg.InputMediaDocument
+	var uploads int
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch req := in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: 7, AccessHash: 70, Title: "Cats", Count: 2},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				set, ok := req.Stickerset.(*tg.InputStickerSetID)
+				if !ok || set.ID != 7 || set.AccessHash != 70 {
+					return fmt.Errorf("asked for %#v; want pack 7 with the hash the listing kept", req.Stickerset)
+				}
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set: tg.StickerSet{ID: 7, AccessHash: 70, Title: "Cats", Count: 2},
+					Documents: []tg.DocumentClass{
+						stickerDocument(101, "image/webp", &tg.PhotoSize{Type: "m", W: 128, H: 128, Size: 300}),
+						stickerDocument(102, "application/x-tgsticker"),
+					},
+				}
+				return nil
+			case *tg.UploadSaveFilePartRequest:
+				uploads++
+				return fmt.Errorf("a sticker is not uploaded")
+			case *tg.MessagesSendMediaRequest:
+				media, ok := req.Media.(*tg.InputMediaDocument)
+				if !ok {
+					return fmt.Errorf("sent %T; a sticker goes as a document reference", req.Media)
+				}
+				if req.Message != "" {
+					return fmt.Errorf("caption = %q; a sticker carries no text", req.Message)
+				}
+				sent = media
+				out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	if err := m.st.UpsertPeer(store.Peer{Key: "user:31", ID: 31, Kind: store.KindUser, AccessHash: 17}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StickerPacks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stickers, err := m.Stickers(t.Context(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stickers) != 2 {
+		t.Fatalf("stickers = %d; want both documents", len(stickers))
+	}
+	if stickers[0].Kind != "sticker" || stickers[0].ThumbType != "m" || stickers[0].Alt != "\U0001F600" {
+		t.Fatalf("first sticker = %+v; want a sticker with its thumbnail size and emoji", stickers[0])
+	}
+	if stickers[1].ThumbType != "" {
+		t.Fatalf("animated sticker thumb = %q; want none, so the preview refuses instead of fetching 900 bytes of lottie", stickers[1].ThumbType)
+	}
+
+	if _, err := m.SendSticker(t.Context(), "user:31", 101, false); err != nil {
+		t.Fatal(err)
+	}
+	if sent == nil {
+		t.Fatal("no send was made")
+	}
+	doc, ok := sent.ID.(*tg.InputDocument)
+	if !ok || doc.ID != 101 || doc.AccessHash != 1010 {
+		t.Fatalf("sent %#v; want document 101 with its access hash", sent.ID)
+	}
+	if len(doc.FileReference) != 3 || doc.FileReference[0] != 101 {
+		t.Fatalf("file reference = %v; the send must carry the listed one", doc.FileReference)
+	}
+	if uploads != 0 {
+		t.Fatalf("uploads = %d; a sticker the account owns is never uploaded", uploads)
+	}
+}
+
+func TestSendStickerRefusesADocumentItNeverListed(t *testing.T) {
+	calls := 0
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			calls++
+			return fmt.Errorf("unexpected RPC %T", in)
+		}
+	})
+	m := stickerTestManager(t, mock)
+	if err := m.st.UpsertPeer(store.Peer{Key: "user:31", ID: 31, Kind: store.KindUser, AccessHash: 17}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.SendSticker(t.Context(), "user:31", 999, false)
+	if !errors.Is(err, ErrStickerNotLoaded) {
+		t.Fatalf("err = %v; want ErrStickerNotLoaded", err)
+	}
+	if calls != 0 {
+		t.Fatalf("RPCs = %d; an unlisted document is refused before anything is asked", calls)
+	}
+}
+
+func TestStickerPreviewRefusesAnAnimatedStickerWithNoThumb(t *testing.T) {
+	m := stickerTestManager(t, telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			return fmt.Errorf("unexpected RPC %T", in)
+		}
+	}))
+	m.stickers = map[int64]MediaInfo{
+		102: {Kind: "sticker", DocID: 102, AccessHash: 1020, FileRef: "AQID", Mime: "application/x-tgsticker"},
+	}
+	_, _, err := m.StickerPreview(t.Context(), 102)
+	if !errors.Is(err, ErrNoStickerPreview) {
+		t.Fatalf("err = %v; want ErrNoStickerPreview: a .tgs does not draw in an <img>", err)
+	}
+}

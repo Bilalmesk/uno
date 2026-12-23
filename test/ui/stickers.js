@@ -1,0 +1,136 @@
+// The sticker picker in the composer.
+//
+// The interesting cases are the ones a screenshot cannot argue with: the panel
+// fits its window in both directions, the pack strip runs the way the interface
+// does, a sticker without a preview draws as an empty cell rather than a broken
+// picture, and a click sends the document the cell named.
+//
+//   node test/ui/stickers.js http://127.0.0.1:8901/#peer=user:1
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+const { overflow } = require('./overflow');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true,
+    args: ['--no-sandbox'],
+  });
+  const failures = [];
+  const check = (name, ok, detail) => {
+    if (!ok) failures.push(`${name}${detail ? `: ${detail}` : ''}`);
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` [${detail}]` : ''}`);
+  };
+  try {
+    for (const [width, height, lang, theme] of [
+      [1000, 700, 'en', 'telegram-dark'],
+      [480, 700, 'ar', 'telegram-dark'],
+      [1000, 700, 'ar', 'telegram-light'],
+    ]) {
+      const page = await browser.newPage();
+      await page.setViewport({ width, height, deviceScaleFactor: 1 });
+      await page.evaluateOnNewDocument((lang, theme) => {
+        localStorage.setItem('uno-lang', lang);
+        localStorage.setItem('uno-theme', theme);
+        localStorage.setItem('uno-theme-followed-default', '1');
+        // The picker remembers the last pack under the profile's own key, so
+        // every case starts from the same state.
+        for (const key of Object.keys(localStorage)) {
+          if (key.includes('sticker-pack')) localStorage.removeItem(key);
+        }
+      }, lang, theme);
+      await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+      await page.waitForSelector('#btn-sticker', { visible: true });
+      const label = `${lang} ${width}x${height}`;
+
+      const button = await page.$eval('#btn-sticker', (el) => {
+        const r = el.getBoundingClientRect();
+        return { label: el.getAttribute('aria-label'), w: Math.round(r.width), h: Math.round(r.height) };
+      });
+      check(`${label}: the sticker button is labelled in the interface language`,
+        button.label === (lang === 'ar' ? 'الملصقات' : 'Stickers'), button.label);
+      check(`${label}: the sticker button is the same 48px box as the other two`,
+        button.w === 48 && button.h === 48, `${button.w}x${button.h}`);
+
+      await page.click('#btn-sticker');
+      await page.waitForSelector('#sticker-pop:not([hidden])', { visible: true });
+      await page.waitForSelector('#sticker-packs [data-sticker-set]', { visible: true });
+      await new Promise((r) => setTimeout(r, 400));
+
+      const packs = await page.evaluate(() => [...document.querySelectorAll('#sticker-packs [data-sticker-set]')]
+        .map((b) => ({ id: b.dataset.stickerSet, title: b.textContent.trim(), x: Math.round(b.getBoundingClientRect().x), selected: b.getAttribute('aria-selected') })));
+      check(`${label}: both installed packs are listed`, packs.length === 2, packs.map((p) => p.title).join(' | '));
+      check(`${label}: the first pack is the one drawn`, packs[0].selected === 'true');
+      if (lang === 'ar') {
+        check(`${label}: the pack strip starts at the right in Arabic`,
+          packs[0].x > packs[1].x, `${packs[0].x} then ${packs[1].x}`);
+      }
+
+      const cells = await page.evaluate(() => [...document.querySelectorAll('#sticker-body button[data-sticker-doc]')]
+        .map((b) => ({ doc: b.dataset.stickerDoc, img: !!b.querySelector('img'), missing: !!b.querySelector('.sticker-missing'), label: b.getAttribute('aria-label') })));
+      check(`${label}: the pack's three stickers are drawn`, cells.length === 3, cells.map((c) => c.doc).join(','));
+      check(`${label}: two of them carry a picture`, cells.filter((c) => c.img).length === 2);
+      check(`${label}: the animated sticker with no preview draws an empty cell, not a broken image`,
+        cells.filter((c) => c.doc === '9003').every((c) => !c.img && c.missing));
+      check(`${label}: a cell is named by the sticker's emoji`, cells[0].label.length > 0, cells[0].label);
+
+      const panel = await page.$eval('#sticker-pop', (el) => {
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), right: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height), bg: getComputedStyle(el).backgroundColor };
+      });
+      check(`${label}: the panel stays inside the window`,
+        panel.x >= 0 && panel.right <= width, `${panel.x}..${panel.right} of ${width}`);
+      const over = await overflow(page, '#sticker-pop');
+      check(`${label}: the panel does not clip its contents`, !over.horizontal, JSON.stringify(over));
+
+      // Switching packs.
+      await page.click('#sticker-packs [data-sticker-set="7002"]');
+      await new Promise((r) => setTimeout(r, 400));
+      const switched = await page.evaluate(() => ({
+        cells: [...document.querySelectorAll('#sticker-body button[data-sticker-doc]')].map((b) => b.dataset.stickerDoc),
+        selected: document.querySelector('#sticker-packs [aria-selected="true"]')?.dataset.stickerSet,
+      }));
+      check(`${label}: switching to the second pack draws its stickers`,
+        switched.selected === '7002' && switched.cells.join(',') === '9101,9102', `${switched.selected}: ${switched.cells.join(',')}`);
+
+      // Sending. The request the page makes is the evidence: a harness that
+      // read the page's own state could not tell a sticker that went from one
+      // that only looked like it did.
+      const rowsBefore = await page.evaluate(() => document.querySelectorAll('#messages .msg').length);
+      const sends = [];
+      page.on('request', (req) => {
+        if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/send-sticker') {
+          sends.push(JSON.parse(req.postData() || '{}'));
+        }
+      });
+      await page.click('#sticker-body button[data-sticker-doc="9101"]');
+      await new Promise((r) => setTimeout(r, 700));
+      check(`${label}: the click sent exactly one sticker`, sends.length === 1, `${sends.length} requests`);
+      check(`${label}: it sent the document the cell named`,
+        sends.length === 1 && Number(sends[0].doc) === 9101, JSON.stringify(sends[0] || null));
+      check(`${label}: it sent no caption and named the open chat`,
+        sends.length === 1 && !sends[0].text && typeof sends[0].peer === 'string' && sends[0].peer.length > 0,
+        JSON.stringify(sends[0] || null));
+      check(`${label}: the picker closed after the send`,
+        await page.$eval('#sticker-pop', (el) => el.hidden));
+      const rowsAfter = await page.evaluate(() => document.querySelectorAll('#messages .msg').length);
+      check(`${label}: a row appeared in the conversation`, rowsAfter === rowsBefore + 1, `${rowsBefore} then ${rowsAfter}`);
+
+      // Escape closes it again.
+      await page.click('#btn-sticker');
+      await page.waitForSelector('#sticker-pop:not([hidden])', { visible: true });
+      await page.keyboard.press('Escape');
+      await new Promise((r) => setTimeout(r, 150));
+      check(`${label}: Escape closes the picker`, await page.$eval('#sticker-pop', (el) => el.hidden));
+
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  if (failures.length) {
+    console.error(`\n${failures.length} failed:\n- ${failures.join('\n- ')}`);
+    process.exit(1);
+  }
+  console.log('\nall sticker checks passed');
+})();

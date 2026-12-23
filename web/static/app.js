@@ -96,6 +96,10 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Stickers': 'الملصقات', 'Sticker packs': 'حزم الملصقات',
+  'Loading stickers…': 'جارٍ تحميل الملصقات…',
+  'This pack has no stickers.': 'لا توجد ملصقات في هذه الحزمة.',
+  'No sticker packs yet. Add one from a sticker link and it appears here.': 'لا توجد حزم ملصقات بعد. أضف واحدة من رابط ملصق وستظهر هنا.',
   'Loading the Vault index…': 'جارٍ تحميل فهرس الخزنة…',
   'Scanning this channel for the Vault…': 'جارٍ فحص هذه القناة للخزنة…',
   'Uno could not scan this channel. Try again.': 'تعذّر فحص هذه القناة. حاول مجددًا.',
@@ -222,6 +226,7 @@ const AR = {
   'Use Telegram icon': 'استخدام أيقونة تيليجرام', 'Reset all folder icons': 'إعادة ضبط أيقونات المجلدات',
   'Folder': 'مجلد', 'Star': 'نجمة', 'Work': 'عمل', 'Chat': 'محادثة', 'Notifications': 'الإشعارات',
   'Saved': 'المحفوظات', 'Favourites': 'المفضلة', 'Quick': 'سريع', 'Pinned': 'مثبّت', 'Gifts': 'الهدايا',
+  'Person': 'شخص',
   'Finish signing in': 'أكمل تسجيل الدخول', 'No saved name': 'لا يوجد اسم محفوظ',
   'Username': 'اسم المستخدم', 'Phone number': 'رقم الهاتف', 'Device name': 'اسم الجهاز',
   'Not signed in': 'لم يتم تسجيل الدخول',
@@ -2037,6 +2042,9 @@ function setSidebarWidth(width, { remember = false } = {}) {
 }
 
 // Static line icons for the side rail when Telegram did not supply an emoji.
+// They are the same 24x24 stroke drawings the rest of the rail uses, kept as
+// path data: no icon font and nothing fetched, so a folder is drawn the moment
+// the list is.
 const folderIconPaths = {
   all: 'M4 5h16v14H4z M4 13h4l2 3h4l2-3h4',
   unread: 'M5 5h14v10H9l-4 4z M9 10h6',
@@ -2044,6 +2052,9 @@ const folderIconPaths = {
   channels: 'M3 11v5h5l8 3V6l-8 5z M8 16l2 4 M19 10l2-2 M19 15l2 2',
   archive: 'M4 8h16v12H4z M3 4h18v4H3z M9 12h6',
   folder: 'M3 7h6l2 2h10v11H3z',
+  person: 'M12 4.2a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6 M5 20.5v-1.7A4.8 4.8 0 0 1 9.8 14h4.4a4.8 4.8 0 0 1 4.8 4.8v1.7',
+  people: 'M9.5 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6 M2.5 20v-1.6A4.4 4.4 0 0 1 6.9 14h5.2a4.4 4.4 0 0 1 4.4 4.4V20 M16.4 5.6a3 3 0 0 1 0 5.8 M17.4 14.2h.6a4.3 4.3 0 0 1 4.3 4.3V20',
+  bot: 'M5.5 9.5h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M12 5.6v3.9 M12 3.2a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4 M9.6 12.8v1.7 M14.4 12.8v1.7 M9.6 16.6h4.8',
   star: 'M12 3.5l2.6 5.3 5.8.9-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.9z',
   work: 'M4 8h16v11H4z M9 8V5h6v3 M4 13h16',
   chat: 'M4 5h16v11H9l-5 4z',
@@ -2057,11 +2068,16 @@ const folderIconPaths = {
 
 // The palette a folder's icon can be set to from here. These are keys into the
 // paths above, not markup: an icon is chosen from this list and never uploaded
-// or pasted, so nothing a person or Telegram sends is ever drawn as SVG.
-const FOLDER_ICON_CHOICES = ['folder', 'star', 'work', 'chat', 'bell', 'bookmark', 'heart', 'bolt', 'pin', 'gift'];
+// or pasted, so nothing a person or Telegram sends is ever drawn as SVG. The
+// first seven are what a folder can mean; the rest are marks for telling
+// folders apart when their rules don't say what they are.
+const FOLDER_ICON_CHOICES = ['folder', 'unread', 'person', 'people', 'bot', 'groups', 'channels',
+  'star', 'work', 'chat', 'bell', 'bookmark', 'heart', 'bolt', 'pin', 'gift'];
 const FOLDER_ICON_LABELS = {
-  folder: 'Folder', star: 'Star', work: 'Work', chat: 'Chat', bell: 'Notifications',
-  bookmark: 'Saved', heart: 'Favourites', bolt: 'Quick', pin: 'Pinned', gift: 'Gifts',
+  folder: 'Folder', unread: 'Unread', person: 'Person', people: 'People', bot: 'Bot',
+  groups: 'Groups', channels: 'Channels', star: 'Star', work: 'Work', chat: 'Chat',
+  bell: 'Notifications', bookmark: 'Saved', heart: 'Favourites', bolt: 'Quick',
+  pin: 'Pinned', gift: 'Gifts',
 };
 
 // A folder's icon choice is local, per profile, and tied to the folder it was
@@ -2089,36 +2105,131 @@ function setFolderIconChoice(id, title, icon) {
   renderFolderChips();
 }
 
-// What a folder is drawn with, in the order the choice is made: the icon set
-// here, then the emoticon Telegram synced, then the built-in glyph for a tab
-// this app has, then a plain folder. A custom folder with no icon at all used to
-// be drawn as nothing but its name, which is why a flag or a keycap - neither of
-// which is an Extended_Pictographic, so neither is drawn as text - left a folder
-// looking like a word.
-function folderIcon(id, emoticon, title = '') {
-  const chosen = folderIconChoice(id, title);
-  const custom = /^telegram:\d+$/.test(id);
-  const hasEmoji = !!emoticon && /\p{Extended_Pictographic}/u.test(emoticon);
-  const builtin = Object.hasOwn(folderIconPaths, id) ? id : '';
-  const name = chosen || (hasEmoji ? '' : (custom ? 'folder' : builtin));
-  if (!name && !hasEmoji) return null;
-  const glyph = document.createElement('span');
-  glyph.className = 'folder-icon';
-  glyph.setAttribute('aria-hidden', 'true');
-  if (!name) {
-    glyph.textContent = emoticon;
-    return glyph;
+// What a folder means, read from its own rules rather than from its name. The
+// folders Telegram supplies - Unread, Personal, Bots, Groups, Channels - arrive
+// as ordinary filters with no emoticon, which is why every one of them used to
+// draw the same plain folder. A title is whatever language the folder was
+// activated in and two folders can share one, so the switches on the filter are
+// the only thing that says what a folder is.
+function folderKind(folder) {
+  if (!folder) return '';
+  const kinds = [];
+  if (folder.contacts) kinds.push('contacts');
+  if (folder.non_contacts) kinds.push('non_contacts');
+  if (folder.groups) kinds.push('groups');
+  if (folder.broadcasts) kinds.push('broadcasts');
+  if (folder.bots) kinds.push('bots');
+  if (kinds.length) {
+    const only = kinds.sort().join('+');
+    if (only === 'bots') return 'bot';
+    if (only === 'contacts') return 'person';
+    if (only === 'contacts+non_contacts' || only === 'non_contacts') return 'people';
+    if (only === 'groups') return 'groups';
+    if (only === 'broadcasts') return 'channels';
+    if (only === 'broadcasts+groups') return 'chat';
+    return '';
   }
-  if (!chosen) glyph.classList.add('folder-icon-default');
-  glyph.dataset.folderIcon = name;
+  // Unread is a switch on the chat rather than on the peer: Telegram's own
+  // Unread folder is the one that carries it and names no kind of chat at all.
+  if (folder.exclude_read) return 'unread';
+  return '';
+}
+
+// The switches and lists that decide what a folder is, as one short string the
+// rail's layout key can compare: a folder whose rules changed is drawn
+// differently even when its name did not move. Only what the drawing reads goes
+// in, so editing a folder's chats does not redraw the rail.
+function folderRulesKey(folder) {
+  if (!folder) return '';
+  return [folder.contacts, folder.non_contacts, folder.groups, folder.broadcasts,
+    folder.bots, folder.exclude_read, folder.exclude_muted, folder.exclude_archived,
+    (folder.include || []).length > 0, (folder.pinned || []).length > 0,
+    (folder.exclude || []).length > 0]
+    .map((on) => (on ? '1' : '0')).join('');
+}
+
+// A folder with no rules at all is a new one. A plain folder says that better
+// than a mark picked for it, and it is not a drawing the spread has to avoid.
+function folderHasNoRules(folder) {
+  return !folder || !(folder.include?.length || folder.pinned?.length || folder.exclude?.length ||
+    folder.exclude_read || folder.exclude_muted);
+}
+
+// The marks handed out to folders whose rules name no meaning: a stable pick
+// each, and no two folders in the rail drawn the same while the palette has
+// room. A hash chooses where a folder starts, and a folder that finds its mark
+// taken moves to the next free one. Deterministic, so the same folders give the
+// same rail on every reload - and it is the rail that has to stop reading as one
+// folder repeated.
+const FOLDER_DEFAULT_ICONS = ['folder', 'star', 'work', 'chat', 'bell', 'bookmark', 'heart', 'bolt', 'pin', 'gift'];
+
+function folderHash(id, title) {
+  let hash = 7;
+  for (const ch of (id || '') + '\u0000' + (title || '')) hash = (Math.imul(hash, 31) + ch.codePointAt(0)) >>> 0;
+  return hash;
+}
+
+// What the rail last drew for each folder, so the picker can say which drawing
+// is the folder's own rather than one a person chose.
+let folderDefaults = new Map();
+
+// The drawing for every folder in the rail, decided together because the spread
+// has to know what the folders with a meaning, and the ones a person set by
+// hand, already took. In the order the choice is made: the icon picked here,
+// then the emoticon Telegram synced, then what the folder means, then its mark
+// from the spread, then a plain folder. A custom folder with no icon at all used
+// to be drawn as nothing but its name, which is why a flag or a keycap - neither
+// of which is an Extended_Pictographic, so neither is drawn as text - left a
+// folder looking like a word.
+function folderRailGlyphs(tabs) {
+  const kinds = tabs.map(([, , , folder]) => folderKind(folder));
+  const chosen = tabs.map(([id, title]) => folderIconChoice(id, title));
+  const used = new Set(kinds.filter(Boolean));
+  for (const name of chosen) if (name) used.add(name);
+  const spread = new Map();
+  const unmarked = tabs.map(([id, title, , folder], i) => ({ id, title, folder, kind: kinds[i] }))
+    .filter(({ folder, kind }) => folder && !kind && !folderHasNoRules(folder))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const { id, title } of unmarked) {
+    const start = folderHash(id, title) % FOLDER_DEFAULT_ICONS.length;
+    let name = FOLDER_DEFAULT_ICONS[start];
+    for (let step = 1; step <= FOLDER_DEFAULT_ICONS.length && used.has(name); step += 1) {
+      name = FOLDER_DEFAULT_ICONS[(start + step) % FOLDER_DEFAULT_ICONS.length];
+    }
+    used.add(name);
+    spread.set(id, name);
+  }
+  folderDefaults = new Map(tabs.map(([id, , emoticon, folder], i) => {
+    if (!/^telegram:\d+$/.test(id)) return [id, Object.hasOwn(folderIconPaths, id) ? id : ''];
+    if (emoticon && /\p{Extended_Pictographic}/u.test(emoticon)) return [id, ''];
+    return [id, kinds[i] || spread.get(id) || 'folder'];
+  }));
+  return tabs.map(([id, , emoticon], i) => {
+    if (chosen[i]) return { name: chosen[i], emoji: '', chosen: true };
+    if (emoticon && /\p{Extended_Pictographic}/u.test(emoticon)) return { name: '', emoji: emoticon, chosen: false };
+    return { name: folderDefaults.get(id) || '', emoji: '', chosen: false };
+  });
+}
+
+function folderIcon(glyph) {
+  if (!glyph || (!glyph.name && !glyph.emoji)) return null;
+  const element = document.createElement('span');
+  element.className = 'folder-icon';
+  element.setAttribute('aria-hidden', 'true');
+  if (!glyph.name) {
+    element.textContent = glyph.emoji;
+    return element;
+  }
+  if (!glyph.chosen) element.classList.add('folder-icon-default');
+  element.dataset.folderIcon = glyph.name;
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', folderIconPaths[name]);
+  path.setAttribute('d', folderIconPaths[glyph.name]);
   svg.append(path);
-  glyph.append(svg);
-  return glyph;
+  element.append(svg);
+  return element;
 }
 
 // What a folder is called in the rail. A title with no letters or digits in it
@@ -2146,7 +2257,7 @@ function renderFolderChips() {
   if (hasCustom) {
     tabs = synced.map((f) => f.id === 0
       ? ['all', t('All')]
-      : ['telegram:' + f.id, folderTitle(f.title), f.emoticon || '']);
+      : ['telegram:' + f.id, folderTitle(f.title), f.emoticon || '', f]);
     if (!tabs.some(([id]) => id === 'all')) tabs.unshift(['all', t('All')]);
   } else {
     tabs = builtinFolders.map(([id, title]) => [id, t(title)]);
@@ -2158,13 +2269,20 @@ function renderFolderChips() {
 
   // The icon a folder is drawn with is part of what the bar is showing, so a
   // change to it rebuilds the chips: the rest of the layout is unchanged, and
-  // the bar only redraws when this string moves.
-  const layout = JSON.stringify(tabs.map(([id, title, icon]) => [id, title, icon, folderIconChoice(id, title)]));
+  // the bar only redraws when this string moves. The key is the folder itself
+  // and the icon set by hand, not the drawing: the drawing is a function of
+  // those, so comparing them is the same question asked more cheaply - a folder
+  // switch rebuilds nothing and pays nothing for the icons.
+  const layout = JSON.stringify(tabs.map(([id, title, icon, folder]) =>
+    [id, title, icon, folderIconChoice(id, title), folderRulesKey(folder)]));
   if (bar.dataset.layout !== layout) {
+    // Decided for the whole rail at once: a folder's mark depends on the ones
+    // its neighbours took.
+    const glyphs = folderRailGlyphs(tabs);
     closeFolderMenu(true);
     const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
     const scroll = bar.scrollLeft;
-    bar.replaceChildren(...tabs.map(([id, title, icon]) => {
+    bar.replaceChildren(...tabs.map(([id, title], i) => {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'chip';
@@ -2188,7 +2306,7 @@ function renderFolderChips() {
       const tip = document.createElement('span');
       tip.className = 'folder-tip';
       tip.setAttribute('aria-hidden', 'true');
-      const glyph = folderIcon(id, icon, title);
+      const glyph = folderIcon(glyphs[i]);
       if (glyph) chip.append(glyph);
       chip.append(label, badge, tip);
       return chip;
@@ -2425,6 +2543,9 @@ function renderFolderIconPicker() {
   const target = folderIconTarget;
   const grid = $('#folder-icon-grid');
   const chosen = target ? folderIconChoice(target.id, target.title) : '';
+  // The drawing the folder has without a choice: what the rail is showing now,
+  // so the picker does not open on a folder whose icon is nowhere in the grid.
+  const drawn = target ? (folderDefaults.get(target.id) || '') : '';
   // Retain the actual buttons when the selection changes: recreating the
   // focused button drops keyboard focus out of the modal.
   if (!grid.firstElementChild) {
@@ -2440,6 +2561,7 @@ function renderFolderIconPicker() {
     button.title = label;
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(name === chosen));
+    button.dataset.default = String(!chosen && name === drawn);
   }
   const useTelegram = $('#folder-icon-telegram');
   const reset = $('#folder-icon-reset');
@@ -5563,6 +5685,154 @@ function moveShortcode(delta) {
   if (!shortcodePicks.length) return;
   shortcodePick = (shortcodePick + delta + shortcodePicks.length) % shortcodePicks.length;
   paintShortcodeList();
+}
+
+// Stickers: the packs the account has installed, one pack drawn at a time, and
+// a send by reference. The page never sees an access hash or a file reference:
+// it names a pack and a document by id, and the core holds what Telegram needs.
+let stickerCurrent = null;
+let stickerPacks = [];
+let stickerOpenSet = 0;
+// Pictures are kept per document id, not per pack: switching back to a pack
+// that was already drawn costs no request, and a theme change repaints the same
+// bytes rather than asking again.
+const stickerArt = new Map();
+
+function closeStickers(restore = false) {
+  stickerCurrent = null;
+  const pop = $('#sticker-pop');
+  if (pop.hidden) return;
+  pop.hidden = true;
+  const trigger = $('#btn-sticker');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restore) trigger.focus({ preventScroll: true });
+}
+
+function stickerStatus(text) {
+  const line = $('#sticker-status');
+  line.textContent = text || '';
+  line.hidden = !text;
+}
+
+function stickerButtons() {
+  return [...$('#sticker-body').querySelectorAll('button[data-sticker-doc]')];
+}
+
+function paintStickerPacks() {
+  const strip = $('#sticker-packs');
+  strip.hidden = stickerPacks.length === 0;
+  strip.innerHTML = stickerPacks.map((pack) => `<button type="button" role="tab" tabindex="${pack.id === stickerOpenSet ? '0' : '-1'}" data-sticker-set="${esc(String(pack.id))}" aria-controls="sticker-body" aria-selected="${String(pack.id === stickerOpenSet)}" title="${esc(pack.title)}">${esc(pack.title)}</button>`).join('');
+}
+
+function paintStickerGrid(docs) {
+  const body = $('#sticker-body');
+  if (!docs.length) {
+    body.innerHTML = `<p class="sticker-empty">${esc(t('This pack has no stickers.'))}</p>`;
+    return;
+  }
+  body.innerHTML = docs.map((doc) => {
+    const art = stickerArt.get(String(doc.doc));
+    const name = doc.alt || t('Sticker');
+    const inner = art && art.data
+      ? `<img src="data:${esc(art.mime)};base64,${art.data}" alt="" draggable="false" />`
+      : `<span class="sticker-missing" aria-hidden="true"></span>`;
+    return `<button type="button" tabindex="-1" data-sticker-doc="${esc(String(doc.doc))}" aria-label="${esc(name)}" title="${esc(name)}">${inner}</button>`;
+  }).join('');
+}
+
+// One request for the pictures a pack needs, in the order they are drawn, and
+// what the core defers is asked for once more rather than left blank.
+async function loadStickerArt(docs) {
+  const wanted = docs.map((doc) => String(doc.doc)).filter((id) => !stickerArt.has(id));
+  for (let start = 0; start < wanted.length; start += 40) {
+    const batch = wanted.slice(start, start + 40);
+    if (!batch.length) break;
+    let reply;
+    try {
+      reply = await api(`/api/sticker?doc=${batch.map(encodeURIComponent).join(',')}`);
+    } catch {
+      return;
+    }
+    const found = reply?.stickers || {};
+    for (const id of batch) {
+      const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
+      stickerArt.set(id, one);
+    }
+  }
+}
+
+async function openStickerSet(id) {
+  stickerOpenSet = id;
+  paintStickerPacks();
+  stickerStatus('');
+  const body = $('#sticker-body');
+  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  let docs = [];
+  try {
+    const reply = await api(`/api/sticker-set?set=${encodeURIComponent(String(id))}`);
+    docs = Array.isArray(reply?.stickers) ? reply.stickers : [];
+  } catch (err) {
+    body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
+    return;
+  }
+  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
+  paintStickerGrid(docs);
+  await loadStickerArt(docs);
+  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
+  paintStickerGrid(docs);
+}
+
+async function openStickers() {
+  const body = $('#sticker-body');
+  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  try {
+    const reply = await api('/api/stickers');
+    stickerPacks = Array.isArray(reply?.packs) ? reply.packs : [];
+  } catch (err) {
+    stickerPacks = [];
+    paintStickerPacks();
+    body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
+    return;
+  }
+  if ($('#sticker-pop').hidden) return;
+  if (!stickerPacks.length) {
+    paintStickerPacks();
+    body.innerHTML = `<p class="sticker-empty">${esc(t('No sticker packs yet. Add one from a sticker link and it appears here.'))}</p>`;
+    return;
+  }
+  const remembered = Number(localStorage.getItem(profileKey('sticker-pack')) || 0);
+  const open = stickerPacks.some((pack) => pack.id === remembered) ? remembered : stickerPacks[0].id;
+  await openStickerSet(open);
+}
+
+// A sticker is sent as it is: no caption, no upload. The bubble appears only
+// when the core says it went, so a failure leaves no sticker-shaped hole in the
+// conversation, and the reason is said in the panel the person is looking at.
+async function sendSticker(docID) {
+  const peer = state.active;
+  const current = textSendView(peer);
+  if (!current) return closeStickers();
+  const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
+  if (button) button.disabled = true;
+  stickerStatus('');
+  try {
+    const data = await api('/api/send-sticker', {
+      method: 'POST',
+      body: JSON.stringify({ peer, doc: Number(docID), silent: state.silent === true }),
+    });
+    if (!current()) return;
+    const message = data?.message?.peer_key === peer ? data.message : null;
+    closeStickers(true);
+    if (message) {
+      state.messages.push(message);
+      state.pinBottom = true;
+      renderMessages();
+      touchDialog(peer, message);
+    }
+  } catch (err) {
+    if (button) button.disabled = false;
+    stickerStatus(err.message);
+  }
 }
 
 let emojiCurrent = null;
@@ -17917,6 +18187,9 @@ function bindApp() {
     emojiCurrent = textSendView(state.active);
     if (!emojiCurrent) return;
     renderEmoji();
+    // The sticker picker closes in the other direction; do it here too rather
+    // than lean on the outside-click handler, which a stopped click never sees.
+    closeStickers();
     pop.hidden = false;
     e.currentTarget.setAttribute('aria-expanded', 'true');
     (emojiButtons()[0] || $('#emoji-search')).focus();
@@ -17930,6 +18203,42 @@ function bindApp() {
   }
   document.addEventListener('focusin', dismissOutsideEmoji);
   document.addEventListener('click', dismissOutsideEmoji);
+  // The sticker button opens the packs beside the emoji picker, and the two
+  // close each other: two popovers over one field is one too many.
+  $('#btn-sticker').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#sticker-pop');
+    if (!pop.hidden) return closeStickers(true);
+    stickerCurrent = textSendView(state.active);
+    if (!stickerCurrent) return;
+    closeEmoji();
+    closeAttachMenu();
+    pop.hidden = false;
+    e.currentTarget.setAttribute('aria-expanded', 'true');
+    openStickers();
+    pop.focus({ preventScroll: true });
+  });
+  $('#sticker-pop').addEventListener('click', (ev) => {
+    const pack = ev.target.closest('[data-sticker-set]');
+    if (pack) {
+      const id = Number(pack.dataset.stickerSet);
+      if (!id || id === stickerOpenSet) return;
+      localStorage.setItem(profileKey('sticker-pack'), String(id));
+      openStickerSet(id);
+      return;
+    }
+    const sticker = ev.target.closest('button[data-sticker-doc]');
+    if (!sticker) return;
+    if (!stickerCurrent?.()) return closeStickers();
+    sendSticker(sticker.dataset.stickerDoc);
+  });
+  function dismissOutsideStickers(e) {
+    const pop = $('#sticker-pop');
+    if (!e.target.isConnected) return;
+    if (!pop.hidden && !pop.contains(e.target) && !$('#btn-sticker').contains(e.target)) closeStickers();
+  }
+  document.addEventListener('focusin', dismissOutsideStickers);
+  document.addEventListener('click', dismissOutsideStickers);
   // One plus opens the three ways to send a file, and the silent switch, which
   // is a state rather than an action and so lives inside the menu.
   const attachMenu = $('#attach-menu');
@@ -18601,6 +18910,11 @@ function bindApp() {
       if (!$('#emoji-pop').hidden) {
         e.preventDefault();
         closeEmoji(true);
+        return;
+      }
+      if (!$('#sticker-pop').hidden) {
+        e.preventDefault();
+        closeStickers(true);
         return;
       }
       if (state.editing) cancelEdit();

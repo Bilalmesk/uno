@@ -9594,7 +9594,13 @@ async function deleteMessage(msgID, forEveryone = true) {
 //
 // state.msgCtx carries what the next bubble's markup depends on, so one
 // message can be drawn on its own without replaying the list.
-const MESSAGE_DOM_CAP = 400;
+// A full rebuild draws every row in the window, so the window is what a person
+// in a big chat pays for: at the bottom of a chat with 10,000 messages loaded,
+// 250 rows rebuilds in 40-47 ms of script against 68-75 ms at 400, and loading
+// those pages takes 16.8 s against 19.4 s. Rows outside the window are still in
+// state.messages and come back from memory when the reader scrolls up, so the
+// cap decides what is kept in the DOM, not what is kept at all.
+const MESSAGE_DOM_CAP = 250;
 const MESSAGE_PAGE = 50;
 
 function newMsgCtx() {

@@ -24,6 +24,7 @@ const LABELS = {
 };
 const HEADER_MENU = '#chat-header-menu';
 const VIEWER_MENU = '#viewer-menu';
+const SURFACE_MENU = '#surface-menu';
 const VAULT_MENU = '#vault-menu';
 const headerItem = action => `${HEADER_MENU} [data-chat-header-action="${action}"]`;
 const viewerItem = action => `${VIEWER_MENU} [data-viewer-action="${action}"]`;
@@ -455,7 +456,9 @@ async function testLanguage(context, root, lang, width, height) {
   assert.equal(await page.evaluate(() => window.__viewerDownloads.blobs.length), 1, 'stale scope cannot save');
   await page.evaluate(value => { accountView.snapshot = value; }, viewerSnapshot);
 
-  // Selected caption text keeps the browser's own menu.
+  // Selected caption text is the app's menu now: the engine's own menu is off,
+  // so a selection has to be answered here or a right-click on selected words
+  // does nothing at all.
   await page.evaluate(() => {
     const name = document.querySelector('#viewer-name');
     name.textContent = 'Selected caption';
@@ -463,12 +466,11 @@ async function testLanguage(context, root, lang, width, height) {
     range.selectNodeContents(name);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
-    window.addEventListener('contextmenu', event => {
-      window.__viewerNativeSelection = event.isTrusted && !event.defaultPrevented;
-    }, { once: true });
   });
   await page.click('#viewer-name', { button: 'right' });
-  assert.equal(await page.evaluate(() => window.__viewerNativeSelection), true);
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, items => items.map(el => el.dataset.surfaceAction)),
+    ['copy'], 'a selection offers Copy and nothing it cannot carry out');
   assert.equal(await page.$eval(VIEWER_MENU, el => el.hidden), true);
   await page.evaluate(() => getSelection().removeAllRanges());
 
@@ -479,6 +481,40 @@ async function testLanguage(context, root, lang, width, height) {
   await page.waitForFunction(() => !document.querySelector('#viewer').open);
   assert.equal(await page.$eval('#viewer', el => el.hidden), true);
   await page.waitForFunction(() => Boolean(document.activeElement?.closest('.msg[data-id="411"] [data-view-image]')));
+
+  // The surfaces the specific menus deliberately pass over. The engine's own
+  // menu is off, so a link and a photo have to be answered here or a
+  // right-click on them does nothing at all.
+  await page.evaluate(() => {
+    const row = document.createElement('div');
+    row.className = 'msg';
+    row.dataset.id = '7900';
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    const link = document.createElement('a');
+    link.href = 'https://example.com/notes';
+    link.textContent = 'a link';
+    const image = document.createElement('img');
+    image.setAttribute('data-media', '');
+    image.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    bubble.append(link, image);
+    row.append(bubble);
+    document.querySelector('#messages').append(row);
+    window.__surfaceRow = row;
+  });
+  await page.click('#messages .msg[data-id="7900"] a', { button: 'right' });
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction)),
+    ['open', 'copy', 'browser'], 'a link offers Open, Copy link and Open in browser');
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
+  await page.click('#messages .msg[data-id="7900"] img', { button: 'right' });
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction)),
+    ['view', 'save', 'copy-image'], 'a photo offers Open in viewer, Save image and Copy image');
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
+  await page.evaluate(() => { window.__surfaceRow.remove(); delete window.__surfaceRow; });
 
   // One-time and deleted media keep their protection: no Save action.
   for (const [id, extra, label] of [[7777, { ttl: true }, 'one-time'], [7778, { deleted: true }, 'deleted']]) {

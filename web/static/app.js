@@ -690,6 +690,7 @@ const AR = {
   'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
+  'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
@@ -17392,6 +17393,181 @@ function saveViewerImage(target) {
   toast(t(target.kind === 'sticker' ? 'Sticker saved.' : 'Photo saved.'));
 }
 
+/* ---------- the menu every other surface gets ---------- */
+
+// WebView2's own menu is off, so a right-click the app does not answer does
+// nothing at all. The specific menus above deliberately pass over a link, a
+// photo, a video or voice card and a selection - those are the surfaces a
+// person right-clicks most - so this one answers them, and only with what the
+// surface can really do.
+let surfaceMenuTarget = null;
+
+function closeSurfaceMenu(restore = false) {
+  const target = surfaceMenuTarget;
+  if (!target) return;
+  surfaceMenuTarget = null;
+  $('#surface-menu').hidden = true;
+  $('#surface-menu').replaceChildren();
+  if (restore && target.origin?.isConnected) target.origin.focus({ preventScroll: true });
+}
+
+function surfaceMenuModel(event) {
+  const selected = window.getSelection();
+  if (selected && !selected.isCollapsed && String(selected).trim()) {
+    return { kind: 'selection', text: String(selected), origin: event.target instanceof Element ? event.target : null };
+  }
+  const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  if (link) {
+    const href = link.getAttribute('href') || '';
+    if (!/^(https?:\/\/|mailto:|tel:)/i.test(href) && !/^t\.me\//i.test(href)) return null;
+    return { kind: 'link', href, origin: link };
+  }
+  const image = event.target instanceof Element ? event.target.closest('img[data-media], .shot img') : null;
+  if (image) return { kind: 'image', image, origin: image };
+  return null;
+}
+
+function surfaceMenuRow(image) {
+  const row = image.closest('.msg[data-id]');
+  if (!row || !state.active) return null;
+  const id = Number(row.dataset.id);
+  return state.messages.find(m => m.msg_id === id && m.peer_key === state.active) || null;
+}
+
+async function surfaceMenuAction(action) {
+  const target = surfaceMenuTarget;
+  if (!target) return;
+  if (action === 'copy') {
+    const text = target.kind === 'selection' ? target.text : target.href;
+    closeSurfaceMenu(true);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t('Copied'));
+    } catch (err) {
+      toast(t('Could not copy'), true);
+    }
+    return;
+  }
+  if (action === 'open') {
+    const href = target.href;
+    closeSurfaceMenu(true);
+    if (/^t\.me\//i.test(href) || /^https?:\/\/t\.me\//i.test(href)) void openLink(href);
+    else openExternal(href);
+    return;
+  }
+  if (action === 'browser') {
+    const href = target.href;
+    closeSurfaceMenu(true);
+    openExternal(href);
+    return;
+  }
+  if (action === 'view') {
+    const row = surfaceMenuRow(target.image);
+    closeSurfaceMenu(true);
+    if (row) openViewer(row);
+    else toast(t('That photo cannot be opened here.'), true);
+    return;
+  }
+  if (action === 'save') {
+    const src = target.image.currentSrc || target.image.src;
+    closeSurfaceMenu(true);
+    saveDataImage(src, target.image.closest('.msg[data-id]')?.dataset.id || 'photo');
+    return;
+  }
+  if (action === 'copy-image') {
+    const src = target.image.currentSrc || target.image.src;
+    closeSurfaceMenu(true);
+    try {
+      const response = await fetch(src);
+      const blob = await response.blob();
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
+      toast(t('Copied'));
+    } catch (err) {
+      toast(t('Could not copy the image.'), true);
+    }
+  }
+}
+
+// A picture the page already holds as bytes is saved from those bytes; nothing
+// is fetched to save it.
+function saveDataImage(src, id) {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
+  if (!match) { toast(t('Could not save the image.'), true); return; }
+  let blob = null;
+  try {
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes], { type: match[1].toLowerCase() });
+  } catch (err) {
+    blob = null;
+  }
+  if (!blob) { toast(t('Could not save the image.'), true); return; }
+  const subtype = match[1].toLowerCase().split('/')[1];
+  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `uno-photo-${id}.${ext}`;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } catch (err) {
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast(t('Could not save the image.'), true);
+    return;
+  }
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast(t('Photo saved.'));
+}
+
+function bindSurfaceMenu() {
+  const menu = $('#surface-menu');
+  if (!menu) return;
+  // Last, on the document, in the bubble phase: every specific menu above has
+  // already run and called preventDefault, so this one only sees what they
+  // passed over.
+  document.addEventListener('contextmenu', event => {
+    if (!event.isTrusted || event.defaultPrevented) return;
+    if (menu.contains(event.target)) return;
+    const model = surfaceMenuModel(event);
+    if (!model) return;
+    const items = model.kind === 'selection' ? [['copy', 'Copy', 'copy']]
+      : model.kind === 'link' ? [['open', 'Open', 'open'], ['copy', 'Copy link', 'copy'], ['browser', 'Open in browser', 'open']]
+        : [['view', 'Open in viewer', 'open'], ['save', 'Save image', 'copy'], ['copy-image', 'Copy image', 'copy']];
+    surfaceMenuTarget = { ...model, account: signedInAccount(), scope: chatMenuScope() };
+    menu.innerHTML = items.map(([action, label, icon]) =>
+      menuItemMarkup('data-surface-action', action, t(label), surfaceMenuIcons[icon])).join('');
+    menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection' : model.kind === 'link' ? 'Link' : 'Photo')}`);
+    menu.hidden = false;
+    placePopupMenu(menu, { x: event.clientX, y: event.clientY }, model.origin.getBoundingClientRect());
+    focusMenuFirst(menu);
+    event.preventDefault();
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const item = event.target.closest('[data-surface-action]');
+    if (!item) return;
+    void surfaceMenuAction(item.dataset.surfaceAction);
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeSurfaceMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeSurfaceMenu(false);
+  });
+  bindPopupMenuKeys(menu, restore => closeSurfaceMenu(restore));
+  window.addEventListener('resize', () => closeSurfaceMenu(true));
+}
+
+const surfaceMenuIcons = {
+  copy: '<rect x="8.4" y="8.4" width="11.2" height="11.2" rx="2.4"/><path d="M15.6 8.4V6.6a2.4 2.4 0 0 0-2.4-2.4H6.6a2.4 2.4 0 0 0-2.4 2.4v6.6a2.4 2.4 0 0 0 2.4 2.4h1.8"/>',
+  open: '<path d="M13.6 4.4h6v6"/><path d="M19.6 4.4 10.4 13.6"/><path d="M18.2 14.2v3.9a1.9 1.9 0 0 1-1.9 1.9H5.9A1.9 1.9 0 0 1 4 18.1V7.7a1.9 1.9 0 0 1 1.9-1.9h3.9"/>',
+};
+
 function bindViewerMenu() {
   const viewer = $('#viewer');
   const menu = $('#viewer-menu');
@@ -18443,6 +18619,7 @@ function bindApp() {
   });
   bindPhotoViewer();
   bindViewerMenu();
+  bindSurfaceMenu();
   bindVaultMenu();
   const msgs = $('#messages');
   if (msgs) {

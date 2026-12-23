@@ -178,7 +178,15 @@ type Manager struct {
 	storySource    storiesSource
 
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
-	dialogSyncMu    sync.Mutex // one chat-list walk at a time; see syncDialogFolders
+	// One chat-list walk at a time. A plain mutex cannot be waited on with a
+	// deadline, and the wait is long: a walk holds it across the shared flood
+	// gate and the gap between pages, which can be minutes on a large account.
+	// Eight refreshes queued behind one walk held all eight IPC slots, and every
+	// other request was refused with "busy" - a window that answers busy to
+	// everything is a hang from the reader's side. See beginDialogSync.
+	dialogSyncOnce  sync.Once
+	dialogSyncSlot  chan struct{}
+	dialogSyncWait  time.Duration // how long a refresh queues; zero means the default
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile

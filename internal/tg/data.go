@@ -472,6 +472,38 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 	return m.syncDialogFolders(ctx, client.API())
 }
 
+// ErrDialogSyncBusy is what a refresh returns when the walk already running has
+// not finished in time. It is not a failure of the chat list: the running walk
+// publishes what it finds, so the caller keeps the list it has and asks again.
+var ErrDialogSyncBusy = errors.New("the chat list is already being refreshed")
+
+// dialogSyncDefaultWait bounds how long a refresh queues behind the walk that is
+// already running. Long enough to cover a normal walk of a large account, short
+// enough that eight queued refreshes cannot hold every IPC slot for a minute.
+const dialogSyncDefaultWait = 15 * time.Second
+
+// beginDialogSync takes the one walk slot, or gives up: when this caller's own
+// context ends, and when the wait for the slot runs out. A waiter that cannot
+// have the slot must not sit on it, because the request it is serving is holding
+// one of the eight IPC slots the whole time.
+func (m *Manager) beginDialogSync(ctx context.Context) (func(), error) {
+	m.dialogSyncOnce.Do(func() { m.dialogSyncSlot = make(chan struct{}, 1) })
+	wait := m.dialogSyncWait
+	if wait <= 0 {
+		wait = dialogSyncDefaultWait
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case m.dialogSyncSlot <- struct{}{}:
+		return func() { <-m.dialogSyncSlot }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, ErrDialogSyncBusy
+	}
+}
+
 type dialogFolderRPC interface {
 	MessagesGetDialogs(context.Context, *tg.MessagesGetDialogsRequest) (tg.MessagesDialogsClass, error)
 }
@@ -489,8 +521,11 @@ type dialogFolderRPC interface {
 // of the shared one, and the worst case is a redundant walk rather than a
 // chat list that empties because someone navigated away mid-sync.
 func (m *Manager) syncDialogFolders(ctx context.Context, api dialogFolderRPC) error {
-	m.dialogSyncMu.Lock()
-	defer m.dialogSyncMu.Unlock()
+	release, err := m.beginDialogSync(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	folder := func(id int) dialogquery.QueryFunc {
 		return func(ctx context.Context, req dialogquery.Request) (tg.MessagesDialogsClass, error) {
 			r := &tg.MessagesGetDialogsRequest{

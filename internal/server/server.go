@@ -458,6 +458,15 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := map[string]any{"dialogs": len(dialogs), "status": s.mgr.Status()}
+	// A refresh that found the walk already running is not a failure: the list
+	// below is the cached one, the running walk will publish what it finds, and
+	// the caller asks again. Answering an error here is what showed a chat list
+	// that was busy with itself as a broken chat list.
+	if errors.Is(syncErr, tg.ErrDialogSyncBusy) {
+		payload["refreshing"] = true
+		writeJSON(w, http.StatusOK, payload)
+		return
+	}
 	if syncErr != nil {
 		payload["error"] = syncErr.Error()
 		writeJSON(w, http.StatusBadGateway, payload)

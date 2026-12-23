@@ -10419,21 +10419,23 @@ function dropLastRow(id) {
 // Start card, or nothing at all. A fixed offset cannot know that, so a grown
 // composer covered the button and a hidden one let it float down over the bar
 // underneath - which is the button the reader saw near the profile bar.
+// Back to latest sits in the composer's own flow, so it no longer needs to be
+// positioned over the history. What it does need is the count of what is waiting
+// below it: the unread the chat row still carries for this conversation.
+function paintJumpCount() {
+  const count = $('#jump-count');
+  if (!count) return;
+  const key = state.active;
+  const row = key ? document.querySelector(`#chatlist .row[data-peer="${key.replace(/"/g, '')}"]`) : null;
+  const badge = row ? row.querySelector('.badge') : null;
+  const text = badge ? badge.textContent.trim() : '';
+  if (!text) { count.hidden = true; count.textContent = ''; return; }
+  count.hidden = false;
+  count.textContent = text;
+}
+
 function paintJumpOffset() {
-  const jump = $('#jump');
-  const box = $('#messages');
-  const pane = $('#chat-pane');
-  if (!jump || !box || !pane) return;
-  const paneBottom = pane.getBoundingClientRect().bottom;
-  let top = paneBottom;
-  for (let el = box.nextElementSibling; el; el = el.nextElementSibling) {
-    if (el === jump) continue;
-    const rect = el.getBoundingClientRect();
-    if (rect.height < 1) continue;
-    top = rect.top;
-    break;
-  }
-  jump.style.bottom = Math.max(8, Math.round(paneBottom - top) + 12) + 'px';
+  paintJumpCount();
 }
 
 function scrollToLatest() {

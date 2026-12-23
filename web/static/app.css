@@ -1429,8 +1429,23 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    app.js measures the top edge of whatever is below the list and sets it, so a
    grown composer cannot cover the button and a hidden one cannot let it float
    down over the bar underneath. */
-.jump { position: absolute; inset-inline-end: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); transition: background .15s, color .15s, border-color .15s; }
+/* Back to latest is its own control above the composer, not something floating
+   over the history and not part of the unread divider: it carries the count of
+   what is waiting below, and it exists only while the reader is scrolled away. */
+.composer { flex-wrap: wrap; }
+/* The row exists only so the button can be its own size and centred: a flex
+   item forced onto its own line would otherwise stretch the pill across the
+   whole composer. */
+.jump-row { flex: 1 0 100%; order: -1; display: flex; justify-content: center; padding-block-end: 8px; }
+.jump-row:has(> .jump[hidden]) { display: none; }
+.jump { display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 14px 6px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line);
+  color: var(--text-2); font: inherit; font-size: 12.5px; box-shadow: var(--shadow); cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s; }
+.jump svg { inline-size: 15px; block-size: 15px; }
 .jump:hover { background: var(--panel); border-color: var(--control-focus, var(--accent)); color: var(--text); }
+.jump-count { min-inline-size: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff;
+  font-size: 11px; line-height: 18px; text-align: center; }
 
 .bot-link-start { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
 .bot-link-start[hidden] { display: none; }
@@ -1992,7 +2007,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .msg:not(.out) .tick { display: none; }
 
 /* unread divider */
-.divider.unread span { background: var(--accent-soft); color: var(--accent); border-color: rgba(91,140,255,.35); }
+.divider.unread span { background: none; color: var(--accent); }
 
 /* The shortcode list answers ":smi" above the composer. It is a list, not a
    grid: every row is a name with the emoji it stands for, so the arrow keys and
@@ -2342,12 +2357,16 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   height: 1px;
   background: var(--popup-border);
 }
+/* One line with one small label on it. A pill in a box made the separator the
+   loudest thing in the conversation; the line is the separator and the label
+   only names it. */
 .divider span {
-  padding: 2px 10px;
-  border-radius: 10px;
-  background: var(--fill-1);
+  padding: 0 8px;
+  background: none;
+  border: 0;
   color: var(--text-dim, var(--text-2));
   font-size: 11.5px;
+  line-height: 1.2;
   white-space: nowrap;
 }
 

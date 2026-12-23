@@ -94,6 +94,23 @@ async function open(browser, port, lang) {
 }
 const byId = (rows, id) => rows.find((r) => r.id === id);
 
+// The chip's ink and its glass, and the contrast between them with the glass laid
+// over the brightest picture it can sit on - the glass is translucent, so a white
+// photo is the worst case, not an average one.
+function rgbOf(css) {
+  const n = (css.match(/[0-9.]+/g) || []).map(Number);
+  return { r: n[0] || 0, g: n[1] || 0, b: n[2] || 0, a: n.length > 3 ? n[3] : 1 };
+}
+function luminance(rgb) {
+  const [r, g, b] = rgb.map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrastOn(ink, glass, photo) {
+  const bg = [0, 1, 2].map((i) => Math.round([glass.r, glass.g, glass.b][i] * glass.a + photo[i] * (1 - glass.a)));
+  const [hi, lo] = [luminance([ink.r, ink.g, ink.b]), luminance(bg)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -146,7 +163,25 @@ const byId = (rows, id) => rows.find((r) => r.id === id);
     check('a plain text message in the same chat is not drawn as an album',
       byId(r, 900).album === false, JSON.stringify(byId(r, 900)));
 
-    // 7. Arabic.
+    // 7. The time on a picture is read against the picture, not against the
+    // theme. In a light window the theme's muted ink painted it dark grey on the
+    // chip's dark glass, and every photo carried a smudge in its corner.
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'telegram-light'; });
+    await sleep(300);
+    const chip = await page.evaluate(() => {
+      const el = document.querySelector('.msg[data-id="904"] .shot-time');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return { color: cs.color, bg: cs.backgroundColor };
+    });
+    const chipContrast = chip ? contrastOn(rgbOf(chip.color), rgbOf(chip.bg), [255, 255, 255]) : 0;
+    check('the time on a picture stays readable in a light window',
+      chipContrast >= 4.5,
+      chip ? `${chipContrast.toFixed(2)}:1 ${chip.color} on ${chip.bg} over white` : 'no chip found');
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'uno-mint'; });
+    await sleep(150);
+
+    // 8. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
     const arRows = await rows(ar.page);

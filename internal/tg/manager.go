@@ -179,7 +179,14 @@ type Manager struct {
 	storySource    storiesSource
 
 	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
-	dialogSyncMu    sync.Mutex // one chat-list walk at a time; see syncDialogFolders
+	// One chat-list walk at a time, and no queue: a walk holds the slot across
+	// the shared flood gate and the gap between pages, which can be minutes on a
+	// large account, and a refresh that waited for it held an IPC slot the whole
+	// time. Eight of those were the whole pool, and every other request was
+	// answered "busy" - which from the window is a hang. A refresh that cannot
+	// have the slot answers from the cache instead. See beginDialogSync.
+	dialogSyncOnce  sync.Once
+	dialogSyncSlot  chan struct{}
 	credentialsRoot string     // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
@@ -433,10 +440,17 @@ func (m *Manager) Start() {
 	m.runContext = ctx
 	m.mu.Unlock()
 
+	// A message written by an earlier run, before Telegram gave it an id, cannot
+	// be matched to Telegram's copy once the process that wrote it is gone. It
+	// goes now, so the chat does not show it twice and the reader is not left
+	// with a message nothing can delete.
+	m.purgeStandIns()
+
 	// The any-chat handlers, not the private-chat ones: a channel message, an
 	// edit in a supergroup and a read receipt from either all arrive through
 	// the channel updates, and registering only the private handlers is why
 	// groups and channels never updated live.
+	m.dispatcher.OnMessageID(m.onMessageID)
 	m.dispatcher.OnAnyNewMessage(m.onAnyNewMessage)
 	m.dispatcher.OnAnyEditMessage(m.onAnyEditMessage)
 	m.dispatcher.OnWebPage(func(ctx context.Context, e tg.Entities, update *tg.UpdateWebPage) error {
@@ -571,7 +585,10 @@ func (m *Manager) afterConnect(ctx context.Context) {
 		}()
 		sctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
-		if err := m.SyncDialogs(sctx); err != nil {
+		// A refresh that found a walk already running is not a failure: that
+		// walk publishes what it finds, and announcing "could not refresh" for
+		// it would put an error in front of a list that is about to arrive.
+		if err := m.SyncDialogs(sctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 			m.hub.Publish(Event{Type: "notice", Data: map[string]string{"text": "Could not refresh chats: " + err.Error()}})
 		}
 		if err := m.catchUp(sctx); err != nil {
@@ -761,7 +778,12 @@ func (m *Manager) syncAndCatchUp(ctx context.Context) error {
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return context.Canceled
 	}
-	if err := m.refreshForCatchUp(ctx); err != nil {
+	// A chat-list walk that is already running is not a failed refresh: it is
+	// the same list being refreshed, and it publishes what it finds. Treating it
+	// as a failure is how a connection gap that landed while a walk was running
+	// put "Uno couldn't refresh your chat list" in front of a reader whose list
+	// was on its way - the same line the sync endpoint stopped saying.
+	if err := m.refreshForCatchUp(ctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 		return err
 	}
 	return m.catchUp(ctx)

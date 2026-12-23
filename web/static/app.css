@@ -1070,7 +1070,16 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .chat-head-text { flex: 1; min-width: 0; }
 /* The header's buttons sit in a row. They had no rule and stacked in a column,
    which made the header three buttons tall. */
-.chat-head-actions { display: flex; align-items: center; gap: 4px; }
+/* The header's tools are one cluster, not five buttons that happen to sit
+   together: a quiet well around them, a hairline before the menu that holds
+   the rest, and the window's own icon grammar inside. */
+.chat-head-actions { display: flex; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; background: var(--fill-1); border: 1px solid var(--line-soft); }
+.chat-head-actions .icon-btn { width: 30px; height: 30px; border-radius: 9px; color: var(--text-2); }
+.chat-head-actions .icon-btn svg { inline-size: 17px; block-size: 17px; }
+.chat-head-actions .icon-btn:is(:hover, :focus-visible) { background: var(--fill-2); color: var(--text); }
+.chat-head-actions .icon-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
+.chat-head-actions .icon-btn:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+.chat-head-actions .head-sep { inline-size: 1px; block-size: 16px; margin-inline: 3px; background: var(--line); flex: none; }
 #btn-chat-actions[aria-expanded="true"] { background: var(--fill-2); color: var(--text); }
 .chat-head-text h3 { margin: 0; font-size: 15px; line-height: 20px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-head-text p { margin: 2px 0 0; font-size: 12.2px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1823,15 +1832,28 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 
 /* message actions, formatting and quotes */
 .bubble { position: relative; }
-.msg-actions { position: absolute; top: -10px; inset-inline-end: 6px; display: none; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+/* The message's own control. It is one pill clipped onto the bubble's top edge
+   at the corner that bubble belongs to, not a toolbar parked over the text:
+   the four actions a reader uses while reading (react, reply, forward, copy)
+   are one press, and the rarer ones live in the sheet the ellipsis opens, so
+   nothing is lost and the row is not six buttons wide. */
+.msg-actions { position: absolute; inset-block-start: -24px; inset-inline-end: 10px; z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
 /* A `display: none` subtree leaves the tab order, so a rule keyed to
-   :hover alone made these seven buttons unreachable to anyone who never
+   :hover alone made these buttons unreachable to anyone who never
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
-.msg-actions button { width: 24px; height: 22px; border-radius: 6px; font-size: 12px; color: var(--text-2); display: grid; place-items: center; }
-.msg-actions button:hover { background: var(--panel); color: var(--text); }
+.msg-actions button { inline-size: 26px; block-size: 26px; border-radius: 8px; color: var(--text-2); display: grid; place-items: center; transition: background .12s ease, color .12s ease; }
+.msg-actions button svg { inline-size: 17px; block-size: 17px; }
+.msg-actions button:hover { background: var(--fill-2); color: var(--text); }
+.msg-actions button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .msg-actions button:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
+/* The hairline separates what you do with the conversation from what you do
+   with this one message, so five icons read as two groups rather than five. */
+.msg-act-sep { inline-size: 1px; block-size: 15px; margin-inline: 3px; background: var(--line); flex: none; }
+/* Reply and forward point at the reading direction, so Arabic gets them the
+   other way round rather than two arrows pointing backwards. */
+html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [data-act="forward"] { transform: scaleX(-1); }
 .bubble a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(91,140,255,.35); }
 .msg.out .bubble a { color: #fff; border-bottom-color: rgba(255,255,255,.4); }
 .bubble b { font-weight: 650; }
@@ -3059,12 +3081,14 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 /* A message with media carries no action row over its picture. The actions live
    in the message menu, and a single button beside the bubble opens it, so the
    photo runs edge to edge with nothing drawn on top of it. */
-.msg-more { align-self: flex-start; margin-top: 2px; inline-size: 22px; block-size: 22px; border-radius: 6px;
-  border: 1px solid var(--line); background: var(--panel-2, transparent); color: var(--text-2);
-  font-size: 13px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s ease; }
+.msg-more { align-self: flex-start; margin-top: 2px; inline-size: 26px; block-size: 26px; border-radius: 9px;
+  border: 1px solid var(--popup-border); background: var(--popup-bg); color: var(--text-2);
+  display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s ease, background .12s ease, color .12s ease; }
+.msg-more svg { inline-size: 17px; block-size: 17px; }
 .msg:hover .msg-more, .msg:focus-within .msg-more, .msg-more:focus-visible, .msg-more[aria-expanded="true"] { opacity: 1; }
 .msg-more:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
-.msg-more:hover { background: var(--panel); color: var(--text); }
+.msg-more:hover { background: var(--fill-2); color: var(--text); }
+.msg-more[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .msg.out .msg-more { order: -1; }
 
 /* Read-only chat profile; keep the data in this modal's lifetime only. */
@@ -3231,7 +3255,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   .peer-profile-entry { gap: 7px; }
   .chat-head .avatar { width: 32px; height: 32px; flex-shrink: 0; }
   .chat-head-actions { gap: 0; }
-  .chat-head-actions .icon-btn { width: 32px; }
+  .chat-head-actions .icon-btn { width: 28px; }
   .messages { padding-inline: 12px; }
   /* Keep space beside the bubble for its avatar and message menu. */
   .msg:has(> .bubble > :is(.audio-surface, .quote, .poll-card)) { max-inline-size: 100%; }

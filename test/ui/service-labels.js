@@ -52,8 +52,12 @@ const puppeteer = require('puppeteer-core');
       for (const row of document.querySelectorAll('#messages .msg[data-id]')) {
         const id = Number(row.dataset.id);
         if (id < 9301) continue; // only the rows this harness injected
-        const label = row.querySelector('.service-label');
-        if (row.querySelector('.service-card') && label) out[id] = label.textContent.trim();
+        // A service message is a line of text in the conversation's flow, not a
+        // card in a bubble: no bubble, no avatar, no timestamp.
+        const label = row.querySelector('.service-line');
+        if (label && !row.querySelector('.bubble') && !row.querySelector('.avatar') && !row.querySelector('.time')) {
+          out[id] = label.textContent.trim();
+        }
       }
       return out;
     }, Object.keys(expected));

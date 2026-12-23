@@ -23,6 +23,9 @@ const scanPageSize = 100
 // reads back to back, and neither does this one.
 const scanPace = 250 * time.Millisecond
 
+// ErrVaultScanRetired reports that the account connection which admitted the scan changed.
+var ErrVaultScanRetired = errors.New("The account connection changed during this Vault scan. Start a new scan when signed in.")
+
 // ErrVaultScanBusy reports that this channel already has a scan in progress.
 var ErrVaultScanBusy = errors.New("This channel is already scanning. Wait for it to finish and try again.")
 
@@ -50,6 +53,36 @@ func (s *vaultScanRegistry) end(peer string) {
 	s.mu.Unlock()
 }
 
+type vaultScanScope struct {
+	epoch uint64
+	self  *Self
+	state State
+}
+
+func (m *Manager) vaultScope() vaultScanScope {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return vaultScanScope{m.vaultScanEpoch, m.self, m.state}
+}
+
+func (m *Manager) vaultScopeCurrent(scope vaultScanScope) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.vaultScanEpoch == scope.epoch && m.self == scope.self && m.state == scope.state && m.logoutCleanup == 0
+}
+
+// A retired operation cannot enter the store after the sign-out wipe. An
+// already admitted short store operation finishes before the wipe starts.
+// Do not hold the manager mutex across SQLite or Telegram calls.
+func (m *Manager) vaultScanCommit(scope vaultScanScope, write func() error) error {
+	m.vaultScanCommitBarrier.RLock()
+	defer m.vaultScanCommitBarrier.RUnlock()
+	if !m.vaultScopeCurrent(scope) {
+		return ErrVaultScanRetired
+	}
+	return write()
+}
+
 type vaultHistoryFetch func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error)
 
 // ScanChannel reads a channel from its watermark and records what the captions
@@ -67,6 +100,10 @@ func (m *Manager) scanChannel(ctx context.Context, peerKey string, prepare func(
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	scope := m.vaultScope()
+	if scope.state != StateReady || scope.self == nil || scope.self.ID == 0 || !m.vaultScopeCurrent(scope) {
+		return 0, ErrVaultScanRetired
+	}
 	// Take the slot before reading the watermark, and keep it until the scan
 	// has committed the new watermark or returned without advancing it.
 	if !m.vaultScans.begin(peerKey) {
@@ -75,14 +112,20 @@ func (m *Manager) scanChannel(ctx context.Context, peerKey string, prepare func(
 	defer m.vaultScans.end(peerKey)
 
 	state, err := m.st.ScanStateOf(peerKey)
+	if !m.vaultScopeCurrent(scope) {
+		return 0, ErrVaultScanRetired
+	}
 	if err != nil {
 		return 0, err
 	}
 	fetch, err := prepare(peerKey)
+	if !m.vaultScopeCurrent(scope) {
+		return 0, ErrVaultScanRetired
+	}
 	if err != nil {
 		return 0, err
 	}
-	return m.scanPages(ctx, peerKey, state.WatermarkID, fetch, progress)
+	return m.scanPagesScoped(ctx, peerKey, state.WatermarkID, fetch, progress, scope)
 }
 
 func (m *Manager) vaultHistoryFetcher(peerKey string) (vaultHistoryFetch, error) {
@@ -118,6 +161,13 @@ func (m *Manager) vaultHistoryFetcher(peerKey string) (vaultHistoryFetch, error)
 // page rather than throwing the scan away. The gate's not-before time is kept in
 // the store by the caller, so a restart does not start hammering again.
 func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, fetch func(context.Context, int, int) ([]tg.MessageClass, error), progress func(scanned int)) (int, error) {
+	return m.scanPagesScoped(ctx, peerKey, watermark, fetch, progress, m.vaultScope())
+}
+
+func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark int, fetch vaultHistoryFetch, progress func(scanned int), scope vaultScanScope) (int, error) {
+	if !m.vaultScopeCurrent(scope) {
+		return 0, ErrVaultScanRetired
+	}
 	minID := watermark
 	offsetID := 0
 	newest := watermark
@@ -145,16 +195,30 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		default:
 		}
 
-		if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+		if !m.gate.Wait(func() bool { return ctx.Err() != nil || !m.vaultScopeCurrent(scope) }) {
+			if !m.vaultScopeCurrent(scope) {
+				return scanned, ErrVaultScanRetired
+			}
 			return scanned, ctx.Err()
 		}
 
+		if !m.vaultScopeCurrent(scope) {
+			return scanned, ErrVaultScanRetired
+		}
 		rows, err := fetch(ctx, offsetID, minID)
+		if !m.vaultScopeCurrent(scope) {
+			return scanned, ErrVaultScanRetired
+		}
 		if err != nil {
 			if wait, isFlood := tgerr.AsFloodWait(err); isFlood {
-				m.gate.Note(wait, "scan flood wait")
-				until, _ := m.gate.Until()
-				_ = m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
+				if err := m.vaultScanCommit(scope, func() error {
+					m.gate.Note(wait, "scan flood wait")
+					until, _ := m.gate.Until()
+					_ = m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
+					return nil
+				}); err != nil {
+					return scanned, err
+				}
 				// Same page, after the pause. Losing the scan here would mean
 				// starting the whole channel again.
 				continue
@@ -190,7 +254,7 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			// Keep the parser's source key. Similar spellings are not verified
 			// production identities; confirmed grouping belongs in the separate
 			// exact-document overlay, never in the scanner's source writes.
-			if err := m.st.PutVaultItem(item); err != nil {
+			if err := m.vaultScanCommit(scope, func() error { return m.st.PutVaultItem(item) }); err != nil {
 				return scanned, err
 			}
 			scanned++
@@ -201,14 +265,16 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			return scanned, fmt.Errorf("Telegram did not return an older Vault history page; try again")
 		}
 		if progress != nil {
-			progress(scanned)
+			if err := m.vaultScanCommit(scope, func() error { progress(scanned); return nil }); err != nil {
+				return scanned, err
+			}
 		}
 		// The limit caps the number of rows, not the history. An advancing
 		// short page can have older eligible rows after it. Stop here only
 		// when there can be no integer ID strictly between the two bounds.
 		// The page is committed with the cursor that points past it, so a scan
 		// that dies here resumes at the next page rather than at the top.
-		if err := m.saveResumeCursor(peerKey, lastID, minID, newest); err != nil {
+		if err := m.vaultScanCommit(scope, func() error { return m.saveResumeCursor(peerKey, lastID, minID, newest) }); err != nil {
 			return scanned, err
 		}
 		if lastID-minID == 1 {
@@ -230,7 +296,7 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 	// The watermark and the clear are one commit: a cursor left behind by a
 	// crash between them would start the next scan at a floor the committed
 	// watermark has moved past.
-	if err := m.st.FinishVaultScan(peerKey, newest, scanned, scanCursorKey(peerKey)); err != nil {
+	if err := m.vaultScanCommit(scope, func() error { return m.st.FinishVaultScan(peerKey, newest, scanned, scanCursorKey(peerKey)) }); err != nil {
 		return scanned, err
 	}
 	return scanned, nil

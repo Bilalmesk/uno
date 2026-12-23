@@ -178,6 +178,11 @@ type Manager struct {
 	// store. No general manager mutex is held during this drain.
 	pinCommitBarrier sync.RWMutex
 
+	// Vault scans outlive individual Telegram callbacks. Scope every index,
+	// checkpoint and completion write to the account/run that admitted it.
+	vaultScanEpoch         uint64 // guarded by mu
+	vaultScanCommitBarrier sync.RWMutex
+
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
 	// one view receipt at a time without serializing unrelated requests.
@@ -893,12 +898,15 @@ func (m *Manager) StopForAccount() {
 	m.stop(true)
 	m.pinCommitBarrier.Lock()
 	m.pinCommitBarrier.Unlock()
+	m.vaultScanCommitBarrier.Lock()
+	m.vaultScanCommitBarrier.Unlock()
 }
 
 func (m *Manager) stop(wait bool) bool {
 	m.profileVerified.Store(false)
 	m.mu.Lock()
 	m.pinEpoch++
+	m.vaultScanEpoch++
 	m.pinLookups = nil
 	m.joinReview = nil
 	cancel := m.cancel

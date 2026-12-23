@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"uno/internal/tg"
 )
 
 // A scan that stopped is only a pause when the work up to that point is durable
@@ -64,6 +66,14 @@ func TestVaultScanPausedOnlyForADeadlineWithACheckpoint(t *testing.T) {
 			scan:       context.Background(),
 			err:        context.DeadlineExceeded,
 			want:       true,
+		},
+		{
+			name:       "a retired account cannot be paused even if its deadline expired",
+			checkpoint: true,
+			caller:     context.Background(),
+			scan:       expired(),
+			err:        tg.ErrVaultScanRetired,
+			want:       false,
 		},
 		{
 			name:       "the scan's own expired deadline is a pause whatever the error says",

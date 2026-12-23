@@ -11670,7 +11670,10 @@ function paintComposerControls() {
   send.hidden = recording;
   const units = messageTextUnits($('#composer').value);
   const over = units > MESSAGE_UNIT_LIMIT;
-  send.disabled = capable ? (over || !content) : over;
+  // Nothing to send is nothing to send, whether or not this build can record
+  // a voice note: the capability decides the mic, not whether an empty
+  // composer may be submitted.
+  send.disabled = over || !content;
   send.setAttribute('aria-disabled', String(send.disabled));
   // The editor and the rest of the row step aside for the recording bar.
   for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {

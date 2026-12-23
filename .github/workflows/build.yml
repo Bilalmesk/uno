@@ -2242,11 +2242,15 @@ jobs:
         run: cargo test --locked --manifest-path shell/Cargo.toml
       - name: Build the shell
         run: cargo build --locked --release --manifest-path shell/Cargo.toml
+      # freeze-repair: calls-licence-in-portable-folder
       - name: Bundle the portable folder
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item shell/target/release/uno-shell.exe dist/uno-shell.exe
+          # The MIT notice for the vendored call package travels beside the
+          # binary that carries its code, not only in the source tree.
+          Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
         with:

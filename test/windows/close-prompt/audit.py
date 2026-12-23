@@ -281,6 +281,11 @@ FREEZE_REPAIR = {
     # makes the installer instead of shipping it. Keyed to a marker for the same
     # reason as the entries above: prose is not a key.
     "windows": '# freeze-repair: release-build-carries-no-tags',
+    # The portable folder carries the MIT notice for the vendored call package.
+    # The shell job builds that folder, so the copy belongs in the job that makes
+    # it rather than in a later step that could be reordered away. Keyed to a
+    # marker, like every entry above, because prose is not a key.
+    "shell": '# freeze-repair: calls-licence-in-portable-folder',
 }
 
 # One frozen job carries a reviewed change: the Linux job's test command now

@@ -25,8 +25,21 @@ const historyFloodAttempts = 3
 func (m *Manager) historyRead(ctx context.Context, rpc historyReadRPC, req *tg.MessagesGetHistoryRequest,
 	current func() bool,
 ) (tg.MessagesMessagesClass, error) {
+	scope := m.vaultScope() // account epoch, shared with the account-wipe barrier
 	var lastWait *WaitError
 	for attempt := 0; attempt < historyFloodAttempts; attempt++ {
+		// A pause from a different reader must also be reported promptly if
+		// it extends beyond this request's deadline. No extra RPC is made.
+		until, _ := m.gate.Until()
+		if deadline, ok := ctx.Deadline(); ok && until.After(deadline) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if !current() || !m.vaultScopeCurrent(scope) {
+				return nil, errStaleLinkRead
+			}
+			return nil, &WaitError{D: time.Until(until)}
+		}
 		if !m.gate.Wait(func() bool { return ctx.Err() != nil || !current() }) {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -41,26 +54,17 @@ func (m *Manager) historyRead(ctx context.Context, rpc historyReadRPC, req *tg.M
 		if !throttled {
 			return nil, err
 		}
-		if deadline, ok := ctx.Deadline(); ok && wait.D > time.Until(deadline) {
-			// A wait longer than the time this read has left is not a pause to
-			// take here: report it, so the window can count it down instead of
-			// the request sleeping into its own deadline and failing as if
-			// Telegram had not answered.
-			return nil, wait
-		}
-		if ctx.Err() != nil || !current() {
-			// The view this page belonged to is gone: an account that signed
-			// out or a reader who moved on must not put its throttle on the
-			// gate the next account then waits behind.
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, errStaleLinkRead
+		// Even when the wait exceeds this read's budget, it belongs to the
+		// account. Commit the pause before returning it, so a second reader
+		// or a relaunch cannot immediately hit Telegram again.
+		until, err = m.noteHistoryFlood(ctx, current, scope, wait.D)
+		if err != nil {
+			return nil, err
 		}
 		lastWait = wait
-		m.gate.Note(wait.D, "history flood wait")
-		until, _ := m.gate.Until()
-		_ = m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
+		if deadline, ok := ctx.Deadline(); ok && until.After(deadline) {
+			return nil, &WaitError{D: time.Until(until)}
+		}
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -69,6 +73,40 @@ func (m *Manager) historyRead(ctx context.Context, rpc historyReadRPC, req *tg.M
 		return nil, errStaleLinkRead
 	}
 	return nil, lastWait
+}
+
+// noteHistoryFlood uses the same account epoch/commit barrier as the Vault
+// scanner: logout drains an admitted short write before wiping its store.
+// Check the live view first, then recheck account identity while noting the
+// in-memory pause under the manager lock. Do not hold that lock over SQLite.
+func (m *Manager) noteHistoryFlood(ctx context.Context, current func() bool, scope vaultScanScope, delay time.Duration) (time.Time, error) {
+	var until time.Time
+	err := m.vaultScanCommit(scope, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !current() {
+			return errStaleLinkRead
+		}
+		m.mu.Lock()
+		if ctx.Err() != nil || m.vaultScanEpoch != scope.epoch || m.self != scope.self ||
+			m.state != scope.state || m.logoutCleanup != 0 || (m.runContext != nil && m.runContext.Err() != nil) {
+			m.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return errStaleLinkRead
+		}
+		m.gate.Note(delay, "history flood wait")
+		until, _ = m.gate.Until()
+		m.mu.Unlock()
+		_ = m.st.PutKV(floodKey, strconv.FormatInt(until.Unix(), 10))
+		return nil
+	})
+	if errors.Is(err, ErrVaultScanRetired) {
+		return time.Time{}, errStaleLinkRead
+	}
+	return until, err
 }
 
 // historyFloodWait reports a throttle and how long it asked for, in either of

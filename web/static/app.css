@@ -28,7 +28,6 @@
    without being listed here fails a harness rather than a layout. */
 :where(.notifications-list,
   .folder-list,
-  .folders,
   .chatlist,
   .chat-row-menu,
   .messages,
@@ -833,7 +832,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 
 /* Folders are filters. Keep names, unread counts and the selected marker
    separately legible instead of relying on tint or on the title's direction. */
-.folders { display: flex; gap: 5px; margin-top: 12px; overflow-x: auto; }
+/* The compact rail's chip strip scrolls sideways and draws no bar: a bar under
+   it steals a row from the rail and pushes the selected folder out of the strip
+   the tests measure. It is the one scroller in the app that is hidden on
+   purpose, and scrollbars.js names it. */
+.folders { display: flex; gap: 5px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
+.folders::-webkit-scrollbar { display: none; }
 
 .folders .chip {
   --folder-marker: var(--control-focus, var(--accent));

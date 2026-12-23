@@ -42,10 +42,16 @@ const thumbOf = (colour) => String(colour || '').trim().split(/\s+(?=rgba?\()|(?
   });
 
   check('the app has scrollers to check', scrollers.length > 0, `${scrollers.length} found`);
-  const chunky = scrollers.filter((s) => s.scrollbarWidth !== 'thin');
+  // One scroller draws no bar on purpose: the compact rail's chip strip scrolls
+  // sideways, and a bar under it steals a row from the rail and pushes the
+  // selected folder out of the strip the folder tests measure. It is named here
+  // rather than left to chance - anything else that hides its bar is chunky.
+  const HIDDEN = new Set(['folders']);
+  const hiddenOnPurpose = (s) => s.scrollbarWidth === 'none' && HIDDEN.has(s.selector.replace(/^\./, ''));
+  const chunky = scrollers.filter((s) => s.scrollbarWidth !== 'thin' && !hiddenOnPurpose(s));
   check('every scroller uses the thin scrollbar',
     chunky.length === 0, chunky.map((s) => `${s.selector}=${s.scrollbarWidth}`).join(', '));
-  const shifting = scrollers.filter((s) => !/stable|both-edges/.test(s.gutter || ''));
+  const shifting = scrollers.filter((s) => s.scrollbarWidth !== 'none' && !/stable|both-edges/.test(s.gutter || ''));
   check('every scroller reserves its gutter, so nothing shifts when the bar appears',
     shifting.length === 0, shifting.map((s) => `${s.selector}=${s.gutter || 'auto'}`).join(', '));
   // scrollbar-color is "thumb track": the track must be transparent everywhere,

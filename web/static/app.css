@@ -841,6 +841,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
    purpose, and scrollbars.js names it. */
 .folders { display: flex; gap: 5px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
 .folders::-webkit-scrollbar { display: none; }
+/* The compact strip carries the folder-list class too, so the reserved gutter
+   above landed on it and cost it ten pixels of width: 47px of strip became 37px
+   of content behind 44px chips, the strip started to scroll, and the last chip
+   was pushed past the window edge - which is where the folder menu stopped being
+   reachable. A strip with no bar has no gutter to reserve. */
+#folders { scrollbar-gutter: auto; }
 
 .folders .chip {
   --folder-marker: var(--control-focus, var(--accent));

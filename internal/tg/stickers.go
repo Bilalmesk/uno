@@ -1,0 +1,329 @@
+package tg
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
+)
+
+// Stickers in the composer.
+//
+// The picker lists the packs the account has installed, draws one pack at a
+// time, and sends a sticker the account already owns. Nothing here installs,
+// removes or searches a pack: those are separate jobs with their own failure
+// modes, and the composer is not the place to grow them.
+//
+// The access hash and the file reference never leave the core, the same split
+// custom emoji use: the page asks for a pack by id and for a sticker by
+// document id, and the core holds what Telegram requires to fetch it.
+
+// ErrStickerNotLoaded means the page asked to send a document this process has
+// never listed. The picker lists a pack before it draws it, so the only ways
+// here are a restarted core or a page that invented an id; both are answered by
+// listing the pack again rather than by a request to Telegram that cannot be
+// built.
+var ErrStickerNotLoaded = errors.New("that sticker is not loaded any more, open its pack again")
+
+// ErrNoStickerPreview means a document carries neither a thumbnail nor a
+// picture the page can draw: an animated sticker Telegram sent without a static
+// preview. It is a state, not a failure of the request.
+var ErrNoStickerPreview = errors.New("this sticker has no preview")
+
+// stickerCacheLimit bounds the resolved-document map, the way the custom emoji
+// cache is bounded: an entry is a few hundred bytes, and a session that browses
+// many packs would otherwise keep every one of them for its lifetime.
+const stickerCacheLimit = 4096
+
+// StickerPack is one installed set, as the picker's pack strip draws it.
+type StickerPack struct {
+	ID       int64  `json:"id"`
+	Title    string `json:"title"`
+	Count    int    `json:"count"`
+	Archived bool   `json:"archived,omitempty"`
+}
+
+// stickerInfo turns a sticker document into what the page needs. The thumbnail
+// is named by its size, which is what fileLocation needs to fetch the preview
+// instead of the sticker: a .tgs or a .webm does not draw in an <img>, and
+// downloading a whole animated sticker to fill a 70px cell would be wrong even
+// if it did.
+func stickerInfo(doc *tg.Document) MediaInfo {
+	info := MediaInfo{
+		Kind:       "sticker",
+		DocID:      doc.ID,
+		AccessHash: doc.AccessHash,
+		FileRef:    base64.StdEncoding.EncodeToString(doc.FileReference),
+		DC:         doc.DCID,
+		Size:       doc.Size,
+		Mime:       doc.MimeType,
+	}
+	for _, t := range doc.Thumbs {
+		if kind, _, _, _ := downloadedPhotoSize(t); kind != "" {
+			info.ThumbType = kind
+			break
+		}
+	}
+	for _, a := range doc.Attributes {
+		switch at := a.(type) {
+		case *tg.DocumentAttributeImageSize:
+			info.W, info.H = at.W, at.H
+		case *tg.DocumentAttributeVideo:
+			info.W, info.H = at.W, at.H
+		case *tg.DocumentAttributeSticker:
+			// The emoji is the sticker's own label, and the only name a screen
+			// reader can be given: Telegram titles the pack, never one sticker.
+			info.Alt = at.Alt
+		}
+	}
+	return info
+}
+
+// StickerPacks lists the installed packs in Telegram's own order, which puts
+// the recently used ones first. Empty sets are dropped: a pack with no
+// documents draws as an empty grid, and a tab that opens onto nothing reads as
+// a bug rather than as a pack with nothing in it.
+func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
+	client := m.connectedClient()
+	if client == nil {
+		return nil, ErrUploadOffline
+	}
+	res, err := client.API().MessagesGetAllStickers(ctx, 0)
+	if err != nil {
+		return nil, humanError(err)
+	}
+	var sets []tg.StickerSet
+	switch v := res.(type) {
+	case *tg.MessagesAllStickers:
+		sets = v.Sets
+	case *tg.MessagesAllStickersNotModified:
+		// Telegram answers this to a hash the client sent, and this one always
+		// sends zero, so an empty list here is the honest answer, not an error.
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("Telegram answered the sticker list with %T", res)
+	}
+	out := make([]StickerPack, 0, len(sets))
+	m.stickerMu.Lock()
+	if m.stickerPacks == nil {
+		m.stickerPacks = make(map[int64]int64, len(sets))
+	}
+	for _, s := range sets {
+		if s.Count == 0 {
+			continue
+		}
+		// The pack's access hash stays here, so the page can name a pack by
+		// its id alone.
+		m.stickerPacks[s.ID] = s.AccessHash
+		out = append(out, StickerPack{ID: s.ID, Title: s.Title, Count: s.Count, Archived: s.Archived})
+	}
+	m.stickerMu.Unlock()
+	return out, nil
+}
+
+// Stickers loads one pack's documents and remembers them, so a preview and a
+// send both cost no further request. The result is metadata only: the page asks
+// for the pictures separately, in one budgeted batch.
+func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error) {
+	if setID <= 0 {
+		return nil, errors.New("no sticker pack was named")
+	}
+	m.stickerMu.Lock()
+	hash, known := m.stickerPacks[setID]
+	m.stickerMu.Unlock()
+	if !known {
+		// A page open before the core restarted names a pack this process has
+		// not listed. Listing is one call and answers it.
+		if _, err := m.StickerPacks(ctx); err != nil {
+			return nil, err
+		}
+		m.stickerMu.Lock()
+		hash, known = m.stickerPacks[setID]
+		m.stickerMu.Unlock()
+		if !known {
+			return nil, errors.New("that sticker pack is not installed")
+		}
+	}
+	client := m.connectedClient()
+	if client == nil {
+		return nil, ErrUploadOffline
+	}
+	res, err := client.API().MessagesGetStickerSet(ctx, &tg.MessagesGetStickerSetRequest{
+		Stickerset: &tg.InputStickerSetID{ID: setID, AccessHash: hash},
+		Hash:       0,
+	})
+	if err != nil {
+		return nil, humanError(err)
+	}
+	set, ok := res.(*tg.MessagesStickerSet)
+	if !ok || set == nil {
+		return nil, fmt.Errorf("Telegram answered the sticker pack with %T", res)
+	}
+	out := make([]MediaInfo, 0, len(set.Documents))
+	resolved := make(map[int64]MediaInfo, len(set.Documents))
+	for _, d := range set.Documents {
+		doc, ok := d.(*tg.Document)
+		if !ok || doc == nil || doc.ID == 0 {
+			continue
+		}
+		info := stickerInfo(doc)
+		resolved[doc.ID] = info
+		out = append(out, info)
+	}
+	m.stickerMu.Lock()
+	if m.stickers == nil {
+		m.stickers = make(map[int64]MediaInfo, len(resolved))
+	}
+	if m.stickerSet == nil {
+		m.stickerSet = make(map[int64]int64, len(resolved))
+	}
+	if len(m.stickers)+len(resolved) > stickerCacheLimit {
+		m.stickers = make(map[int64]MediaInfo, len(resolved))
+		m.stickerSet = make(map[int64]int64, len(resolved))
+	}
+	for id, info := range resolved {
+		m.stickers[id] = info
+		m.stickerSet[id] = setID
+	}
+	m.stickerMu.Unlock()
+	return out, nil
+}
+
+// stickerByID answers from the cache the last listed pack filled.
+func (m *Manager) stickerByID(id int64) (MediaInfo, bool) {
+	m.stickerMu.Lock()
+	defer m.stickerMu.Unlock()
+	info, ok := m.stickers[id]
+	return info, ok
+}
+
+// StickerPreview makes sure one sticker's picture is on disk and returns its
+// path and mime. A sticker with a thumbnail is fetched as its thumbnail; a
+// static one without is the picture itself.
+func (m *Manager) StickerPreview(ctx context.Context, id int64) (string, string, error) {
+	info, ok := m.stickerByID(id)
+	if !ok {
+		return "", "", ErrStickerNotLoaded
+	}
+	thumb := info.ThumbType != ""
+	if !thumb && info.Mime != "image/webp" && info.Mime != "image/png" && info.Mime != "image/jpeg" {
+		return "", "", ErrNoStickerPreview
+	}
+	cacheID := fmt.Sprintf("sticker:%d:%s", id, cacheTag(thumb))
+	if path, ok := m.st.MediaPath(cacheID); ok {
+		if _, err := os.Stat(path); err == nil {
+			return path, mimeFor(info, path, thumb), nil
+		}
+	}
+	dir := filepath.Join(m.dir, "stickers")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	ext := extFor(info)
+	if thumb {
+		// A thumbnail is a picture in its own right, and its format follows
+		// the bytes rather than the document: mimeFor detects it on the way
+		// out, so the extension here only has to be unique per sticker.
+		ext = ".thumb"
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%d%s", id, ext))
+	if err := m.downloadSticker(ctx, info, path, thumb); err != nil {
+		// A file reference expires, and the cached document then keeps a dead
+		// one: list its pack again once, the way a stale preview is refreshed.
+		m.stickerMu.Lock()
+		setID := m.stickerSet[id]
+		m.stickerMu.Unlock()
+		if setID == 0 {
+			return "", "", humanError(err)
+		}
+		if _, rerr := m.Stickers(ctx, setID); rerr != nil {
+			return "", "", humanError(rerr)
+		}
+		fresh, ok := m.stickerByID(id)
+		if !ok {
+			return "", "", humanError(err)
+		}
+		if derr := m.downloadSticker(ctx, fresh, path, thumb); derr != nil {
+			return "", "", humanError(derr)
+		}
+		info = fresh
+	}
+	mime := mimeFor(info, path, thumb)
+	var size int64
+	if st, serr := os.Stat(path); serr == nil {
+		size = st.Size()
+	}
+	_ = m.st.SetMediaPath(cacheID, path, mime, size)
+	return path, mime, nil
+}
+
+// downloadSticker fetches one resolved document, or its thumbnail, to path.
+func (m *Manager) downloadSticker(ctx context.Context, info MediaInfo, path string, thumb bool) error {
+	loc, err := fileLocation(info, thumb)
+	if err != nil {
+		return err
+	}
+	build, err := m.mediaDownloader()
+	if err != nil {
+		return err
+	}
+	builder, err := build(loc)
+	if err != nil {
+		return err
+	}
+	if _, err := builder.ToPath(ctx, path); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SendSticker sends a sticker the account already owns, by document id. The
+// document is the one Telegram holds: nothing is uploaded, so the request is a
+// reference to it, and the reference has to be the current one. That is why a
+// document this process has not listed is refused with ErrStickerNotLoaded
+// instead of being guessed at.
+func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, silent bool) (store.Message, error) {
+	if docID <= 0 {
+		return store.Message{}, errors.New("no sticker was chosen")
+	}
+	info, ok := m.stickerByID(docID)
+	if !ok {
+		return store.Message{}, ErrStickerNotLoaded
+	}
+	client := m.connectedClient()
+	if client == nil {
+		return store.Message{}, ErrUploadOffline
+	}
+	ip, err := m.messagePeer(peerKey)
+	if err != nil {
+		return store.Message{}, err
+	}
+	ref, err := base64.StdEncoding.DecodeString(info.FileRef)
+	if err != nil {
+		return store.Message{}, err
+	}
+	media := &tg.InputMediaDocument{
+		ID: &tg.InputDocument{ID: info.DocID, AccessHash: info.AccessHash, FileReference: ref},
+	}
+	res, err := client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", rand.Int63(), silent))
+	if err != nil {
+		return store.Message{}, humanError(err)
+	}
+	if msg := messageFromUpdates(res); msg != nil {
+		sm := m.cacheMessage(peerKey, msg)
+		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
+		return sm, nil
+	}
+	// The send went through and the answer carried no message: the row says a
+	// sticker went, and the copy Telegram sends later takes its place.
+	stand := `{"sticker_id":` + strconv.FormatInt(docID, 10) + `}`
+	return m.standInMessage(peerKey, rand.Int63(), "", "sticker", stand, 0), nil
+}

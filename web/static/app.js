@@ -2157,54 +2157,30 @@ function folderHasNoRules(folder) {
     folder.exclude_read || folder.exclude_muted);
 }
 
-// The marks handed out to folders whose rules name no meaning: a stable pick
-// each, and no two folders in the rail drawn the same while the palette has
-// room. A hash chooses where a folder starts, and a folder that finds its mark
-// taken moves to the next free one. Deterministic, so the same folders give the
-// same rail on every reload - and it is the rail that has to stop reading as one
-// folder repeated.
+// A folder with no semantic icon gets a stable mark from its own ID. The
+// palette is finite, so marks may repeat; adding, renaming, reordering or
+// choosing a different folder must never recolor an untouched folder.
 const FOLDER_DEFAULT_ICONS = ['folder', 'star', 'work', 'chat', 'bell', 'bookmark', 'heart', 'bolt', 'pin', 'gift'];
 
-function folderHash(id, title) {
+function folderDefaultIcon(id) {
   let hash = 7;
-  for (const ch of (id || '') + '\u0000' + (title || '')) hash = (Math.imul(hash, 31) + ch.codePointAt(0)) >>> 0;
-  return hash;
+  for (const ch of id || '') hash = (Math.imul(hash, 31) + ch.codePointAt(0)) >>> 0;
+  return FOLDER_DEFAULT_ICONS[hash % FOLDER_DEFAULT_ICONS.length];
 }
 
 // What the rail last drew for each folder, so the picker can say which drawing
 // is the folder's own rather than one a person chose.
 let folderDefaults = new Map();
 
-// The drawing for every folder in the rail, decided together because the spread
-// has to know what the folders with a meaning, and the ones a person set by
-// hand, already took. In the order the choice is made: the icon picked here,
-// then the emoticon Telegram synced, then what the folder means, then its mark
-// from the spread, then a plain folder. A custom folder with no icon at all used
-// to be drawn as nothing but its name, which is why a flag or a keycap - neither
-// of which is an Extended_Pictographic, so neither is drawn as text - left a
-// folder looking like a word.
+// In order: the icon picked here, Telegram's synced emoticon, the meaning of
+// the folder's rules, its stable automatic mark, then a plain folder.
 function folderRailGlyphs(tabs) {
   const kinds = tabs.map(([, , , folder]) => folderKind(folder));
   const chosen = tabs.map(([id, title]) => folderIconChoice(id, title));
-  const used = new Set(kinds.filter(Boolean));
-  for (const name of chosen) if (name) used.add(name);
-  const spread = new Map();
-  const unmarked = tabs.map(([id, title, , folder], i) => ({ id, title, folder, kind: kinds[i] }))
-    .filter(({ folder, kind }) => folder && !kind && !folderHasNoRules(folder))
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  for (const { id, title } of unmarked) {
-    const start = folderHash(id, title) % FOLDER_DEFAULT_ICONS.length;
-    let name = FOLDER_DEFAULT_ICONS[start];
-    for (let step = 1; step <= FOLDER_DEFAULT_ICONS.length && used.has(name); step += 1) {
-      name = FOLDER_DEFAULT_ICONS[(start + step) % FOLDER_DEFAULT_ICONS.length];
-    }
-    used.add(name);
-    spread.set(id, name);
-  }
   folderDefaults = new Map(tabs.map(([id, , emoticon, folder], i) => {
     if (!/^telegram:\d+$/.test(id)) return [id, Object.hasOwn(folderIconPaths, id) ? id : ''];
     if (emoticon && /\p{Extended_Pictographic}/u.test(emoticon)) return [id, ''];
-    return [id, kinds[i] || spread.get(id) || 'folder'];
+    return [id, kinds[i] || (folderHasNoRules(folder) ? 'folder' : folderDefaultIcon(id))];
   }));
   return tabs.map(([id, , emoticon], i) => {
     if (chosen[i]) return { name: chosen[i], emoji: '', chosen: true };

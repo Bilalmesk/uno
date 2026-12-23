@@ -10,7 +10,7 @@ const puppeteer = require('puppeteer-core');
 // nothing about what any of them holds. Their meaning is read from the filter's
 // own switches, not from its title, which is whatever language the folder was
 // activated in. A folder whose rules name no meaning still gets a mark of its
-// own from the palette, handed out so two folders do not share one; a folder a
+// own from the palette, stable across other folders' changes; a folder a
 // person has set by hand keeps that drawing, remembered per folder and per
 // profile, and "Use Telegram icon" gives it back. Nothing here ever writes to
 // the Telegram filter.
@@ -41,7 +41,7 @@ const puppeteer = require('puppeteer-core');
     { id: 44, title: 'Groups', groups: true },
     { id: 45, title: 'Channels', broadcasts: true },
     // A folder of its own with no meaning in its rules: two of them have to
-    // come out with two different marks.
+    // exercise two stable marks.
     { id: 40, title: 'Shared', include: ['user:1'] },
     { id: 47, title: 'Family', include: ['user:2'] },
     // A flag is not an Extended_Pictographic, so it is not drawn as text: the
@@ -213,6 +213,32 @@ const puppeteer = require('puppeteer-core');
       await page.click('#folder-menu [data-folder-action="icon"]');
       await page.waitForSelector('#folder-icon[open]');
     };
+
+    // An unrelated choice must not reshuffle automatic marks, even if it
+    // uses the exact icon of a neighboring folder. Reload and rename that
+    // untouched folder as well: neither changes its ID or its meaning.
+    const initialFamily = (await iconOf(page, 'telegram:47')).svg;
+    assert.ok(initialFamily, 'the untouched folder has an automatic mark');
+    await openPicker('telegram:43');
+    await page.click(`#folder-icon-grid [data-icon="${initialFamily}"]`);
+    assert.equal((await iconOf(page, 'telegram:43')).svg, initialFamily, 'the chosen mark is applied');
+    assert.equal((await iconOf(page, 'telegram:47')).svg, initialFamily, 'another choice cannot reshuffle a default');
+    await page.keyboard.press('Escape');
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#folders [data-folder="telegram:47"]');
+    assert.equal((await iconOf(page, 'telegram:47')).svg, initialFamily, 'the default survives reload');
+    filters = filtersFor().map(folder => folder.id === 47 ? { ...folder, title: 'العائلة Family links' } : folder);
+    await page.evaluate(() => handleEvent('folders', null));
+    await page.waitForFunction(() => document.querySelector('[data-folder="telegram:47"]')?.title === 'العائلة Family links');
+    assert.equal((await iconOf(page, 'telegram:47')).svg, initialFamily, 'renaming without changing rules retains its mark');
+    await openPicker('telegram:43');
+    await page.click('#folder-icon-telegram');
+    assert.equal((await iconOf(page, 'telegram:43')).svg, 'bot', 'semantic icon returns on reset');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#folder-icon').open);
+    filters = filtersFor();
+    await page.evaluate(() => handleEvent('folders', null));
+    await page.waitForFunction(() => document.querySelector('[data-folder="telegram:47"]')?.title === 'Family');
 
     await openPicker('telegram:40');
     const grid = await page.$$eval('#folder-icon-grid [data-icon]', (els) => els.map((el) => el.dataset.icon));

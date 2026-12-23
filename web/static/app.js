@@ -174,6 +174,7 @@ const AR = {
   'Some selected chats were no longer available.': 'لم تعد بعض المحادثات المحددة متاحة.',
 
   'Telegram could not read this folder link.': 'تعذّر على تيليجرام قراءة رابط هذا المجلد.',
+  'This folder link is not available any more.': 'رابط هذا المجلد لم يعد متاحًا.',
   '{n} members': '{n} عضوًا', '{n} subscribers': '{n} مشتركًا',
   'contact': 'جهة اتصال',
 
@@ -15636,6 +15637,11 @@ const linkConfirmations = {
   install_pack: 'Install this Telegram sticker or emoji pack?',
 };
 const inviteJoinFailed = 'Could not confirm the join. Check your chats before trying again.';
+// The core's own sentence for a folder link that has nothing left to join. It
+// is matched, not printed blind: a link that is gone has to stop the dialog
+// offering to add anything, which is what it did while the reason was only a
+// toast that vanished.
+const folderLinkGone = 'This folder link is not available any more.';
 const inviteErrors = new Set([
   'Telegram could not check this invite.',
   'This Telegram invite is invalid or has expired.',
@@ -15870,6 +15876,13 @@ function folderAddCanOpen(view) {
 function folderAddSync() {
   const view = folderAdd;
   if (!view) return;
+  if (view.dead) {
+    // The link is gone: nothing to count, nothing to select, nothing to add.
+    $('#folder-add-count').hidden = true;
+    $('#folder-add-toggle').hidden = true;
+    $('#folder-add-submit').hidden = true;
+    return;
+  }
   const rows = folderAddRows();
   const chosen = folderAddSelected();
   const total = rows.length;
@@ -15999,7 +16012,20 @@ async function submitFolderAdd(event) {
   } catch (err) {
     if (folderAdd !== view || !view.current()) return;
     view.sent = false;
-    status.textContent = t(err?.message || 'Could not add this folder. Try again.');
+    const reason = String(err?.message || '');
+    if (reason === folderLinkGone) {
+      // The link died between the preview and this request. The reason stays on
+      // screen in the dialog, and the dialog stops offering to add anything:
+      // there is nothing left to add, and a toast that vanishes left the offer
+      // standing.
+      view.dead = true;
+      $('#folder-add-list').replaceChildren();
+      status.textContent = t(folderLinkGone);
+      status.setAttribute('data-error', '');
+      folderAddSync();
+      return;
+    }
+    status.textContent = t(reason || 'Could not add this folder. Try again.');
     status.setAttribute('data-error', '');
     folderAddSync();
   }

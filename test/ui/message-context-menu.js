@@ -156,8 +156,13 @@ const puppeteer = require('puppeteer-core');
         window.addEventListener('contextmenu', e => { window.nativeSelectedText = !e.defaultPrevented; }, {once:true});
       });
       await page.click(bubble, {button:'right'});
-      assert.equal(await page.evaluate(() => window.nativeSelectedText), true,
-        'a real right-click over selected text keeps the native menu');
+      // The shell turns the engine's menus off (AreDefaultContextMenusEnabled),
+      // so a right-click has to be answered here or the selection gets no menu
+      // at all in the app. The menu carries Copy for the selection itself.
+      assert.equal(await page.evaluate(() => window.nativeSelectedText), false,
+        'a right-click over selected text is answered by the app, not the engine');
+      await page.waitForSelector('#surface-menu [data-surface-action="copy"]', {visible:true});
+      await page.keyboard.press('Escape');
       await page.evaluate(() => getSelection().removeAllRanges());
 
       const nativeContext = async selector => {
@@ -171,7 +176,15 @@ const puppeteer = require('puppeteer-core');
         assert.equal(await page.$eval(menu, el => el.hidden), true);
       };
       await nativeContext('#composer');
-      await nativeContext('.msg[data-id="408"] .body a');
+      // The shell turns the engine's menus off, so a link in a message is
+      // answered by the app's own menu: Open, Copy link, Open in browser.
+      await page.$eval('.msg[data-id="408"] .body a', el => el.scrollIntoView({block:'center'}));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.click('.msg[data-id="408"] .body a', {button:'right'});
+      await page.waitForSelector('#surface-menu [data-surface-action="copy"]', {visible:true});
+      assert.deepEqual(await page.$$eval('#surface-menu [data-surface-action]', els => els.map(el => el.dataset.surfaceAction)),
+        ['open', 'copy', 'browser'], 'a link is answered by the app: Open, Copy link, Open in browser');
+      await page.keyboard.press('Escape');
 
       const more = '.msg[data-id="411"] .msg-more';
       const menuReady = async () => {

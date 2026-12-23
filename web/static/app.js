@@ -818,6 +818,7 @@ Object.assign(AR, {
   'No scheduled messages in this chat.': 'لا توجد رسائل مجدولة في هذه المحادثة.',
   'Could not load scheduled messages. Try refreshing.': 'تعذّر تحميل الرسائل المجدولة. حاول التحديث.',
   'Copy chat name': 'نسخ اسم المحادثة', 'Save image': 'حفظ الصورة', 'Save sticker': 'حفظ الملصق',
+  'Save video': 'حفظ الفيديو', 'Could not save the video.': 'تعذّر حفظ الفيديو.',
   'Could not save the image.': 'تعذّر حفظ الصورة.', 'Photo saved.': 'تم حفظ الصورة.', 'Sticker saved.': 'تم حفظ الملصق.',
   'Close sticker': 'إغلاق الملصق',
   'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
@@ -4487,7 +4488,7 @@ let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
-  forward: 'Forward', copy: 'Copy text', save_media: 'Save image', copy_image: 'Copy image' };
+  forward: 'Forward', save_media: 'Save image' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
@@ -4519,11 +4520,10 @@ function messageLinkFor(message) {
 
 function messageMenuActions(row, message) {
   const actions = ['reply', 'react', 'forward'];
-  // The text of a message is what most people right-click for, and a photo
-  // carries the two actions a photo has. Both already exist on the hover pill;
-  // the menu is where a person looks for them.
-  if (typeof message.text === 'string' && message.text.trim()) actions.push('copy');
-  if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media', 'copy_image');
+  // A photo carries the one action a photo has that is not the clipboard:
+  // saving it to a file. It already exists on the hover pill; the menu is where
+  // a person looks for it.
+  if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
   // Don't add clipboard actions: the cache doesn't retain Telegram's
   // content-protection flags. The existing editor still checks Telegram on save.
   // A media message's text is its caption, and Telegram edits captions through
@@ -4743,14 +4743,9 @@ function bindMessageMenu() {
     }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'forward') startForward(message.msg_id);
-    if (action === 'copy') {
-      navigator.clipboard.writeText(message.text || '')
-        .then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
-    }
-    if (action === 'save_media' || action === 'copy_image') {
+    if (action === 'save_media') {
       const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
-      if (action === 'save_media') saveDataImage(src, message.msg_id);
-      else void copyImageSrc(src);
+      saveDataImage(src, message.msg_id);
     }
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
@@ -17450,6 +17445,27 @@ function saveViewerImage(target) {
 
 /* ---------- the menu every other surface gets ---------- */
 
+// A playing video's file, saved the way a photo is: an anchor the page owns, so
+// the app decides the name and the engine never opens a page of its own.
+function saveVideoFile(src) {
+  if (!src) { toast(t('Could not save the video.'), true); return; }
+  const ext = /^data:video\/([a-z0-9.+-]+)/i.exec(String(src))?.[1] || 'mp4';
+  const link = document.createElement('a');
+  link.href = src;
+  link.download = `uno-video-${Date.now()}.${/^[a-z0-9]+$/i.test(ext) ? ext : 'mp4'}`;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } catch (err) {
+    link.remove();
+    toast(t('Could not save the video.'), true);
+    return;
+  }
+  link.remove();
+  toast(t('Video saved.'));
+}
+
 // WebView2's own menu is off, so a right-click the app does not answer does
 // nothing at all. The specific menus above deliberately pass over a link, a
 // photo, a video or voice card and a selection - those are the surfaces a
@@ -17479,6 +17495,11 @@ function surfaceMenuModel(event) {
   }
   const image = event.target instanceof Element ? event.target.closest('img[data-media], .shot img') : null;
   if (image) return { kind: 'image', image, origin: image };
+  // A playing video is a real element in the conversation, and the engine's
+  // menu is off, so without this a right-click on it answers nothing at all.
+  // It gets the one thing the player cannot do for itself: save the file.
+  const player = event.target instanceof Element ? event.target.closest('video') : null;
+  if (player && (player.currentSrc || player.src)) return { kind: 'video', player, origin: player };
   // The conversation behind the messages: the two things it can really do.
   // Paste is the one a person expects there, and Select all only exists when
   // there is something to select.
@@ -17598,6 +17619,12 @@ async function surfaceMenuAction(action) {
     else toast(t('That photo cannot be opened here.'), true);
     return;
   }
+  if (action === 'save' && target.kind === 'video') {
+    const src = target.player.currentSrc || target.player.src;
+    closeSurfaceMenu(true);
+    saveVideoFile(src);
+    return;
+  }
   if (action === 'save') {
     const src = target.image.currentSrc || target.image.src;
     closeSurfaceMenu(true);
@@ -17683,6 +17710,10 @@ function bindSurfaceMenu() {
   document.addEventListener('contextmenu', async event => {
     if (!event.isTrusted || event.defaultPrevented) return;
     if (menu.contains(event.target)) return;
+    // Shift+F10 and the menu key arrive as a contextmenu event too, with no
+    // pointer button behind them. A playing video and its poster own their
+    // keyboard: they keep Space, the arrow keys and their own menu key.
+    if (event.button !== 2 && event.target instanceof Element && event.target.closest('video, audio, .play')) return;
     const model = surfaceMenuModel(event);
     if (!model) return;
     if (model.kind === 'editing') {
@@ -17696,6 +17727,7 @@ function bindSurfaceMenu() {
       ? model.actions.map((action) => [action,
         t(action === 'cut' ? 'Cut' : action === 'copy' ? 'Copy' : action === 'paste' ? 'Paste' : 'Select all'), 'copy'])
       : model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
+      : model.kind === 'video' ? [['save', t('Save video'), 'copy']]
       : model.kind === 'link'
         ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
         : [['view', t('Open in viewer'), 'open'], ['save', t('Save image'), 'copy'], ['copy-image', t('Copy image'), 'copy']];
@@ -17704,7 +17736,7 @@ function bindSurfaceMenu() {
       menuItemMarkup('data-surface-action', action, label, surfaceMenuIcons[icon])).join('');
     menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection'
       : model.kind === 'link' ? 'Link' : model.kind === 'pane' ? 'Conversation'
-        : model.kind === 'editing' ? 'Text field' : 'Photo')}`);
+        : model.kind === 'editing' ? 'Text field' : model.kind === 'video' ? 'Video' : 'Photo')}`);
     menu.hidden = false;
     placePopupMenu(menu, { x: event.clientX, y: event.clientY }, model.origin.getBoundingClientRect());
     focusMenuFirst(menu);

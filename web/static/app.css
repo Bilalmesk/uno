@@ -3,9 +3,11 @@
 
 /* One definition of the scrollbar for the whole app, applied to every element
    rather than to the components we happen to remember. A rule per component is
-   how a corner keeps the chunky default until somebody notices it, so this is
-   written once and a harness checks that every scroller in the app actually
-   gets it.
+   how a corner keeps the chunky default until somebody notices it - and a
+   per-component thumb rule that survives beside this one is worse than either:
+   it is inert in the browsers that honour scrollbar-color, and in one that does
+   not it paints the permanently visible thumb this removes. There are none left,
+   and a harness checks that every scroller in the app actually gets the rule.
 
    The thumb is transparent until something scrolls, so nothing is drawn while
    the list is still; the gutter is reserved whether or not the bar is showing,
@@ -911,7 +913,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   overscroll-behavior: contain;
 }
 .folder-rail .folders::-webkit-scrollbar { display: block; width: 5px; }
-.folder-rail .folders::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
 /* The row spec for the rail, in one place so the next person does not invent a
    fourth alignment. Every row is the same box: one height, one padding, one
    icon slot on a fixed axis, one label that starts at the same edge, and the
@@ -962,7 +963,6 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 #chatlist .row[data-peer] { content-visibility: auto; contain-intrinsic-block-size: auto 48px; }
 .chatlist { flex: 1; overflow-y: auto; padding: 4px 8px 18px; }
 .chatlist::-webkit-scrollbar { width: 8px; }
-.chatlist::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
 
 .row { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center; min-height: 72px; padding: 12px; border-radius: 12px; cursor: pointer; transition: background .14s; position: relative; touch-action: pan-y; }
 .row:hover { background: var(--panel); }
@@ -1152,7 +1152,6 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 
 .messages { flex: 1; min-height: 0; overflow-y: auto; background: var(--chat-bg, var(--bg)); padding: 22px 22px 10px; display: flex; flex-direction: column; gap: 2px; }
 .messages::-webkit-scrollbar { width: 8px; }
-.messages::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
 .load-more { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 14px; }
 
 .divider { display: flex; align-items: center; justify-content: center; margin: 16px 0 10px; }
@@ -2772,13 +2771,6 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 #settings-panel-shortcuts .shortcut-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
 #settings-panel-shortcuts .shortcut-list::-webkit-scrollbar { width: 10px; }
 #settings-panel-shortcuts .shortcut-list::-webkit-scrollbar-track { background: transparent; }
-#settings-panel-shortcuts .shortcut-list::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border-radius: 99px;
-  border: 3px solid transparent;
-  background-clip: padding-box;
-}
-#settings-panel-shortcuts .shortcut-list:hover::-webkit-scrollbar-thumb { background: var(--settings-copy); background-clip: padding-box; }
 .shortcut-row { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
 .shortcut-row:first-child { border-top: 0; }
 .shortcut-row dt { color: var(--text); font-size: 13px; text-align: start; }
@@ -3254,7 +3246,6 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .peer-profile .modal-body { gap: 14px; max-block-size: min(66vh, 680px); overflow: auto;
   }
 .peer-profile .modal-body::-webkit-scrollbar { width: 8px; }
-.peer-profile .modal-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
 .peer-profile-identity { display: flex; align-items: center; gap: 13px; min-inline-size: 0; padding-block-end: 12px; }
 .peer-profile .peer-profile-photo { inline-size: 58px; block-size: 58px; flex: 0 0 58px; font-size: 21px; }
 .peer-profile-identity-text { min-inline-size: 0; }

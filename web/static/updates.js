@@ -109,7 +109,7 @@ const unoUpdates = (() => {
       }
     };
     for (const line of text.split('\n')) {
-      const heading = /^\s*#{1,6}\s+(.+)$/.exec(line);
+      const heading = /^\s*(#{1,6})\s+(.+)$/.exec(line);
       const item = /^\s*[-*]\s+(.+)$/.exec(line);
       if (item) {
         list = list || [];
@@ -117,7 +117,9 @@ const unoUpdates = (() => {
         continue;
       }
       close();
-      if (heading) out.push(`<h2>${inline(heading[1].trim())}</h2>`);
+      // A section title is an h2 and a sub-section an h3, so a heading that only
+      // names the ones under it is not mistaken for an empty section.
+      if (heading) out.push(`<${heading[1].length <= 2 ? 'h2' : 'h3'}>${inline(heading[2].trim())}</${heading[1].length <= 2 ? 'h2' : 'h3'}>`);
       else if (line.trim()) out.push(`<p>${inline(line.trim())}</p>`);
     }
     close();
@@ -161,6 +163,28 @@ const unoUpdates = (() => {
     for (const child of parsed.body.childNodes) {
       const built = safeNode(child, doc, links);
       if (built) fragment.append(built);
+    }
+    // A paragraph whose only content was an image that failed leaves a gap under
+    // the line above it; nothing in it means nothing on the page.
+    for (const block of [...fragment.querySelectorAll('p')]) {
+      if (!block.textContent.trim() && !block.querySelector('img')) block.remove();
+    }
+    // A heading whose section rendered nothing is worse than an absent section:
+    // the section here was a picture that removed itself. The heading goes with
+    // its empty body.
+    const level = (el) => (/^H([1-3])$/.test(el.tagName) ? Number(el.tagName[1]) : 0);
+    for (const heading of [...fragment.querySelectorAll('h2, h3')]) {
+      const next = heading.nextElementSibling;
+      // A deeper heading under it means it has a section, even an empty one.
+      if (next && level(next) > level(heading)) continue;
+      if (!next || level(next) > 0) { heading.remove(); continue; }
+      let body = next;
+      let empty = true;
+      while (body && !level(body)) {
+        if (body.textContent.trim() || body.querySelector('img, a')) { empty = false; break; }
+        body = body.nextElementSibling;
+      }
+      if (empty) heading.remove();
     }
     // A bullet whose whole content was dropped (a script, an address that is not
     // https) leaves nothing to read, so it leaves no empty dot behind either.
@@ -207,7 +231,14 @@ const unoUpdates = (() => {
     if (newer(release.version, activeVersion)) {
       const line = doc.createElement('p');
       line.className = 'notes-installer';
-      line.textContent = t('Installer for this version') + ' · ' + release.version;
+      // It reads as something to press, because it is: the release page is where
+      // the installer lives.
+      const anchor = doc.createElement('a');
+      anchor.href = typeof release.url === 'string' ? release.url : '';
+      anchor.rel = 'noopener noreferrer';
+      anchor.target = '_blank';
+      anchor.textContent = t('Installer for this version') + ' · ' + release.version;
+      line.append(anchor, doc.createTextNode(' ›'));
       fragment.append(line);
     }
 

@@ -63,7 +63,7 @@ const { overflow } = require('./overflow');
     assert.equal(await page.evaluate(() => window.updateTestOpened), '', 'no automatic opening of the browser');
     await page.click('#update-notice-open');
     await page.waitForSelector('#update-details[open]');
-    assert.deepEqual(await page.$$eval('#update-details-notes h2', els => els.map(el => el.textContent)), headingTitles);
+    assert.deepEqual(await page.$$eval('#update-details-notes :is(h2, h3)', els => els.map(el => el.textContent)), headingTitles);
     assert.deepEqual(await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent)), bulletTexts);
     // Nothing outside the whitelist reaches the page, and the address of a link
     // is never part of the sentence: it lives in a row of its own.
@@ -91,14 +91,14 @@ const { overflow } = require('./overflow');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForFunction(() => document.querySelector('#update-notice-title').textContent.includes('Uno was updated'));
     await page.click('#update-notice-open');
-    await page.waitForSelector('#update-details-notes h2');
-    assert.deepEqual(await page.$$eval('#update-details-notes h2', els => els.map(el => el.textContent)), headingTitles);
+    await page.waitForSelector('#update-details-notes :is(h2, h3)');
+    assert.deepEqual(await page.$$eval('#update-details-notes :is(h2, h3)', els => els.map(el => el.textContent)), headingTitles);
     assert.deepEqual(await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent)), bulletTexts);
     assert.equal(await page.$('#update-details-notes script, #update-details-notes img'), null);
     assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
     assert.equal(await page.$eval('#update-details-notes', el => el.querySelectorAll('details, summary').length), 0);
     assert.equal(await page.$eval('#update-details-notes ul:not(.notes-links) li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
-    assert.equal(await page.$$eval('#update-details-notes h2', els => getComputedStyle(els[2]).direction), 'rtl');
+    assert.equal(await page.$$eval('#update-details-notes :is(h2, h3)', els => getComputedStyle(els[2]).direction), 'rtl');
     await page.setViewport({ width: 360, height: 480 });
     const details = await overflow(page, '#update-details');
     assert.equal(details.horizontal, false, JSON.stringify(details));

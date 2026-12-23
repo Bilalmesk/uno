@@ -1902,6 +1902,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 }
 #update-details-notes .notes-links a:hover { background: var(--panel-2); }
 #update-details-notes .notes-installer { color: var(--muted); font-size: 0.9em; }
+#update-details-notes .notes-installer a { color: var(--accent); }
+/* The scroll region ends where the content does, so a line cut by the edge reads
+   as the end of the region rather than as a clipped bug. */
+#update-details-notes { scroll-padding-block-end: 6px; }
 #update-details-notes p, #update-details-notes :is(h2, h3), #update-details-notes ul { margin: 0; }
 #update-details-notes p { white-space: pre-wrap; }
 #update-details-notes :is(h2, h3) {

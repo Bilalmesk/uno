@@ -52,8 +52,11 @@ func TestOutgoingCallCapabilityAndAdmission(t *testing.T) {
 	}
 	m.profileVerified.Store(true)
 	m.setState(StateReady, "")
-	if !capabilityEvent() || !m.Status().Caps["outgoing_calls"] {
-		t.Fatal("ready verified profile lacks calling capability in snapshot or event")
+	if capabilityEvent() != outgoingCallsEnabled || m.Status().Caps["outgoing_calls"] != outgoingCallsEnabled {
+		t.Fatal("ready verified profile's capabilities disagree with build flag")
+	}
+	if m.Status().CallsBuild != outgoingCallsBuild {
+		t.Fatal("ready verified profile lost its call build marker")
 	}
 	if err := st.UpsertPeer(store.Peer{Key: "user:8", Kind: store.KindUser, ID: 8, AccessHash: 32}); err != nil {
 		t.Fatal(err)
@@ -90,6 +93,14 @@ func TestOutgoingCallCapabilityAndAdmission(t *testing.T) {
 	offer, err := window.CreateOffer(nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !outgoingCallsEnabled {
+		// A normal held build must reject even a verified account with a
+		// valid offer, not just a nil/unready fixture.
+		if answer, err := m.StartOutgoingCall(ctx, "held-fixture", "42", "user:8", false, offer.SDP); answer != "" || !errors.Is(err, ErrCallUnavailable) || m.activeOutgoing() != nil {
+			t.Fatalf("held build admitted verified local offer: %q %v", answer, err)
+		}
+		return
 	}
 	for _, id := range []string{"accepted-fixture", "second-fixture"} {
 		// A cancel racing before admission is a harmless no-op. Without

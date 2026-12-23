@@ -1522,7 +1522,7 @@ func (m *Manager) readMessagePage(ctx context.Context, rpc historyReadRPC, peerK
 		limit = 50
 	}
 	refill := m.st.CollectRefillEpoch()
-	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
+	res, err := m.historyRead(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer: ip, OffsetID: before, Limit: limit,
 	}, current)
 	if err != nil {
@@ -1668,7 +1668,7 @@ func (m *Manager) historyAfterPage(ctx context.Context, rpc historyReadRPC, peer
 		afterID = 1
 	}
 	refill := m.st.CollectRefillEpoch()
-	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
+	res, err := m.historyRead(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer: ip, OffsetID: afterID, AddOffset: -limit, Limit: limit, MinID: afterID,
 	}, current)
 	if err != nil {
@@ -1735,7 +1735,7 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 		return nil, err
 	}
 	refill := m.st.CollectRefillEpoch()
-	res, err := readHistoryResponse(ctx, rpc, &tg.MessagesGetHistoryRequest{
+	res, err := m.historyRead(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer: ip, OffsetID: id, AddOffset: -20, Limit: 41,
 	}, current)
 	if err != nil {

@@ -22,11 +22,6 @@ var (
 	errCallPrivate     = errors.New("direct calling unavailable")
 )
 
-// The remote transport's STUN opt-out is covered by the isolated product
-// network test, including a deliberately broken constructor. A real Telegram
-// account/device call is still not part of automated verification.
-const outgoingCallsEnabled = true
-
 // The capability and admission share this check, with m.mu held. A retired
 // connection, incomplete logout or missing account must never expose a dial.
 func (m *Manager) outgoingCallsAvailableLocked() bool {

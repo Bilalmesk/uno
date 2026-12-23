@@ -682,12 +682,18 @@ const AR = {
   'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
+  'Telegram asked us to wait a moment.': 'طلب تيليجرام منّا الانتظار لحظة.',
+  'Telegram is slow to answer.': 'تيليجرام بطيء في الرد.',
+  'Telegram asked us to wait. Showing cached messages.': 'طلب تيليجرام منّا الانتظار. نعرض الرسائل المحفوظة.',
+  'Telegram is slow to answer. Showing cached messages.': 'تيليجرام بطيء في الرد. نعرض الرسائل المحفوظة.',
   'You are not connected.': 'لا يوجد اتصال بالإنترنت.',
   'You are not connected. The unread messages will load when the connection returns.': 'لا يوجد اتصال بالإنترنت. ستُحمّل الرسائل غير المقروءة عند عودة الاتصال.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
+  'Picture in the release notes': 'صورة في ملاحظات الإصدار',
+  'Opens in your browser': 'يُفتح في المتصفح',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
@@ -11018,13 +11024,25 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       return !!hit;
     }
     if (data.refresh_failed) {
-      // The cache was served but Telegram was not reached. With nothing cached
-      // that is a failure to say out loud, not a chat that happens to be empty.
+      // The cache was served and the live page was not. Why it was not decides
+      // what the window says: a view the reader already left says nothing, and
+      // a rate limit or a slow answer is a wait to name, not a failure to
+      // report in red. Only a real fault keeps the error notice.
+      const reason = data.refresh_reason || '';
+      if (reason === 'retired' || reason === 'cancelled') return true;
+      const waited = reason === 'flood_wait';
+      const slow = reason === 'deadline';
       if (!state.messages.length) {
         state.chatEmpty = 'failed';
         state.chatError = '';
-        state.chatDetail = t(offlineNow() ? 'You are not connected.' : 'Telegram did not answer.');
+        state.chatDetail = t(offlineNow() ? 'You are not connected.' :
+          waited ? 'Telegram asked us to wait a moment.' :
+            slow ? 'Telegram is slow to answer.' : 'Telegram did not answer.');
         applyHistory(key, data, changes);
+      } else if (waited) {
+        toast(t('Telegram asked us to wait. Showing cached messages.'));
+      } else if (slow) {
+        toast(t('Telegram is slow to answer. Showing cached messages.'));
       } else {
         toast(t('Showing cached messages. Use Reload history to try again.'), true);
       }

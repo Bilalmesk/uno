@@ -40,6 +40,15 @@ func (m *Manager) historyRead(ctx context.Context, rpc historyReadRPC, req *tg.M
 		if !throttled {
 			return nil, err
 		}
+		if ctx.Err() != nil || !current() {
+			// The view this page belonged to is gone: an account that signed
+			// out or a reader who moved on must not put its throttle on the
+			// gate the next account then waits behind.
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, errStaleLinkRead
+		}
 		lastWait = wait
 		m.gate.Note(wait.D, "history flood wait")
 		until, _ := m.gate.Until()

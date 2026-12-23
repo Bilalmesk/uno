@@ -22,6 +22,7 @@ func TestHistoryPageWaitsOnTheFloodGateInsteadOfFailing(t *testing.T) {
 	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	calls := 0
 	fixture := historyWireFunc(func(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error) {
 		calls++
@@ -42,8 +43,10 @@ func TestHistoryPageWaitsOnTheFloodGateInsteadOfFailing(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("throttled page asked %d times, want the same page once more", calls)
 	}
+	// The walk waited the throttle out, so the pause is behind us by now: what
+	// matters is that it was put on the gate and that it was this read's.
 	until, reason := m.gate.Until()
-	if reason != "history flood wait" || !until.After(time.Now()) {
+	if reason != "history flood wait" || !until.After(start) {
 		t.Fatalf("throttle did not reach the shared gate: %s until %s", reason, until)
 	}
 	if stored, ok := st.GetKV(floodKey); !ok || stored == "" {
@@ -93,5 +96,39 @@ func TestHistoryPageReportsAnUnendingWaitAsAWait(t *testing.T) {
 	}
 	if calls != historyFloodAttempts {
 		t.Fatalf("asked %d times, want the %d-attempt budget", calls, historyFloodAttempts)
+	}
+}
+
+// A throttle that arrives after the reader left, or after the account signed
+// out, belongs to nobody: it must not pause the gate the next account uses, and
+// it must not be stored for a relaunch.
+func TestLateThrottleFromARetiredViewDoesNotReachTheGate(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	// The read is still current when it starts and when its reply lands, and the
+	// account is gone by the time the throttle is handled: exactly the window
+	// where a late wait could leak onto the next account's gate.
+	checks := 0
+	live := func() bool { checks++; return checks <= 2 }
+	calls := 0
+	fixture := historyWireFunc(func(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error) {
+		calls++
+		return nil, tgerr.New(420, "FLOOD_WAIT_30")
+	})
+	_, err := m.readMessagePage(t.Context(), fixture, key, 0, 3, live)
+	if !errors.Is(err, errStaleLinkRead) {
+		t.Fatalf("a retired view's throttle was reported as a page result: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("a retired view asked again %d times", calls)
+	}
+	if until, reason := m.gate.Until(); !until.IsZero() || reason != "" {
+		t.Fatalf("a retired view put %q until %s on the shared gate", reason, until)
+	}
+	if stored, ok := st.GetKV(floodKey); ok && stored != "" {
+		t.Fatalf("a retired view stored its throttle for the next account: %q", stored)
 	}
 }

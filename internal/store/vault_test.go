@@ -21,10 +21,10 @@ func TestRescanningDoesNotDoubleAChannel(t *testing.T) {
 		t.Fatalf("%d rows after a re-scan, want 1", len(items))
 	}
 
-	if err := st.SetScanWatermark("chat:9", 150, 1, false); err != nil {
+	if err := st.FinishVaultScan("chat:9", 150, 1, "vault-scan-cursor:chat:9"); err != nil {
 		t.Fatalf("watermark: %v", err)
 	}
-	if err := st.SetScanWatermark("chat:9", 120, 0, false); err != nil {
+	if err := st.FinishVaultScan("chat:9", 120, 0, "vault-scan-cursor:chat:9"); err != nil {
 		t.Fatalf("watermark backwards: %v", err)
 	}
 	state, _ := st.ScanStateOf("chat:9")
@@ -148,5 +148,47 @@ func TestSeasonEpisodesReturnsOneSeasonAtOneQuality(t *testing.T) {
 	}
 	if got[0].Episode > got[1].Episode {
 		t.Fatal("episodes came back out of order")
+	}
+}
+
+// A finished scan commits its watermark and clears its resume cursor in one
+// transaction. A cursor that outlived its watermark would start the next scan at
+// a floor the committed watermark has moved past; a watermark that outlived its
+// cursor would leave a scan resuming below what it already parsed.
+func TestFinishVaultScanWritesTheWatermarkAndClearsTheCursor(t *testing.T) {
+	st, err := Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const key = "vault-scan-cursor:chat:9"
+	if err := st.PutKV(key, "201:0:300"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishVaultScan("chat:9", 300, 5, key); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.ScanStateOf("chat:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.WatermarkID != 300 || !state.Complete || state.ScannedRows != 5 {
+		t.Fatalf("the finished scan recorded %+v", state)
+	}
+	if raw, ok := st.GetKV(key); ok && raw != "" {
+		t.Fatalf("the cursor outlived the scan that finished: %q", raw)
+	}
+
+	// A later finish cannot lower the watermark, and its rows are added to the
+	// count the channel already has.
+	if err := st.FinishVaultScan("chat:9", 250, 2, key); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.ScanStateOf("chat:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.WatermarkID != 300 || state.ScannedRows != 7 {
+		t.Fatalf("a second finish recorded %+v", state)
 	}
 }

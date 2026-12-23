@@ -448,15 +448,20 @@ func (m *Manager) refreshDialogs(ctx context.Context, reportFailure bool) error 
 	if ctxErr := ctx.Err(); ctxErr != nil && !reportFailure {
 		return ctxErr // No status update from a retired fallback.
 	}
+	// A refresh that found the walk already running is not a failure of the chat
+	// list: the running walk publishes what it finds. Recording it as one put a
+	// "could not load your chats" line in front of a reader whose chats were
+	// there all along.
+	busy := errors.Is(err, ErrDialogSyncBusy)
 	m.mu.Lock()
 	m.lastSyncAt = time.Now().Unix()
-	if err != nil {
+	if err != nil && !busy {
 		m.lastSyncErr = err.Error()
-	} else {
+	} else if err == nil {
 		m.lastSyncErr = ""
 	}
 	m.mu.Unlock()
-	if err != nil && reportFailure {
+	if err != nil && !busy && reportFailure {
 		m.hub.Publish(Event{Type: "notice", Data: map[string]string{
 			"text": "Could not load your chats: " + err.Error(),
 		}})
@@ -470,6 +475,33 @@ func (m *Manager) syncDialogs(ctx context.Context) error {
 		return errors.New("not connected to Telegram")
 	}
 	return m.syncDialogFolders(ctx, client.API())
+}
+
+// ErrDialogSyncBusy is what a refresh returns when the walk already running has
+// not finished in time. It is not a failure of the chat list: the running walk
+// publishes what it finds, so the caller keeps the list it has and asks again.
+var ErrDialogSyncBusy = errors.New("the chat list is already being refreshed")
+
+// beginDialogSync takes the one walk slot, or refuses at once.
+//
+// A caller that cannot have the slot must not wait for it. The request it serves
+// holds one of the eight IPC slots for the whole wait, so eight refreshes queued
+// behind one walk were the entire pool and every other request - including one
+// that needed nothing from Telegram - was answered "busy". A redundant refresh
+// is a request whose answer the reader already has on screen, so the honest
+// answer is the cached list and "refreshing", not a place in a queue behind a
+// walk that may run for a minute on a large account.
+func (m *Manager) beginDialogSync(ctx context.Context) (func(), error) {
+	m.dialogSyncOnce.Do(func() { m.dialogSyncSlot = make(chan struct{}, 1) })
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case m.dialogSyncSlot <- struct{}{}:
+		return func() { <-m.dialogSyncSlot }, nil
+	default:
+		return nil, ErrDialogSyncBusy
+	}
 }
 
 type dialogFolderRPC interface {
@@ -489,8 +521,11 @@ type dialogFolderRPC interface {
 // of the shared one, and the worst case is a redundant walk rather than a
 // chat list that empties because someone navigated away mid-sync.
 func (m *Manager) syncDialogFolders(ctx context.Context, api dialogFolderRPC) error {
-	m.dialogSyncMu.Lock()
-	defer m.dialogSyncMu.Unlock()
+	release, err := m.beginDialogSync(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	folder := func(id int) dialogquery.QueryFunc {
 		return func(ctx context.Context, req dialogquery.Request) (tg.MessagesDialogsClass, error) {
 			r := &tg.MessagesGetDialogsRequest{

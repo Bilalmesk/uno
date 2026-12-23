@@ -1,8 +1,7 @@
 package catalog
 
 import (
-	"strings"
-	"unicode"
+	"uno/internal/titles"
 )
 
 // SeriesKey turns a title into the key that decides whether two posts are the
@@ -17,33 +16,7 @@ import (
 // The key is for grouping only. What a person sees is always the title as it
 // was written, and what is stored as their decision is the match record.
 func SeriesKey(title string) string {
-	var b strings.Builder
-	b.Grow(len(title))
-	for _, r := range title {
-		switch {
-		case unicode.Is(unicode.Mn, r): // harakat and other combining marks
-			continue
-		case r == '\u0640': // tatweel
-			continue
-		case r == 'أ' || r == 'إ' || r == 'آ' || r == 'ٱ':
-			r = 'ا'
-		case r == 'ة':
-			r = 'ه'
-		case r == 'ى':
-			r = 'ي'
-		case r == 'ؤ':
-			r = 'و'
-		case r == 'ئ':
-			r = 'ي'
-		}
-		if unicode.IsPunct(r) || unicode.IsSymbol(r) {
-			b.WriteRune(' ')
-			continue
-		}
-		b.WriteRune(unicode.ToLower(r))
-	}
-	fields := strings.Fields(b.String())
-	return strings.Join(fields, " ")
+	return titles.Key(title)
 }
 
 // SameSeries says whether two titles name the same thing, by key.

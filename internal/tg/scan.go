@@ -138,6 +138,13 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		}
 	}
 
+	// The series the vault already has, so a second copy of an episode joins it
+	// instead of starting a second series. Built once: the work is in the
+	// matching, and the vault only changes under a scan by the scan itself.
+	clusters, err := m.st.VaultSeriesClusters()
+	if err != nil {
+		return 0, err
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -187,6 +194,7 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			if !ok {
 				continue
 			}
+			item.SeriesKey = clusters.Resolve(item.Title)
 			if err := m.st.PutVaultItem(item); err != nil {
 				return scanned, err
 			}

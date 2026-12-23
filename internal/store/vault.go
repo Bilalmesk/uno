@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"uno/internal/titles"
 )
 
 // VaultItem is one thing a channel posted: an episode or a film, at one
@@ -95,6 +97,48 @@ ON CONFLICT(peer_key) DO UPDATE SET
 		return fmt.Errorf("clear the scan cursor: %w", err)
 	}
 	return tx.Commit()
+}
+
+// VaultSeriesClusters is what a scan resolves each parsed post against, so a
+// second copy of an episode joins the series that already exists instead of
+// starting a second one. Built once per scan: the work is in the matching, and
+// the vault does not change under a scan except by the scan itself.
+func (s *Store) VaultSeriesClusters() (*titles.Clusters, error) {
+	names, err := s.VaultSeriesNames()
+	if err != nil {
+		return nil, err
+	}
+	return titles.NewClusters(names), nil
+}
+
+// VaultSeriesNames lists the series the vault already groups rows under, with a
+// spelling a person actually used. A scan resolves each parsed post against
+// these, so a second copy of an episode joins its series instead of starting a
+// new one. One query per scan, not one per post.
+func (s *Store) VaultSeriesNames() ([]titles.Series, error) {
+	rows, err := s.db.Query(`SELECT series_key, title, COUNT(*) AS uses
+FROM vault_items WHERE series_key <> ''
+GROUP BY series_key, title
+ORDER BY series_key, uses DESC, title`)
+	if err != nil {
+		return nil, fmt.Errorf("list vault series: %w", err)
+	}
+	defer rows.Close()
+	var out []titles.Series
+	seen := map[string]bool{}
+	for rows.Next() {
+		var key, title string
+		var uses int
+		if err := rows.Scan(&key, &title, &uses); err != nil {
+			return nil, fmt.Errorf("list vault series: %w", err)
+		}
+		if seen[key] {
+			continue // the most used spelling is already the display title
+		}
+		seen[key] = true
+		out = append(out, titles.Series{Key: key, Title: title})
+	}
+	return out, rows.Err()
 }
 
 // PutVaultItem records one parsed post. Scanning the same message again updates

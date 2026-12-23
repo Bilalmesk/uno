@@ -10214,6 +10214,28 @@ function dropLastRow(id) {
   return true;
 }
 
+// The jump button belongs to the list, so it sits just above whatever is
+// actually below the list: a composer of any height, the join bar, the bot
+// Start card, or nothing at all. A fixed offset cannot know that, so a grown
+// composer covered the button and a hidden one let it float down over the bar
+// underneath - which is the button the reader saw near the profile bar.
+function paintJumpOffset() {
+  const jump = $('#jump');
+  const box = $('#messages');
+  const pane = $('#chat-pane');
+  if (!jump || !box || !pane) return;
+  const paneBottom = pane.getBoundingClientRect().bottom;
+  let top = paneBottom;
+  for (let el = box.nextElementSibling; el; el = el.nextElementSibling) {
+    if (el === jump) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.height < 1) continue;
+    top = rect.top;
+    break;
+  }
+  jump.style.bottom = Math.max(8, Math.round(paneBottom - top) + 12) + 'px';
+}
+
 function scrollToLatest() {
   const box = $('#messages');
   if (!box) return;
@@ -10237,7 +10259,14 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   state.searchTarget = id;
   linkedPostView = linkedPost;
   unreadJumpView = unreadJump;
-  $('#chat-pane').classList.toggle('search-context', id > 0);
+  // A linked post and a cached search result are windows on somebody else's
+  // message: the composer, the jump button and the message actions have no
+  // business there. Landing on your own first unread is not that. It is this
+  // chat at a scroll position, so it keeps the composer - the same class here
+  // used to take the text field away from every group and channel with unread
+  // messages, which is a chat the reader could not answer until they found
+  // Back to latest.
+  $('#chat-pane').classList.toggle('search-context', id > 0 && !unreadJump);
   $('#search-context').hidden = !id;
   $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' :
     unreadJump ? 'First unread message' : 'Cached search result');
@@ -10245,6 +10274,7 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   // An unread jump keeps its own back-to-latest exit, in the chat's language.
   $('#search-latest').textContent = t(unreadJump ? 'Back to latest' : 'Latest messages');
   paintChannelFinalRead();
+  paintJumpOffset();
 }
 
 function linkedPostCurrent(view) {
@@ -11087,7 +11117,7 @@ function appendMessage(msg, edited = false) {
       appendDOM([msg]);
     }
   }
-  if (!atBottom) $('#jump').hidden = false;
+  if (!atBottom) { $('#jump').hidden = false; paintJumpOffset(); }
 }
 
 /* ---------- first conversation with a bot ---------- */
@@ -18206,11 +18236,12 @@ function bindApp() {
       composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
     }
     renderComposerMirror();
+    paintJumpOffset();
   });
   // The textarea also grows by itself when a line wraps or the draft gets a
   // line longer; watching its box covers that, the window and the pane alike.
   if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => renderComposerMirror()).observe(composer);
+    new ResizeObserver(() => { renderComposerMirror(); paintJumpOffset(); }).observe(composer);
   }
   // A click on the list must not take focus out of the composer first, or the
   // caret is gone by the time the click lands.
@@ -18626,6 +18657,7 @@ function bindApp() {
     // the window's edge.
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
     $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+    paintJumpOffset();
     scanVisibleUnread();
   });
   $('#jump').addEventListener('click', () => {
@@ -19359,3 +19391,20 @@ function renderAppearancePreview() {
     <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">12:30</span></div></div>
     <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">12:31</span></div></div>`;
 }
+
+// The scrollbar's thumb is transparent until something scrolls, so a list at
+// rest draws nothing at all. One capture-phase listener on the document sees
+// every scroller in the app, including the ones added later, which is the point
+// of doing it here rather than per component.
+(() => {
+  const root = document.documentElement;
+  let timer = null;
+  document.addEventListener('scroll', () => {
+    root.classList.add('scrolling');
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      root.classList.remove('scrolling');
+    }, 700);
+  }, { capture: true, passive: true });
+})();

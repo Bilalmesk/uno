@@ -167,7 +167,12 @@ type Manager struct {
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
 	// where the chat itself is asked.
-	pinSource pinSource
+	pinSource  pinSource
+	pinLookups map[string]*int // active requests only, guarded by mu
+	// pinGates serializes the banner writes for one chat, so two authoritative
+	// pin writes for the same chat land in the order they arrived without the
+	// store's busy timeout landing on every other caller. Guarded by mu.
+	pinGates map[string]*pinGate
 
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
@@ -177,7 +182,7 @@ type Manager struct {
 	storiesViewMu  sync.Mutex
 	storySource    storiesSource
 
-	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
+	credentialsMu sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	// One chat-list walk at a time, and no queue: a walk holds the slot across
 	// the shared flood gate and the gap between pages, which can be minutes on a
 	// large account, and a refresh that waited for it held an IPC slot the whole
@@ -186,7 +191,7 @@ type Manager struct {
 	// have the slot answers from the cache instead. See beginDialogSync.
 	dialogSyncOnce  sync.Once
 	dialogSyncSlot  chan struct{}
-	credentialsRoot string     // account set root; empty for local-only setup
+	credentialsRoot string // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
 	uploadWait      uploadWaitState    // guarded by mu; only for the client Telegram throttled
@@ -197,6 +202,16 @@ type Manager struct {
 	emojiMu     sync.Mutex
 	emojiFlight sync.Mutex
 	emoji       map[int64]MediaInfo
+
+	// stickerMu guards the three sticker maps. stickers holds the documents
+	// of every pack listed this session, keyed by document id; stickerSet
+	// remembers which pack a document came from, so an expired file reference
+	// can be refreshed by listing that pack again; stickerPacks holds the
+	// access hash of each installed pack, so the page can name one by id.
+	stickerMu    sync.Mutex
+	stickers     map[int64]MediaInfo
+	stickerSet   map[int64]int64
+	stickerPacks map[int64]int64
 
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.
@@ -325,12 +340,12 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:                       m.state,
-		Error:                       m.err,
-		Self:                        m.self,
-		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:                  m.cfg.DeviceName,
+		State:      m.state,
+		Error:      m.err,
+		Self:       m.self,
+		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName: m.cfg.DeviceName,
 		// Voice is on: the destination is bound before the microphone opens, a
 		// note recorded in one chat is never posted into another, and a failed
 		// start releases the device. What that leaves unproven is Telegram's own

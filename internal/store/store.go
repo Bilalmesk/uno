@@ -53,6 +53,11 @@ type Peer struct {
 	Status    string `json:"status"`
 	StatusAt  int64  `json:"status_at"`
 	UpdatedAt int64  `json:"updated_at"`
+	// PhotoKnown says this row states the peer's photo state: it carries a
+	// photo, or it carries an explicit "no photo" (UserProfilePhotoEmpty).
+	// Without it a row that simply did not include the photo cannot be told
+	// from a person who removed theirs, and the old avatar stays drawn.
+	PhotoKnown bool `json:"-"`
 }
 
 // Dialog is one row in the chat list.
@@ -151,6 +156,7 @@ CREATE TABLE IF NOT EXISTS peers (
   phone       TEXT NOT NULL DEFAULT '',
   photo_id    INTEGER NOT NULL DEFAULT 0,
   photo_dc    INTEGER NOT NULL DEFAULT 0,
+  photo_known INTEGER NOT NULL DEFAULT 0,
   bot         INTEGER NOT NULL DEFAULT 0,
   self        INTEGER NOT NULL DEFAULT 0,
   verified    INTEGER NOT NULL DEFAULT 0,
@@ -371,6 +377,7 @@ func Open(path string) (*Store, error) {
 		{"peers", "is_contact", "INTEGER"},
 		{"peers", "is_deleted", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "join_request", "INTEGER NOT NULL DEFAULT 0"},
+		{"peers", "photo_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mentions", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "mute_until", "INTEGER"},
@@ -611,21 +618,22 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
   username    = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.username != '' THEN excluded.username ELSE peers.username END,
   phone       = CASE WHEN excluded.is_deleted = 1 THEN '' WHEN excluded.phone != '' THEN excluded.phone ELSE peers.phone END,
-  -- A photo is only replaced by a row that carries one. Telegram sends
-  -- UserEmpty and ChannelForbidden objects, which have no photo at all, for
-  -- people and channels it is only naming; taking their zero would wipe an
-  -- avatar that is still correct. A person who removes their photo keeps the
-  -- old one here until the peer is dropped: telling "no photo" from "photo not
-  -- included" needs a flag on the write, which is the next step if that shows.
-  photo_id    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_id != 0 THEN excluded.photo_id ELSE peers.photo_id END,
-  photo_dc    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_id != 0 THEN excluded.photo_dc ELSE peers.photo_dc END,
+  -- A photo is replaced only by a row that states the photo state: one that
+  -- carries a photo, or one that says there is none. Telegram sends UserEmpty
+  -- and ChannelForbidden objects, which have no photo field at all, for people
+  -- and channels it is only naming; taking their zero would wipe an avatar that
+  -- is still correct. A person who removes their photo arrives as
+  -- UserProfilePhotoEmpty, which sets photo_known, so the avatar goes with it.
+  photo_id    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_known = 1 THEN excluded.photo_id WHEN excluded.photo_id != 0 THEN excluded.photo_id ELSE peers.photo_id END,
+  photo_dc    = CASE WHEN excluded.is_deleted = 1 THEN 0 WHEN excluded.photo_known = 1 THEN excluded.photo_dc WHEN excluded.photo_id != 0 THEN excluded.photo_dc ELSE peers.photo_dc END,
+  photo_known = CASE WHEN excluded.photo_known = 1 THEN 1 ELSE peers.photo_known END,
   bot         = excluded.bot,
   self        = excluded.self,
   verified    = excluded.verified,
@@ -639,7 +647,7 @@ ON CONFLICT(key) DO UPDATE SET
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
+		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
 	if err != nil {
 		return false, err
 	}
@@ -691,9 +699,16 @@ INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, re
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key) DO UPDATE SET
   pinned = excluded.pinned,
-  unread = excluded.unread,
+  -- A page fetched before a message arrived must not reset the badge to the
+  -- count it saw: the message is still unread. A snapshot at or past the
+  -- newest message we hold is authoritative and may lower the count, which is
+  -- how a read on another device reaches this cache. An older one may only
+  -- raise it.
+  unread = CASE WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
+                THEN MAX(dialogs.unread, excluded.unread) ELSE excluded.unread END,
   unread_mark = excluded.unread_mark,
-  unread_mentions = excluded.unread_mentions,
+  unread_mentions = CASE WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
+                THEN MAX(dialogs.unread_mentions, excluded.unread_mentions) ELSE excluded.unread_mentions END,
   mute_until = excluded.mute_until,
   top_message = CASE WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
   folder = excluded.folder,
@@ -1167,7 +1182,14 @@ func (s *Store) WipeAccount() error {
 		return fmt.Errorf("wipe account: %w", err)
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services", "join_requests"} {
+	// Every table that holds one account's own data, not only the chat cache.
+	// The Vault index and the download queue are the account's private
+	// messages too: a listing that survives a sign-out names posts from a
+	// channel the next person on this machine cannot even open. Duplicate rows
+	// go before the groups they reference.
+	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services", "join_requests",
+		"vault_duplicate_members", "vault_duplicate_verified", "vault_duplicate_slot_generation", "vault_duplicate_groups",
+		"vault_matches", "vault_items", "vault_scans", "downloads"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}
@@ -1326,28 +1348,30 @@ func (s *Store) SetDialogPinnedMessage(peerKey string, msgID int) error {
 	return err
 }
 
-// ClearDialogPinIfListed clears the banner only when the update actually
-// unpins its message. Telegram may unpin another message in the same chat.
-func (s *Store) ClearDialogPinIfListed(peerKey string, ids []int) (bool, error) {
+// DialogPinIfListed reads the banner without changing it.
+func (s *Store) DialogPinIfListed(peerKey string, ids []int) (int, error) {
 	var pinned int
 	err := s.db.QueryRow(`SELECT pinned_message FROM dialogs WHERE peer_key = ?`, peerKey).Scan(&pinned)
 	if err == sql.ErrNoRows {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil || pinned == 0 {
-		return false, err
+		return 0, err
 	}
 	for _, id := range ids {
-		if id != pinned {
-			continue
+		if id == pinned {
+			return pinned, nil
 		}
-		// A concurrent pin must survive even if it arrived after the read.
-		res, err := s.db.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, pinned)
-		if err != nil {
-			return false, err
-		}
-		n, err := res.RowsAffected()
-		return n == 1, err
 	}
-	return false, nil
+	return 0, nil
+}
+
+// CompareDialogPin replaces only the banner observed before the lookup.
+func (s *Store) CompareDialogPin(peerKey string, observed, remaining int) (bool, error) {
+	res, err := s.db.Exec(`UPDATE dialogs SET pinned_message = ? WHERE peer_key = ? AND pinned_message = ?`, remaining, peerKey, observed)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }

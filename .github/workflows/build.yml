@@ -2279,7 +2279,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: uno-shell
-          path: dist/uno-shell.exe
+          # The notice travels with the binary here too: an artifact that carries
+          # the executable and not its licence is the same gap one layer down.
+          path: |
+            dist/uno-shell.exe
+            dist/LICENSE-calls.txt
           retention-days: 7
 
 

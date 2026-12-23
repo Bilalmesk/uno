@@ -1,0 +1,36 @@
+name: strings
+
+# A cancelled run erases the only harness verdict. build.yml cancels the whole
+# pull-request run on every push, so a superseded head has no harness result at
+# all: on 9064cae9 the interface job was cancelled at its "Run the interface
+# harnesses" step while test/ui/arabic-strings.js was failing 4/5 by hand, and
+# the only green on that head was a CodeQL run named after the pull request.
+# This check never cancels, and the group is one per head rather than one per
+# pull request: GitHub keeps a single pending run per group and a later arrival
+# replaces it, so a per-pull-request group would still drop the verdict for a
+# head pushed while another was queued. Per head, every head that reaches this
+# workflow keeps its own run. A pull request opened from a fork never fires the
+# push event here, so its head is covered by the pull_request run alone.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  strings:
+    name: Every string the page shows has an Arabic entry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The harness reads the page and the Arabic table out of the tree. No
+      # browser, no fixture, no dependencies: a few hundred milliseconds.
+      - run: node test/ui/arabic-strings.js

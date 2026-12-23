@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -39,6 +40,13 @@ func (m *Manager) historyRead(ctx context.Context, rpc historyReadRPC, req *tg.M
 		wait, throttled := historyFloodWait(err)
 		if !throttled {
 			return nil, err
+		}
+		if deadline, ok := ctx.Deadline(); ok && wait.D > time.Until(deadline) {
+			// A wait longer than the time this read has left is not a pause to
+			// take here: report it, so the window can count it down instead of
+			// the request sleeping into its own deadline and failing as if
+			// Telegram had not answered.
+			return nil, wait
 		}
 		if ctx.Err() != nil || !current() {
 			// The view this page belonged to is gone: an account that signed

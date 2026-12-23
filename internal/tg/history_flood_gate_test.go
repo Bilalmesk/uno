@@ -132,3 +132,35 @@ func TestLateThrottleFromARetiredViewDoesNotReachTheGate(t *testing.T) {
 		t.Fatalf("a retired view stored its throttle for the next account: %q", stored)
 	}
 }
+
+// A wait longer than the read has left is reported at once instead of slept
+// into the deadline: three attempts bound the requests, not the waiting.
+func TestAWaitLongerThanTheReadHasLeftIsReportedAtOnce(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	fixture := historyWireFunc(func(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error) {
+		calls++
+		return nil, tgerr.New(420, "FLOOD_WAIT_3600")
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := m.readMessagePage(ctx, fixture, key, 0, 3, func() bool { return true })
+	var wait *WaitError
+	if !errors.As(err, &wait) {
+		t.Fatalf("an hour-long wait was not reported as a wait: %v", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("an hour-long wait was slept for %s instead of reported", took)
+	}
+	if calls != 1 {
+		t.Fatalf("asked %d times for a wait that outlasts the read", calls)
+	}
+	if until, reason := m.gate.Until(); !until.IsZero() || reason != "" {
+		t.Fatalf("a wait that was never taken was put on the gate: %q until %s", reason, until)
+	}
+}

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -62,10 +64,25 @@ func (s *Store) ScanStateOf(peerKey string) (ScanState, error) {
 	st.PeerKey = peerKey
 	err := s.db.QueryRow(`SELECT watermark_id, scanned_at, scanned_rows, complete FROM vault_scans WHERE peer_key = ?`, peerKey).
 		Scan(&st.WatermarkID, &st.ScannedAt, &st.ScannedRows, &st.Complete)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil // never scanned is not an error
 	}
-	return st, nil
+	return st, err
+}
+
+// ScanStateAndCursor reads the watermark and its unfinished cursor in one
+// SQLite statement. Separate reads could straddle FinishVaultScan's commit.
+func (s *Store) ScanStateAndCursor(peerKey, cursorKey string) (ScanState, string, error) {
+	st := ScanState{PeerKey: peerKey}
+	var raw string
+	err := s.db.QueryRow(`
+SELECT COALESCE(v.watermark_id, 0), COALESCE(v.scanned_at, 0),
+       COALESCE(v.scanned_rows, 0), COALESCE(v.complete, 0),
+       COALESCE((SELECT cursor.v FROM kv AS cursor WHERE cursor.k = ?), '')
+FROM (SELECT 1) AS anchor
+LEFT JOIN vault_scans AS v ON v.peer_key = ?`, cursorKey, peerKey).
+		Scan(&st.WatermarkID, &st.ScannedAt, &st.ScannedRows, &st.Complete, &raw)
+	return st, raw, err
 }
 
 // FinishVaultScan commits a finished scan's watermark and clears its resume

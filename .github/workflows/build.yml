@@ -669,9 +669,12 @@ jobs:
 
           $ok = $true
           if ($proc.ExitCode -ne 0) { Write-Error "quiet uninstall exited with $($proc.ExitCode)"; $ok = $false }
-          foreach ($f in @("uno-shell.exe", "uno.exe")) {
-            if (Test-Path (Join-Path $dir $f)) { Write-Error "$f survived uninstall"; $ok = $false }
-          }
+          # The app's own files are checked after the processes are gone, below: an
+          # executable cannot be removed while it is still open, and the uninstaller
+          # returns before the process it terminated has released its handle. This
+          # step was called a leak twice for that reason - once at 0.1.78 and once on
+          # the 0.1.79 tag build, both times on uno-shell.exe that the harness had
+          # started itself.
           if (Test-Path $entry.PSPath) { Write-Error "the Uno bundle entry survived uninstall"; $ok = $false }
           $shortcuts = @(
             (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Uno\Uno.lnk"),
@@ -743,6 +746,28 @@ jobs:
             Write-Host ("uninstall command returned at {0:HH:mm:ss.fff}, both Uno processes gone at {1:HH:mm:ss.fff}, {2} ms later (polled every 250 ms, so this is an upper bound)" -f `
               $uninstallReturned, $goneAt, [int](($goneAt - $uninstallReturned).TotalMilliseconds))
           }
+          # The app's own files, now that both processes are gone. A file the
+          # uninstaller removed can still be visible for a moment after the process
+          # that held it exits, so this waits for it instead of sampling once.
+          # It has to be able to fail, so the same wait runs on a file the
+          # uninstaller never removes: if that one comes back gone, the check is
+          # blind and the step fails rather than passing on nothing.
+          function Wait-Gone([string]$path, [int]$seconds) {
+            $until = [DateTime]::Now.AddSeconds($seconds)
+            while ([DateTime]::Now -lt $until) {
+              if (-not (Test-Path -LiteralPath $path)) { return $true }
+              Start-Sleep -Milliseconds 250
+            }
+            return -not (Test-Path -LiteralPath $path)
+          }
+          foreach ($f in @("uno-shell.exe", "uno.exe")) {
+            if (-not (Wait-Gone (Join-Path $dir $f) 20)) { Write-Error "$f survived uninstall"; $ok = $false }
+          }
+          $canary = Join-Path $dir "uninstall-canary.txt"
+          if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+          Set-Content -LiteralPath $canary -Value 'a file the uninstaller never removes'
+          if (Wait-Gone $canary 2) { Write-Error "the survived-uninstall check cannot see a file that is still there"; $ok = $false }
+
           if (-not $ok) { exit 1 }
           Write-Host "the uninstall closed both processes, removed the session, and kept the settings"
 

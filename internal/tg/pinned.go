@@ -3,7 +3,6 @@ package tg
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/gotd/td/telegram"
@@ -189,7 +188,9 @@ func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, i
 			m.mu.Unlock()
 			return nil
 		}
-		if strings.HasPrefix(key, "user:") {
+		// Saved Messages keeps its prior semantics. A private peer uses
+		// the same verified lookup, ticket and commit gate as a group.
+		if session.self != nil && key == fmt.Sprintf("user:%d", session.self.ID) {
 			delete(m.pinLookups, key)
 			m.mu.Unlock()
 			return m.commitPinReplacement(ctx, session, key, observed, 0)
@@ -292,6 +293,8 @@ func (m *Manager) pinnedFromChat(ctx context.Context, client *telegram.Client, k
 	}
 	api := client.API()
 	switch p := peer.(type) {
+	case *tg.InputPeerUser:
+		return pinnedFromUser(ctx, api, p)
 	case *tg.InputPeerChat:
 		full, err := api.MessagesGetFullChat(ctx, p.ChatID)
 		if err != nil || full == nil {
@@ -314,4 +317,25 @@ func (m *Manager) pinnedFromChat(ctx context.Context, client *telegram.Client, k
 		return info.PinnedMsgID, true
 	}
 	return 0, false
+}
+
+type privatePinRPC interface {
+	UsersGetFullUser(context.Context, tg.InputUserClass) (*tg.UsersUserFull, error)
+}
+
+// An incomplete cache entry cannot resolve a private peer. Only the matching
+// user's full response can distinguish no pin from an unknown pin.
+func pinnedFromUser(ctx context.Context, api privatePinRPC, peer *tg.InputPeerUser) (int, bool) {
+	if peer == nil || peer.UserID <= 0 || peer.AccessHash == 0 || ctx.Err() != nil {
+		return 0, false
+	}
+	result, err := api.UsersGetFullUser(ctx, &tg.InputUser{UserID: peer.UserID, AccessHash: peer.AccessHash})
+	if err != nil || result == nil || result.FullUser.ID != peer.UserID || ctx.Err() != nil {
+		return 0, false
+	}
+	id := result.FullUser.PinnedMsgID
+	if id < 0 || id > 1<<31-1 {
+		return 0, false
+	}
+	return id, true
 }

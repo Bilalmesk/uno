@@ -1364,27 +1364,6 @@ async function showInlineImage(card, retry = false) {
   const button = $('[data-retry-media]', card);
   if (status) status.textContent = t('Loading preview…');
   if (button) button.hidden = true;
-  // The full picture can take a while, and a flat rectangle in the meantime is a
-  // hole where a picture should be. The message carries a thumbnail, so it is
-  // fetched first, drawn to fill the shaped box under a blur, and replaced by the
-  // full picture when that lands. Where there is no thumbnail, the box stays as
-  // it was: the fill, not a broken image.
-  if (photo && image?.dataset.thumb) {
-    const thumb = await mediaSrc(image.dataset.thumb, false, current, scope);
-    if (!current()) return;
-    if (thumb) {
-      image.src = thumb;
-      image.hidden = false;
-      card.dataset.state = 'thumb';
-      const early = $('.inline-preview-fallback', card);
-      if (early) early.hidden = true;
-      // The picture lives inside the button that opens it, and the button is
-      // hidden until there is something to open. Without this the thumbnail was
-      // drawn into a display:none box and the reader kept looking at the fill.
-      const earlyOpener = $('[data-view-image]', card);
-      if (earlyOpener) earlyOpener.hidden = false;
-    }
-  }
   const video = $('video[data-media]', card);
   const media = video || image;
   const src = await mediaSrc(media.dataset.media, retry, photo ? current : null, scope);
@@ -7726,11 +7705,7 @@ function viewerMediaPath(peer, id, thumb = false, revision = '') {
 function inlineImage(m, kind) {
   const photo = kind === 'photo';
   const info = mediaInfoOf(m);
-  // The row ends at the picture, not at its thumbnail: the thumbnail is asked
-  // for first and drawn under a blur, and the full picture replaces it when it
-  // lands. Only rows near the viewport ask, so a chat full of photos still
-  // fetches nothing until its pictures are on screen.
-  const src = viewerMediaPath(m.peer_key, m.msg_id, false, photo ? m.photo_revision : '');
+  const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
   // When metadata is missing or invalid, keep the bounded CSS ratio for
   // the life of this row. A decoded image fits inside it without cropping.
   // The dimensions belong to the picture, not to the kind of picture: a sticker
@@ -7752,13 +7727,9 @@ function inlineImage(m, kind) {
   const classes = photo
     ? `inline-preview shot shaped${knownRatio ? '' : ' unknown-ratio'}`
     : `inline-preview inline-sticker${knownRatio ? ' shaped' : ''}`;
-  // A photo has a thumbnail next to it, and the thumbnail is what fills the box
-  // while the full picture is on its way. Asking for it costs one small request
-  // and turns the wait from a flat rectangle into the picture, softened.
-  const thumb = photo ? viewerMediaPath(m.peer_key, m.msg_id, true, m.photo_revision) : '';
   return `<div class="${classes}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
-      <img data-media="${esc(src)}"${thumb ? ` data-thumb="${esc(thumb)}"` : ''} alt="" hidden />
+      <img data-media="${esc(src)}" alt="" hidden />
     </button>
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
@@ -16377,7 +16348,7 @@ function viewerPhotoPreview(target) {
   if (target.kind !== 'photo' || !target.revision || target.ttl || target.deleted || target.noforwards) return '';
   const node = $(`#messages .msg[data-id="${target.id}"] .shot[data-state="ready"] img[data-media]`);
   if (!node || node.hidden || !node.complete || !node.naturalWidth || node.dataset.photoScope !== target.scope ||
-      node.dataset.media !== viewerMediaPath(target.peer, target.id, false, target.revision)) return '';
+      node.dataset.media !== viewerMediaPath(target.peer, target.id, true, target.revision)) return '';
   return node.getAttribute('src') || '';
 }
 
@@ -16395,6 +16366,11 @@ async function loadViewerImage(target, retry = false) {
     if (preview) img.src = preview;
     else img.removeAttribute('src');
     img.hidden = !preview;
+    // The first frame is the row's thumbnail, blown up to the stage: softened,
+    // so the wait reads as that photo arriving rather than as a small one
+    // stretched. The picture itself replaces it below, and the blur goes with it.
+    if (preview) box.dataset.preview = 'thumb';
+    else delete box.dataset.preview;
     const { w, h } = mediaInfoOf(row);
     target.fit = preview && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
     reclampViewerZoom();
@@ -16416,6 +16392,7 @@ async function loadViewerImage(target, retry = false) {
   if (!currentViewerMessage(target)) { refreshOpenViewer(); return; }
   if (!src) {
     box.dataset.state = 'failed';
+    delete box.dataset.preview;
     feedback.hidden = false;
     status.textContent = t('Full image unavailable');
     retryButton.hidden = target.ttl || target.deleted;
@@ -16425,6 +16402,7 @@ async function loadViewerImage(target, retry = false) {
   img.src = src;
   img.hidden = false;
   box.dataset.state = 'ready';
+  delete box.dataset.preview;
   reclampViewerZoom();
   if (document.activeElement === retryButton) $('#viewer-close').focus();
   status.textContent = '';

@@ -39,7 +39,7 @@ const MESSAGES = [
   media(803, 'sticker', { mime: 'image/webp', size: 9000 }),
   // A photo with its own dimensions. Its thumbnail is served at once and its
   // full picture is held back, so the state between the two can be looked at.
-  media(804, 'photo', { mime: 'image/jpeg', size: 9000, w: 640, h: 480 }),
+  { ...media(804, 'photo', { mime: 'image/jpeg', size: 9000, w: 640, h: 480 }), photo_revision: 'rev-804' },
 ];
 
 // The smallest real PNG: enough for the page to decode, so the thumbnail path is
@@ -58,6 +58,7 @@ const DIALOG = {
 function serve() {
   const heldFull = [];
   let holdOnly = null;
+  const requests = [];
   const json = (res, obj) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(obj));
@@ -79,6 +80,7 @@ function serve() {
     // The thumbnail is served; the full picture is held, so the row stays in the
     // state under test - the one between the message and its bytes.
     if (p === '/api/media-b64') {
+      requests.push(`${url.searchParams.get('id')}:${url.searchParams.get('thumb') === '1' ? 'thumb' : 'full'}`);
       if (url.searchParams.get('thumb') === '1') return json(res, { mime: 'image/png', data: TINY_PNG });
       // Every full picture is held on the first page, so the sticker and gif rows
       // stay in the state before the bytes. On the photo's own page only that
@@ -112,7 +114,7 @@ function serve() {
       res.end(body);
     }
   };
-  return { server, releaseFull, holdOnly: (id) => { holdOnly = id; } };
+  return { server, releaseFull, requests, holdOnly: (id) => { holdOnly = id; } };
 }
 
 (async () => {
@@ -172,14 +174,13 @@ function serve() {
     check('a sticker with no dimensions keeps its card and its words',
       unknown && !unknown.spoken && !unknownShaped, JSON.stringify(unknown));
 
-    // A photo between the message and its bytes: the box is already the photo's
-    // shape, and the thumbnail is in it, softened, with no words over it. The
-    // flat fill is what this replaces, so its absence is part of the check.
-    // Its own page, with only that photo's full picture held: the media queue
-    // runs two requests at a time, and a held sticker ahead of it would keep the
-    // thumbnail from ever being asked for.
+    // A photo's row holds the thumbnail and stops there. Opening it is what asks
+    // for the picture itself, and the viewer draws the thumbnail it already has,
+    // softened, until the picture lands. Fifty photos in a channel therefore cost
+    // fifty thumbnails, not fifty full-size pictures.
     await page.close();
     app.holdOnly('804');
+    app.requests.length = 0;
     const photoPage = await browser.newPage();
     photoPage.setDefaultTimeout(8000);
     await photoPage.setCacheEnabled(false);
@@ -187,49 +188,75 @@ function serve() {
     await photoPage.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
     await photoPage.waitForSelector('.msg[data-id="804"]');
     await sleep(900);
-    const waiting = await photoPage.evaluate(() => {
+
+    const rowAsks = app.requests.filter((ask) => ask.startsWith('804:'));
+    check('a photo row asks for the thumbnail and never for the picture itself',
+      rowAsks.length === 1 && rowAsks[0] === '804:thumb', JSON.stringify(rowAsks));
+
+    const row = await photoPage.evaluate(() => {
       const card = document.querySelector('.msg[data-id="804"] .inline-preview');
       const img = card ? card.querySelector('img[data-media]') : null;
-      const fallback = card ? card.querySelector('.inline-preview-fallback') : null;
-      const status = card ? card.querySelector('.inline-preview-status') : null;
-      const sr = status ? status.getBoundingClientRect() : { width: 0, height: 0 };
       return {
         state: card ? card.dataset.state : null,
         shown: img ? !img.hidden && img.getBoundingClientRect().width > 0 : false,
-        hidden: img ? img.hidden : null,
-        rect: img ? Math.round(img.getBoundingClientRect().width) : null,
-        box: card ? Math.round(card.getBoundingClientRect().width) : null,
         filter: img ? getComputedStyle(img).filter : '',
-        dataURL: img ? (img.getAttribute('src') || '').startsWith('data:') : false,
-        fallbackHidden: fallback ? fallback.hidden : null,
-        spoken: Math.round(sr.width) <= 2 && Math.round(sr.height) <= 2,
       };
     });
-    check('a photo holds its shape with the thumbnail while the full picture is on its way',
-      waiting.state === 'thumb' && waiting.shown && waiting.dataURL, JSON.stringify(waiting));
-    check('the thumbnail is drawn softened rather than as a flat fill',
-      /blur\(/.test(waiting.filter), waiting.filter || 'no filter');
-    check('no words are drawn over the waiting photo',
-      waiting.fallbackHidden === true && waiting.spoken, JSON.stringify(waiting));
+    check('the row draws the thumbnail itself, sharp, in the photo\'s shape',
+      row.state === 'ready' && row.shown && !/blur\(/.test(row.filter), JSON.stringify(row));
 
-    // A picture of it, because the point is what the row looks like while the
-    // picture is still on its way.
+    // The row has to offer the picture before the viewer can open on it, and a
+    // row that never drew one is a failure to report rather than a crash to
+    // throw at whoever reads the log.
+    const openerShown = await photoPage
+      .$eval('.msg[data-id="804"] [data-view-image]', (el) => !el.hidden && el.getBoundingClientRect().width > 0)
+      .catch(() => false);
+    check('the row offers the picture it is holding', openerShown === true, String(openerShown));
+    let opening = null;
+    if (openerShown) {
+      await photoPage.click('.msg[data-id="804"] [data-view-image]');
+      await photoPage.waitForFunction(() => document.querySelector('#viewer').open);
+      await sleep(300);
+      opening = await photoPage.evaluate(() => {
+        const box = document.querySelector('#viewer');
+        const img = document.querySelector('#viewer-img');
+        const status = document.querySelector('#viewer-status');
+        return {
+          open: box.open,
+          preview: box.dataset.preview || '',
+          state: box.dataset.state || '',
+          dataURL: img ? (img.getAttribute('src') || '').startsWith('data:') : false,
+          hidden: img ? img.hidden : null,
+          filter: img && !img.hidden ? getComputedStyle(img).filter : 'hidden',
+          status: status ? (status.textContent || '').trim() : '',
+        };
+      });
+    }
+    check('the viewer opens on the thumbnail it already has, softened',
+      !!opening && opening.open && opening.preview === 'thumb' && opening.dataURL && !opening.hidden &&
+      /blur\(/.test(opening.filter), JSON.stringify(opening));
+    check('the viewer says the picture itself is still on its way',
+      !!opening && opening.state === 'loading' && opening.status !== '', JSON.stringify(opening));
+
+    // A picture of it, because the point is what the opened photo looks like
+    // while the picture itself is still coming.
     await photoPage.screenshot({ path: path.join(process.env.SHOT_DIR || '/tmp', 'media-shapes.png') });
 
     app.releaseFull();
     await sleep(800);
-    const arrived = await photoPage.evaluate(() => {
-      const card = document.querySelector('.msg[data-id="804"] .inline-preview');
-      const img = card ? card.querySelector('img[data-media]') : null;
+    const landed = await photoPage.evaluate(() => {
+      const box = document.querySelector('#viewer');
+      const img = document.querySelector('#viewer-img');
       return {
-        state: card ? card.dataset.state : null,
+        preview: box.dataset.preview || '',
+        state: box.dataset.state || '',
         hidden: img ? img.hidden : null,
         filter: img ? getComputedStyle(img).filter : '',
       };
     });
-    check('the full picture replaces the thumbnail when it lands',
-      arrived.state === 'ready' && arrived.hidden === false && !/blur\(/.test(arrived.filter),
-      JSON.stringify(arrived));
+    check('the picture itself replaces the thumbnail and the blur goes with it',
+      landed.state === 'ready' && landed.preview === '' && landed.hidden === false &&
+      !/blur\(/.test(landed.filter), JSON.stringify(landed));
 
     check('the page threw no errors', errors.length === 0, errors.join(' | '));
     failed = results.some((r) => !r.ok);

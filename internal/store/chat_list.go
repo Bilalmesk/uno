@@ -50,14 +50,18 @@ func (s *Store) PeersByKeys(ctx context.Context, keys []string) (map[string]Peer
 	return found, nil
 }
 
-// HistoryReadMarkers reads only the opened chat. A linked post can have
-// cached messages before the account has a dialog for that peer.
-func (s *Store) HistoryReadMarkers(ctx context.Context, key string) (inbox, outbox int, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT read_inbox, read_outbox FROM dialogs WHERE peer_key = ?", key).Scan(&inbox, &outbox)
+// HistoryReadMarkers reads only the opened chat. A linked post can have no
+// dialog; a live message or pending send can create a placeholder dialog with
+// a default zero. Only a full dialog snapshot or confirmed read proves zero.
+// Positive valid legacy cursors remain usable after the additive migration.
+func (s *Store) HistoryReadMarkers(ctx context.Context, key string) (inbox, outbox int, known bool, err error) {
+	var recorded bool
+	err = s.db.QueryRowContext(ctx, "SELECT read_inbox, read_outbox, read_inbox_known FROM dialogs WHERE peer_key = ?", key).Scan(&inbox, &outbox, &recorded)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, nil
+		return 0, 0, false, nil
 	}
-	return inbox, outbox, err
+	known = err == nil && inbox >= 0 && inbox <= 2147483647 && (recorded || inbox > 0)
+	return inbox, outbox, known, err
 }
 
 // DialogPreviews batches the two lookups previously issued per chat. One

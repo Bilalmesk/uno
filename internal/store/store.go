@@ -174,6 +174,7 @@ CREATE TABLE IF NOT EXISTS dialogs (
   top_message INTEGER NOT NULL DEFAULT 0,
   read_outbox INTEGER NOT NULL DEFAULT 0,
   read_inbox INTEGER NOT NULL DEFAULT 0,
+  read_inbox_known INTEGER NOT NULL DEFAULT 0,
   pinned_message INTEGER NOT NULL DEFAULT 0,
   folder      INTEGER NOT NULL DEFAULT 0,
   order_ts    INTEGER NOT NULL DEFAULT 0
@@ -379,6 +380,7 @@ func Open(path string) (*Store, error) {
 		{"peers", "join_request", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "photo_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
+		{"dialogs", "read_inbox_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mentions", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "mute_until", "INTEGER"},
 		{"downloads", "vault_checkpoint", "BLOB"},
@@ -695,8 +697,8 @@ func (s *Store) Peers() ([]Peer, error) {
 // UpsertDialog stores a chat-list row.
 func (s *Store) UpsertDialog(d Dialog) error {
 	_, err := s.db.Exec(`
-INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until, pinned_message)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until, pinned_message, read_inbox_known)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
 ON CONFLICT(peer_key) DO UPDATE SET
   pinned = excluded.pinned,
   -- A page fetched before a message arrived must not reset the badge to the
@@ -715,6 +717,7 @@ ON CONFLICT(peer_key) DO UPDATE SET
   order_ts = CASE WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
   read_outbox = MAX(dialogs.read_outbox, excluded.read_outbox),
   read_inbox = MAX(dialogs.read_inbox, excluded.read_inbox),
+  read_inbox_known = 1,
   -- A dialog snapshot that never carried a pinned message must not clear one
   -- Telegram has already told us about. Unpinning goes through
   -- SetDialogPinnedMessage, which writes the 0 deliberately.

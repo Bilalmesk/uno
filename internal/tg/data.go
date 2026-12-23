@@ -390,6 +390,11 @@ var ErrPremiumOnly = errors.New("Custom emoji reactions need Telegram Premium.")
 // wrong in exactly the case that matters. Removal needs no premium, so a lapsed
 // account can always take its own custom reaction off.
 func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, emoji string, docID int64) error {
+	// Same as typing: a cached peer answers without a connection, and the next
+	// line used to be a nil client.
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
+	}
 	peer, err := m.inputPeer(peerKey)
 	if err != nil {
 		return err
@@ -2084,6 +2089,12 @@ func (m *Manager) SendTyping(ctx context.Context, peerKey string) error {
 	// anything touches the network.
 	if m.Ghost().HideTyping {
 		return nil
+	}
+	// The peer is in the cache whether or not there is a connection, so this
+	// used to reach the nil client and panic. Refused here instead, with the
+	// same sentence every other send uses.
+	if m.client == nil {
+		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	ip, err := m.inputPeer(peerKey)
 	if err != nil {

@@ -539,6 +539,13 @@ jobs:
           foreach ($f in @("uno-shell.exe", "uno.exe")) {
             if (-not (Test-Path (Join-Path $dir $f))) { Write-Error "$f was not installed"; exit 1 }
           }
+          # freeze-repair: calls-licence-installed
+          # The vendored call package is MIT, and its notice has to be on the
+          # machine beside the code, not only in the source tree. A release that
+          # installs the binaries and not the notice fails here.
+          if (-not (Test-Path (Join-Path $dir "LICENSE-calls.txt"))) {
+            Write-Error "the call package's MIT notice was not installed"; exit 1
+          }
           $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
             Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -like "Uno*" }
           if (-not $entry) { Write-Error "no uninstall entry was registered"; exit 1 }
@@ -2251,6 +2258,7 @@ jobs:
           # The MIT notice for the vendored call package travels beside the
           # binary that carries its code, not only in the source tree.
           Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          if (-not (Test-Path dist/LICENSE-calls.txt)) { Write-Error "the call package's MIT notice is missing from the portable folder"; exit 1 }
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
         with:

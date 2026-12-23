@@ -286,6 +286,10 @@ FREEZE_REPAIR = {
     # it rather than in a later step that could be reordered away. Keyed to a
     # marker, like every entry above, because prose is not a key.
     "shell": '# freeze-repair: calls-licence-in-portable-folder',
+    # The installed payload carries the same notice. The installer job is the one
+    # that sees what actually landed on the machine, so the assertion belongs
+    # there rather than in the job that builds the MSI.
+    "installer": '# freeze-repair: calls-licence-installed',
 }
 
 # One frozen job carries a reviewed change: the Linux job's test command now

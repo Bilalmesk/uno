@@ -137,7 +137,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('.msg[data-id="7703"] .body.missing-text', () => false).catch(() => true), true,
       'a withheld photo is not the old dead line either');
 
-    const service = await page.$eval('.msg[data-id="7704"] .service-label', (el) => el.textContent);
+    const service = await page.$eval('.msg[data-id="7704"] .service-line', (el) => el.textContent);
     assert.equal(service, 'A gift was sent here.', 'a gift service message says a gift was sent');
 
     const pending = await page.$eval('.msg[data-id="7705"]', (row) => ({

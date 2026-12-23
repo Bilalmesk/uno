@@ -1230,6 +1230,14 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
    the message showed a band of the picture rather than the picture. The viewer
    is where a photo opens at full size. */
 .bubble img { max-width: 100%; height: auto; object-fit: contain; }
+/* A service message is a line, not a bubble: small grey centred text with no
+   box, no border and no timestamp, in the conversation's own flow. */
+.msg.service { display: block; padding: 2px 16px; text-align: center; }
+.service-line { display: inline-block; max-inline-size: 100%; color: var(--text-2);
+  font-size: 12px; line-height: 1.5; }
+.service-line .call-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.service-line.call-attention { color: var(--call-attention, var(--danger)); }
+
 /* A service message Uno cannot draw: a card that says what happened. */
 .bubble .service-card { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }
 .bubble .service-card svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

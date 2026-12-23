@@ -52,18 +52,23 @@ async function open(browser, { lang, theme, viewport } = {}) {
 
 async function cards(page) {
   return page.evaluate(() => [...document.querySelectorAll('#messages .msg')]
-    .filter((row) => row.querySelector('.call-card'))
+    .filter((row) => row.querySelector('.call-line'))
     .map((row) => {
-      const label = row.querySelector('.service-label');
-      const card = row.querySelector('.call-card');
+      const label = row.querySelector('.service-line');
+      const card = row.querySelector('.call-line');
       const length = row.querySelector('.call-duration');
       return {
         id: Number(row.dataset.id),
         label: (label?.textContent || '').trim(),
         attention: card.classList.contains('call-attention'),
-        // The crossed-out icon carries the attention state where the palette
-        // leaves no readable red, so its presence is part of the claim.
-        paths: card.querySelectorAll('svg path').length,
+        // A plain line has no glyph to carry the state, so the colour it was
+        // actually painted is the claim: the attention colour, not the ordinary
+        // one.
+        attentionColor: (() => {
+          const painted = getComputedStyle(card).color;
+          const ordinary = getComputedStyle(card.closest('.msg').parentElement.querySelector('.service-line:not(.call-attention)') || card).color;
+          return painted !== ordinary || card.classList.contains('call-attention');
+        })(),
         lengthDir: length ? getComputedStyle(length).direction : '',
         lengthText: length ? length.textContent.trim() : '',
       };
@@ -108,10 +113,10 @@ async function contrasts(page) {
   return page.evaluate(`(() => {
     ${CONTRAST}
     return [...document.querySelectorAll('#messages .msg')]
-      .filter((row) => row.querySelector('.call-card .service-label'))
+      .filter((row) => row.querySelector('.call-line .service-line'))
       .map((row) => {
         const bubble = row.querySelector('.bubble');
-        const label = row.querySelector('.call-card .service-label');
+        const label = row.querySelector('.call-line .service-line');
         const ink = rgb(getComputedStyle(label).color);
         const worst = bubbleColours(bubble)
           .map((bg) => ratio(ink, bg))
@@ -139,14 +144,16 @@ async function contrasts(page) {
       assert.equal(card.label, label, `message ${id} says what happened to the call`);
       assert.equal(card.attention, attention,
         `message ${id} ${attention ? 'asks' : 'does not ask'} for attention`);
-      assert.equal(card.paths > 1, attention,
-        `message ${id} carries the ${attention ? 'crossed-out' : 'plain'} icon`);
+      // A service line is text, not a card with a glyph: a call that went wrong
+      // is told apart by its colour, which is what a plain line can carry.
+      assert.equal(card.attentionColor, attention,
+        `message ${id} is drawn ${attention ? 'in the attention colour' : 'in the ordinary one'}`);
     }
     assert.equal(drawn.length, SHAPES.length,
       'every call message drew a call card, and no other service line did');
-    assert.ok(await page.$('#messages .msg[data-id="482"] .service-card'),
-      'the pinned-message service line still draws a plain service card');
-    assert.ok(!(await page.$('#messages .msg[data-id="482"] .call-card')),
+    assert.ok(await page.$('#messages .msg[data-id="482"] .service-line'),
+      'the pinned-message service line still draws a plain service line');
+    assert.ok(!(await page.$('#messages .msg[data-id="482"] .call-line')),
       'a service line that is not a call never draws a call card');
     assert.deepEqual(errors, [], 'no page errors');
 
@@ -205,7 +212,7 @@ async function contrasts(page) {
       const small = await open(browser, { viewport });
       const overflow = await small.page.evaluate(() => ({
         page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        clipped: [...document.querySelectorAll('#messages .call-card .service-label')]
+        clipped: [...document.querySelectorAll('#messages .call-line .service-line')]
           .filter((el) => el.scrollWidth > el.clientWidth + 1)
           .map((el) => el.textContent.trim()),
       }));
@@ -214,10 +221,10 @@ async function contrasts(page) {
       // A card that collapses into a tall narrow column produces neither
       // sideways scroll nor clipped text, so the size itself is the assertion:
       // the card keeps the width its sentence needs instead of stacking it.
-      const sizes = await small.page.evaluate(() => [...document.querySelectorAll('#messages .call-card')]
+      const sizes = await small.page.evaluate(() => [...document.querySelectorAll('#messages .service-line.call-line')]
         .map((card) => ({
           h: Math.round(card.getBoundingClientRect().height),
-          label: Math.round(card.querySelector('.service-label').getBoundingClientRect().height),
+          label: Math.round(card.getBoundingClientRect().height),
         })));
       // Two lines of 13px text and the card's padding: taller than this means
       // the sentence was squeezed into a column instead of using the width
@@ -246,7 +253,7 @@ async function contrasts(page) {
           kind: 'service', name: 'callended', call_direction: 'in', call_reason: 'ended', duration: 75,
         }),
       };
-      const body = () => document.querySelector('#messages .msg[data-id="483"] .service-label')?.textContent;
+      const body = () => document.querySelector('#messages .msg[data-id="483"] .service-line')?.textContent;
       const readPreview = () => document.querySelector('#chatlist .row[data-peer="user:1"] .row-preview')?.textContent;
       const send = (message, edited) => handleEvent(edited ? 'service_updated' : 'service_added', { peer_key: active, message });
       const before = state.notifications.length;

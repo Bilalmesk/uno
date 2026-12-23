@@ -437,11 +437,9 @@ func (m *Manager) setState(s State, errMsg string) {
 		// transitions there is no way to tell how often that happened, or
 		// whether it followed a drop, a throttle or a sign-out.
 		what := string(prev) + " -> " + string(s)
-		reason := errMsg
-		if reason == "" {
-			reason = "no reason given"
-		}
-		log.Printf("uno: telegram state %s: %s", what, reason)
+		// The UI retains its existing status error; the diagnostic only
+		// records whether a reason was present, never its raw contents.
+		log.Printf("uno: telegram state %s has_reason=%t", what, errMsg != "")
 	}
 	m.hub.Publish(Event{Type: "state", Data: status})
 }

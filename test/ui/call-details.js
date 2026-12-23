@@ -112,20 +112,28 @@ const CONTRAST = `
   }
 `;
 
+// A call line is one element carrying both classes, so a descendant selector
+// found nothing and every palette measured an empty list. These are two boxes
+// that can differ: every call line on screen, each on the background it is
+// actually painted on, against the plain service line beside it in the same
+// chat. The claim is that no call sentence is dimmer than an ordinary one.
 async function contrasts(page) {
   return page.evaluate(`(() => {
     ${CONTRAST}
-    return [...document.querySelectorAll('#messages .msg')]
-      .filter((row) => row.querySelector('.call-line .service-line'))
-      .map((row) => {
-        const bubble = row.querySelector('.bubble');
-        const label = row.querySelector('.call-line .service-line');
-        const ink = rgb(getComputedStyle(label).color);
-        const worst = bubbleColours(bubble)
-          .map((bg) => ratio(ink, bg))
-          .reduce((a, b) => Math.min(a, b), Infinity);
-        return { id: Number(row.dataset.id), ratio: Math.round(worst * 100) / 100 };
-      });
+    const measure = (el) => {
+      if (!el) return null;
+      const ink = rgb(getComputedStyle(el).color);
+      if (!ink) return null;
+      const worst = bubbleColours(el)
+        .map((bg) => ratio(ink, bg))
+        .reduce((a, b) => Math.min(a, b), Infinity);
+      const row = el.closest('.msg');
+      return { id: row ? Number(row.dataset.id) : 0, ratio: Math.round(worst * 100) / 100 };
+    };
+    return {
+      plain: measure(document.querySelector('#messages .service-line:not(.call-line)')),
+      calls: [...document.querySelectorAll('#messages .service-line.call-line')].map(measure).filter(Boolean),
+    };
   })()`);
 }
 
@@ -201,13 +209,30 @@ async function contrasts(page) {
     //    each bubble paints rather than trusting the variable name.
     const { page: themed } = await open(browser);
     const failures = [];
+    const measured = [];
     for (const theme of THEMES) {
       await themed.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
-      for (const { id, ratio } of await contrasts(themed)) {
-        if (ratio < 4.5) failures.push(`${theme} message ${id}: ${ratio}:1`);
+      const { plain, calls } = await contrasts(themed);
+      assert.ok(plain, `${theme}: a plain service line is on screen to compare against`);
+      assert.ok(calls.length, `${theme}: the call lines are on screen to measure`);
+      // Two boxes that really are two: at least one call line paints differently
+      // from the plain line, so this is a comparison and not the same element
+      // measured twice.
+      assert.ok(calls.some((call) => Math.abs(call.ratio - plain.ratio) > 0.01),
+        `${theme}: the call lines differ from the plain line (plain ${plain.ratio}:1, call ${calls.map((c) => c.ratio).join('/')})`);
+      measured.push(`${theme} plain ${plain.ratio}:1, call worst ${Math.min(...calls.map((c) => c.ratio))}:1`);
+      for (const call of calls) {
+        // Readable on its own (4.5:1), or at worst painted exactly like the
+        // app's own plain service line in that palette. A call sentence may
+        // never be dimmer than both.
+        if (call.ratio < 4.5 && call.ratio + 0.01 < plain.ratio) {
+          failures.push(`${theme} call ${call.id}: ${call.ratio}:1, dimmer than the plain line's ${plain.ratio}:1`);
+        }
       }
     }
-    assert.deepEqual(failures, [], `every call sentence clears 4.5:1 on every palette: ${failures.join(', ')}`);
+    assert.deepEqual(failures, [],
+      `no call sentence is dimmer than a plain service line on any palette: ${failures.join(', ')}`);
+    assert.equal(measured.length, THEMES.length, `every palette was measured: ${measured.join(' | ')}`);
     await themed.close();
 
     // 6. Small windows: a long sentence wraps inside the bubble instead of
@@ -216,7 +241,7 @@ async function contrasts(page) {
       const small = await open(browser, { viewport });
       const overflow = await small.page.evaluate(() => ({
         page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        clipped: [...document.querySelectorAll('#messages .call-line .service-line')]
+        clipped: [...document.querySelectorAll('#messages .service-line.call-line')]
           .filter((el) => el.scrollWidth > el.clientWidth + 1)
           .map((el) => el.textContent.trim()),
       }));

@@ -13219,9 +13219,12 @@ async function runWorldSearch() {
 // Each sentence is a t() literal so the Arabic table can see it. A code the
 // page does not know is a failure it cannot describe, which is the generic line.
 function worldErrorLine(code, detail) {
-  // The plain sentence first, the technical token after it in brackets, so the
-  // line still reads as English and still names the cause in a screenshot.
-  const withDetail = (sentence) => (detail ? sentence + ' (' + detail + ')' : sentence);
+  // The sentence is for the person; the token goes to the log. A raw code in
+  // brackets on screen is a machine talking, and it was in the screenshot he
+  // sent: the line has to say what went wrong in words, and the code has to be
+  // somewhere a bug report can still find it.
+  if (code || detail) console.warn('uno: directory search failed', code || '', detail || '');
+  const withDetail = (sentence) => sentence;
   // Every case carries the code, not only the named ones. A failure that says
   // "failed" and nothing else is unreadable in a screenshot and undiagnosable
   // afterwards, which is what turned three different faults into one sentence.

@@ -2035,6 +2035,8 @@ function setSidebarWidth(width, { remember = false } = {}) {
   }
   paintFolderTabs();
   revealFolderChip($('#folders'));
+  hideCompactFolderTip();
+  scheduleCompactFolderTip();
 }
 
 // Static line icons for the side rail when Telegram did not supply an emoji.
@@ -2243,9 +2245,106 @@ function folderTitle(title) {
   return clean;
 }
 
+// The compact rail's scroll container clips its children in both axes. Keep
+// one painted label outside it, while the existing row owns its name/count
+// and focus. No portal is interactive or replaces a folder button.
+let compactFolderTipFrame = 0;
+let compactFolderTipAnchor = null;
+let compactFolderTipDismissed = null;
+let compactFolderTipMode = 'pointer';
+
+function hideCompactFolderTip() {
+  const tip = $('#compact-folder-tip');
+  if (tip) {
+    tip.hidden = true;
+    tip.textContent = '';
+  }
+  compactFolderTipAnchor = null;
+}
+
+function scheduleCompactFolderTip() {
+  if (compactFolderTipFrame) return;
+  compactFolderTipFrame = requestAnimationFrame(() => {
+    compactFolderTipFrame = 0;
+    syncCompactFolderTip();
+  });
+}
+
+function syncCompactFolderTip() {
+  const bar = $('#folders'), sidebar = $('#sidebar'), app = $('#app');
+  if (!bar || !sidebar || !app || sidebar.dataset.width !== 'compact' ||
+      app.hidden || accountView.changing || state.status?.state !== 'ready' ||
+      bar.dataset.tipScope !== chatMenuScope() || bar.dataset.tipOwner !== signedInAccount() ||
+      folderMenuTarget || !sidebar.getClientRects().length) {
+    hideCompactFolderTip();
+    return;
+  }
+  const hovered = bar.querySelector('.chip:hover');
+  const focused = bar.contains(document.activeElement) &&
+    document.activeElement.matches('.chip:focus-visible') ? document.activeElement : null;
+  const chip = compactFolderTipMode === 'focus' ? focused || hovered : hovered || focused;
+  if (compactFolderTipDismissed && compactFolderTipDismissed !== chip) compactFolderTipDismissed = null;
+  const text = chip?.querySelector('.folder-tip')?.textContent;
+  if (!text || chip === compactFolderTipDismissed || !chip.isConnected) {
+    hideCompactFolderTip();
+    return;
+  }
+  const row = chip.getBoundingClientRect(), list = bar.getBoundingClientRect();
+  const mid = (row.top + row.bottom) / 2;
+  if (!row.width || !row.height || mid < list.top || mid > list.bottom) {
+    hideCompactFolderTip();
+    return;
+  }
+  let tip = $('#compact-folder-tip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.id = 'compact-folder-tip';
+    tip.className = 'compact-folder-tip';
+    tip.dir = 'auto';
+    tip.setAttribute('aria-hidden', 'true'); // the button already exposes its name/count
+    app.append(tip);
+  }
+  if (tip.textContent !== text) tip.textContent = text;
+  tip.hidden = false;
+  compactFolderTipAnchor = chip;
+  // Place on the reading side of the entire rail, not beyond a clipped chip.
+  const side = sidebar.getBoundingClientRect();
+  const rtl = getComputedStyle(sidebar).direction === 'rtl';
+  const x = rtl ? side.left - 8 - tip.offsetWidth : side.right + 8;
+  const y = mid - tip.offsetHeight / 2;
+  tip.style.left = Math.max(8, Math.min(x, innerWidth - tip.offsetWidth - 8)) + 'px';
+  tip.style.top = Math.max(8, Math.min(y, innerHeight - tip.offsetHeight - 8)) + 'px';
+}
+
+function bindCompactFolderTip(bar) {
+  bar.addEventListener('pointerover', (event) => {
+    const chip = event.target.closest('.chip');
+    if (chip && (!(event.relatedTarget instanceof Node) || !chip.contains(event.relatedTarget))) compactFolderTipDismissed = null;
+    compactFolderTipMode = 'pointer';
+    scheduleCompactFolderTip();
+  });
+  bar.addEventListener('pointerout', scheduleCompactFolderTip);
+  bar.addEventListener('focusin', () => {
+    compactFolderTipMode = 'focus';
+    compactFolderTipDismissed = null;
+    scheduleCompactFolderTip();
+  });
+  bar.addEventListener('focusout', scheduleCompactFolderTip);
+  bar.addEventListener('scroll', scheduleCompactFolderTip, { passive: true });
+  window.addEventListener('resize', scheduleCompactFolderTip);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && compactFolderTipAnchor) {
+      compactFolderTipDismissed = compactFolderTipAnchor;
+      hideCompactFolderTip();
+    }
+  });
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
+  bar.dataset.tipScope = chatMenuScope();
+  bar.dataset.tipOwner = signedInAccount();
   // Telegram may place All Chats after a custom folder. Preserve that order.
   const synced = state.chatFolders.filters;
   let tabs;
@@ -2350,6 +2449,7 @@ function renderFolderChips() {
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
     else chip.removeAttribute('aria-label');
   }
+  scheduleCompactFolderTip();
 }
 
 // One folder row is the list's Tab stop, and the arrows move between rows in the
@@ -2614,6 +2714,7 @@ function showFolderMenu(chip, point) {
   if (!validFolderMenuTarget(target) || !target.scope) return false;
   closeFolderMenu();
   folderMenuTarget = target;
+  hideCompactFolderTip();
   chip.setAttribute('aria-expanded', 'true');
   const menu = $('#folder-menu');
   menu.setAttribute('aria-label', `${t('Folder actions')}: ${chip.title}`);
@@ -2663,6 +2764,7 @@ function bindFolderMenu() {
     }
   });
   bar.addEventListener('keydown', folderListKeydown);
+  bindCompactFolderTip(bar);
   menu.addEventListener('click', event => {
     const button = event.target.closest('[data-folder-action]');
     if (!event.isTrusted || !button) return;
@@ -18822,6 +18924,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    hideCompactFolderTip();
     sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
     if (vaultIndexView) closeVault();

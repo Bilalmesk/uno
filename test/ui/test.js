@@ -58,7 +58,11 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   await page.click('#reply-cancel');
 
   // edit: it lives in the sheet now, the way Telegram's own context menu carries
-  // it, so the second press is the behaviour and not a side effect.
+  // it, so the second press is the behaviour and not a side effect. Scroll the
+  // row into view first, the way delete-confirm-ar.js does: hovering a row that
+  // is still off screen leaves the click landing on a node the list is free to
+  // replace under it.
+  await page.$eval('.msg[data-id="402"] .bubble', (el) => el.scrollIntoView({ block: 'center' }));
   await page.hover('.msg[data-id="402"] .bubble');
   await page.click('.msg[data-id="402"] .msg-actions [data-act="menu"]');
   await page.waitForSelector('#message-menu [data-message-menu-action="edit"]', { timeout: 4000 });
@@ -84,6 +88,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
 
   // delete, from the same sheet, for the same reason.
   const before = (await page.$$('.msg')).length;
+  await page.$eval('.msg[data-id="404"] .bubble', (el) => el.scrollIntoView({ block: 'center' }));
   await page.hover('.msg[data-id="404"] .bubble');
   await page.click('.msg[data-id="404"] .msg-actions [data-act="menu"]');
   await page.waitForSelector('#message-menu [data-message-menu-action="delete"]', { timeout: 4000 });

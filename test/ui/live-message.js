@@ -15,7 +15,13 @@ const puppeteer = require('puppeteer-core');
     await page.setViewport({ width: 1040, height: 800 });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto((process.argv[2] || 'http://127.0.0.1:8921/'), { waitUntil: 'networkidle2' });
+    const origin = process.argv[2] || 'http://127.0.0.1:8921/';
+    // Deliberately start from a mutated synthetic fixture as a retry would.
+    // Its own reset must restore the original absence, not relax that check.
+    assert.ok((await fetch(new URL('/test/live-dialog', origin), { method: 'POST' })).ok);
+    const reset = await fetch(new URL('/test/live-dialog-reset', origin), { method: 'POST' });
+    assert.ok(reset.ok && (await reset.json()).reset === true, 'live fixture reset must be acknowledged');
+    await page.goto(origin, { waitUntil: 'networkidle2' });
     await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
 
     // Shape one: a message for a chat with no dialog row at all.
@@ -51,8 +57,11 @@ const puppeteer = require('puppeteer-core');
     // Shape three: a message landing while the reader is scrolled up in a long
     // chat. It must be in the list and must draw when they come back down.
     await page.click('#chatlist .row[data-peer="user:1"]');
-    await page.waitForSelector('#messages .msg', { visible: true });
+    await page.waitForSelector('#messages .msg[data-id="1404"]', { visible: true });
+    const initialFrom = await page.evaluate(() => state.memFrom);
+    assert.ok(initialFrom > 0, 'the long chat starts in a bounded window');
     await page.evaluate(() => { document.querySelector('#messages').scrollTop = 0; });
+    await page.waitForFunction(from => state.memFrom < from, { timeout: 5000 }, initialFrom);
     await page.evaluate(() => window.__unoEvent('message', {
       peer_key: 'user:1',
       message: {
@@ -62,8 +71,23 @@ const puppeteer = require('puppeteer-core');
       },
     }));
     await page.waitForFunction(() => state.messages.some(m => m.msg_id === 5000), { timeout: 5000 });
-    await page.evaluate(() => { const box = document.querySelector('#messages'); box.scrollTop = box.scrollHeight; });
+    // The edge of this DOM window is not necessarily the newest cached row.
+    // Walk its contiguous pages, preserving the real arrival assertion, rather
+    // than interpreting one local scroll as the explicit Latest action.
+    for (let step = 0; step < 12 && !await page.$('#messages .msg[data-id="5000"]'); step++) {
+      const before = await page.evaluate(() => state.memTo);
+      await page.evaluate(() => { const box = document.querySelector('#messages'); box.scrollTop = box.scrollHeight; });
+      await page.waitForFunction(n => state.memTo > n, { timeout: 5000 }, before);
+      const after = await page.evaluate(() => state.memTo);
+      assert.ok(after - before <= 50, 'ordinary scrolling extends no more than one page');
+    }
     await page.waitForSelector('#messages .msg[data-id="5000"]', { visible: true, timeout: 5000 });
+    await page.evaluate(() => { const box = document.querySelector('#messages'); box.scrollTop = box.scrollHeight; });
+    await page.waitForFunction(() => {
+      const box = document.querySelector('#messages').getBoundingClientRect();
+      const row = document.querySelector('#messages .msg[data-id="5000"]').getBoundingClientRect();
+      return row.top < box.bottom && row.bottom > box.top;
+    });
 
     // At an ordinary window edge in a large loaded history, draw only the
     // next contiguous page and preserve the visible anchor. The explicit

@@ -22,10 +22,18 @@ var (
 	errCallPrivate     = errors.New("direct calling unavailable")
 )
 
-// Release hold: the remote STUN opt-out is wired below, but normal builds
-// stay fail closed until actual product-path and native call safety evidence
-// are independently reviewed. Synthetic tests use only isolated fixtures.
-const outgoingCallsEnabled = false
+// The remote transport's STUN opt-out is covered by the isolated product
+// network test, including a deliberately broken constructor. A real Telegram
+// account/device call is still not part of automated verification.
+const outgoingCallsEnabled = true
+
+// The capability and admission share this check, with m.mu held. A retired
+// connection, incomplete logout or missing account must never expose a dial.
+func (m *Manager) outgoingCallsAvailableLocked() bool {
+	return outgoingCallsEnabled && m.st != nil && m.client != nil && m.client.API() != nil &&
+		m.runContext != nil && m.runContext.Err() == nil && m.state == StateReady &&
+		m.self != nil && m.self.ID > 0 && m.logoutCleanup == 0 && m.profileVerified.Load()
+}
 
 // One outgoing call per signed-in manager. The UI knows only its own random
 // request ID. Telegram call handles and signaling data stay in the core.
@@ -60,16 +68,15 @@ func newRemoteCallClient(c *outgoingCall) *calls.Client {
 }
 
 func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string, video bool, offer string) (string, error) {
-	if !outgoingCallsEnabled {
+	m.mu.Lock()
+	if ctx.Err() != nil || !m.outgoingCallsAvailableLocked() || m.outgoing != nil ||
+		account != fmt.Sprint(m.self.ID) {
+		m.mu.Unlock()
 		return "", ErrCallUnavailable
 	}
+	// Resolve the peer while admission still owns this account identity.
 	peer, err := m.st.GetPeer(key)
 	if err != nil {
-		return "", ErrCallUnavailable
-	}
-	m.mu.Lock()
-	if m.outgoing != nil || m.client == nil || m.runContext == nil || m.state != StateReady ||
-		m.self == nil || account != fmt.Sprint(m.self.ID) {
 		m.mu.Unlock()
 		return "", ErrCallUnavailable
 	}
@@ -83,9 +90,12 @@ func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string
 		user: user, video: video, rpc: m.client.API().Invoker(), signals: make(chan *tg.UpdatePhoneCallSignalingData, 64)}
 	c.client = newRemoteCallClient(c)
 	m.outgoing = c
+	// StopForAccount waits for this call to release the old profile.
+	m.background.Add(1)
 	m.mu.Unlock()
 
 	release := func() {
+		defer m.background.Done()
 		cancel()
 		m.mu.Lock()
 		if m.outgoing == c {
@@ -93,8 +103,18 @@ func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string
 		}
 		m.mu.Unlock()
 	}
-	media, answer, err := newCallMedia(ctx, cancel, offer, video)
-	if err != nil {
+	// Account retirement and HTTP cancellation both interrupt the local
+	// negotiation. Once the answer is handed over, only the call lifetime
+	// remains; the HTTP handler normally cancels its own context on return.
+	negotiation, stopNegotiation := context.WithCancel(ctx)
+	stopHook := context.AfterFunc(lifetime, stopNegotiation)
+	media, answer, err := newCallMedia(negotiation, cancel, offer, video)
+	stopHook()
+	stopNegotiation()
+	if err != nil || ctx.Err() != nil || lifetime.Err() != nil {
+		if media != nil {
+			_ = media.pc.Close()
+		}
 		release()
 		return "", ErrCallUnavailable
 	}
@@ -188,6 +208,11 @@ func (c *outgoingCall) run() {
 		phase = "failed"
 		return
 	case <-c.media.ready:
+	}
+	// A ready media signal can race Cancel; do not enter the remote dial
+	// merely because the select chose the ready channel.
+	if c.ctx.Err() != nil {
+		return
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 42*time.Second)
 	conn, err := c.client.Request(ctx, &c.user)

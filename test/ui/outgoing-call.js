@@ -21,8 +21,16 @@ const puppeteer = require('puppeteer-core');
         window.ends = [];
         const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         navigator.mediaDevices.getUserMedia = async constraints => {
+          if (window.denyNextCapture) {
+            window.denyNextCapture = false;
+            throw new DOMException('synthetic device denial', 'NotAllowedError');
+          }
           const stream = await capture(constraints);
           captured.push(stream);
+          if (window.deferNextCapture) {
+            window.deferNextCapture = false;
+            await new Promise(resolve => { window.grantCapture = resolve; });
+          }
           return stream;
         };
         const original = window.fetch;
@@ -42,7 +50,7 @@ const puppeteer = require('puppeteer-core');
       await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
       await page.waitForSelector('#btn-chat-actions', { visible: true });
       await page.waitForSelector('.play.voice');
-      // The real core advertises false and older cores omit the capability.
+      // An unready core advertises false and older cores omit the capability.
       // Exercise both before granting the browser-only synthetic test cap.
       for (const caps of [{}, { outgoing_calls: false }, { outgoing_calls: 'true' }]) {
         await page.evaluate(caps => {
@@ -119,6 +127,29 @@ const puppeteer = require('puppeteer-core');
         document.querySelector('#btn-voice-call').hidden, captured.length, dials.length,
       ]), [false, true, 2, 2]);
       await page.evaluate(() => handleEvent('state', { ...state.status, caps: { outgoing_calls: true } }));
+      // Device denial must never reach the core dial route.
+      await page.evaluate(() => { window.denyNextCapture = true; });
+      await page.click('#btn-voice-call');
+      await page.click('#call-start');
+      await page.waitForSelector('#outgoing-call', { hidden: true });
+      assert.equal(await page.evaluate(() => dials.length), 2, 'denied device does not dial');
+
+      // A delayed camera grant arrives only after an account transition.
+      // Distinct fake tracks must be stopped, with no dial in either account.
+      await page.evaluate(() => { window.deferNextCapture = true; });
+      await page.click('#btn-video-call');
+      await page.click('#call-start');
+      await page.waitForFunction(() => typeof window.grantCapture === 'function');
+      const originalStatus = await page.evaluate(() => state.status);
+      await page.evaluate(() => {
+        handleEvent('state', { ...state.status, self: { ...state.status.self, id: Number(state.status.self.id) + 1 } });
+      });
+      await page.waitForSelector('#outgoing-call', { hidden: true });
+      await page.evaluate(() => window.grantCapture());
+      await page.waitForFunction(() => captured.at(-1).getTracks().every(t => t.readyState === 'ended'));
+      assert.equal(await page.evaluate(() => dials.length), 2, 'late device grant does not dial after account change');
+      await page.evaluate(status => handleEvent('state', status), originalStatus);
+
       await page.click('#btn-voice-call');
       await page.evaluate(() => { handleEvent('peer_deleted', { peer_key: 'user:1' }); });
       assert.equal(await page.$eval('#outgoing-call', el => el.open), false);

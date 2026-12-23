@@ -768,9 +768,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._json({"dialogs": DIALOGS})
             # The first list is what the app loads with. After that the chat a
             # live message created is there, the way the core would report it.
+            # The chat a live message creates appears only once the harness has
+            # said the message is on its way. Adding it on the second list made
+            # the "starts out absent" assertion a race: on a fast runner the
+            # second reply landed before the check ran.
             STATS["live_lists"] = STATS.get("live_lists", 0) + 1
             dialogs = list(DIALOGS)
-            if STATS["live_lists"] > 1:
+            if STATS.get("live_dialog"):
                 dialogs.insert(0, {
                     "peer": {"key": LIVE_NEW_PEER, "kind": "user", "id": 77, "title": "New chat"},
                     "dialog": {"peer_key": LIVE_NEW_PEER, "unread": 1, "folder": 0, "pinned": False,
@@ -1136,6 +1140,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             PENDING_STATES.append(state)
             publish("state", state)
             return self._json({"queued": len(PENDING_STATES)})
+        if route == '/test/live-dialog':
+            # Test-only: the chat the live message will land in. The harness
+            # asks for it after it has asserted the chat is not there yet.
+            STATS["live_dialog"] = True
+            return self._json({"ok": True})
         if route == '/test/saved-dialog':
             # Test-only: the real Saved Messages dialog arrives, as it does after
             # the first thing is saved into it.

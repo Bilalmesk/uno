@@ -69,7 +69,8 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 		// the next press carries on instead of starting again. Answering 502
 		// with the raw error showed a person a broken Vault for work that was
 		// saved, and left them nothing to do about it.
-		if vaultScanPaused(r, ctx, err, s.mgr.HasScanCheckpoint(body.Peer)) {
+		hasCheckpoint := s.mgr != nil && s.mgr.HasScanCheckpoint(body.Peer)
+		if vaultScanPaused(r, ctx, err, hasCheckpoint) {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"scanned": scanned, "scan": state, "paused": true, "reason": "deadline",
 			})
@@ -87,6 +88,9 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 func (s *Server) vaultScanNow(ctx context.Context, peer string) (int, error) {
 	if s.vaultScan != nil {
 		return s.vaultScan(ctx, peer, s.vaultProgress(peer))
+	}
+	if s.mgr == nil {
+		return 0, errors.New("not connected to Telegram yet, try again in a moment")
 	}
 	return s.mgr.ScanChannel(ctx, peer, s.vaultProgress(peer))
 }

@@ -7693,9 +7693,13 @@ function inlineImage(m, kind) {
   const src = viewerMediaPath(m.peer_key, m.msg_id, photo, photo ? m.photo_revision : '');
   // When metadata is missing or invalid, keep the bounded CSS ratio for
   // the life of this row. A decoded image fits inside it without cropping.
+  // The dimensions belong to the picture, not to the kind of picture: a sticker
+  // arrives with them too, so it can hold its own shape while it loads instead
+  // of being drawn as a card of some other size.
   const w = Number(info.w);
   const h = Number(info.h);
-  const knownRatio = photo && Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const knownRatio = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const ratio = knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : '';
   // A photo whose file is gone is still a photo: the same shape, with what the
   // reader needs to know inside it, rather than a card of a different size that
   // replaces the picture the message used to be.
@@ -7705,7 +7709,10 @@ function inlineImage(m, kind) {
   // after a script has looked at it: a row drawn by any path - a live message, a
   // re-render, a restored cache - says why it is empty, and the retry is offered
   // without waiting for a loader that has nothing to load.
-  return `<div class="inline-preview${photo ? (knownRatio ? ' shot shaped' : ' shot shaped unknown-ratio') : ' inline-sticker'}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${knownRatio ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  const classes = photo
+    ? `inline-preview shot shaped${knownRatio ? '' : ' unknown-ratio'}`
+    : `inline-preview inline-sticker${knownRatio ? ' shaped' : ''}`;
+  return `<div class="${classes}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
@@ -7731,11 +7738,19 @@ function animationHTML(m, label) {
       <button type="button" data-anim-speed aria-label="${esc(t('Playback speed'))}">${esc(t('1x'))}</button>
     </div>`
     : '';
-  return `<div class="inline-preview inline-anim" data-state="new">
+  // A gif or a video sticker holds its own shape while it decodes, so the row
+  // does not jump when it arrives. Where Telegram reported no dimensions the
+  // label stays, because a card is all there is to draw.
+  const info = mediaInfoOf(m);
+  const w = Number(info.w);
+  const h = Number(info.h);
+  const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
+  const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">
-      <strong>${esc(label)}</strong>
+      ${shaped ? glyph : `<strong>${esc(label)}</strong>`}
       <span class="inline-preview-status" role="status">${esc(t('Loading preview…'))}</span>
       <button type="button" data-retry-media hidden>${esc(t('Retry preview'))}</button>
     </div>
@@ -14274,50 +14289,13 @@ function handleEvent(name, payload) {
       break;
     }
     case 'dialog_meta': {
-      const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
-      if (!d) break;
-      if (payload.provisional_read) {
-        // Viewport progress from an unread jump, local only: it never moves the
-        // confirmed cursor or the badge. Telegram's own read update (the plain
-        // dialog_meta below) is the only thing that clears or recounts unread.
-        if (!signedInAccount() || accountView.changing) break;
-        if (telegramCursor(payload.read_provisional) &&
-            payload.read_provisional > (d.read_provisional || 0)) {
-          d.read_provisional = payload.read_provisional;
-        }
-        break;
+      // A confirmation that lands while a whole snapshot is in flight is
+      // recorded, because the snapshot rebuilds every row from the reply and
+      // would otherwise put back the count it read before the read happened.
+      if (!payload?.provisional_read && pendingDialogSnapshot?.current()) {
+        pendingDialogSnapshot.journal.push({ read: payload });
       }
-      if (payload.read_through != null) {
-        const limit = payload.read_through;
-        if (!signedInAccount() || accountView.changing || !telegramCursor(limit) ||
-            (d.top_message <= 2147483647 && d.top_message > limit) ||
-            (state.active === payload.peer_key && state.messages.some(m =>
-              m.peer_key === payload.peer_key && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647))) break;
-        // Older builds used local placeholder IDs as real dialog cursors.
-        if (d.top_message > 2147483647) d.top_message = limit;
-        if (d.read_inbox > 2147483647) d.read_inbox = 0;
-      }
-      if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) break;
-      const readBefore = d.read_inbox || 0;
-      // A cursor advance still retires notifications. Only a change visible
-      // in the list or its filters needs to reconcile the rows.
-      let listChanged = false;
-      for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
-        if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
-        d[name] = payload[name];
-        if (name !== 'read_inbox') listChanged = true;
-      }
-      if (Object.hasOwn(payload, 'pinned_message')) {
-        d.pinned_message = payload.pinned_message;
-        if (state.active === payload.peer_key) renderPinnedBar();
-      }
-      // The core has confirmed the read cursor, which is the only thing that
-      // makes the toast stale. A navigation that never loaded changes nothing.
-      if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
-      // A confirmed cursor is at least as far as provisional viewport progress.
-      if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
-      confirmChannelFinalRead(payload, d);
-      if (listChanged) renderDialogs();
+      applyDialogMeta(payload);
       break;
     }
     case 'service_added':
@@ -14343,7 +14321,7 @@ function handleEvent(name, payload) {
       // Told once, and only for a chat that is not already on screen in
       // front of the person.
       if (!edited) notifyOfMessage(msg);
-      if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.changes.push(change);
+      if (pendingDialogSnapshot?.current()) pendingDialogSnapshot.journal.push({ change });
       if (applyDialogMessage(change)) {
         sortDialogActivity();
         renderDialogs();
@@ -14634,6 +14612,94 @@ function flushUnknownChatRefresh(job) {
   void fetchDialogSnapshot(current).then(finish, () => finish(false));
 }
 
+// applyDialogMeta applies one confirmed change to a chat row: a read cursor, an
+// unread count, a folder, a mute or a pin. It is applied from the event and
+// again from a snapshot that was already in flight when the event landed, so it
+// has to be idempotent: every field is compared before it is written.
+function applyDialogMeta(payload) {
+  const d = state.dialogs.find((row) => row.peer.key === payload?.peer_key)?.dialog;
+  if (!d) return;
+  if (payload.provisional_read) {
+    // Viewport progress from an unread jump, local only: it never moves the
+    // confirmed cursor or the badge. Telegram's own read update (the plain
+    // dialog_meta below) is the only thing that clears or recounts unread.
+    if (!signedInAccount() || accountView.changing) return;
+    if (telegramCursor(payload.read_provisional) &&
+        payload.read_provisional > (d.read_provisional || 0)) {
+      d.read_provisional = payload.read_provisional;
+    }
+    return;
+  }
+  // A message can arrive between the read and its confirmation, which puts our
+  // copy of the chat past the confirmed cursor. The confirmation still owns the
+  // cursor: dropping it whole is what made the badge ratchet, because every
+  // later arrival was counted against a cursor that never moved. It does not
+  // own the count for messages past its limit where the page counted those
+  // arrivals as unread, so there the count stands until Telegram reports one.
+  let countedPastLimit = false;
+  let cachedCoversTop = true;
+  let afterLimit = 0;
+  if (payload.read_through != null) {
+    const limit = payload.read_through;
+    if (!signedInAccount() || accountView.changing || !telegramCursor(limit)) return;
+    // Older builds used local placeholder IDs as real dialog cursors.
+    if (d.top_message > 2147483647) d.top_message = limit;
+    if (d.read_inbox > 2147483647) d.read_inbox = 0;
+    // A confirmation for message X marks read everything up to X and nothing
+    // after it, whatever the chat is doing. The count stands while anything we
+    // hold is newer than X, and falls to the confirmation's own count only when
+    // it covers the newest thing we know about.
+    const after = state.active === payload.peer_key
+      ? state.messages.filter(m => m.peer_key === payload.peer_key && !m.out && !m.deleted && m.msg_id > limit && m.msg_id <= 2147483647).length
+      : 0;
+    countedPastLimit = d.top_message > limit || after > 0;
+    afterLimit = after;
+    // The count may only be replaced by something we can actually see: the
+    // messages past the cursor, or a cache that holds the chat's newest message
+    // and can therefore answer a zero honestly. Where neither holds - a send
+    // still in flight with its placeholder id, a page that has not loaded the
+    // arrival yet - a recount would answer zero and drop a badge the
+    // confirmation never covered, which is the ratchet in the other direction.
+    cachedCoversTop = state.messages.some(m => m.peer_key === payload.peer_key && m.msg_id === d.top_message);
+  }
+  if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) return;
+  const readBefore = d.read_inbox || 0;
+  // A cursor advance still retires notifications. Only a change visible
+  // in the list or its filters needs to reconcile the rows.
+  let listChanged = false;
+  for (const name of ['folder', 'unread_mark', 'read_inbox', 'unread', 'mute_until']) {
+    if (!Object.hasOwn(payload, name) || d[name] === payload[name]) continue;
+    if (name === 'unread' && countedPastLimit) {
+      // The confirmation covers up to its own id; the badge is what came after.
+      // Where the chat is not the open one there is nothing cached to count, so
+      // the count it carried stands and the next snapshot settles it, and the
+      // same is true of an open chat whose cache does not reach its newest row.
+      if (state.active === payload.peer_key && (afterLimit > 0 || cachedCoversTop)) d.unread = afterLimit;
+      continue;
+    }
+    d[name] = payload[name];
+    if (name !== 'read_inbox') listChanged = true;
+  }
+  if (Object.hasOwn(payload, 'pinned_message')) {
+    d.pinned_message = payload.pinned_message;
+    if (state.active === payload.peer_key) renderPinnedBar();
+  }
+  // The core has confirmed the read cursor, which is the only thing that
+  // makes the toast stale. A navigation that never loaded changes nothing.
+  if ((d.read_inbox || 0) > readBefore) withdrawShellToast(payload.peer_key, d.read_inbox);
+  // A confirmed cursor is at least as far as provisional viewport progress.
+  if ((d.read_inbox || 0) > (d.read_provisional || 0)) d.read_provisional = d.read_inbox;
+  confirmChannelFinalRead(payload, d);
+  if (listChanged) renderDialogs();
+  // The divider above the first unread message is drawn from the chat's own
+  // cursor, which only the history reply used to write. A confirmed read is the
+  // same fact, so the divider follows it instead of staying where it was.
+  if (state.active === payload.peer_key && (d.read_inbox || 0) > (state.readInbox || 0)) {
+    state.readInbox = d.read_inbox;
+    renderMessages();
+  }
+}
+
 function applyDialogMessage({ msg, edited, unread }) {
   const row = state.dialogs.find((d) => d.peer.key === msg.peer_key);
   if (!row) return false;
@@ -14697,14 +14763,25 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
   const scope = chatMenuScope();
   const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
   if (!current() || !stillCurrent()) return false;
-  const request = { current, changes: [] };
+  const request = { current, journal: [] };
   pendingDialogSnapshot = request;
   try {
     const data = await api('/api/dialogs');
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;
     // A reply can contain the same arrival; top_message makes replay idempotent.
-    // Replay edits that arrived after this read was requested over its snapshot.
-    applyDialogs(data, request.changes);
+    // Everything that landed while this reply was in flight is replayed in the
+    // order it happened, from one journal: a read that arrived before a message
+    // has to be applied before it. Replaying all messages and then all reads
+    // invented an order the reader never had, and a read that was already
+    // behind an arrival then looked like it covered it - or, with a badge
+    // counted past the cursor, like it never happened at all.
+    applyDialogs(data);
+    let activityChanged = false;
+    for (const entry of request.journal) {
+      if (entry.read) { applyDialogMeta(entry.read); continue; }
+      activityChanged = applyDialogMessage(entry.change) || activityChanged;
+    }
+    if (activityChanged) { sortDialogActivity(); renderDialogs(); }
     return true;
   } catch (err) {
     if (pendingDialogSnapshot !== request || !current() || !stillCurrent()) return false;

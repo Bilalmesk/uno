@@ -436,11 +436,12 @@ func (m *Manager) setState(s State, errMsg string) {
 		// outright, and the page can only say it failed. Without the
 		// transitions there is no way to tell how often that happened, or
 		// whether it followed a drop, a throttle or a sign-out.
-		if errMsg != "" {
-			log.Printf("uno: telegram state %s -> %s: %s", prev, s, errMsg)
-		} else {
-			log.Printf("uno: telegram state %s -> %s", prev, s)
+		what := string(prev) + " -> " + string(s)
+		reason := errMsg
+		if reason == "" {
+			reason = "no reason given"
 		}
+		log.Printf("uno: telegram state %s: %s", what, reason)
 	}
 	m.hub.Publish(Event{Type: "state", Data: status})
 }

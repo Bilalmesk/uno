@@ -18965,6 +18965,16 @@ function bindApp() {
     paintJumpVisibility();
     scanVisibleUnread();
   });
+  // The list ends at the composer's top edge, so it is told how tall the
+  // composer is: its own bottom padding is that height plus the gap, and the
+  // padding is inside the scroller, so it paints nothing.
+  const composerEl = document.querySelector('.composer');
+  const messagesEl = $('#messages');
+  if (composerEl && messagesEl && typeof ResizeObserver === 'function') {
+    const setComposerSpace = () => messagesEl.style.setProperty('--composer-h', composerEl.offsetHeight + 'px');
+    new ResizeObserver(setComposerSpace).observe(composerEl);
+    setComposerSpace();
+  }
   $('#jump').addEventListener('click', () => {
     // Leaving an unread landing is an explicit exit to the newest messages, the
     // same way out the strip above the history used to give: the landing's

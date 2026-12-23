@@ -530,6 +530,7 @@ jobs:
             dist/uno-0.1.80-x64.msi
             dist/Uno-Setup-0.1.80.exe
             dist/LICENSE-calls.txt
+            dist/LICENSE-calls.sha256
           retention-days: 7
 
   installer:

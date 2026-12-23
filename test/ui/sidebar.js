@@ -112,6 +112,23 @@ const ROW = '#folders .chip';
       };
       await page.hover(target);
       await assertPaint();
+      // The label must remain readable on a slow pointer trip through the
+      // gap and over its text. Pointer transparency must not make it vanish.
+      const transit = await page.evaluate(selector => {
+        const a = document.querySelector(selector).getBoundingClientRect();
+        const b = document.querySelector('#compact-folder-tip').getBoundingClientRect();
+        const rtl = document.documentElement.dir === 'rtl';
+        return { gapX: rtl ? (a.left + b.right) / 2 : (a.right + b.left) / 2,
+          gapY: (a.top + a.bottom) / 2, tipX: (b.left + b.right) / 2, tipY: (b.top + b.bottom) / 2 };
+      }, target);
+      const settle = () => page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.mouse.move(transit.gapX, transit.gapY, { steps: 4 });
+      await settle();
+      await assertPaint();
+      await page.mouse.move(transit.tipX, transit.tipY, { steps: 4 });
+      await settle();
+      await assertPaint();
       await page.mouse.move(600, 5);
       await page.waitForFunction(() => document.querySelector('#compact-folder-tip')?.hidden);
       // Focus the preceding row, then use a real key rather than testing DOM

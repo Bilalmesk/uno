@@ -2252,6 +2252,7 @@ let compactFolderTipFrame = 0;
 let compactFolderTipAnchor = null;
 let compactFolderTipDismissed = null;
 let compactFolderTipMode = 'pointer';
+let compactFolderTipPointer = null;
 
 function hideCompactFolderTip() {
   const tip = $('#compact-folder-tip');
@@ -2260,6 +2261,7 @@ function hideCompactFolderTip() {
     tip.textContent = '';
   }
   compactFolderTipAnchor = null;
+  compactFolderTipPointer = null;
 }
 
 function scheduleCompactFolderTip() {
@@ -2268,6 +2270,19 @@ function scheduleCompactFolderTip() {
     compactFolderTipFrame = 0;
     syncCompactFolderTip();
   });
+}
+
+// The label is actionless and pointer-transparent, but it must stay readable
+// while the pointer travels from the chip through the gap and over the label.
+// Use the union of the two bounds as a corridor, without intercepting clicks
+// or adding a second focus stop. Another hovered chip always wins.
+function compactFolderTipUnderPointer() {
+  const chip = compactFolderTipAnchor, point = compactFolderTipPointer;
+  const tip = $('#compact-folder-tip');
+  if (!chip?.isConnected || !point || !tip || tip.hidden) return null;
+  const a = chip.getBoundingClientRect(), b = tip.getBoundingClientRect();
+  return point.x >= Math.min(a.left, b.left) && point.x <= Math.max(a.right, b.right) &&
+    point.y >= Math.min(a.top, b.top) && point.y <= Math.max(a.bottom, b.bottom) ? chip : null;
 }
 
 function syncCompactFolderTip() {
@@ -2282,7 +2297,8 @@ function syncCompactFolderTip() {
   const hovered = bar.querySelector('.chip:hover');
   const focused = bar.contains(document.activeElement) &&
     document.activeElement.matches('.chip:focus-visible') ? document.activeElement : null;
-  const chip = compactFolderTipMode === 'focus' ? focused || hovered : hovered || focused;
+  const retained = compactFolderTipUnderPointer();
+  const chip = compactFolderTipMode === 'focus' ? focused || hovered || retained : hovered || retained || focused;
   if (compactFolderTipDismissed && compactFolderTipDismissed !== chip) compactFolderTipDismissed = null;
   const text = chip?.querySelector('.folder-tip')?.textContent;
   if (!text || chip === compactFolderTipDismissed || !chip.isConnected) {
@@ -2321,9 +2337,24 @@ function bindCompactFolderTip(bar) {
     const chip = event.target.closest('.chip');
     if (chip && (!(event.relatedTarget instanceof Node) || !chip.contains(event.relatedTarget))) compactFolderTipDismissed = null;
     compactFolderTipMode = 'pointer';
+    compactFolderTipPointer = { x: event.clientX, y: event.clientY };
     scheduleCompactFolderTip();
   });
-  bar.addEventListener('pointerout', scheduleCompactFolderTip);
+  bar.addEventListener('pointerout', (event) => {
+    compactFolderTipPointer = event.relatedTarget ? { x: event.clientX, y: event.clientY } : null;
+    scheduleCompactFolderTip();
+  });
+  document.addEventListener('pointermove', (event) => {
+    if (!compactFolderTipAnchor || event.pointerType === 'touch') return;
+    compactFolderTipPointer = { x: event.clientX, y: event.clientY };
+    scheduleCompactFolderTip();
+  }, { passive: true });
+  document.addEventListener('pointerout', (event) => {
+    if (compactFolderTipAnchor && !event.relatedTarget) {
+      compactFolderTipPointer = null;
+      scheduleCompactFolderTip();
+    }
+  });
   bar.addEventListener('focusin', () => {
     compactFolderTipMode = 'focus';
     compactFolderTipDismissed = null;

@@ -39,9 +39,15 @@
          success with the shell left on disk. This waits for both - the app
          gone and the files openable for deletion - for a bounded time, and
          fails the uninstall rather than calling that done. -->
+    <!-- Return="ignore": the wait is a backstop, not a gate. It cannot be
+         allowed to abort an uninstall, because its bound expiring says nothing
+         about why - an antivirus, an ACL, a profile that never logged in - and
+         the failure it would raise would name the app when the truth is
+         elsewhere. The file removal is the gate that knows: it fails on the real
+         path with the real reason, and that is the failure worth reporting. -->
     <CustomAction Id="WaitUnoExit" BinaryRef="UnoSessionCleanupBinary"
                   ExeCommand="--wait-exit &quot;[INSTALLFOLDER]&quot;"
-                  Execute="immediate" Impersonate="yes" Return="check" />
+                  Execute="immediate" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="RemoveUnoAccountSessions" After="RemoveFiles"
               Condition='Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />

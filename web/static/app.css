@@ -120,7 +120,7 @@
   --deleted-foreground: #f0a24a;
   --deleted-background: rgba(240, 162, 74, .10);
   --deleted-border: rgba(240, 162, 74, .50);
-}
+  --accent-foreground: #12131a;}
 
 /* This palette's quoted text, and only this one: it sits in its own block so a
    theme that inherits the rest of the default palette still gets its own value.
@@ -192,7 +192,7 @@
   --deleted-foreground: #71450f;
   --deleted-background: rgba(240, 162, 74, .14);
   --deleted-border: rgba(240, 162, 74, .55);
-}
+  --accent-foreground: #12131a;}
 
 [data-theme="uno"],
 [data-theme="midnight"] {
@@ -233,7 +233,7 @@
   --fill-3: rgba(255, 255, 255, 0.14);
   --code-surface: rgba(0, 0, 0, 0.35);
   --text-dim: var(--muted);
-}
+  --accent-foreground: #12131a;}
 
 [data-theme="graphite"] {
   color-scheme: dark;
@@ -282,7 +282,7 @@
   --reaction-mine-fg: #ffd9b0;
   --reaction-mine-bg: rgba(255, 159, 67, .18);
   --reaction-mine-border: rgba(255, 159, 67, .42);
-}
+  --accent-foreground: #12131a;}
 
 /* Opt-in color themes. Existing theme IDs and the default stay unchanged. */
 [data-theme="parchment"] {
@@ -998,7 +998,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-preview { margin-top: 3px; font-size: 12.8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .row-time { font-size: 11.5px; color: var(--text-meta); display: inline-flex; align-items: center; gap: 4px; }
-.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
+.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--accent-foreground, #fff); font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
 /* One-click way to move a chat into or out of the archive. Hidden until the
    row is hovered or focused on pointer devices, always reachable on touch. */
 .row-archive {
@@ -1461,7 +1461,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   transition: background .15s, color .15s, border-color .15s; }
 .jump svg { inline-size: 15px; block-size: 15px; }
 .jump:hover { background: var(--panel); border-color: var(--control-focus, var(--accent)); color: var(--text); }
-.jump-count { min-inline-size: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff;
+.jump-count { min-inline-size: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent);
+  /* White on the accent is unreadable in the mint and apricot palettes; every
+     palette names the foreground that belongs on its accent. */
+  color: var(--accent-foreground, #fff);
   font-size: 11px; line-height: 18px; text-align: center; }
 
 .bot-link-start { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
@@ -1983,12 +1986,15 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
 /* The action pill sits on the bubble's top edge, and a divider's label sits on
-   the line just above it: on the first unread message the two land in the same
-   place and the pill covers the label. The label is the thing that says what the
-   line means, so it steps aside while that row's controls are open and comes
-   back when they close. */
+   the line just above it: on the first unread message the two can land in the
+   same place and the pill covers the label. The label is the thing that says
+   what the line means, so it steps to the other end of its line while that
+   row's controls are open - a hidden label left the line saying nothing, and
+   the space it had was still there. */
 #messages .divider:has(+ .msg:hover) span,
-#messages .divider:has(+ .msg:focus-within) span { visibility: hidden; }
+#messages .divider:has(+ .msg:focus-within) span {
+  position: relative; z-index: 5; background: var(--chat-bg, var(--bg));
+}
 .msg-actions button { inline-size: 26px; block-size: 26px; border-radius: 8px; color: var(--text-2); display: grid; place-items: center; transition: background .12s ease, color .12s ease; }
 .msg-actions button svg { inline-size: 17px; block-size: 17px; }
 .msg-actions button:hover { background: var(--fill-2); color: var(--text); }
@@ -3745,7 +3751,7 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   --deleted-foreground: #f0a24a;
   --deleted-background: rgba(240, 162, 74, 0.12);
   --deleted-border: rgba(240, 162, 74, 0.50);
-}
+  --accent-foreground: #12131a;}
 
 [data-theme="warm-light"] {
   color-scheme: light;
@@ -3798,7 +3804,7 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   --deleted-foreground: #8a4a00;
   --deleted-background: rgba(240, 162, 74, 0.14);
   --deleted-border: rgba(138, 74, 0, 0.40);
-}
+  --accent-foreground: #ffffff;}
 
 /* Warm Light's muted token is too faint for small, informative text on
    selected/hovered chat rows and on the conversation preview background. */

@@ -70,6 +70,28 @@ const run = new Function('assert', `
   applyDialogMeta({peer_key:key,unread:0});
   assert.equal(boundary(outgoing),false,'zero unread removes outgoing-only boundary');
   assert.equal(paints,beforeCleared+1,'unread evidence-only transition redraws');
+  // Worst case: a confirmed zero floor with an outgoing-only 10k-row cache.
+  // One context may inspect every loaded ID, but each row must reuse the
+  // computed evidence rather than rescanning the whole history.
+  let inspected=0;
+  state.dialogs=[];
+  state.messages=Array.from({length:10000},(_,i)=>({
+    peer_key:key,out:true,get msg_id(){inspected++;return i+1;}
+  }));
+  const emptyContext=newMsgCtx();
+  assert.equal(inspected,10000,'known-zero outgoing-only suffix scanned once');
+  for (const message of state.messages.slice(1000,1250))
+    assert.equal(unreadBoundary(message,emptyContext),false);
+  assert.equal(inspected,10000,'outgoing-only boundary does not rescan evidence per row');
+  // The oldest loaded incoming row also requires a full scan. Each boundary
+  // then reads at most its own ID, independent of total loaded history size.
+  state.messages[0].out=false;
+  inspected=0;
+  const unreadContext=newMsgCtx();
+  assert.equal(inspected,10000);
+  for (const message of state.messages.slice(1000,1250))
+    assert.equal(unreadBoundary(message,unreadContext),true);
+  assert.equal(inspected,10250,'positive evidence shared across window rows');
 `);
 run(assert);
 console.log('ok  unread floor provenance, redraw and scoped unread evidence');

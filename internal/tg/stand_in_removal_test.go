@@ -108,19 +108,27 @@ func TestTwoRemovalsInTheSameSecondBothStick(t *testing.T) {
 	const text = "OK"
 	first := registerStandIn(t, m, 111, "user:4", text, 1000)
 	second := registerStandIn(t, m, 112, "user:4", text, 1000)
+	// A third identical send that nobody removed: the control that proves the
+	// fixture can show the stored case beside the dropped ones.
+	registerStandIn(t, m, 113, "user:4", text, 1000)
 	if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{first, second}, false); err != nil {
 		t.Fatalf("removing both sends reported %v", err)
 	}
 	idFor(t, m, 111, 43)
 	idFor(t, m, 112, 44)
+	idFor(t, m, 113, 45)
 
 	deliver(t, m, "user:4", 43, text, 1000)
 	deliver(t, m, "user:4", 44, text, 1000)
+	deliver(t, m, "user:4", 45, text, 1000)
 	if isCached(t, m, "user:4", 43) {
 		t.Fatal("the first removed copy was stored: its id was erased by the second removal")
 	}
 	if isCached(t, m, "user:4", 44) {
 		t.Fatal("the second removed copy was stored")
+	}
+	if !isCached(t, m, "user:4", 45) {
+		t.Fatal("the copy of a send nobody removed was dropped")
 	}
 }
 

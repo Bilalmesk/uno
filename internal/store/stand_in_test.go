@@ -138,6 +138,18 @@ func TestStandInRemovalIsKeyedOnTheExactID(t *testing.T) {
 			t.Fatalf("removal %d was lost to the other in the same second: %t %v", id, got, err)
 		}
 	}
+	// The same id recorded against a different text or time is a no-op, not a
+	// failed delete: the send's removal is already recorded.
+	if err := st.RecordStandInRemoval("user:9", "before the edit", 7000, 91); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordStandInRemoval("user:9", "after the edit", 7001, 91); err != nil {
+		t.Fatalf("a second removal of the same send failed: %v", err)
+	}
+	if got, err := st.TakeStandInRemoval("user:9", 91); err != nil || !got {
+		t.Fatalf("the removal was lost: %t %v", got, err)
+	}
+
 	// A removal recorded with no id never overwrites a record that has one.
 	if err := st.RecordStandInRemoval("user:8", "later", 6000, 81); err != nil {
 		t.Fatal(err)

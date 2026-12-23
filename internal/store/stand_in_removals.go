@@ -26,7 +26,13 @@ func (s *Store) RecordStandInRemoval(peerKey, text string, ts int64, realID int)
 	// not erase an id the first already had. Only the id-less record shares a key
 	// with another id-less one, which is all it can do - without ids there is
 	// nothing to tell them apart.
-	_, err := s.db.Exec(`INSERT INTO stand_in_removals (peer_key, text, ts, real_id, removed_at) VALUES (?, ?, ?, ?, ?)
+	//
+	// OR IGNORE covers the one case the conflict target does not: the same id
+	// recorded against a different text or time - a second removal of a send
+	// whose text was edited between them. The removal is already recorded, so
+	// this is a no-op, and it must never turn into a failed delete: a delete that
+	// fails is the failure this whole path exists to remove.
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO stand_in_removals (peer_key, text, ts, real_id, removed_at) VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, text, ts, real_id) DO UPDATE SET removed_at = excluded.removed_at`,
 		peerKey, text, ts, realID, time.Now().Unix())
 	return err

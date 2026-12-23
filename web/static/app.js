@@ -9362,6 +9362,29 @@ function forwardOriginHTML(m) {
   return `<div class="forward-origin">${label}</div>`;
 }
 
+// The message's own controls, drawn in the app's one icon grammar: a 24-box,
+// round caps and joins, nothing filled except the ellipsis, which is a row of
+// dots by definition. Before this the row was font glyphs - a smiley, a ballot
+// box, two arrows - so six buttons were six drawings in six weights.
+const msgActionIcons = {
+  react: '<circle cx="12" cy="12" r="8.1"/><path d="M9.1 10h.01M14.9 10h.01" stroke-width="2.2"/><path d="M8.7 13.9a4.1 4.1 0 0 0 6.6 0"/>',
+  reply: '<path d="m9.4 6.6-5.2 5.4 5.2 5.4"/><path d="M4.2 12h9.6A6.2 6.2 0 0 0 20 5.8V5"/>',
+  forward: '<path d="m14.6 6.6 5.2 5.4-5.2 5.4"/><path d="M19.8 12h-9.6A6.2 6.2 0 0 1 4 5.8V5"/>',
+  copy: '<rect x="8.6" y="8.6" width="11.4" height="11.4" rx="2.8"/><path d="M15.6 8.6V6.8A2.8 2.8 0 0 0 12.8 4H6.8A2.8 2.8 0 0 0 4 6.8v6a2.8 2.8 0 0 0 2.8 2.8h1.8"/>',
+  more: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
+  menu: '<circle cx="6.2" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="17.8" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
+  select: '<rect x="4" y="4" width="16" height="16" rx="4.2"/><path d="m8.4 12.2 2.6 2.6 4.6-5.2"/>',
+  edit: '<path d="M5 19h3.3l9.2-9.2a2.4 2.4 0 0 0-3.3-3.3L5 15.7z"/><path d="m13.3 7.4 3.3 3.3"/>',
+  delete: '<path d="M4.6 7h14.8"/><path d="M9.6 7V5.4A1.4 1.4 0 0 1 11 4h2a1.4 1.4 0 0 1 1.4 1.4V7"/><path d="m6.4 7 .9 11.1A1.9 1.9 0 0 0 9.2 20h5.6a1.9 1.9 0 0 0 1.9-1.9L17.6 7"/><path d="M10.4 11v5M13.6 11v5"/>',
+};
+
+// One button of the message's control. The label is both the tooltip and the
+// accessible name: an icon alone does not say what it does.
+function msgActionButton(act, label, extra = '') {
+  return `<button type="button" data-act="${act}" title="${esc(t(label))}" aria-label="${esc(t(label))}"${extra}>` +
+    `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons[act] || ''}</svg></button>`;
+}
+
 function messageMarkup(m, ctx) {
   let html = '';
   if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
@@ -9400,17 +9423,16 @@ function messageMarkup(m, ctx) {
         ${reactionsHTML(m)}
         ${inlineKeyboardHTML(m)}
         ${keyboard ? bubbleTime(m) : ''}
-        ${media ? '' : `<div class="msg-actions">
-          <button data-act="react" title="Add a reaction">☺</button>
-          <button data-act="select" title="Select">☐</button>
-          <button data-act="reply" title="Reply">↩</button>
-          <button data-act="forward" title="Forward">➦</button>
-          ${m.text ? '<button data-act="copy" title="Copy text">⧉</button>' : ''}
-          ${m.out && m.text ? '<button data-act="edit" title="Edit">✎</button>' : ''}
-          ${m.out ? '<button data-act="delete" title="Delete for everyone">✕</button>' : '<button data-act="delete-me" title="Delete for me">✕</button>'}
+        ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
+          ${msgActionButton('react', 'Add a reaction')}
+          ${msgActionButton('reply', 'Reply')}
+          ${msgActionButton('forward', 'Forward')}
+          ${m.text ? msgActionButton('copy', 'Copy text') : ''}
+          <span class="msg-act-sep" aria-hidden="true"></span>
+          ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
       </div>
-      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false">⋯</button>` : ''}
+      ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons.more}</svg></button>` : ''}
     </div>`;
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;

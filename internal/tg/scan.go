@@ -187,6 +187,9 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 			if !ok {
 				continue
 			}
+			// Keep the parser's source key. Similar spellings are not verified
+			// production identities; confirmed grouping belongs in the separate
+			// exact-document overlay, never in the scanner's source writes.
 			if err := m.st.PutVaultItem(item); err != nil {
 				return scanned, err
 			}

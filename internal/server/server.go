@@ -755,7 +755,18 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		if fetched, ferr := history.HistoryPage(ctx, peer, before, limit); ferr == nil {
+		started := time.Now()
+		fetched, ferr := history.HistoryPage(ctx, peer, before, limit)
+		if ferr != nil {
+			// Every one of these ends at the reader as the same mark: a page
+			// that could not be refreshed. A timeout, a throttle and a view
+			// retired by a reconnect are three different faults with three
+			// different fixes, and this line is the only place that tells
+			// them apart after the fact.
+			diag.LogError(fmt.Sprintf("uno: live history page failed after %s (peer=%s before=%d limit=%d state=%s)",
+				time.Since(started).Round(time.Millisecond), peer, before, limit, history.Status().State), ferr)
+		}
+		if ferr == nil {
 			msgs, nextBefore = fetched.Messages, &fetched.NextBefore
 		} else if r.Context().Err() != nil {
 			// The reader switched chats. A second cache lookup would be discarded.

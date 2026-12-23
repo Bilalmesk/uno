@@ -173,6 +173,10 @@ type Manager struct {
 	// pin writes for the same chat land in the order they arrived without the
 	// store's busy timeout landing on every other caller. Guarded by mu.
 	pinGates map[string]*pinGate
+	pinEpoch uint64 // invalidates even queued offline pin commits on stop; guarded by mu
+	// A sign-out wipe or profile close waits for pin commits already in the
+	// store. No general manager mutex is held during this drain.
+	pinCommitBarrier sync.RWMutex
 
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
@@ -411,6 +415,7 @@ func (m *Manager) setState(s State, errMsg string) {
 		m.mu.Unlock()
 		return
 	}
+	prev := m.state
 	m.state = s
 	m.err = errMsg
 	if s != StateNeedPhone {
@@ -426,6 +431,18 @@ func (m *Manager) setState(s State, errMsg string) {
 		SignOutUnconfirmed:          m.signOutUnconfirmed.Load(),
 	}
 	m.mu.Unlock()
+	if prev != s {
+		// A read that lands while the connection is not ready is refused
+		// outright, and the page can only say it failed. Without the
+		// transitions there is no way to tell how often that happened, or
+		// whether it followed a drop, a throttle or a sign-out.
+		what := string(prev) + " -> " + string(s)
+		reason := errMsg
+		if reason == "" {
+			reason = "no reason given"
+		}
+		log.Printf("uno: telegram state %s: %s", what, reason)
+	}
 	m.hub.Publish(Event{Type: "state", Data: status})
 }
 
@@ -876,11 +893,15 @@ func (m *Manager) Stop() {
 // media reads and download queue, so nothing else can start a job here.
 func (m *Manager) StopForAccount() {
 	m.stop(true)
+	m.pinCommitBarrier.Lock()
+	m.pinCommitBarrier.Unlock()
 }
 
 func (m *Manager) stop(wait bool) bool {
 	m.profileVerified.Store(false)
 	m.mu.Lock()
+	m.pinEpoch++
+	m.pinLookups = nil
 	m.joinReview = nil
 	cancel := m.cancel
 	done := m.runDone

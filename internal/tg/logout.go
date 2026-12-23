@@ -25,7 +25,13 @@ type logoutCache struct {
 
 func (m *Manager) logoutCache() logoutCache {
 	return logoutCache{
-		wipeRows: m.st.WipeAccount,
+		wipeRows: func() error {
+			// Logout has retired the identity. Finish any previously admitted pin
+			// commit before deleting account rows; later commits fail their scope check.
+			m.pinCommitBarrier.Lock()
+			defer m.pinCommitBarrier.Unlock()
+			return m.st.WipeAccount()
+		},
 		wipeSession: func() error {
 			// Run has drained, but an already-leased pool caller may still be
 			// inside a disk operation started before cancellation. Do not wait

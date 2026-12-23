@@ -55,6 +55,10 @@ const state = {
   messages: [],
   readOutbox: 0,
   readInbox: 0,
+  // A chat that has never been read reports a floor of zero, which is a fact
+  // about the chat and not a missing answer: without this bit the unread
+  // divider could not be drawn for the one chat where everything is unread.
+  readInboxKnown: false,
   folder: 'all',
   chatFocus: null,
   // peer key -> transient typing label and expiry for this session.
@@ -2039,6 +2043,8 @@ function setSidebarWidth(width, { remember = false } = {}) {
   }
   paintFolderTabs();
   revealFolderChip($('#folders'));
+  hideCompactFolderTip();
+  scheduleCompactFolderTip();
 }
 
 // Static line icons for the side rail when Telegram did not supply an emoji.
@@ -2247,9 +2253,137 @@ function folderTitle(title) {
   return clean;
 }
 
+// The compact rail's scroll container clips its children in both axes. Keep
+// one painted label outside it, while the existing row owns its name/count
+// and focus. No portal is interactive or replaces a folder button.
+let compactFolderTipFrame = 0;
+let compactFolderTipAnchor = null;
+let compactFolderTipDismissed = null;
+let compactFolderTipMode = 'pointer';
+let compactFolderTipPointer = null;
+
+function hideCompactFolderTip() {
+  const tip = $('#compact-folder-tip');
+  if (tip) {
+    tip.hidden = true;
+    tip.textContent = '';
+  }
+  compactFolderTipAnchor = null;
+  compactFolderTipPointer = null;
+}
+
+function scheduleCompactFolderTip() {
+  if (compactFolderTipFrame) return;
+  compactFolderTipFrame = requestAnimationFrame(() => {
+    compactFolderTipFrame = 0;
+    syncCompactFolderTip();
+  });
+}
+
+// The label is actionless and pointer-transparent, but it must stay readable
+// while the pointer travels from the chip through the gap and over the label.
+// Use the union of the two bounds as a corridor, without intercepting clicks
+// or adding a second focus stop. Another hovered chip always wins.
+function compactFolderTipUnderPointer() {
+  const chip = compactFolderTipAnchor, point = compactFolderTipPointer;
+  const tip = $('#compact-folder-tip');
+  if (!chip?.isConnected || !point || !tip || tip.hidden) return null;
+  const a = chip.getBoundingClientRect(), b = tip.getBoundingClientRect();
+  return point.x >= Math.min(a.left, b.left) && point.x <= Math.max(a.right, b.right) &&
+    point.y >= Math.min(a.top, b.top) && point.y <= Math.max(a.bottom, b.bottom) ? chip : null;
+}
+
+function syncCompactFolderTip() {
+  const bar = $('#folders'), sidebar = $('#sidebar'), app = $('#app');
+  if (!bar || !sidebar || !app || sidebar.dataset.width !== 'compact' ||
+      app.hidden || accountView.changing || state.status?.state !== 'ready' ||
+      bar.dataset.tipScope !== chatMenuScope() || bar.dataset.tipOwner !== signedInAccount() ||
+      folderMenuTarget || !sidebar.getClientRects().length) {
+    hideCompactFolderTip();
+    return;
+  }
+  const hovered = bar.querySelector('.chip:hover');
+  const focused = bar.contains(document.activeElement) &&
+    document.activeElement.matches('.chip:focus-visible') ? document.activeElement : null;
+  const retained = compactFolderTipUnderPointer();
+  const chip = compactFolderTipMode === 'focus' ? focused || hovered || retained : hovered || retained || focused;
+  if (compactFolderTipDismissed && compactFolderTipDismissed !== chip) compactFolderTipDismissed = null;
+  const text = chip?.querySelector('.folder-tip')?.textContent;
+  if (!text || chip === compactFolderTipDismissed || !chip.isConnected) {
+    hideCompactFolderTip();
+    return;
+  }
+  const row = chip.getBoundingClientRect(), list = bar.getBoundingClientRect();
+  const mid = (row.top + row.bottom) / 2;
+  if (!row.width || !row.height || mid < list.top || mid > list.bottom) {
+    hideCompactFolderTip();
+    return;
+  }
+  let tip = $('#compact-folder-tip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.id = 'compact-folder-tip';
+    tip.className = 'compact-folder-tip';
+    tip.dir = 'auto';
+    tip.setAttribute('aria-hidden', 'true'); // the button already exposes its name/count
+    app.append(tip);
+  }
+  if (tip.textContent !== text) tip.textContent = text;
+  tip.hidden = false;
+  compactFolderTipAnchor = chip;
+  // Place on the reading side of the entire rail, not beyond a clipped chip.
+  const side = sidebar.getBoundingClientRect();
+  const rtl = getComputedStyle(sidebar).direction === 'rtl';
+  const x = rtl ? side.left - 8 - tip.offsetWidth : side.right + 8;
+  const y = mid - tip.offsetHeight / 2;
+  tip.style.left = Math.max(8, Math.min(x, innerWidth - tip.offsetWidth - 8)) + 'px';
+  tip.style.top = Math.max(8, Math.min(y, innerHeight - tip.offsetHeight - 8)) + 'px';
+}
+
+function bindCompactFolderTip(bar) {
+  bar.addEventListener('pointerover', (event) => {
+    const chip = event.target.closest('.chip');
+    if (chip && (!(event.relatedTarget instanceof Node) || !chip.contains(event.relatedTarget))) compactFolderTipDismissed = null;
+    compactFolderTipMode = 'pointer';
+    compactFolderTipPointer = { x: event.clientX, y: event.clientY };
+    scheduleCompactFolderTip();
+  });
+  bar.addEventListener('pointerout', (event) => {
+    compactFolderTipPointer = event.relatedTarget ? { x: event.clientX, y: event.clientY } : null;
+    scheduleCompactFolderTip();
+  });
+  document.addEventListener('pointermove', (event) => {
+    if (!compactFolderTipAnchor || event.pointerType === 'touch') return;
+    compactFolderTipPointer = { x: event.clientX, y: event.clientY };
+    scheduleCompactFolderTip();
+  }, { passive: true });
+  document.addEventListener('pointerout', (event) => {
+    if (compactFolderTipAnchor && !event.relatedTarget) {
+      compactFolderTipPointer = null;
+      scheduleCompactFolderTip();
+    }
+  });
+  bar.addEventListener('focusin', () => {
+    compactFolderTipMode = 'focus';
+    compactFolderTipDismissed = null;
+    scheduleCompactFolderTip();
+  });
+  bar.addEventListener('focusout', scheduleCompactFolderTip);
+  bar.addEventListener('scroll', scheduleCompactFolderTip, { passive: true });
+  window.addEventListener('resize', scheduleCompactFolderTip);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && compactFolderTipAnchor) {
+      compactFolderTipDismissed = compactFolderTipAnchor;
+      hideCompactFolderTip();
+    }
+  });
+}
+
 function renderFolderChips() {
   const bar = $('#folders');
   if (!bar) return;
+  bar.dataset.tipScope = chatMenuScope();
+  bar.dataset.tipOwner = signedInAccount();
   // Telegram may place All Chats after a custom folder. Preserve that order.
   const synced = state.chatFolders.filters;
   let tabs;
@@ -2354,6 +2488,7 @@ function renderFolderChips() {
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
     else chip.removeAttribute('aria-label');
   }
+  scheduleCompactFolderTip();
 }
 
 // One folder row is the list's Tab stop, and the arrows move between rows in the
@@ -2618,6 +2753,7 @@ function showFolderMenu(chip, point) {
   if (!validFolderMenuTarget(target) || !target.scope) return false;
   closeFolderMenu();
   folderMenuTarget = target;
+  hideCompactFolderTip();
   chip.setAttribute('aria-expanded', 'true');
   const menu = $('#folder-menu');
   menu.setAttribute('aria-label', `${t('Folder actions')}: ${chip.title}`);
@@ -2667,6 +2803,7 @@ function bindFolderMenu() {
     }
   });
   bar.addEventListener('keydown', folderListKeydown);
+  bindCompactFolderTip(bar);
   menu.addEventListener('click', event => {
     const button = event.target.closest('[data-folder-action]');
     if (!event.isTrusted || !button) return;
@@ -9464,9 +9601,21 @@ function newMsgCtx() {
   return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false };
 }
 
+// The divider belongs to the first message past the read floor, whichever way
+// it went: his own message can be the boundary, and skipping those put the
+// divider below messages that were already read. Saved Messages has no unread
+// side at all, so it never gets one.
+function unreadBoundary(m) {
+  if (!state.readInboxKnown || m.msg_id <= state.readInbox) return false;
+  // Saved Messages is the account's own chat and has no unread side, and it is
+  // recognised the same way the rest of the page recognises it: the self flag
+  // or the account's own key, because a row for it can arrive without the flag.
+  return !(peerOf(m.peer_key)?.self === true || m.peer_key === savedMessagesKey());
+}
+
 // stepCtx is the bookkeeping messageMarkup does, without the markup.
 function stepCtx(ctx, m) {
-  if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox) ctx.unreadMarked = true;
+  if (unreadBoundary(m)) ctx.unreadMarked = true;
   const day = dayOf(m.ts);
   if (day !== ctx.lastDay) {
     ctx.lastDay = day;
@@ -9701,7 +9850,7 @@ function msgActionButton(act, label, extra = '') {
 
 function messageMarkup(m, ctx) {
   let html = '';
-  if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
+  if (unreadBoundary(m) && !ctx.unreadMarked) {
     html += `<div class="divider unread"><span>${t('Unread messages')}</span></div>`;
     ctx.unreadMarked = true;
   }
@@ -10105,6 +10254,28 @@ function dropLastRow(id) {
   return true;
 }
 
+// The jump button belongs to the list, so it sits just above whatever is
+// actually below the list: a composer of any height, the join bar, the bot
+// Start card, or nothing at all. A fixed offset cannot know that, so a grown
+// composer covered the button and a hidden one let it float down over the bar
+// underneath - which is the button the reader saw near the profile bar.
+function paintJumpOffset() {
+  const jump = $('#jump');
+  const box = $('#messages');
+  const pane = $('#chat-pane');
+  if (!jump || !box || !pane) return;
+  const paneBottom = pane.getBoundingClientRect().bottom;
+  let top = paneBottom;
+  for (let el = box.nextElementSibling; el; el = el.nextElementSibling) {
+    if (el === jump) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.height < 1) continue;
+    top = rect.top;
+    break;
+  }
+  jump.style.bottom = Math.max(8, Math.round(paneBottom - top) + 12) + 'px';
+}
+
 function scrollToLatest() {
   const box = $('#messages');
   if (!box) return;
@@ -10128,7 +10299,14 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   state.searchTarget = id;
   linkedPostView = linkedPost;
   unreadJumpView = unreadJump;
-  $('#chat-pane').classList.toggle('search-context', id > 0);
+  // A linked post and a cached search result are windows on somebody else's
+  // message: the composer, the jump button and the message actions have no
+  // business there. Landing on your own first unread is not that. It is this
+  // chat at a scroll position, so it keeps the composer - the same class here
+  // used to take the text field away from every group and channel with unread
+  // messages, which is a chat the reader could not answer until they found
+  // Back to latest.
+  $('#chat-pane').classList.toggle('search-context', id > 0 && !unreadJump);
   $('#search-context').hidden = !id;
   $('#search-context-label').textContent = t(linkedPost ? 'Linked Telegram post' :
     unreadJump ? 'First unread message' : 'Cached search result');
@@ -10136,6 +10314,7 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   // An unread jump keeps its own back-to-latest exit, in the chat's language.
   $('#search-latest').textContent = t(unreadJump ? 'Back to latest' : 'Latest messages');
   paintChannelFinalRead();
+  paintJumpOffset();
 }
 
 function linkedPostCurrent(view) {
@@ -10334,6 +10513,7 @@ function resetConversation() {
   state.loadingOlder = false;
   state.readOutbox = 0;
   state.readInbox = 0;
+  state.readInboxKnown = false;
   state.readOutboxByPeer.clear();
 }
 
@@ -10392,6 +10572,7 @@ function applyHistory(key, data, changes) {
   const messages = [...byID.values()].sort((a, b) => a.msg_id - b.msg_id);
   messages.push(...state.messages.filter((m) => m.msg_id < 0 && !byID.has(m.msg_id)));
   const inbox = data.read_inbox || 0;
+  const inboxKnown = data.read_inbox != null;
   const outbox = state.readOutbox;
   updateReadOutbox(key, data.read_outbox);
   const peers = data.peers || {};
@@ -10402,6 +10583,7 @@ function applyHistory(key, data, changes) {
   const wasEmpty = state.messages.length === 0;
   state.messages = messages;
   state.readInbox = inbox;
+  state.readInboxKnown = inboxKnown;
   for (const [key, peer] of Object.entries(peers)) {
     if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
   }
@@ -10502,6 +10684,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
   state.readInbox = 0;
+  state.readInboxKnown = false;
   state.messages = [];
   renderPinnedBar();
   state.memFrom = state.memTo = 0;
@@ -10606,7 +10789,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
         } else {
           // The first unread message sits one bubble in from the top, with
           // its context above: the divider leads the viewport, not the bubble.
-          hit.scrollIntoView({ block: 'start' });
+          // Scrolling the bubble itself to the top put the divider off screen
+          // above it, so the landing began with a message and no boundary.
+          const divider = hit.previousElementSibling;
+          const anchor = divider?.classList.contains('divider')
+            ? (divider.previousElementSibling || divider) : hit;
+          anchor.scrollIntoView({ block: 'start' });
         }
         // Either kind of jump puts the reader on the message itself, so the
         // next Tab continues from it and screen readers announce the landing.
@@ -10978,7 +11166,7 @@ function appendMessage(msg, edited = false) {
       appendDOM([msg]);
     }
   }
-  if (!atBottom) $('#jump').hidden = false;
+  if (!atBottom) { $('#jump').hidden = false; paintJumpOffset(); }
 }
 
 /* ---------- first conversation with a bot ---------- */
@@ -15052,6 +15240,7 @@ function applyDialogMeta(payload) {
   // same fact, so the divider follows it instead of staying where it was.
   if (state.active === payload.peer_key && (d.read_inbox || 0) > (state.readInbox || 0)) {
     state.readInbox = d.read_inbox;
+    state.readInboxKnown = true;
     renderMessages();
   }
 }
@@ -18097,11 +18286,12 @@ function bindApp() {
       composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
     }
     renderComposerMirror();
+    paintJumpOffset();
   });
   // The textarea also grows by itself when a line wraps or the draft gets a
   // line longer; watching its box covers that, the window and the pane alike.
   if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => renderComposerMirror()).observe(composer);
+    new ResizeObserver(() => { renderComposerMirror(); paintJumpOffset(); }).observe(composer);
   }
   // A click on the list must not take focus out of the composer first, or the
   // caret is gone by the time the click lands.
@@ -18517,6 +18707,7 @@ function bindApp() {
     // the window's edge.
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
     $('#jump').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+    paintJumpOffset();
     scanVisibleUnread();
   });
   $('#jump').addEventListener('click', () => {
@@ -19018,6 +19209,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    hideCompactFolderTip();
     sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
     if (vaultIndexView) closeVault();
@@ -19249,3 +19441,20 @@ function renderAppearancePreview() {
     <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">12:30</span></div></div>
     <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">12:31</span></div></div>`;
 }
+
+// The scrollbar's thumb is transparent until something scrolls, so a list at
+// rest draws nothing at all. One capture-phase listener on the document sees
+// every scroller in the app, including the ones added later, which is the point
+// of doing it here rather than per component.
+(() => {
+  const root = document.documentElement;
+  let timer = null;
+  document.addEventListener('scroll', () => {
+    root.classList.add('scrolling');
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      root.classList.remove('scrolling');
+    }, 700);
+  }, { capture: true, passive: true });
+})();

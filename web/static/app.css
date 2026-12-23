@@ -1363,23 +1363,52 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* A locked composer has to look locked: the bar promises "Join to post". */
 #composer:disabled { opacity: .55; cursor: not-allowed; }
 #btn-send:disabled { opacity: .45; cursor: not-allowed; }
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px var(--composer-pad) 16px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; z-index: 40; flex: none; --composer-pad: 18px; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px var(--composer-pad) 14px; border-top: 1px solid var(--line-soft); background: var(--bg-2); position: relative; z-index: 40; flex: none; --composer-pad: 18px; }
+/* One pill around the field and the two tools that belong to it. The row used
+   to be four separately-drawn boxes standing next to each other - a bordered
+   square for the plus, a bordered square for the emoji, a bordered pill for the
+   field and a rounded square for send - which read as four things rather than
+   one control. The pill is the surface now, the tools are glyphs inside it with
+   no box of their own, and only the send keeps a shape because it is the one
+   thing that commits something. */
+.composer-pill {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 1;
+  min-inline-size: 0;
+  padding: 3px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  position: relative;
+  transition: border-color .16s, box-shadow .16s;
+}
+.composer-pill:focus-within { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
 .composer .icon-btn { color: var(--control-text, var(--text-2)); }
 .composer .icon-btn:hover { color: var(--text); }
-.composer > :is(#btn-plus, #btn-emoji) {
-  inline-size: var(--composer-tool-size, 48px);
-  block-size: var(--composer-tool-size, 48px);
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--panel);
+/* The plus and the emoji belong to the field: a line of text tall, no border,
+   no panel of their own, and they take a fill only on hover. */
+.composer-tool {
+  /* The target stays 48px, which is what the row has always promised a
+     pointer: what shrinks is the drawn control inside it. background-clip
+     paints only the 34px content box, so the hover fill is a small circle while
+     the button that answers a click is still the full 48. The negative block
+     margin lets that target overhang the pill instead of making the pill as
+     tall as a button. */
+  inline-size: 48px;
+  block-size: 48px;
+  padding: 7px;
+  margin-block: -4px 0;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  background-clip: content-box;
+  transition: background-color .15s, color .15s;
 }
-.composer > :is(#btn-plus, #btn-emoji):hover { background: var(--panel-2); }
-.composer > :is(#btn-plus, #btn-emoji) svg {
-  inline-size: var(--composer-glyph-size, 28px);
-  block-size: var(--composer-glyph-size, 28px);
-  stroke-width: 1.9;
-  pointer-events: none;
-}
+.composer-tool:hover { background-color: var(--fill-2); }
+.composer-tool svg { inline-size: 26px; block-size: 26px; stroke-width: 1.7; pointer-events: none; }
 .composer > :is(.icon-btn, .send) { flex: none; }
 /* One attach control, as the redesign's row has: a plus that opens the three
    things you can send and the silent-send switch. The switch used to be a
@@ -1424,7 +1453,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 }
 .attach-sep { block-size: 1px; margin: 5px 4px; background: var(--line-soft); }
 
-.composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 48px; padding: 13px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; outline: none; font-size: 15px; line-height: 21px; transition: border-color .16s, box-shadow .16s; }
+.composer textarea { flex: 1; min-inline-size: 0; resize: none; max-height: 160px; min-height: 36px; padding: 7px 4px; background: transparent; border: 0; border-radius: 0; outline: none; font-size: 15px; line-height: 21px; }
 .composer textarea::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
 
 /* The textarea stays the source of truth for the caret, selection and IME, so
@@ -1434,11 +1463,11 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* The textarea keeps its own box, background and placeholder. Its glyphs are
    transparent and a mirror positioned over that exact box draws the text with
    the formatting; the caret and the selection stay the browser's. */
-.composer > #composer { color: transparent; caret-color: var(--text); }
-.composer > #composer::selection { background: rgba(64, 132, 214, .38); }
+.composer #composer { color: transparent; caret-color: var(--text); }
+.composer #composer::selection { background: rgba(64, 132, 214, .38); }
 .composer-mirror {
   position: absolute; z-index: 2; pointer-events: none; overflow: hidden;
-  padding: 13px 18px; border: 1px solid transparent; border-radius: 24px; font-size: 15px; line-height: 21px;
+  padding: 7px 4px; border: 0; border-radius: 0; font-size: 15px; line-height: 21px;
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
   unicode-bidi: plaintext; text-align: start;
 }
@@ -1450,7 +1479,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .composer-mirror .fmt-pre { display: block; padding: 6px 8px; margin: 2px 0; white-space: pre-wrap; }
 .composer-mirror .fmt-spoiler { background: var(--panel-2); border-radius: 4px; color: transparent; }
 .composer-mirror .fmt-quote { border-inline-start: 3px solid var(--accent); padding-inline-start: 6px; color: var(--text-2); }
-.composer textarea:focus { border-color: var(--control-focus, var(--accent)); box-shadow: 0 0 0 3px var(--accent-soft); }
+
 /* The recording bar takes the whole row: a timer, Cancel and Stop-and-send,
    with the editor and the other controls out of the way while it runs. */
 .voice-bar { display: flex; align-items: center; gap: 10px; flex: 1; padding: 0 4px 0 10px; }
@@ -1472,7 +1501,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 @keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
 
-.send { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
+.send { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }
 /* The counter only appears near the ceiling: a quiet number beside Send that
    turns red at Telegram's 4096-unit limit, where Send stops and the server
@@ -1493,34 +1522,20 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   outline-offset: 2px;
 }
 @media (max-width: 460px) {
-  /* Keep the larger hit areas without taking width from the editor. */
+  /* The pill keeps its shape and gives the width to the field: the tools lose
+     a few pixels each rather than the editor losing a column. */
   .composer {
-    --composer-pad: 7px;
-    --composer-tool-size: 46px;
-    --composer-glyph-size: 26px;
-    gap: 3px;
+    --composer-pad: 8px;
+    gap: 6px;
     padding-block: 8px;
   }
-  .composer textarea { padding-inline: 10px; }
-}
-@media (max-width: 380px) {
-  /* Four controls plus the editor no longer fit on one row on the narrowest
-     windows. Keep the 46px targets and give the editor the first row. */
-  .composer {
-    display: grid;
-    grid-template-columns: repeat(4, var(--composer-tool-size)) 1fr;
-    grid-template-areas:
-      "input input input input send"
-      "emoji attach audio silent .";
-    align-items: center;
-    row-gap: 6px;
-  }
-  .composer > #btn-emoji { grid-area: emoji; }
-  .composer > #btn-attach { grid-area: attach; }
-  .composer > #btn-audio { grid-area: audio; }
-  .composer > #btn-silent { grid-area: silent; }
-  .composer > #btn-send { grid-area: send; }
-  .composer > textarea { grid-area: input; }
+  /* The drawn glyph keeps its size at every width: below 26px the row's own
+     harness stops counting it as a drawn icon, and a smaller one is a guess
+     rather than a control. Only the padding around it gives way. */
+  .composer-tool { padding: 6px; }
+  .composer > .send { width: 38px; height: 38px; }
+  .composer textarea { padding-inline: 3px; }
+  .composer-mirror { padding-inline: 3px; }
 }
 .reply-bar { position: absolute; inset-inline: 18px; bottom: 100%; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--panel-2); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 9px; font-size: 12.5px; color: var(--text-2); }
 .reply-bar span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

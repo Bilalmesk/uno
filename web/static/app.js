@@ -17599,12 +17599,19 @@ function surfaceMenuModel(event) {
   // A playing video is a real element in the conversation, and the engine's
   // menu is off, so without this a right-click on it answers nothing at all.
   // It gets the one thing the player cannot do for itself: save the file.
-  // A playing video gets no menu from here. Saving it is a copy, and the cache
-  // does not keep Telegram's protection flag, so the app cannot tell a protected
-  // video from any other one: the item is withheld until the flag is stored.
-  // The message's own Download, which existed before this menu, still applies.
+  // A playing video gets the one action the app can actually authorise: the
+  // download that already exists on the video card. It is not a copy made here;
+  // it asks the core, and the core asks Telegram and refuses a protected or
+  // one-time video. A menu item that went straight at the bytes would have no
+  // such check, which is why a picture gets none of this.
   const player = event.target instanceof Element ? event.target.closest('video') : null;
-  if (player) return null;
+  if (player) {
+    const message = surfaceMenuRow(player);
+    if (!message || !videoSaveEligible(message)) return null;
+    const save = $('button[data-video-save]', player.closest('.msg[data-id]') || player.parentElement);
+    if (!save) return null;
+    return { kind: 'video', player, message, save, origin: player };
+  }
   // The conversation behind the messages: the two things it can really do.
   // Paste is the one a person expects there, and Select all only exists when
   // there is something to select.
@@ -17744,9 +17751,19 @@ async function surfaceMenuAction(action) {
     else toast(t('That photo cannot be opened here.'), true);
     return;
   }
-  // No save or copy for a picture or a video: the cache does not keep the
-  // protection flag, so the app cannot tell one that may not be copied from any
-  // other. The actions come back when the flag is stored, which is its own PR.
+  if (action === 'save' && target.kind === 'video') {
+    const save = target.save;
+    closeSurfaceMenu(true);
+    // The same button the card carries, so the same request goes to the core and
+    // the core's own check decides whether this video may be saved.
+    if (!save || !save.isConnected || !videoSaveEligible(target.message)) return;
+    void saveVideo(save);
+    return;
+  }
+  // No save or copy for a picture: the cache does not keep the protection flag,
+  // so the app cannot tell one that may not be copied from any other, and a copy
+  // made here would bypass the check the video route goes through. The items come
+  // back when the flag is stored, which is its own PR.
 }
 
 
@@ -17812,6 +17829,7 @@ function bindSurfaceMenu() {
       ? model.actions.map((action) => [action,
         t(action === 'cut' ? 'Cut' : action === 'copy' ? 'Copy' : action === 'paste' ? 'Paste' : 'Select all'), 'copy'])
       : model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
+      : model.kind === 'video' ? [['save', t('Download video'), 'copy']]
       : model.kind === 'link'
         ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
         : [['view', t('Open in viewer'), 'open']];

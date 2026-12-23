@@ -174,16 +174,14 @@ async function testVideoMenu(browser, base, lang) {
     await scrollTo(player);
     const before = await page.evaluate(() => ({ controls: window.__player.controls, paused: window.__player.paused }));
     await page.click(player, {button:'right'});
-    // The engine's menus are off, and this menu deliberately offers the player
-    // nothing: saving a video is a copy, and the cache does not keep Telegram's
-    // protection flag, so the app cannot tell a protected video from any other.
-    // Withheld until the flag is stored; the message's own Download still exists.
-    assert.equal(await page.evaluate(() => window.nativeVideoMenu), true,
-      'the player is left to the engine rather than given a menu that could copy it');
-    assert.equal(await page.$eval('#surface-menu', el => el.hidden), true,
-      'no app menu opens on a playing video');
-    assert.equal(await page.$('#surface-menu [data-surface-action="save"]'), null,
-      'and nothing offers to save it');
+    // A playing video is offered the one action the app can authorise: the same
+    // download the video card carries, which asks the core and lets the core's
+    // own check decide. It is not a copy made in the page.
+    assert.equal(await page.evaluate(() => window.nativeVideoMenu), false,
+      'a real player is answered by the app, not the engine');
+    assert.equal(await page.$eval('#surface-menu', el => el.hidden), false, 'the app answers the player');
+    assert.notEqual(await page.$('#surface-menu [data-surface-action="save"]'), null,
+      'the player menu offers Download video');
     // Answering the right-click must not cost the player its controls, and must
     // not pause what is playing.
     assert.deepEqual(await page.evaluate(() => ({ controls: window.__player.controls, paused: window.__player.paused })),

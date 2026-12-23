@@ -9884,8 +9884,8 @@ function messageMarkup(m, ctx) {
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
-        ${inlineKeyboardHTML(m)}
         ${keyboard ? bubbleTime(m) : ''}
+        ${inlineKeyboardHTML(m)}
         ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
           ${msgActionButton('react', 'Add a reaction')}
           ${msgActionButton('reply', 'Reply')}

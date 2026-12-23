@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gotd/td/telegram"
@@ -27,13 +26,13 @@ type pinSource func(context.Context, string) (int, bool)
 // each chat gets a lock of its own, and the map holds one only while somebody is
 // writing.
 type pinGate struct {
-	mu   sync.Mutex
+	tail chan struct{} // admission order, guarded by mu
 	refs int
 }
 
-// withPinGate runs one banner write under the gate for key. It must be called
-// with mu released: it takes mu itself, and mu is never taken while a gate is
-// held.
+// withPinGate runs one commit under the gate for key. Never acquire a gate
+// while holding mu; a gated callback may briefly take mu for session/ticket
+// validation, but never holds mu across a store read/write or network request.
 func (m *Manager) withPinGate(key string, write func() error) error {
 	m.mu.Lock()
 	if m.pinGates == nil {
@@ -44,18 +43,28 @@ func (m *Manager) withPinGate(key string, write func() error) error {
 		gate = new(pinGate)
 		m.pinGates[key] = gate
 	}
+	previous := gate.tail
+	done := make(chan struct{})
+	gate.tail = done
 	gate.refs++
 	m.mu.Unlock()
-	gate.mu.Lock()
-	err := write()
-	gate.mu.Unlock()
-	m.mu.Lock()
-	gate.refs--
-	if gate.refs == 0 {
-		delete(m.pinGates, key)
+	// Taking a mutex after dropping mu does not guarantee admission order.
+	// Chain completions so a later update cannot take an earlier one's turn.
+	if previous != nil {
+		<-previous
 	}
-	m.mu.Unlock()
-	return err
+	defer func() {
+		close(done)
+		m.mu.Lock()
+		gate.refs--
+		if gate.refs == 0 {
+			delete(m.pinGates, key)
+		}
+		m.mu.Unlock()
+	}()
+	m.pinCommitBarrier.RLock()
+	defer m.pinCommitBarrier.RUnlock()
+	return write()
 }
 
 // PinMessage binds the mutation and its result to the same signed-in session.
@@ -68,6 +77,7 @@ func (m *Manager) PinMessage(ctx context.Context, peerKey string, msgID int, pin
 }
 
 func (m *Manager) pinMessage(ctx context.Context, api pinRPC, current func() bool, key string, id int, pin bool) error {
+	session := m.pinSession()
 	if id <= 0 || id > 1<<31-1 || !current() {
 		return ErrMessageActionStale
 	}
@@ -89,7 +99,7 @@ func (m *Manager) pinMessage(ctx context.Context, api pinRPC, current func() boo
 	}
 	// The initiating client may only receive the update in the RPC reply.
 	// Feed it through the same sequencing and gap checks as pushed updates.
-	if result == nil || !current() || m.handleRawUpdates(ctx, result) != nil {
+	if result == nil || !current() || m.handleRawUpdates(context.WithValue(ctx, pinSessionKey{}, session), result) != nil {
 		return ErrMessageActionUnconfirmed
 	}
 	return nil
@@ -111,14 +121,38 @@ func (m *Manager) bindPinnedMessages() {
 	})
 }
 
-func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, ids []int) error {
+// pinSession captures the exact run, client, identity and state of an update.
+// Compare again after waiting for the commit gate, not before it.
+type pinSessionKey struct{}
+
+type pinSession struct {
+	client *telegram.Client
+	self   *Self
+	state  State
+	run    context.Context
+	epoch  uint64
+}
+
+func (m *Manager) pinSession() pinSession {
 	m.mu.Lock()
-	if ctx.Err() != nil {
-		m.mu.Unlock()
-		return nil
+	defer m.mu.Unlock()
+	return pinSession{client: m.client, self: m.self, state: m.state, run: m.runContext, epoch: m.pinEpoch}
+}
+
+// Called with mu held. Tests may use a manager without a running client;
+// production updates carry the run context, which is retired on stop.
+func (m *Manager) pinSessionCurrentLocked(ctx context.Context, session pinSession) bool {
+	return ctx.Err() == nil && m.logoutCleanup == 0 && m.pinEpoch == session.epoch &&
+		m.client == session.client && m.self == session.self && m.state == session.state &&
+		m.runContext == session.run && (session.run == nil || session.run.Err() == nil)
+}
+
+func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, ids []int) error {
+	session, bound := ctx.Value(pinSessionKey{}).(pinSession)
+	if !bound {
+		session = m.pinSession()
 	}
 	if pinned {
-		defer m.mu.Unlock()
 		id := 0
 		for _, candidate := range ids {
 			if candidate > id && candidate <= 1<<31-1 {
@@ -128,80 +162,112 @@ func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, i
 		if id == 0 {
 			return nil
 		}
-		delete(m.pinLookups, key) // Even a new pin of the same ID supersedes the lookup.
-		// The write happens with the manager mutex released: the store waits out
-		// its busy timeout under contention, and holding mu across it stalls every
-		// caller for up to five seconds, which is the app looking frozen. A pin the
-		// update names is authoritative, so there is nothing to compare here; what
-		// the lock still does is keep the event ordered against the ticket map.
-		m.mu.Unlock()
-		err := m.withPinGate(key, func() error { return m.st.SetDialogPinnedMessage(key, id) })
+		return m.withPinGate(key, func() error {
+			return m.commitPositivePin(ctx, session, key, id)
+		})
+	}
+
+	// Establish the observed banner and ticket under the same gate as positive
+	// updates. A re-pin can supersede a lookup while the network request runs,
+	// but cannot slip in between its final validation and database write.
+	var observed int
+	var ticket *int
+	err := m.withPinGate(key, func() error {
 		m.mu.Lock()
-		if err != nil {
+		current := m.pinSessionCurrentLocked(ctx, session)
+		m.mu.Unlock()
+		if !current {
+			return nil
+		}
+		var err error
+		observed, err = m.st.DialogPinIfListed(key, ids)
+		if err != nil || observed == 0 {
 			return err
 		}
-		m.publishDialogPin(key, id)
-		return nil
-	}
-	m.mu.Unlock()
-	observed, err := m.st.DialogPinIfListed(key, ids)
-	m.mu.Lock()
-	if err != nil || observed == 0 {
+		m.mu.Lock()
+		if !m.pinSessionCurrentLocked(ctx, session) {
+			m.mu.Unlock()
+			return nil
+		}
+		if strings.HasPrefix(key, "user:") {
+			delete(m.pinLookups, key)
+			m.mu.Unlock()
+			return m.commitPinReplacement(ctx, session, key, observed, 0)
+		}
+		if m.pinSource == nil && (m.client == nil || m.self == nil || m.state != StateReady) {
+			m.mu.Unlock()
+			return nil
+		}
+		if m.pinLookups == nil {
+			m.pinLookups = make(map[string]*int)
+		}
+		ticket = new(int)
+		m.pinLookups[key] = ticket
 		m.mu.Unlock()
+		return nil
+	})
+	if err != nil || ticket == nil {
 		return err
 	}
-	if strings.HasPrefix(key, "user:") {
-		defer m.mu.Unlock()
-		return m.replaceDialogPin(key, observed, 0)
-	}
-	if m.pinSource == nil && (m.client == nil || m.self == nil || m.state != StateReady) {
-		m.mu.Unlock()
-		return nil
-	}
-	if m.pinLookups == nil {
-		m.pinLookups = make(map[string]*int)
-	}
-	ticket := new(int)
-	m.pinLookups[key] = ticket
-	client, self, state := m.client, m.self, m.state
-	m.mu.Unlock()
+	// No pin gate or lifecycle barrier held during the network lookup.
 	askCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	value, known := m.pinnedFromChat(askCtx, client, key)
+	value, known := m.pinnedFromChat(askCtx, session.client, key)
 	withinDeadline := askCtx.Err() == nil
 	cancel()
+	return m.finishPinLookup(ctx, session, key, ticket, observed, value, known && withinDeadline)
+}
+
+// commitPositivePin runs only inside the peer gate and pinCommitBarrier.
+// Invalidate even a same-id re-pin before writing; publish before releasing
+// the gate so a newer write cannot overtake the previous event.
+func (m *Manager) commitPositivePin(ctx context.Context, session pinSession, key string, id int) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.pinLookups[key] != ticket {
+	if !m.pinSessionCurrentLocked(ctx, session) {
+		m.mu.Unlock()
 		return nil
 	}
 	delete(m.pinLookups, key)
-	if !known || !withinDeadline || ctx.Err() != nil || value < 0 || value > 1<<31-1 ||
-		m.client != client || m.self != self || m.state != state {
-		return nil
+	m.mu.Unlock()
+	if err := m.st.SetDialogPinnedMessage(key, id); err != nil {
+		return err
 	}
-	return m.replaceDialogPin(key, observed, value)
+	m.publishCurrentPin(ctx, session, key, id)
+	return nil
 }
 
-// replaceDialogPin is called with mu held and returns with it held. It drops the
-// lock for the write and takes it again to publish, so a contended store write
-// cannot hold the manager mutex for the store's busy timeout. The
-// compare-and-swap is the guarantee that a newer banner is not overwritten; the
-// cost of not covering write and publish with one lock is that an event for an
-// older banner can reach the window just after a newer one, which the next
-// refresh corrects.
-func (m *Manager) replaceDialogPin(key string, observed, remaining int) error {
-	m.mu.Unlock()
-	var written bool
-	err := m.withPinGate(key, func() error {
-		var werr error
-		written, werr = m.st.CompareDialogPin(key, observed, remaining)
-		return werr
+func (m *Manager) finishPinLookup(ctx context.Context, session pinSession, key string, ticket *int, observed, value int, known bool) error {
+	return m.withPinGate(key, func() error {
+		m.mu.Lock()
+		if m.pinLookups[key] != ticket {
+			m.mu.Unlock()
+			return nil
+		}
+		delete(m.pinLookups, key)
+		current := m.pinSessionCurrentLocked(ctx, session)
+		m.mu.Unlock()
+		if !current || !known || value < 0 || value > 1<<31-1 {
+			return nil
+		}
+		return m.commitPinReplacement(ctx, session, key, observed, value)
 	})
-	m.mu.Lock()
+}
+
+// Only called under the peer gate and lifecycle read lock. The store CAS
+// protects a different observed banner written by a non-pin cache path.
+func (m *Manager) commitPinReplacement(ctx context.Context, session pinSession, key string, observed, remaining int) error {
+	written, err := m.st.CompareDialogPin(key, observed, remaining)
 	if err == nil && written {
-		m.publishDialogPin(key, remaining)
+		m.publishCurrentPin(ctx, session, key, remaining)
 	}
 	return err
+}
+
+func (m *Manager) publishCurrentPin(ctx context.Context, session pinSession, key string, id int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pinSessionCurrentLocked(ctx, session) {
+		m.publishDialogPin(key, id)
+	}
 }
 
 func (m *Manager) publishDialogPin(key string, id int) {

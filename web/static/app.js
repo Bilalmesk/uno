@@ -693,7 +693,7 @@ const AR = {
   'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
-  'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة',
+  'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
@@ -17489,8 +17489,12 @@ function surfaceMenuModel(event) {
     ? event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') : null;
   if (field) {
     const actions = [];
+    // A textarea keeps its selection to itself: window.getSelection() does not
+    // see it, so the field's own offsets are the answer there.
     const picked = window.getSelection();
-    const inside = picked && !picked.isCollapsed && field.contains(picked.anchorNode);
+    const inside = typeof field.selectionStart === 'number'
+      ? field.selectionStart !== field.selectionEnd
+      : Boolean(picked && !picked.isCollapsed && field.contains(picked.anchorNode));
     if (inside) actions.push('cut', 'copy');
     const value = typeof field.value === 'string' ? field.value : field.textContent || '';
     // Paste and Select all are decided when the menu is built, not here: one

@@ -18770,7 +18770,6 @@ function bindApp() {
     e.preventDefault();
     sendAttachment();
   });
-  $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
   $('#pinned-jump').addEventListener('click', () => {
     const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);

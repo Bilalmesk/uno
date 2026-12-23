@@ -72,7 +72,7 @@ function serve() {
   return { server };
 }
 
-const HEADER_TOOLS = ['btn-chat-search', 'btn-shared-media', 'btn-vault', 'btn-refresh', 'btn-chat-actions'];
+const HEADER_TOOLS = ['btn-chat-search', 'btn-shared-media', 'btn-vault', 'btn-chat-actions'];
 const ROW_TOOLS = ['react', 'reply', 'forward', 'copy', 'menu'];
 
 // Luminance of an rgb() string, and the contrast between two of them.

@@ -3991,7 +3991,6 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   .chat-head .avatar { width: 32px; height: 32px; flex-shrink: 0; }
   .chat-head-actions { gap: 0; }
   .chat-head-actions .icon-btn { width: 31px; }
-  .chat-head-actions #btn-refresh { display: none; }
   .messages { padding-inline: 12px; }
   .msg:has(> .bubble > .play.voice) { max-inline-size: 100%; }
   .msg > .bubble:has(> .play.voice), .bubble .play.voice { min-inline-size: 0; }

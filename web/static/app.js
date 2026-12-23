@@ -55,6 +55,10 @@ const state = {
   messages: [],
   readOutbox: 0,
   readInbox: 0,
+  // A chat that has never been read reports a floor of zero, which is a fact
+  // about the chat and not a missing answer: without this bit the unread
+  // divider could not be drawn for the one chat where everything is unread.
+  readInboxKnown: false,
   folder: 'all',
   chatFocus: null,
   // peer key -> transient typing label and expiry for this session.
@@ -9573,9 +9577,21 @@ function newMsgCtx() {
   return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false };
 }
 
+// The divider belongs to the first message past the read floor, whichever way
+// it went: his own message can be the boundary, and skipping those put the
+// divider below messages that were already read. Saved Messages has no unread
+// side at all, so it never gets one.
+function unreadBoundary(m) {
+  if (!state.readInboxKnown || m.msg_id <= state.readInbox) return false;
+  // Saved Messages is the account's own chat and has no unread side, and it is
+  // recognised the same way the rest of the page recognises it: the self flag
+  // or the account's own key, because a row for it can arrive without the flag.
+  return !(peerOf(m.peer_key)?.self === true || m.peer_key === savedMessagesKey());
+}
+
 // stepCtx is the bookkeeping messageMarkup does, without the markup.
 function stepCtx(ctx, m) {
-  if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox) ctx.unreadMarked = true;
+  if (unreadBoundary(m)) ctx.unreadMarked = true;
   const day = dayOf(m.ts);
   if (day !== ctx.lastDay) {
     ctx.lastDay = day;
@@ -9810,7 +9826,7 @@ function msgActionButton(act, label, extra = '') {
 
 function messageMarkup(m, ctx) {
   let html = '';
-  if (state.readInbox > 0 && !m.out && m.msg_id > state.readInbox && !ctx.unreadMarked) {
+  if (unreadBoundary(m) && !ctx.unreadMarked) {
     html += `<div class="divider unread"><span>${t('Unread messages')}</span></div>`;
     ctx.unreadMarked = true;
   }
@@ -10473,6 +10489,7 @@ function resetConversation() {
   state.loadingOlder = false;
   state.readOutbox = 0;
   state.readInbox = 0;
+  state.readInboxKnown = false;
   state.readOutboxByPeer.clear();
 }
 
@@ -10531,6 +10548,7 @@ function applyHistory(key, data, changes) {
   const messages = [...byID.values()].sort((a, b) => a.msg_id - b.msg_id);
   messages.push(...state.messages.filter((m) => m.msg_id < 0 && !byID.has(m.msg_id)));
   const inbox = data.read_inbox || 0;
+  const inboxKnown = data.read_inbox != null;
   const outbox = state.readOutbox;
   updateReadOutbox(key, data.read_outbox);
   const peers = data.peers || {};
@@ -10541,6 +10559,7 @@ function applyHistory(key, data, changes) {
   const wasEmpty = state.messages.length === 0;
   state.messages = messages;
   state.readInbox = inbox;
+  state.readInboxKnown = inboxKnown;
   for (const [key, peer] of Object.entries(peers)) {
     if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
   }
@@ -10641,6 +10660,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
   state.readInbox = 0;
+  state.readInboxKnown = false;
   state.messages = [];
   renderPinnedBar();
   state.memFrom = state.memTo = 0;
@@ -10745,7 +10765,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
         } else {
           // The first unread message sits one bubble in from the top, with
           // its context above: the divider leads the viewport, not the bubble.
-          hit.scrollIntoView({ block: 'start' });
+          // Scrolling the bubble itself to the top put the divider off screen
+          // above it, so the landing began with a message and no boundary.
+          const divider = hit.previousElementSibling;
+          const anchor = divider?.classList.contains('divider')
+            ? (divider.previousElementSibling || divider) : hit;
+          anchor.scrollIntoView({ block: 'start' });
         }
         // Either kind of jump puts the reader on the message itself, so the
         // next Tab continues from it and screen readers announce the landing.
@@ -15191,6 +15216,7 @@ function applyDialogMeta(payload) {
   // same fact, so the divider follows it instead of staying where it was.
   if (state.active === payload.peer_key && (d.read_inbox || 0) > (state.readInbox || 0)) {
     state.readInbox = d.read_inbox;
+    state.readInboxKnown = true;
     renderMessages();
   }
 }

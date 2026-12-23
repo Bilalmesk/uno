@@ -18,9 +18,17 @@ type Series struct {
 // exist, so a second copy of an episode joins its series instead of starting a
 // new one.
 //
+// Nothing calls it on this branch. The scan used to, and that was wrong: an
+// edit-distance match is not evidence that two posts are one series, and it
+// wrote the wrong identity into a source row (#614). It is kept for the
+// exact-document overlay in #615, which will hand it identities that are
+// verified - the same provider, kind and id, or a confirmation a person made -
+// and let it decide only which of those spellings belong together.
+//
 // Resolve is exact first: the same spelling twice is the overwhelming case and
 // a map hit answers it. Only a spelling no row has used yet is compared against
-// the rest, and only within the rules below.
+// the rest, and only within the rules below. That comparison is a suggestion,
+// never an identity: it must not decide what a source row says.
 type Clusters struct {
 	entries []entry
 	exact   map[string]int
@@ -33,8 +41,8 @@ type entry struct {
 }
 
 // NewClusters builds the clusterer from the series the vault already has. An
-// empty list is fine: every resolve then starts a series, which is what the
-// first scan of a channel should do.
+// empty list is fine: every resolve then starts a series of its own, which is
+// what the first grouping of a channel should do.
 func NewClusters(known []Series) *Clusters {
 	c := &Clusters{exact: make(map[string]int, len(known))}
 	for _, s := range known {

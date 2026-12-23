@@ -28,6 +28,7 @@
    without being listed here fails a harness rather than a layout. */
 :where(.notifications-list,
   .folder-list,
+  .folder-rail .folders,
   .chatlist,
   .chat-row-menu,
   .messages,
@@ -917,6 +918,12 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
   max-block-size: min(44vh, 480px);
   overflow: hidden auto;
   overscroll-behavior: contain;
+  /* The rail's list is the one that scrolls: it is capped at 44vh and a person
+     with more folders than that has to be told there are more. The compact chip
+     strip above shares this class and hides its bar on purpose; the rail puts it
+     back, and the standard property is what browsers that ignore the webkit rule
+     below actually read. */
+  scrollbar-width: thin;
 }
 .folder-rail .folders::-webkit-scrollbar { display: block; width: 5px; }
 /* The row spec for the rail, in one place so the next person does not invent a

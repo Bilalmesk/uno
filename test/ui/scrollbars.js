@@ -33,6 +33,7 @@ const thumbOf = (colour) => String(colour || '').trim().split(/\s+(?=rgba?\()|(?
       if (!scrolls) continue;
       out.push({
         selector: el.id ? '#' + el.id : el.className ? '.' + String(el.className).split(' ')[0] : el.tagName.toLowerCase(),
+        inRail: !!el.closest('.folder-rail'),
         scrollbarWidth: style.scrollbarWidth,
         gutter: style.scrollbarGutter,
         color: style.scrollbarColor,
@@ -46,8 +47,10 @@ const thumbOf = (colour) => String(colour || '').trim().split(/\s+(?=rgba?\()|(?
   // sideways, and a bar under it steals a row from the rail and pushes the
   // selected folder out of the strip the folder tests measure. It is named here
   // rather than left to chance - anything else that hides its bar is chunky.
-  const HIDDEN = new Set(['folders']);
-  const hiddenOnPurpose = (s) => s.scrollbarWidth === 'none' && HIDDEN.has(s.selector.replace(/^\./, ''));
+  // Keyed on the placement, not the class: the rail's folder list shares the
+  // class with the chip strip and must keep its bar, so a class-name exemption
+  // would pass while the list a person actually scrolls went blind.
+  const hiddenOnPurpose = (s) => s.scrollbarWidth === 'none' && s.selector === '.folders' && !s.inRail;
   const chunky = scrollers.filter((s) => s.scrollbarWidth !== 'thin' && !hiddenOnPurpose(s));
   check('every scroller uses the thin scrollbar',
     chunky.length === 0, chunky.map((s) => `${s.selector}=${s.scrollbarWidth}`).join(', '));

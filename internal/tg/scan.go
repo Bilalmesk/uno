@@ -128,6 +128,14 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 	// the budget can never be read: it starts again from the top, every time.
 	if resumed, ok := m.resumeCursor(peerKey); ok {
 		offsetID, minID = resumed.offset, resumed.minID
+		// The watermark this scan writes has to say what the whole sequence of
+		// attempts read, not just what this one read. A resumed attempt starts
+		// below everything the earlier one parsed, so a watermark grown only
+		// from this attempt's rows would sit under them and every later scan
+		// would re-read them.
+		if resumed.newest > newest {
+			newest = resumed.newest
+		}
 	}
 
 	for {
@@ -197,7 +205,7 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 		// when there can be no integer ID strictly between the two bounds.
 		// The page is committed with the cursor that points past it, so a scan
 		// that dies here resumes at the next page rather than at the top.
-		if err := m.saveResumeCursor(peerKey, lastID, minID); err != nil {
+		if err := m.saveResumeCursor(peerKey, lastID, minID, newest); err != nil {
 			return scanned, err
 		}
 		if lastID-minID == 1 {
@@ -223,11 +231,14 @@ func (m *Manager) scanPages(ctx context.Context, peerKey string, watermark int, 
 	return scanned, nil
 }
 
-// scanCursor is where an unfinished scan stopped: the id to continue below, and
-// the floor it was walking to.
+// scanCursor is where an unfinished scan stopped: the id to continue below, the
+// floor it was walking to, and the highest id the sequence of attempts has read.
+// The last of those is what keeps the finished scan's watermark honest, so a
+// channel read across two attempts is not re-read on every scan after it.
 type scanCursor struct {
 	offset int
 	minID  int
+	newest int
 }
 
 func scanCursorKey(peerKey string) string { return "vault-scan-cursor:" + peerKey }
@@ -237,20 +248,22 @@ func (m *Manager) resumeCursor(peerKey string) (scanCursor, bool) {
 	if !ok || raw == "" {
 		return scanCursor{}, false
 	}
-	offset, minID, found := strings.Cut(raw, ":")
-	if !found {
+	parts := strings.Split(raw, ":")
+	if len(parts) != 3 {
 		return scanCursor{}, false
 	}
-	o, err1 := strconv.Atoi(offset)
-	n, err2 := strconv.Atoi(minID)
-	if err1 != nil || err2 != nil || o <= 0 {
+	o, err1 := strconv.Atoi(parts[0])
+	n, err2 := strconv.Atoi(parts[1])
+	top, err3 := strconv.Atoi(parts[2])
+	if err1 != nil || err2 != nil || err3 != nil || o <= 0 {
 		return scanCursor{}, false
 	}
-	return scanCursor{offset: o, minID: n}, true
+	return scanCursor{offset: o, minID: n, newest: top}, true
 }
 
-func (m *Manager) saveResumeCursor(peerKey string, offset, minID int) error {
-	return m.st.PutKV(scanCursorKey(peerKey), strconv.Itoa(offset)+":"+strconv.Itoa(minID))
+func (m *Manager) saveResumeCursor(peerKey string, offset, minID, newest int) error {
+	raw := strconv.Itoa(offset) + ":" + strconv.Itoa(minID) + ":" + strconv.Itoa(newest)
+	return m.st.PutKV(scanCursorKey(peerKey), raw)
 }
 
 func (m *Manager) clearResumeCursor(peerKey string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -312,9 +313,14 @@ func TestVaultScanRejectsOverlapAndReleasesOnCancellation(t *testing.T) {
 }
 
 // A scan that runs out of budget keeps what it read, and the next one starts
-// where it stopped. Without that, every attempt starts at the newest message and
-// throws its work away, so a channel big enough to outlast the budget can never
-// be read however fast one page is.
+// where it stopped and finishes the job. Without that, every attempt starts at
+// the newest message and throws its work away, so a channel big enough to
+// outlast the budget can never be read however fast one page is.
+//
+// The watermark is part of the same promise: the scan that finishes has to say
+// that everything above it has been read, even the pages an earlier attempt
+// read, or every scan after it re-reads those pages and the channel that needed
+// a resume is re-read for good.
 func TestAScanThatRunsOutOfBudgetResumesWhereItStopped(t *testing.T) {
 	st, err := store.Open(t.TempDir() + "/uno.db")
 	if err != nil {
@@ -323,32 +329,38 @@ func TestAScanThatRunsOutOfBudgetResumesWhereItStopped(t *testing.T) {
 	defer st.Close()
 	m := &Manager{st: st}
 
-	page := func(high, low int) []tg.MessageClass {
-		rows := make([]tg.MessageClass, 0, high-low+1)
-		for id := high; id >= low; id-- {
+	// A channel of 300 messages answered the way Telegram answers: ids below
+	// offsetID and above minID, newest first, at most one page at a time.
+	type ask struct{ offset, min int }
+	var mu sync.Mutex
+	var asked []ask
+	fetch := func(_ context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		mu.Lock()
+		asked = append(asked, ask{offset: offsetID, min: minID})
+		mu.Unlock()
+		top := 300
+		if offsetID > 0 {
+			top = offsetID - 1
+		}
+		var rows []tg.MessageClass
+		for id := top; id > minID && len(rows) < 100; id-- {
 			rows = append(rows, videoMessage(id, "مسلسل الهيبة الحلقة "+strconv.Itoa(id)))
 		}
-		return rows
+		return rows, nil
 	}
-	serve := func(offsetID int) []tg.MessageClass {
-		switch {
-		case offsetID == 0:
-			return page(300, 201)
-		case offsetID == 201:
-			return page(200, 101)
-		case offsetID == 101:
-			return page(100, 1)
-		}
-		return nil
+	asks := func() []ask {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]ask(nil), asked...)
 	}
 
 	// The first scan is cut off as its first page lands: the budget runs out.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	firstFetch := func(ctx context.Context, offsetID, _ int) ([]tg.MessageClass, error) {
-		rows := serve(offsetID)
+	firstFetch := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		rows, err := fetch(ctx, offsetID, minID)
 		cancel()
-		return rows, nil
+		return rows, err
 	}
 	scanned, err := m.scanPages(ctx, "chat:9", 0, firstFetch, nil)
 	if err == nil {
@@ -357,32 +369,20 @@ func TestAScanThatRunsOutOfBudgetResumesWhereItStopped(t *testing.T) {
 	if scanned == 0 {
 		t.Fatal("the first page's rows were not recorded before the budget ran out")
 	}
-	items, err := st.VaultItems("chat:9")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) == 0 {
-		t.Fatal("the first page's work was thrown away with the scan")
+	if items, err := st.VaultItems("chat:9"); err != nil || len(items) == 0 {
+		t.Fatalf("the first page's work was thrown away with the scan: %d items, %v", len(items), err)
 	}
 
-	// The second scan must start below the page the first one reached, not at
-	// the newest message.
-	var asked []int
-	fetch := func(_ context.Context, offsetID, _ int) ([]tg.MessageClass, error) {
-		asked = append(asked, offsetID)
-		return serve(offsetID), nil
-	}
+	// The second scan continues below the page the first one reached.
 	if _, err := m.scanPages(context.Background(), "chat:9", 0, fetch, nil); err != nil {
 		t.Fatalf("the resumed scan did not finish: %v", err)
 	}
-	if len(asked) == 0 || asked[0] == 0 {
-		t.Fatalf("the resumed scan started at the top again: %v", asked)
+	second := asks()
+	if len(second) < 2 || second[0].offset != 0 {
+		t.Fatalf("the first attempt asked for %+v, want one page from the top", second)
 	}
-	if asked[0] != 201 {
-		t.Fatalf("the resumed scan started at %d, want 201 - the page the first scan stopped at", asked[0])
-	}
-	if want := []int{201, 101}; len(asked) != 2 || asked[0] != want[0] || asked[1] != want[1] {
-		t.Fatalf("the resumed scan asked for %v, want %v", asked, want)
+	if second[1].offset != 201 {
+		t.Fatalf("the resumed scan asked for offset %d first, want 201 - the page the first attempt stopped at", second[1].offset)
 	}
 	all, err := st.VaultItems("chat:9")
 	if err != nil {
@@ -391,12 +391,30 @@ func TestAScanThatRunsOutOfBudgetResumesWhereItStopped(t *testing.T) {
 	if len(all) != 300 {
 		t.Fatalf("the channel was read in two attempts and holds %d items, want 300", len(all))
 	}
-	state, _ := st.ScanStateOf("chat:9")
+	state, err := st.ScanStateOf("chat:9")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !state.Complete {
 		t.Fatal("the scan that reached the beginning did not record itself complete")
 	}
-	// Nothing left to resume, so the next scan is a normal one from the top.
+	if state.WatermarkID != 300 {
+		t.Fatalf("the finished scan left the watermark at %d, want 300 - the top page was read by the first attempt", state.WatermarkID)
+	}
 	if raw, ok := st.GetKV("vault-scan-cursor:chat:9"); ok && raw != "" {
 		t.Fatalf("the resume cursor outlived the finished scan: %q", raw)
+	}
+
+	// A third scan has nothing left to do: it asks above the watermark and gets
+	// an empty page, so the channel is not re-read.
+	if _, err := m.scanPages(context.Background(), "chat:9", state.WatermarkID, fetch, nil); err != nil {
+		t.Fatalf("the scan after a finished one failed: %v", err)
+	}
+	third := asks()[len(second):]
+	if len(third) != 1 || third[0].offset != 0 || third[0].min != 300 {
+		t.Fatalf("the scan after a finished one asked for %+v, want one request above minID 300", third)
+	}
+	if again, err := st.VaultItems("chat:9"); err != nil || len(again) != 300 {
+		t.Fatalf("the scan after a finished one changed the vault: %d items, %v", len(again), err)
 	}
 }

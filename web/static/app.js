@@ -4573,6 +4573,7 @@ function placePopupMenu(menu, point, bounds) {
 }
 
 function focusMenuFirst(menu) {
+  menu.scrollTop = 0;
   menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
 }
 
@@ -4598,7 +4599,17 @@ function bindPopupMenuKeys(menu, close) {
       default: return;
     }
     event.preventDefault();
-    items[next]?.focus({ preventScroll: true });
+    const item = items[next];
+    if (!item) return;
+    item.focus({ preventScroll: true });
+    // Keep the history and outer layers still. Only reveal the focused row
+    // within this popup, which can be shorter than its list of actions.
+    if (menu.scrollHeight <= menu.clientHeight) return;
+    const top = menu.getBoundingClientRect().top + menu.clientTop;
+    const bottom = top + menu.clientHeight;
+    const row = item.getBoundingClientRect();
+    if (row.top < top) menu.scrollTop += Math.floor(row.top - top);
+    else if (row.bottom > bottom) menu.scrollTop += Math.ceil(row.bottom - bottom);
   });
   menu.addEventListener('focusout', event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) close(false);
@@ -14333,6 +14344,26 @@ function handleEvent(name, payload) {
       if (msg.peer_key === state.active) {
         state.pendingHistory?.push({ message: msg, edited });
         appendMessage(msg, edited);
+      }
+      // Two numbers, so a delay names its side rather than being guessed at:
+      // the core's lag from Telegram's own timestamp on the message, and the gap
+      // from the core seeing it to this window handling it. Nothing here delays
+      // or retries anything; it only records what happened.
+      if (Number.isFinite(payload.lag_ms) || Number.isFinite(payload.received_at)) {
+        const now = Date.now();
+        // A ring, not a single value: an intermittent delay is exactly the kind
+        // that a last-value-only record has already overwritten by the time
+        // anyone looks. The last twenty arrivals are kept.
+        const samples = Array.isArray(window.__unoLatency) ? window.__unoLatency : [];
+        samples.push({
+          msgID: msg.msg_id,
+          peerKey: msg.peer_key,
+          telegramToCoreMs: Number.isFinite(payload.lag_ms) ? payload.lag_ms : null,
+          coreToPageMs: Number.isFinite(payload.received_at) ? now - payload.received_at : null,
+          at: now,
+        });
+        while (samples.length > 20) samples.shift();
+        window.__unoLatency = samples;
       }
       // A message landing while the reader is in a historical view (an unread
       // jump, a linked post or a search hit) is not on screen: it belongs on

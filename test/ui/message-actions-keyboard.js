@@ -244,7 +244,9 @@ const actionState = (page, id) => page.evaluate((msgId) => {
       button.closest('.msg').focus();
       button.focus();
     }, textMore);
-    await page.keyboard.press('Shift+F10');
+    await page.keyboard.down('Shift');
+    try { await page.keyboard.press('F10'); }
+    finally { await page.keyboard.up('Shift'); }
     await sleep(200);
     const keyboardSheet = await page.evaluate((selector) => ({
       open: !document.querySelector('#message-menu').hidden,

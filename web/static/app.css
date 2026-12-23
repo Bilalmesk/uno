@@ -2820,6 +2820,10 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
   }
 }
 .shot-time { position: absolute; inset-block-end: 6px; inset-inline-end: 8px; background: rgba(0, 0, 0, .55); color: #fff; padding: 1px 6px; border-radius: 9px; font-size: 11px; line-height: 1.5 }
+/* The time is read against the picture, not against the theme: the bubble's own
+   muted ink is more specific than the rule above and painted it dark grey on the
+   chip's dark glass, which in a light window was a smudge on every photo. */
+.bubble .meta.shot-time, .msg.out .bubble .meta.shot-time { color: #fff }
 /* An album is one post, so it is timed once. Only its last tile carries the
    timestamp; the rest are joined to it. */
 .msg.album:not(.album-last) .shot-time { display: none; }

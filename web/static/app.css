@@ -1519,7 +1519,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    default, which is a thin line that vanishes on most of these surfaces. One
    ring, the same colour the rest of the window already uses. */
 :is(.icon-btn, .jump, .retry, .link-btn, .ghost, .ghost-btn, .vault-ep, .rail-avatar,
-    .tb-controls button, .emoji-pop button, .react-picker button):focus-visible {
+    .tb-controls button, .emoji-pop button, .sticker-pop button, .react-picker button):focus-visible {
   outline: 2px solid var(--control-focus, var(--accent));
   outline-offset: 2px;
 }
@@ -1981,6 +1981,83 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .emoji-foot { display: flex; gap: 4px; padding: 7px 8px; border-block-start: 1px solid var(--line-soft); }
 .emoji-foot button { inline-size: 30px; block-size: 30px; border-radius: 50%; font-size: 17px; line-height: 1; display: grid; place-items: center; }
 .emoji-foot button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* The sticker picker is the emoji picker's sibling: same anchor, same popup
+   surface, so a theme that colours one colours both. The grid is four across
+   because a sticker is square and a 70px cell is the size a person can aim at;
+   the pack strip is the bottom edge, which is where Telegram puts it and where
+   a mirrored layout expects the run to start. */
+.sticker-pop {
+  position: absolute;
+  inset-block-end: calc(100% + 8px);
+  inset-inline-end: var(--composer-pad);
+  inline-size: min(320px, calc(100% - 2 * var(--composer-pad)));
+  max-block-size: min(364px, calc(100vh - 214px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--popup-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: 16px;
+  box-shadow: var(--popup-shadow);
+  z-index: 20;
+}
+.sticker-body {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 10px;
+  overflow-y: auto;
+  min-block-size: 0;
+  flex: 1;
+}
+.sticker-body button {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  padding: 4px;
+}
+.sticker-body button:hover { background: var(--fill-2); }
+.sticker-body img { inline-size: 100%; block-size: 100%; object-fit: contain; pointer-events: none; }
+.sticker-body .sticker-missing {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 8px;
+  background: var(--fill-1);
+}
+.sticker-empty, .sticker-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 18px 10px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.sticker-status { padding: 0 10px 10px; color: var(--danger, var(--text-2)); }
+.sticker-packs {
+  display: flex;
+  gap: 4px;
+  padding: 7px 8px;
+  border-block-start: 1px solid var(--line-soft);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sticker-packs::-webkit-scrollbar { display: none; }
+.sticker-packs button {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.sticker-packs button:hover { background: var(--fill-1); color: var(--text); }
+.sticker-packs button[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 
 /* secondary action inside a login pane */
 .link-btn { display: block; width: 100%; margin-top: 10px; padding: 8px; font-size: 13px; color: var(--text-2); border-radius: 9px; }

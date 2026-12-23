@@ -24,9 +24,11 @@ const { overflow } = require('./overflow');
     '- [Unsafe](https://example.invalid/)',
   ].join('\n');
   const headingTitles = ['This build at a glance', 'Chats and folders', 'الوسائط والتنزيلات'];
+  // The renderer is a whitelist now: a bare <img src=example> is dropped because
+  // its address is not https, a <script> is dropped with its text, and a markdown
+  // link keeps its words in the sentence while its address becomes a row.
   const bulletTexts = [
-    'Faster chat search', 'الصور تظهر بشكل أوضح', '<img src=example> A download says when it is waiting.',
-    '<script>window.notesExecuted = true</script>', '[Unsafe](https://example.invalid/)',
+    'Faster chat search', 'الصور تظهر بشكل أوضح', 'A download says when it is waiting.', 'Unsafe',
   ];
   let current = '0.1.50';
   let holdNextLatest = false;
@@ -61,9 +63,16 @@ const { overflow } = require('./overflow');
     assert.equal(await page.evaluate(() => window.updateTestOpened), '', 'no automatic opening of the browser');
     await page.click('#update-notice-open');
     await page.waitForSelector('#update-details[open]');
-    assert.deepEqual(await page.$$eval('#update-details-notes h4', els => els.map(el => el.textContent)), headingTitles);
-    assert.deepEqual(await page.$$eval('#update-details-notes li', els => els.map(el => el.textContent)), bulletTexts);
-    assert.equal(await page.$('#update-details-notes img, #update-details-notes script, #update-details-notes a'), null);
+    assert.deepEqual(await page.$$eval('#update-details-notes h2', els => els.map(el => el.textContent)), headingTitles);
+    assert.deepEqual(await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent)), bulletTexts);
+    // Nothing outside the whitelist reaches the page, and the address of a link
+    // is never part of the sentence: it lives in a row of its own.
+    assert.equal(await page.$('#update-details-notes img, #update-details-notes script'), null);
+    const linkRows = await page.$$eval('#update-details-notes .notes-links a', els => els.map(el => ({ href: el.getAttribute('href'), rel: el.getAttribute('rel'), text: el.textContent })));
+    assert.deepEqual(linkRows, [{ href: 'https://example.invalid/', rel: 'noopener noreferrer', text: 'Unsafe' }],
+      'the one link is a row with its address, not a URL in the sentence');
+    assert.equal(await page.$eval('#update-details-notes', el => el.textContent.includes('example.invalid')), false,
+      'the address never appears in the prose');
     assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
     for (const outside of ['Install Uno', 'Uno-Setup-', 'Full changes', '<!--']) {
       assert.equal(await page.$eval('#update-details-notes', (el, text) => el.textContent.includes(text), outside), false,
@@ -82,14 +91,14 @@ const { overflow } = require('./overflow');
     await page.reload({ waitUntil: 'networkidle2' });
     await page.waitForFunction(() => document.querySelector('#update-notice-title').textContent.includes('Uno was updated'));
     await page.click('#update-notice-open');
-    await page.waitForSelector('#update-details-notes h4');
-    assert.deepEqual(await page.$$eval('#update-details-notes h4', els => els.map(el => el.textContent)), headingTitles);
-    assert.deepEqual(await page.$$eval('#update-details-notes li', els => els.map(el => el.textContent)), bulletTexts);
-    assert.equal(await page.$('#update-details-notes a, #update-details-notes script, #update-details-notes img'), null);
+    await page.waitForSelector('#update-details-notes h2');
+    assert.deepEqual(await page.$$eval('#update-details-notes h2', els => els.map(el => el.textContent)), headingTitles);
+    assert.deepEqual(await page.$$eval('#update-details-notes ul:not(.notes-links) li', els => els.map(el => el.textContent)), bulletTexts);
+    assert.equal(await page.$('#update-details-notes script, #update-details-notes img'), null);
     assert.equal(await page.evaluate(() => window.notesExecuted), undefined, 'literal script markup must not execute');
     assert.equal(await page.$eval('#update-details-notes', el => el.querySelectorAll('details, summary').length), 0);
-    assert.equal(await page.$eval('#update-details-notes li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
-    assert.equal(await page.$$eval('#update-details-notes h4', els => getComputedStyle(els[2]).direction), 'rtl');
+    assert.equal(await page.$eval('#update-details-notes ul:not(.notes-links) li:nth-child(2)', el => getComputedStyle(el).direction), 'rtl');
+    assert.equal(await page.$$eval('#update-details-notes h2', els => getComputedStyle(els[2]).direction), 'rtl');
     await page.setViewport({ width: 360, height: 480 });
     const details = await overflow(page, '#update-details');
     assert.equal(details.horizontal, false, JSON.stringify(details));

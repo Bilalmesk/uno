@@ -21,6 +21,10 @@ type Release struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
 	Notes   string `json:"notes"`
+	// Published is the release date as GitHub states it, YYYY-MM-DD. The notes
+	// dialog shows it beside the version, so the reader knows how old the page
+	// they are reading is.
+	Published string `json:"published"`
 }
 
 type CheckResult struct {
@@ -127,10 +131,11 @@ func (c *Client) get(ctx context.Context, path string) (Release, build, error) {
 		return Release{}, build{}, errors.New("could not read Uno release details")
 	}
 	var raw struct {
-		Tag        string `json:"tag_name"`
-		Body       string `json:"body"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
+		Tag         string `json:"tag_name"`
+		Body        string `json:"body"`
+		Draft       bool   `json:"draft"`
+		Prerelease  bool   `json:"prerelease"`
+		PublishedAt string `json:"published_at"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Release{}, build{}, errors.New("could not read Uno release details")
@@ -141,9 +146,10 @@ func (c *Client) get(ctx context.Context, path string) (Release, build, error) {
 	}
 	notes := releaseNotes(raw.Body)
 	return Release{
-		Version: strings.TrimPrefix(raw.Tag, "v"),
-		URL:     releaseRoot + raw.Tag,
-		Notes:   notes,
+		Version:   strings.TrimPrefix(raw.Tag, "v"),
+		URL:       releaseRoot + raw.Tag,
+		Notes:     notes,
+		Published: publishedDate(raw.PublishedAt),
 	}, rev, nil
 }
 
@@ -188,4 +194,21 @@ func releaseNotes(body string) string {
 		return ""
 	}
 	return summary
+}
+
+// publishedDate keeps the day of a GitHub timestamp and nothing else: the dialog
+// shows a date, not a time in a timezone the reader is not in.
+func publishedDate(stamp string) string {
+	if len(stamp) < 10 || stamp[4] != '-' || stamp[7] != '-' {
+		return ""
+	}
+	for i := 0; i < 10; i++ {
+		if i == 4 || i == 7 {
+			continue
+		}
+		if stamp[i] < '0' || stamp[i] > '9' {
+			return ""
+		}
+	}
+	return stamp[:10]
 }

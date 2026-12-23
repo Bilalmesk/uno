@@ -25,44 +25,162 @@ const unoUpdates = (() => {
   };
   const text = (id, value) => { byID(id).textContent = value; };
 
-  // Release notes are remote input. Recognize only our heading and list
-  // conventions; all content remains text, never HTML or a navigation target.
+  // Release notes are remote input: a GitHub release body, written by us but
+  // fetched over the network, and it carries markdown and inline HTML both.
+  // Neither is trusted. The body is parsed once and rebuilt node by node from a
+  // whitelist; every attribute is dropped except an https image and an http(s)
+  // link, and an element outside the list is dropped rather than printed.
+  const NOTE_TAGS = new Set(['P', 'BR', 'STRONG', 'EM', 'B', 'I', 'CODE', 'A', 'IMG',
+    'H1', 'H2', 'H3', 'UL', 'OL', 'LI', 'BLOCKQUOTE']);
+  const SAFE_LINK = /^https?:\/\//i;
+
+  function safeNode(node, doc, links) {
+    if (node.nodeType === Node.TEXT_NODE) return doc.createTextNode(node.nodeValue);
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+    const tag = node.tagName;
+    // A script, a style or an embedded frame is dropped with everything inside
+    // it: its text is not words anybody wrote to be read.
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IFRAME' || tag === 'OBJECT' || tag === 'EMBED') return null;
+    if (!NOTE_TAGS.has(tag)) {
+      const frag = doc.createDocumentFragment();
+      for (const child of node.childNodes) {
+        const built = safeNode(child, doc, links);
+        if (built) frag.append(built);
+      }
+      return frag.childNodes.length ? frag : null;
+    }
+    if (tag === 'IMG') {
+      const src = node.getAttribute('src') || '';
+      if (!/^https:\/\//i.test(src)) return null;
+      const img = doc.createElement('img');
+      img.src = src;
+      img.alt = node.getAttribute('alt') || '';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      return img;
+    }
+    if (tag === 'A') {
+      const href = node.getAttribute('href') || '';
+      const label = (node.textContent || '').trim();
+      if (!label) return null;
+      // The sentence keeps the words and never the address: a link becomes a row
+      // of its own underneath, which is the only thing that can be tapped.
+      if (SAFE_LINK.test(href)) links.push({ href, label });
+      return doc.createTextNode(label);
+    }
+    const el = doc.createElement(tag.toLowerCase());
+    // Each block decides its own direction from its own first strong character:
+    // an Arabic bullet sits right-to-left inside an English summary and the other
+    // way round, and nothing has to be told which language it is in.
+    el.dir = 'auto';
+    for (const child of node.childNodes) {
+      const built = safeNode(child, doc, links);
+      if (built) el.append(built);
+    }
+    return el;
+  }
+
+  // Markdown, reduced to the shapes the notes actually use. Everything it
+  // produces is handed to the whitelist above, so a mistake here cannot put an
+  // element on the page that the whitelist would not allow.
+  function markdownToHTML(text) {
+    return text
+      .replace(/^\s*#{1,6}\s+(.+)$/gm, '<h2>$1</h2>')
+      .replace(/!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)/g, '<img src="$2" alt="$1">')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/^\s*[-*]\s+(.+)$/gm, (_, item) => `<li>${item.trim()}</li>`)
+      .replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g, '<ul>$1</ul>')
+      .split(/\n{2,}/)
+      .map((block) => (/^\s*<(h2|ul|img)/.test(block) ? block : `<p>${block.replace(/\n/g, '<br>')}</p>`))
+      .join('\n');
+  }
+
+  // The download lines are three sentences that say the same thing in three
+  // ways: one installer line replaces them, and only when there is something
+  // newer to install than what is running.
+  const DOWNLOAD = /(setup|\.msi\b|\.exe\b|installer)/i;
+
   function renderNotes(release) {
     const target = byID('update-details-notes');
+    const doc = document.implementation.createHTMLDocument('');
     const fragment = document.createDocumentFragment();
-    const lines = (typeof release.notes === 'string' ? release.notes : '').trim().split(/\r?\n/);
-    if (lines[0] === '# Uno ' + release.version || lines[0] === '# Uno v' + release.version) lines.shift();
-    const element = (tag, value) => {
-      const node = document.createElement(tag);
-      node.dir = 'auto';
-      if (value !== undefined) node.textContent = value;
-      return node;
-    };
-    let paragraph = [];
-    let list = null;
-    const flush = () => {
-      if (paragraph.length) fragment.append(element('p', paragraph.join('\n')));
-      paragraph = [];
-    };
-    for (const line of lines) {
-      const heading = /^#{2,3}\s+(.+)$/.exec(line);
-      const item = /^[-*]\s+(.+)$/.exec(line);
-      if (item) {
-        flush();
-        if (!list) {
-          list = element('ul');
-          fragment.append(list);
-        }
-        list.append(element('li', item[1]));
-        continue;
-      }
-      list = null;
-      if (!line.trim() || heading) flush();
-      if (heading) fragment.append(element('h4', heading[1]));
-      else if (line.trim()) paragraph.push(line);
+    const links = [];
+    const raw = typeof release.notes === 'string' ? release.notes : '';
+
+    // The first heading is the release's own title; the dialog already says it.
+    const body = raw.replace(/^\s*#\s+Uno\s+v?[0-9.]+.*$/m, '').trim();
+    const blocks = body.split(/\n{2,}/).filter((block) => block.trim() && !DOWNLOAD.test(block.replace(/\[[^\]]*\]\([^)]*\)/g, '')));
+
+    if (!blocks.length) {
+      // Nothing to render: one sentence, and no version line pretending there is
+      // something under it.
+      const empty = doc.createElement('p');
+      empty.textContent = t('Read the release notes on GitHub.');
+      target.replaceChildren(empty);
+      target.scrollTop = 0;
+      return;
     }
-    flush();
-    if (!fragment.childNodes.length) fragment.append(element('p', t('Read the release notes on GitHub.')));
+
+    // Version and date first: the two facts a reader wants before the prose.
+    const stamp = doc.createElement('p');
+    stamp.className = 'notes-stamp';
+    const when = typeof release.published === 'string' ? release.published : '';
+    stamp.textContent = 'v' + release.version + (when ? ' · ' + when : '');
+    fragment.append(stamp);
+
+    const parsed = new DOMParser().parseFromString(markdownToHTML(blocks.join('\n\n')), 'text/html');
+    for (const child of parsed.body.childNodes) {
+      const built = safeNode(child, doc, links);
+      if (built) fragment.append(built);
+    }
+    // A bullet whose whole content was dropped (a script, an address that is not
+    // https) leaves nothing to read, so it leaves no empty dot behind either.
+    for (const item of [...fragment.querySelectorAll('li')]) {
+      if (!item.textContent.trim() && !item.querySelector('img')) item.remove();
+    }
+    for (const list of [...fragment.querySelectorAll('ul, ol')]) {
+      if (!list.querySelector('li')) list.remove();
+    }
+    // Dropping an element leaves the space that was beside it: trim the edges of
+    // every block so a line does not start with a gap.
+    for (const block of fragment.querySelectorAll('li, p, h2, h3')) {
+      const first = block.firstChild;
+      if (first && first.nodeType === Node.TEXT_NODE) first.nodeValue = first.nodeValue.replace(/^\s+/, '');
+      const last = block.lastChild;
+      if (last && last.nodeType === Node.TEXT_NODE) last.nodeValue = last.nodeValue.replace(/\s+$/, '');
+    }
+
+    if (links.length) {
+      const list = doc.createElement('ul');
+      list.className = 'notes-links';
+      for (const { href, label } of links.slice(0, 20)) {
+        const item = doc.createElement('li');
+        const anchor = doc.createElement('a');
+        anchor.href = href;
+        anchor.rel = 'noopener noreferrer';
+        anchor.target = '_blank';
+        anchor.textContent = label;
+        item.append(anchor);
+        list.append(item);
+      }
+      fragment.append(list);
+    }
+
+    if (newer(release.version, activeVersion)) {
+      const line = doc.createElement('p');
+      line.className = 'notes-installer';
+      line.textContent = t('Installer for this version') + ' · ' + release.version;
+      fragment.append(line);
+    }
+
+    if (!fragment.childNodes.length) {
+      const empty = doc.createElement('p');
+      empty.textContent = t('Read the release notes on GitHub.');
+      fragment.append(empty);
+    }
     target.replaceChildren(fragment);
     target.scrollTop = 0;
   }

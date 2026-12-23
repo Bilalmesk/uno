@@ -1884,6 +1884,22 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   line-height: 1.55; overflow-wrap: anywhere; scrollbar-gutter: stable;
 }
 #update-details-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The notes arrive as markdown with HTML in it, so every shape the renderer can
+   produce gets a rule here: headings are headings, bullets are bullets, and a
+   link is a row that can be tapped rather than a URL in the middle of a
+   sentence. */
+#update-details-notes .notes-stamp { color: var(--muted); font-size: 0.85em; font-variant-numeric: tabular-nums; }
+#update-details-notes :is(h2, h3) { font-size: 0.98rem; margin: 0; }
+#update-details-notes ul { padding-inline-start: 1.15em; }
+#update-details-notes li { margin: 2px 0; }
+#update-details-notes img { max-inline-size: 100%; block-size: auto; border-radius: 8px; }
+#update-details-notes .notes-links { display: grid; gap: 6px; padding: 0; list-style: none; }
+#update-details-notes .notes-links a {
+  display: block; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
+  color: var(--accent); text-decoration: none; overflow-wrap: anywhere;
+}
+#update-details-notes .notes-links a:hover { background: var(--panel-2); }
+#update-details-notes .notes-installer { color: var(--muted); font-size: 0.9em; }
 #update-details-notes p, #update-details-notes h4, #update-details-notes ul { margin: 0; }
 #update-details-notes p { white-space: pre-wrap; }
 #update-details-notes h4 {

@@ -1914,7 +1914,6 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   color: var(--accent); text-decoration: none; overflow-wrap: anywhere;
 }
 #update-details-notes .notes-installer a:hover { background: var(--panel-2); }
-#update-details-notes .notes-chevron { color: var(--muted); }
 /* The scroll region ends where the content does, so a line cut by the edge reads
    as the end of the region rather than as a clipped bug. */
 #update-details-notes { scroll-padding-block-end: 6px; }

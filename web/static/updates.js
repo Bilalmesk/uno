@@ -239,11 +239,11 @@ const unoUpdates = (() => {
       anchor.target = '_blank';
       const label = doc.createElement('span');
       label.textContent = t('Installer for this version') + ' · ' + release.version;
-      const chevron = doc.createElement('span');
-      chevron.className = 'notes-chevron';
-      chevron.setAttribute('aria-hidden', 'true');
-      chevron.textContent = '›';
-      anchor.append(label, chevron);
+      // Every row in this list is the same kind of row and every one of them
+      // opens the browser, so none of them carries a marker: a chevron on one
+      // of three promised a screen inside the app that does not exist.
+      anchor.append(label);
+      anchor.title = t('Opens in your browser');
       line.append(anchor);
       fragment.append(line);
     }

@@ -22,11 +22,6 @@ var (
 	errCallPrivate     = errors.New("direct calling unavailable")
 )
 
-// Release hold: the remote STUN opt-out is wired below, but normal builds
-// stay fail closed until actual product-path and native call safety evidence
-// are independently reviewed. Synthetic tests use only isolated fixtures.
-const outgoingCallsEnabled = false
-
 // One outgoing call per signed-in manager. The UI knows only its own random
 // request ID. Telegram call handles and signaling data stay in the core.
 type outgoingCall struct {

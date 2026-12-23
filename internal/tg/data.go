@@ -1432,6 +1432,12 @@ func unpackMessages(res tg.MessagesMessagesClass) ([]*tg.Message, []tg.UserClass
 // confirmed local auto-delete and its contents were not applied.
 var ErrHistoryRefillStale = errors.New("chat history changed while it was loading")
 
+// ErrStandInDeleteForEveryone is what "delete for everyone" gets when the
+// message is still one this machine wrote before Telegram gave it an id. The
+// message reached the other side; its copy cannot be reached from here, and
+// saying it was deleted would be a claim about something that did not happen.
+var ErrStandInDeleteForEveryone = errors.New("this message is still being confirmed by Telegram, so it cannot be deleted for everyone yet")
+
 // MessagePage carries an exclusive server history cursor independently of
 // the number and age of the rows Uno can display.
 type MessagePage struct {
@@ -2042,9 +2048,22 @@ func (m *Manager) deleteMessages(ctx context.Context, api deleteRPC, peerKey str
 	}
 	// A stand-in is this machine's own row, written before Telegram gave the
 	// message an id. Its number is not one Telegram knows, so sending it in a
-	// delete is a request Telegram refuses - which is why a message that arrived
-	// as a stand-in could not be deleted at all. It is removed here instead, and
-	// only the ids Telegram knows are sent.
+	// delete is a request Telegram refuses.
+	//
+	// "Delete for everyone" cannot be honoured for one, and it must not be
+	// pretended: the message was delivered - that is what a stand-in means - so
+	// removing the local row and reporting success would be a claim about the
+	// recipient's copy that is not true. The caller is told, and nothing is
+	// removed.
+	if revoke {
+		for _, id := range ids {
+			if id >= synthBase {
+				return ErrStandInDeleteForEveryone
+			}
+		}
+	}
+	// "Delete for me" is this machine's own row and nothing else, so a stand-in
+	// is removed here, and only the ids Telegram knows are sent.
 	var real, local []int
 	for _, id := range ids {
 		if id >= synthBase {

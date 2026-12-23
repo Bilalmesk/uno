@@ -235,10 +235,11 @@ func TestADeleteInAChannelReachesChannelsDeleteMessages(t *testing.T) {
 	}
 }
 
-// A message that arrived as a stand-in has an id this machine made up. Sending
-// that id in a delete is a request Telegram refuses, so the message could not be
-// deleted at all; it is removed from the cache here and never sent.
-func TestDeletingAStandInNeverReachesTheServer(t *testing.T) {
+// A message that arrived as a stand-in has an id this machine made up. Its copy
+// reached the other side, and Telegram's copy cannot be named from here, so
+// "delete for everyone" is refused rather than faked: removing the local row and
+// reporting success would claim the recipient lost a message that is still there.
+func TestDeletingAStandInForEveryoneIsRefused(t *testing.T) {
 	m := deleteManager(t)
 	f := &deleteFake{t: t}
 	const synth = synthBase + 4
@@ -246,20 +247,20 @@ func TestDeletingAStandInNeverReachesTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := m.deleteMessages(t.Context(), f, "user:4", []int{synth}, true); err != nil {
-		t.Fatal(err)
+	if err := m.deleteMessages(t.Context(), f, "user:4", []int{synth}, true); !errors.Is(err, ErrStandInDeleteForEveryone) {
+		t.Fatalf("a stand-in deleted for everyone reported %v, want the refusal", err)
 	}
 	if len(f.calls) != 0 {
 		t.Fatalf("a stand-in delete made %v; its id is not one Telegram knows", f.calls)
 	}
-	if isCached(t, m, "user:4", synth) {
-		t.Fatal("the stand-in is still on screen after a delete")
+	if !isCached(t, m, "user:4", synth) {
+		t.Fatal("the row was removed under a refusal, so the reader sees a delete that did not happen")
 	}
 }
 
-// A delete that names both a real message and a stand-in sends only the real id,
-// and removes both.
-func TestDeletingARealMessageAndAStandInSendsOnlyTheRealId(t *testing.T) {
+// A mixed delete is refused too: the caller asked for everyone, and one of the
+// ids cannot be reached from here.
+func TestDeletingARealMessageWithAStandInForEveryoneIsRefused(t *testing.T) {
 	m := deleteManager(t)
 	f := &deleteFake{t: t}
 	const synth = synthBase + 5
@@ -267,16 +268,34 @@ func TestDeletingARealMessageAndAStandInSendsOnlyTheRealId(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := m.deleteMessages(t.Context(), f, "user:4", []int{5, synth}, true); err != nil {
+	if err := m.deleteMessages(t.Context(), f, "user:4", []int{5, synth}, true); !errors.Is(err, ErrStandInDeleteForEveryone) {
+		t.Fatalf("a mixed delete for everyone reported %v, want the refusal", err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("the delete made %v before refusing", f.calls)
+	}
+	if !isCached(t, m, "user:4", 5) || !isCached(t, m, "user:4", synth) {
+		t.Fatal("a refused delete removed rows")
+	}
+}
+
+// "Delete for me" on a stand-in is this machine's own row and nothing else: it
+// goes, with no call, and nothing is claimed about the other side.
+func TestDeletingAStandInForMeRemovesOnlyThisRow(t *testing.T) {
+	m := deleteManager(t)
+	f := &deleteFake{t: t}
+	const synth = synthBase + 6
+	if err := m.st.UpsertMessage(store.Message{PeerKey: "user:4", MsgID: synth, Text: "sent before the id came"}); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"messages.deleteMessages"}; !reflect.DeepEqual(f.calls, want) {
-		t.Fatalf("the delete made %v; want %v", f.calls, want)
+
+	if err := m.deleteMessages(t.Context(), f, "user:4", []int{synth}, false); err != nil {
+		t.Fatalf("a stand-in deleted for me reported %v", err)
 	}
-	if !reflect.DeepEqual(f.ids, []int{5}) {
-		t.Fatalf("the delete carried ids %v; the stand-in is not Telegram's to delete", f.ids)
+	if len(f.calls) != 0 {
+		t.Fatalf("a delete for me made %v", f.calls)
 	}
-	if isCached(t, m, "user:4", 5) || isCached(t, m, "user:4", synth) {
-		t.Fatal("both messages have to be gone from the cache")
+	if isCached(t, m, "user:4", synth) {
+		t.Fatal("the stand-in is still on screen after a delete for me")
 	}
 }

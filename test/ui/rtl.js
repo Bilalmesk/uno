@@ -46,6 +46,24 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
 
   // An English window, Arabic text.
   const ltr = await geo();
+  // A chevron's bounding box is the same mirrored or not, so direction is read
+  // from the transform rather than from geometry. The back chevron only exists
+  // in the narrow reading layout, and a hidden element reports no transform at
+  // all - which would pass whatever the stylesheet said - so the window is moved
+  // to that layout for the read and put back afterwards.
+  const collapseGlyph = (page) => page.evaluate(() =>
+    getComputedStyle(document.querySelector('#btn-sidebar-collapse svg')).transform);
+  const backChevron = async (page) => {
+    const size = page.viewport();
+    await page.setViewport({ width: 480, height: 700 });
+    await page.evaluate(() => document.querySelector('#app').classList.add('reading'));
+    const value = await page.evaluate(() => getComputedStyle(document.querySelector('#chat-back svg')).transform);
+    await page.evaluate(() => document.querySelector('#app').classList.remove('reading'));
+    await page.setViewport(size);
+    return value;
+  };
+  const englishCollapse = await collapseGlyph(page);
+  check('the collapse chevron is not mirrored in English', englishCollapse === 'none', englishCollapse);
   check('an Arabic message reads right to left inside the English window', ltr.arText.dir === 'rtl', ltr.arText.dir);
   check('English text still reads left to right', ltr.enText.dir === 'ltr', ltr.enText.dir);
   check('in the English window my message sits on the right and theirs on the left',
@@ -66,6 +84,9 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('there is a gap between the text and the time (Arabic window)', rtl.metaAr.left - rtl.bodyAr.right >= 6 || rtl.bodyAr.left - rtl.metaAr.right >= 6, JSON.stringify({ m: rtl.metaAr, b: rtl.bodyAr }));
   const tb = await page.evaluate(() => getComputedStyle(document.querySelector('.titlebar')).direction);
   check('the window controls stay where Windows puts them', tb === 'ltr', tb);
+  const arabicCollapse = await collapseGlyph(page);
+  check('the collapse chevron points the other way in Arabic',
+    arabicCollapse === 'matrix(-1, 0, 0, 1, 0, 0)', arabicCollapse);
   await page.screenshot({ path: `${SHOT_DIR}/rtl-rtl-window.png` });
 
 
@@ -75,6 +96,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   await page.waitForSelector('.msg');
   const english = await page.evaluate(() => ({ dir: document.documentElement.dir, placeholder: document.querySelector('#composer').placeholder }));
   check('the window is English and left to right by default', english.dir === 'ltr' && english.placeholder === 'Write a message', JSON.stringify(english));
+  const englishBack = await backChevron(page);
+  check('the back chevron is not mirrored in English', englishBack === 'none', englishBack);
   await page.evaluate(() => { localStorage.setItem('uno-lang', 'ar'); });
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg');
@@ -91,6 +114,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
     time: (document.querySelector('.meta') || {}).textContent || '',
   }));
   check('choosing Arabic makes the window right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
+  const arabicBack = await backChevron(page);
+  check('the back chevron points the other way in Arabic', arabicBack === 'matrix(-1, 0, 0, 1, 0, 0)', arabicBack);
   check('the static interface is in Arabic', ar.composer === 'اكتب رسالة' && ar.heading === 'المحادثات' && ar.search === 'ابحث في المحادثات والرسائل', JSON.stringify(ar));
   check('the folder chips are in Arabic', ar.chips.join('|') === 'الكل|غير المقروءة|المجموعات|القنوات|الأرشيف', ar.chips.join('|'));
   check('a chip count is decoration, not part of the chip name', ar.chipBadgesHidden === true, String(ar.chipBadgesHidden));

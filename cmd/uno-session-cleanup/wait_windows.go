@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -24,6 +23,12 @@ var appExes = []string{"uno-shell.exe", "uno.exe"}
 // worse than one that fails. Asking alone is not enough: the shell is a tray
 // app, and an uninstall that only asks leaves it running and its files behind.
 func waitExit(dir string, timeout, poll time.Duration) error {
+	// The processes are the precondition: a file cannot be deleted while the
+	// image is mapped, and once the last handle to it closes it can be. Asking
+	// the file itself was tried and dropped - a delete-access open fails for
+	// reasons that have nothing to do with the app (an ACL, a scan, the account
+	// the installer runs as), and an uninstaller that waits on an answer it
+	// cannot interpret hangs and then fails for the wrong reason.
 	clear := func() ([]string, error) {
 		held, err := ourProcesses(dir)
 		if err != nil {
@@ -34,19 +39,9 @@ func waitExit(dir string, timeout, poll time.Duration) error {
 			left = append(left, p.name)
 			windows.CloseHandle(p.handle)
 		}
-		for _, name := range appExes {
-			ok, err := deletable(filepath.Join(dir, name))
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				left = append(left, name+" (held open)")
-			}
-		}
 		return left, nil
 	}
-	// Half the bound for the app to leave by itself, half for the files to be
-	// free once it has been terminated.
+	// Half the bound for the app to leave by itself, half for it to be ended.
 	graceful := timeout / 2
 	if err := waitClear(clear, graceful, poll); err == nil {
 		return nil
@@ -122,26 +117,4 @@ func imagePath(handle windows.Handle) (string, error) {
 		return "", err
 	}
 	return windows.UTF16ToString(buf[:size]), nil
-}
-
-// deletable reports whether the installer would be able to remove the file: an
-// executable that is mapped or open refuses a delete-access open, and that
-// refusal is the answer rather than an error.
-func deletable(path string) (bool, error) {
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return false, err
-	}
-	handle, err := windows.CreateFile(p, windows.DELETE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, windows.ERROR_FILE_NOT_FOUND) ||
-		errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
-		return true, nil
-	}
-	if err != nil {
-		return false, nil
-	}
-	windows.CloseHandle(handle)
-	return true, nil
 }

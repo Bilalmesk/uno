@@ -768,7 +768,12 @@ func (m *Manager) syncAndCatchUp(ctx context.Context) error {
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return context.Canceled
 	}
-	if err := m.refreshForCatchUp(ctx); err != nil {
+	// A chat-list walk that is already running is not a failed refresh: it is
+	// the same list being refreshed, and it publishes what it finds. Treating it
+	// as a failure is how a connection gap that landed while a walk was running
+	// put "Uno couldn't refresh your chat list" in front of a reader whose list
+	// was on its way - the same line the sync endpoint stopped saying.
+	if err := m.refreshForCatchUp(ctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
 		return err
 	}
 	return m.catchUp(ctx)

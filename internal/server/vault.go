@@ -31,17 +31,16 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("peer is required"))
 		return
 	}
-	series, err := s.st.VaultSeriesOf(peer)
+	series, scan, resumeAvailable, err := s.mgr.VaultCatalogue(peer)
+	if errors.Is(err, tg.ErrVaultScanRetired) {
+		fail(w, http.StatusConflict, err)
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	scan, err := s.st.ScanStateOf(peer)
-	if err != nil {
-		fail(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"series": series, "scan": scan})
+	writeJSON(w, http.StatusOK, map[string]any{"series": series, "scan": scan, "resume_available": resumeAvailable})
 }
 
 // handleVaultScan reads a channel from its watermark. It runs in the request
@@ -61,21 +60,28 @@ func (s *Server) handleVaultScan(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 240*time.Second)
 	defer cancel()
-	scanned, err := s.mgr.ScanChannel(ctx, body.Peer, nil)
+	scanned, state, resumeAvailable, err, statusErr := s.mgr.ScanChannelWithStatus(ctx, body.Peer, nil)
 	// A retired request must not read or report a replacement account's
 	// checkpoint, even if its original request budget expired at the same time.
 	if errors.Is(err, tg.ErrVaultScanRetired) {
 		fail(w, http.StatusConflict, err)
 		return
 	}
-	state, _ := s.st.ScanStateOf(body.Peer)
+	if errors.Is(statusErr, tg.ErrVaultScanRetired) {
+		fail(w, http.StatusConflict, statusErr)
+		return
+	}
+	if statusErr != nil {
+		fail(w, http.StatusInternalServerError, statusErr)
+		return
+	}
 	if err != nil {
 		// A scan that ran out of its own budget is not a failed scan. The pages
 		// it read are committed with a cursor that says where to continue, so
 		// the next press carries on instead of starting again. Answering 502
 		// with the raw error showed a person a broken Vault for work that was
 		// saved, and left them nothing to do about it.
-		if vaultScanPaused(r, ctx, err, s.mgr.HasScanCheckpoint(body.Peer)) {
+		if vaultScanPaused(r, ctx, err, resumeAvailable) {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"scanned": scanned, "scan": state, "paused": true, "reason": "deadline",
 			})
@@ -95,7 +101,14 @@ func vaultScanPaused(r *http.Request, ctx context.Context, err error, checkpoint
 	if !checkpoint || r.Context().Err() != nil || errors.Is(err, tg.ErrVaultScanRetired) {
 		return false
 	}
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+	// Both the local budget and the actual error must say deadline. A store
+	// write failure that happens at the same instant is still a failure, and
+	// an upstream timeout before our budget expires is not our pause.
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false
+	}
+	return errors.Is(err, context.DeadlineExceeded) ||
+		(err != nil && err.Error() == context.DeadlineExceeded.Error())
 }
 
 // handleVaultDownload queues one episode at one quality. It does not fetch

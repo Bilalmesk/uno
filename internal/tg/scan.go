@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"uno/internal/catalog"
+	"uno/internal/store"
 )
 
 // scanPageSize is how many messages one history read asks for. Telegram's own
@@ -96,11 +98,26 @@ func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func
 	return m.scanChannel(ctx, peerKey, m.vaultHistoryFetcher, progress)
 }
 
+// ScanChannelWithStatus binds the response metadata to the account epoch
+// that admitted the scan, even if it returned a deadline just before sign-out.
+func (m *Manager) ScanChannelWithStatus(ctx context.Context, peerKey string, progress func(scanned int)) (scanned int, state store.ScanState, resumeAvailable bool, scanErr, statusErr error) {
+	scope := m.vaultScope()
+	scanned, scanErr = m.scanChannelScoped(ctx, peerKey, m.vaultHistoryFetcher, progress, scope)
+	if errors.Is(scanErr, ErrVaultScanRetired) {
+		return
+	}
+	state, resumeAvailable, statusErr = m.vaultScanStatus(peerKey, scope)
+	return
+}
+
 func (m *Manager) scanChannel(ctx context.Context, peerKey string, prepare func(string) (vaultHistoryFetch, error), progress func(scanned int)) (int, error) {
+	return m.scanChannelScoped(ctx, peerKey, prepare, progress, m.vaultScope())
+}
+
+func (m *Manager) scanChannelScoped(ctx context.Context, peerKey string, prepare func(string) (vaultHistoryFetch, error), progress func(scanned int), scope vaultScanScope) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	scope := m.vaultScope()
 	if scope.state != StateReady || scope.self == nil || scope.self.ID == 0 || !m.vaultScopeCurrent(scope) {
 		return 0, ErrVaultScanRetired
 	}
@@ -306,8 +323,54 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 // from. It is what makes a scan that ran out of budget a pause rather than a
 // failure: the work is saved, so there is something to continue.
 func (m *Manager) HasScanCheckpoint(peerKey string) bool {
-	_, ok := m.resumeCursor(peerKey)
-	return ok
+	_, available, err := m.VaultScanStatus(peerKey)
+	return err == nil && available
+}
+
+// VaultScanStatus exposes only a validated local checkpoint flag, never its
+// raw cursor. The read must not cross a manager retirement or logout wipe.
+func (m *Manager) VaultScanStatus(peerKey string) (store.ScanState, bool, error) {
+	return m.vaultScanStatus(peerKey, m.vaultScope())
+}
+
+// VaultCatalogue binds the series and resume metadata to the same account
+// epoch. A potentially larger read does not hold the short commit barrier;
+// instead, discard its result if the connection retires before status is read.
+func (m *Manager) VaultCatalogue(peerKey string) ([]store.VaultSeries, store.ScanState, bool, error) {
+	scope := m.vaultScope()
+	if !m.vaultScopeCurrent(scope) {
+		return nil, store.ScanState{}, false, ErrVaultScanRetired
+	}
+	series, err := m.st.VaultSeriesOf(peerKey)
+	if !m.vaultScopeCurrent(scope) {
+		return nil, store.ScanState{}, false, ErrVaultScanRetired
+	}
+	if err != nil {
+		return nil, store.ScanState{}, false, err
+	}
+	state, available, err := m.vaultScanStatus(peerKey, scope)
+	if err != nil {
+		return nil, store.ScanState{}, false, err
+	}
+	return series, state, available, nil
+}
+
+func (m *Manager) vaultScanStatus(peerKey string, scope vaultScanScope) (store.ScanState, bool, error) {
+	var state store.ScanState
+	var raw string
+	err := m.vaultScanCommit(scope, func() error {
+		var err error
+		state, raw, err = m.st.ScanStateAndCursor(peerKey, scanCursorKey(peerKey))
+		return err
+	})
+	if err != nil {
+		return store.ScanState{}, false, err
+	}
+	if !m.vaultScopeCurrent(scope) {
+		return store.ScanState{}, false, ErrVaultScanRetired
+	}
+	cursor, valid := parseScanCursor(raw)
+	return state, valid && cursor.minID == state.WatermarkID, nil
 }
 
 // scanCursor is where an unfinished scan stopped: the id to continue below, the
@@ -326,9 +389,13 @@ func scanCursorKey(peerKey string) string { return "vault-scan-cursor:" + peerKe
 
 func (m *Manager) resumeCursor(peerKey string) (scanCursor, bool) {
 	raw, ok := m.st.GetKV(scanCursorKey(peerKey))
-	if !ok || raw == "" {
+	if !ok {
 		return scanCursor{}, false
 	}
+	return parseScanCursor(raw)
+}
+
+func parseScanCursor(raw string) (scanCursor, bool) {
 	parts := strings.Split(raw, ":")
 	if len(parts) != 3 {
 		return scanCursor{}, false
@@ -336,7 +403,8 @@ func (m *Manager) resumeCursor(peerKey string) (scanCursor, bool) {
 	o, err1 := strconv.Atoi(parts[0])
 	n, err2 := strconv.Atoi(parts[1])
 	top, err3 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil || o <= 0 {
+	if err1 != nil || err2 != nil || err3 != nil ||
+		n < 0 || o <= n || top < o || top > math.MaxInt32 {
 		return scanCursor{}, false
 	}
 	return scanCursor{offset: o, minID: n, newest: top}, true

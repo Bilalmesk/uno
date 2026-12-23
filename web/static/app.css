@@ -132,9 +132,13 @@
 
 [data-theme="telegram-light"],
 [data-theme="daylight"] {
-  /* --danger is 4.2:1 on this palette's white bubble; a call line that wants
-     attention has to clear 4.5:1. */
-  --call-attention: #d32f2f;
+  /* A service line is text a person reads, so it clears 4.5:1 on the surface it
+     is painted on, which in these two palettes is the chat behind it (#e9eef6)
+     and not a bubble. --text-2 is 4.0:1 there; this is the same grey, darker,
+     at 4.72:1. The attention red moves with it: #d32f2f is 4.27:1 on the chat,
+     and #c62b2b is 4.77:1, the same hue one step down. */
+  --service-text: #636a6f;
+  --call-attention: #c62b2b;
   color-scheme: light;
   --bg: #ffffff;
   --bg-2: #f4f4f5;
@@ -1064,7 +1068,9 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 /* Context menus stay in the viewport, outside the scrolling lists. */
 .chat-row-menu {
   position: fixed;
-  z-index: 35;
+  /* Above the composer, which sits at 40 so the field can float over the list:
+     a menu that opens beside the composer must not slide under it. */
+  z-index: 55;
   min-inline-size: min(220px, calc(100vw - 16px));
   max-inline-size: calc(100vw - 16px);
   max-block-size: calc(100vh - 16px);
@@ -1238,6 +1244,14 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
    the message showed a band of the picture rather than the picture. The viewer
    is where a photo opens at full size. */
 .bubble img { max-width: 100%; height: auto; object-fit: contain; }
+/* A service message is a line, not a bubble: small grey centred text with no
+   box, no border and no timestamp, in the conversation's own flow. */
+.msg.service { display: block; padding: 2px 16px; text-align: center; }
+.service-line { display: inline-block; max-inline-size: 100%; color: var(--service-text, var(--text-2));
+  font-size: 12px; line-height: 1.5; }
+.service-line .call-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.service-line.call-attention { color: var(--call-attention, var(--danger)); }
+
 /* A service message Uno cannot draw: a card that says what happened. */
 .bubble .service-card { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--muted); }
 .bubble .service-card svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -1913,23 +1927,68 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .update-details > header h3 { overflow-wrap: anywhere; }
 .update-details > header button { flex: none; }
 .update-details::backdrop { background: rgb(0 0 0 / 55%); }
+/* The button that opens the release sits below the notes, not inside them:
+   the body never scrolls, so the footer is always whole and the notes are the
+   only thing that moves. The notes cap leaves room for the header, the button
+   and the body padding inside a window of any height. */
+.update-details { max-block-size: 88vh; }
+.update-details > .modal-body { max-block-size: none; overflow: hidden; }
+.update-details #update-details-notes { max-block-size: min(62vh, calc(88vh - 152px)); }
+/* The region takes the height its notes need, up to a share of the window: a
+   fixed slice left more blank than notes on a tall window. */
+.notes-frame { display: grid; min-inline-size: 0; border: 1px solid var(--line); border-radius: 10px; }
 #update-details-notes {
-  display: grid; gap: 10px; max-block-size: 52vh; overflow: auto;
-  min-inline-size: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+  display: grid; gap: 10px; align-content: start; max-block-size: 62vh; overflow: auto;
+  min-inline-size: 0; padding: 12px; border-radius: 0; border: 0;
   line-height: 1.55; overflow-wrap: anywhere; scrollbar-gutter: stable;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 }
 #update-details-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-#update-details-notes p, #update-details-notes h4, #update-details-notes ul { margin: 0; }
+/* The notes arrive as markdown with HTML in it, so every shape the renderer can
+   produce gets a rule here: headings are headings, bullets are bullets, and a
+   link is a row that can be tapped rather than a URL in the middle of a
+   sentence. */
+#update-details-notes .notes-stamp { color: var(--muted); font-size: 0.85em; font-variant-numeric: tabular-nums; }
+#update-details-notes :is(h2, h3) { font-size: 0.98rem; margin: 0; }
+#update-details-notes ul { padding-inline-start: 1.15em; }
+#update-details-notes li { margin: 2px 0; }
+#update-details-notes img { max-inline-size: 100%; block-size: auto; border-radius: 8px; }
+#update-details-notes .notes-links { display: grid; gap: 6px; padding: 0; list-style: none; }
+#update-details-notes .notes-links a {
+  display: block; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
+  color: var(--accent); text-decoration: none; overflow-wrap: anywhere;
+}
+#update-details-notes .notes-links a:hover { background: var(--panel-2); }
+/* The installer line is an action too, so it wears the same row as the link
+   above it and carries the same chevron: it opens the release page, where the
+   installer lives. */
+#update-details-notes .notes-installer { font-size: 0.9em; }
+#update-details-notes .notes-installer a {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
+  color: var(--accent); text-decoration: none; overflow-wrap: anywhere;
+}
+#update-details-notes .notes-installer a:hover { background: var(--panel-2); }
+/* The scroll region ends where the content does, so a line cut by the edge reads
+   as the end of the region rather than as a clipped bug. */
+#update-details-notes { scroll-padding-block-end: 6px; }
+#update-details-notes p, #update-details-notes :is(h2, h3), #update-details-notes ul { margin: 0; }
 #update-details-notes p { white-space: pre-wrap; }
-#update-details-notes h4 {
+/* A section and a subsection are drawn at different levels, not just named at
+   them: the section is the larger, heavier line and it carries the rule, and a
+   subsection sits a step down and carries none, so a section that only holds
+   subsections reads as the parent of them rather than as an empty heading. */
+#update-details-notes h2 {
   border-block-end: 1px solid var(--line); padding-block: 4px;
-  font-size: 0.95rem;
+  font-size: 1.06rem; font-weight: 700;
 }
-#update-details-notes ul { list-style: none; display: grid; gap: 6px; padding: 0; }
-#update-details-notes li {
-  padding: 6px 10px; border-radius: 6px; border-inline-start: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
-}
+#update-details-notes h3 { font-size: 0.9rem; font-weight: 600; color: var(--text-2); border: 0; }
+/* A list is a list: real markers and an indent. The bar-and-panel shape was the
+   old summary block, and applied to list content it made every bullet look like
+   a quotation. */
+#update-details-notes ul { list-style: disc; padding-inline-start: 1.2em; display: grid; gap: 3px; }
+#update-details-notes li { padding: 0; border: 0; background: none; margin: 2px 0; }
 #update-release-page { margin-block-start: 12px; align-self: flex-start; }
 /* Inside the corner stack, so a toast sits above the update notice instead of
    across it, and both stay above the composer row: the row carries the emoji
@@ -4040,7 +4099,6 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   .chat-head .avatar { width: 32px; height: 32px; flex-shrink: 0; }
   .chat-head-actions { gap: 0; }
   .chat-head-actions .icon-btn { width: 31px; }
-  .chat-head-actions #btn-refresh { display: none; }
   .messages { padding-inline: 12px; }
   .msg:has(> .bubble > .play.voice) { max-inline-size: 100%; }
   .msg > .bubble:has(> .play.voice), .bubble .play.voice { min-inline-size: 0; }

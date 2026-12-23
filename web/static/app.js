@@ -174,6 +174,7 @@ const AR = {
   'Some selected chats were no longer available.': 'لم تعد بعض المحادثات المحددة متاحة.',
 
   'Telegram could not read this folder link.': 'تعذّر على تيليجرام قراءة رابط هذا المجلد.',
+  'This folder link is not available any more.': 'رابط هذا المجلد لم يعد متاحًا.',
   '{n} members': '{n} عضوًا', '{n} subscribers': '{n} مشتركًا',
   'contact': 'جهة اتصال',
 
@@ -682,13 +683,23 @@ const AR = {
   'Drop one file at a time.': 'أفلِت ملفًا واحدًا في كل مرة.',
   'No messages here yet.': 'لا توجد رسائل هنا بعد.',
   'Telegram did not answer.': 'لم يستجب تيليجرام.',
+  'Telegram asked us to wait a moment.': 'طلب تيليجرام منّا الانتظار لحظة.',
+  'Telegram is slow to answer.': 'تيليجرام بطيء في الرد.',
+  'Telegram asked us to wait. Showing cached messages.': 'طلب تيليجرام منّا الانتظار. نعرض الرسائل المحفوظة.',
+  'Telegram is slow to answer. Showing cached messages.': 'تيليجرام بطيء في الرد. نعرض الرسائل المحفوظة.',
   'You are not connected.': 'لا يوجد اتصال بالإنترنت.',
   'You are not connected. The unread messages will load when the connection returns.': 'لا يوجد اتصال بالإنترنت. ستُحمّل الرسائل غير المقروءة عند عودة الاتصال.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
   'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
+  'Picture in the release notes': 'صورة في ملاحظات الإصدار',
+  'Opens in your browser': 'يُفتح في المتصفح',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
+  'Nothing to paste': 'لا شيء للصقه',
+  'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
+  'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
+  'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
@@ -813,6 +824,7 @@ Object.assign(AR, {
   'No scheduled messages in this chat.': 'لا توجد رسائل مجدولة في هذه المحادثة.',
   'Could not load scheduled messages. Try refreshing.': 'تعذّر تحميل الرسائل المجدولة. حاول التحديث.',
   'Copy chat name': 'نسخ اسم المحادثة', 'Save image': 'حفظ الصورة', 'Save sticker': 'حفظ الملصق',
+  'Save video': 'حفظ الفيديو', 'Could not save the video.': 'تعذّر حفظ الفيديو.',
   'Could not save the image.': 'تعذّر حفظ الصورة.', 'Photo saved.': 'تم حفظ الصورة.', 'Sticker saved.': 'تم حفظ الملصق.',
   'Close sticker': 'إغلاق الملصق',
   'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
@@ -1209,6 +1221,15 @@ const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
+// A link dragged out of the window is a browser gesture: it hands the address
+// to the desktop and leaves a ghost of the row behind. The window is an app, so
+// a link only ever opens the way the app opens one - a click that the app
+// answers itself.
+document.addEventListener('dragstart', (event) => {
+  const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  if (target) event.preventDefault();
+}, true);
+
 function toast(text, bad) {
   const key = (bad ? 'bad:' : 'ok:') + text;
   const now = Date.now();
@@ -4472,7 +4493,8 @@ function bindChatRowMenu() {
 let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
-  delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin' };
+  delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
+  forward: 'Forward', save_media: 'Save image' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
@@ -4503,7 +4525,11 @@ function messageLinkFor(message) {
 }
 
 function messageMenuActions(row, message) {
-  const actions = ['reply', 'react'];
+  const actions = ['reply', 'react', 'forward'];
+  // A photo carries the one action a photo has that is not the clipboard:
+  // saving it to a file. It already exists on the hover pill; the menu is where
+  // a person looks for it.
+  if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
   // Don't add clipboard actions: the cache doesn't retain Telegram's
   // content-protection flags. The existing editor still checks Telegram on save.
   // A media message's text is its caption, and Telegram edits captions through
@@ -4722,6 +4748,11 @@ function bindMessageMenu() {
       startEdit(message.msg_id, message);
     }
     if (action === 'reply') startReply(message.msg_id);
+    if (action === 'forward') startForward(message.msg_id);
+    if (action === 'save_media') {
+      const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
+      saveDataImage(src, message.msg_id);
+    }
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
     if (action === 'react') {
@@ -8542,6 +8573,31 @@ function serviceIconPath(name) {
   return SERVICE_ICONS.dot;
 }
 
+// A service message is not a message: it is one line saying what happened. No
+// bubble, no avatar, no time, no box - small grey text in the middle of the
+// conversation, which is what Telegram draws and what the reader expects. The
+// card it replaced put a box around a sentence and gave it a timestamp it does
+// not have.
+function serviceLineHTML(m) {
+  const info = mediaInfoOf(m);
+  const isCall = typeof info.name === 'string' && info.kind === 'service' &&
+    (info.call_direction || info.call_reason || info.video);
+  if (isCall) {
+    const duration = mediaDuration(info.duration);
+    // The separator belongs to the sentence, not to the number. Inside the
+    // number's run the interpunct is a neutral between an Arabic word and a
+    // Latin-digit run, so bidi floats it to the far end and the digits end up
+    // touching the word. Here the sentence carries " · " and the duration is
+    // isolated on its own with the digits' direction.
+    const length = duration
+      ? ` · <bdi class="call-duration" dir="ltr">${esc(duration)}</bdi>`
+      : '';
+    return `<div class="service-line call-line${callAttention(info) ? ' call-attention' : ''}"><span dir="auto">${esc(callSentence(info))}${length}</span></div>`;
+  }
+  const label = t(Object.hasOwn(SERVICE_LABELS, info.name) ? SERVICE_LABELS[info.name] : 'A service message.');
+  return `<div class="service-line"><span dir="auto">${esc(label)}</span></div>`;
+}
+
 function serviceCardHTML(name) {
   const label = t(Object.hasOwn(SERVICE_LABELS, name) ? SERVICE_LABELS[name] : 'A service message.');
   return `<div class="service-card"><svg viewBox="0 0 24 24" aria-hidden="true">${serviceIconPath(name)}</svg><span class="service-label">${esc(label)}</span></div>`;
@@ -9760,16 +9816,35 @@ async function deleteMessage(msgID, forEveryone = true) {
 const MESSAGE_DOM_CAP = 250;
 const MESSAGE_PAGE = 50;
 
+// The floor alone cannot mark an outgoing-only tail as unread. Use a scoped
+// positive badge or an actual incoming row beyond the confirmed cursor. This
+// is computed once per window, not once per row or per dialog.
+function hasUnreadBoundary() {
+  if (!state.readInboxKnown || !state.active) return false;
+  const dialog = state.dialogs.find(d => d.peer.key === state.active)?.dialog;
+  if ((dialog?.unread || 0) > 0) return true;
+  // History is chronological, with local placeholders at the end. Scan only
+  // the potentially unread suffix, not all 10,000 already-read rows.
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const m = state.messages[i];
+    const id = telegramCursor(m.msg_id);
+    if (m.peer_key !== state.active || !id) continue;
+    if (id <= state.readInbox) break;
+    if (!m.out && !m.deleted) return true;
+  }
+  return false;
+}
+
 function newMsgCtx() {
-  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false };
+  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false, unreadEligible: hasUnreadBoundary() };
 }
 
 // The divider belongs to the first message past the read floor, whichever way
 // it went: his own message can be the boundary, and skipping those put the
 // divider below messages that were already read. Saved Messages has no unread
 // side at all, so it never gets one.
-function unreadBoundary(m) {
-  if (!state.readInboxKnown || m.msg_id <= state.readInbox) return false;
+function unreadBoundary(m, ctx) {
+  if (!ctx.unreadEligible || m.peer_key !== state.active || telegramCursor(m.msg_id) <= state.readInbox) return false;
   // Saved Messages is the account's own chat and has no unread side, and it is
   // recognised the same way the rest of the page recognises it: the self flag
   // or the account's own key, because a row for it can arrive without the flag.
@@ -9778,7 +9853,7 @@ function unreadBoundary(m) {
 
 // stepCtx is the bookkeeping messageMarkup does, without the markup.
 function stepCtx(ctx, m) {
-  if (unreadBoundary(m)) ctx.unreadMarked = true;
+  if (unreadBoundary(m, ctx)) ctx.unreadMarked = true;
   const day = dayOf(m.ts);
   if (day !== ctx.lastDay) {
     ctx.lastDay = day;
@@ -10013,7 +10088,7 @@ function msgActionButton(act, label, extra = '') {
 
 function messageMarkup(m, ctx) {
   let html = '';
-  if (unreadBoundary(m) && !ctx.unreadMarked) {
+  if (unreadBoundary(m, ctx) && !ctx.unreadMarked) {
     html += `<div class="divider unread"><span>${t('Unread messages')}</span></div>`;
     ctx.unreadMarked = true;
   }
@@ -10022,6 +10097,13 @@ function messageMarkup(m, ctx) {
     html += `<div class="divider"><span>${esc(day)}</span></div>`;
     ctx.lastDay = day;
     ctx.lastSender = '';
+  }
+  if (m.media_kind === 'service') {
+    html += `<div class="msg service" data-id="${m.msg_id}">${serviceLineHTML(m)}</div>`;
+    // A line of centred text ends a run: the next message draws its avatar.
+    ctx.lastSender = '';
+    ctx.lastTs = m.ts;
+    return html;
   }
   const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
   const video = m.media_kind === 'video' || m.media_kind === 'round';
@@ -10233,6 +10315,7 @@ function appendDOM(msgs) {
   const box = messageBox();
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   const ctx = state.msgCtx || newMsgCtx();
+  ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
   for (const m of msgs) html += messageMarkup(m, ctx);
   state.msgCtx = ctx;
@@ -10292,6 +10375,7 @@ function appendWindow(from, to) {
   if (from >= to) return;
   const box = messageBox();
   const ctx = state.msgCtx || ctxBefore(from);
+  ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
   for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
   state.msgCtx = ctx;
@@ -10694,6 +10778,46 @@ function offlineNow() {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
+
+// The four desktop shortcuts the window answers itself, since the browser's
+// accelerators no longer reach the page.
+function openSavedMessages() {
+  const key = savedMessagesKey();
+  if (!key) return;
+  void openPeer(key);
+}
+
+function openArchiveFolder() {
+  closeFolderPreview();
+  state.folder = 'archive';
+  renderDialogs();
+  revealFolderChip($('#folders'));
+}
+
+function closeCurrentChat() {
+  if (!state.active) return;
+  // What is in the composer is the person's text, and the save that keeps it is
+  // on a 250 ms timer. Closing the chat cancels that timer, so the write happens
+  // here first: a window closed a moment after typing must not lose the draft.
+  flushDraftSave();
+  resetConversation();
+  renderDialogs();
+  const row = $('#chatlist .row[data-peer]');
+  if (row) row.focus({ preventScroll: true });
+}
+
+// Alt+Up and Alt+Down walk the chat list the way the arrow keys walk it from
+// inside: the visible order, one chat at a time.
+function stepChat(direction) {
+  const rows = $$('#chatlist .row[data-peer]');
+  if (!rows.length) return;
+  const at = rows.findIndex((row) => row.dataset.peer === state.active);
+  const next = at < 0 ? (direction > 0 ? 0 : rows.length - 1)
+    : Math.min(rows.length - 1, Math.max(0, at + direction));
+  const row = rows[next];
+  if (row) void openPeer(row.dataset.peer);
+}
+
 function chatHistoryFailure() {
   if (unreadJumpView?.unresolved && unreadJumpCurrent(unreadJumpView)) {
     return t('Could not open the first unread message. Your unread messages are unchanged.');
@@ -10792,12 +10916,17 @@ function applyHistory(key, data, changes) {
   const messages = [...byID.values()].sort((a, b) => a.msg_id - b.msg_id);
   messages.push(...state.messages.filter((m) => m.msg_id < 0 && !byID.has(m.msg_id)));
   const inbox = data.read_inbox || 0;
-  const inboxKnown = data.read_inbox != null;
+  // Older synthetic/core responses may have a positive cursor but never
+  // prove a zero without the explicit provenance bit. Do not change the
+  // cursor used by read receipt scheduling here; only its display provenance.
+  const validInbox = telegramCursor(data.read_inbox);
+  const inboxKnown = (data.read_inbox_known === true && (data.read_inbox === 0 || validInbox > 0)) ||
+    (data.read_inbox_known == null && validInbox > 0);
   const outbox = state.readOutbox;
   updateReadOutbox(key, data.read_outbox);
   const peers = data.peers || {};
   const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
-    state.readInbox !== inbox || state.readOutbox !== outbox ||
+    state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
       JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
   const wasEmpty = state.messages.length === 0;
@@ -11038,13 +11167,25 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       return !!hit;
     }
     if (data.refresh_failed) {
-      // The cache was served but Telegram was not reached. With nothing cached
-      // that is a failure to say out loud, not a chat that happens to be empty.
+      // The cache was served and the live page was not. Why it was not decides
+      // what the window says: a view the reader already left says nothing, and
+      // a rate limit or a slow answer is a wait to name, not a failure to
+      // report in red. Only a real fault keeps the error notice.
+      const reason = data.refresh_reason || '';
+      if (reason === 'retired' || reason === 'cancelled') return true;
+      const waited = reason === 'flood_wait';
+      const slow = reason === 'deadline';
       if (!state.messages.length) {
         state.chatEmpty = 'failed';
         state.chatError = '';
-        state.chatDetail = t(offlineNow() ? 'You are not connected.' : 'Telegram did not answer.');
+        state.chatDetail = t(offlineNow() ? 'You are not connected.' :
+          waited ? 'Telegram asked us to wait a moment.' :
+            slow ? 'Telegram is slow to answer.' : 'Telegram did not answer.');
         applyHistory(key, data, changes);
+      } else if (waited) {
+        toast(t('Telegram asked us to wait. Showing cached messages.'));
+      } else if (slow) {
+        toast(t('Telegram is slow to answer. Showing cached messages.'));
       } else {
         toast(t('Showing cached messages. Use Reload history to try again.'), true);
       }
@@ -13264,9 +13405,19 @@ async function runWorldSearch() {
 // Each sentence is a t() literal so the Arabic table can see it. A code the
 // page does not know is a failure it cannot describe, which is the generic line.
 function worldErrorLine(code, detail) {
-  // The plain sentence first, the technical token after it in brackets, so the
-  // line still reads as English and still names the cause in a screenshot.
-  const withDetail = (sentence) => (detail ? sentence + ' (' + detail + ')' : sentence);
+  // The sentence is for the person; the token goes to the log. A raw code in
+  // brackets on screen is a machine talking, and it was in the screenshot he
+  // sent: the line has to say what went wrong in words, and the code has to be
+  // somewhere a bug report can still find it.
+  if (code || detail) {
+    // An allowlisted shape, not the raw payload: the detail can carry a request
+    // id, an address or a fragment of what was typed, and a console that keeps
+    // whatever arrived is a log that leaks. The code alone is what a bug report
+    // needs to find this line again.
+    const shape = typeof detail === 'string' ? `${detail.length} chars` : typeof detail;
+    console.warn('uno: directory search failed', String(code || 'no-code'), shape);
+  }
+  const withDetail = (sentence) => sentence;
   // Every case carries the code, not only the named ones. A failure that says
   // "failed" and nothing else is unreadable in a screenshot and undiagnosable
   // afterwards, which is what turned three different faults into one sentence.
@@ -15448,6 +15599,7 @@ function applyDialogMeta(payload) {
   }
   if (payload.read_inbox != null && payload.read_inbox < (d.read_inbox || 0)) return;
   const readBefore = d.read_inbox || 0;
+  const boundaryBefore = state.active === payload.peer_key && hasUnreadBoundary();
   // A cursor advance still retires notifications. Only a change visible
   // in the list or its filters needs to reconcile the rows.
   let listChanged = false;
@@ -15478,9 +15630,13 @@ function applyDialogMeta(payload) {
   // The divider above the first unread message is drawn from the chat's own
   // cursor, which only the history reply used to write. A confirmed read is the
   // same fact, so the divider follows it instead of staying where it was.
-  if (state.active === payload.peer_key && (d.read_inbox || 0) > (state.readInbox || 0)) {
+  const observedFloor = payload.read_inbox === 0 || telegramCursor(payload.read_inbox) > 0;
+  if (state.active === payload.peer_key && ((d.read_inbox || 0) > (state.readInbox || 0) ||
+      (!state.readInboxKnown && observedFloor && d.read_inbox === state.readInbox))) {
     state.readInbox = d.read_inbox;
-    state.readInboxKnown = true;
+    state.readInboxKnown = telegramCursor(d.read_inbox) > 0 || (observedFloor && d.read_inbox === 0);
+    renderMessages();
+  } else if (state.active === payload.peer_key && boundaryBefore !== hasUnreadBoundary()) {
     renderMessages();
   }
 }
@@ -15510,6 +15666,7 @@ function applyDialogMessage({ msg, edited, unread }) {
 }
 
 function applyDialogs(data, changes = []) {
+  const boundaryBefore = hasUnreadBoundary();
   // Overlapping pages must not give a peer two rows. Events and the
   // keyboard both address the first occurrence of a peer in the snapshot.
   const seen = new Set();
@@ -15540,6 +15697,7 @@ function applyDialogs(data, changes = []) {
   if (activityChanged) sortDialogActivity();
   if (state.status?.state === 'ready' && Object.hasOwn(data, 'chat_folders')) applyChatFolders(data.chat_folders);
   renderDialogs();
+  if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
 }
 
 let pendingDialogSnapshot = null;
@@ -15678,6 +15836,11 @@ const linkConfirmations = {
   install_pack: 'Install this Telegram sticker or emoji pack?',
 };
 const inviteJoinFailed = 'Could not confirm the join. Check your chats before trying again.';
+// The core's own sentence for a folder link that has nothing left to join. It
+// is matched, not printed blind: a link that is gone has to stop the dialog
+// offering to add anything, which is what it did while the reason was only a
+// toast that vanished.
+const folderLinkGone = 'This folder link is not available any more.';
 const inviteErrors = new Set([
   'Telegram could not check this invite.',
   'This Telegram invite is invalid or has expired.',
@@ -15912,6 +16075,13 @@ function folderAddCanOpen(view) {
 function folderAddSync() {
   const view = folderAdd;
   if (!view) return;
+  if (view.dead) {
+    // The link is gone: nothing to count, nothing to select, nothing to add.
+    $('#folder-add-count').hidden = true;
+    $('#folder-add-toggle').hidden = true;
+    $('#folder-add-submit').hidden = true;
+    return;
+  }
   const rows = folderAddRows();
   const chosen = folderAddSelected();
   const total = rows.length;
@@ -16041,7 +16211,20 @@ async function submitFolderAdd(event) {
   } catch (err) {
     if (folderAdd !== view || !view.current()) return;
     view.sent = false;
-    status.textContent = t(err?.message || 'Could not add this folder. Try again.');
+    const reason = String(err?.message || '');
+    if (reason === folderLinkGone) {
+      // The link died between the preview and this request. The reason stays on
+      // screen in the dialog, and the dialog stops offering to add anything:
+      // there is nothing left to add, and a toast that vanishes left the offer
+      // standing.
+      view.dead = true;
+      $('#folder-add-list').replaceChildren();
+      status.textContent = t(folderLinkGone);
+      status.setAttribute('data-error', '');
+      folderAddSync();
+      return;
+    }
+    status.textContent = t(reason || 'Could not add this folder. Try again.');
     status.setAttribute('data-error', '');
     folderAddSync();
   }
@@ -17408,6 +17591,334 @@ function saveViewerImage(target) {
   toast(t(target.kind === 'sticker' ? 'Sticker saved.' : 'Photo saved.'));
 }
 
+/* ---------- the menu every other surface gets ---------- */
+
+
+// WebView2's own menu is off, so a right-click the app does not answer does
+// nothing at all. The specific menus above deliberately pass over a link, a
+// photo, a video or voice card and a selection - those are the surfaces a
+// person right-clicks most - so this one answers them, and only with what the
+// surface can really do.
+let surfaceMenuTarget = null;
+
+function closeSurfaceMenu(restore = false) {
+  const target = surfaceMenuTarget;
+  if (!target) return;
+  surfaceMenuTarget = null;
+  $('#surface-menu').hidden = true;
+  $('#surface-menu').replaceChildren();
+  if (restore && target.origin?.isConnected) target.origin.focus({ preventScroll: true });
+}
+
+// What the menu was opened on, not what the window happens to be showing when a
+// person picks an item. An account switch, a chat switch or a reload between the
+// right-click and the pick retires the menu rather than acting on whatever is
+// current: the clipboard and the photo bytes belong to the chat the menu was
+// opened in.
+function surfaceMenuContext() {
+  return { account: signedInAccount(), scope: chatMenuScope(), chat: state.active, load: state.chatLoad };
+}
+
+function surfaceMenuCurrent(target) {
+  if (!target) return false;
+  if (accountView.changing || state.status?.state !== 'ready') return false;
+  return target.account === signedInAccount() && target.scope === chatMenuScope() &&
+    target.chat === state.active && target.load === state.chatLoad;
+}
+
+function surfaceMenuModel(event) {
+  const selected = window.getSelection();
+  if (selected && !selected.isCollapsed && String(selected).trim()) {
+    return { kind: 'selection', text: String(selected), origin: event.target instanceof Element ? event.target : null };
+  }
+  const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  if (link) {
+    const href = link.getAttribute('href') || '';
+    if (!/^(https?:\/\/|mailto:|tel:)/i.test(href) && !/^t\.me\//i.test(href)) return null;
+    return { kind: 'link', href, origin: link };
+  }
+  const image = event.target instanceof Element ? event.target.closest('img[data-media], .shot img') : null;
+  if (image) {
+    // The same proof the viewer works from: a message this window holds, not a
+    // one-time item, not removed, not no-forwards, and a picture it can draw.
+    // An image the app cannot prove is offered nothing at all.
+    const message = surfaceMenuRow(image);
+    // ttl and deleted are real: the store keeps both, and a one-time or removed
+    // picture is not offered a menu at all. noforwards is not kept by the store,
+    // so nothing here reads it; what it would protect is protected by offering
+    // no copy or save to any picture.
+    if (!message || message.ttl || message.deleted || !viewerImage(message)) return null;
+    return { kind: 'image', image, message, origin: image };
+  }
+  // A playing video is a real element in the conversation, and the engine's
+  // menu is off, so without this a right-click on it answers nothing at all.
+  // It gets the one thing the player cannot do for itself: save the file.
+  // A playing video gets the one action the app can actually authorise: the
+  // download that already exists on the video card. It is not a copy made here;
+  // it asks the core, and the core asks Telegram and refuses a protected or
+  // one-time video. A menu item that went straight at the bytes would have no
+  // such check, which is why a picture gets none of this.
+  const player = event.target instanceof Element ? event.target.closest('video') : null;
+  if (player) {
+    const message = surfaceMenuRow(player);
+    if (!message || !videoSaveEligible(message)) return null;
+    const save = $('button[data-video-save]', player.closest('.msg[data-id]') || player.parentElement);
+    if (!save) return null;
+    return { kind: 'video', player, message, save, origin: player };
+  }
+  // The conversation behind the messages: the two things it can really do.
+  // Paste is the one a person expects there, and Select all only exists when
+  // there is something to select.
+  // A text field gets the field's own menu: cut and copy when something is
+  // selected in it, paste and select all always. The engine's menu used to do
+  // this and it is off, so the field would otherwise answer nothing.
+  const field = event.target instanceof Element
+    ? event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') : null;
+  if (field) {
+    const actions = [];
+    // A textarea keeps its selection to itself: window.getSelection() does not
+    // see it, so the field's own offsets are the answer there.
+    const picked = window.getSelection();
+    const inside = typeof field.selectionStart === 'number'
+      ? field.selectionStart !== field.selectionEnd
+      : Boolean(picked && !picked.isCollapsed && field.contains(picked.anchorNode));
+    if (inside) actions.push('cut', 'copy');
+    const value = typeof field.value === 'string' ? field.value : field.textContent || '';
+    // Paste is offered on the strength of what the page knows, never by reading
+    // the clipboard to decide whether to draw an item: the clipboard is touched
+    // when Paste is chosen, and not before. Select all needs words in the field,
+    // which the page can see.
+    return { kind: 'editing', field, actions, hasText: Boolean(value.trim()), origin: field };
+  }
+  // A video or voice card's own control is not the conversation background: its
+  // menu is the message's, and where the message cannot offer one the control
+  // keeps the engine's. Falling through to the pane menu would put Paste and
+  // Select all over a play button.
+  const control = event.target instanceof Element
+    ? event.target.closest('video, audio, .play') : null;
+  if (control) return null;
+  const pane = event.target instanceof Element
+    ? event.target.closest('#messages, .chat-pane, #chat-empty') : null;
+  if (pane && state.active) {
+    const actions = ['paste'];
+    if ($('#messages') && $('#messages').textContent.trim()) actions.push('select-all');
+    return { kind: 'pane', actions, origin: pane };
+  }
+  return null;
+}
+
+
+function surfaceMenuRow(image) {
+  const row = image.closest('.msg[data-id]');
+  if (!row || !state.active) return null;
+  const id = Number(row.dataset.id);
+  return state.messages.find(m => m.msg_id === id && m.peer_key === state.active) || null;
+}
+
+async function surfaceMenuAction(action) {
+  const target = surfaceMenuTarget;
+  if (!target) return;
+  // The account, the chat and the load the menu was opened in. If any of them
+  // has changed, the menu is retired and nothing happens: acting on what is
+  // current now would put this chat's text into another one.
+  if (!surfaceMenuCurrent(target)) { closeSurfaceMenu(false); return; }
+  if (action === 'paste') {
+    const field = target.field || $('#composer');
+    closeSurfaceMenu(true);
+    try {
+      const text = await navigator.clipboard.readText();
+      // The clipboard resolves after the await, so the context is checked again
+      // here, and the text only ever goes into the field the menu was opened on.
+      if (!surfaceMenuCurrent(target) || !field || !field.isConnected) { toast(t('Nothing to paste'), true); return; }
+      if (!text) { toast(t('Nothing to paste'), true); return; }
+      if (field) field.focus({ preventScroll: true });
+      insertAtCursor(field || $('#composer'), text);
+    } catch (err) {
+      toast(t('Nothing to paste'), true);
+    }
+    return;
+  }
+  // A field's Cut and Copy go through the field's own selection. A link or a
+  // selection is not a field, and used to fall into this branch and do nothing:
+  // the copy below was unreachable. The branch now says what it acts on.
+  if ((action === 'cut' || action === 'copy') && target.kind === 'editing' && target.field) {
+    const field = target.field;
+    closeSurfaceMenu(true);
+    if (!field.isConnected) return;
+    field.focus({ preventScroll: true });
+    try {
+      document.execCommand(action);
+    } catch (err) {
+      toast(t(action === 'cut' ? 'Could not cut' : 'Could not copy'), true);
+    }
+    return;
+  }
+  if (action === 'select-all' && target.kind === 'editing') {
+    const field = target.field;
+    closeSurfaceMenu(true);
+    if (field) {
+      field.focus({ preventScroll: true });
+      if (typeof field.select === 'function') field.select();
+      else document.execCommand('selectAll');
+    }
+    return;
+  }
+  if (action === 'select-all') {
+    closeSurfaceMenu(true);
+    const box = $('#messages');
+    if (!box) return;
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return;
+  }
+  if (action === 'copy') {
+    const text = target.kind === 'selection' ? target.text : target.href;
+    closeSurfaceMenu(true);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t('Copied'));
+    } catch (err) {
+      toast(t('Could not copy'), true);
+    }
+    return;
+  }
+  if (action === 'open') {
+    const href = target.href;
+    closeSurfaceMenu(true);
+    if (/^t\.me\//i.test(href) || /^https?:\/\/t\.me\//i.test(href)) void openLink(href);
+    else openExternal(href);
+    return;
+  }
+  if (action === 'browser') {
+    const href = target.href;
+    closeSurfaceMenu(true);
+    openExternal(href);
+    return;
+  }
+  if (action === 'view') {
+    const row = surfaceMenuRow(target.image);
+    closeSurfaceMenu(true);
+    if (row) openViewer(row);
+    else toast(t('That photo cannot be opened here.'), true);
+    return;
+  }
+  if (action === 'save' && target.kind === 'video') {
+    const save = target.save;
+    closeSurfaceMenu(true);
+    // The same button the card carries, so the same request goes to the core and
+    // the core's own check decides whether this video may be saved.
+    if (!save || !save.isConnected || !videoSaveEligible(target.message)) return;
+    void saveVideo(save);
+    return;
+  }
+  // No save or copy for a picture: the cache does not keep the protection flag,
+  // so the app cannot tell one that may not be copied from any other, and a copy
+  // made here would bypass the check the video route goes through. The items come
+  // back when the flag is stored, which is its own PR.
+}
+
+
+// A picture the page already holds as bytes is saved from those bytes; nothing
+// is fetched to save it.
+function saveDataImage(src, id) {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
+  if (!match) { toast(t('Could not save the image.'), true); return; }
+  let blob = null;
+  try {
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes], { type: match[1].toLowerCase() });
+  } catch (err) {
+    blob = null;
+  }
+  if (!blob) { toast(t('Could not save the image.'), true); return; }
+  const subtype = match[1].toLowerCase().split('/')[1];
+  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `uno-photo-${id}.${ext}`;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } catch (err) {
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast(t('Could not save the image.'), true);
+    return;
+  }
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast(t('Photo saved.'));
+}
+
+function bindSurfaceMenu() {
+  const menu = $('#surface-menu');
+  if (!menu) return;
+  // Last, on the document, in the bubble phase: every specific menu above has
+  // already run and called preventDefault, so this one only sees what they
+  // passed over.
+  document.addEventListener('contextmenu', async event => {
+    if (!event.isTrusted || event.defaultPrevented) return;
+    if (menu.contains(event.target)) return;
+    // Shift+F10 and the menu key arrive as a contextmenu event too, with no
+    // pointer button behind them. A playing video and its poster own their
+    // keyboard: they keep Space, the arrow keys and their own menu key.
+    if (event.button !== 2 && event.target instanceof Element && event.target.closest('video, audio, .play')) return;
+    const model = surfaceMenuModel(event);
+    if (!model) return;
+    if (model.kind === 'editing') {
+      model.actions.push('paste');
+      if (model.hasText) model.actions.push('select-all');
+    }
+    // Literal t() calls, not a label passed through a variable: the string
+    // guard reads the page's own source, and a label it cannot see is a label
+    // that ships untranslated.
+    const items = model.kind === 'pane' || model.kind === 'editing'
+      ? model.actions.map((action) => [action,
+        t(action === 'cut' ? 'Cut' : action === 'copy' ? 'Copy' : action === 'paste' ? 'Paste' : 'Select all'), 'copy'])
+      : model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
+      : model.kind === 'video' ? [['save', t('Download video'), 'copy']]
+      : model.kind === 'link'
+        ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
+        : [['view', t('Open in viewer'), 'open']];
+    surfaceMenuTarget = { ...model, ...surfaceMenuContext() };
+    menu.innerHTML = items.map(([action, label, icon]) =>
+      menuItemMarkup('data-surface-action', action, label, surfaceMenuIcons[icon])).join('');
+    menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection'
+      : model.kind === 'link' ? 'Link' : model.kind === 'pane' ? 'Conversation'
+        : model.kind === 'editing' ? 'Text field' : model.kind === 'video' ? 'Video' : 'Photo')}`);
+    menu.hidden = false;
+    placePopupMenu(menu, { x: event.clientX, y: event.clientY }, model.origin.getBoundingClientRect());
+    focusMenuFirst(menu);
+    event.preventDefault();
+  });
+  menu.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const item = event.target.closest('[data-surface-action]');
+    if (!item) return;
+    void surfaceMenuAction(item.dataset.surfaceAction);
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeSurfaceMenu();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.contains(event.target)) closeSurfaceMenu(false);
+  });
+  bindPopupMenuKeys(menu, restore => closeSurfaceMenu(restore));
+  window.addEventListener('resize', () => closeSurfaceMenu(true));
+}
+
+const surfaceMenuIcons = {
+  copy: '<rect x="8.4" y="8.4" width="11.2" height="11.2" rx="2.4"/><path d="M15.6 8.4V6.6a2.4 2.4 0 0 0-2.4-2.4H6.6a2.4 2.4 0 0 0-2.4 2.4v6.6a2.4 2.4 0 0 0 2.4 2.4h1.8"/>',
+  open: '<path d="M13.6 4.4h6v6"/><path d="M19.6 4.4 10.4 13.6"/><path d="M18.2 14.2v3.9a1.9 1.9 0 0 1-1.9 1.9H5.9A1.9 1.9 0 0 1 4 18.1V7.7a1.9 1.9 0 0 1 1.9-1.9h3.9"/>',
+};
+
 function bindViewerMenu() {
   const viewer = $('#viewer');
   const menu = $('#viewer-menu');
@@ -18459,6 +18970,7 @@ function bindApp() {
   });
   bindPhotoViewer();
   bindViewerMenu();
+  bindSurfaceMenu();
   bindVaultMenu();
   const msgs = $('#messages');
   if (msgs) {
@@ -18812,7 +19324,6 @@ function bindApp() {
     e.preventDefault();
     sendAttachment();
   });
-  $('#btn-refresh').addEventListener('click', reloadCurrentHistory);
   $('#pinned-jump').addEventListener('click', () => {
     const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);
@@ -18978,19 +19489,25 @@ function bindApp() {
     const box = $('#messages');
     if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
     if (box.scrollTop < 120) loadOlder();
-    // Coming back down into rows the window had dropped: they are drawn again
-    // from memory, so the reader never sees a hole. At the bottom that means
-    // the newest message, not one page of them - a single page leaves the last
-    // row undrawn and no further scroll event comes to fetch it, which is what
-    // a jump to the bottom showed after the window was bounded at 250 rows.
+    // The bottom of the current DOM window is not the end of history.
+    // Extend one contiguous page, not the entire remaining memory cache.
+    // Trimming the head must not move the reader past unread intermediate rows.
+    // Explicit Latest uses its own bounded render below.
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
-      appendWindow(state.memTo, state.messages.length);
+      const anchors = visibleMessageAnchors(box);
+      appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
+      restoreMessageAnchor(box, anchors);
     }
     // Reaching the bottom of a bounded jump window asks the core for the
     // messages newer than the newest loaded row, so scrolling down from an
     // unread landing walks toward the newest messages instead of stalling at
     // the window's edge.
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
+    // main gates the newer-page fetch on the window actually reaching the end of
+    // the messages it holds; the strip's own visibility decision stays in
+    // paintJumpVisibility, which asks jumpShouldShow() rather than the scroll
+    // position alone.
+    const memoryEnd = state.memTo >= state.messages.length;
+    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
     paintJumpVisibility();
     scanVisibleUnread();
   });
@@ -19376,9 +19893,24 @@ function bindApp() {
       e.preventDefault();
       openSearch();
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && state.active && !$('#app').hidden) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !$('#app').hidden) {
       e.preventDefault();
-      openSearch(state.active);
+      // Search works with no chat open too: it is the app's search, not the
+      // chat's, and the window no longer has a browser find bar behind it.
+      openSearch(state.active || null);
+    }
+    // The browser's own accelerators are off in the shell, so what is left is
+    // what the app binds here. A window that answers no key would be less
+    // responsive than the page it replaced.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      if (e.key === '0') { e.preventDefault(); openSavedMessages(); return; }
+      if (e.key === '9') { e.preventDefault(); openArchiveFolder(); return; }
+      if (e.key.toLowerCase() === 'w') { e.preventDefault(); closeCurrentChat(); return; }
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      stepChat(e.key === 'ArrowUp' ? -1 : 1);
+      return;
     }
     if (e.key === 'Escape') {
       if (!$('#overlay').hidden && !state.forwardID) {

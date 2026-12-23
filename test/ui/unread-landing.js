@@ -66,7 +66,7 @@ const row = (id, key = GROUP, floor = 600) => ({
         body: JSON.stringify({
           messages: ids.map((id) => row(id, asked, floor)).reverse(),
           peers: fresh ? { [FRESH]: FRESH_PEER } : { [GROUP]: PEER },
-          read_outbox: floor, read_inbox: floor, next_before: ids.length ? ids[0] : 0,
+          read_outbox: floor, read_inbox: floor, read_inbox_known: true, next_before: ids.length ? ids[0] : 0,
         }),
       });
     });
@@ -188,6 +188,30 @@ const row = (id, key = GROUP, floor = 600) => ({
     assert.equal(fresh.firstOut, true, 'the boundary message is one of his own');
     assert.equal(fresh.drawn, true, 'a chat with nothing read still gets its unread divider');
     assert.equal(fresh.aboveFirst, true, 'the divider sits above the first message, not below it');
+
+    // This is an identical history response except for provenance. It must
+    // change the real divider immediately, not wait for another message.
+    const floorTransitions = await page.evaluate((key) => {
+      const box = document.querySelector('#messages');
+      const dialog = state.dialogs.find(d => d.peer.key === key).dialog;
+      const reply = { messages: state.messages.slice(), peers: {}, read_inbox: 0,
+        read_outbox: state.readOutbox, read_inbox_known: true };
+      const shown = () => !!box.querySelector('.divider.unread');
+      applyHistory(key, { ...reply, read_inbox_known: false }, []);
+      const unknown = shown();
+      applyHistory(key, reply, []);
+      const known = shown();
+      const count = dialog.unread;
+      dialog.unread = 0;
+      applyHistory(key, { ...reply, messages: reply.messages.map(m => ({ ...m, out: true })) }, []);
+      const ownOnly = shown();
+      dialog.unread = count;
+      applyHistory(key, reply, []);
+      return { unknown, known, ownOnly, restored: shown() };
+    }, FRESH);
+    assert.deepEqual(floorTransitions, { unknown: false, known: true, ownOnly: false, restored: true },
+      'unknown zero, confirmed zero and an outgoing-only tail draw the correct real DOM');
+
 
     // The same fixture for Saved Messages: unread by the numbers, and still no
     // divider, because it is the account's own chat. Recognised by its key as

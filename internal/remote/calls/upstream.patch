@@ -1,0 +1,158 @@
+--- a/call.go
++++ b/call.go
+@@ -18,9 +18,10 @@
+ // Wire it to the update dispatcher with Register (or forward updates manually
+ // via Handle and HandleSignalingData).
+ type Client struct {
+-	api  *tg.Client
+-	log  log.Helper
+-	rand io.Reader
++	api               *tg.Client
++	log               log.Helper
++	rand              io.Reader
++	disablePublicSTUN bool
+ 
+ 	onIncoming func(*IncomingCall)
+ 
+@@ -47,9 +48,10 @@
+ func NewClient(api *tg.Client, opts Options) *Client {
+ 	opts.setDefaults()
+ 	return &Client{
+-		api:  api,
+-		log:  log.For(opts.Logger),
+-		rand: opts.Random,
++		api:               api,
++		log:               log.For(opts.Logger),
++		rand:              opts.Random,
++		disablePublicSTUN: opts.DisablePublicSTUN,
+ 	}
+ }
+ 
+@@ -233,11 +235,17 @@
+ 	return c.startCall(cl, key, obj.Connections)
+ }
+ 
++func (c *Client) newCallConn(isCaller bool) *Conn {
++	conn := newConn(isCaller, c.log)
++	conn.disablePublicSTUN = c.disablePublicSTUN
++	return conn
++}
++
+ // startCall sets up the media connection and signaling, opens the transport and
+ // starts the handshake.
+ func (c *Client) startCall(cl *call, key []byte, conns []tg.PhoneConnectionClass) (*Conn, error) {
+ 	ctx := context.Background()
+-	conn := newConn(cl.isCaller, c.log)
++	conn := c.newCallConn(cl.isCaller)
+ 	sig := newSignalingEncryption(key, cl.isCaller)
+ 
+ 	conn.emit = func(payload []byte) {
+--- a/connection.go
++++ b/connection.go
+@@ -37,6 +37,8 @@
+ 	// host network and disables the public STUN fallback. Used by tests to run
+ 	// a full handshake over a pion virtual network; nil in production.
+ 	net transport.Net
++
++	disablePublicSTUN bool
+ 
+ 	api      *webrtc.API
+ 	gatherer *webrtc.ICEGatherer
+@@ -71,6 +73,12 @@
+ 	return &Conn{isOutgoing: isOutgoing, log: logger}
+ }
+ 
++// LocalICEGatheringComplete reports completion of the real ICE gatherer.
++// It does not imply a usable remote media connection.
++func (c *Conn) LocalICEGatheringComplete() bool {
++	return c.gatherer != nil && c.gatherer.State() == webrtc.ICEGathererStateComplete
++}
++
+ // AudioTrack returns the local audio track; write Opus RTP packets to it.
+ func (c *Conn) AudioTrack() *webrtc.TrackLocalStaticRTP { return c.audioTrack }
+ 
+@@ -135,12 +143,9 @@
+ 	}
+ 
+ 	se := buildSettingEngine()
+-	servers := iceServers(conns)
+ 	if c.net != nil {
+-		// Test transport: route over the virtual network and gather only its
+-		// host candidates (no reachable STUN).
++		// Test transport: route over the virtual network.
+ 		se.SetNet(c.net)
+-		servers = nil
+ 	}
+ 
+ 	c.api = webrtc.NewAPI(
+@@ -149,7 +154,7 @@
+ 		webrtc.WithSettingEngine(se),
+ 	)
+ 
+-	c.gatherer, err = c.api.NewICEGatherer(webrtc.ICEGatherOptions{ICEServers: servers})
++	c.gatherer, err = c.api.NewICEGatherer(c.iceGatherOptions(conns))
+ 	if err != nil {
+ 		return errors.Wrap(err, "new ice gatherer")
+ 	}
+@@ -644,9 +649,18 @@
+ 	}
+ }
+ 
+-// iceServers builds the STUN/TURN server list from the call's reflector
+-// endpoints, plus public STUN fallbacks.
+-func iceServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
++// iceGatherOptions is also exercised without the virtual-network override.
++func (c *Conn) iceGatherOptions(conns []tg.PhoneConnectionClass) webrtc.ICEGatherOptions {
++	if c.net != nil {
++		// The existing virtual-network tests gather host candidates only.
++		return webrtc.ICEGatherOptions{}
++	}
++	return webrtc.ICEGatherOptions{ICEServers: iceServers(conns, c.disablePublicSTUN)}
++}
++
++// iceServers builds the STUN/TURN list from Telegram-issued endpoints and,
++// unless explicitly disabled, the existing public STUN fallbacks.
++func iceServers(conns []tg.PhoneConnectionClass, disablePublicSTUN bool) []webrtc.ICEServer {
+ 	var servers []webrtc.ICEServer
+ 	for _, conn := range conns {
+ 		w, ok := conn.(*tg.PhoneConnectionWebrtc)
+@@ -674,10 +688,12 @@
+ 			}
+ 		}
+ 	}
+-	servers = append(servers,
+-		webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
+-		webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}},
+-	)
++	if !disablePublicSTUN {
++		servers = append(servers,
++			webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
++			webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}},
++		)
++	}
+ 	return servers
+ }
+ 
+--- a/helpers_test.go
++++ b/helpers_test.go
+@@ -80,7 +80,7 @@
+ 		},
+ 		&tg.PhoneConnection{}, // non-webrtc, ignored
+ 	}
+-	servers := iceServers(conns)
++	servers := iceServers(conns, false)
+ 	var turn, stun, google bool
+ 	for _, s := range servers {
+ 		for _, u := range s.URLs {
+--- a/options.go
++++ b/options.go
+@@ -13,6 +13,9 @@
+ 	Logger log.Logger
+ 	// Random is the entropy source for DH exponents. Defaults to crypto/rand.
+ 	Random io.Reader
++	// DisablePublicSTUN omits the built-in public STUN fallback from 1:1
++	// calls. Telegram-provided ICE endpoints are retained, even if empty.
++	DisablePublicSTUN bool
+ }
+ 
+ func (o *Options) setDefaults() {

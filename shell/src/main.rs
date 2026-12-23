@@ -674,6 +674,70 @@ fn permission_decision(
     }
 }
 
+/// Turns off the two things WebView2 does because it is a browser.
+///
+/// The default context menu offers Back, Refresh, Save as and Print over a chat
+/// list, and the browser accelerators answer Ctrl+R, F5, Alt+Left/Right, Ctrl+P,
+/// Ctrl+F, Ctrl+U, Ctrl+S and the zoom keys inside the page. In a window that
+/// is meant to be a desktop client those are the things that make it read as a
+/// web page: a stray Ctrl+R throws the interface away and reloads it, and a
+/// right-click anywhere says "Back". Both switches are off here, so the only
+/// menus on screen are the app's own and no browser key reaches the page.
+///
+/// This is deliberately one COM call each, next to the permission policy and
+/// before the first paint: there is no state to keep and nothing to undo.
+#[cfg(windows)]
+fn install_desktop_policy(webview: &wry::WebView) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows::core::Interface;
+    use wry::WebViewExtWindows;
+
+    let core = match unsafe { webview.controller().CoreWebView2() } {
+        Ok(core) => core,
+        Err(err) => {
+            log_line(&format!(
+                "desktop: the webview controller is out of reach, so the browser menu and keys stay on: {err}"
+            ));
+            return;
+        }
+    };
+    let settings = match unsafe { core.Settings() } {
+        Ok(settings) => settings,
+        Err(err) => {
+            log_line(&format!(
+                "desktop: the webview settings are out of reach, so the browser menu and keys stay on: {err}"
+            ));
+            return;
+        }
+    };
+    let mut menus = true;
+    let mut keys = true;
+    unsafe {
+        if let Err(err) = settings.SetAreDefaultContextMenusEnabled(false) {
+            log_line(&format!("desktop: the context menu could not be turned off: {err}"));
+        } else {
+            menus = false;
+        }
+        // The accelerator switch arrived in the third revision of the settings
+        // interface. A runtime that old is not one Uno ships against, but a
+        // missing cast is reported rather than silently leaving the keys on.
+        match settings.cast::<ICoreWebView2Settings3>() {
+            Ok(third) => {
+                if let Err(err) = third.SetAreBrowserAcceleratorKeysEnabled(false) {
+                    log_line(&format!("desktop: the browser keys could not be turned off: {err}"));
+                } else {
+                    keys = false;
+                }
+            }
+            Err(err) => log_line(&format!("desktop: the browser keys could not be reached: {err}")),
+        }
+    }
+    log_line(&format!(
+        "desktop: browser context menu off: {}, browser keys off: {}",
+        !menus, !keys
+    ));
+}
+
 /// Answers WebView2's permission requests for the life of the webview.
 ///
 /// This exists because nothing else does. wry 0.47 registers a permission
@@ -1502,6 +1566,11 @@ fn main() {
     // default nobody can see.
     #[cfg(windows)]
     install_permission_policy(&webview);
+
+    // The window is an app, not a page: the browser's own menu and keys go
+    // before the first paint, not after somebody has already used them.
+    #[cfg(windows)]
+    install_desktop_policy(&webview);
 
     // The tray is how Uno keeps running after the window goes away, and where
     // the close behaviour can be changed later.

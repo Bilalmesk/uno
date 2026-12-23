@@ -201,6 +201,7 @@ run node test/ui/order.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
+run node test/ui/desktop-shortcuts.js http://127.0.0.1:8901/#peer=user:1
 # Desktop pane resize; narrow layout remains a single reading surface.
 run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
@@ -597,6 +598,8 @@ run node test/ui/chat-list-paging.js
 # chat-list reply that was already in flight, moves the cursor so the next
 # arrival counts once, and takes the unread divider with it.
 run node test/ui/unread-read-confirm.js
+# Isolated page state: distinguish unknown, confirmed zero and actual unread.
+run node test/ui/unread-floor-state.js
 # Self-contained: it serves web/static itself. A sticker and a gif are drawn in
 # their own shape while the picture loads, with the words left to a screen
 # reader, and one with no reported dimensions keeps the card.

@@ -24,10 +24,15 @@ const puppeteer = require('puppeteer-core');
     const rows = await page.evaluate(() => [...document.querySelectorAll('#messages .msg')].map(row => {
       // The time and the sender are not content: a bubble holding only those
       // is a message that drew nothing, which is exactly what this checks for.
+      // A service message is a line of text now, not a bubble, so the line is
+      // where its content lives. Reading only .bubble made a message that drew
+      // a perfectly good line look like one that drew nothing.
       const bubble = row.querySelector('.bubble');
+      const line = row.querySelector('.service-line');
       const content = bubble ? [...bubble.childNodes]
         .filter(node => !(node.nodeType === 1 && node.matches('.meta, .sender')))
-        .map(node => node.textContent || '').join('').trim() : '';
+        .map(node => node.textContent || '').join('').trim()
+        : (line ? line.textContent.trim() : '');
       return {
         id: Number(row.dataset.id),
         text: content,

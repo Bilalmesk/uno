@@ -21,24 +21,49 @@ import (
 // arrives, the copy is stored when it comes and the message reappears, which is
 // the trade this makes on purpose.
 func (s *Store) RecordStandInRemoval(peerKey, text string, ts int64, realID int) error {
+	// The id is part of the key, so two sends of the same text in the same second
+	// are two rows rather than one overwriting the other: the second removal must
+	// not erase an id the first already had. Only the id-less record shares a key
+	// with another id-less one, which is all it can do - without ids there is
+	// nothing to tell them apart.
 	_, err := s.db.Exec(`INSERT INTO stand_in_removals (peer_key, text, ts, real_id, removed_at) VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(peer_key, text, ts) DO UPDATE SET real_id = excluded.real_id, removed_at = excluded.removed_at`,
+ON CONFLICT(peer_key, text, ts, real_id) DO UPDATE SET removed_at = excluded.removed_at`,
 		peerKey, text, ts, realID, time.Now().Unix())
 	return err
 }
 
-// UpgradeStandInRemoval writes the exact id into a removal that was recorded
-// before Telegram reported it. It reports whether a record was waiting for it.
+// UpgradeStandInRemoval ties a removal that was recorded before Telegram reported
+// its id to that id now: it upgrades the id-less record if one is waiting, and
+// otherwise records the id on its own row. It reports whether a record now
+// suppresses this id.
 func (s *Store) UpgradeStandInRemoval(peerKey, text string, ts int64, realID int) (bool, error) {
 	if realID <= 0 {
 		return false, nil
 	}
-	res, err := s.db.Exec(`UPDATE stand_in_removals SET real_id = ? WHERE peer_key = ? AND text = ? AND ts = ? AND real_id = 0`,
+	// OR IGNORE: the exact id may already be recorded - a second removal of the
+	// same send, or a removal written after the id was known - and a constraint
+	// violation is not an error here, it is that answer.
+	res, err := s.db.Exec(`UPDATE OR IGNORE stand_in_removals SET real_id = ? WHERE peer_key = ? AND text = ? AND ts = ? AND real_id = 0`,
 		realID, peerKey, text, ts)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return true, nil
+	}
+	// Nothing id-less was waiting for this id. That is the second of two
+	// removals of the same text in the same second: one id-less record cannot
+	// serve both, so this send's removal gets its own row, keyed on its own id.
+	res, err = s.db.Exec(`INSERT OR IGNORE INTO stand_in_removals (peer_key, text, ts, real_id, removed_at) VALUES (?, ?, ?, ?, ?)`,
+		peerKey, text, ts, realID, time.Now().Unix())
+	if err != nil {
+		return false, err
+	}
+	n, err = res.RowsAffected()
 	if err != nil {
 		return false, err
 	}

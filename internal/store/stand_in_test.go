@@ -107,12 +107,46 @@ func TestStandInRemovalIsKeyedOnTheExactID(t *testing.T) {
 	if got, err := st.TakeStandInRemoval("user:4", 51); err != nil || !got {
 		t.Fatalf("the upgraded record did not match: %t %v", got, err)
 	}
-	// Upgrading a record that already carries an id changes nothing.
-	if err := st.RecordStandInRemoval("user:4", "kept", 3000, 61); err != nil {
+	// Two removals of the same text in the same second, both ids arriving: one
+	// id-less record cannot serve both, so the second id gets its own row and
+	// neither id is lost.
+	if err := st.RecordStandInRemoval("user:4", "kept", 3000, 0); err != nil {
 		t.Fatal(err)
 	}
-	if upgraded, err := st.UpgradeStandInRemoval("user:4", "kept", 3000, 62); err != nil || upgraded {
-		t.Fatalf("a record with an id was rewritten: %t %v", upgraded, err)
+	if upgraded, err := st.UpgradeStandInRemoval("user:4", "kept", 3000, 61); err != nil || !upgraded {
+		t.Fatalf("the first id was not recorded: %t %v", upgraded, err)
+	}
+	if upgraded, err := st.UpgradeStandInRemoval("user:4", "kept", 3000, 62); err != nil || !upgraded {
+		t.Fatalf("the second id was not recorded: %t %v", upgraded, err)
+	}
+	for _, id := range []int{61, 62} {
+		if got, err := st.TakeStandInRemoval("user:4", id); err != nil || !got {
+			t.Fatalf("id %d was lost: %t %v", id, got, err)
+		}
+	}
+
+	// Two removals of the same text in the same second are two records once
+	// their ids are known, and neither erases the other.
+	if err := st.RecordStandInRemoval("user:8", "OK", 5000, 71); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordStandInRemoval("user:8", "OK", 5000, 72); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{71, 72} {
+		if got, err := st.TakeStandInRemoval("user:8", id); err != nil || !got {
+			t.Fatalf("removal %d was lost to the other in the same second: %t %v", id, got, err)
+		}
+	}
+	// A removal recorded with no id never overwrites a record that has one.
+	if err := st.RecordStandInRemoval("user:8", "later", 6000, 81); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordStandInRemoval("user:8", "later", 6000, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.TakeStandInRemoval("user:8", 81); err != nil || !got {
+		t.Fatalf("an id-less record erased a known id: %t %v", got, err)
 	}
 
 	// Old records go, so a chat watched for months does not accumulate them -

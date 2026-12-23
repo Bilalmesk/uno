@@ -219,8 +219,9 @@ CREATE TABLE IF NOT EXISTS stand_in_removals (
   ts INTEGER NOT NULL,
   real_id INTEGER NOT NULL DEFAULT 0,
   removed_at INTEGER NOT NULL,
-  PRIMARY KEY (peer_key, text, ts)
+  PRIMARY KEY (peer_key, text, ts, real_id)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS stand_in_removals_exact ON stand_in_removals (peer_key, real_id) WHERE real_id > 0;
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   text, peer_key UNINDEXED, msg_id UNINDEXED, tokenize='unicode61'
 );

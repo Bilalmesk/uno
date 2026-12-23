@@ -100,6 +100,30 @@ func TestTwoIdenticalSendsInTheWindowAreToldApartByTheirIDs(t *testing.T) {
 	}
 }
 
+// Two sends of the same text in the same second, both removed, both ids
+// arriving: both copies are dropped, and the second removal does not erase the
+// id the first already had. The id is part of the record's key for exactly this.
+func TestTwoRemovalsInTheSameSecondBothStick(t *testing.T) {
+	m := standInManagerFor(t)
+	const text = "OK"
+	first := registerStandIn(t, m, 111, "user:4", text, 1000)
+	second := registerStandIn(t, m, 112, "user:4", text, 1000)
+	if err := m.deleteMessages(t.Context(), &deleteFake{t: t}, "user:4", []int{first, second}, false); err != nil {
+		t.Fatalf("removing both sends reported %v", err)
+	}
+	idFor(t, m, 111, 43)
+	idFor(t, m, 112, 44)
+
+	deliver(t, m, "user:4", 43, text, 1000)
+	deliver(t, m, "user:4", 44, text, 1000)
+	if isCached(t, m, "user:4", 43) {
+		t.Fatal("the first removed copy was stored: its id was erased by the second removal")
+	}
+	if isCached(t, m, "user:4", 44) {
+		t.Fatal("the second removed copy was stored")
+	}
+}
+
 // The same rule with empty captions, which is what two file sends look like.
 func TestTwoCaptionlessSendsAreToldApartByTheirIDs(t *testing.T) {
 	m := standInManagerFor(t)

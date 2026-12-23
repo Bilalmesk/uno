@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gotd/td/telegram"
@@ -17,6 +18,45 @@ type pinRPC interface {
 // pinSource answers "which message does this chat pin now". An unpin update
 // names only what it removed, so the chat has to be asked what remains.
 type pinSource func(context.Context, string) (int, bool)
+
+// pinGate serializes the banner writes for one chat. The manager mutex is the
+// wrong tool for it: the store waits out its busy timeout, and holding mu across
+// a write stalls every caller for as long as that takes. What does have to keep
+// its order is two authoritative pin writes for the same chat, because a pin
+// write is unconditional by design and the store is the source of truth - so
+// each chat gets a lock of its own, and the map holds one only while somebody is
+// writing.
+type pinGate struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// withPinGate runs one banner write under the gate for key. It must be called
+// with mu released: it takes mu itself, and mu is never taken while a gate is
+// held.
+func (m *Manager) withPinGate(key string, write func() error) error {
+	m.mu.Lock()
+	if m.pinGates == nil {
+		m.pinGates = make(map[string]*pinGate)
+	}
+	gate := m.pinGates[key]
+	if gate == nil {
+		gate = new(pinGate)
+		m.pinGates[key] = gate
+	}
+	gate.refs++
+	m.mu.Unlock()
+	gate.mu.Lock()
+	err := write()
+	gate.mu.Unlock()
+	m.mu.Lock()
+	gate.refs--
+	if gate.refs == 0 {
+		delete(m.pinGates, key)
+	}
+	m.mu.Unlock()
+	return err
+}
 
 // PinMessage binds the mutation and its result to the same signed-in session.
 func (m *Manager) PinMessage(ctx context.Context, peerKey string, msgID int, pin bool) error {
@@ -95,7 +135,7 @@ func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, i
 		// update names is authoritative, so there is nothing to compare here; what
 		// the lock still does is keep the event ordered against the ticket map.
 		m.mu.Unlock()
-		err := m.st.SetDialogPinnedMessage(key, id)
+		err := m.withPinGate(key, func() error { return m.st.SetDialogPinnedMessage(key, id) })
 		m.mu.Lock()
 		if err != nil {
 			return err
@@ -151,7 +191,12 @@ func (m *Manager) applyPinUpdate(ctx context.Context, key string, pinned bool, i
 // refresh corrects.
 func (m *Manager) replaceDialogPin(key string, observed, remaining int) error {
 	m.mu.Unlock()
-	written, err := m.st.CompareDialogPin(key, observed, remaining)
+	var written bool
+	err := m.withPinGate(key, func() error {
+		var werr error
+		written, werr = m.st.CompareDialogPin(key, observed, remaining)
+		return werr
+	})
 	m.mu.Lock()
 	if err == nil && written {
 		m.publishDialogPin(key, remaining)

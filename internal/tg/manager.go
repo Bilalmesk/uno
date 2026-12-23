@@ -169,6 +169,10 @@ type Manager struct {
 	// where the chat itself is asked.
 	pinSource  pinSource
 	pinLookups map[string]*int // active requests only, guarded by mu
+	// pinGates serializes the banner writes for one chat, so two authoritative
+	// pin writes for the same chat land in the order they arrived without the
+	// store's busy timeout landing on every other caller. Guarded by mu.
+	pinGates map[string]*pinGate
 
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
@@ -178,7 +182,7 @@ type Manager struct {
 	storiesViewMu  sync.Mutex
 	storySource    storiesSource
 
-	credentialsMu   sync.Mutex // serialize setup/restart with sign-out and its local cleanup
+	credentialsMu sync.Mutex // serialize setup/restart with sign-out and its local cleanup
 	// One chat-list walk at a time, and no queue: a walk holds the slot across
 	// the shared flood gate and the gap between pages, which can be minutes on a
 	// large account, and a refresh that waited for it held an IPC slot the whole
@@ -187,7 +191,7 @@ type Manager struct {
 	// have the slot answers from the cache instead. See beginDialogSync.
 	dialogSyncOnce  sync.Once
 	dialogSyncSlot  chan struct{}
-	credentialsRoot string     // account set root; empty for local-only setup
+	credentialsRoot string // account set root; empty for local-only setup
 	resolver        dcs.Resolver
 	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
 	uploadWait      uploadWaitState    // guarded by mu; only for the client Telegram throttled
@@ -326,12 +330,12 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:                       m.state,
-		Error:                       m.err,
-		Self:                        m.self,
-		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName:                  m.cfg.DeviceName,
+		State:      m.state,
+		Error:      m.err,
+		Self:       m.self,
+		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName: m.cfg.DeviceName,
 		// Voice is on: the destination is bound before the microphone opens, a
 		// note recorded in one chat is never posted into another, and a failed
 		// start releases the device. What that leaves unproven is Telegram's own

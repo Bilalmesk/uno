@@ -9594,7 +9594,12 @@ async function deleteMessage(msgID, forEveryone = true) {
 //
 // state.msgCtx carries what the next bubble's markup depends on, so one
 // message can be drawn on its own without replaying the list.
-const MESSAGE_DOM_CAP = 400;
+// A full rebuild costs about 33 ms at 250 rows - two dropped frames - and that
+// is paid on every new message and every page, so the window is the one lever
+// on it that costs nothing to pull. 400 rows bought a deeper scrollback inside
+// the DOM and no more: rows outside the window are still in state.messages and
+// come back from memory when the reader scrolls up.
+const MESSAGE_DOM_CAP = 250;
 const MESSAGE_PAGE = 50;
 
 function newMsgCtx() {

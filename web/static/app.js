@@ -10009,6 +10009,10 @@ function renderMessages(forceFrom) {
     html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status"${detail}>${esc(message)}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   box.innerHTML = olderHistoryControls() + html;
+  // The composer's existence is a state of the pane, kept in step with the
+  // render that owns the message list, so nothing left over from another chat
+  // can hide it.
+  syncBotIntroShown();
   paintOlderHistoryControl();
   hydrateAvatars(box);
   hydrateImages(box);
@@ -11086,6 +11090,7 @@ function appendMessage(msg, edited = false) {
   if (!state.messages.length) {
     if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
     $('#bot-intro')?.remove();
+    syncBotIntroShown();
   }
   const box = $('#messages');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
@@ -11191,6 +11196,16 @@ function loadBotIntro() {
     view.info = intro;
     renderMessages();
   }).catch(() => { /* A failed live check is not proof that the bot is new. */ });
+}
+
+// syncBotIntroShown marks the pane when a bot's Start card is the whole
+// conversation, which is the one case the composer is not shown for. It is a
+// class on the pane so the rule cannot be fooled by a stale element: the intro
+// and the class are set and cleared together, by the same render.
+function syncBotIntroShown() {
+  const pane = document.querySelector('.chat-pane');
+  if (!pane) return;
+  pane.classList.toggle('bot-intro-shown', !!document.querySelector('#messages > .bot-intro'));
 }
 
 function botIntroMarkup() {

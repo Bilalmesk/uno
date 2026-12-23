@@ -3240,7 +3240,12 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 
 /* First contact with a Telegram bot. The regular composer automatically
    comes back as soon as history or a bot reply replaces the intro. */
-.chat-pane:has(> .messages > .bot-intro) > .composer { display: none; }
+/* A bot's Start card replaces the composer, and the pane says so with a class
+   rather than by looking at what happens to be inside the message list. The
+   :has() rule this replaces let any stale intro left behind by a chat that
+   failed to load take the composer with it, and the reader lost the ability to
+   type with nothing on screen saying why. */
+.chat-pane.bot-intro-shown > .composer { display: none; }
 .bot-intro { margin: auto; flex: 0 0 auto; width: min(440px, 100%); padding: 24px 22px; display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
 .bot-intro > .avatar { width: 54px; height: 54px; font-size: 19px; }
 .bot-intro h4 { margin: 0; font-size: 18px; }

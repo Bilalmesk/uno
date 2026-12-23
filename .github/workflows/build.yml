@@ -12,6 +12,13 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_calls:
+        # A calls-enabled binary for the owner to try, built by hand and never
+        # attached to a release. Off unless a person asks for it.
+        description: 'Build a calls-enabled copy (never released)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -309,6 +316,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
+      # A release must be built with no build tags at all: -tags calls_on is the
+      # only thing that turns outgoing calls on, and a release that carries it is
+      # a release that can dial. The check runs here, in the job that makes the
+      # installer, so a tagged build fails instead of shipping.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
       - name: Test native download destinations
@@ -2341,3 +2355,32 @@ jobs:
           args+=(--notes-file "$notes")
           gh release create "$tag" "${args[@]}" \
             dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt
+
+  # Manual dispatch only, and only when the input asks for it. This job exists so
+  # the owner can try a real call from a binary of his own, because the installer
+  # everyone downloads is built with no tags and cannot dial at all. It must never
+  # be wired to a release, a tag or a push: nothing waits on it, it uploads an
+  # artifact rather than a release asset, and the release job's own step fails if
+  # a tag ever reaches a build that ships.
+  calls-build:
+    name: Calls-enabled build (manual, never released)
+    if: github.event_name == 'workflow_dispatch' && inputs.build_calls
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      # A tag other than calls_on still holds calling, and this runs the held
+      # test under one to prove it rather than asserting it in a comment.
+      - name: Another tag still holds calling
+        run: go test -tags somethingelse ./internal/tg -run TestOutgoingCallsHeldWithoutTheCallsTag
+      - name: The calls tag turns calling on
+        run: go test -tags calls_on ./internal/tg -run TestOutgoingCallsEnabledByTheCallsTag
+      - name: Build the core with calls on
+        run: go build -tags calls_on -trimpath -ldflags "-s -w" -o dist/uno-calls.exe ./cmd/uno
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uno-calls-manual
+          path: dist/uno-calls.exe
+          retention-days: 7

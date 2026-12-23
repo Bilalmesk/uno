@@ -53,12 +53,15 @@ const slug = 'SampleFolder';
             scene.reads++;
             if (scene.mode === 'expired') return reply({error:'This folder link is not available any more.'},502);
             const updated = scene.mode === 'updated';
+            const fresh = scene.mode === 'fresh' || scene.mode === 'deadadd';
             return reply({kind:'confirm',action:'add_folder',folder:{
-              ...folder, chats:updated ? chats : [], eligible:updated ? ['channel:51'] : [],
+              ...folder, already: fresh ? false : folder.already,
+              chats:updated || fresh ? chats : [], eligible:updated || fresh ? ['channel:51'] : [],
             }});
           }
           if (route === '/api/folder/add') {
             scene.writes.push(body);
+            if (scene.mode === 'deadadd') return reply({error:'This folder link is not available any more.'},502);
             const answer = () => reply({ok:true, joined:scene.outcome});
             if (scene.hold) scene.release = answer;
             else answer();
@@ -134,6 +137,25 @@ const slug = 'SampleFolder';
     await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('not available any more'));
     assert.equal(await page.$(modal), null, 'expired invite opens no join controls');
     assert.equal(await page.evaluate(() => folderProof.writes.length), 2);
+
+    // The link dies between the preview and the add. The reason belongs in the
+    // dialog, and nothing may still be offered to add: the old shape put the
+    // sentence in a toast that vanished and left "Add channel 99" standing with
+    // every row ticked.
+    await page.evaluate(() => { folderProof.mode = 'fresh'; });
+    // The earlier expiry left its own toast on screen; this case is about what
+    // the dialog says, so the corner starts empty.
+    await page.evaluate(() => document.querySelector('#toasts').replaceChildren());
+    await page.click(anchor);
+    await page.waitForSelector(modal);
+    await page.evaluate(() => { folderProof.mode = 'deadadd'; });
+    await page.click('#folder-add-submit');
+    await page.waitForFunction(() => document.querySelector('#folder-add-status').textContent.includes('not available any more'));
+    assert.equal(await page.$eval('#folder-add', e => e.open), true, 'a dead link keeps its reason in the dialog');
+    assert.equal(await page.$$eval('#folder-add input', rows => rows.length), 0, 'a dead link offers nothing to add');
+    assert.equal(await page.$eval('#folder-add-submit', e => e.hidden), true, 'and no button to add it with');
+    assert.doesNotMatch(await page.$eval('#toasts', e => e.textContent), /not available any more/,
+      'the reason is on screen, not in a toast that vanishes');
     assert.deepEqual(errors, []);
     console.log('Shared-folder links open existing folders without writes and submit only the new current selection. Expiry, RTL and account retirement passed.');
   } finally { await browser.close(); }

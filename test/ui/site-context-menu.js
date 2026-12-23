@@ -24,6 +24,7 @@ const LABELS = {
 };
 const HEADER_MENU = '#chat-header-menu';
 const VIEWER_MENU = '#viewer-menu';
+const SURFACE_MENU = '#surface-menu';
 const VAULT_MENU = '#vault-menu';
 const headerItem = action => `${HEADER_MENU} [data-chat-header-action="${action}"]`;
 const viewerItem = action => `${VIEWER_MENU} [data-viewer-action="${action}"]`;
@@ -322,14 +323,43 @@ async function testLanguage(context, root, lang, width, height) {
   await page.evaluate(() => handleEvent('state', { ...state.status, self: { ...state.status.self, id: 88771 } }));
   await hidden(HEADER_MENU);
 
-  // A right-click on an editable field keeps the browser's own menu.
+  // A right-click in the composer is the field's own menu now: the engine's is
+  // off, and a text field that answers nothing is worse than a browser menu.
+  await page.evaluate(() => { document.querySelector('#composer').value = ''; });
+  await page.click('#composer', { button: 'right' });
+  await visible(SURFACE_MENU);
+  const emptyField = await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction));
+  assert.ok(!emptyField.includes('select-all'), `an empty field offers no Select all: ${emptyField.join(',')}`);
+  assert.ok(!emptyField.includes('cut') && !emptyField.includes('copy'),
+    `a field with no selection offers no Cut or Copy: ${emptyField.join(',')}`);
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
   await page.evaluate(() => {
-    window.addEventListener('contextmenu', event => {
-      window.__nativeComposer = event.isTrusted && !event.defaultPrevented;
-    }, { once: true });
+    const field = document.querySelector('#composer');
+    field.value = 'typed words';
+    field.focus();
+    field.setSelectionRange(0, 5);
   });
   await page.click('#composer', { button: 'right' });
-  assert.equal(await page.evaluate(() => window.__nativeComposer), true);
+  await visible(SURFACE_MENU);
+  const filledField = await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction));
+  assert.ok(filledField.includes('select-all'), `a field with words offers Select all: ${filledField.join(',')}`);
+  // Every item is on screen and none of them is under the composer: a menu
+  // that loses its last item to the bar beside it is the same defect as one
+  // that shows the browser's.
+  const covering = await page.evaluate((selector) => {
+    const menu = document.querySelector(selector);
+    const items = [...menu.querySelectorAll('[data-surface-action]')];
+    const last = items[items.length - 1];
+    const r = last.getBoundingClientRect();
+    const hit = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+    return { last: last.dataset.surfaceAction, inside: menu.contains(hit), bottom: Math.round(r.bottom), innerHeight };
+  }, SURFACE_MENU);
+  assert.equal(covering.inside, true, `the last item is not covered by the composer: ${JSON.stringify(covering)}`);
+  assert.ok(covering.bottom <= covering.innerHeight - 4, `the menu is inside the window: ${JSON.stringify(covering)}`);
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
+  await page.evaluate(() => { document.querySelector('#composer').value = ''; });
   assert.equal(await page.$eval(HEADER_MENU, el => el.hidden), true);
 
   // Changing the account scope after opening refuses the action.
@@ -455,7 +485,9 @@ async function testLanguage(context, root, lang, width, height) {
   assert.equal(await page.evaluate(() => window.__viewerDownloads.blobs.length), 1, 'stale scope cannot save');
   await page.evaluate(value => { accountView.snapshot = value; }, viewerSnapshot);
 
-  // Selected caption text keeps the browser's own menu.
+  // Selected caption text is the app's menu now: the engine's own menu is off,
+  // so a selection has to be answered here or a right-click on selected words
+  // does nothing at all.
   await page.evaluate(() => {
     const name = document.querySelector('#viewer-name');
     name.textContent = 'Selected caption';
@@ -463,12 +495,11 @@ async function testLanguage(context, root, lang, width, height) {
     range.selectNodeContents(name);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
-    window.addEventListener('contextmenu', event => {
-      window.__viewerNativeSelection = event.isTrusted && !event.defaultPrevented;
-    }, { once: true });
   });
   await page.click('#viewer-name', { button: 'right' });
-  assert.equal(await page.evaluate(() => window.__viewerNativeSelection), true);
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, items => items.map(el => el.dataset.surfaceAction)),
+    ['copy'], 'a selection offers Copy and nothing it cannot carry out');
   assert.equal(await page.$eval(VIEWER_MENU, el => el.hidden), true);
   await page.evaluate(() => getSelection().removeAllRanges());
 
@@ -479,6 +510,158 @@ async function testLanguage(context, root, lang, width, height) {
   await page.waitForFunction(() => !document.querySelector('#viewer').open);
   assert.equal(await page.$eval('#viewer', el => el.hidden), true);
   await page.waitForFunction(() => Boolean(document.activeElement?.closest('.msg[data-id="411"] [data-view-image]')));
+
+  // The surfaces the specific menus deliberately pass over. The engine's own
+  // menu is off, so a link and a photo have to be answered here or a
+  // right-click on them does nothing at all.
+  // A row the window actually holds: a message in state, not just an element
+  // in the page. The photo menu is only offered for a message the app can
+  // prove, so a bare element gets nothing.
+  const PHOTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await page.evaluate((src) => {
+    const row = document.createElement('div');
+    row.className = 'msg';
+    row.dataset.id = '7900';
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    const link = document.createElement('a');
+    link.href = 'https://example.com/notes';
+    link.textContent = 'a link';
+    const image = document.createElement('img');
+    image.setAttribute('data-media', '');
+    // Its own line and its own size: in a narrow window an inline picture shares
+    // a line with the link, and a click lands on the link instead.
+    image.style.cssText = 'display:block;width:48px;height:48px';
+    link.style.display = 'block';
+    image.src = src;
+    bubble.append(link, image);
+    row.append(bubble);
+    document.querySelector('#messages').append(row);
+    window.__surfaceRow = row;
+    state.messages.push({ msg_id: 7900, peer_key: state.active, media_kind: 'photo',
+      media_json: '{"w":1,"h":1}', photo_revision: 'r1', text: '', date: Math.floor(Date.now() / 1000) });
+  }, PHOTO);
+  await page.click('#messages .msg[data-id="7900"] a', { button: 'right' });
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction)),
+    ['open', 'copy', 'browser'], 'a link offers Open, Copy link and Open in browser');
+
+  // Copy link has to put the URL on the clipboard: the field branch used to
+  // swallow it and the write never ran.
+  await page.evaluate(() => { window.__copied = []; Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: (text) => { window.__copied.push(text); return Promise.resolve(); },
+      write: () => Promise.resolve(), readText: () => Promise.resolve('') },
+  }); });
+  await page.click(`${SURFACE_MENU} [data-surface-action="copy"]`);
+  await waitUntil(async () => (await page.evaluate(() => window.__copied)).length > 0, 'Copy link writes the URL');
+  assert.deepEqual(await page.evaluate(() => window.__copied), ['https://example.com/notes'],
+    'Copy link puts the link on the clipboard');
+  await hidden(SURFACE_MENU);
+
+  await page.click('#messages .msg[data-id="7900"] img', { button: 'right' });
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction)),
+    ['view'], 'a photo offers Open in viewer and nothing that copies or saves it');
+  // The proof is the withholding, not a flag being read: an ordinary photo - no
+  // one-time timer, not deleted, nothing special about it - is offered no Save
+  // and no Copy image either, because the cache does not keep Telegram's
+  // protection flag and so cannot tell a protected picture from this one.
+  assert.equal(await page.$(`${SURFACE_MENU} [data-surface-action="save"]`), null,
+    'an ordinary photo is offered no Save image');
+  assert.equal(await page.$(`${SURFACE_MENU} [data-surface-action="copy-image"]`), null,
+    'an ordinary photo is offered no Copy image');
+
+  // Copy image works from the bytes the page already holds and asks the network
+  // Nothing on this menu can copy or save, so there is no clipboard write and no
+  // fetch to watch for: the only action is the viewer.
+  await page.evaluate(() => {
+    window.__fetches = 0;
+    const realFetch = window.fetch;
+    window.fetch = (...args) => { window.__fetches += 1; return realFetch(...args); };
+    window.__copiedImages = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.resolve(), readText: () => Promise.resolve(''),
+        write: (items) => { window.__copiedImages.push(items.length); return Promise.resolve(); } },
+    });
+  });
+  // Opening the menu asks the network for nothing at all.
+  assert.equal(await page.evaluate(() => window.__fetches), 0, 'opening a photo menu fetches nothing');
+  await page.click(`${SURFACE_MENU} [data-surface-action="view"]`).catch(() => {});
+  await sleep(300);
+  assert.deepEqual(await page.evaluate(() => window.__copiedImages), [],
+    'nothing on a photo menu puts a picture on the clipboard');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { const v = document.querySelector('#viewer'); if (v && v.open) v.close(); });
+
+  // A one-time or deleted photo is not offered a menu at all. Both flags are real
+  // - the store keeps them - so this is the guard working on data that exists.
+  for (const flag of ['ttl', 'deleted']) {
+    await page.evaluate((name) => {
+      const message = state.messages.find(m => m.msg_id === 7900);
+      message[name] = true;
+    }, flag);
+    await page.click('#messages .msg[data-id="7900"] img', { button: 'right' });
+    await sleep(200);
+    assert.equal(await page.$eval(SURFACE_MENU, el => el.hidden), true,
+      `a ${flag} photo is offered no menu at all`);
+    await page.evaluate((name) => {
+      const message = state.messages.find(m => m.msg_id === 7900);
+      delete message[name];
+    }, flag);
+  }
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    window.__surfaceRow.remove();
+    delete window.__surfaceRow;
+    state.messages = state.messages.filter(m => m.msg_id !== 7900);
+  });
+
+  // The conversation background: Paste, and Select all when there is something
+  // to select. Nothing else, because nothing else is real there.
+  await page.evaluate(() => {
+    const box = document.querySelector('#messages');
+    const bounds = box.getBoundingClientRect();
+    window.__panePoint = { x: Math.round(bounds.left + 20), y: Math.round(bounds.top + 8) };
+  });
+  const panePoint = await page.evaluate(() => window.__panePoint);
+  await page.mouse.click(panePoint.x, panePoint.y, { button: 'right' });
+  await visible(SURFACE_MENU);
+  assert.deepEqual(await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction)),
+    ['paste', 'select-all'], 'the conversation background offers Paste and Select all, and nothing invented');
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
+
+  // Paste is bound to the chat the menu was opened in. Right-click in one chat,
+  // move to another, and the clipboard text must not land in the second one:
+  // that would be a message going to the wrong person.
+  await page.evaluate(() => {
+    window.__pasteText = 'text from the first chat';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: () => new Promise(resolve => setTimeout(() => resolve(window.__pasteText), 120)),
+        writeText: () => Promise.resolve(), write: () => Promise.resolve() },
+    });
+  });
+  const openChat = await page.evaluate(() => state.active);
+  await page.mouse.click(panePoint.x, panePoint.y, { button: 'right' });
+  await visible(SURFACE_MENU);
+  // Move to a different chat while the clipboard is still resolving.
+  await page.evaluate(() => {
+    const other = state.dialogs.map(row => row.peer.key).find(key => key !== state.active);
+    window.__otherChat = other;
+    return openPeer(other);
+  });
+  await page.click(`${SURFACE_MENU} [data-surface-action="paste"]`);
+  await sleep(400);
+  assert.notEqual(await page.evaluate(() => state.active), openChat, 'the test actually changed chat');
+  assert.equal(await page.$eval('#composer', el => el.value), '',
+    'a paste started in one chat does not land in another');
+  await page.evaluate((key) => openPeer(key), openChat);
+  await sleep(200);
+  // Put the real clipboard back: the tests below read and write it for real.
+  await page.evaluate(() => { delete navigator.clipboard; });
 
   // One-time and deleted media keep their protection: no Save action.
   for (const [id, extra, label] of [[7777, { ttl: true }, 'one-time'], [7778, { deleted: true }, 'deleted']]) {

@@ -261,9 +261,6 @@
             <button class="icon-btn" id="btn-vault" title="Series in this channel" aria-label="Series in this channel">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.4h8.4M4 11.6h8.4M4 16.8h5.2"/><path d="M15.2 9.4v6.6l5.6-3.3z"/></svg>
             </button>
-            <button class="icon-btn" id="btn-refresh" title="Reload history" aria-label="Reload history">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 12a7.4 7.4 0 1 0 2.1-5.1"/><path d="M4.4 4.4v4.4h4.4"/><path d="M12 8.4v3.8l2.6 1.6"/></svg>
-            </button>
             <span class="head-sep" aria-hidden="true"></span>
             <button type="button" class="icon-btn" id="btn-chat-actions" title="Chat actions" aria-label="Chat actions"
               aria-haspopup="menu" aria-controls="chat-header-menu" aria-expanded="false">
@@ -422,6 +419,7 @@
     </section>
   </main>
 
+  <div class="chat-row-menu" id="surface-menu" role="menu" aria-label="Actions" hidden></div>
   <div class="chat-row-menu" id="chat-row-menu" role="menu" aria-label="Chat actions" hidden>
     <p class="chat-row-menu-title" role="presentation"><bdi id="chat-row-menu-title"></bdi></p>
     <div id="chat-row-menu-actions" role="presentation"></div>

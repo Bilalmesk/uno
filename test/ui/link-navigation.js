@@ -241,7 +241,8 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
         path.startsWith('/api/messages?')).map(({path}) => path));
     const original = (await privateRequests()).at(-1);
     const requestCount = (await privateRequests()).length;
-    await page.click('#btn-refresh');
+    await page.click('#btn-chat-actions');
+    await page.click('[data-chat-header-action="reload"]');
     await page.waitForFunction(n => window.linkNav.requests.filter(({path}) =>
       path.startsWith('/api/messages?peer=channel%3A71')).length > n, {}, requestCount);
     assert.deepEqual((await privateRequests()).slice(requestCount), [original],
@@ -262,7 +263,8 @@ const shoot = async (page, name) => { if (shots) await page.screenshot({ path: r
       window.originalLinkScope = accountView.snapshot;
       accountView.snapshot = {scope:'b'.repeat(32)};
     });
-    await page.click('#btn-refresh');
+    await page.click('#btn-chat-actions');
+    await page.click('[data-chat-header-action="reload"]');
     assert.equal((await privateRequests()).length, blockedCount, 'a retired scope issues no history request even for the same user');
     await page.evaluate(() => {
       accountView.snapshot = window.originalLinkScope;

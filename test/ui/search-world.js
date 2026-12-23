@@ -397,7 +397,11 @@ const puppeteer = require('puppeteer-core');
     await page.type('#palette-input', 'noanswer');
     await page.waitForFunction(() => /did not answer the directory request/.test($('#palette-results').textContent));
     const noAnswerText = await page.$eval('#palette-results', (n) => n.textContent);
-    assert.match(noAnswerText, /\(RPC -503\)/, `the state carries its code: ${noAnswerText}`);
+    // The code goes to the log, not the line. A raw token in brackets on screen
+    // is what he photographed and could not act on; the sentence has to be the
+    // whole thing a person reads.
+    assert.doesNotMatch(noAnswerText, /\(RPC -503\)|search_no_answer/,
+      `the line is words, not a token: ${noAnswerText}`);
     answer = { status: 502, body: { code: 'search_refused', detail: 'RPC CHANNEL_PRIVATE' } };
     await page.evaluate(() => { $('#palette-input').value = ''; });
     await page.type('#palette-input', 'refused');

@@ -323,14 +323,30 @@ async function testLanguage(context, root, lang, width, height) {
   await page.evaluate(() => handleEvent('state', { ...state.status, self: { ...state.status.self, id: 88771 } }));
   await hidden(HEADER_MENU);
 
-  // A right-click on an editable field keeps the browser's own menu.
+  // A right-click in the composer is the field's own menu now: the engine's is
+  // off, and a text field that answers nothing is worse than a browser menu.
+  await page.evaluate(() => { document.querySelector('#composer').value = ''; });
+  await page.click('#composer', { button: 'right' });
+  await visible(SURFACE_MENU);
+  const emptyField = await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction));
+  assert.ok(!emptyField.includes('select-all'), `an empty field offers no Select all: ${emptyField.join(',')}`);
+  assert.ok(!emptyField.includes('cut') && !emptyField.includes('copy'),
+    `a field with no selection offers no Cut or Copy: ${emptyField.join(',')}`);
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
   await page.evaluate(() => {
-    window.addEventListener('contextmenu', event => {
-      window.__nativeComposer = event.isTrusted && !event.defaultPrevented;
-    }, { once: true });
+    const field = document.querySelector('#composer');
+    field.value = 'typed words';
+    field.focus();
+    field.setSelectionRange(0, 5);
   });
   await page.click('#composer', { button: 'right' });
-  assert.equal(await page.evaluate(() => window.__nativeComposer), true);
+  await visible(SURFACE_MENU);
+  const filledField = await page.$$eval(`${SURFACE_MENU} [data-surface-action]`, els => els.map(el => el.dataset.surfaceAction));
+  assert.ok(filledField.includes('select-all'), `a field with words offers Select all: ${filledField.join(',')}`);
+  await page.keyboard.press('Escape');
+  await hidden(SURFACE_MENU);
+  await page.evaluate(() => { document.querySelector('#composer').value = ''; });
   assert.equal(await page.$eval(HEADER_MENU, el => el.hidden), true);
 
   // Changing the account scope after opening refuses the action.

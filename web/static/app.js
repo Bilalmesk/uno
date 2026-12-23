@@ -17482,11 +17482,23 @@ function surfaceMenuModel(event) {
   // The conversation behind the messages: the two things it can really do.
   // Paste is the one a person expects there, and Select all only exists when
   // there is something to select.
-  // A text field keeps its own behaviour: the composer is not the background,
-  // and a menu that pasted for it would be guessing where the caret is.
-  const editing = event.target instanceof Element &&
-    event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
-  const pane = !editing && event.target instanceof Element
+  // A text field gets the field's own menu: cut and copy when something is
+  // selected in it, paste and select all always. The engine's menu used to do
+  // this and it is off, so the field would otherwise answer nothing.
+  const field = event.target instanceof Element
+    ? event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') : null;
+  if (field) {
+    const actions = [];
+    const picked = window.getSelection();
+    const inside = picked && !picked.isCollapsed && field.contains(picked.anchorNode);
+    if (inside) actions.push('cut', 'copy');
+    const value = typeof field.value === 'string' ? field.value : field.textContent || '';
+    // Paste and Select all are decided when the menu is built, not here: one
+    // needs the clipboard and the other needs to know the field has words in
+    // it, and an item that cannot work is the defect this whole change is about.
+    return { kind: 'editing', field, actions, hasText: Boolean(value.trim()), origin: field };
+  }
+  const pane = event.target instanceof Element
     ? event.target.closest('#messages, .chat-pane, #chat-empty') : null;
   if (pane && state.active) {
     const actions = ['paste'];
@@ -17511,10 +17523,32 @@ async function surfaceMenuAction(action) {
     try {
       const text = await navigator.clipboard.readText();
       if (!text) { toast(t('Nothing to paste'), true); return; }
-      insertAtCursor($('#composer'), text);
-      $('#composer').focus({ preventScroll: true });
+      const field = target.field || $('#composer');
+      if (field) field.focus({ preventScroll: true });
+      insertAtCursor(field || $('#composer'), text);
     } catch (err) {
       toast(t('Nothing to paste'), true);
+    }
+    return;
+  }
+  if (action === 'cut' || action === 'copy') {
+    const field = target.field;
+    closeSurfaceMenu(true);
+    if (field) field.focus({ preventScroll: true });
+    try {
+      document.execCommand(action);
+    } catch (err) {
+      toast(t(action === 'cut' ? 'Could not cut' : 'Could not copy'), true);
+    }
+    return;
+  }
+  if (action === 'select-all' && target.kind === 'editing') {
+    const field = target.field;
+    closeSurfaceMenu(true);
+    if (field) {
+      field.focus({ preventScroll: true });
+      if (typeof field.select === 'function') field.select();
+      else document.execCommand('selectAll');
     }
     return;
   }
@@ -17570,6 +17604,19 @@ async function surfaceMenuAction(action) {
     const src = target.image.currentSrc || target.image.src;
     closeSurfaceMenu(true);
     void copyImageSrc(src);
+  }
+}
+
+// Whether there is anything to paste. A runtime that will not say leaves the
+// item in: the click asks then, which is the same question one step later.
+async function clipboardHasText() {
+  try {
+    const status = await navigator.permissions?.query?.({ name: 'clipboard-read' });
+    if (status && status.state === 'denied') return true;
+    const text = await navigator.clipboard.readText();
+    return Boolean(text && text.length);
+  } catch (err) {
+    return true;
   }
 }
 
@@ -17629,17 +17676,21 @@ function bindSurfaceMenu() {
   // Last, on the document, in the bubble phase: every specific menu above has
   // already run and called preventDefault, so this one only sees what they
   // passed over.
-  document.addEventListener('contextmenu', event => {
+  document.addEventListener('contextmenu', async event => {
     if (!event.isTrusted || event.defaultPrevented) return;
     if (menu.contains(event.target)) return;
     const model = surfaceMenuModel(event);
     if (!model) return;
+    if (model.kind === 'editing') {
+      if (await clipboardHasText()) model.actions.push('paste');
+      if (model.hasText) model.actions.push('select-all');
+    }
     // Literal t() calls, not a label passed through a variable: the string
     // guard reads the page's own source, and a label it cannot see is a label
     // that ships untranslated.
-    const items = model.kind === 'pane'
-      ? model.actions.map((action) => action === 'paste'
-        ? ['paste', t('Paste'), 'copy'] : ['select-all', t('Select all'), 'copy'])
+    const items = model.kind === 'pane' || model.kind === 'editing'
+      ? model.actions.map((action) => [action,
+        t(action === 'cut' ? 'Cut' : action === 'copy' ? 'Copy' : action === 'paste' ? 'Paste' : 'Select all'), 'copy'])
       : model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
       : model.kind === 'link'
         ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
@@ -17647,7 +17698,9 @@ function bindSurfaceMenu() {
     surfaceMenuTarget = { ...model, account: signedInAccount(), scope: chatMenuScope() };
     menu.innerHTML = items.map(([action, label, icon]) =>
       menuItemMarkup('data-surface-action', action, label, surfaceMenuIcons[icon])).join('');
-    menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection' : model.kind === 'link' ? 'Link' : model.kind === 'pane' ? 'Conversation' : 'Photo')}`);
+    menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection'
+      : model.kind === 'link' ? 'Link' : model.kind === 'pane' ? 'Conversation'
+        : model.kind === 'editing' ? 'Text field' : 'Photo')}`);
     menu.hidden = false;
     placePopupMenu(menu, { x: event.clientX, y: event.clientY }, model.origin.getBoundingClientRect());
     focusMenuFirst(menu);

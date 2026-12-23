@@ -192,3 +192,60 @@ func TestFinishVaultScanWritesTheWatermarkAndClearsTheCursor(t *testing.T) {
 		t.Fatalf("a second finish recorded %+v", state)
 	}
 }
+
+// A scan that ran out of its budget is a pause, not a failure: the page it last
+// committed left a cursor behind, and the next press continues from it instead of
+// starting at the top. The watermark does not move until the scan reaches the
+// beginning of the channel, so a deadline must leave it exactly where it was.
+func TestAScanThatStoppedAtItsDeadlineLeavesAResumeCursor(t *testing.T) {
+	st, err := Open(t.TempDir() + "/uno.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const peer = "chat:12"
+	const key = "vault-scan-cursor:chat:12"
+
+	// The per-page commit: offset:minID:newest, pointing past the page that was
+	// just parsed. This is what a scan writes before its next request, so it is
+	// what exists when the deadline stops it between two pages.
+	if err := st.PutKV(key, "150:100:400"); err != nil {
+		t.Fatal(err)
+	}
+	state, cursor, err := st.ScanStateAndCursor(peer, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cursor != "150:100:400" {
+		t.Fatalf("a scan that stopped at its deadline left cursor %q, so the next press would start at the top", cursor)
+	}
+	if state.WatermarkID != 0 || state.Complete {
+		t.Fatalf("a scan that never finished moved the watermark: %+v", state)
+	}
+
+	// The next press reads the same state and cursor, which is the whole of what
+	// it needs to resume: nothing here has to be reconstructed from the messages.
+	again, sameCursor, err := st.ScanStateAndCursor(peer, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameCursor != cursor || again.WatermarkID != state.WatermarkID {
+		t.Fatalf("the checkpoint did not survive the read: %+v %q", again, sameCursor)
+	}
+
+	// Reaching the beginning finishes the scan: the watermark lands once and the
+	// cursor goes in the same transaction.
+	if err := st.FinishVaultScan(peer, 400, 900, key); err != nil {
+		t.Fatal(err)
+	}
+	done, leftover, err := st.ScanStateAndCursor(peer, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.WatermarkID != 400 || !done.Complete || done.ScannedRows != 900 {
+		t.Fatalf("the finished scan recorded %+v", done)
+	}
+	if leftover != "" {
+		t.Fatalf("a finished scan left a cursor behind: %q", leftover)
+	}
+}

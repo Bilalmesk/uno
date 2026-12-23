@@ -691,6 +691,7 @@ const AR = {
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
+  'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
   'Message buttons': 'أزرار الرسالة', 'Waiting for the bot…': 'بانتظار رد البوت…', 'The bot did not answer.': 'لم يستجب البوت.',
   'Not sent. Retry': 'لم تُرسل. أعد المحاولة', 'Add a reaction': 'إضافة تفاعل', 'Reply': 'رد',
@@ -17535,12 +17536,16 @@ function bindSurfaceMenu() {
     if (menu.contains(event.target)) return;
     const model = surfaceMenuModel(event);
     if (!model) return;
-    const items = model.kind === 'selection' ? [['copy', 'Copy', 'copy']]
-      : model.kind === 'link' ? [['open', 'Open', 'open'], ['copy', 'Copy link', 'copy'], ['browser', 'Open in browser', 'open']]
-        : [['view', 'Open in viewer', 'open'], ['save', 'Save image', 'copy'], ['copy-image', 'Copy image', 'copy']];
+    // Literal t() calls, not a label passed through a variable: the string
+    // guard reads the page's own source, and a label it cannot see is a label
+    // that ships untranslated.
+    const items = model.kind === 'selection' ? [['copy', t('Copy'), 'copy']]
+      : model.kind === 'link'
+        ? [['open', t('Open'), 'open'], ['copy', t('Copy link'), 'copy'], ['browser', t('Open in browser'), 'open']]
+        : [['view', t('Open in viewer'), 'open'], ['save', t('Save image'), 'copy'], ['copy-image', t('Copy image'), 'copy']];
     surfaceMenuTarget = { ...model, account: signedInAccount(), scope: chatMenuScope() };
     menu.innerHTML = items.map(([action, label, icon]) =>
-      menuItemMarkup('data-surface-action', action, t(label), surfaceMenuIcons[icon])).join('');
+      menuItemMarkup('data-surface-action', action, label, surfaceMenuIcons[icon])).join('');
     menu.setAttribute('aria-label', `${t('Actions')}: ${t(model.kind === 'selection' ? 'Selection' : model.kind === 'link' ? 'Link' : 'Photo')}`);
     menu.hidden = false;
     placePopupMenu(menu, { x: event.clientX, y: event.clientY }, model.origin.getBoundingClientRect());

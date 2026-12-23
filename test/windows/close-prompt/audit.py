@@ -290,6 +290,10 @@ FREEZE_REPAIR = {
     # that sees what actually landed on the machine, so the assertion belongs
     # there rather than in the job that builds the MSI.
     "installer": '# freeze-repair: calls-licence-installed',
+    # The Linux artifact carries the same notice, and its copy is compared with
+    # the repository's rather than assumed: every artifact is a way someone can
+    # receive the code without its licence.
+    "linux": '# freeze-repair: calls-licence-in-linux-artifact',
 }
 
 # One frozen job carries a reviewed change: the Linux job's test command now

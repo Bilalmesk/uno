@@ -1,0 +1,23 @@
+name: Isolated public STUN opt-out proof (not a release)
+on:
+  push:
+    branches: ['dot/call-stun-isolated-proof']
+permissions:
+  contents: read
+jobs:
+  gatherer-proof:
+    if: github.ref == 'refs/heads/dot/call-stun-isolated-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Prove pinned options and actual isolated gatherer
+        shell: bash
+        run: bash test/calls/prove-isolated-gatherer.sh

@@ -56,7 +56,18 @@ def run(app, results):
         item='#viewer-menu [data-viewer-action="save"]'
         await_(lambda:cdp.js("!document.querySelector('#viewer-menu').hidden && !!document.querySelector("+json.dumps(item)+")"),
                "viewer Save action missing",seconds=12)
-        mouse(cdp,item)
+        # Keyboard activation on the real focused button avoids native WebView2
+        # popup pointer routing differences. No direct JS Save invocation.
+        cdp.js("document.querySelector("+json.dumps(item)+").focus({preventScroll:true})")
+        before_intent=cdp.js("exportIntent")
+        ready=cdp.js("!!viewerMenuTarget && viewerMenuCurrent(viewerMenuTarget) && viewerMenuModel()?.actions.includes('save')")
+        print("W06 MenuCurrent "+str(int(bool(ready))),flush=True)
+        require(ready,"viewer Save target was already retired")
+        for kind in ("keyDown","keyUp"):
+            cdp.call("Input.dispatchKeyEvent",type=kind,key="Enter",code="Enter",windowsVirtualKeyCode=13,nativeVirtualKeyCode=13)
+        time.sleep(0.3)
+        print("W06 IntentAdvanced "+str(int(cdp.js("exportIntent")>before_intent)),flush=True)
+        print("W06 BridgeRequest "+str(int((app.fixture/"protection-request").exists())),flush=True)
         marker=app.fixture/("verdict-"+str(msg))
         await_(marker.exists,"viewer did not ask scoped core for protection",seconds=15)
         require(marker.read_text()==verdict,"fixture verdict changed")

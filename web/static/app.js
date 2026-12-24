@@ -17710,14 +17710,17 @@ async function saveViewerImage(target) {
     toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
     return;
   }
-  // The answer is written to the row, so the predicate below can see whether the
-  // row still says what the answer said.
+  // The answer is written to the row and to the viewer's own snapshot of it,
+  // together: the snapshot is what the viewer compares against to decide the
+  // photo is still the one it opened, and updating one without the other would
+  // make the viewer think its target had been replaced.
   const row = state.messages.find(m => m.peer_key === message.peer_key && m.msg_id === message.msg_id);
   if (row) row.noforwards = verdict.state;
+  if (shown) shown.noforwards = verdict.state;
   const saved = await saveMessageImage(message,
     exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer: message.peer_key,
       revision: String(message.photo_revision || '') }),
-    `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}-${target.viewer.id}`);
+    `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}`);
   if (saved === 'saved' && intent === exportIntent) toast(t('Photo saved.'));
 }
 
@@ -18201,7 +18204,7 @@ async function copyMessageImage(message, current) {
 // Copy image puts on the clipboard. It used to write the row's preview, which
 // meant the same photo saved as two different pictures depending on where the
 // save came from.
-async function saveMessageImage(message, current, name) {
+async function saveMessageImage(message, current, prefix) {
   const check = () => (typeof current === 'function' ? current() : true);
   const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
     (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
@@ -18225,7 +18228,7 @@ async function saveMessageImage(message, current, name) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = name || `uno-photo-${message.msg_id}.${ext}`;
+  link.download = `${prefix || 'uno-photo'}-${message.msg_id}.${ext}`;
   link.hidden = true;
   document.body.append(link);
   try {

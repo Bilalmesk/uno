@@ -63,6 +63,7 @@ func main() {
    }
    body=map[string]any{"mime":mime,"data":picture(isJPEG,thumb)}
   case "/api/message-protection":
+   if err:=os.WriteFile(filepath.Join(dir,"protection-request"),[]byte("1"),0o600);err!=nil { panic(err) }
    var req struct { Peer string `json:"peer"`; MsgID int `json:"msg_id"` }
    if r.Scope!=scope || json.Unmarshal(r.Body,&req)!=nil || req.Peer!="user:1" || req.MsgID<501 || req.MsgID>504 {
     status=403;body=map[string]any{"state":"unknown"}

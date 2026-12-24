@@ -264,6 +264,67 @@ const puppeteer = require('puppeteer-core');
     assert.match(hiddenQuote.restored, /the line that must go/, `the answer is there before the covering page: ${JSON.stringify(hiddenQuote)}`);
     assert.doesNotMatch(hiddenQuote.dropped, /the line that must go/, `a covering page that leaves the message out drops the kept answer: ${JSON.stringify(hiddenQuote)}`);
 
+    // 12. A page produced before the hide can carry the original row itself,
+    //     not only the answer about it. The row must stay gone, and the count
+    //     must not go back to the zero that page still remembers.
+    const fullRow = await page.evaluate(async () => {
+      const key = 'user:1', peer = state.peers[key];
+      state.active = key; state.searchTarget = 0;
+      state.hiddenIDs = { [replyScope(key)]: new Set() };
+      state.showHidden = {};
+      const original = { peer_key: key, msg_id: 911, sender_key: key, ts: 1765000700, out: false, text: 'SYNTHETIC-FULL-ROW', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
+      const reply = { peer_key: key, msg_id: 912, sender_key: key, ts: 1765000710, out: false, text: 'reply', media_kind: '', media_json: '', reply_to: 911, edit_ts: 0 };
+      const stale = { messages: [{ ...original }, { ...reply }], peers: {}, replies: {}, hidden_count: 0 };
+      state.messages = [original, reply]; state.replies = { [replyScope(key)]: {} };
+      renderMessages();
+      await hideMessage(original, true);
+      const immediate = !state.messages.some((m) => m.msg_id === 911);
+      applyHistory(key, stale, []);
+      const quote = document.querySelector('.msg[data-id="912"] .quote')?.textContent || '';
+      const row = document.querySelector('.msg[data-id="911"]');
+      return { immediate, resurrected: state.messages.some((m) => m.msg_id === 911), visible: !!row,
+        labeled: !!row?.classList.contains('hidden-here'), quote, count: state.hiddenCount };
+    });
+    assert.equal(fullRow.immediate, true, `the hide removes the row at once: ${JSON.stringify(fullRow)}`);
+    assert.equal(fullRow.resurrected, false, `a page produced before the hide does not put the row back: ${JSON.stringify(fullRow)}`);
+    assert.equal(fullRow.visible, false, `the hidden row is not drawn again: ${JSON.stringify(fullRow)}`);
+    assert.doesNotMatch(fullRow.quote, /SYNTHETIC-FULL-ROW/, `its quote does not print it again: ${JSON.stringify(fullRow)}`);
+    assert.ok(fullRow.count >= 1, `the hidden count does not fall back to the page's stale zero: ${JSON.stringify(fullRow)}`);
+
+    // 13. An older page can answer with no new row and still carry fresh
+    //     decoration for a reply already on screen. The answer that leaves the
+    //     target out has to remove the kept line and repaint the quote.
+    const older = await page.evaluate(async () => {
+      const key = 'user:1';
+      state.active = key; state.searchTarget = 0; state.memFrom = 0;
+      state.hiddenIDs = { [replyScope(key)]: new Set() };
+      const reply = { peer_key: key, msg_id: 922, sender_key: key, ts: 1765000800, out: false, text: 'reply', media_kind: '', media_json: '', reply_to: 921, edit_ts: 0 };
+      state.messages = [reply];
+      state.replies = { [replyScope(key)]: { 921: { name: 'Fixture', text: 'SYNTHETIC-OLD-PREVIEW', out: false } } };
+      renderMessages();
+      const before = document.querySelector('.msg[data-id="922"] .quote')?.textContent || '';
+      state.memFrom = 0; state.hasMore = true; state.historyBefore = 930;
+      state.loadingOlder = false; state.pendingOlderHistory = null;
+      let calls = 0;
+      const orig = api;
+      api = async (path, opts) => {
+        if (String(path).startsWith('/api/messages?') && String(path).includes('before=930')) {
+          calls++;
+          return { messages: [{ ...reply }], peers: {}, replies: {}, next_before: 920, hidden_count: 0 };
+        }
+        return orig(path, opts);
+      };
+      try { await loadOlder(); } finally { api = orig; }
+      const after = document.querySelector('.msg[data-id="922"] .quote')?.textContent || '';
+      const cached = state.replies[replyScope(key)]?.[921]?.text || '';
+      return { calls, before, after, cached, cursor: state.historyBefore };
+    });
+    assert.equal(older.calls, 1, `the older loader consumed the answer: ${JSON.stringify(older)}`);
+    assert.equal(older.cursor, 920, `the older loader advanced the cursor: ${JSON.stringify(older)}`);
+    assert.match(older.before, /SYNTHETIC-OLD-PREVIEW/, `the line was there before the page: ${JSON.stringify(older)}`);
+    assert.equal(older.cached, '', `a covering older page drops the kept answer: ${JSON.stringify(older)}`);
+    assert.doesNotMatch(older.after, /SYNTHETIC-OLD-PREVIEW/, `and the quote on screen is repainted without it: ${JSON.stringify(older)}`);
+
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {

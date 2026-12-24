@@ -8,15 +8,19 @@ they do not survive a new webview, which arrives with the defaults. So the thing
 that matters is how many webviews are created and whether the one that is
 created gets the policy.
 
-What this cannot see: a reordering that moves the policy into a different
-function called late, and a navigation that happens somewhere the text does not
-show. It also does not object to the page's address sitting in the builder,
-which is where it is today: the first load therefore begins inside build() and
-the switches land a few lines later, so a key pressed in that first moment is
-not covered by them. Moving the load after the policy was tried and the installed
-app came up without a page (the Windows job's "the page never reached the shell
-with its token"), so the gap is named here rather than closed. The keystroke
-test is what would cover it.
+What a person would actually meet: the window is up while the page is starting
+to load, so a key pressed in that first moment could reach the engine before the
+switches land. This check pins the switches and the order the policy is installed
+in; it does not close that moment. Two attempts to close it were made and both
+broke a probe on the installed build - loading the page after the policy (the
+app came up with no page: "the page never reached the shell with its token") and
+creating the window hidden and showing it afterwards (the close-confirmation
+probe failed case 03-themed-title-quit). So the moment is documented rather than
+fixed, and re-trying either of those two is not the next step: the Windows
+keystroke test is what would close it.
+
+It also cannot see a reordering that moves the policy into a different function
+called late, or a navigation that happens somewhere the text does not show.
 
 Usage: check-desktop-policy.py [--root DIR] [--source PATH]
        check-desktop-policy.py --self-test

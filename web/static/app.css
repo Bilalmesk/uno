@@ -2783,6 +2783,11 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .superseded-history { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .superseded-history > summary { cursor: pointer; opacity: .8; }
 .superseded-history .superseded:first-of-type { margin-top: 2px; }
+/* Readable rather than struck through: the list is already labelled as what the
+   message used to say, and twelve struck-through grey lines are not something
+   anybody reads. The single was: line above keeps its strike, because there the
+   mark is what tells you it was replaced. */
+.superseded-history .superseded { text-decoration: none; opacity: 1; }
 
 /* A switch that sits under a settings row's own text rather than beside it. */
 .inline-switch { display: inline-flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 12.3px; color: var(--muted); cursor: pointer; }

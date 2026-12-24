@@ -61,6 +61,9 @@ const messages = () => [
     peer_key: 'user:1', msg_id: 706, sender_key: 'user:1', ts: NOW - 20, text: 'a silent update',
     media_kind: '', media_json: '', entities: '', edit_ts: NOW - 15, edit_hide: true,
     prev_text: 'the previous value', out: false,
+    // A history as well as the single previous line: a server-hidden edit must
+    // withhold the list too, not only the line it replaced.
+    edit_history: JSON.stringify([{ text: 'an earlier value', ts: NOW - 90 }, { text: 'the previous value', ts: NOW - 15 }]),
   },
   {
     peer_key: 'user:1', msg_id: 707, sender_key: 'user:1', ts: NOW - 10, text: 'legacy cached edit',

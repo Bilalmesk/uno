@@ -8580,6 +8580,11 @@ function bubbleTime(m) {
 // and reads as a list of one, so an upgraded cache shows what it always showed
 // until the next edit adds to it.
 function earlierVersions(m) {
+  // The server hid the edit: it withheld the fact that this message changed, so
+  // showing the older wording would give away exactly what it withheld. This is
+  // checked here rather than at each of the two places that draw a version, so
+  // the list and the single line cannot drift apart.
+  if (m.edit_hide === true) return [];
   let versions = [];
   if (typeof m.edit_history === 'string' && m.edit_history) {
     try { versions = JSON.parse(m.edit_history); } catch (err) { versions = []; }

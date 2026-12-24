@@ -90,7 +90,8 @@ enum UserEvent {
     /// A window control pressed in the app's own title bar.
     Window(WindowCommand),
     CloseDialogReply { document: u64, reply: CloseReply },
-    CameraConsent { id: i64, intent: camera_consent::Intent },
+    CameraConsent { id: i64, intent: camera_consent::Intent, arabic: bool },
+    CameraProfileResetFinished { id: i64, intent: camera_consent::Intent, ok: bool },
     #[cfg(windows)]
     NativeCloseReply { id: String, answer: Option<bool> },
     SaveVideo { id: i64, scope: String, peer: String, msg_id: i64, format: String },
@@ -787,6 +788,7 @@ fn install_permission_policy_for_calls(
     webview: &wry::WebView,
     camera_gate: Arc<Mutex<camera_consent::Gate>>,
     camera_document: Arc<AtomicU64>,
+    camera_policy_ready: Arc<AtomicBool>,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2PermissionRequestedEventArgs2,
@@ -859,7 +861,63 @@ fn install_permission_policy_for_calls(
         log_line(&format!(
             "permission: the webview refused the handler, so requests fall to its default: {err}"
         ));
+    } else {
+        camera_policy_ready.store(true, Ordering::SeqCst);
     }
+}
+
+// An older release answered camera requests with DENY and let WebView2 save
+// that choice. A prior denial can suppress the permission event in future
+// versions. Only after the native user explicitly says Yes, restore the exact
+// app origin's CAMERA setting to DEFAULT (never ALLOW); the ordinary one-use
+// PermissionRequested handler still decides whether the device may be used.
+// Do not reset other origins, microphone, or any other profile data.
+#[cfg(windows)]
+fn reset_app_camera_permission(
+    webview: &wry::WebView,
+    proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+    id: i64,
+    intent: camera_consent::Intent,
+) -> bool {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_13, ICoreWebView2Profile4, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+    }, take_pwstr, SetPermissionStateCompletedHandler};
+    use windows::core::{Interface, PCWSTR, PWSTR};
+    use wry::WebViewExtWindows;
+
+    let result = (|| -> windows::core::Result<()> {
+        let core = unsafe { webview.controller().CoreWebView2()? };
+        let mut source = PWSTR::null();
+        unsafe { core.Source(&mut source)?; }
+        let source = take_pwstr(source);
+        // Only the actual top-level internal document origin. Never take a
+        // renderer-provided origin or echo the IPC token from the full URL.
+        let scheme = if is_internal(&source) && source.starts_with("http://uno.localhost/") {
+            "http://uno.localhost"
+        } else if is_internal(&source) && source.starts_with("https://uno.localhost/") {
+            "https://uno.localhost"
+        } else {
+            return Err(windows::core::Error::from(windows::Win32::Foundation::E_ACCESSDENIED));
+        };
+        let profile = unsafe { core.cast::<ICoreWebView2_13>()?.Profile()? };
+        let profile4 = profile.cast::<ICoreWebView2Profile4>()?;
+        let origin: Vec<u16> = scheme.encode_utf16().chain(std::iter::once(0)).collect();
+        let handler = SetPermissionStateCompletedHandler::create(Box::new(move |result| {
+            let ok = result.is_ok();
+            let _ = proxy.send_event(UserEvent::CameraProfileResetFinished { id, intent, ok });
+            Ok(())
+        }));
+        unsafe {
+            profile4.SetPermissionState(
+                COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+                PCWSTR(origin.as_ptr()),
+                COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                &handler,
+            )
+        }
+    })();
+    result.is_ok()
 }
 
 fn is_external_web(url: &str) -> bool {
@@ -1177,6 +1235,7 @@ fn main() {
 
     // Core -> shell -> webview.
     let camera_gate = Arc::new(Mutex::new(camera_consent::Gate::default()));
+    let camera_policy_ready = Arc::new(AtomicBool::new(false));
     let camera_reader = camera_gate.clone();
     let reader_proxy = proxy.clone();
     thread::spawn(move || {
@@ -1435,7 +1494,10 @@ fn main() {
                             return;
                         }
                         if camera_ipc.lock().ok().is_some_and(|mut gate| gate.begin_prompt(&intent, Instant::now())) {
-                            let _ = shell_proxy.send_event(UserEvent::CameraConsent { id, intent });
+                            // Locale selects fixed native copy only; it has no effect on
+                            // scope, core admission, permission or the user decision.
+                            let arabic = body.and_then(|v| v.get("lang")).and_then(|v| v.as_str()) == Some("ar");
+                            let _ = shell_proxy.send_event(UserEvent::CameraConsent { id, intent, arabic });
                             return;
                         }
                     }
@@ -1673,7 +1735,7 @@ fn main() {
         // Keep the existing microphone negative-control seam: deleting this
         // call still removes the actual host handler.
         let install_permission_policy = |view: &wry::WebView| {
-            install_permission_policy_for_calls(view, camera_gate.clone(), close_document_epoch.clone());
+            install_permission_policy_for_calls(view, camera_gate.clone(), close_document_epoch.clone(), camera_policy_ready.clone());
         };
         install_permission_policy(&webview);
     }
@@ -2009,20 +2071,37 @@ fn main() {
                     }
                 }
             },
-            Event::UserEvent(UserEvent::CameraConsent { id, intent }) => {
-                let current = focused && camera_gate.lock().ok().is_some_and(|gate|
+            Event::UserEvent(UserEvent::CameraConsent { id, intent, arabic }) => {
+                let current = focused && camera_policy_ready.load(Ordering::SeqCst)
+                    && camera_gate.lock().ok().is_some_and(|gate|
                     gate.prompt_current(&intent, close_document_epoch.load(Ordering::SeqCst), Instant::now()));
                 // The user's explicit native decision, not a renderer-supplied
                 // boolean, is the final authority. Do not hold the gate mutex
                 // while showing a modal dialog.
+                let (title, description) = camera_consent::prompt_copy(arabic);
                 let approved = current && cfg!(windows) &&
                     rfd::MessageDialog::new().set_parent(&window)
-                    .set_title("Uno camera permission")
-                    .set_description("Allow the camera for this video call? This permission is not saved.")
+                    .set_title(title)
+                    .set_description(description)
                     .set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
+                #[cfg(windows)]
+                if approved && reset_app_camera_permission(&webview, proxy.clone(), id, intent.clone()) {
+                    // Keep the intent in Prompting until the profile operation
+                    // completes. Cancellation/retirement invalidates it.
+                    return;
+                }
                 let ok = camera_gate.lock().ok().is_some_and(|mut gate|
-                    gate.finish_prompt(&intent, approved, close_document_epoch.load(Ordering::SeqCst), Instant::now()));
+                    gate.finish_prompt(&intent, false, close_document_epoch.load(Ordering::SeqCst), Instant::now()));
                 let payload = serde_json::json!({"ok":ok});
+                let _ = webview.evaluate_script(&format!("window.__unoReply({id}, 200, {payload});"));
+            }
+            Event::UserEvent(UserEvent::CameraProfileResetFinished { id, intent, ok }) => {
+                // The native Yes is not a permit to use a stale account or
+                // document. Only the current prompting intent may arm.
+                let allowed = camera_gate.lock().ok().is_some_and(|mut gate|
+                    gate.finish_prompt(&intent, ok && camera_policy_ready.load(Ordering::SeqCst), close_document_epoch.load(Ordering::SeqCst), Instant::now()));
+                log_line(if ok { "camera profile: exact origin default restored" } else { "camera profile: exact origin reset failed" });
+                let payload = serde_json::json!({"ok":allowed});
                 let _ = webview.evaluate_script(&format!("window.__unoReply({id}, 200, {payload});"));
             }
             Event::UserEvent(UserEvent::DownloadPreferences { id, command }) => {

@@ -8,6 +8,15 @@ const CORE_WINDOW: Duration = Duration::from_secs(12);
 const PROMPT_WINDOW: Duration = Duration::from_secs(60);
 const GRANT_WINDOW: Duration = Duration::from_secs(8);
 
+// Fixed native text, not arbitrary renderer-supplied content.
+pub fn prompt_copy(arabic: bool) -> (&'static str, &'static str) {
+    if arabic {
+        ("إذن الكاميرا في Uno", "هل تسمح باستخدام الكاميرا لهذه المكالمة المرئية فقط؟ لن يُحفظ هذا الإذن.")
+    } else {
+        ("Uno camera permission", "Allow the camera for this video call? This permission is not saved.")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intent {
     pub id: String,
@@ -120,6 +129,13 @@ mod tests {
     const SCOPE:&str="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     fn intent()->Intent {
         parse_intent(Some(&json!({"id":ID,"account":"42","peer":"user:8","video":true})),SCOPE,7).unwrap()
+    }
+    #[test]
+    fn native_prompt_uses_fixed_localized_copy() {
+        assert_eq!(prompt_copy(false).0, "Uno camera permission");
+        assert_eq!(prompt_copy(true).0, "إذن الكاميرا في Uno");
+        assert!(prompt_copy(false).1.contains("not saved"));
+        assert!(prompt_copy(true).1.contains("لن يُحفظ"));
     }
     fn reply()->Value {json!({"camera_intent":true,"id":ID,"account":"42","peer":"user:8"})}
     #[test]

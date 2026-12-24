@@ -5622,7 +5622,7 @@ async function startOutgoingCall(view) {
       if (preflight?.camera_intent !== true || preflight.id !== view.id ||
           preflight.account !== view.account || preflight.peer !== view.peer) throw new Error('camera intent unavailable');
       const consent = await api('/__shell/camera-consent', {
-        method: 'POST', deadlineMs: 65000, body: JSON.stringify(view.cameraIntent),
+        method: 'POST', deadlineMs: 65000, body: JSON.stringify({...view.cameraIntent, lang: LANG === 'ar' ? 'ar' : 'en'}),
       });
       if (!callCurrent(view)) { revokeCallCamera(view); return; }
       if (consent?.ok !== true) throw new Error('camera consent refused');

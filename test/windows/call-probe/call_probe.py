@@ -40,7 +40,7 @@ def click(cdp, selector):
 def js(cdp, code):
     return cdp.js(code)
 
-def run_cases(app):
+def run_cases(app, expect_camera):
     cdp = app.cdp
     await_(lambda: js(cdp, "state.status?.self?.id === 99 && state.status?.caps?.outgoing_calls === true"),
            "synthetic core did not announce call capability", seconds=20)
@@ -49,11 +49,13 @@ def run_cases(app):
            "owned person not callable", seconds=20)
     js(cdp, """(() => {
       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      window.__nativeCallProof = {requested:0, streams:[], hold:false, grant:null};
+      window.__nativeCallProof = {requested:0, streams:[], errors:[], hold:false, grant:null};
       const p = window.__nativeCallProof;
       navigator.mediaDevices.getUserMedia = async (constraints) => {
         p.requested++;
-        const stream = await original(constraints);
+        let stream;
+        try { stream = await original(constraints); }
+        catch (error) { p.errors.push(String(error?.name || 'Error')); throw error; }
         p.streams.push(stream);
         if (p.hold) {
           p.hold = false;
@@ -100,36 +102,56 @@ def run_cases(app):
     require(not dial_files(), "cancelled permission grant reached synthetic dial route")
     print("W04 CancelLateGrantNoDial 1", flush=True)
 
-    # A distinct synthetic camera grant arrives after account ownership changes.
-    open_call(True)
-    js(cdp, "__nativeCallProof.hold=true; __nativeCallProof.grant=null")
-    click(cdp, "#call-start")
-    await_(lambda: js(cdp, "typeof __nativeCallProof.grant==='function' && __nativeCallProof.streams.length===2"),
-           "WebView2 synthetic camera grant missing", seconds=25)
-    require(js(cdp, "__nativeCallProof.streams[1].getVideoTracks().some(t=>t.readyState==='live')"),
-            "granted camera track not live")
-    js(cdp, "handleEvent('state', {...state.status, self:{...state.status.self,id:100}})")
-    js(cdp, "__nativeCallProof.grant()")
-    settle(2)
-    require(not dial_files(), "retired account's grant reached synthetic dial route")
-    js(cdp, "handleEvent('state', __nativeCallStatus)")
-    print("W04 RetiredCameraGrantNoDial 1", flush=True)
-
-    # Both modes now use the actual page -> native IPC -> synthetic core; the
-    # core refuses each request and the page must retire its devices.
-    for i, video in enumerate((False, True), 1):
+    def refused_pipe(video, count, stream_count):
         open_call(video)
         click(cdp, "#call-start")
-        await_(lambda: len(dial_files()) >= i, "no synthetic pipe dial arrived", seconds=25)
-        settle(2+i)
-        require(len(dial_files()) == i, "unexpected duplicate or late call request")
+        await_(lambda: len(dial_files()) >= count, "no synthetic pipe dial arrived", seconds=25)
+        settle(stream_count)
+        require(len(dial_files()) == count, "unexpected duplicate or late call request")
         record = json.loads(dial_files()[-1].read_text(encoding="utf-8"))
         require(record == {"valid":True,"video":video,"audioOffer":True,
                            "videoOffer":video,"noCandidates":True},
                 "synthetic pipe received wrong account/person/mode or unexpected SDP shape")
-        require(js(cdp, f"__nativeCallProof.streams[{i+1}].getAudioTracks().length===1 && __nativeCallProof.streams[{i+1}].getVideoTracks().length==={int(video)}"),
+        require(js(cdp, f"__nativeCallProof.streams[{stream_count-1}].getAudioTracks().length===1 && __nativeCallProof.streams[{stream_count-1}].getVideoTracks().length==={int(video)}"),
                 "native capture track count changed mode")
         print("W04 Refused" + ("Video" if video else "Voice") + "Cleanup 1", flush=True)
+
+    # Prove the actual native IPC voice path before testing the known-camera
+    # hold. A denied camera must not mask whether voice itself works.
+    refused_pipe(False, 1, 2)
+
+    if expect_camera == "deny":
+        open_call(True)
+        click(cdp, "#call-start")
+        await_(lambda: js(cdp, "__nativeCallProof.errors.length===1 && !document.querySelector('#outgoing-call').open"),
+               "camera request did not resolve as a refusal", seconds=25)
+        require(js(cdp, "__nativeCallProof.errors[0]==='NotAllowedError' && __nativeCallProof.requested===3"), "unexpected camera refusal")
+        settle(2)
+        require(len(dial_files()) == 1, "denied camera reached dial route")
+        log = app.log.read_text(encoding="utf-8", errors="replace")
+        # WebView2 enum Camera=2. Confirm the actual host denied it, rather
+        # than mistaking no physical device or an unrelated error for policy.
+        require("permission: denied kind 2 " in log, "no host camera-denial marker")
+        print("W04 CameraDeniedNoDial 1", flush=True)
+        return {"held_no_device":True,"cancel_late_grant":True,"voice_pipe":True,
+                "camera_denied":True,"all_tracks_stopped":True}
+
+    # Positive mode is reserved for a reviewed new camera authorization.
+    # Distinct real synthetic grant after account ownership changes.
+    open_call(True)
+    js(cdp, "__nativeCallProof.hold=true; __nativeCallProof.grant=null")
+    click(cdp, "#call-start")
+    await_(lambda: js(cdp, "typeof __nativeCallProof.grant==='function' && __nativeCallProof.streams.length===3"),
+           "WebView2 synthetic camera grant missing", seconds=25)
+    require(js(cdp, "__nativeCallProof.streams[2].getVideoTracks().some(t=>t.readyState==='live')"),
+            "granted camera track not live")
+    js(cdp, "handleEvent('state', {...state.status, self:{...state.status.self,id:100}})")
+    js(cdp, "__nativeCallProof.grant()")
+    settle(3)
+    require(len(dial_files()) == 1, "retired account's grant reached synthetic dial route")
+    js(cdp, "handleEvent('state', __nativeCallStatus)")
+    print("W04 RetiredCameraGrantNoDial 1", flush=True)
+    refused_pipe(True, 2, 4)
     require(js(cdp, "__nativeCallProof.requested===4"), "unexpected extra device request")
     return {"held_no_device":True,"cancel_late_grant":True,"retired_camera_grant":True,
             "voice_pipe":True,"video_pipe":True,"all_tracks_stopped":True}
@@ -140,6 +162,7 @@ def main():
     parser.add_argument("--shell", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--shell-sha", required=True)
+    parser.add_argument("--expect-camera", choices=("deny","allow"), required=True)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args()
     require(args.execute, "refusing to run without explicit proof execution")
@@ -157,7 +180,7 @@ def main():
         app.env.update(UNO_DEV_PROBE_MEDIA="1", UNO_STUB_CALL_PROBE="1")
         try:
             app.start()
-            results.update(run_cases(app))
+            results.update(run_cases(app, args.expect_camera))
             results["complete"] = True
             print("W04 Complete 1", flush=True)
         except Exception as exc:

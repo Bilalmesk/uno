@@ -23,7 +23,7 @@ jobs:
         run: |
           cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-call-proof
           if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
-          python test/windows/call-probe/call_probe.py --root $PWD --shell (Join-Path $PWD 'target-call-proof/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/native-call --execute
+          python test/windows/call-probe/call_probe.py --root $PWD --shell (Join-Path $PWD 'target-call-proof/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/native-call --expect-camera deny --execute
           if ($LASTEXITCODE -ne 0) { throw 'native synthetic call proof failed' }
           $result = Get-Content out/native-call/call-proof.json -Raw | ConvertFrom-Json
           if (-not $result.complete) { throw 'proof missing terminal marker' }

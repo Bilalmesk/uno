@@ -1,0 +1,40 @@
+name: Delayed hidden quote (proof only)
+on:
+  push:
+    branches: [dot/quote-hide-order-proof]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Confirm immediate hide passes but delayed and empty results regress
+        shell: bash
+        run: |
+          set -euo pipefail
+          ready="$RUNNER_TEMP/quote.ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8901 app >"$RUNNER_TEMP/stub.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            if [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]; then break; fi
+            sleep .2
+          done
+          [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]
+          set +e
+          CHROME_PATH=/usr/bin/google-chrome node test/ui/reply-preview-delay-probe.js 'http://127.0.0.1:8901/#peer=user:1' >red.log 2>&1
+          status=$?
+          set -e
+          cat red.log
+          test "$status" -ne 0
+          grep -F 'HIDE_ORDER_PROBE' red.log
+          grep -F 'HIDE_ORDER_REGRESSION delayed pre-hide history resurrected quote' red.log
+          grep -F 'HIDE_ORDER_REGRESSION successful empty reply map did not remove quote' red.log

@@ -1,0 +1,238 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// A quote prints who wrote the message it quotes and its first line the moment
+// the row exists, from what this device holds. This drives the page's own
+// history path - the core's answer goes in through applyHistory, which is what
+// merges it - rather than setting the state by hand, so a page that stopped
+// reading the answer fails here.
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1100, height: 800 });
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8901/#peer=user:1', { waitUntil: 'networkidle2' });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+
+    // One page, through applyHistory: the reply is on it, the message it quotes
+    // is not, and the core's answer carries the quote's name and first line.
+    const load = (replies) => page.evaluate((replies) => {
+      const peer = { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Bilal' };
+      state.peers[peer.key] = peer;
+      if (!state.dialogs.some((d) => d.peer.key === peer.key)) {
+        state.dialogs.push({ peer, dialog: { peer_key: peer.key, top_message: 900, unread: 0, read_inbox: 900 } });
+      }
+      state.active = peer.key;
+      // Each case starts from a page with no answers merged yet.
+      state.replies = { ...(state.replies || {}), [replyScope(peer.key)]: {} };
+      applyHistory(peer.key, {
+        messages: [{ peer_key: 'user:1', msg_id: 900, sender_key: 'user:1', ts: 1765000200, out: false,
+          text: 'a reply', media_kind: '', media_json: '', reply_to: 900001, edit_ts: 0 }],
+        peers: { 'user:1': peer },
+        replies,
+      }, []);
+      renderMessages();
+      const el = document.querySelector('.msg[data-id="900"] .quote');
+      return el ? { name: el.querySelector('.quote-name')?.textContent, text: el.querySelector('.quote-text')?.textContent } : null;
+    }, replies);
+
+    // 1. The answer that came with the page is what the quote draws.
+    const shown = await load({ 900001: { name: 'Bilal', text: 'the original line', out: false } });
+    assert.ok(shown, 'the reply carries a quote');
+    assert.equal(shown.name, 'Bilal', `the quote names the writer from the answer: ${JSON.stringify(shown)}`);
+    assert.equal(shown.text, 'the original line', `the quote carries the first line: ${JSON.stringify(shown)}`);
+
+    // 2. The account's own message says You.
+    const own = await load({ 900001: { name: 'Bilal', text: 'mine', out: true } });
+    assert.equal(own.name, 'You', `the quote names the account as You: ${JSON.stringify(own)}`);
+
+    // 3. A media message with no text says what it is.
+    const media = await load({ 900001: { name: 'Bilal', text: '', kind: 'photo', out: false } });
+    assert.equal(media.text, 'photo', `a media quote says what it is: ${JSON.stringify(media)}`);
+
+    // 4. Nothing known about the quoted message keeps the honest fallback: the
+    //    quote is a way back to it, and it does not invent a line.
+    const unknown = await load({});
+    assert.equal(unknown.text, 'Press to load the original message', `an unknown quote says so: ${JSON.stringify(unknown)}`);
+
+    // 5. Answers are keyed by chat as well as by id: a message id only means
+    //    something inside its chat.
+    const scoped = await page.evaluate(() => {
+      const here = replyScope('user:1'), there = replyScope('user:99');
+      state.replies[there] = { 900001: { name: 'Someone else', text: 'a different chat', out: false } };
+      const before = state.replies[here];
+      delete state.replies[here];
+      state.messages = state.messages.map((m) => ({ ...m, peer_key: 'user:99' }));
+      renderMessages();
+      const el = document.querySelector('.msg[data-id="900"] .quote');
+      const text = el?.querySelector('.quote-text')?.textContent;
+      state.messages = state.messages.map((m) => ({ ...m, peer_key: 'user:1' }));
+      state.replies[here] = before;
+      renderMessages();
+      return text;
+    });
+    assert.equal(scoped, 'a different chat', `the answer is read under the message's own chat: ${scoped}`);
+
+    // 6. The answer belongs to an account as well as a chat: switching account
+    //    must not show the previous account's quote. The read path is what is
+    //    asserted, so the row cache cannot hide it.
+    const accountScoped = await page.evaluate(() => {
+      const message = state.messages.find((m) => m.msg_id === 900);
+      const self = state.status.self;
+      // This account knows the quoted message.
+      state.replies[replyScope('user:1')] = { 900001: { name: 'Bilal', text: 'the original line', out: false } };
+      const mine = quoteHTML(message);
+      state.status.self = { ...self, id: Number(self.id) + 1 };
+      const theirs = quoteHTML(message);
+      const scopesDiffer = replyScope('user:1') !== `${self.id}|user:1`;
+      state.status.self = self;
+      return { mine, theirs, scopesDiffer };
+    });
+    assert.ok(accountScoped.scopesDiffer, 'the scope carries the account');
+    assert.match(accountScoped.mine, /the original line/, `this account reads its own answer: ${accountScoped.mine}`);
+    assert.match(accountScoped.theirs, /Press to load the original message/, `another account does not: ${accountScoped.theirs}`);
+
+    // 7. A page that lands after the reader left its chat puts nothing into the
+    //    state they are looking at - not its answers, and not its messages. The
+    //    page carries both, so a guard on one of them leaves the other drawn.
+    const stale = await page.evaluate(() => {
+      state.active = 'user:1';
+      renderMessages();
+      const repliesBefore = JSON.stringify(state.replies);
+      const messagesBefore = JSON.stringify(state.messages);
+      const screenBefore = document.querySelector('#messages').innerHTML;
+      applyHistory('user:2', {
+        messages: [{ peer_key: 'user:2', msg_id: 700, sender_key: 'user:2', ts: 1765000900, out: false,
+          text: 'from another chat', media_kind: '', media_json: '', reply_to: 900001, edit_ts: 0 }],
+        peers: { 'user:2': { key: 'user:2', kind: 'user', id: 2, access_hash: 0, title: 'Someone else' } },
+        replies: { 900001: { name: 'Stale', text: 'stale line', out: false } },
+      }, []);
+      return {
+        repliesSame: JSON.stringify(state.replies) === repliesBefore,
+        messagesSame: JSON.stringify(state.messages) === messagesBefore,
+        screenSame: document.querySelector('#messages').innerHTML === screenBefore,
+        leakedReply: JSON.stringify(state.replies).includes('stale line'),
+        leakedMessage: state.messages.some((m) => m.msg_id === 700),
+      };
+    });
+    assert.ok(stale.repliesSame && !stale.leakedReply, `a stale page merges no answers: ${JSON.stringify(stale)}`);
+    assert.ok(stale.messagesSame && !stale.leakedMessage, `a stale page draws no messages: ${JSON.stringify(stale)}`);
+    assert.ok(stale.screenSame, `a stale page leaves the screen as it was: ${JSON.stringify(stale)}`);
+
+    // 8. Two channels, the same message id: A's answer must never be drawn for
+    //    B's quote of a message this device does not hold.
+    const twoChannels = await page.evaluate(() => {
+      const load = (key, id, replyTo, replies) => {
+        state.active = key;
+        state.replies = { ...(state.replies || {}), [replyScope(key)]: {} };
+        applyHistory(key, {
+          messages: [{ peer_key: key, msg_id: id, sender_key: 'user:1', ts: 1765000300, out: false,
+            text: 'a reply', media_kind: '', media_json: '', reply_to: replyTo, edit_ts: 0 }],
+          peers: {},
+          replies,
+        }, []);
+        const el = quoteHTML(state.messages.find((m) => m.msg_id === id));
+        return el;
+      };
+      const a = load('channel:9', 500, 10, { 10: { name: 'Channel A', text: 'A line', out: false } });
+      const b = load('channel:10', 500, 10, {});
+      return { a, b };
+    });
+    assert.match(twoChannels.a, /A line/, `channel A reads its own answer: ${twoChannels.a}`);
+    assert.match(twoChannels.b, /Press to load the original message/, `channel B does not read A's: ${twoChannels.b}`);
+
+    // 9. A refresh that only brings new answers redraws the quotes rather than
+    //    counting as no change.
+    const refreshed = await page.evaluate(() => {
+      state.active = 'channel:11';
+      state.replies = { ...(state.replies || {}), [replyScope('channel:11')]: {} };
+      const page1 = { messages: [{ peer_key: 'channel:11', msg_id: 600, sender_key: 'user:1', ts: 1765000400,
+        out: false, text: 'a reply', media_kind: '', media_json: '', reply_to: 11, edit_ts: 0 }], peers: {}, replies: {} };
+      applyHistory('channel:11', page1, []);
+      const before = quoteHTML(state.messages.find((m) => m.msg_id === 600));
+      const changed = mergeReplyPreviews(replyScope('channel:11'), { 11: { name: 'Later', text: 'a later line', out: false } });
+      const after = quoteHTML(state.messages.find((m) => m.msg_id === 600));
+      return { before, after, changed };
+    });
+    assert.equal(refreshed.changed, true, 'a new answer counts as a change, so the quote is redrawn');
+    assert.match(refreshed.before, /Press to load the original message/, `before the answer: ${refreshed.before}`);
+    assert.match(refreshed.after, /a later line/, `after the answer: ${refreshed.after}`);
+
+    // 10. A newer page - the one a fresh message arrives on - carries its own
+    //     answers. The reader walked down from a bounded window, so the message
+    //     this one quotes is above it and unloaded: without the merge the
+    //     newest quote on screen is the one that says "Press to load".
+    const newerPage = await page.evaluate(async () => {
+      const peer = state.peers['user:1'];
+      state.active = peer.key;
+      state.searchTarget = 899;
+      state.replies = { ...(state.replies || {}), [replyScope(peer.key)]: {} };
+      state.messages = [{ peer_key: peer.key, msg_id: 899, sender_key: 'user:1', ts: 1765000500, out: false,
+        text: 'the first unread', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 }];
+      state.dialogs = state.dialogs.filter((d) => d.peer.key !== peer.key);
+      state.dialogs.push({ peer, dialog: { peer_key: peer.key, top_message: 900, unread: 1, read_inbox: 898 } });
+      const view = { account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: peer.key, post: 899 };
+      unreadJumpView = view;
+      renderMessages();
+      await loadNewer();
+      const el = document.querySelector('.msg[data-id="900"] .quote');
+      return {
+        loaded: state.messages.some((m) => m.msg_id === 900),
+        text: el?.querySelector('.quote-text')?.textContent || '',
+        name: el?.querySelector('.quote-name')?.textContent || '',
+      };
+    });
+    assert.ok(newerPage.loaded, `the newer page arrived: ${JSON.stringify(newerPage)}`);
+    assert.notEqual(newerPage.text, 'Press to load the original message',
+      `a quote on a newer page reads the answer that came with it: ${JSON.stringify(newerPage)}`);
+    assert.ok(newerPage.name && newerPage.text, `the newer page's quote names and quotes: ${JSON.stringify(newerPage)}`);
+
+    // 11. Hiding the quoted message takes its line out of the quote. A quote
+    //     prints the first line the core answered with, so that answer has to go
+    //     when the message does - otherwise the words a hide was meant to take
+    //     off the screen stay on it, in every reply that quotes them.
+    const hiddenQuote = await page.evaluate(async () => {
+      const peer = state.peers['user:1'];
+      state.active = peer.key;
+      state.searchTarget = 0;
+      const quoted = { peer_key: peer.key, msg_id: 901, sender_key: 'user:1', ts: 1765000600, out: false,
+        text: 'the line that must go', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
+      const reply = { peer_key: peer.key, msg_id: 902, sender_key: 'user:1', ts: 1765000610, out: false,
+        text: 'a reply to it', media_kind: '', media_json: '', reply_to: 901, edit_ts: 0 };
+      state.messages = [quoted, reply];
+      state.replies = { ...(state.replies || {}), [replyScope(peer.key)]: { 901: { name: 'Bilal', text: 'the line that must go', kind: '', out: false } } };
+      renderMessages();
+      const before = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
+      // This response was already produced while the original was visible.
+      // Hold it until the local hide has succeeded; no fake user data or live network.
+      const delayed = {messages:[{...reply}],peers:{},replies:{901:{name:'Fixture',text:'the line that must go',out:false}},hidden_count:0};
+      await hideMessage(quoted, true);
+      const after = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
+      applyHistory(peer.key, delayed, []);
+      const stale = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
+      // Successful current history now actually excludes the hidden original.
+      applyHistory(peer.key,{messages:[{...reply}],peers:{},replies:{},hidden_count:1},[]);
+      const empty = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
+      return { before, after, stale, empty };
+    });
+    assert.match(hiddenQuote.before, /the line that must go/, `the quote prints the line before the hide: ${JSON.stringify(hiddenQuote)}`);
+    assert.doesNotMatch(hiddenQuote.after, /the line that must go/, `the quote stops printing a hidden message's line: ${JSON.stringify(hiddenQuote)}`);
+    console.log('HIDE_ORDER_PROBE', JSON.stringify(hiddenQuote));
+    const leaked = [];
+    if(hiddenQuote.stale.includes('the line that must go')) leaked.push('delayed pre-hide history resurrected quote');
+    if(hiddenQuote.empty.includes('the line that must go')) leaked.push('successful empty reply map did not remove quote');
+    for(const issue of leaked)console.log('HIDE_ORDER_REGRESSION',issue);
+    assert.deepEqual(leaked, [], 'hidden quote must stay hidden through delayed and current history');
+
+    assert.deepEqual(errors, []);
+    console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

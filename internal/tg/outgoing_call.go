@@ -62,20 +62,32 @@ func newRemoteCallClient(c *outgoingCall) *calls.Client {
 	return calls.NewClient(tg.NewClient(c), calls.Options{DisablePublicSTUN: true})
 }
 
-func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string, video bool, offer string) (string, error) {
-	m.mu.Lock()
+// authorizeOutgoingCallLocked is the same account/peer admission for the
+// camera preflight and actual call. It never opens a device or contacts Telegram.
+func (m *Manager) authorizeOutgoingCallLocked(ctx context.Context, account, key string) (tg.InputUser, error) {
 	if ctx.Err() != nil || !m.outgoingCallsAvailableLocked() || m.outgoing != nil ||
 		account != fmt.Sprint(m.self.ID) {
-		m.mu.Unlock()
-		return "", ErrCallUnavailable
+		return tg.InputUser{}, ErrCallUnavailable
 	}
-	// Resolve the peer while admission still owns this account identity.
 	peer, err := m.st.GetPeer(key)
 	if err != nil {
-		m.mu.Unlock()
-		return "", ErrCallUnavailable
+		return tg.InputUser{}, ErrCallUnavailable
 	}
-	user, err := callUser(peer, key, m.self.ID)
+	return callUser(peer, key, m.self.ID)
+}
+
+// AuthorizeOutgoingCamera attests only current call eligibility to the shell.
+// It neither grants camera access nor makes a call. Start rechecks admission.
+func (m *Manager) AuthorizeOutgoingCamera(ctx context.Context, account, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, err := m.authorizeOutgoingCallLocked(ctx, account, key)
+	return err
+}
+
+func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string, video bool, offer string) (string, error) {
+	m.mu.Lock()
+	user, err := m.authorizeOutgoingCallLocked(ctx, account, key)
 	if err != nil {
 		m.mu.Unlock()
 		return "", err

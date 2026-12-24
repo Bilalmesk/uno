@@ -5544,9 +5544,21 @@ function callCurrent(view) {
     state.chatLoad === view.load && state.active === view.peer && callablePeer(peerOf(view.peer));
 }
 
+// A pending native camera intent belongs to exactly this outgoing attempt.
+// Revocation targets its own scope/ID even if the current account has moved.
+function revokeCallCamera(view) {
+  if (!view?.cameraIntent) return;
+  const body = view.cameraIntent;
+  view.cameraIntent = null;
+  if (useBridge()) void api('/__shell/camera-revoke', {
+    method: 'POST', deadlineMs: 5000, body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
 function endOutgoingCall(view = outgoingCall, notify = true) {
   if (!view || outgoingCall !== view) return;
   outgoingCall = null;
+  revokeCallCamera(view);
   clearTimeout(view.timer);
   view.stream?.getTracks().forEach(track => track.stop());
   view.pc?.close();
@@ -5595,17 +5607,37 @@ async function startOutgoingCall(view) {
   $('#call-status').textContent = t('Preparing devices…');
   $('#call-end').textContent = t('End call');
   try {
+    view.id = crypto.randomUUID();
+    if (view.video && useBridge()) {
+      const scope = accountView.snapshot?.scope || '';
+      if (!/^[a-f0-9]{32}$/i.test(scope)) throw new Error('camera account scope unavailable');
+      const intent = { id: view.id, account: view.account, peer: view.peer, video: true };
+      view.cameraIntent = { intent, scope };
+      // A real core attests eligible current account/peer first. The native
+      // host observes that exact reply and requires its own explicit Yes.
+      const preflight = await api('/api/call/camera-intent', {
+        method: 'POST', deadlineMs: 10000, body: JSON.stringify(intent),
+      });
+      if (!callCurrent(view)) { revokeCallCamera(view); return; }
+      if (preflight?.camera_intent !== true || preflight.id !== view.id ||
+          preflight.account !== view.account || preflight.peer !== view.peer) throw new Error('camera intent unavailable');
+      const consent = await api('/__shell/camera-consent', {
+        method: 'POST', deadlineMs: 65000, body: JSON.stringify(view.cameraIntent),
+      });
+      if (!callCurrent(view)) { revokeCallCamera(view); return; }
+      if (consent?.ok !== true) throw new Error('camera consent refused');
+    }
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
       video: view.video && { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { max: 24 } },
     });
+    revokeCallCamera(view);
     if (!callCurrent(view)) {
       stream.getTracks().forEach(t => t.stop());
       endOutgoingCall(view);
       return;
     }
     view.stream = stream;
-    view.id = crypto.randomUUID();
     const pc = view.pc = new RTCPeerConnection({ iceServers: [] });
     const remote = new MediaStream();
     $('#call-remote').controls = false;

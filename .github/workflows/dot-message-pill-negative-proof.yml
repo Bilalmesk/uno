@@ -47,6 +47,8 @@ jobs:
           node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1 | tee "$tmp/positive.log"
           grep -F 'en text action pill fits clipped scrollport for pointer, focus and scroll' "$tmp/positive.log"
           grep -F 'ar text action pill fits clipped scrollport for pointer, focus and scroll' "$tmp/positive.log"
+          grep -F 'en tall text action pill clamps top and logical inline edge with keyboard focus' "$tmp/positive.log"
+          grep -F 'ar tall text action pill clamps top and logical inline edge with keyboard focus' "$tmp/positive.log"
           kill "$pid"
           wait "$pid" 2>/dev/null || true
           pid=

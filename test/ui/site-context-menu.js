@@ -252,7 +252,68 @@ async function testLanguage(context, root, lang, width, height) {
   });
   await page.mouse.move(point.x, point.y);
   await checkPill(true, false);
+  // A tall bubble crosses both viewport edges: its pill cannot flip below.
+  // Also move the real bubble toward the logical end to exercise the inline
+  // clamp. The temporary geometry is fixture-only; no app state or actions change.
   await page.mouse.move(5, 5);
+  const tallStyle = await page.$eval(textRow, row => {
+    const history = document.querySelector('#messages');
+    const bubble = row.querySelector('.bubble');
+    const pill = row.querySelector('.msg-actions');
+    const original = bubble.getAttribute('style');
+    bubble.style.minHeight = (history.clientHeight + 120) + 'px';
+    const bounds = history.getBoundingClientRect();
+    history.scrollTop += bubble.getBoundingClientRect().top - bounds.top + 30;
+    const b = bubble.getBoundingClientRect();
+    const p = pill.getBoundingClientRect();
+    const style = getComputedStyle(pill);
+    const rtl = style.direction === 'rtl';
+    const end = parseFloat(style.getPropertyValue('--action-end'));
+    const x = b.left + bubble.clientLeft;
+    const normalLeft = rtl ? x + end : x + bubble.clientWidth - end - p.width;
+    const left = Math.max(0, bounds.left + history.clientLeft) + 3;
+    const right = Math.min(innerWidth, bounds.left + history.clientLeft + history.clientWidth) - 3;
+    const targetLeft = rtl ? left - 25 : right - p.width + 25;
+    bubble.style.transform = 'translateX(' + (targetLeft - normalLeft) + 'px)';
+    row.focus({ preventScroll: true });
+    return original;
+  });
+  await page.$eval(textMenu, button => button.focus({ preventScroll: true }));
+  await page.waitForFunction(selector => {
+    const pill = document.querySelector(selector);
+    if (!pill) return false;
+    const history = document.querySelector('#messages');
+    const h = history.getBoundingClientRect(), b = pill.getBoundingClientRect();
+    const bubble = pill.parentElement.getBoundingClientRect();
+    const top = Math.max(0, h.top + history.clientTop) + 3;
+    const bottom = Math.min(innerHeight, h.top + history.clientTop + history.clientHeight) - 3;
+    const left = Math.max(0, h.left + history.clientLeft) + 3;
+    const right = Math.min(innerWidth, h.left + history.clientLeft + history.clientWidth) - 3;
+    const rtl = getComputedStyle(pill).direction === 'rtl';
+    const menu = pill.querySelector('[data-act="menu"]');
+    const rect = menu.getBoundingClientRect();
+    return bubble.top < top && bubble.bottom > bottom &&
+      !!pill.style.getPropertyValue('--action-top') &&
+      !!pill.style.getPropertyValue('--action-inline-end') &&
+      Math.abs(b.top - top) < 1 &&
+      (rtl ? Math.abs(b.left - left) < 1 : Math.abs(b.right - right) < 1) &&
+      document.activeElement === menu &&
+      document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button') === menu;
+  }, { timeout: 5000 }, textPill).catch(async () => {
+    const geometry = await page.$eval(textPill, pill => ({
+      direction: getComputedStyle(pill).direction,
+      pill: pill.getBoundingClientRect().toJSON(), bubble: pill.parentElement.getBoundingClientRect().toJSON(),
+      history: document.querySelector('#messages').getBoundingClientRect().toJSON(),
+      offset: pill.style.cssText,
+    }));
+    throw new Error('PILL_TALL_INLINE_TIMEOUT ' + lang + ' ' + JSON.stringify(geometry));
+  });
+  await page.focus(more);
+  await page.$eval(textRow, (row, original) => {
+    const bubble = row.querySelector('.bubble');
+    if (original === null) bubble.removeAttribute('style'); else bubble.setAttribute('style', original);
+  }, tallStyle);
+  console.log(lang + ' tall text action pill clamps top and logical inline edge with keyboard focus');
   await page.evaluate(saved => {
     const history = document.querySelector('#messages');
     const row = history.querySelector(`.msg[data-id="${saved.id}"]`);

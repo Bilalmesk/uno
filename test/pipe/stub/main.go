@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -19,8 +20,10 @@ import (
 )
 
 type request struct {
-	ID   int64  `json:"id"`
-	Path string `json:"path"`
+	ID   int64           `json:"id"`
+	Path string          `json:"path"`
+	Body json.RawMessage `json:"body"`
+	Scope string          `json:"account_scope"`
 }
 
 func main() {
@@ -30,11 +33,22 @@ func main() {
 	}
 	now := time.Now().Unix()
 	out := bufio.NewWriter(os.Stdout)
-	send := func(id int64, body any) {
-		raw, _ := json.Marshal(map[string]any{"id": id, "status": 200, "body": body})
+	replyScope := ""
+	reply := func(id int64, status int, body any) {
+		raw, _ := json.Marshal(map[string]any{"id": id, "status": status, "body": body, "account_scope": replyScope})
 		out.Write(raw)
 		out.WriteByte('\n')
 		out.Flush()
+	}
+	send := func(id int64, body any) { reply(id, 200, body) }
+	callProbe := os.Getenv("UNO_STUB_CALL_PROBE") == "1"
+	dials := 0
+	const fixtureScope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	fixtureAccount, fixtureCalls := int64(99), true
+	fixtureState := func() map[string]any {
+		return map[string]any{"state": "ready", "configured": true, "has_api_id": true,
+			"device_name": "Uno Desktop", "self": map[string]any{"id": fixtureAccount, "first_name": "Fixture"},
+			"caps": map[string]bool{"outgoing_calls": fixtureCalls}}
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
@@ -43,11 +57,92 @@ func main() {
 		if json.Unmarshal(scanner.Bytes(), &r) != nil {
 			continue
 		}
+		replyScope = r.Scope
 		switch strings.SplitN(r.Path, "?", 2)[0] {
 		case "/api/state":
-			send(r.ID, map[string]any{"state": "ready", "configured": true, "has_api_id": true,
+			state := map[string]any{"state": "ready", "configured": true, "has_api_id": true,
 				"device_name": "Uno Desktop",
-				"self": map[string]any{"id": 1, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk"}})
+				"self": map[string]any{"id": 1, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk"}}
+			if callProbe {
+				state = fixtureState()
+			}
+			send(r.ID, state)
+		case "/api/accounts/bootstrap":
+			if !callProbe {
+				send(r.ID, map[string]any{"ok": true})
+				continue
+			}
+			// The page must negotiate the scope over the real pipe, rather
+			// than the test writing accountView.snapshot into JavaScript.
+			send(r.ID, map[string]any{"scope": fixtureScope, "active": "primary",
+				"profiles": []map[string]string{{"id": "primary", "label": "Fixture"}}})
+		case "/api/call-proof/state":
+			// Synthetic core only: deliver scope-matched state transitions
+			// through the same native reader and page event bridge as production.
+			var body struct { Mode string `json:"mode"` }
+			if !callProbe || r.Scope != fixtureScope || json.Unmarshal(r.Body, &body) != nil {
+				reply(r.ID, 403, map[string]any{"error": "fixture refuses state change"})
+				continue
+			}
+			switch body.Mode {
+			case "held":
+				fixtureAccount, fixtureCalls = 99, false
+			case "ready":
+				fixtureAccount, fixtureCalls = 99, true
+			case "retired":
+				fixtureAccount, fixtureCalls = 100, true
+			default:
+				reply(r.ID, 400, map[string]any{"error": "unknown fixture state"})
+				continue
+			}
+			event, _ := json.Marshal(map[string]any{"event": "state", "data": fixtureState(), "account_scope": fixtureScope})
+			out.Write(event)
+			out.WriteByte('\n')
+			out.Flush()
+			send(r.ID, map[string]any{"ok": true})
+		case "/api/call/camera-intent":
+			var body struct {
+				ID string `json:"id"`
+				Peer string `json:"peer"`
+				Account string `json:"account"`
+				Video bool `json:"video"`
+			}
+			if !callProbe || r.Scope != fixtureScope || fixtureAccount != 99 || !fixtureCalls ||
+				json.Unmarshal(r.Body, &body) != nil || len(body.ID) != 36 ||
+				body.Account != "99" || body.Peer != "user:1" || !body.Video {
+				reply(r.ID, 403, map[string]any{"error": "fixture refuses camera intent"})
+				continue
+			}
+			send(r.ID, map[string]any{"camera_intent":true,"id":body.ID,"account":body.Account,"peer":body.Peer})
+		case "/api/call":
+			if !callProbe {
+				reply(r.ID, 403, map[string]any{"error": "fixture refuses calls"})
+				continue
+			}
+			var body struct {
+				ID      string `json:"id"`
+				Peer    string `json:"peer"`
+				Account string `json:"account"`
+				Offer   string `json:"offer"`
+				Video   *bool  `json:"video"`
+			}
+			valid := json.Unmarshal(r.Body, &body) == nil && body.Video != nil
+			video := valid && *body.Video
+			dials++
+			// Only fixed fixture assertions, never SDP, ICE, IDs or user data.
+			// Always refuse; never contact Telegram or a remote peer.
+			evidence, _ := json.Marshal(map[string]bool{
+				"valid":        valid && r.Scope == fixtureScope && fixtureAccount == 99 && fixtureCalls && len(body.ID) == 36 && body.Peer == "user:1" && body.Account == "99",
+				"video":        video,
+				"audioOffer":   strings.Count(body.Offer, "m=audio ") == 1,
+				"videoOffer":   strings.Count(body.Offer, "m=video ") == 1,
+				"noCandidates": !strings.Contains(body.Offer, "a=candidate:"),
+			})
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("call-probe-dial-%02d.json", dials)), evidence, 0o600); err != nil {
+				reply(r.ID, 500, map[string]any{"error": "fixture could not record request"})
+				continue
+			}
+			reply(r.ID, 403, map[string]any{"error": "synthetic call refusal"})
 		case "/api/dialogs":
 			send(r.ID, map[string]any{"dialogs": dialogs(now)})
 		case "/api/messages":

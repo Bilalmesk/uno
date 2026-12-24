@@ -130,6 +130,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/stories/view", s.handleStoryView)
 	s.mux.HandleFunc("GET /api/story/media", s.handleStoryMedia)
 	s.mux.HandleFunc("POST /api/call", s.handleOutgoingCall)
+	s.mux.HandleFunc("POST /api/call/camera-intent", s.handleCallCameraIntent)
 	s.mux.HandleFunc("POST /api/call/end", s.handleEndOutgoingCall)
 	s.mux.HandleFunc("POST /api/vote", s.handleVote)
 	s.mux.HandleFunc("GET /api/ghost", s.handleGhostGet)

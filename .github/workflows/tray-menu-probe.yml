@@ -46,3 +46,9 @@ jobs:
           $line = Select-String -Path $log -Pattern 'tray: on screen \d+ ms' -ErrorAction SilentlyContinue | Select-Object -Last 1
           if (-not $line) { Write-Error 'the probe did not report a number'; exit 1 }
           Write-Host "MEASURED: $($line.Line)"
+          # The second click is the gesture a person uses to dismiss the menu,
+          # and it is decided by the same function the click path calls.
+          $toggle = Select-String -Path $log -Pattern 'tray: probe toggle' -ErrorAction SilentlyContinue | Select-Object -Last 1
+          if (-not $toggle) { Write-Error 'the probe did not report the second click'; exit 1 }
+          Write-Host "TOGGLE: $($toggle.Line)"
+          if ($toggle.Line -match 'probe toggle failed') { Write-Error 'a second click did not hide the menu'; exit 1 }

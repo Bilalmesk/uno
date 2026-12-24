@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 mod close_prompt;
 use close_prompt::{Choice as CloseChoice, NativePrompt, Prompt, RendererCall, Reply as CloseReply};
@@ -1806,6 +1806,9 @@ fn main() {
     // is on screen, so the number in the pull request is the one the app
     // produces rather than one the shell guessed at.
     let mut tray_shown_at: Option<Instant> = None;
+    // When the popup last went away because it lost the focus, which is what a
+    // click elsewhere - including on the tray icon itself - produces.
+    let mut popup_hidden_at: Option<Instant> = None;
     // The probe's own start, so the first open - the one that pays for the
     // window and the page - is a number too, and not a guess about how much
     // slower it is.
@@ -1878,8 +1881,14 @@ fn main() {
                     // the taskbar, and a menu placed against it lands underneath
                     // the very thing that was clicked.
                     if menu_ready {
-                        tray_shown_at = show_menu(&popup_menu, (position.x, position.y), action);
-                        tray_shown_label = "the click";
+                        match tray_click(&popup_menu, popup_hidden_at.take(), (position.x, position.y), action) {
+                            TrayClick::Shown(at) => {
+                                tray_shown_at = Some(at);
+                                tray_shown_label = "the click";
+                            }
+                            TrayClick::Hidden => log_line("tray: the menu went away, as a second click should"),
+                            TrayClick::NoMenu => {}
+                        }
                     } else {
                         pending_show = Some(((position.x, position.y), action));
                     }
@@ -1967,6 +1976,21 @@ fn main() {
                                 tray_shown_at = Some(at);
                                 tray_shown_label = "the show request";
                                 log_line("tray: probe, the same show path the click uses");
+                                // The second click, through the same decision the
+                                // click path uses: an open menu must go away. The
+                                // verdict is read from the window rather than from
+                                // what the decision returned, so a decision that
+                                // says it hid something that is still on screen
+                                // fails here instead of passing.
+                                let _ = tray_click(&popup_menu, None, probe_icon, action);
+                                let still_up = popup_menu
+                                    .as_ref()
+                                    .is_some_and(|(w, _)| w.is_visible());
+                                if still_up {
+                                    log_line("tray: probe toggle failed, the second click did not hide the menu");
+                                } else {
+                                    log_line("tray: probe toggle, the second click hid the menu");
+                                }
                             }
                             None => log_line("tray: probe, no menu window to show"),
                         }
@@ -2123,6 +2147,9 @@ fn main() {
                     WindowEvent::Focused(false) => {
                         if let Some((tray_window, _)) = popup_menu.as_ref() {
                             tray_window.set_visible(false);
+                            // When it went away, so a click arriving straight
+                            // after it is read as the closing one.
+                            popup_hidden_at = Some(Instant::now());
                         }
                     }
                     // A menu taking the focus says nothing about whether this
@@ -2542,6 +2569,51 @@ fn warm_popup_menu(
 /// Shows the menu at the icon and returns the moment the request was made, so
 /// the caller can close the interval when the page says it is on screen.
 ///
+/// What a click on the tray icon does to the menu, decided in one place so the
+/// probe exercises the same decision the click does rather than a copy of it.
+///
+/// An open menu goes away and a closed one comes up - Telegram's tray icon
+/// toggles, and a click that only re-showed left the menu flickering and staying
+/// open, which is the first thing a person notices about a tray menu.
+///
+/// The awkward half is Windows' ordering: taking the focus from the open menu
+/// hides it through Focused(false) a moment before the click itself arrives, so
+/// by the time the click is read the menu is already invisible. That click is
+/// the closing gesture, not an opening one, which is what the grace window says.
+fn tray_click(
+    popup: &Option<(tao::window::Window, wry::WebView)>,
+    hidden_at: Option<Instant>,
+    icon: (f64, f64),
+    action: CloseAction,
+) -> TrayClick {
+    let Some((tray_window, _)) = popup.as_ref() else {
+        return TrayClick::NoMenu;
+    };
+    let visible = tray_window.is_visible();
+    if visible || hidden_at.is_some_and(|at| at.elapsed() < TRAY_TOGGLE_GRACE) {
+        if visible {
+            tray_window.set_visible(false);
+        }
+        return TrayClick::Hidden;
+    }
+    match show_menu(popup, icon, action) {
+        Some(at) => TrayClick::Shown(at),
+        None => TrayClick::NoMenu,
+    }
+}
+
+/// A click that takes the focus from the open menu hides it a moment before the
+/// click arrives; a window this short is the only way to tell that click from a
+/// fresh one.
+const TRAY_TOGGLE_GRACE: Duration = Duration::from_millis(400);
+
+/// What a click did, so the caller can log the number or the decision.
+enum TrayClick {
+    Shown(Instant),
+    Hidden,
+    NoMenu,
+}
+
 /// The click and the probe call this same function: a probe that took its own
 /// path would measure a copy.
 fn show_menu(

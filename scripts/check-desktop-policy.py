@@ -8,15 +8,15 @@ they do not survive a new webview, which arrives with the defaults. So the thing
 that matters is how many webviews are created and whether the one that is
 created gets the policy.
 
+The window is created hidden and shown once the policy is on. That is what makes
+the order safe: the page still begins loading inside build(), but until the
+window is shown there is nobody to press a key at it. Moving the load itself was
+tried and reverted - the installed app came up with no page at all, and the
+Windows job said so ("the page never reached the shell with its token").
+
 What this cannot see: a reordering that moves the policy into a different
 function called late, and a navigation that happens somewhere the text does not
-show. It also does not object to the page's address sitting in the builder,
-which is where it is today: the first load therefore begins inside build() and
-the switches land a few lines later, so a key pressed in that first moment is
-not covered by them. Moving the load after the policy was tried and the installed
-app came up without a page (the Windows job's "the page never reached the shell
-with its token"), so the gap is named here rather than closed. The keystroke
-test is what would cover it.
+show. The Windows keystroke test is what would cover those.
 
 Usage: check-desktop-policy.py [--root DIR] [--source PATH]
        check-desktop-policy.py --self-test
@@ -37,6 +37,8 @@ SWITCHES = [
     ("the browser keys", "SetAreBrowserAcceleratorKeysEnabled", re.compile(r"SetAreBrowserAcceleratorKeysEnabled\(false\)")),
 ]
 CFG = re.compile(r"^\s*#\[cfg\(")
+HIDDEN = re.compile(r"\.with_visible\(false\)")
+VISIBLE_FROM_CREATION = re.compile(r"\.with_visible\(true\)")
 
 
 def line_of(text, index):
@@ -98,6 +100,14 @@ def check(source):
                 f"at line {line_of(source, calls[0].start())}"
             )
 
+    if VISIBLE_FROM_CREATION.search(source):
+        problems.append("the window is created visible: it can take a key before the policy is installed")
+    elif not HIDDEN.search(source):
+        problems.append(
+            "the window is not created hidden: it is visible from creation, so a key can reach the page "
+            "before the policy is installed"
+        )
+
     for what, call_name, pattern in SWITCHES:
         found = pattern.search(source)
         if not found:
@@ -125,6 +135,9 @@ def mutations(source):
     yield "the policy installed after the window is shown", re.sub(
         r"(set_visible\(true\);)", r"\1\n    install_desktop_policy(&webview);", source, count=1
     ).replace("    install_desktop_policy(&webview);\n", "", 1)
+    yield "the window visible from creation", source.replace(
+        "        .with_visible(false)\n", "", 1
+    )
     yield "the keys switch behind a cfg", source.replace(
         "        if let Err(err) = third.SetAreBrowserAcceleratorKeysEnabled(false) {",
         '        #[cfg(feature = "browser-keys")]\n        if let Err(err) = third.SetAreBrowserAcceleratorKeysEnabled(false) {',

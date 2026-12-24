@@ -119,7 +119,10 @@ def run_cases(app, expect_camera):
     print("W04 CancelLateGrantNoDial 1", flush=True)
 
     def answer_camera(yes):
-        title = "Uno camera permission"
+        arabic = app.env.get("UNO_DEV_PROBE_LANG") == "ar"
+        title = "إذن الكاميرا في Uno" if arabic else "Uno camera permission"
+        description = ("هل تسمح باستخدام الكاميرا لهذه المكالمة المرئية فقط؟ لن يُحفظ هذا الإذن."
+                       if arabic else "Allow the camera for this video call? This permission is not saved.")
         errors = []
         def answer():
             try:
@@ -128,6 +131,24 @@ def run_cases(app, expect_camera):
                               "native camera consent prompt missing",seconds=20)
                 require(win.pid(hwnd)==app.proc.pid and win.text(hwnd)==title and win.text(hwnd,True)=="#32770",
                         "native camera consent belongs to another window")
+                # Read only Static controls owned by this exact synthetic native dialog.
+                # WM_GETTEXT is a bounded standard Win32 message, not a screenshot guess.
+                texts = []
+                W = close_verify.W
+                win._bind(win.u, "EnumChildWindows", W.BOOL, W.HWND, win.callback, W.LPARAM)
+                @win.callback
+                def static_text(child, _):
+                    if win.pid(child) == app.proc.pid and win.text(child, True) == "Static":
+                        buf = C.create_unicode_buffer(512)
+                        out = C.c_size_t()
+                        if win.u.SendMessageTimeoutW(child,0x000D,len(buf),C.addressof(buf),2,1000,C.byref(out)):
+                            texts.append(buf.value)
+                    return True
+                win.u.EnumChildWindows(hwnd, static_text, 0)
+                require(any(description in text for text in texts),
+                        "native camera dialog did not show fixed localized description")
+                if arabic:
+                    print("W09 ArabicNativeConsentCopy 1",flush=True)
                 ctl = win.u.GetDlgItem(hwnd,6 if yes else 7)
                 require(ctl and win.pid(ctl)==app.proc.pid,"native Yes/No control missing")
                 win.u.SetForegroundWindow(hwnd)

@@ -148,22 +148,18 @@ func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerC
 		if !ok || actual != key || msg.ID != id {
 			continue
 		}
-		if msg.Noforwards || msg.TTLPeriod != 0 {
-			return MediaInfo{}, ErrVideoSaveProtected
+		// The same policy every other export path asks, so a message that
+		// cannot be copied cannot be saved either, for the same reasons.
+		if err := messageProtection(ctx, api, peer, msg, chats, selfID); err != nil {
+			return MediaInfo{}, err
 		}
 		media, ok := msg.Media.(*tg.MessageMediaDocument)
 		if !ok || media == nil {
 			return MediaInfo{}, ErrVideoSaveUnavailable
 		}
-		if media.TTLSeconds != 0 {
-			return MediaInfo{}, ErrVideoSaveProtected
-		}
 		kind, info := mediaFromTG(msg.Media)
 		if kind != "video" || info.Size <= 0 || documentID != info.DocID {
 			return MediaInfo{}, ErrVideoSaveUnavailable
-		}
-		if err := verifyVideoChat(ctx, api, peer, chats, selfID); err != nil {
-			return MediaInfo{}, err
 		}
 		return info, nil
 	}

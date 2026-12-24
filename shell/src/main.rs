@@ -761,6 +761,7 @@ fn install_permission_policy_for_calls(
     webview: &wry::WebView,
     camera_gate: Arc<Mutex<camera_consent::Gate>>,
     camera_document: Arc<AtomicU64>,
+    camera_policy_ready: Arc<AtomicBool>,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2PermissionRequestedEventArgs2,
@@ -833,6 +834,8 @@ fn install_permission_policy_for_calls(
         log_line(&format!(
             "permission: the webview refused the handler, so requests fall to its default: {err}"
         ));
+    } else {
+        camera_policy_ready.store(true, Ordering::SeqCst);
     }
 }
 
@@ -1205,6 +1208,7 @@ fn main() {
 
     // Core -> shell -> webview.
     let camera_gate = Arc::new(Mutex::new(camera_consent::Gate::default()));
+    let camera_policy_ready = Arc::new(AtomicBool::new(false));
     let camera_reader = camera_gate.clone();
     let reader_proxy = proxy.clone();
     thread::spawn(move || {
@@ -1701,7 +1705,7 @@ fn main() {
         // Keep the existing microphone negative-control seam: deleting this
         // call still removes the actual host handler.
         let install_permission_policy = |view: &wry::WebView| {
-            install_permission_policy_for_calls(view, camera_gate.clone(), close_document_epoch.clone());
+            install_permission_policy_for_calls(view, camera_gate.clone(), close_document_epoch.clone(), camera_policy_ready.clone());
         };
         install_permission_policy(&webview);
     }
@@ -1788,7 +1792,8 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::CameraConsent { id, intent }) => {
-                let current = focused && camera_gate.lock().ok().is_some_and(|gate|
+                let current = focused && camera_policy_ready.load(Ordering::SeqCst)
+                    && camera_gate.lock().ok().is_some_and(|gate|
                     gate.prompt_current(&intent, close_document_epoch.load(Ordering::SeqCst), Instant::now()));
                 // The user's explicit native decision, not a renderer-supplied
                 // boolean, is the final authority. Do not hold the gate mutex
@@ -1802,7 +1807,7 @@ fn main() {
                 if approved && reset_app_camera_permission(&webview, proxy.clone(), id, intent.clone()) {
                     // Keep the intent in Prompting until the profile operation
                     // completes. Cancellation/retirement invalidates it.
-                    continue;
+                    return;
                 }
                 let ok = camera_gate.lock().ok().is_some_and(|mut gate|
                     gate.finish_prompt(&intent, false, close_document_epoch.load(Ordering::SeqCst), Instant::now()));
@@ -1813,7 +1818,7 @@ fn main() {
                 // The native Yes is not a permit to use a stale account or
                 // document. Only the current prompting intent may arm.
                 let allowed = camera_gate.lock().ok().is_some_and(|mut gate|
-                    gate.finish_prompt(&intent, ok, close_document_epoch.load(Ordering::SeqCst), Instant::now()));
+                    gate.finish_prompt(&intent, ok && camera_policy_ready.load(Ordering::SeqCst), close_document_epoch.load(Ordering::SeqCst), Instant::now()));
                 log_line(if ok { "camera profile: exact origin default restored" } else { "camera profile: exact origin reset failed" });
                 let payload = serde_json::json!({"ok":allowed});
                 let _ = webview.evaluate_script(&format!("window.__unoReply({id}, 200, {payload});"));

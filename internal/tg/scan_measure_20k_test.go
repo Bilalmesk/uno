@@ -240,23 +240,34 @@ func TestMeasureVaultScan20k(t *testing.T) {
 	defer stC.Close()
 	mC := &Manager{st: stC}
 	mC.state, mC.self = StateReady, &Self{ID: 2}
+	// The expiry is controlled rather than timed: the context is cancelled from
+	// the fetch once a fixed number of pages have been committed, so C always
+	// stops on the same committed-page boundary. A wall-clock budget made the
+	// stop depend on how fast the runner was - at 60 seconds it never fired at
+	// all, and at 20 it stopped wherever the machine happened to be.
+	const commitPagesC = 40
 	pagesC := 0
+	ctxC, cancelC := context.WithCancel(context.Background())
+	defer cancelC()
 	fetchC := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		if pagesC >= commitPagesC {
+			// Every earlier page is already committed; the cancel lands between
+			// pages, which is where a real expiry lands too.
+			cancelC()
+			return nil, ctx.Err()
+		}
 		pagesC++
 		return measurePage(offsetID, minID), nil
 	}
-	// The deadline must be shorter than the whole scan, or it never fires: at 60
-	// seconds the scan finished first and C reported no deadline at all. A real
-	// expiry is a cut-off part way through, so the budget here is deliberately
-	// well under the measured wall clock.
-	ctxC, cancelC := context.WithTimeout(context.Background(), 20*time.Second)
 	startC := time.Now()
 	scannedC, errC := mC.scanChannel(ctxC, measurePeer,
 		func(string) (vaultHistoryFetch, error) { return fetchC, nil }, nil)
 	elapsedC := time.Since(startC)
-	cancelC()
-	if !errors.Is(errC, context.DeadlineExceeded) {
-		t.Fatalf("run C: want a deadline, got %v", errC)
+	if !errors.Is(errC, context.Canceled) {
+		t.Fatalf("run C: want the controlled expiry to stop the scan, got %v", errC)
+	}
+	if pagesC != commitPagesC {
+		t.Fatalf("run C: committed %d pages, want exactly %d before the expiry", pagesC, commitPagesC)
 	}
 	stateC, _ := stC.ScanStateOf(measurePeer)
 	rawC, presentC := stC.GetKV(scanCursorKey(measurePeer))
@@ -310,8 +321,48 @@ func TestMeasureVaultScan20k(t *testing.T) {
 		t.Fatalf("run D: C committed %d rows (cursor left at offset %d) and D scanned %d, %d in total, want %d",
 			committedC, curC.offset, scannedD, got, measureTotal)
 	}
+	// D starts at the bottom of the history below the cursor, so its first
+	// request carries min=0 rather than a bounded window.
+	if firstMinD != 0 {
+		t.Fatalf("run D: first request min=%d, want 0 - the resume walks to the oldest message", firstMinD)
+	}
 	stateD, _ := stC.ScanStateOf(measurePeer)
 	rawD, presentD := stC.GetKV(scanCursorKey(measurePeer))
+	if stateD.WatermarkID != measureTotal {
+		t.Fatalf("run D: watermark is %d after a complete scan, want %d", stateD.WatermarkID, measureTotal)
+	}
+	if !stateD.Complete {
+		t.Fatalf("run D: the scan did not record itself complete")
+	}
+	if rawD != "" || presentD {
+		t.Fatalf("run D: the cursor survived a complete scan (raw=%q present=%v)", rawD, presentD)
+	}
+	if mC.HasScanCheckpoint(measurePeer) {
+		t.Fatalf("run D: a checkpoint survived a complete scan")
+	}
+	// The arithmetic above says the two halves add up; this says what actually
+	// landed in the store. Every id in the channel is present exactly once.
+	stored, errIDs := storedMessageIDs(stC, measurePeer)
+	if errIDs != nil {
+		t.Fatalf("read the stored messages: %v", errIDs)
+	}
+	if len(stored) != measureTotal {
+		t.Fatalf("the store holds %d messages for the channel, want %d", len(stored), measureTotal)
+	}
+	seen := make(map[int]bool, len(stored))
+	for _, id := range stored {
+		if seen[id] {
+			t.Fatalf("message %d was stored twice", id)
+		}
+		seen[id] = true
+	}
+	for id := 1; id <= measureTotal; id++ {
+		if !seen[id] {
+			t.Fatalf("message %d is missing from the store after a complete scan", id)
+		}
+	}
+	t.Logf("D store distinct_ids=%d want=%d lowest=%d highest=%d duplicates=0 missing=0",
+		len(stored), measureTotal, stored[len(stored)-1], stored[0])
 	t.Logf("D resume first_request_offset=%d first_request_min=%d (cursor_after_C=%d) pages=%d scanned=%d elapsed=%.3fs",
 		firstOffsetD, firstMinD, curC.offset, pagesD, scannedD, elapsedD.Seconds())
 	t.Logf("D totals scanned_C_plus_D=%d want=%d (C committed %d rows below cursor offset %d from %d fetched pages, D rows %d) watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
@@ -340,4 +391,25 @@ func dominant(pace, rows, fetch time.Duration) string {
 		best = "network (stubbed)"
 	}
 	return best
+}
+
+// storedMessageIDs reads every message id the store holds for one chat, walking
+// the pages the way the app does.
+func storedMessageIDs(st *store.Store, peerKey string) ([]int, error) {
+	var ids []int
+	before := 0
+	for {
+		page, err := st.Messages(peerKey, before, 200)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, m := range page {
+			ids = append(ids, m.MsgID)
+		}
+		before = page[0].ID
+	}
+	return ids, nil
 }

@@ -1,0 +1,177 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// EditVersion is one version a message has had: what it said, and when it said
+// it. The timestamp is the edit time of the version that replaced it, which is
+// the closest thing Telegram gives us to "this is when this text was current".
+type EditVersion struct {
+	Text string `json:"text"`
+	TS   int64  `json:"ts"`
+}
+
+// MaxEditHistory bounds the list. A message edited a hundred times should not
+// carry a hundred copies of itself into every page load; the newest versions
+// are the ones a person is looking for, and the oldest are the ones nobody
+// scrolls back to.
+const MaxEditHistory = 20
+
+// decodeEditHistory reads the stored list, and never fails a read over it: a
+// row written by a version that stored something else, or a truncated write,
+// costs the history rather than the message.
+func decodeEditHistory(raw string) []EditVersion {
+	if raw == "" {
+		return nil
+	}
+	var versions []EditVersion
+	if err := json.Unmarshal([]byte(raw), &versions); err != nil {
+		return nil
+	}
+	out := versions[:0]
+	for _, v := range versions {
+		if v.Text != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Versions is every version this message has had, oldest first, ending with
+// what it says now. A row written before the history column existed has one
+// previous version and no list, so its list is derived from that version rather
+// than migrated: the same text the row has always shown, in the same place.
+func (m Message) Versions() []EditVersion {
+	versions := decodeEditHistory(m.EditHistory)
+	if len(versions) == 0 && m.PrevText != "" && m.PrevText != m.Text {
+		versions = []EditVersion{{Text: m.PrevText, TS: m.PrevTS}}
+	}
+	if m.Text != "" && (len(versions) == 0 || versions[len(versions)-1].Text != m.Text) {
+		versions = append(versions, EditVersion{Text: m.Text, TS: m.EditTS})
+	}
+	return versions
+}
+
+// KeepKey is where the two keep switches live. The store reads the edit switch
+// itself rather than being handed it: the rule below is enforced here, and a
+// rule that has to be passed in from outside is a rule that will be missing from
+// one of the paths that need it.
+const KeepKey = "keep.v1"
+
+// keepEditsOn reads the setting. Anything unreadable means off, because a switch
+// we cannot read is not permission.
+func (s *Store) keepEditsOn() bool {
+	raw, ok := s.GetKV(KeepKey)
+	if !ok || raw == "" {
+		return false
+	}
+	var settings struct {
+		KeepEdits bool `json:"keep_edits"`
+	}
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		return false
+	}
+	return settings.KeepEdits
+}
+
+// mayKeepVersion is the whole rule, in one place: may this message carry the
+// wording it had before its current text?
+//
+// It is strict on purpose. Protection is compared rather than tested for
+// truthiness, and only a positive "allowed" from Telegram counts - "unknown" is
+// not permission, and a row written before the answer existed keeps no history
+// until one arrives. A timed message is the other person's timer, an auto-delete
+// message is the same thing a different way, a deleted message is one they took
+// back, and a hidden edit is one the server chose not to announce. Keeping the
+// older wording in any of those is keeping something that was not ours to keep.
+func mayKeepVersion(m Message) bool {
+	if m.Deleted || m.TTL > 0 || m.AutoDelete {
+		return false
+	}
+	if m.EditHide != nil && *m.EditHide {
+		return false
+	}
+	return m.Noforwards == ProtectionAllowed
+}
+
+// MayKeepVersion is the rule with the setting in front of it, which is the only
+// form any caller should ask. Every path that records a version, drops one, or
+// answers with one goes through this, so a path added later has one thing to
+// call rather than a rule to remember.
+func (s *Store) MayKeepVersion(m Message) bool {
+	return s.keepEditsOn() && mayKeepVersion(m)
+}
+
+// execer is what dropEditHistory needs, so the same one-liner serves a
+// transaction and a connection. (*sql.Conn spells its method ExecContext.)
+type execer interface {
+	exec(query string, args ...any) error
+}
+
+type txExec struct{ tx *sql.Tx }
+
+func (e txExec) exec(query string, args ...any) error {
+	_, err := e.tx.Exec(query, args...)
+	return err
+}
+
+type connExec struct {
+	conn *sql.Conn
+	ctx  context.Context
+}
+
+func (e connExec) exec(query string, args ...any) error {
+	_, err := e.conn.ExecContext(e.ctx, query, args...)
+	return err
+}
+
+// dropEditHistory clears the list and the single previous version beside it for
+// one row. It runs whether or not there is anything there: the point is that the
+// row ends up without a version, and a check that only fires on a non-empty list
+// is how a row with prev_text and no list survived a refusal.
+func dropEditHistory(db execer, peerKey string, msgID int) error {
+	return db.exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
+		WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID)
+}
+
+// PurgeEditHistory drops every version list this store holds, and the single
+// previous version kept beside it.
+//
+// It is what turning "keep edits" off runs: a retention setting that is turned
+// off must not leave behind what it collected, and the row must not keep the
+// older wording in prev_text either, which is the same text in a different
+// column.
+// purgeAttempts and purgeBackoff bound the retry below. A switch that refuses to
+// switch is not acceptable: the person clicks it once, sees an error, and no
+// longer knows whether their edit history is being kept. So this retries rather
+// than reporting the first busy lock.
+const (
+	purgeAttempts = 6
+	purgeBackoff  = 50 * time.Millisecond
+)
+
+// PurgeEditHistory drops every version list this store holds, and the single
+// previous version kept beside it. It retries a write that loses to another
+// writer, because it runs from the switch being turned off and a failure there
+// leaves a retention setting that says one thing and data that says another.
+func (s *Store) PurgeEditHistory() error {
+	var err error
+	for attempt := 1; attempt <= purgeAttempts; attempt++ {
+		if _, err = s.db.Exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
+			WHERE edit_history != '' OR prev_text != '' OR prev_ts != 0`); err == nil {
+			return nil
+		}
+		if !IsBusy(err) {
+			return err
+		}
+		if attempt < purgeAttempts {
+			time.Sleep(purgeBackoff * time.Duration(attempt))
+		}
+	}
+	return fmt.Errorf("drop every kept version, after %d attempts: %w", purgeAttempts, err)
+}

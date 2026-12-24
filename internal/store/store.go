@@ -120,12 +120,12 @@ type Message struct {
 	// text and media stay; the interface draws it as deleted.
 	Deleted   bool  `json:"deleted,omitempty"`
 	DeletedAt int64 `json:"deleted_at,omitempty"`
-	// Protected is Telegram's no-forward flag on the message. Its content may be
-	// shown but must not be copied out, so the interface withholds Copy text and
-	// Copy image for a protected message. Once set it is never cleared by a
-	// later partial copy, because protection is a property of the message and not
-	// of the snapshot that happened to carry it.
-	Protected bool `json:"protected,omitempty"`
+	// Noforwards is Telegram's content-protection answer for this message:
+	// unknown, allowed or protected. The page reads it under this name in every
+	// place that decides whether something may leave the app, so it is kept
+	// under this name and nowhere else. Once Telegram says protected it stays
+	// protected; a later partial copy cannot take it away.
+	Noforwards Protection `json:"noforwards"`
 	// TTL is the self-destruct timer in seconds that Telegram attached to the
 	// media, or 0 for a normal message. A message with a TTL is never kept.
 	TTL int `json:"ttl,omitempty"`
@@ -458,7 +458,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err := ensureColumn(db, "messages", "protected", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := ensureColumn(db, "messages", "noforwards", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -809,7 +809,7 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 		m.ForwardName = ""
 	}
 	err = tx.QueryRow(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, protected)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, noforwards)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
@@ -863,11 +863,13 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Missing timer data in a partial/offline snapshot cannot make a known
   -- auto-delete message eligible for Keep Deleted.
   auto_delete = MAX(messages.auto_delete, excluded.auto_delete),
-  -- Protection is the message's own property: a copy that arrives without the
-  -- flag cannot take it away.
-  protected = MAX(messages.protected, excluded.protected)
+  -- Protection is the message's own property and the states are ordered, so
+  -- the greater of the two wins: protected beats allowed beats unknown. A copy
+  -- that arrives without an answer cannot turn a protected message into an
+  -- allowed one.
+  noforwards = MAX(messages.noforwards, excluded.noforwards)
 RETURNING text, deleted, auto_delete`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, boolInt(m.Protected)).Scan(&text, &deleted, &autoDelete)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards).Scan(&text, &deleted, &autoDelete)
 	if err != nil {
 		return false, err
 	}
@@ -907,7 +909,7 @@ RETURNING text, deleted, auto_delete`,
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, protected`
+    views, replies, noforwards`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -982,13 +984,13 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var m Message
 		var isOut int
 		var deleted int
-		var protected int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &protected); err != nil {
+		var protection Protection
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &protection); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
 		m.Deleted = deleted == 1
-		m.Protected = protected == 1
+		m.Noforwards = protection
 		m.StampPhotoRevision()
 		out = append(out, m)
 	}
@@ -1000,15 +1002,15 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var m Message
 	var isOut int
 	var deleted int
-	var protected int
+	var protection Protection
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &protected)
+		&m.Views, &m.Replies, &protection)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
-	m.Protected = protected == 1
+	m.Noforwards = protection
 	m.StampPhotoRevision()
 	return m, err
 }

@@ -1784,21 +1784,11 @@ fn main() {
                     let _ = tray_proxy.send_event(message);
                 })
                 .build(&tray_window);
-            match built {
-                Ok(tray_webview) => {
-                    // The menu is a webview too, and a webview arrives with the
-                    // engine's own menu and keys on. Its own right-click menu
-                    // over our menu would be a second, foreign one. It needs no
-                    // permission policy: a menu never asks for a device.
-                    #[cfg(windows)]
-                    install_desktop_policy(&tray_webview);
-                    popup_id = Some(tray_window.id());
-                    popup_menu = Some((tray_window, tray_webview));
-                }
-                Err(error) => log_line(&format!(
-                    "tray: our menu could not start ({error}); the platform menu is used for this session"
-                )),
-            }
+            // Bisect switch 1: the second window exists at startup and nothing
+            // else is done with it. No webview, no show, no focus call, and the
+            // tray icon keeps the platform menu it always had.
+            let _ = built;
+            log_line("bisect: the menu window exists, nothing else is wired");
         }
         Err(error) => log_line(&format!(
             "tray: our menu window could not be created ({error}); the platform menu is used for this session"

@@ -21,7 +21,7 @@ const run = new Function('assert', `
   // than extracted, so the harness tests the merge and not its neighbours: a
   // quote's preview and a message hidden on this device both arrive through
   // applyHistory, and neither changes the unread floor this asserts.
-  const hiddenTimedService=()=>false, hiddenHere=()=>false, hiddenEffective=()=>false,
+  const hiddenTimedService=()=>false, hiddenEffective=()=>false,
     withHiddenFlag=(m)=>m, replyScope=()=>'scope',
     coveredReplyTargets=()=>new Set(), mergeReplyPreviews=()=>false, pruneReplyPreviews=()=>{},
     updateReadOutbox=()=>{}, rememberPeers=()=>{},

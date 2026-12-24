@@ -10115,7 +10115,6 @@ async function hideMessage(message, hidden) {
     });
     if (!current()) return;
     message.hidden = hidden;
-    state.hiddenCount = Number(res?.hidden_count) || 0;
     // A quote prints the first line of the message it quotes, so the answer
     // kept for this one goes when the message does, and a later answer for it
     // is refused until it is shown again. Without both, the words stay on
@@ -10125,6 +10124,9 @@ async function hideMessage(message, hidden) {
     if (hidden) hiddenSet.add(message.msg_id);
     else hiddenSet.delete(message.msg_id);
     state.hiddenIDs = { ...(state.hiddenIDs || {}), [scopeKey]: hiddenSet };
+    // The core's count, but never below what this view knows is hidden: a reply
+    // that arrives without a count must not make the menu forget the hide.
+    state.hiddenCount = Math.max(Number(res?.hidden_count) || 0, hiddenSet.size);
     if (hidden) {
       const bucket = state.replies?.[scopeKey];
       if (bucket && bucket[message.msg_id]) {
@@ -11257,10 +11259,6 @@ function hiddenScope(peerKey) {
 
 function showHidden(peerKey) {
   return !!state.showHidden?.[hiddenScope(peerKey)];
-}
-
-function hiddenHere(message) {
-  return message?.hidden === true && !showHidden(message.peer_key);
 }
 
 // Whether a row is hidden as far as this view is concerned: the core's flag, or

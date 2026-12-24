@@ -420,6 +420,11 @@ func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at
 	return nil
 }
 
+// IsBusy reports whether the error is another connection holding the write,
+// which is worth another attempt. Callers outside the store - the keep switch,
+// for one - need the same answer.
+func IsBusy(err error) bool { return isBusyError(err) }
+
 // isBusyError says whether another connection held the write. modernc reports
 // it as "database is locked" and, for the snapshot case, SQLITE_BUSY_SNAPSHOT;
 // both are worth another attempt, and nothing else is.

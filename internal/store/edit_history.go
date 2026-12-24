@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"time"
 )
 
 // EditVersion is one version a message has had: what it said, and when it said
@@ -144,8 +146,32 @@ func dropEditHistory(db execer, peerKey string, msgID int) error {
 // off must not leave behind what it collected, and the row must not keep the
 // older wording in prev_text either, which is the same text in a different
 // column.
+// purgeAttempts and purgeBackoff bound the retry below. A switch that refuses to
+// switch is not acceptable: the person clicks it once, sees an error, and no
+// longer knows whether their edit history is being kept. So this retries rather
+// than reporting the first busy lock.
+const (
+	purgeAttempts = 6
+	purgeBackoff  = 50 * time.Millisecond
+)
+
+// PurgeEditHistory drops every version list this store holds, and the single
+// previous version kept beside it. It retries a write that loses to another
+// writer, because it runs from the switch being turned off and a failure there
+// leaves a retention setting that says one thing and data that says another.
 func (s *Store) PurgeEditHistory() error {
-	_, err := s.db.Exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
-		WHERE edit_history != '' OR prev_text != '' OR prev_ts != 0`)
-	return err
+	var err error
+	for attempt := 1; attempt <= purgeAttempts; attempt++ {
+		if _, err = s.db.Exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
+			WHERE edit_history != '' OR prev_text != '' OR prev_ts != 0`); err == nil {
+			return nil
+		}
+		if !IsBusy(err) {
+			return err
+		}
+		if attempt < purgeAttempts {
+			time.Sleep(purgeBackoff * time.Duration(attempt))
+		}
+	}
+	return fmt.Errorf("drop every kept version, after %d attempts: %w", purgeAttempts, err)
 }

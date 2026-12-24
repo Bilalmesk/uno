@@ -730,3 +730,32 @@ func TestAnOlderRowWithATimerIsRedactedFromTheAnswer(t *testing.T) {
 		t.Fatalf("the answer would carry a version: %s", payload)
 	}
 }
+
+// TestTheSwitchLandsWhileAnotherWriterHoldsTheLock is the third thing the watch
+// found: turning the switch off could return "database is locked" while an edit
+// was in flight, which leaves the person unsure whether their history is being
+// kept. The purge retries instead of reporting the first lock.
+func TestTheSwitchLandsWhileAnotherWriterHoldsTheLock(t *testing.T) {
+	path := t.TempDir() + "/uno.db"
+	st := openTestWithBusyTimeout(t, path, 1)
+	keepEditsOn(t, st)
+	putEditFixture(t, st, Message{PeerKey: "user:42", MsgID: 152, SenderKey: "user:42", TS: 100, Text: "current", Noforwards: ProtectionAllowed})
+	if err := st.SupersedeMessage("user:42", 152, "the wording before", 120); err != nil {
+		t.Fatal(err)
+	}
+	if m := historyOf(t, st, "user:42", 152); m.EditHistory == "" {
+		t.Fatal("nothing was kept, so this test proves nothing")
+	}
+	release := holdWrite(t, path)
+	done := make(chan error, 1)
+	go func() { done <- st.PurgeEditHistory() }()
+	time.Sleep(60 * time.Millisecond)
+	release()
+	if err := <-done; err != nil {
+		t.Fatalf("the switch was refused while another writer held the lock: %v", err)
+	}
+	m := historyOf(t, st, "user:42", 152)
+	if m.EditHistory != "" || m.PrevText != "" || m.PrevTS != 0 {
+		t.Fatalf("the purge reported success and left a version: %+v", m)
+	}
+}

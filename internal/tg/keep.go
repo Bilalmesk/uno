@@ -3,6 +3,7 @@ package tg
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/gotd/td/tg"
 
@@ -53,16 +54,32 @@ func (m *Manager) SetKeep(ctx context.Context, k KeepSettings) error {
 	if err != nil {
 		return err
 	}
-	if err := m.st.PutKV(keepKey, string(raw)); err != nil {
-		return err
-	}
-	// Turning the switch off drops what it collected. A retention setting that is
-	// turned off must not leave the older wording at rest, in either column, and
-	// it must not be rebuilt later from anything else: what is dropped is gone.
-	if !k.KeepEdits {
-		if err := m.st.PurgeEditHistory(); err != nil {
-			return err
+	// The switch and the purge go together, and both are retried: a click that
+	// comes back "database is locked" while an edit is in flight leaves the
+	// person not knowing whether their history is still being kept. Turning it
+	// off must land.
+	var err2 error
+	for attempt := 1; attempt <= 6; attempt++ {
+		if err2 = m.st.PutKV(keepKey, string(raw)); err2 == nil {
+			if k.KeepEdits {
+				break
+			}
+			// A retention setting that is turned off must not leave the older
+			// wording at rest, in either column, and it must not be rebuilt later
+			// from anything else: what is dropped is gone.
+			if err2 = m.st.PurgeEditHistory(); err2 == nil {
+				break
+			}
 		}
+		if !store.IsBusy(err2) {
+			return err2
+		}
+		if attempt < 6 {
+			time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
+		}
+	}
+	if err2 != nil {
+		return err2
 	}
 	m.hub.Publish(Event{Type: "keep", Data: k})
 	return nil

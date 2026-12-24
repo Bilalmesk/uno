@@ -1728,6 +1728,34 @@ jobs:
             if ($sendN -gt 0) { $sendCentre = [int]($sendSum / $sendN) }
             return @{ Width = $w; Boundary = $boundary; Pane = $pane; SendCentre = $sendCentre; PlusMax = $darkMax }
           }
+          # Where the app actually is in the picture. The capture job places the
+          # window at a rectangle, but the runner's DPI scale and the window frame
+          # decide what that rectangle means in pixels, so the first thing this
+          # prints is the shape it was given rather than the shape it assumed.
+          foreach ($s in $shots) {
+            $probe = [System.Drawing.Bitmap]::FromFile((Join-Path "shots" $s.File))
+            $samples = @()
+            for ($col = 0; $col -lt $probe.Width; $col += [int]([math]::Max(1, $probe.Width / 20))) {
+              $c = Dominant $probe $col ([int]($probe.Height * 0.2)) ([int]($probe.Height * 0.8))
+              $samples += "$col=$([System.Drawing.Color]::FromArgb($c).R),$([System.Drawing.Color]::FromArgb($c).G),$([System.Drawing.Color]::FromArgb($c).B)"
+            }
+            $blueMinX = -1; $blueMaxX = -1; $blueMinY = -1; $blueMaxY = -1; $blueN = 0
+            for ($row = 0; $row -lt $probe.Height; $row += 4) {
+              for ($col = 0; $col -lt $probe.Width; $col += 4) {
+                $q = $probe.GetPixel($col, $row)
+                if ($q.B -gt 150 -and ($q.B - $q.R) -gt 60 -and ($q.B - $q.G) -gt 30) {
+                  $blueN++
+                  if ($blueMinX -lt 0 -or $col -lt $blueMinX) { $blueMinX = $col }
+                  if ($col -gt $blueMaxX) { $blueMaxX = $col }
+                  if ($blueMinY -lt 0 -or $row -lt $blueMinY) { $blueMinY = $row }
+                  if ($row -gt $blueMaxY) { $blueMaxY = $row }
+                }
+              }
+            }
+            Write-Host "probe: $($s.File) is $($probe.Width)x$($probe.Height); blue x $blueMinX..$blueMaxX y $blueMinY..$blueMaxY of $blueN samples"
+            Write-Host "probe: $($s.File) columns $($samples -join ' ')"
+            $probe.Dispose()
+          }
           $measured = @{}
           foreach ($s in $shots) {
             $path = Join-Path "shots" $s.File

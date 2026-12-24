@@ -13787,7 +13787,7 @@ Object.assign(AR, {
 Object.assign(AR, {
   'Hide': 'إخفاء',
   'Premium': 'بريميوم',
-  'Too many attempts. Telegram asks you to wait {wait}.': 'محاولات كثيرة جدًا. يطلب تيليجرام الانتظار {wait}.',
+  'Too many attempts. Telegram asks you to wait {wait}.': 'محاولات كثيرة جدًا. يطلب تيليجرام منك الانتظار {wait}.',
   'Reading the current Telegram setting…': 'جارٍ قراءة إعداد تيليجرام الحالي…',
   'Sign in to manage this setting.': 'سجّل الدخول لإدارة هذا الإعداد.',
   'Could not load the Telegram setting.': 'تعذّر تحميل إعداد تيليجرام.',

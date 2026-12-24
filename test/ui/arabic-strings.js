@@ -112,31 +112,49 @@ function withoutTableCalls(line) {
   }
 }
 
+// The shapes that put a word in front of a reader without asking the table.
+// The first version of this scan knew only one of them, which is how the boot
+// screen and the chat-list banner stayed English while the check was green. The
+// three the original scan had - a quoted textContent, an aria-label and a
+// placeholder in markup - are all still here: widening a guard must not narrow
+// it, and the self-test below inserts one literal of each shape to prove it.
 const DIRECT_SHAPES = [
-  [/\.(?:textContent|innerText|placeholder|title)\s*=\s*(.*)$/, 'textContent'],
+  [/\.(?:textContent|innerText|placeholder|title)\s*=\s*(.*)$/, 'assignment'],
   [/(?<![A-Za-z0-9_$.])(?:setBootStep|showListBanner|showAttachmentTransfer|setStatus|statusLine)\s*\((.*)$/, 'helper'],
+  [/(?:aria-label|placeholder|title)="([^"]{2,})"/, 'markup'],
 ];
 
-const direct = [];
-const lines = source.split('\n');
-for (let n = 0; n < lines.length; n++) {
-  const line = lines[n];
-  if (line.trim().startsWith('//')) continue;
-  for (const [shape, where] of DIRECT_SHAPES) {
-    const m = shape.exec(line);
-    if (!m) continue;
-    // A literal on the right of === is compared, not written into the element.
-    const rest = withoutTableCalls(m[1]).replace(/[!=]==\s*'(?:[^'\\]|\\.)*'/g, 'CMP');
-    for (const lm of rest.matchAll(/['"`]((?:(?!['"`]).)*)['"`]/g)) {
-      const value = lm[1];
-      if (!/^[A-Z]/.test(value)) continue;          // code values, ids and classes are lowercase
-      if (/^[A-Z0-9 _-]+$/.test(value) && value.length < 4) continue; // initials and statuses
-      if (/[.#][A-Za-z-]+\s*[{,)]|<|>|px\b|rgba?\(|https?:|viewBox|\$\{/.test(value)) continue;
-      if (NOT_WORDS.has(value)) continue;
-      direct.push(`${where} line ${n + 1}: ${value}`);
+function proseLiterals(line) {
+  // A literal on the right of === is compared, not written into the element.
+  const rest = withoutTableCalls(line).replace(/[!=]==\s*'(?:[^'\\]|\\.)*'/g, 'CMP');
+  const out = [];
+  for (const lm of rest.matchAll(/['"`]((?:(?!['"`]).)*)['"`]/g)) {
+    const value = lm[1];
+    if (!/^[A-Z]/.test(value)) continue;          // code values, ids and classes are lowercase
+    if (/^[A-Z0-9 _-]+$/.test(value) && value.length < 4) continue; // initials and statuses
+    if (/[.#][A-Za-z-]+\s*[{,)]|<|>|px\b|rgba?\(|https?:|viewBox|\$\{/.test(value)) continue;
+    if (NOT_WORDS.has(value)) continue;
+    out.push(value);
+  }
+  return out;
+}
+
+function untranslated(source) {
+  const found = [];
+  const lines = source.split('\n');
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    if (line.trim().startsWith('//')) continue;
+    for (const [shape, where] of DIRECT_SHAPES) {
+      const m = shape.exec(line);
+      if (!m) continue;
+      for (const value of proseLiterals(m[0])) found.push(`${where} line ${n + 1}: ${value}`);
     }
   }
+  return found;
 }
+
+const direct = untranslated(source);
 
 check('every word the page writes into a label or a field asks the table',
   direct.length === 0,
@@ -156,6 +174,23 @@ check('the message sheet labels were found', mapped.length >= 5, `${mapped.lengt
 const unmapped = mapped.filter((k) => !keys.has(k));
 check('every label the message sheet asks the table for has an Arabic entry', unmapped.length === 0,
   unmapped.length ? `${unmapped.length} missing: ${unmapped.join(' | ')}` : `${mapped.length} checked`);
+
+// The guard's own test: one literal in every shape it claims to catch, and it
+// has to name each one. A guard whose test covers only the shapes it was just
+// widened for is how the aria-label case comes back.
+const SHAPE_SAMPLES = [
+  ['a quoted textContent', "x.textContent = 'Some English label';"],
+  ['a backticked textContent', 'x.textContent = `Some English label`;'],
+  ['an aria-label in markup', 'x.innerHTML = `<span aria-label="Some English label"></span>`;'],
+  ['a placeholder in markup', "x.innerHTML = '<input placeholder=\"Some English label\">';"],
+  ['a helper call', "setBootStep('Some English label');"],
+  ['a ternary in an assignment', "x.textContent = cond ? 'Some English label' : 'Another English label';"],
+  ['an || fallback', "x.textContent = err.message || 'Some English label';"],
+];
+const blind = SHAPE_SAMPLES.filter(([, snippet]) => untranslated(snippet).length === 0).map(([name]) => name);
+check('the scan names a literal in every shape it claims to catch',
+  blind.length === 0,
+  blind.length ? `blind to: ${blind.join(', ')}` : `${SHAPE_SAMPLES.length} shapes`);
 
 const failed = results.filter((r) => !r.ok);
 for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);

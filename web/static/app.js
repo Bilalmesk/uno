@@ -699,6 +699,8 @@ const AR = {
   'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
+  // Awaiting the owner's review of the Arabic; the English stands until then.
+  'One of these messages is protected and cannot be forwarded.': 'One of these messages is protected and cannot be forwarded.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
@@ -9743,6 +9745,16 @@ function startForward(msgID) {
   $('#palette-input').focus();
 }
 
+// forwardRefusal maps the core's refusals to the strings this page shows, so a
+// refusal is translated like everything else. An unknown sentence is returned
+// as it arrived rather than swallowed.
+function forwardRefusal(message) {
+  if (String(message || '') === 'One of these messages is protected and cannot be forwarded.') {
+    return t('One of these messages is protected and cannot be forwarded.');
+  }
+  return '';
+}
+
 async function doForward(view, toKey) {
   // Closing or replacing this picker retires its buttons before any await.
   if (!state.forwardID || state.forwardIDs !== view.ids || $('#overlay').hidden) return;
@@ -9776,7 +9788,10 @@ async function doForward(view, toKey) {
     if (selection && sameSelection()) stopSelect(true);
     toast(t('Forwarded') + ' to ' + peerTitle(destination.peer, t('Unnamed')));
   } catch (err) {
-    if (current()) toast(err.message, true);
+    // The core refuses a protected forward with a sentence, and it arrives as
+    // the server's English. It goes through the same table as every other
+    // string the page shows, so an Arabic window does not answer in English.
+    if (current()) toast(t(forwardRefusal(err && err.message) || err.message), true);
   } finally {
     if (selection && selectionBusy === selection) {
       selectionBusy = null;

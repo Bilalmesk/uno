@@ -31,12 +31,16 @@ jobs:
           go mod download
           if ($LASTEXITCODE -ne 0) { throw 'stub dependencies failed' }
           New-Item -ItemType Directory proof-binaries | Out-Null
-          cargo build --locked --release --features probe --manifest-path old-v080/shell/Cargo.toml --target-dir target-camera-profile
+          cargo build --locked --release --features probe --manifest-path old-v080/shell/Cargo.toml --target-dir target-camera-old
           if ($LASTEXITCODE -ne 0) { throw 'previous shell build failed' }
-          Copy-Item target-camera-profile/release/uno-shell.exe proof-binaries/old-shell.exe
-          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-camera-profile
+          Copy-Item target-camera-old/release/uno-shell.exe proof-binaries/old-shell.exe
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-camera-current
           if ($LASTEXITCODE -ne 0) { throw 'current shell build failed' }
-          Copy-Item target-camera-profile/release/uno-shell.exe proof-binaries/current-shell.exe
+          Copy-Item target-camera-current/release/uno-shell.exe proof-binaries/current-shell.exe
+          $oldHash = (Get-FileHash proof-binaries/old-shell.exe -Algorithm SHA256).Hash
+          $newHash = (Get-FileHash proof-binaries/current-shell.exe -Algorithm SHA256).Hash
+          if ($oldHash -eq $newHash) { throw 'separately built source revisions produced identical binary digests' }
+          Write-Host "W09 DistinctSourceBuilds 1"
       - name: Same profile and old-denial conditioned upgrade
         shell: pwsh
         run: |

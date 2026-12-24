@@ -15,6 +15,11 @@ function profileKey(key) {
 const state = {
   status: null,
   dialogs: [],
+  // Chats whose hidden messages the reader asked to see, and how many this chat
+  // holds out of sight. Both are views, not data: the messages stay in
+  // state.messages and only the drawing depends on them.
+  showHidden: {},
+  hiddenCount: 0,
   chatFolders: { filters: [] },
   folderAccount: null,
   peers: {},
@@ -4511,7 +4516,8 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
-  copy_text: 'Copy text', copy_image: 'Copy image' };
+  copy_text: 'Copy text', copy_image: 'Copy image',
+  hide: 'Hide on this device', unhide: 'Show this message again' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
@@ -4570,6 +4576,10 @@ function messageMenuActions(row, message) {
   // Details are facts the core already holds about this message, so the action
   // is offered for every message, including one this device only kept.
   actions.push('details');
+  // Hiding is this device's own list, so it is offered on any real message and
+  // never asks Telegram anything. A message that is only on screen because the
+  // reader asked to see the hidden ones offers the way back instead.
+  if (message.msg_id > 0 && message.msg_id <= 2147483647) actions.push(message.hidden ? 'unhide' : 'hide');
   actions.push('select');
   // Deleting your own message deletes it for everyone; another person's
   // message can only be deleted for this account. In a channel or supergroup
@@ -4923,6 +4933,8 @@ function bindMessageMenu() {
       const link = messageLinkFor(message);
       if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     }
+    if (action === 'hide') void hideMessage(message, true);
+    if (action === 'unhide') void hideMessage(message, false);
     if (action === 'delete') void deleteMessage(message.msg_id, true);
     if (action === 'delete_me') void deleteMessage(message.msg_id, false);
     if (action === 'delete_here') void deleteMessage(message.msg_id, false);
@@ -5205,6 +5217,7 @@ const chatHeaderMenuItems = {
   join_requests: ['Join requests', '<circle cx="10" cy="8" r="3"/><path d="M4 19a6 6 0 0 1 9-5.2"/><path d="M18 8v6M15 11h6"/>'],
   vault: ['Series in this channel', '<path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/>'],
   reload: ['Reload history', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'],
+  hidden: ['Show hidden messages', '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>'],
 };
 let chatHeaderMenuTarget = null;
 
@@ -5524,11 +5537,24 @@ function chatHeaderMenuModel() {
     if (chatMenuActions(entry).includes(action)) actions.push(action);
   }
   actions.push('reload');
+  // The way back to what this device is holding out of sight. It appears only
+  // when there is something to show, and its label says which way it goes.
+  if (state.hiddenCount > 0) actions.push('hidden');
   // Walking a chat all the way back to its first message only makes sense for
   // a full view of real history: not a search hit or linked post window, and
   // only when there may be more above what is loaded.
   if (!state.searchTarget && (state.hasMore || state.memFrom > 0) && !unreadJumpView) actions.push('jump_start');
   return { title, actions };
+}
+
+// toggleHiddenShown is a change of view over the same messages. The page is read
+// again because the filter runs as the page is applied, and a message the reader
+// hid is not in the list to be drawn back.
+function toggleHiddenShown() {
+  const key = state.active;
+  if (!key) return;
+  state.showHidden = { ...(state.showHidden || {}), [hiddenScope(key)]: !showHidden(key) };
+  reloadCurrentHistory();
 }
 
 function chatHeaderMenuCurrent(target) {
@@ -5568,7 +5594,12 @@ function showChatHeaderMenu(trigger, point) {
   $('#btn-chat-actions').setAttribute('aria-expanded', 'true');
   $('#chat-header-menu-actions').innerHTML = model.actions.map(action => {
     const [label, icon] = chatHeaderMenuItems[action];
-    return menuItemMarkup('data-chat-header-action', action, t(label), icon);
+    // One label carries the count of what it would show, so it is built here
+    // rather than kept in the table.
+    const text = action === 'hidden'
+      ? `${t(showHidden(state.active) ? 'Hide hidden messages again' : label)} (${state.hiddenCount})`
+      : t(label);
+    return menuItemMarkup('data-chat-header-action', action, text, icon);
   }).join('');
   menu.setAttribute('aria-label', `${t('Chat actions')}: ${model.title}`);
   menu.hidden = false;
@@ -5808,6 +5839,7 @@ function bindChatHeaderMenu() {
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
+    if (action === 'hidden') toggleHiddenShown();
     if (action === 'jump_start') void jumpToBeginning(target);
   });
   bindPopupMenuKeys(menu, restore => closeChatHeaderMenu(restore));
@@ -10061,6 +10093,33 @@ async function deleteMessage(msgID, forEveryone = true) {
   }
 }
 
+// hideMessage keeps one message out of sight on this device, or puts it back.
+// Nothing leaves the machine: the core marks the row, so the next page of the
+// same message carries the mark and the choice survives a refresh. The row
+// leaves the list here only because the list is what the reader sees; the
+// message itself is still in state.messages, which is what lets Show hidden
+// messages bring it back without another request to Telegram.
+async function hideMessage(message, hidden) {
+  const peer = message?.peer_key;
+  if (!peer || !message.msg_id) return;
+  const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
+  const current = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
+    signedInAccount() === account && !accountView.changing;
+  try {
+    const res = await api('/api/message/hide', {
+      method: 'POST', body: JSON.stringify({ peer, id: message.msg_id, hidden }),
+    });
+    if (!current()) return;
+    message.hidden = hidden;
+    state.hiddenCount = Number(res?.hidden_count) || 0;
+    if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
+    renderMessages();
+    toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
+  } catch (err) {
+    if (current()) toast(err.message, true);
+  }
+}
+
 // ---------- the message list ----------
 //
 // A chat is the one list that grows without limit: tens of thousands of
@@ -10387,11 +10446,12 @@ function messageMarkup(m, ctx) {
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup ? peerTitle(sender) : '';
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
-    html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
+        ${m.hidden ? `<span class="hidden-here-label">${esc(t('Hidden on this device'))}</span>` : ''}
         ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
@@ -11162,6 +11222,26 @@ function hiddenTimedService(message) {
     state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
 }
 
+// A hidden message is one this device keeps and does not show. The list belongs
+// to this device alone - Telegram is never told - so showing it again is a
+// change of view, not a request, and the message is still in state.messages
+// either way.
+//
+// The view is keyed by account and chat together. Two accounts are two separate
+// Telegrams and can hold the same peer key, so showing the hidden ones in one
+// account must not show them in the other.
+function hiddenScope(peerKey) {
+  return `${signedInAccount()}|${peerKey}`;
+}
+
+function showHidden(peerKey) {
+  return !!state.showHidden?.[hiddenScope(peerKey)];
+}
+
+function hiddenHere(message) {
+  return message?.hidden === true && !showHidden(message.peer_key);
+}
+
 // Apply a history snapshot with the events that arrived while it was in flight.
 // A quoted message belongs to one account and one chat: message ids are only
 // unique inside a chat, and two accounts are two separate Telegrams. The scope
@@ -11205,7 +11285,15 @@ function applyHistory(key, data, changes) {
   // answers alone left the messages of a page for another chat drawn into the
   // chat the reader is looking at.
   if (key !== state.active) return;
-  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m)).map((m) => [m.msg_id, m]));
+  // A deliberate jump - a linked post, a search hit - asks for one message by
+  // name, so that message is kept even when this device hides it, and the row
+  // says so. Everything else hidden stays out of the page.
+  const aimed = Number(state.searchTarget) || 0;
+  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m) &&
+    (!hiddenHere(m) || (aimed > 0 && m.msg_id === aimed))).map((m) => [m.msg_id, m]));
+  // How many messages this device holds out of sight here, so the header menu
+  // can offer them back without a second request.
+  state.hiddenCount = Number(data.hidden_count) || 0;
   for (const change of changes) {
     if (change.message) {
       if (hiddenTimedService(change.message)) continue;
@@ -11648,7 +11736,8 @@ async function loadOlder() {
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
     const older = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && pending.deleted.get(m.msg_id) !== false)
+        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && !hiddenHere(m) &&
+        pending.deleted.get(m.msg_id) !== false)
       .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
       .sort((a, b) => a.msg_id - b.msg_id);
     const peers = data.peers || {};
@@ -11799,7 +11888,7 @@ async function loadNewer() {
     const known = new Set(state.messages.map((m) => m.msg_id));
     const newer = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > newest &&
-        !hiddenTimedService(m) && !known.has(m.msg_id))
+        !hiddenTimedService(m) && !hiddenHere(m) && !known.has(m.msg_id))
       .sort((a, b) => a.msg_id - b.msg_id);
     state.loadingNewer = false;
     // A newer page brings quotes too, in the same shape as every other page.
@@ -13979,6 +14068,12 @@ Object.assign(AR, {
 // waits on a reader's eye; nothing else about them is new.
 Object.assign(AR, {
   'Hide': 'إخفاء',
+  'Hide on this device': 'إخفاء على هذا الجهاز',
+  'Show this message again': 'إظهار هذه الرسالة مجددًا',
+  'Hidden on this device': 'مخفية على هذا الجهاز',
+  'Shown again': 'أُظهرت مجددًا',
+  'Show hidden messages': 'إظهار الرسائل المخفية',
+  'Hide hidden messages again': 'إخفاء الرسائل المخفية مجددًا',
   'Premium': 'بريميوم',
   'Too many attempts. Telegram asks you to wait {wait}.': 'محاولات كثيرة جدًا. يطلب تيليجرام منك الانتظار {wait}.',
   'Reading the current Telegram setting…': 'جارٍ قراءة إعداد تيليجرام الحالي…',

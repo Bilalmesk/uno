@@ -1,0 +1,34 @@
+name: Native viewer file-effect fixture (proof only)
+on:
+  push:
+    branches: [dot/native-protection-save-proof]
+permissions:
+  contents: read
+jobs:
+  viewer-save:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Parse fixture
+        run: python -m py_compile test/windows/protection-proof/viewer_save_probe.py
+      - name: Build instrumented shell and test actual viewer download
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-viewer-save-proof
+          if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
+          python test/windows/protection-proof/viewer_save_probe.py --root $PWD --shell (Join-Path $PWD 'target-viewer-save-proof/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/native-viewer-save --execute
+          if ($LASTEXITCODE -ne 0) { throw 'actual viewer-save proof failed; inspect fixed markers' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-viewer-save-proof
+          path: out/native-viewer-save/viewer-save-proof.json
+          if-no-files-found: warn
+          retention-days: 7

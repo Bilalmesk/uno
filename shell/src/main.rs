@@ -1465,6 +1465,7 @@ fn main() {
                     if close_document(request.uri(), &expected)
                         && (1..(1_i64 << 53)).contains(&id)
                         && value.get("method").and_then(|v| v.as_str()) == Some("POST") {
+                        log_line("W10 probe route accepted");
                         let _ = shell_proxy.send_event(UserEvent::ProbeTrayFocusShow);
                         let _ = shell_proxy.send_event(UserEvent::Eval(format!("window.__unoReply({id}, 200, {{\"ok\":true}});")));
                     }

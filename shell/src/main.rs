@@ -1710,6 +1710,10 @@ fn main() {
         .with_title("Uno menu")
         .with_decorations(false)
         .with_visible(false)
+        // A window that takes the focus at startup would take it from the
+        // window the person is looking at, and the close prompt only asks when
+        // the app is in front.
+        .with_focused(false)
         .with_resizable(false)
         .with_always_on_top(true)
         .with_inner_size(tao::dpi::LogicalSize::new(TRAY_MENU_WIDTH, TRAY_MENU_HEIGHT))

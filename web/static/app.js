@@ -697,7 +697,9 @@ const AR = {
   'Opens in your browser': 'يُفتح في المتصفح',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'Nothing to paste': 'لا شيء للصقه',
-  'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
+  'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
+  'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
+  'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -4527,17 +4529,16 @@ function messageLinkFor(message) {
 
 function messageMenuActions(row, message) {
   const actions = ['reply', 'react', 'forward'];
-  // A photo carries the one action a photo has that is not the clipboard:
-  // saving it to a file. It already exists on the hover pill; the menu is where
-  // a person looks for it.
-  if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
-  // A protected message may be shown but not copied out, so the clipboard
-  // actions exist only where the message is not protected. The flag comes from
-  // the core with the message; the page does not decide it and cannot invent it.
-  // What this controls is what our menu offers - content that is already
-  // rendered can always be captured another way, and this is not a guarantee
-  // against that.
-  if (message.protected !== true) {
+  // Anything that takes bytes out of the app - copying text, copying a picture,
+  // saving one - is offered unless the core has said this message is protected.
+  // Offering it on an unknown is deliberate: the core is asked when the action
+  // is used, and that answer is what authorises it. Hiding the action would mean
+  // a person could never ask about a message the app has not refreshed yet.
+  //
+  // What this controls is what our menu offers. Content already rendered can be
+  // captured another way, and none of this is a guarantee against that.
+  if (message.noforwards !== 'protected') {
+    if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
   }
@@ -4758,16 +4759,11 @@ function bindMessageMenu() {
     }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'forward') startForward(message.msg_id);
-    if (action === 'save_media') {
-      const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
-      saveDataImage(src, message.msg_id);
-    }
-    if (action === 'copy_text' && message.protected !== true) {
-      navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
-    }
-    if (action === 'copy_image' && message.protected !== true) {
-      const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
-      copyDataImage(src);
+    // Every export asks the core at the moment it is used, not when the menu was
+    // built: the answer can be stale, and a button offered a second ago is not
+    // permission now.
+    if (action === 'save_media' || action === 'copy_text' || action === 'copy_image') {
+      void exportWithPermission(message, action, target.row);
     }
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
@@ -8775,7 +8771,7 @@ function bubbleContent(m) {
     // Only single, known-size portrait photos can opt into the Cinema card.
     // This is layout only: use the original preview/viewer and its identity.
     cinemaPhoto = m.media_kind === 'photo' && hasCaption && !m.ttl && !m.deleted &&
-      !m.noforwards && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
+      m.noforwards === 'allowed' && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
       Number.isSafeInteger(geometry.w) && Number.isSafeInteger(geometry.h) && geometry.w > 0 && geometry.h > geometry.w;
     if (cinemaPhoto) html += '<div class="cinema-photo"><div class="cinema-photo-layout">';
     html += inlineImage(m, m.media_kind);
@@ -9670,7 +9666,7 @@ async function doForward(view, toKey) {
   if (!current()) return;
   if (!destination || toKey === from || !sameSelection() || selected.size !== ids.length ||
       messages.length !== ids.length || messages.some((m, i) => !selectableMessage(m) ||
-        m.msg_id !== ids[i] || m.msg_id > 2147483647 || m.ttl || m.noforwards || m.media_kind === 'service')) {
+        m.msg_id !== ids[i] || m.msg_id > 2147483647 || m.ttl || m.media_kind === 'service')) {
     toast(t('Select a message first'), true);
     return;
   }
@@ -10151,7 +10147,7 @@ function messageMarkup(m, ctx) {
           ${msgActionButton('react', 'Add a reaction')}
           ${msgActionButton('reply', 'Reply')}
           ${msgActionButton('forward', 'Forward')}
-          ${m.text && m.protected !== true ? msgActionButton('copy', 'Copy text') : ''}
+          ${m.text && m.noforwards !== 'protected' ? msgActionButton('copy', 'Copy text') : ''}
           <span class="msg-act-sep" aria-hidden="true"></span>
           ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
@@ -17150,7 +17146,7 @@ function currentViewerMessage(target) {
   return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
     m.media_kind === target.kind && m.media_json === target.media &&
     (target.kind !== 'photo' || String(m.photo_revision || '') === target.revision) &&
-    !!m.ttl === target.ttl && !!m.deleted === target.deleted && !!m.noforwards === target.noforwards);
+    !!m.ttl === target.ttl && !!m.deleted === target.deleted && m.noforwards === target.noforwards);
 }
 
 function viewerTargetFor(m) {
@@ -17158,7 +17154,7 @@ function viewerTargetFor(m) {
     // Which picture this is, as the core stamped it. A photo the core could not
     // stamp has none, and is fetched the way it always was.
     revision: m.media_kind === 'photo' ? String(m.photo_revision || '') : '',
-    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted, noforwards: !!m.noforwards };
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted, noforwards: m.noforwards };
 }
 
 // Only a still image the full-size viewer can draw belongs in the run: a video
@@ -17173,7 +17169,7 @@ function viewerImage(m, info = mediaInfoOf(m)) {
 // chat holds them. A one-time, removed or no-forwards item is left out because
 // it needs its own opener, not because it is not a picture.
 function viewerCanNavigate(m) {
-  if (!m || m.ttl || m.deleted || m.noforwards ||
+  if (!m || m.ttl || m.deleted || m.noforwards === 'protected' ||
       !Number.isSafeInteger(m.msg_id) || m.msg_id <= 0 || m.msg_id > 2147483647) return false;
   return viewerImage(m);
 }
@@ -17299,7 +17295,7 @@ function openViewer(m) {
 // Only borrow a decoded thumbnail that was served for this exact account and
 // photo revision. Old rows without a photo stamp still open directly at full size.
 function viewerPhotoPreview(target) {
-  if (target.kind !== 'photo' || !target.revision || target.ttl || target.deleted || target.noforwards) return '';
+  if (target.kind !== 'photo' || !target.revision || target.ttl || target.deleted || target.noforwards === 'protected') return '';
   const node = $(`#messages .msg[data-id="${target.id}"] .shot[data-state="ready"] img[data-media]`);
   if (!node || node.hidden || !node.complete || !node.naturalWidth || node.dataset.photoScope !== target.scope ||
       node.dataset.media !== viewerMediaPath(target.peer, target.id, true, target.revision)) return '';
@@ -17839,6 +17835,48 @@ async function surfaceMenuAction(action) {
 
 // A picture the page already holds as bytes is saved from those bytes; nothing
 // is fetched to save it.
+// messageProtection asks the core whether this message may leave the app. The
+// answer is the core's, not the page's: the page does not decide, cannot invent
+// it, and treats anything it does not understand as unknown. Unknown withholds.
+async function messageProtection(message) {
+  const unknown = { state: 'unknown', reason: t('Could not check whether this message may be copied.') };
+  try {
+    const res = await fetch('/api/message-protection', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peer: message.peer_key, msg_id: message.msg_id }),
+    });
+    if (!res.ok) return unknown;
+    const body = await res.json();
+    const state = body && body.state;
+    if (state !== 'allowed' && state !== 'protected' && state !== 'unknown') return unknown;
+    // Keep the page's own copy honest, so the next menu built for this row does
+    // not have to ask again and cannot offer what the core has just refused.
+    message.noforwards = state;
+    return { state, reason: (body && body.reason) || '' };
+  } catch (err) {
+    return unknown;
+  }
+}
+
+// exportWithPermission is the only way text or a picture leaves the app. The
+// check happens here, when the action is used, rather than when the menu was
+// offered: a menu built before the answer arrived, or before the message
+// changed, must not act on what it was told then.
+async function exportWithPermission(message, action, row) {
+  const verdict = await messageProtection(message);
+  if (verdict.state !== 'allowed') {
+    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    return;
+  }
+  const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
+  if (action === 'copy_text') {
+    navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    return;
+  }
+  if (action === 'copy_image') { copyDataImage(src); return; }
+  if (action === 'save_media') { saveDataImage(src, message.msg_id); }
+}
+
 // copyDataImage puts a photo's bytes on the clipboard as an image. The page
 // already holds them - the picture is what it is showing - so this is the same
 // source Save image uses, handed to the clipboard instead of to a download.

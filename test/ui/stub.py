@@ -186,9 +186,12 @@ ANIM_MESSAGES = MESSAGES + [
 # clipboard actions follow the flag rather than the message kind.
 PROTECTED_MESSAGES = MESSAGES[:3] + [
   msg(501, now-60, "an ordinary line anyone may copy"),
-  {**msg(502, now-50, "this one must not be copied out"), "protected": True},
+  {**msg(502, now-50, "this one must not be copied out"), "noforwards": "protected"},
   msg(503, now-40, "", kind="photo", mj='{"w": 320, "h": 200}'),
-  {**msg(504, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'), "protected": True},
+  {**msg(504, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'), "noforwards": "protected"},
+  # Never answered: the core says unknown once and allowed afterwards, so a test
+  # can show that the action waits for the answer rather than guessing.
+  {**msg(505, now-20, "the app has not checked this one yet"), "noforwards": "unknown"},
 ]
 
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
@@ -1101,6 +1104,27 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/message-protection':
+            # The core answers whether a message may leave the app. Here it
+            # answers from the fixture's own state, and it answers twice for the
+            # unknown one so a test can show that unknown withholds and that the
+            # same request succeeds once the answer has been refreshed.
+            body = json.loads(raw or b'{}')
+            msg_id = str(body.get('msg_id', ''))
+            protected = {'502', '504'}
+            if MODE != 'app-protected':
+                return self._json({"state": "allowed"})
+            if msg_id == '505':
+                seen = STATS.setdefault("protection_asked", [])
+                seen.append(msg_id)
+                if seen.count(msg_id) == 1:
+                    return self._json({"state": "unknown",
+                                       "reason": "The app has not checked this message yet."})
+                return self._json({"state": "allowed"})
+            if msg_id in protected:
+                return self._json({"state": "protected",
+                                   "reason": "This message is protected and cannot be copied."})
+            return self._json({"state": "allowed"})
         if route == '/api/read-partial' and MODE == 'app-unread':
             body = json.loads(raw or b'{}')
             STATS.setdefault("partial_reads", []).append(body)

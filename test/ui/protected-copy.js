@@ -1,14 +1,13 @@
 const puppeteer = require('puppeteer-core');
 
-// A protected message may be shown but not copied out. Telegram says which
-// messages those are and the core carries the flag to the page, so what this
-// checks is the withholding itself: the clipboard actions follow the flag, not
-// the message kind. Copy image is back for an ordinary photo and absent on a
-// protected one; Copy text is the same; Save image is untouched and still goes
-// through the core, which refuses it for a protected message on its own.
+// A message Telegram marks as protected may be shown but must not be copied
+// out, and the core - not the page - is what says which messages those are. So
+// this checks the effect rather than the menu: the clipboard and the download
+// are watched, and the assertions are that nothing reached them for a protected
+// message and that something did for an ordinary one.
 //
-// This is a check on what our menu offers. It is not a claim that a rendered
-// picture cannot be captured another way, which no page can prevent.
+// The positive cases are the point of the file. A test that only proves nothing
+// was copied also passes when the feature is switched off entirely.
 const TARGET = process.argv[2] || 'http://127.0.0.1:8951/#peer=user:1';
 const results = [];
 function check(name, ok, detail) { results.push({ name, ok, detail: detail || '' }); }
@@ -23,12 +22,42 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
+
+  // Watches are installed before any page script runs, so nothing can copy or
+  // download between the page starting and the spies being in place.
+  await page.evaluateOnNewDocument(() => {
+    window.__textCopies = [];
+    window.__imageCopies = 0;
+    window.__downloads = 0;
+    window.__toasts = [];
+    const clipboard = navigator.clipboard || {};
+    clipboard.writeText = (text) => { window.__textCopies.push(String(text)); return Promise.resolve(); };
+    clipboard.write = (items) => { window.__imageCopies += 1; return Promise.resolve(); };
+    navigator.clipboard = clipboard;
+    window.ClipboardItem = window.ClipboardItem || function (parts) { this.parts = parts; };
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute('download')) { window.__downloads += 1; return; }
+      return click.call(this);
+    };
+    const toast = window.toast;
+    if (typeof toast === 'function') window.toast = toast;
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && /toast/i.test(node.className || '')) window.__toasts.push(node.textContent || '');
+        }
+      }
+    });
+    document.addEventListener('DOMContentLoaded', () => observer.observe(document.body, { childList: true, subtree: true }));
+  });
+
   await page.goto(TARGET, { waitUntil: 'networkidle2' });
   await page.waitForSelector('#messages .msg');
 
   const row = (id) => `#messages .msg[data-id="${id}"]`;
 
-  async function menuActions(id) {
+  async function useAction(id, action) {
     await page.evaluate((sel) => {
       const el = document.querySelector(sel);
       if (el) el.scrollIntoView({ block: 'center' });
@@ -36,45 +65,72 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.hover(row(id));
     await sleep(120);
     const button = await page.$(`${row(id)} .msg-actions [data-act="menu"], ${row(id)} .msg-more`);
-    if (!button) return null;
+    if (!button) return { opened: false, actions: [] };
     await button.click();
     try {
       await page.waitForSelector('#message-menu:not([hidden])', { timeout: 5000 });
     } catch (err) {
-      return null;
+      return { opened: false, actions: [] };
     }
     const actions = await page.evaluate(() => Array.from(document.querySelectorAll('#message-menu [data-message-menu-action]'))
       .map((b) => b.dataset.messageMenuAction));
+    const item = await page.$(`#message-menu [data-message-menu-action="${action}"]`);
+    if (item) { await item.click(); await sleep(600); }
     await page.keyboard.press('Escape');
     await sleep(150);
-    return actions;
+    return { opened: true, actions, clicked: Boolean(item) };
   }
 
-  // The hover pill carries Copy text directly; it has to follow the same flag.
-  async function pillCopy(id) {
-    await page.hover(row(id));
-    await sleep(120);
-    return page.evaluate((sel) => Boolean(document.querySelector(`${sel} .msg-actions [data-act="copy"]`)), row(id));
-  }
+  const spies = () => page.evaluate(() => ({ texts: window.__textCopies, images: window.__imageCopies, downloads: window.__downloads, toasts: window.__toasts }));
 
-  const plain = await menuActions(501);
-  check('an ordinary message offers Copy text', Boolean(plain) && plain.includes('copy_text'), JSON.stringify(plain));
-  check('an ordinary text message has no Copy image', Boolean(plain) && !plain.includes('copy_image'), JSON.stringify(plain));
+  // An ordinary message: the copy happens.
+  await useAction(501, 'copy_text');
+  let seen = await spies();
+  check('an ordinary message reaches the clipboard', seen.texts.some((v) => v.includes('an ordinary line')),
+    JSON.stringify(seen.texts));
 
-  const protectedText = await menuActions(502);
-  check('a protected message withholds Copy text', Boolean(protectedText) && !protectedText.includes('copy_text'), JSON.stringify(protectedText));
-  check('a protected message withholds Copy image', Boolean(protectedText) && !protectedText.includes('copy_image'), JSON.stringify(protectedText));
+  // A protected message: the action is not offered, and nothing reaches the clipboard.
+  const protectedMenu = await useAction(502, 'copy_text');
+  check('a protected message withholds Copy text from the menu', protectedMenu.opened && !protectedMenu.actions.includes('copy_text'),
+    JSON.stringify(protectedMenu.actions));
+  check('a protected message withholds Copy image from the menu', !protectedMenu.actions.includes('copy_image'),
+    JSON.stringify(protectedMenu.actions));
+  seen = await spies();
+  check('nothing was copied for the protected message', seen.texts.length === 1 && seen.images === 0,
+    JSON.stringify(seen));
 
-  const photo = await menuActions(503);
-  check('an ordinary photo offers Copy image', Boolean(photo) && photo.includes('copy_image'), JSON.stringify(photo));
-  check('an ordinary photo still offers Save image', Boolean(photo) && photo.includes('save_media'), JSON.stringify(photo));
+  // An ordinary photo: the picture is copied, and saving it downloads a file.
+  await useAction(503, 'copy_image');
+  seen = await spies();
+  check('an ordinary photo is copied to the clipboard', seen.images === 1, JSON.stringify(seen));
+  await useAction(503, 'save_media');
+  seen = await spies();
+  check('an ordinary photo saves to a file', seen.downloads === 1, JSON.stringify(seen));
 
-  const protectedPhoto = await menuActions(504);
-  check('a protected photo withholds Copy image', Boolean(protectedPhoto) && !protectedPhoto.includes('copy_image'), JSON.stringify(protectedPhoto));
-  check('a protected photo still offers Save image, which the core refuses', Boolean(protectedPhoto) && protectedPhoto.includes('save_media'), JSON.stringify(protectedPhoto));
+  // A protected photo: neither happens.
+  const protectedPhoto = await useAction(504, 'save_media');
+  check('a protected photo withholds Copy image from the menu', !protectedPhoto.actions.includes('copy_image'),
+    JSON.stringify(protectedPhoto.actions));
+  seen = await spies();
+  check('a protected photo copies nothing and saves nothing', seen.images === 1 && seen.downloads === 1,
+    JSON.stringify(seen));
 
-  check('the pill offers Copy text on an ordinary message', await pillCopy(501));
-  check('the pill withholds Copy text on a protected message', !(await pillCopy(502)));
+  // Unknown: the first use is withheld because the core has not answered yet,
+  // and the same action succeeds once it has. Both halves matter - the first
+  // proves unknown does not open the gate, the second proves it is not simply
+  // switched off for this message.
+  const unknownMenu = await useAction(505, 'copy_text');
+  check('an unknown message still offers the action, so it can be asked about',
+    unknownMenu.actions.includes('copy_text'), JSON.stringify(unknownMenu.actions));
+  seen = await spies();
+  check('the first use of an unknown message copies nothing', !seen.texts.some((v) => v.includes('not checked this one')),
+    JSON.stringify(seen.texts));
+  check('and says why rather than failing silently',
+    seen.toasts.some((v) => /not checked|protected|could not check/i.test(v)), JSON.stringify(seen.toasts));
+  await useAction(505, 'copy_text');
+  seen = await spies();
+  check('the same action succeeds once the core has answered',
+    seen.texts.some((v) => v.includes('not checked this one')), JSON.stringify(seen.texts));
 
   check('the page logged no errors', errors.length === 0, JSON.stringify(errors.slice(0, 3)));
 

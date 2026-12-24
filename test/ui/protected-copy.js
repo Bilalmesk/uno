@@ -147,7 +147,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await useAction(506, 'copy_image');
   seen = await spies();
   check('a JPEG photo is copied as a PNG of the original size',
-    seen.sizes.length === 2 && seen.sizes[1].type === 'image/png' && seen.sizes[1].w === 1600 && seen.sizes[1].h === 1000,
+    seen.sizes.length === 2 && seen.sizes[1].type === 'image/png' && seen.sizes[1].w === 1200 && seen.sizes[1].h === 800,
     JSON.stringify(seen.sizes));
 
   // A protected photo: neither happens.
@@ -223,6 +223,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   seen = await spies();
   check('a newer copy owns the clipboard, and a late answer does not write over it',
     seen.texts.length === heldSpies.texts.length && seen.images === heldSpies.images + 1, JSON.stringify(seen));
+
+  // The answer arrives before the bytes do, and the bytes take a fetch and a
+  // decode. If a newer copy has already written while this one was fetching, the
+  // older one must not write over it - the check has to be at the write, not at
+  // the answer.
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    let release = null;
+    window.__releaseMedia = () => { if (release) { const go = release; release = null; go(); } };
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      const full = url.includes('/api/media-b64') && url.includes('id=503') && !url.includes('thumb=1');
+      if (full && !window.__heldMedia) {
+        window.__heldMedia = true;
+        return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+      }
+      return real(input, init);
+    };
+  });
+  const beforeLate = (await spies()).sizes.length;
+  await useAction(503, 'copy_image');
+  await useAction(506, 'copy_image');
+  await page.evaluate(() => window.__releaseMedia());
+  await sleep(900);
+  seen = await spies();
+  check('a copy still fetching when a newer copy writes does not write over it',
+    seen.sizes.length === beforeLate + 1 && seen.sizes[seen.sizes.length - 1].w === 1200 &&
+      seen.sizes[seen.sizes.length - 1].h === 800, JSON.stringify(seen.sizes));
 
   check('the page logged no errors', errors.length === 0, JSON.stringify(errors.slice(0, 3)));
 

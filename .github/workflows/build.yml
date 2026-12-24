@@ -1700,9 +1700,14 @@ jobs:
           }
           function Measure-Mirror($path, $x, $y, $w, $h) {
             $full = [System.Drawing.Bitmap]::FromFile($path)
+            # Inset by the window's own frame: the title bar is about 32 px and the
+            # border a few, and a frame sampled at the edges is what made the first
+            # run report a seam at column 0. What is measured is the page inside.
+            $insetX = 10; $insetTop = 40; $insetBottom = 12
+            $w = $w - 2 * $insetX; $h = $h - $insetTop - $insetBottom
             $bmp = New-Object System.Drawing.Bitmap $w, $h
             $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), (New-Object System.Drawing.Rectangle $x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
+            $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), (New-Object System.Drawing.Rectangle ($x + $insetX), ($y + $insetTop), $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
             $g.Dispose(); $full.Dispose()
             $y0 = [int]($h * 0.20); $y1 = [int]($h * 0.80)
             # The seam is the first column whose colour differs from the leftmost
@@ -1714,8 +1719,12 @@ jobs:
             for ($col = 2; $col -lt $w; $col++) {
               if ((Dominant $bmp $col $y0 $y1) -ne $chat) { $boundary = $col; break }
             }
-            # A seam in the last few columns is the window's own edge, not a panel.
-            if ($boundary -gt ($w - 8)) { $boundary = 0 }
+            # A seam only counts as a panel edge when it falls where a panel edge
+            # can fall: past the conversation's share of the window and short of
+            # its own right edge. Anything else is a bubble, a border or the
+            # window's frame, and the layout it belongs to is a conversation with
+            # no panel at all.
+            if ($boundary -lt [int]($w * 0.30) -or $boundary -gt [int]($w * 0.85)) { $boundary = 0 }
             $pane = $w
             if ($boundary -gt 0) { $pane = $boundary }
             $sendSum = 0; $sendN = 0; $darkMax = -1

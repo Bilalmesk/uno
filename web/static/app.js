@@ -11163,6 +11163,38 @@ function hiddenTimedService(message) {
 }
 
 // Apply a history snapshot with the events that arrived while it was in flight.
+// Quoted-message answers are kept under the chat they belong to. A message id
+// only means something inside its chat, so two chats' message 10 are two
+// different messages and must never share an entry.
+function mergeReplyPreviews(key, replies) {
+  if (!key || !replies) return false;
+  const current = state.replies?.[key] || {};
+  let changed = false;
+  const next = { ...current };
+  for (const [id, preview] of Object.entries(replies)) {
+    if (JSON.stringify(current[id]) === JSON.stringify(preview)) continue;
+    next[id] = preview;
+    changed = true;
+  }
+  if (changed) state.replies = { ...(state.replies || {}), [key]: next };
+  return changed;
+}
+
+// The answers are only ever read for a quote on screen, so the map is held to
+// the messages the page still has rather than growing with every page read.
+function pruneReplyPreviews(key, messages) {
+  const current = state.replies?.[key];
+  if (!current) return;
+  const wanted = new Set(messages.filter((m) => m.reply_to).map((m) => m.reply_to));
+  const next = {};
+  for (const [id, preview] of Object.entries(current)) {
+    if (wanted.has(Number(id))) next[id] = preview;
+  }
+  if (Object.keys(next).length !== Object.keys(current).length) {
+    state.replies = { ...state.replies, [key]: next };
+  }
+}
+
 function applyHistory(key, data, changes) {
   const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m)).map((m) => [m.msg_id, m]));
   for (const change of changes) {
@@ -11198,14 +11230,14 @@ function applyHistory(key, data, changes) {
   // the quote never asks for a message the app has. A message id is only unique
   // inside its chat, so the answers are kept under the chat they belong to:
   // keyed by id alone, two chats' message 10 would be the same entry.
-  const chatReplies = { ...(state.replies?.[key] || {}), ...(data.replies || {}) };
-  state.replies = { ...(state.replies || {}), [key]: chatReplies };
-  const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
+  const repliesChanged = mergeReplyPreviews(key, data.replies);
+  const changed = repliesChanged || JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
       JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
   const wasEmpty = state.messages.length === 0;
   state.messages = messages;
+  pruneReplyPreviews(key, messages);
   state.readInbox = inbox;
   state.readInboxKnown = inboxKnown;
   for (const [key, peer] of Object.entries(peers)) {
@@ -11614,6 +11646,10 @@ async function loadOlder() {
       if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
     }
     rememberPeers(peers);
+    // An older page brings quotes too, and the core answered them in the same
+    // shape as the first page: without this the previews only ever arrive with
+    // the initial history.
+    mergeReplyPreviews(key, data.replies);
     if (next !== null) {
       state.historyBefore = next;
       state.hasMore = next > 0;

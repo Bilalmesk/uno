@@ -694,9 +694,13 @@ for key in sorted(FROZEN_JOBS):
                 NORMAL_CALLS_ACTIVATION_MARKER not in base_jobs[key] and
                 NORMAL_CALLS_ACTIVATION_MARKER in draft_jobs[key]):
             previous = normalised(base_jobs[key])
-            assert previous.count(NORMAL_CALLS_OLD_BLOCK) == 1, (
+            # Job parser removes trailing newlines. Match the exact block
+            # without its final newline, preserving all surrounding bytes.
+            old_marker_block = NORMAL_CALLS_OLD_BLOCK.rstrip(b"\n")
+            new_marker_block = NORMAL_CALLS_NEW_BLOCK.rstrip(b"\n")
+            assert previous.count(old_marker_block) == 1, (
                 "the normal call transition did not start from the exact held marker block")
-            expected = previous.replace(NORMAL_CALLS_OLD_BLOCK, NORMAL_CALLS_NEW_BLOCK, 1)
+            expected = previous.replace(old_marker_block, new_marker_block, 1)
             assert normalised(draft_jobs[key]) == expected, (
                 "the frozen Windows job changed more than the reviewed normal call marker transition")
             print("The Windows job is frozen; only the reviewed normal call marker transition is allowed.")

@@ -79,28 +79,82 @@ check('the quote header and the self name ask the table for "You"', !bareYou,
 // way: eight English strings in an Arabic interface, every one of them a literal
 // with no t() around it.
 //
-// This reads the source for those three shapes and fails on a literal that is
-// not asking the table. A handful of values are not words and are listed
-// instead of translated.
+// The first version of this scan only saw a literal that was the whole of
+// `textContent = '...'`, and the boot screen walked past it: `setBootStep('
+// Starting the core...')` is a helper, the chat-list banner picks between two
+// literals with a ternary, and the settings status lines fall back with `||`.
+// "Starting the core..." therefore sat in English in every Arabic window, at
+// every launch, with this check green. So the scan now blanks out each t(...)
+// span first and then reads every literal that is left in the shapes that reach
+// an element, including backticked ones and the two display helpers.
 const NOT_WORDS = new Set([
   '0:00',   // a clock, written the same in every language
   '✓✓',     // a read receipt
-  'Premium', // the product name Telegram uses
 ]);
 
-const direct = [];
-for (const [pattern, where] of [
-  [/\.textContent\s*=\s*'((?:[^'\\]|\\.){2,})'/g, 'textContent'],
-  [/aria-label="((?:[^"$]|\$\{[^}]*\}){2,})"/g, 'aria-label'],
-  [/placeholder="([^"]{2,})"/g, 'placeholder'],
-]) {
-  for (const m of source.matchAll(pattern)) {
-    const value = m[1];
-    if (value.includes('${t(') || value.includes('${esc(t(')) continue;
-    if (NOT_WORDS.has(value)) continue;
-    direct.push(`${where}: ${value}`);
+// Everything between the opening paren of a t( and its matching close is the
+// table's business, not this scan's.
+function withoutTableCalls(line) {
+  let out = '', i = 0;
+  for (;;) {
+    const at = line.slice(i).search(/(?<![A-Za-z0-9_$.])t\(/);
+    if (at < 0) { out += line.slice(i); return out; }
+    const start = i + at;
+    out += line.slice(i, start);
+    let j = start + 2, depth = 1;
+    while (j < line.length && depth) {
+      if (line[j] === '(') depth++;
+      else if (line[j] === ')') depth--;
+      j++;
+    }
+    out += 'TSPAN';
+    i = j;
   }
 }
+
+// The shapes that put a word in front of a reader without asking the table.
+// The first version of this scan knew only one of them, which is how the boot
+// screen and the chat-list banner stayed English while the check was green. The
+// three the original scan had - a quoted textContent, an aria-label and a
+// placeholder in markup - are all still here: widening a guard must not narrow
+// it, and the self-test below inserts one literal of each shape to prove it.
+const DIRECT_SHAPES = [
+  [/\.(?:textContent|innerText|placeholder|title)\s*=\s*(.*)$/, 'assignment'],
+  [/(?<![A-Za-z0-9_$.])(?:setBootStep|showListBanner|showAttachmentTransfer|setStatus|statusLine)\s*\((.*)$/, 'helper'],
+  [/(?:aria-label|placeholder|title)="([^"]{2,})"/, 'markup'],
+];
+
+function proseLiterals(line) {
+  // A literal on the right of === is compared, not written into the element.
+  const rest = withoutTableCalls(line).replace(/[!=]==\s*'(?:[^'\\]|\\.)*'/g, 'CMP');
+  const out = [];
+  for (const lm of rest.matchAll(/['"`]((?:(?!['"`]).)*)['"`]/g)) {
+    const value = lm[1];
+    if (!/^[A-Z]/.test(value)) continue;          // code values, ids and classes are lowercase
+    if (/^[A-Z0-9 _-]+$/.test(value) && value.length < 4) continue; // initials and statuses
+    if (/[.#][A-Za-z-]+\s*[{,)]|<|>|px\b|rgba?\(|https?:|viewBox|\$\{/.test(value)) continue;
+    if (NOT_WORDS.has(value)) continue;
+    out.push(value);
+  }
+  return out;
+}
+
+function untranslated(source) {
+  const found = [];
+  const lines = source.split('\n');
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    if (line.trim().startsWith('//')) continue;
+    for (const [shape, where] of DIRECT_SHAPES) {
+      const m = shape.exec(line);
+      if (!m) continue;
+      for (const value of proseLiterals(m[0])) found.push(`${where} line ${n + 1}: ${value}`);
+    }
+  }
+  return found;
+}
+
+const direct = untranslated(source);
 
 check('every word the page writes into a label or a field asks the table',
   direct.length === 0,
@@ -120,6 +174,23 @@ check('the message sheet labels were found', mapped.length >= 5, `${mapped.lengt
 const unmapped = mapped.filter((k) => !keys.has(k));
 check('every label the message sheet asks the table for has an Arabic entry', unmapped.length === 0,
   unmapped.length ? `${unmapped.length} missing: ${unmapped.join(' | ')}` : `${mapped.length} checked`);
+
+// The guard's own test: one literal in every shape it claims to catch, and it
+// has to name each one. A guard whose test covers only the shapes it was just
+// widened for is how the aria-label case comes back.
+const SHAPE_SAMPLES = [
+  ['a quoted textContent', "x.textContent = 'Some English label';"],
+  ['a backticked textContent', 'x.textContent = `Some English label`;'],
+  ['an aria-label in markup', 'x.innerHTML = `<span aria-label="Some English label"></span>`;'],
+  ['a placeholder in markup', "x.innerHTML = '<input placeholder=\"Some English label\">';"],
+  ['a helper call', "setBootStep('Some English label');"],
+  ['a ternary in an assignment', "x.textContent = cond ? 'Some English label' : 'Another English label';"],
+  ['an || fallback', "x.textContent = err.message || 'Some English label';"],
+];
+const blind = SHAPE_SAMPLES.filter(([, snippet]) => untranslated(snippet).length === 0).map(([name]) => name);
+check('the scan names a literal in every shape it claims to catch',
+  blind.length === 0,
+  blind.length ? `blind to: ${blind.join(', ')}` : `${SHAPE_SAMPLES.length} shapes`);
 
 const failed = results.filter((r) => !r.ok);
 for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);

@@ -43,6 +43,13 @@ func main() {
 	send := func(id int64, body any) { reply(id, 200, body) }
 	callProbe := os.Getenv("UNO_STUB_CALL_PROBE") == "1"
 	dials := 0
+	const fixtureScope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	fixtureAccount, fixtureCalls := int64(99), true
+	fixtureState := func() map[string]any {
+		return map[string]any{"state": "ready", "configured": true, "has_api_id": true,
+			"device_name": "Uno Desktop", "self": map[string]any{"id": fixtureAccount, "first_name": "Fixture"},
+			"caps": map[string]bool{"outgoing_calls": fixtureCalls}}
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
@@ -57,12 +64,42 @@ func main() {
 				"device_name": "Uno Desktop",
 				"self": map[string]any{"id": 1, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk"}}
 			if callProbe {
-				// A deliberately different dummy account and synthetic
-				// capabilities. There is no Telegram client in this process.
-				state["self"] = map[string]any{"id": 99, "first_name": "Fixture"}
-				state["caps"] = map[string]bool{"outgoing_calls": true}
+				state = fixtureState()
 			}
 			send(r.ID, state)
+		case "/api/accounts/bootstrap":
+			if !callProbe {
+				send(r.ID, map[string]any{"ok": true})
+				continue
+			}
+			// The page must negotiate the scope over the real pipe, rather
+			// than the test writing accountView.snapshot into JavaScript.
+			send(r.ID, map[string]any{"scope": fixtureScope, "active": "primary",
+				"profiles": []map[string]string{{"id": "primary", "label": "Fixture"}}})
+		case "/api/call-proof/state":
+			// Synthetic core only: deliver scope-matched state transitions
+			// through the same native reader and page event bridge as production.
+			var body struct { Mode string `json:"mode"` }
+			if !callProbe || r.Scope != fixtureScope || json.Unmarshal(r.Body, &body) != nil {
+				reply(r.ID, 403, map[string]any{"error": "fixture refuses state change"})
+				continue
+			}
+			switch body.Mode {
+			case "held":
+				fixtureAccount, fixtureCalls = 99, false
+			case "ready":
+				fixtureAccount, fixtureCalls = 99, true
+			case "retired":
+				fixtureAccount, fixtureCalls = 100, true
+			default:
+				reply(r.ID, 400, map[string]any{"error": "unknown fixture state"})
+				continue
+			}
+			event, _ := json.Marshal(map[string]any{"event": "state", "data": fixtureState(), "account_scope": fixtureScope})
+			out.Write(event)
+			out.WriteByte('\n')
+			out.Flush()
+			send(r.ID, map[string]any{"ok": true})
 		case "/api/call/camera-intent":
 			var body struct {
 				ID string `json:"id"`
@@ -70,7 +107,7 @@ func main() {
 				Account string `json:"account"`
 				Video bool `json:"video"`
 			}
-			if !callProbe || r.Scope != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ||
+			if !callProbe || r.Scope != fixtureScope || fixtureAccount != 99 || !fixtureCalls ||
 				json.Unmarshal(r.Body, &body) != nil || len(body.ID) != 36 ||
 				body.Account != "99" || body.Peer != "user:1" || !body.Video {
 				reply(r.ID, 403, map[string]any{"error": "fixture refuses camera intent"})
@@ -95,7 +132,7 @@ func main() {
 			// Only fixed fixture assertions, never SDP, ICE, IDs or user data.
 			// Always refuse; never contact Telegram or a remote peer.
 			evidence, _ := json.Marshal(map[string]bool{
-				"valid":        valid && len(body.ID) == 36 && body.Peer == "user:1" && body.Account == "99",
+				"valid":        valid && r.Scope == fixtureScope && fixtureAccount == 99 && fixtureCalls && len(body.ID) == 36 && body.Peer == "user:1" && body.Account == "99",
 				"video":        video,
 				"audioOffer":   strings.Count(body.Offer, "m=audio ") == 1,
 				"videoOffer":   strings.Count(body.Offer, "m=video ") == 1,

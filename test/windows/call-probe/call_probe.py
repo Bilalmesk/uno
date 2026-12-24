@@ -49,10 +49,21 @@ def run_cases(app, expect_camera):
     click(cdp, '#chatlist .row[data-peer="user:1"]')
     await_(lambda: js(cdp, "state.active === 'user:1' && !document.querySelector('#btn-voice-call').hidden"),
            "owned person not callable", seconds=20)
-    if expect_camera == "allow":
-        # The synthetic pipe core uses a dummy, fixed account scope only in
-        # this proof. Normal packaged authorization comes from the real router.
-        js(cdp, "accountView.snapshot={...(accountView.snapshot||{}),scope:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}")
+    require(js(cdp, "accountView.snapshot?.scope==='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' && accountView.snapshot?.active==='primary'"),
+            "boot never negotiated the synthetic core identity through IPC")
+    print("W04 AccountBootstrap 1", flush=True)
+
+    def fixture_state(mode, account, enabled):
+        # The stub emits a real pipe event. No direct writes to the page's
+        # account snapshot, state object, or shell permission ticket.
+        result = cdp.call("Runtime.evaluate", expression="""(async()=>{
+            const r=await api('/api/call-proof/state',{method:'POST',body:JSON.stringify({mode:%s}),deadlineMs:5000});
+            return r?.ok===true;
+        })()""" % json.dumps(mode),returnByValue=True,awaitPromise=True,timeout=10)
+        require(result.get("result",{}).get("value") is True,"synthetic core refused its state transition")
+        await_(lambda: js(cdp, f"state.status?.self?.id==={account} && state.status?.caps?.outgoing_calls==={str(enabled).lower()}"),
+               "real pipe state event did not arrive",seconds=15)
+
     js(cdp, """(() => {
       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       window.__nativeCallProof = {requested:0, streams:[], errors:[], hold:false, grant:null};
@@ -69,14 +80,13 @@ def run_cases(app, expect_camera):
         }
         return stream;
       };
-      window.__nativeCallStatus = state.status;
-      handleEvent('state', {...state.status, caps:{outgoing_calls:false}});
-      showOutgoingCall(false);
     })()""")
+    fixture_state("held",99,False)
+    js(cdp, "showOutgoingCall(false)")
     require(js(cdp, """__nativeCallProof.requested === 0 &&
       !document.querySelector('#outgoing-call').open &&
       document.querySelector('#btn-voice-call').hidden"""), "held capability admitted device or dialog")
-    js(cdp, "handleEvent('state', __nativeCallStatus)")
+    fixture_state("ready",99,True)
 
     def dial_files():
         return sorted(app.fixture.glob("call-probe-dial-*.json"))
@@ -197,11 +207,11 @@ def run_cases(app, expect_camera):
            "WebView2 synthetic camera grant missing", seconds=25)
     require(js(cdp, "__nativeCallProof.streams[2].getVideoTracks().some(t=>t.readyState==='live')"),
             "granted camera track not live")
-    js(cdp, "handleEvent('state', {...state.status, self:{...state.status.self,id:100}})")
+    fixture_state("retired",100,True)
     js(cdp, "__nativeCallProof.grant()")
     settle(3)
     require(len(dial_files()) == 1, "retired account's grant reached synthetic dial route")
-    js(cdp, "handleEvent('state', __nativeCallStatus)")
+    fixture_state("ready",99,True)
     print("W04 RetiredCameraGrantNoDial 1", flush=True)
     refused_pipe(True, 2, 4)
     # Two deliberately denied unarmed requests count in the wrapper, but

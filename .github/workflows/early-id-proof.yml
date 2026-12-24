@@ -19,7 +19,8 @@ jobs:
       - name: Verify formatting and scoped active-send behavior
         run: |
           set -euo pipefail
-          test -z "$(gofmt -l internal/tg/{pending.go,pending_early_id_test.go,data.go,manager.go})"
+          gofmt -d internal/tg/{pending.go,pending_early_id_test.go,data.go,manager.go}
+          # Report actual format drift after testing, rather than obscuring all behavior evidence.
           go test -race -count=1 -v ./internal/tg -run 'Test(AnEarlyMessageIDIsAttachedToTheStandIn|EarlyIDsBelongOnlyToInFlightSends|ConflictingEarlyIDsCannotAuthorizeRemoval|SendReplyIDRequiresExactRandomID|IDOnlyReplyRemovalDoesNotSuppressAnotherSend|AFailedRemovalLeavesTheStandInLive|ActualSendRPCReservesAndReleasesEarlyID)$'
       - name: Restore old global-cache behavior as negative control
         run: |
@@ -52,3 +53,11 @@ jobs:
           grep -F -- '--- FAIL: TestConflictingEarlyIDsCannotAuthorizeRemoval' red.log
           grep -F -- 'contradictory early ID was used' red.log
           echo 'Old global cache rejected by both behavior tests'
+      - name: Enforce formatting after behavior evidence
+        if: always()
+        run: |
+          gofmt -l internal/tg/{pending.go,pending_early_id_test.go,data.go,manager.go}
+          # pending.go is deliberately mutated by the negative control; use its committed content.
+          git show HEAD:internal/tg/pending.go | gofmt -d
+          test -z "$(git show HEAD:internal/tg/pending.go | gofmt -d)"
+          test -z "$(gofmt -l internal/tg/{pending_early_id_test.go,data.go,manager.go})"

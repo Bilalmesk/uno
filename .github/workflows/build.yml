@@ -1710,38 +1710,34 @@ jobs:
             $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), (New-Object System.Drawing.Rectangle ($x + $insetX), ($y + $insetTop), $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
             $g.Dispose(); $full.Dispose()
             $y0 = [int]($h * 0.20); $y1 = [int]($h * 0.80)
-            # The seam is the first column whose colour differs from the leftmost
-            # column's, not the first that matches the rightmost one's: the panel
-            # may be two surfaces (the list and the rail) and matching only the
-            # right edge would step straight over the list to the rail.
+            # The seam is found from the right edge inwards: every column that is
+            # not the conversation's colour belongs to the panel, so the last one
+            # that is the conversation's colour is the seam. This asks nothing
+            # about what the panel is made of - one surface or two - which is what
+            # a search for "the panel's colour" would have assumed.
             $chat = Dominant $bmp 6 $y0 $y1
-            $boundary = 0
-            for ($col = 2; $col -lt $w; $col++) {
-              if ((Dominant $bmp $col $y0 $y1) -ne $chat) { $boundary = $col; break }
-            }
-            # A seam only counts as a panel edge when it falls where a panel edge
-            # can fall: past the conversation's share of the window and short of
-            # its own right edge. Anything else is a bubble, a border or the
-            # window's frame, and the layout it belongs to is a conversation with
-            # no panel at all.
-            if ($boundary -lt [int]($w * 0.30) -or $boundary -gt [int]($w * 0.85)) { $boundary = 0 }
+            $seam = $w - 1
+            while ($seam -gt 0 -and (Dominant $bmp $seam $y0 $y1) -ne $chat) { $seam-- }
+            # A panel that covers less than a sixth of the width is not a panel:
+            # that is the conversation drawn alone, which is what the narrow
+            # window does.
+            if ($seam -gt [int]($w * 0.85)) { $seam = 0 }
             $pane = $w
-            if ($boundary -gt 0) { $pane = $boundary }
+            if ($seam -gt 0) { $pane = $seam }
             $sendSum = 0; $sendN = 0; $darkMax = -1
             for ($row = $h - 64; $row -lt $h - 6; $row++) {
               for ($col = 0; $col -lt $pane - 4; $col++) {
                 $p = $bmp.GetPixel($col, $row)
-                # The send button is #3390ec: strongly blue against both red and
-                # green. A teal avatar in the rail is blue against red but not
-                # against green, which is what the second test excludes.
-                if ($p.B -gt 150 -and ($p.R -lt 130) -and ($p.B - $p.R) -gt 90 -and ($p.B - $p.G) -gt 60) { $sendSum += $col; $sendN++ }
+                # Blue against both red and green: the send button is, and a teal
+                # avatar in the rail is not, since its blue sits below its green.
+                if ($p.B -gt 150 -and ($p.B - $p.R) -gt 50 -and ($p.B - $p.G) -gt 25) { $sendSum += $col; $sendN++ }
                 if ($p.R -lt 120 -and $p.G -lt 120 -and $p.B -lt 120) { if ($col -gt $darkMax) { $darkMax = $col } }
               }
             }
             $bmp.Dispose()
             $sendCentre = -1
             if ($sendN -gt 0) { $sendCentre = [int]($sendSum / $sendN) }
-            return @{ Width = $w; Boundary = $boundary; Pane = $pane; SendCentre = $sendCentre; PlusMax = $darkMax }
+            return @{ Width = $w; Boundary = $seam; Pane = $pane; SendCentre = $sendCentre; PlusMax = $darkMax }
           }
           # Where the app actually is in the picture. The capture job places the
           # window at a rectangle, but the runner's DPI scale and the window frame

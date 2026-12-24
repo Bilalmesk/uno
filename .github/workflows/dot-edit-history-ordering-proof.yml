@@ -1,0 +1,19 @@
+name: Edit history accepted-revision regression (proof only)
+on:
+  push:
+    branches: ['dot/edit-history-ordering-proof']
+permissions:
+  contents: read
+jobs:
+  actual-manager:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Actual manager handler and SQLite row/event
+        run: go test ./internal/tg -run '^TestRejectedEditDoesNotInventPreviousVersion$' -count=1 -v

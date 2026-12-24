@@ -79,26 +79,62 @@ check('the quote header and the self name ask the table for "You"', !bareYou,
 // way: eight English strings in an Arabic interface, every one of them a literal
 // with no t() around it.
 //
-// This reads the source for those three shapes and fails on a literal that is
-// not asking the table. A handful of values are not words and are listed
-// instead of translated.
+// The first version of this scan only saw a literal that was the whole of
+// `textContent = '...'`, and the boot screen walked past it: `setBootStep('
+// Starting the core...')` is a helper, the chat-list banner picks between two
+// literals with a ternary, and the settings status lines fall back with `||`.
+// "Starting the core..." therefore sat in English in every Arabic window, at
+// every launch, with this check green. So the scan now blanks out each t(...)
+// span first and then reads every literal that is left in the shapes that reach
+// an element, including backticked ones and the two display helpers.
 const NOT_WORDS = new Set([
   '0:00',   // a clock, written the same in every language
   '✓✓',     // a read receipt
-  'Premium', // the product name Telegram uses
 ]);
 
+// Everything between the opening paren of a t( and its matching close is the
+// table's business, not this scan's.
+function withoutTableCalls(line) {
+  let out = '', i = 0;
+  for (;;) {
+    const at = line.slice(i).search(/(?<![A-Za-z0-9_$.])t\(/);
+    if (at < 0) { out += line.slice(i); return out; }
+    const start = i + at;
+    out += line.slice(i, start);
+    let j = start + 2, depth = 1;
+    while (j < line.length && depth) {
+      if (line[j] === '(') depth++;
+      else if (line[j] === ')') depth--;
+      j++;
+    }
+    out += 'TSPAN';
+    i = j;
+  }
+}
+
+const DIRECT_SHAPES = [
+  [/\.(?:textContent|innerText|placeholder|title)\s*=\s*(.*)$/, 'textContent'],
+  [/(?<![A-Za-z0-9_$.])(?:setBootStep|showListBanner|showAttachmentTransfer|setStatus|statusLine)\s*\((.*)$/, 'helper'],
+];
+
 const direct = [];
-for (const [pattern, where] of [
-  [/\.textContent\s*=\s*'((?:[^'\\]|\\.){2,})'/g, 'textContent'],
-  [/aria-label="((?:[^"$]|\$\{[^}]*\}){2,})"/g, 'aria-label'],
-  [/placeholder="([^"]{2,})"/g, 'placeholder'],
-]) {
-  for (const m of source.matchAll(pattern)) {
-    const value = m[1];
-    if (value.includes('${t(') || value.includes('${esc(t(')) continue;
-    if (NOT_WORDS.has(value)) continue;
-    direct.push(`${where}: ${value}`);
+const lines = source.split('\n');
+for (let n = 0; n < lines.length; n++) {
+  const line = lines[n];
+  if (line.trim().startsWith('//')) continue;
+  for (const [shape, where] of DIRECT_SHAPES) {
+    const m = shape.exec(line);
+    if (!m) continue;
+    // A literal on the right of === is compared, not written into the element.
+    const rest = withoutTableCalls(m[1]).replace(/[!=]==\s*'(?:[^'\\]|\\.)*'/g, 'CMP');
+    for (const lm of rest.matchAll(/['"`]((?:(?!['"`]).)*)['"`]/g)) {
+      const value = lm[1];
+      if (!/^[A-Z]/.test(value)) continue;          // code values, ids and classes are lowercase
+      if (/^[A-Z0-9 _-]+$/.test(value) && value.length < 4) continue; // initials and statuses
+      if (/[.#][A-Za-z-]+\s*[{,)]|<|>|px\b|rgba?\(|https?:|viewBox|\$\{/.test(value)) continue;
+      if (NOT_WORDS.has(value)) continue;
+      direct.push(`${where} line ${n + 1}: ${value}`);
+    }
   }
 }
 

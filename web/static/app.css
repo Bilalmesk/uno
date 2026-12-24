@@ -2777,7 +2777,14 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .deleted-mark { display: flex; inline-size: max-content; max-inline-size: 100%; align-items: center; margin: 0 0 4px; padding: 2px 5px; border-radius: 9px; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
 .deleted-mark-icon { display: block; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .msg:has(.deleted-mark) .body { opacity: .72; }
-.superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); text-decoration: line-through; opacity: .8; }
+/* The wording an edit replaced, drawn as small metadata rather than as deleted
+   text. It was struck-through grey on every bubble, and on the green outgoing
+   bubble in Arabic that read as almost unreadable text: #a2acb4 on #e1ffc7 is
+   2.31:1. The strike is gone and the colour is the one the bubble already uses
+   for small text beside it, so the line reads like the timestamp and not like
+   something deleted. The word before it still says what the line is. */
+.superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--bubble-in-time, var(--muted)); }
+.msg.out .superseded { color: var(--bubble-out-time, var(--bubble-out-meta, rgba(255, 255, 255, .72))); }
 
 /* A switch that sits under a settings row's own text rather than beside it. */
 .inline-switch { display: inline-flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 12.3px; color: var(--muted); cursor: pointer; }

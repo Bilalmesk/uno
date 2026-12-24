@@ -1846,7 +1846,7 @@ function startWait(seconds) {
     }
     const m = Math.floor(left / 60);
     const sec = String(left % 60).padStart(2, '0');
-    field.textContent = `Too many attempts. Telegram asks you to wait ${m}:${sec}.`;
+    field.textContent = t('Too many attempts. Telegram asks you to wait {wait}.').replace('{wait}', `${m}:${sec}`);
     left -= 1;
   };
   tick();
@@ -1934,7 +1934,7 @@ function bindLogin() {
     const input = $('#two-step-password');
     const shown = input.type === 'text';
     input.type = shown ? 'password' : 'text';
-    $('#pw-toggle').textContent = shown ? 'Show' : 'Hide';
+    $('#pw-toggle').textContent = shown ? t('Show') : t('Hide');
     input.focus();
   });
 
@@ -13780,6 +13780,34 @@ Object.assign(AR, {
   'Warm Light': 'فاتح دافئ',
 });
 
+// Strings the page showed in English because they never went through t(): the
+// boot steps, the chat-list banner, the settings status lines and a few labels
+// that were written straight into textContent. The Arabic below is proposed and
+// waits on a reader's eye; nothing else about them is new.
+Object.assign(AR, {
+  'Hide': 'إخفاء',
+  'Premium': 'بريميوم',
+  'Too many attempts. Telegram asks you to wait {wait}.': 'محاولات كثيرة جدًا. يطلب تيليجرام الانتظار {wait}.',
+  'Reading the current Telegram setting…': 'جارٍ قراءة إعداد تيليجرام الحالي…',
+  'Sign in to manage this setting.': 'سجّل الدخول لإدارة هذا الإعداد.',
+  'Could not load the Telegram setting.': 'تعذّر تحميل إعداد تيليجرام.',
+  'Saved to your Telegram account.': 'تم الحفظ في حسابك على تيليجرام.',
+  'Telegram did not apply that choice.': 'لم يطبّق تيليجرام هذا الاختيار.',
+  'Could not confirm the change.': 'تعذّر تأكيد التغيير.',
+  ' Reopen Settings to check the current value.': ' أعد فتح الإعدادات للتحقق من القيمة الحالية.',
+  'Your chats did not load:': 'لم تُحمّل محادثاتك:',
+  'Loading your chats…': 'جارٍ تحميل محادثاتك…',
+  'Still loading your chats…': 'لا يزال تحميل محادثاتك جاريًا…',
+  'Telegram says this account has no chats yet.': 'يقول تيليجرام إن هذا الحساب لا يحتوي على محادثات بعد.',
+  'A credential is saved on this device.': 'توجد بيانات اعتماد محفوظة على هذا الجهاز.',
+  'No credential saved. The Vault still works without it.': 'لا توجد بيانات اعتماد محفوظة. تعمل الخزنة من دونها.',
+  'Could not read the TMDB setting.': 'تعذّرت قراءة إعداد TMDB.',
+  'Starting the core…': 'جارٍ بدء النواة…',
+  'Waiting for the core… (try {n})': 'في انتظار النواة… (المحاولة {n})',
+  'Change TMDB match': 'تغيير مطابقة TMDB',
+  'Find on TMDB': 'ابحث في TMDB',
+});
+
 function everywhereSnapshotCurrent(view) {
   // The same conditions the local and directory gates use: the scope, this
   // snapshot, this request, a palette still open, no forward running, and the
@@ -14023,7 +14051,7 @@ function closeOverlays() {
   $("#tmdb-credential").value = "";
   if (state.forwardID) {
     state.forwardID = null;
-    $('#palette-input').placeholder = 'Search every message you have cached';
+    $('#palette-input').placeholder = t('Search every message you have cached');
   }
 }
 
@@ -14877,7 +14905,7 @@ async function loadReadTimePrivacy() {
   choice.selectedIndex = -1;
   choice.disabled = true;
   $('#read-time-save').disabled = true;
-  status.textContent = account ? 'Reading the current Telegram setting…' : 'Sign in to manage this setting.';
+  status.textContent = account ? t('Reading the current Telegram setting…') : t('Sign in to manage this setting.');
   if (!account) return;
   const isCurrent = () => request === readTimeSettings.request && signedInAccount() === account;
   try {
@@ -14889,7 +14917,7 @@ async function loadReadTimePrivacy() {
     choice.disabled = false;
     status.textContent = '';
   } catch (err) {
-    if (isCurrent()) status.textContent = err.message || 'Could not load the Telegram setting.';
+    if (isCurrent()) status.textContent = err.message || t('Could not load the Telegram setting.');
   }
 }
 
@@ -14913,14 +14941,14 @@ async function saveReadTimePrivacy() {
     readTimeSettings.saved = data.hide_read_time;
     choice.value = data.hide_read_time ? 'hide' : 'show';
     choice.disabled = false;
-    status.textContent = data.hide_read_time === hide ? 'Saved to your Telegram account.' : 'Telegram did not apply that choice.';
+    status.textContent = data.hide_read_time === hide ? t('Saved to your Telegram account.') : t('Telegram did not apply that choice.');
   } catch (err) {
     if (isCurrent()) {
       // A connection error can happen after the server changes the setting.
       // Don’t show the old value as confirmed or offer an automatic retry.
       readTimeSettings.saved = null;
       choice.selectedIndex = -1;
-      status.textContent = (err.message || 'Could not confirm the change.') + ' Reopen Settings to check the current value.';
+      status.textContent = (err.message || t('Could not confirm the change.')) + t(' Reopen Settings to check the current value.');
     }
   }
 }
@@ -15232,7 +15260,7 @@ function applyPremiumChip(on) {
     chip = document.createElement('span');
     chip.className = 'premium-chip';
     chip.id = 'premium-chip';
-    chip.textContent = 'Premium';
+    chip.textContent = t('Premium');
     el.appendChild(chip);
   }
   chip.hidden = !on;
@@ -15881,7 +15909,7 @@ async function refreshDialogs(syncIfEmpty = true) {
       hideListBanner();
     }
   } catch (err) {
-    showListBanner('Your chats did not load: ' + err.message, true);
+    showListBanner(t('Your chats did not load:') + ' ' + err.message, true);
   }
 }
 
@@ -15891,12 +15919,12 @@ async function loadChats(attempt = 1) {
   const scope = chatMenuScope();
   const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
   if (!current()) return;
-  showListBanner(attempt === 1 ? 'Loading your chats…' : 'Still loading your chats…', false);
+  showListBanner(attempt === 1 ? t('Loading your chats…') : t('Still loading your chats…'), false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
     if (!await fetchDialogSnapshot(current)) return;
     if (!state.dialogs.length) {
-      showListBanner('Telegram says this account has no chats yet.', false);
+      showListBanner(t('Telegram says this account has no chats yet.'), false);
       return;
     }
     hideListBanner();
@@ -15906,7 +15934,7 @@ async function loadChats(attempt = 1) {
       setTimeout(() => { if (current()) loadChats(attempt + 1); }, 2000);
       return;
     }
-    showListBanner('Your chats did not load: ' + err.message, true);
+    showListBanner(t('Your chats did not load:') + ' ' + err.message, true);
   }
 }
 
@@ -16785,7 +16813,7 @@ function renderVault(data, scannedPosts) {
     <section class="vault-series" data-key="${esc(s.key)}">
       <div class="vault-series-head">
         <h4><bdi dir="auto" class="vault-series-title">${esc(displayTitle)}</bdi>${s.year ? ` <bdi class="vault-year">${Number(s.year)}</bdi>` : ''}</h4>
-        <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? 'Change TMDB match' : 'Find on TMDB'}</button>
+        <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
       ${displayTitle === originalTitle ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
       ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
@@ -16967,10 +16995,10 @@ async function loadTMDBSettings() {
     const data = await api('/api/vault/tmdb');
     if (request !== tmdbSettings.revision) return;
     remove.disabled = !data.configured;
-    status.textContent = data.configured ? 'A credential is saved on this device.' : 'No credential saved. The Vault still works without it.';
+    status.textContent = data.configured ? t('A credential is saved on this device.') : t('No credential saved. The Vault still works without it.');
   } catch (err) {
     if (request !== tmdbSettings.revision) return;
-    status.textContent = err.message || 'Could not read the TMDB setting.';
+    status.textContent = err.message || t('Could not read the TMDB setting.');
     remove.disabled = false;
   }
 }
@@ -20615,7 +20643,7 @@ async function boot() {
   // seen when it does. Boot used to fetch once and give up for good, which made
   // a slow start look like a dead app.
   connectEvents();
-  setBootStep('Starting the core…');
+  setBootStep(t('Starting the core…'));
   let lastErr = null;
   let bound = false;
   for (let attempt = 1; attempt <= 8; attempt++) {
@@ -20660,7 +20688,9 @@ async function boot() {
       break;
     } catch (err) {
       lastErr = err;
-      setBootStep(attempt < 8 ? `Waiting for the core… (try ${attempt + 1})` : 'Starting the core…');
+      setBootStep(attempt < 8
+        ? t('Waiting for the core… (try {n})').replace('{n}', String(attempt + 1))
+        : t('Starting the core…'));
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
@@ -20675,9 +20705,9 @@ async function boot() {
   // does not exist. What it proves is the round trip - the core writes down the
   // request it served, and a page whose call reached nothing leaves no line.
   if (state.status.protection_probe) void messageProtection({ peer_key: 'channel:1', msg_id: 1 });
-  setBootStep('Connecting to Telegram…');
+  setBootStep(t('Connecting to Telegram…'));
   if (state.status.state === 'ready') {
-    setBootStep('Loading your chats…');
+    setBootStep(t('Loading your chats…'));
     await enterApp();
     // Deep link: #peer=user:123 opens that chat directly.
     const m = /^#peer=(.+)$/.exec(location.hash || '');

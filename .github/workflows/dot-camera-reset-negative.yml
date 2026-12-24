@@ -51,6 +51,9 @@ jobs:
           if (-not ($result.same_profile_restart -and $result.arabic_native_consent -and $result.old_after_deny_state -eq 'denied' -and $result.upgrade_before_consent_state -eq 'denied')) { throw 'negative control did not reach conditioned upgrade' }
           if ($result.failure -notmatch 'WebView2 synthetic camera grant missing' -or $result.owned_camera_allow_events -ne 0) { throw 'negative control failed for an unrelated reason or granted a camera' }
           Write-Host 'W09 ResetBypassRejected 1'
+          # The nonzero Python exit was required and checked above; only now
+          # clear the PowerShell step's inherited external-process exit code.
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:

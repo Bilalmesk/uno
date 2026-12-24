@@ -1,0 +1,23 @@
+name: Hidden count query plan (proof only)
+on:
+  push:
+    branches: [dot/hidden-count-index-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Measure exact production hidden count and partial index
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 -v ./internal/store -run 'TestHiddenCount(SparseIndexProof|OldCacheMigrationHookProof)$'

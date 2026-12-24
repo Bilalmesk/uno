@@ -1,0 +1,19 @@
+name: Two delayed dialog pages (proof only)
+on:
+  push:
+    branches: ['dot/unread-two-delayed-pages-proof']
+permissions:
+  contents: read
+jobs:
+  actual-store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Actual SQLite read and delayed dialog pages
+        run: go test ./internal/store -run '^TestReadThenArrivalThenTwoDelayedPagesProof$' -count=1 -v

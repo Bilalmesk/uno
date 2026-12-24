@@ -1808,7 +1808,20 @@ fn main() {
                     .set_description(description)
                     .set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes;
                 #[cfg(windows)]
-                if approved && reset_app_camera_permission(&webview, proxy.clone(), id, intent.clone()) {
+                if approved && {
+                    // Negative-control branch only: a probe reports reset
+                    // success without altering the saved CAMERA state. The
+                    // normal non-probe code path remains exactly unchanged.
+                    #[cfg(feature = "probe")]
+                    {
+                        let _ = proxy.send_event(UserEvent::CameraProfileResetFinished { id, intent: intent.clone(), ok: true });
+                        true
+                    }
+                    #[cfg(not(feature = "probe"))]
+                    {
+                        reset_app_camera_permission(&webview, proxy.clone(), id, intent.clone())
+                    }
+                } {
                     // Keep the intent in Prompting until the profile operation
                     // completes. Cancellation/retirement invalidates it.
                     return;

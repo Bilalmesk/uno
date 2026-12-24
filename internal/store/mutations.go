@@ -1,13 +1,9 @@
 package store
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
-	"time"
 )
 
 // TouchDialog updates only the fields a new message changes, leaving pin state
@@ -290,134 +286,6 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 		s.recordAutoDeleteRemovalLocked(peerKey, msgID)
 	}
 	return false, nil
-}
-
-// SupersedeMessage records the text a message had before it was edited, so the
-// version the server replaced can still be read - and appends it to the list of
-// every version the message has had, oldest first.
-//
-// The list is read and written in one transaction because two edits arriving
-// close together must not each read the same history and have the second write
-// drop the first's version. PrevText and PrevTS stay as the newest previous
-// version, because older rows and the current line read them.
-// How many times an edit is allowed to lose to another writer before the
-// version is given up on, and how long the first wait is. Three attempts cover
-// a burst of edits landing together; the wait doubles so a writer that is
-// taking its time is not hammered.
-const (
-	editWriteAttempts = 3
-	editWriteBackoff  = 40 * time.Millisecond
-)
-
-// SupersedeMessage records the wording an edit replaced, appended to the list
-// the row already carries.
-//
-// The write is retried when it loses to another writer. The list is the whole
-// point of the feature, and a version dropped under exactly the condition the
-// list exists for is worse than no list at all: the row would say the message
-// was edited twice and show one older version.
-func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at int64) error {
-	var err error
-	for attempt := 1; attempt <= editWriteAttempts; attempt++ {
-		if err = s.appendEditVersion(peerKey, msgID, prevText, at); err == nil {
-			return nil
-		}
-		if !isBusyError(err) {
-			return err
-		}
-		if attempt < editWriteAttempts {
-			time.Sleep(editWriteBackoff * time.Duration(attempt))
-		}
-	}
-	return fmt.Errorf("record the version message %d in %s replaced, after %d attempts: %w", msgID, peerKey, editWriteAttempts, err)
-}
-
-// appendEditVersion takes the write lock before it reads.
-//
-// A deferred transaction reads first and asks to write afterwards. If another
-// connection wrote in between, SQLite answers SQLITE_BUSY_SNAPSHOT, and
-// busy_timeout does not help: waiting cannot repair a snapshot that is already
-// stale. That is the path that lost a version, and the retry above is what
-// saves it - this function would be correct with a plain BEGIN, just busier,
-// because a lost attempt would re-read and land on the next one. Taking the
-// lock up front is what keeps the common case from needing that second attempt,
-// and it keeps this read from seeing a list another writer is in the middle of
-// replacing. It narrows the window; the retry is what closes it.
-func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at int64) error {
-	ctx := context.Background()
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	done := false
-	defer func() {
-		if !done {
-			_, _ = conn.ExecContext(ctx, "ROLLBACK")
-		}
-	}()
-	var history string
-	var deleted, ttl, noforwards, editHide, autoDelete int
-	err = conn.QueryRowContext(ctx, `SELECT edit_history, deleted, ttl, noforwards, COALESCE(edit_hide, 0), auto_delete
-		FROM messages WHERE peer_key = ? AND msg_id = ?`,
-		peerKey, msgID).Scan(&history, &deleted, &ttl, &noforwards, &editHide, &autoDelete)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	// Nothing may be kept for this message, and anything kept before this answer
-	// arrived goes now - whether or not there is a list to drop, because a row
-	// with a previous version and no list is the same text in a different column.
-	// Protection lifted later does not bring it back: it is gone, and the next
-	// edit starts a new list from what the message says then.
-	keep := Message{Deleted: deleted == 1, TTL: ttl, Noforwards: Protection(noforwards), AutoDelete: autoDelete == 1}
-	if editHide == 1 {
-		hidden := true
-		keep.EditHide = &hidden
-	}
-	if !s.MayKeepVersion(keep) {
-		if err := dropEditHistory(connExec{conn: conn, ctx: ctx}, peerKey, msgID); err != nil {
-			return err
-		}
-		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-			return err
-		}
-		done = true
-		return nil
-	}
-	// The one window a deferred transaction cannot survive is between the read
-	// and the write, and there is no way to hold it open from outside. A test
-	// sets this to a function that lets another connection commit there, which
-	// is how the snapshot conflict is reproduced on demand rather than hoped
-	// for. It is nil in the shipped binary.
-	if s.editAfterRead != nil {
-		s.editAfterRead()
-	}
-	versions := decodeEditHistory(history)
-	versions = append(versions, EditVersion{Text: prevText, TS: at})
-	// The trim runs here, in the same transaction as the append, so the cap
-	// cannot cost a version that was not superseded: a failed attempt rolls back
-	// and trims nothing, and a retried attempt appends once. What it does drop
-	// is the oldest version once there are more than MaxEditHistory, which is
-	// the point of the bound.
-	if len(versions) > MaxEditHistory {
-		versions = versions[len(versions)-MaxEditHistory:]
-	}
-	encoded, err := json.Marshal(versions)
-	if err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, `UPDATE messages SET prev_text = ?, prev_ts = ?, edit_history = ? WHERE peer_key = ? AND msg_id = ?`,
-		prevText, at, string(encoded), peerKey, msgID); err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return err
-	}
-	done = true
-	return nil
 }
 
 // IsBusy reports whether the error is another connection holding the write,

@@ -5,6 +5,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -147,11 +148,6 @@ type Message struct {
 // Store wraps the SQLite database.
 type Store struct {
 	db *sql.DB
-
-	// editAfterRead runs inside SupersedeMessage's transaction, between the
-	// read of the list and the write of it. It exists so a test can put another
-	// connection's commit in that window; nothing in the app sets it.
-	editAfterRead func()
 
 	refillMu        sync.Mutex
 	autoDeleteEpoch uint64
@@ -820,6 +816,7 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 	var deleted, autoDelete int
 	var protection Protection
 	var ttl, editHide int
+	var history string
 	if m.ForwardKey != "" {
 		// A linked origin resolves from the peer cache, so a stored name beside a
 		// key would only be a second, staler copy of it.
@@ -885,14 +882,55 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- that arrives without an answer cannot turn a protected message into an
   -- allowed one.
   noforwards = MAX(messages.noforwards, excluded.noforwards),
-  -- An arriving copy of a message never carries the history this device has
-  -- been building: the versions before it were recorded here, from edits seen
-  -- live. A copy that does carry one (a fresh row) replaces it, and a copy
-  -- without one leaves the history alone rather than blanking it.
-  edit_history = CASE WHEN excluded.edit_history != '' THEN excluded.edit_history
-                      ELSE messages.edit_history END
-RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0)`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards, m.EditHistory).Scan(&text, &deleted, &autoDelete, &protection, &ttl, &editHide)
+  -- The version list grows in the same write that replaces the text, and only
+  -- when that write is the one that wins: a stale revision that loses the
+  -- edit_ts comparison records nothing. That ordering is the point - a rejected
+  -- edit used to append the version it replaced, so a message edited three
+  -- times showed four versions and one of them named wording nothing ever
+  -- replaced. An arriving copy of a message never carries this list; a copy that
+  -- does (a fresh row) replaces it, and a copy without one leaves it alone.
+  edit_history = CASE
+    WHEN MAX(messages.noforwards, excluded.noforwards) != 1
+      OR MAX(messages.deleted, excluded.deleted) = 1
+      OR (CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END) > 0
+      OR MAX(messages.auto_delete, excluded.auto_delete) = 1
+      OR (CASE
+            WHEN excluded.edit_ts < messages.edit_ts THEN messages.edit_hide
+            WHEN excluded.edit_ts > messages.edit_ts THEN excluded.edit_hide
+            WHEN messages.edit_hide = 1 THEN 1
+            ELSE COALESCE(excluded.edit_hide, messages.edit_hide) END) = 1
+    THEN ''
+    -- Appended exactly when this write replaced the text, derived from the same
+    -- expression that does the replacing, in the text assignment above. A bare
+    -- greater-than here lost an edit when two arrived inside one second, because
+    -- Telegram's edit date has one-second resolution; a bare greater-or-equal
+    -- would append for a partial copy that carried the same revision and no
+    -- text. Comparing the replacement itself cannot disagree with it either way.
+    WHEN messages.text != ''
+     AND (CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+               WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+               ELSE excluded.text END) != messages.text
+    THEN json_insert(CASE WHEN messages.edit_history = '' THEN '[]' ELSE messages.edit_history END,
+                     '$[#]', json_object('text', messages.text, 'ts', messages.edit_ts))
+    WHEN excluded.edit_history != '' THEN excluded.edit_history
+    ELSE messages.edit_history END,
+  -- The wording this edit replaced, in the same clause that replaced it, so the
+  -- single was: line and the list can never disagree about which version was
+  -- last.
+  prev_text = CASE
+    WHEN messages.text != ''
+     AND (CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+               WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+               ELSE excluded.text END) != messages.text
+    THEN messages.text ELSE messages.prev_text END,
+  prev_ts = CASE
+    WHEN messages.text != ''
+     AND (CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+               WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+               ELSE excluded.text END) != messages.text
+    THEN messages.edit_ts ELSE messages.prev_ts END
+RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0), edit_history`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards, m.EditHistory).Scan(&text, &deleted, &autoDelete, &protection, &ttl, &editHide, &history)
 	if err != nil {
 		return false, err
 	}
@@ -908,6 +946,18 @@ RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0)`,
 	}
 	if !s.MayKeepVersion(became) {
 		if err := dropEditHistory(txExec{tx: tx}, m.PeerKey, m.MsgID); err != nil {
+			return false, err
+		}
+	} else if versions := decodeEditHistory(history); len(versions) > MaxEditHistory {
+		// The bound, in the transaction that grew the list: the newest versions
+		// are the ones anybody scrolls back to.
+		trimmed := versions[len(versions)-MaxEditHistory:]
+		encoded, err := json.Marshal(trimmed)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(`UPDATE messages SET edit_history = ? WHERE peer_key = ? AND msg_id = ?`,
+			string(encoded), m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
 	}

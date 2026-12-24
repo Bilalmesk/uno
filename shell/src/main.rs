@@ -1784,9 +1784,8 @@ fn main() {
                 Ok(tray_webview) => {
                     // The menu is a webview too, and a webview arrives with the
                     // engine's own menu and keys on. Its own right-click menu
-                    // over our menu would be a second, foreign one.
-                    #[cfg(windows)]
-                    install_permission_policy(&tray_webview);
+                    // over our menu would be a second, foreign one. It needs no
+                    // permission policy: a menu never asks for a device.
                     #[cfg(windows)]
                     install_desktop_policy(&tray_webview);
                     popup_id = Some(tray_window.id());

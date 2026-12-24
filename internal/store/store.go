@@ -149,6 +149,12 @@ type Message struct {
 type Store struct {
 	db *sql.DB
 
+	dialogMu        sync.Mutex
+	dialogSequence  uint64
+	dialogFloor     uint64
+	dialogRequests  map[uint64]struct{}
+	dialogRevisions map[string]dialogRevision
+
 	refillMu        sync.Mutex
 	autoDeleteEpoch uint64
 	// removals and droppedGen are the row-scoped half of the refill guard: what
@@ -717,6 +723,11 @@ func (s *Store) Peers() ([]Peer, error) {
 
 // UpsertDialog stores a chat-list row.
 func (s *Store) UpsertDialog(d Dialog) error {
+	defer s.dialogMutation(d.PeerKey)()
+	return s.upsertDialog(d, false)
+}
+
+func (s *Store) upsertDialog(d Dialog, fresh bool) error {
 	_, err := s.db.Exec(`
 INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, read_outbox, read_inbox, unread_mark, unread_mentions, mute_until, pinned_message, read_inbox_known)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
@@ -732,23 +743,34 @@ ON CONFLICT(peer_key) DO UPDATE SET
   -- and before the newest message, so the count it carried is the one the read
   -- cleared. Taking it would put the badge back on a chat he had just read,
   -- which is the report this came from. Every other page keeps the rule below.
-  unread = CASE WHEN excluded.read_inbox < dialogs.read_inbox
+  unread = CASE WHEN ? = 1 AND (excluded.read_inbox > dialogs.read_inbox OR
+                    (excluded.read_inbox = dialogs.read_inbox AND excluded.top_message >= dialogs.top_message)) THEN excluded.unread
+                WHEN excluded.read_inbox < dialogs.read_inbox
                  AND excluded.top_message <= dialogs.read_inbox
                 THEN dialogs.unread
                 WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
                 THEN MAX(dialogs.unread, excluded.unread)
                 ELSE excluded.unread END,
   unread_mark = excluded.unread_mark,
-  unread_mentions = CASE WHEN excluded.read_inbox < dialogs.read_inbox
+  unread_mentions = CASE WHEN ? = 1 AND (excluded.read_inbox > dialogs.read_inbox OR
+                    (excluded.read_inbox = dialogs.read_inbox AND excluded.top_message >= dialogs.top_message)) THEN excluded.unread_mentions
+                 WHEN excluded.read_inbox < dialogs.read_inbox
                  AND excluded.top_message <= dialogs.read_inbox
                 THEN dialogs.unread_mentions
                 WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
                 THEN MAX(dialogs.unread_mentions, excluded.unread_mentions)
                 ELSE excluded.unread_mentions END,
   mute_until = excluded.mute_until,
-  top_message = CASE WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
+  -- Even a request sent after the last local mutation may return an older
+  -- server page. Without an advancing receipt, do not let a lower top rewind
+  -- the very comparison that will classify the next page.
+  top_message = CASE WHEN ? = 1 AND excluded.read_inbox <= dialogs.read_inbox
+                       AND excluded.top_message < dialogs.top_message THEN dialogs.top_message
+                     WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
   folder = excluded.folder,
-  order_ts = CASE WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
+  order_ts = CASE WHEN ? = 1 AND excluded.read_inbox <= dialogs.read_inbox
+                   AND excluded.top_message < dialogs.top_message THEN dialogs.order_ts
+                  WHEN excluded.order_ts != 0 THEN excluded.order_ts ELSE dialogs.order_ts END,
   read_outbox = MAX(dialogs.read_outbox, excluded.read_outbox),
   read_inbox = MAX(dialogs.read_inbox, excluded.read_inbox),
   read_inbox_known = 1,
@@ -756,7 +778,7 @@ ON CONFLICT(peer_key) DO UPDATE SET
   -- Telegram has already told us about. Unpinning goes through
   -- SetDialogPinnedMessage, which writes the 0 deliberately.
   pinned_message = CASE WHEN excluded.pinned_message != 0 THEN excluded.pinned_message ELSE dialogs.pinned_message END`,
-		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS, d.ReadOutbox, d.ReadInbox, boolInt(d.UnreadMark), d.UnreadMentions, d.MuteUntil, d.PinnedMessage)
+		d.PeerKey, boolInt(d.Pinned), d.Unread, d.TopMessage, d.Folder, d.OrderTS, d.ReadOutbox, d.ReadInbox, boolInt(d.UnreadMark), d.UnreadMentions, d.MuteUntil, d.PinnedMessage, boolInt(fresh), boolInt(fresh), boolInt(fresh), boolInt(fresh))
 	return err
 }
 
@@ -1477,6 +1499,7 @@ func ensureColumn(db *sql.DB, table, column, decl string) error {
 // directly rather than through UpsertDialog, where a snapshot that carries no
 // pinned message must leave the known one alone.
 func (s *Store) SetDialogPinnedMessage(peerKey string, msgID int) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`UPDATE dialogs SET pinned_message = ? WHERE peer_key = ?`, msgID, peerKey)
 	return err
 }
@@ -1501,6 +1524,7 @@ func (s *Store) DialogPinIfListed(peerKey string, ids []int) (int, error) {
 
 // CompareDialogPin replaces only the banner observed before the lookup.
 func (s *Store) CompareDialogPin(peerKey string, observed, remaining int) (bool, error) {
+	defer s.dialogMutation(peerKey)()
 	res, err := s.db.Exec(`UPDATE dialogs SET pinned_message = ? WHERE peer_key = ? AND pinned_message = ?`, remaining, peerKey, observed)
 	if err != nil {
 		return false, err

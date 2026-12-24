@@ -604,6 +604,7 @@ func (m *Manager) syncDialogPages(ctx context.Context, queries ...dialogquery.Qu
 		// asked for again, so a big account costs a wait, not a partial list.
 		var res tg.MessagesDialogsClass
 		var refill uint64
+		var dialogSnapshot store.DialogSnapshotToken
 		for {
 			if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
 				return nil, ctx.Err()
@@ -617,10 +618,12 @@ func (m *Manager) syncDialogPages(ctx context.Context, queries ...dialogquery.Qu
 			}
 			var err error
 			refill = m.st.CollectRefillEpoch()
+			dialogSnapshot = m.st.BeginDialogSnapshot()
 			res, err = query.Query(ctx, req)
 			if err == nil {
 				break
 			}
+			m.st.EndDialogSnapshot(dialogSnapshot)
 			if wait, isFlood := tgerr.AsFloodWait(err); isFlood {
 				m.gate.Note(wait, "dialogs flood wait")
 				until, _ := m.gate.Until()
@@ -630,11 +633,14 @@ func (m *Manager) syncDialogPages(ctx context.Context, queries ...dialogquery.Qu
 			diag.LogError(fmt.Sprintf("uno: getDialogs page %d failed", pages+1), err)
 			return nil, err
 		}
+		defer m.st.EndDialogSnapshot(dialogSnapshot)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
-			return m.cacheDialogsPageUsing(res, write)
+			return m.cacheDialogsPageWithDialogWriter(res, write, func(d store.Dialog) error {
+				return m.st.UpsertDialogSnapshot(dialogSnapshot, d)
+			})
 		})
 		if err != nil {
 			return nil, err
@@ -674,6 +680,10 @@ func (m *Manager) cacheDialogsPage(res tg.MessagesDialogsClass) error {
 }
 
 func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(store.Message) error) error {
+	return m.cacheDialogsPageWithDialogWriter(res, write, m.st.UpsertDialog)
+}
+
+func (m *Manager) cacheDialogsPageWithDialogWriter(res tg.MessagesDialogsClass, write func(store.Message) error, upsertDialog func(store.Dialog) error) error {
 	var dialogs []tg.DialogClass
 	var messages []tg.MessageClass
 	var chats []tg.ChatClass
@@ -748,7 +758,7 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 		if lm, ok := latest[key]; ok {
 			order = int64(lm.date)
 		}
-		if err := m.st.UpsertDialog(store.Dialog{
+		if err := upsertDialog(store.Dialog{
 			PeerKey:        key,
 			Pinned:         d.Pinned,
 			Unread:         d.UnreadCount,

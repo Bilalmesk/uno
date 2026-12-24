@@ -2,16 +2,12 @@
 
 package tg
 
-// Release hold: the remote STUN opt-out is wired below, but normal builds stay
-// fail closed until actual product-path and native call safety evidence are
-// independently reviewed. Synthetic tests use only isolated fixtures.
-//
-// `calls_on` is the only tag that lifts this. Any other build tag - or none -
-// compiles this file, because its constraint is the negation, so a future
-// feature tag cannot turn calling on by accident.
-const outgoingCallsEnabled = false
+// Activation candidate for independent verification only. This proof branch
+// enables normal (untagged) admission so the actual product path can be tested.
+// Main and the existing release artifact guard remain held. Never publish this
+// candidate or infer an actual Telegram call from synthetic tests.
+const outgoingCallsEnabled = true
 
-// The build's calling state, as a string that lives in the binary's own bytes.
-// A release is proved not to carry the calls build by looking for the other one,
-// and a person can see which build they are running.
-const outgoingCallsBuild = "uno-calls-build=hold"
+// The normal-enabled candidate is intentionally distinguishable from both the
+// held release and the separate explicit calls_on verification build.
+const outgoingCallsBuild = "uno-calls-build=normal-enabled"

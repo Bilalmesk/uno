@@ -1,0 +1,41 @@
+name: Normal call activation candidate (proof only)
+on:
+  push:
+    branches: ['dot/calls-normal-activation-proof']
+permissions:
+  contents: read
+jobs:
+  actual-untagged-path:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOFLAGS: ''
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Normal untagged gates and existing server/manager tests
+        run: |
+          go test -count=1 ./internal/tg ./internal/server
+          go test -count=1 -tags somethingelse ./internal/tg -run '^TestNormalActivationCandidateAdmission$'
+          go test -count=1 -tags calls_on ./internal/tg -run '^TestOutgoingCallsEnabledByTheCallsTag$'
+      - name: Actual normal product remote path in private namespace
+        run: bash test/calls/prove-product-stun.sh
+      - name: Normal candidate binary and existing release hold remain distinct
+        run: |
+          go build -trimpath -o /tmp/uno-normal-candidate ./cmd/uno
+          python scripts/check-binary-marker.py --file /tmp/uno-normal-candidate --present uno-calls-build=normal-enabled --absent uno-calls-build=hold
+          python scripts/check-binary-marker.py --file /tmp/uno-normal-candidate --present uno-calls-build=normal-enabled --absent uno-calls-build=calls_on
+          if python scripts/check-binary-marker.py --file /tmp/uno-normal-candidate --present uno-calls-build=hold --absent uno-calls-build=calls_on > /tmp/hold-red.log 2>&1; then
+            cat /tmp/hold-red.log
+            exit 1
+          fi
+          cat /tmp/hold-red.log
+          grep -F 'uno-calls-build=hold=no uno-calls-build=calls_on=no' /tmp/hold-red.log
+          echo 'A01 existing shipping hold rejected normal-enabled proof candidate'

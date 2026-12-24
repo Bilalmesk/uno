@@ -309,3 +309,35 @@ func TestTheSwitchLandsWhileAnotherWriterHoldsTheLock(t *testing.T) {
 		t.Fatalf("the purge reported success and left a version: %+v", m)
 	}
 }
+
+// TestTwoEditsInsideOneSecondBothRecord is the mirror fault: the append was
+// gated on a strictly newer edit_ts while the text was replaced on an equal one,
+// so two edits inside the same second replaced the wording and recorded nothing.
+// Telegram's edit date has one-second resolution, so this is what typing fast
+// produces, not a corner.
+func TestTwoEditsInsideOneSecondBothRecord(t *testing.T) {
+	st := openTest(t)
+	keepEditsOn(t, st)
+	putEditFixture(t, st, Message{PeerKey: "user:9", MsgID: 90, SenderKey: "user:9", TS: 100, Text: "first wording", Noforwards: ProtectionAllowed})
+	// Both edits carry the same second.
+	editTo(t, st, "user:9", 90, "second wording", 110)
+	editTo(t, st, "user:9", 90, "third wording", 110)
+	// A duplicate of the same revision changes nothing and records nothing.
+	editTo(t, st, "user:9", 90, "third wording", 110)
+	// A later edit is recorded as usual.
+	editTo(t, st, "user:9", 90, "fourth wording", 120)
+	m := historyOf(t, st, "user:9", 90)
+	got := m.Versions()
+	if len(got) != 4 {
+		t.Fatalf("want four versions, got %d: %+v", len(got), got)
+	}
+	want := []string{"first wording", "second wording", "third wording", "fourth wording"}
+	for i, text := range want {
+		if got[i].Text != text {
+			t.Fatalf("version %d is %q, want %q: %+v", i, got[i].Text, text, got)
+		}
+	}
+	if m.Text != "fourth wording" {
+		t.Fatalf("the row says %q", m.Text)
+	}
+}

@@ -8607,6 +8607,31 @@ function bubbleTime(m) {
   return `<span class="meta">${tickFor(m)}</span>`;
 }
 
+// earlierVersions is every version before the one on screen, oldest first. The
+// list is the core's; a row written before it existed has one previous version
+// and reads as a list of one, so an upgraded cache shows what it always showed
+// until the next edit adds to it.
+function earlierVersions(m) {
+  // The server hid the edit: it withheld the fact that this message changed, so
+  // showing the older wording would give away exactly what it withheld. This is
+  // checked here rather than at each of the two places that draw a version, so
+  // the list and the single line cannot drift apart.
+  if (m.edit_hide === true) return [];
+  let versions = [];
+  if (typeof m.edit_history === 'string' && m.edit_history) {
+    try { versions = JSON.parse(m.edit_history); } catch (err) { versions = []; }
+  }
+  if (!Array.isArray(versions) || !versions.length) {
+    if (m.prev_text && m.prev_text !== m.text) versions = [{ text: m.prev_text, ts: m.prev_ts || 0 }];
+  }
+  // A version is kept when it says something, not when it differs from the text
+  // on screen: an edit can come back to a wording it used before, and filtering
+  // the list by the current text hid the original wording of a message that
+  // returned to it. The single-line path above still guards the legacy case,
+  // where prev_text is the message's own text on a row that never changed.
+  return versions.filter((v) => v && typeof v.text === 'string' && v.text);
+}
+
 // A media Telegram did send and Uno cannot draw is a different fact from one
 // Telegram withheld. Saying the first is the second tells a person something
 // untrue about their own message.
@@ -9007,8 +9032,22 @@ function bubbleContent(m) {
   }
   if (hasCaption) {
     html += `<span class="body" dir="auto">${renderText(m)}</span>`;
-    if (m.edit_hide !== true && m.prev_text && m.prev_text !== m.text) {
-      html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(m.prev_text)}</span>`;
+    const versions = earlierVersions(m);
+    // One previous version keeps the line it has always had. More than one
+    // opens into the list, because a bubble that grows a paragraph for every
+    // edit is a bubble nobody can read; the newest is the one on screen and
+    // every older one is one click away with the time it was current.
+    if (versions.length === 1) {
+      html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(versions[0].text)}</span>`;
+    } else if (versions.length > 1) {
+      const rows = versions.map((v) => `<span class="superseded">` +
+        // No dir on the bdi: a clock reads the way the app's own timestamps
+        // read, so "11:40 ص" keeps its number before its marker in Arabic. A
+        // forced ltr would put the marker first, which is the one thing an
+        // Arabic reader would notice.
+        `${v.ts ? `<bdi>${esc(rowTime(v.ts))}</bdi> · ` : ''}${esc(t('was:'))} ${esc(v.text)}</span>`).join('');
+      html += `<details class="superseded-history"><summary title="${esc(t('What this message said before it was edited'))}">` +
+        `${esc(t('What this message said before it was edited'))}</summary>${rows}</details>`;
     }
   } else if (!m.media_kind) {
     // Nothing arrived for this message: name what Telegram withheld instead of

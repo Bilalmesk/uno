@@ -33,7 +33,7 @@ def main():
         subprocess.run(["go","build","-trimpath","-o",str(stub),"./test/pipe/stub"],
                        cwd=a.root,env=env,timeout=180,check=True)
         app=close_verify.App(close_verify.Win(),work/"fixture",a.shell,stub)
-        app.env.update(UNO_DEV_PROBE_MEDIA="1",UNO_STUB_CALL_PROBE="1",UNO_TRAY_MENU_PROBE="1")
+        app.env.update(UNO_DEV_PROBE_MEDIA="1",UNO_STUB_CALL_PROBE="1",UNO_TRAY_CAMERA_FOCUS_PROBE="1")
         try:
             app.start(connect_timeout=15)
             win=app.win
@@ -41,6 +41,11 @@ def main():
             win._bind(win.u,"GetForegroundWindow",W.HWND)
             await_(lambda: app.cdp.js("state.status?.self?.id===99 && state.status?.caps?.outgoing_calls===true && accountView.snapshot?.scope==='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"),
                    "main document did not bootstrap",seconds=30)
+            result=app.cdp.call("Runtime.evaluate",expression="""(async()=>{
+              const r=await api('/__shell/probe-tray-focus',{method:'POST',deadlineMs:5000,body:'{}'});
+              return r?.ok===true;
+            })()""",returnByValue=True,awaitPromise=True,timeout=10)
+            require(result.get("result",{}).get("value") is True,"owned on-demand tray probe not accepted")
             tray=await_(lambda: win.windows(app.proc.pid,"Uno menu"),"owned tray popup not visible",seconds=20)
             await_(lambda: win.u.GetForegroundWindow()==tray and app.cdp.js("!document.hasFocus()"),
                    "could not establish actual tray foreground and unfocused main document",seconds=10)

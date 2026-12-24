@@ -232,10 +232,9 @@ type Manager struct {
 	// standing in for it until Telegram's copy arrives.
 	synthMu sync.Mutex
 	synth   map[int64]standIn
-	// earlyIDs keeps the ids Telegram gave a send before this run had a stand-in
-	// to attach them to: the update can arrive while the send is still in
-	// flight, and the reply can carry an ID-only message. Guarded by synthMu,
-	// bounded, and only useful for a send that is still open.
+	// earlyIDs is reserved only for active local sends, before their RPC.
+	// Guarded by synthMu; released on every RPC outcome. Zero means no ID,
+	// and -1 means contradictory early IDs. Unrelated updates are ignored.
 	earlyIDs  map[int64]int
 	botStarts botAttempts
 

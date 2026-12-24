@@ -117,6 +117,12 @@ type Message struct {
 	// counter cannot erase what an earlier copy knew.
 	Views   int `json:"views,omitempty"`
 	Replies int `json:"replies,omitempty"`
+	// Forwards is how many times Telegram has counted this message forwarded,
+	// and FwdDate is when the post this one forwards was published - the
+	// header's own date, not the date this copy arrived. Both are only shown
+	// in the message details, and zero means Telegram has not reported one.
+	Forwards int   `json:"forwards,omitempty"`
+	FwdDate  int64 `json:"fwd_date,omitempty"`
 	// Deleted marks a message the other side deleted and this app kept. The
 	// text and media stay; the interface draws it as deleted.
 	Deleted   bool  `json:"deleted,omitempty"`
@@ -499,7 +505,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	for _, column := range []string{"views", "replies"} {
+	for _, column := range []string{"views", "replies", "forwards", "fwd_date"} {
 		if err := ensureColumn(db, "messages", column, "INTEGER NOT NULL DEFAULT 0"); err != nil {
 			db.Close()
 			return nil, err
@@ -858,8 +864,8 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 		m.ForwardName = ""
 	}
 	err = tx.QueryRow(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, noforwards, edit_history)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, forwards, fwd_date, noforwards, edit_history)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -904,6 +910,10 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Delayed history can also carry fewer views than a live update.
   views = MAX(messages.views, excluded.views),
   replies = CASE WHEN excluded.replies > 0 THEN excluded.replies ELSE messages.replies END,
+  -- A forward count is a server counter like views: it only grows. The
+  -- forwarded post's own date is learned once and kept.
+  forwards = MAX(messages.forwards, excluded.forwards),
+  fwd_date = CASE WHEN messages.fwd_date <> 0 THEN messages.fwd_date ELSE excluded.fwd_date END,
   inline_buttons = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.inline_buttons
                         WHEN excluded.edit_ts = messages.edit_ts AND excluded.inline_buttons = '' THEN messages.inline_buttons
                         ELSE excluded.inline_buttons END,
@@ -965,7 +975,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
                ELSE excluded.text END) != messages.text
     THEN messages.edit_ts ELSE messages.prev_ts END
 RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0), edit_history`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards, m.EditHistory).Scan(&text, &deleted, &autoDelete, &protection, &ttl, &editHide, &history)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Forwards, m.FwdDate, m.Noforwards, m.EditHistory).Scan(&text, &deleted, &autoDelete, &protection, &ttl, &editHide, &history)
 	if err != nil {
 		return false, err
 	}
@@ -1032,7 +1042,7 @@ RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0), e
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, edit_history, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, noforwards, auto_delete`
+    views, replies, forwards, fwd_date, noforwards, auto_delete`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -1109,7 +1119,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var deleted int
 		var protection Protection
 		var autoDelete int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &protection, &autoDelete); err != nil {
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
@@ -1133,7 +1143,7 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &protection, &autoDelete)
+		&m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.Noforwards = protection

@@ -714,6 +714,12 @@ const AR = {
   'Copy message link': 'نسخ رابط الرسالة',
   'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
+  // Message details. Proposed for the owner's review before it is written in
+  // Arabic; the words the app already says - Sent, Edited, views, comments - are
+  // reused rather than re-invented here.
+  'Message details': 'تفاصيل الرسالة', 'Original post': 'المنشور الأصلي',
+  'Forwards': 'إعادة التوجيه', 'Name': 'الاسم', 'Size': 'الحجم', 'Type': 'النوع',
+  'Resolution': 'الأبعاد', 'Duration': 'المدة', 'Data centre': 'مركز البيانات',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
   'Seek in the audio': 'التقديم داخل الصوت',
@@ -1282,6 +1288,9 @@ function drainHeldAlerts() {
 function showAlert(text) {
   const dialog = $('#alert-modal');
   if (!dialog) return;
+  // An alert is not the only thing this dialog says: the message details use it
+  // too, and they are not a warning.
+  dialog.classList.remove('info');
   // A prompt over the whole window is up: this waits for it. If the prompt ends
   // in a close the page goes away with the held alert, which is correct.
   if (shellPromptOpen) { heldAlerts.push(text); return; }
@@ -4501,7 +4510,7 @@ let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
-  forward: 'Forward', save_media: 'Save image',
+  forward: 'Forward', save_media: 'Save image', details: 'Message details',
   copy_text: 'Copy text', copy_image: 'Copy image' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
@@ -4558,6 +4567,9 @@ function messageMenuActions(row, message) {
   if (message.msg_id > 0 && message.msg_id <= 2147483647) {
     actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
   }
+  // Details are facts the core already holds about this message, so the action
+  // is offered for every message, including one this device only kept.
+  actions.push('details');
   actions.push('select');
   // Deleting your own message deletes it for everyone; another person's
   // message can only be deleted for this account. In a channel or supergroup
@@ -4680,6 +4692,43 @@ function closeMessageMenu(restore = false) {
       history.focus({ preventScroll: true });
     }
   }
+}
+
+// messageDetailLines is what the details dialog says about one message: when it
+// went out, what has happened to it since, and what it carries. Every line is a
+// fact the core already holds - nothing is asked of Telegram when it opens - and
+// a fact Telegram has not reported is left out rather than shown as a zero.
+function messageDetailLines(message) {
+  const stamp = ts => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })
+    .format(new Date(ts * 1000));
+  const count = n => Number(n).toLocaleString(dateLocale());
+  const lines = [];
+  const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
+  add(t('Sent'), message.ts ? stamp(message.ts) : '');
+  add(t('Edited'), message.edit_ts ? stamp(message.edit_ts) : '');
+  // A forward's own header carries when the original was published, which is a
+  // different question from when this copy arrived.
+  add(t('Original post'), message.fwd_date ? stamp(message.fwd_date) : '');
+  add(t('views'), message.views ? count(message.views) : '');
+  add(t('Forwards'), message.forwards ? count(message.forwards) : '');
+  add(t('comments'), message.replies ? count(message.replies) : '');
+  let media = {};
+  try { media = JSON.parse(message.media_json || '{}') || {}; } catch { media = {}; }
+  add(t('Name'), media.name || '');
+  add(t('Size'), media.size ? bytes(media.size) : '');
+  add(t('Type'), media.mime || '');
+  // A resolution is two dimensions, not a quantity: no thousands separator.
+  add(t('Resolution'), media.w && media.h ? `${media.w}×${media.h}` : '');
+  add(t('Duration'), media.duration ? `${Math.floor(media.duration / 60)}:${String(media.duration % 60).padStart(2, '0')}` : '');
+  add(t('Data centre'), media.dc ? count(media.dc) : '');
+  return lines;
+}
+
+function showMessageDetails(message) {
+  const lines = messageDetailLines(message);
+  if (!lines.length) return;
+  showAlert(lines.join('\n'));
+  $('#alert-modal')?.classList.add('info');
 }
 
 function showMessageMenu(row, point, trigger = null, keyboard = false) {
@@ -4868,6 +4917,7 @@ function bindMessageMenu() {
       openReactionPicker(message.msg_id);
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
     }
+    if (action === 'details') showMessageDetails(message);
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);

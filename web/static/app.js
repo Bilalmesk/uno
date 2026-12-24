@@ -10112,15 +10112,21 @@ async function hideMessage(message, hidden) {
     if (!current()) return;
     message.hidden = hidden;
     state.hiddenCount = Number(res?.hidden_count) || 0;
+    // A quote prints the first line of the message it quotes, so the answer
+    // kept for this one goes when the message does, and a later answer for it
+    // is refused until it is shown again. Without both, the words stay on
+    // screen in every reply that quotes it.
+    const scopeKey = replyScope(peer);
+    const hiddenSet = new Set(state.hiddenIDs?.[scopeKey] || []);
+    if (hidden) hiddenSet.add(message.msg_id);
+    else hiddenSet.delete(message.msg_id);
+    state.hiddenIDs = { ...(state.hiddenIDs || {}), [scopeKey]: hiddenSet };
     if (hidden) {
-      // A quote prints the first line of the message it quotes, so the answer
-      // kept for this one goes when the message does. Without this the words
-      // stay on screen in every reply that quotes it, until the chat is reopened.
-      const bucket = state.replies?.[replyScope(peer)];
+      const bucket = state.replies?.[scopeKey];
       if (bucket && bucket[message.msg_id]) {
         const next = { ...bucket };
         delete next[message.msg_id];
-        state.replies = { ...state.replies, [replyScope(peer)]: next };
+        state.replies = { ...state.replies, [scopeKey]: next };
       }
     }
     if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
@@ -11261,15 +11267,45 @@ function replyScope(key) {
   return `${signedInAccount()}|${key}`;
 }
 
-function mergeReplyPreviews(key, replies) {
+// The ids a page's answers are about: the messages the page quotes and does not
+// carry itself. A current answer that covers one of these and does not include
+// it is saying there is nothing to print - which is how a hidden original, or
+// one the core no longer holds, arrives.
+function coveredReplyTargets(page) {
+  const ids = new Set();
+  const present = new Set();
+  for (const m of page || []) if (Number.isSafeInteger(m?.msg_id)) present.add(m.msg_id);
+  for (const m of page || []) {
+    if (Number.isSafeInteger(m?.reply_to) && m.reply_to > 0 && !present.has(m.reply_to)) ids.add(m.reply_to);
+  }
+  return ids;
+}
+
+function mergeReplyPreviews(key, replies, covered = null) {
   if (!key || !replies) return false;
   const current = state.replies?.[key] || {};
+  const hidden = state.hiddenIDs?.[key];
   let changed = false;
   const next = { ...current };
   for (const [id, preview] of Object.entries(replies)) {
+    // A page produced before a local hide still carries the line that was
+    // hidden. The hide is the newer fact, so the older answer is refused.
+    if (hidden && hidden.has(Number(id))) continue;
     if (JSON.stringify(current[id]) === JSON.stringify(preview)) continue;
     next[id] = preview;
     changed = true;
+  }
+  // An answer that covers an id and leaves it out says there is no preview for
+  // it now. Keeping the entry we already had is how a hidden line outlives the
+  // hide that removed it.
+  if (covered) {
+    for (const id of covered) {
+      if (Object.prototype.hasOwnProperty.call(replies, String(id))) continue;
+      if (Object.prototype.hasOwnProperty.call(next, String(id))) {
+        delete next[String(id)];
+        changed = true;
+      }
+    }
   }
   if (changed) state.replies = { ...(state.replies || {}), [key]: next };
   return changed;
@@ -11339,7 +11375,7 @@ function applyHistory(key, data, changes) {
   // inside its chat, so the answers are kept under the chat they belong to:
   // keyed by id alone, two chats' message 10 would be the same entry.
   const scope = replyScope(key);
-  const repliesChanged = mergeReplyPreviews(scope, data.replies);
+  const repliesChanged = mergeReplyPreviews(scope, data.replies, coveredReplyTargets(data.messages));
   const changed = repliesChanged || JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
@@ -11450,6 +11486,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // not just this one. The map is keyed by chat, and a bucket left behind by a
   // chat the reader has left is answers to questions nobody can ask again.
   state.replies = { [replyScope(key)]: {} };
+  // Which messages this device has hidden in this chat, so an answer produced
+  // before the hide cannot bring the line back when it lands afterwards.
+  state.hiddenIDs = { [replyScope(key)]: new Set() };
   state.loadingOlder = false;
   state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
@@ -11910,7 +11949,7 @@ async function loadNewer() {
     // merge the newest quote on screen is the one that reads "Press to load the
     // original message".
     const scope = replyScope(key);
-    mergeReplyPreviews(scope, data.replies);
+    mergeReplyPreviews(scope, data.replies, coveredReplyTargets(data.messages));
     if (newer.length) {
       const box = $('#messages');
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;

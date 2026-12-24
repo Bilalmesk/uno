@@ -1635,6 +1635,27 @@ fn main() {
             let tray_token_for_handler = tray_token.clone();
             let tray_proxy = proxy.clone();
             let built = WebViewBuilder::new()
+                // The same embedded table as the window, registered on this
+                // webview too: the protocol is per webview, and a menu whose
+                // address resolves nowhere is a blank rectangle that never says
+                // it is on screen.
+                .with_custom_protocol("uno".into(), move |_id, request| {
+                    let path = request.uri().path().to_string();
+                    match asset(&path) {
+                        Some((mime, body)) => wry::http::Response::builder()
+                            .header("Content-Type", mime)
+                            .body(body.to_vec().into())
+                            .unwrap(),
+                        None => {
+                            log_line(&format!("tray: nothing is served at {path}"));
+                            wry::http::Response::builder()
+                                .status(404)
+                                .header("Content-Type", "text/plain")
+                                .body(b"not found".to_vec().into())
+                                .unwrap()
+                        }
+                    }
+                })
                 .with_url(format!("uno://localhost/tray-menu.html?t={}", tray_token))
                 .with_ipc_handler(move |request| {
                     // The same rule as the main page: the token is the only

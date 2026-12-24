@@ -409,7 +409,7 @@ func storedMessageIDs(st *store.Store, peerKey string) ([]int, error) {
 		for _, m := range page {
 			ids = append(ids, m.MsgID)
 		}
-		before = page[0].ID
+		before = page[0].MsgID
 	}
 	return ids, nil
 }

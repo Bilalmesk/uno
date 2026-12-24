@@ -1,0 +1,54 @@
+name: Early message identity red-green (proof only)
+on:
+  push:
+    branches: [dot/standin-active-early-ids-proof]
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify formatting and scoped active-send behavior
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/tg/{pending.go,pending_early_id_test.go,data.go,manager.go})"
+          go test -race -count=1 -v ./internal/tg -run 'Test(AnEarlyMessageIDIsAttachedToTheStandIn|EarlyIDsBelongOnlyToInFlightSends|ConflictingEarlyIDsCannotAuthorizeRemoval|SendReplyIDRequiresExactRandomID|IDOnlyReplyRemovalDoesNotSuppressAnotherSend|AFailedRemovalLeavesTheStandInLive)$'
+      - name: Restore old global-cache behavior as negative control
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("internal/tg/pending.go")
+          s = p.read_text()
+          start = s.index("func (m *Manager) rememberEarlyIDLocked(")
+          end = s.index("// messageIDFromUpdates", start)
+          old = """func (m *Manager) rememberEarlyIDLocked(randomID int64, id int) {
+              if randomID == 0 || id <= 0 { return }
+              if m.earlyIDs == nil || len(m.earlyIDs) >= 64 {
+                  m.earlyIDs = make(map[int64]int)
+              }
+              m.earlyIDs[randomID] = id
+          }
+
+          """
+          p.write_text(s[:start] + old + s[end:])
+          PY
+          set +e
+          go test -race -count=1 -v ./internal/tg -run 'Test(EarlyIDsBelongOnlyToInFlightSends|ConflictingEarlyIDsCannotAuthorizeRemoval)$' > red.log 2>&1
+          result=$?
+          set -e
+          cat red.log
+          test "$result" -ne 0
+          grep -F -- '--- FAIL: TestEarlyIDsBelongOnlyToInFlightSends' red.log
+          grep -F -- 'active mapping lost:' red.log
+          grep -F -- '--- FAIL: TestConflictingEarlyIDsCannotAuthorizeRemoval' red.log
+          grep -F -- 'contradictory early ID was used' red.log
+          echo 'Old global cache rejected by both behavior tests'

@@ -1,0 +1,38 @@
+name: Hidden-original quote preview (proof only)
+on:
+  push:
+    branches: [dot/quote-hidden-original-proof]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Confirm hidden quote leak then test only guarded lookup
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          go test -count=1 -v ./internal/store -run '^TestHiddenOriginalQuotePreview$' >red.log 2>&1
+          status=$?
+          set -e
+          cat red.log
+          test "$status" -ne 0
+          grep -F 'unrequested hidden-original preview was returned' red.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/store/reply_preview.go')
+          text=p.read_text()
+          old='WHERE peer_key = ? AND msg_id IN ('
+          assert text.count(old)==1
+          p.write_text(text.replace(old,'WHERE peer_key = ? AND hidden = 0 AND msg_id IN ('))
+          PY
+          go test -count=1 -v ./internal/store -run 'Test(HiddenOriginalQuotePreview|ReplyPreviewsComeFromTheCache)$'

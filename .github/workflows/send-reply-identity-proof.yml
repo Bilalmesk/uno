@@ -1,0 +1,67 @@
+name: Exact message-bearing send reply red-green (proof only)
+on:
+  push:
+    branches: [dot/exact-message-bearing-send-replies-proof]
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Actual text, file and sticker entry tests
+        run: |
+          go test -race -count=1 -v ./internal/tg -run 'Test(MessageBearingSendReplySelectsExactIdentity|ActualSendKindsCacheOnlyCorrelatedReply|ActualSendRPCReservesAndReleasesEarlyID|EarlyIDsBelongOnlyToInFlightSends|SendReplyIDRequiresExactRandomID)$'
+      - name: Restore first-message selection as negative control
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("internal/tg/pending.go")
+          s=p.read_text()
+          start=s.index("func (m *Manager) messageForSendReply(")
+          end=s.index("// matchStandIn",start)
+          p.write_text(s[:start]+"""func (m *Manager) messageForSendReply(updates tg.UpdatesClass, randomID int64, peerKey string) *tg.Message {
+              m.rememberSendReplyID(updates, randomID)
+              return messageFromUpdates(updates)
+          }
+
+          """+s[end:])
+          PY
+          set +e
+          go test -race -count=1 -v ./internal/tg -run 'Test(MessageBearingSendReplySelectsExactIdentity|ActualSendKindsCacheOnlyCorrelatedReply)$' >red.log 2>&1
+          result=$?
+          set -e
+          cat red.log
+          test "$result" -ne 0
+          grep -F -- '--- FAIL: TestMessageBearingSendReplySelectsExactIdentity' red.log
+          grep -F -- '--- FAIL: TestActualSendKindsCacheOnlyCorrelatedReply' red.log
+          grep -F -- 'wrong message was cached:' red.log
+          echo 'First unrelated message rejected by both tests'
+      - name: Restore divergent sticker fallback ID as negative control
+        run: |
+          set -euo pipefail
+          git restore internal/tg/pending.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("internal/tg/stickers.go")
+          s=p.read_text()
+          old='return m.standInMessage(peerKey, randomID, "", "sticker", stand, 0), nil'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'return m.standInMessage(peerKey, randomID ^ 1, "", "sticker", stand, 0), nil'))
+          PY
+          set +e
+          go test -race -count=1 -v ./internal/tg -run 'TestActualSendKindsCacheOnlyCorrelatedReply/sticker/missing=true$' >red.log 2>&1
+          result=$?
+          set -e
+          cat red.log
+          test "$result" -ne 0
+          grep -F -- 'missing exact reply did not keep its own stand-in:' red.log
+          echo 'Different sticker random ID rejected'

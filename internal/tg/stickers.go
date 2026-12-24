@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -313,11 +312,13 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 	media := &tg.InputMediaDocument{
 		ID: &tg.InputDocument{ID: info.DocID, AccessHash: info.AccessHash, FileReference: ref},
 	}
-	res, err := client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", rand.Int63(), silent))
+	randomID := m.beginStandInSend()
+	defer m.endStandInSend(randomID)
+	res, err := client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", randomID, silent))
 	if err != nil {
 		return store.Message{}, humanError(err)
 	}
-	if msg := messageFromUpdates(res); msg != nil {
+	if msg := m.messageForSendReply(res, randomID, peerKey); msg != nil {
 		sm := m.cacheMessage(peerKey, msg)
 		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
 		return sm, nil
@@ -325,5 +326,5 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 	// The send went through and the answer carried no message: the row says a
 	// sticker went, and the copy Telegram sends later takes its place.
 	stand := `{"sticker_id":` + strconv.FormatInt(docID, 10) + `}`
-	return m.standInMessage(peerKey, rand.Int63(), "", "sticker", stand, 0), nil
+	return m.standInMessage(peerKey, randomID, "", "sticker", stand, 0), nil
 }

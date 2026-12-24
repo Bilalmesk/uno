@@ -1185,9 +1185,6 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .messages::-webkit-scrollbar { width: 8px; }
 .load-more { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 14px; }
 
-.divider { display: flex; align-items: center; justify-content: center; margin: 16px 0 10px; }
-.divider span { padding: 4px 11px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line-soft); font-size: 11.5px; color: var(--muted); }
-
 .msg { display: flex; gap: 9px; max-width: min(560px, 72%); padding: 0; margin-bottom: 10px; }
 /* Two messages from the same person within five minutes read as one block:
    2px between them, 10px before the next block. */
@@ -2451,6 +2448,8 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
    only names it. */
 .divider span {
   padding: 0 8px;
+  /* Preserve the rounded backing when the adjacent action pill is open. */
+  border-radius: 99px;
   background: none;
   border: 0;
   color: var(--text-dim, var(--text-2));

@@ -35,13 +35,32 @@ func TestKeepSettingIsReadOnceForManyWrites(t *testing.T) {
 	if got := st.KeepSettingReads() - reads; got != 0 {
 		t.Fatalf("the write path asked the database for the setting %d times after the first read", got)
 	}
-	// Flipping the switch still takes effect at once, or the cache would be a
-	// stale answer rather than a cheaper one.
+	// A switch flipped on the settings screen is in force for the very next
+	// message written. The cache is only worth having if it cannot answer with
+	// what the setting used to be: a settings change that waits for a restart is
+	// a bug that looks like the setting is broken.
 	if err := st.PutKV(KeepKey, `{"keep_deleted":true,"keep_edits":false}`); err != nil {
 		t.Fatal(err)
 	}
-	if st.keepEditsOn() {
-		t.Fatal("the cached switch did not follow the write that changed it")
+	m.EditTS = 500
+	m.Text = "the wording after the switch went off"
+	if err := st.UpsertMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	if kept := historyOf(t, st, m.PeerKey, m.MsgID); kept.EditHistory != "" || kept.PrevText != "" {
+		t.Fatalf("a write after the switch went off still kept a version: %+v", kept)
+	}
+	// And back on again, in the other direction.
+	if err := st.PutKV(KeepKey, `{"keep_deleted":true,"keep_edits":true}`); err != nil {
+		t.Fatal(err)
+	}
+	m.EditTS = 501
+	m.Text = "the wording after the switch came back on"
+	if err := st.UpsertMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	if kept := historyOf(t, st, m.PeerKey, m.MsgID); kept.EditHistory == "" {
+		t.Fatalf("a write after the switch came back on kept nothing: %+v", kept)
 	}
 }
 

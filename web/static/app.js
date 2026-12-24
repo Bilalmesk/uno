@@ -11336,11 +11336,16 @@ function applyHistory(key, data, changes) {
   // name, so that message is kept even when this device hides it, and the row
   // says so. Everything else hidden stays out of the page.
   const aimed = Number(state.searchTarget) || 0;
+  // What this device hid here, so a page produced before the hide cannot put
+  // the row back. A deliberate jump still names the one message it aimed at.
+  const hiddenLocal = state.hiddenIDs?.[replyScope(key)] || new Set();
+  const keptHidden = (m) => hiddenLocal.has(m.msg_id) && !(aimed > 0 && m.msg_id === aimed);
   const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m) &&
-    (!hiddenHere(m) || (aimed > 0 && m.msg_id === aimed))).map((m) => [m.msg_id, m]));
+    (!hiddenHere(m) || (aimed > 0 && m.msg_id === aimed)) && !keptHidden(m)).map((m) => [m.msg_id, m]));
   // How many messages this device holds out of sight here, so the header menu
-  // can offer them back without a second request.
-  state.hiddenCount = Number(data.hidden_count) || 0;
+  // can offer them back without a second request. A page older than a hide
+  // still says zero, and a zero from before the hide is not news.
+  state.hiddenCount = Math.max(Number(data.hidden_count) || 0, hiddenLocal.size);
   for (const change of changes) {
     if (change.message) {
       if (hiddenTimedService(change.message)) continue;
@@ -11800,7 +11805,10 @@ async function loadOlder() {
     // An older page brings quotes too, and the core answered them in the same
     // shape as the first page: without this the previews only ever arrive with
     // the initial history.
-    if (key === state.active) mergeReplyPreviews(replyScope(key), data.replies);
+    let repliesChanged = false;
+    if (key === state.active) {
+      repliesChanged = mergeReplyPreviews(replyScope(key), data.replies, coveredReplyTargets(data.messages));
+    }
     if (next !== null) {
       state.historyBefore = next;
       state.hasMore = next > 0;
@@ -11820,6 +11828,15 @@ async function loadOlder() {
       const box = $('#messages');
       const anchors = visibleMessageAnchors(box);
       paintOlderHistoryControl();
+      restoreMessageAnchor(box, anchors);
+    }
+    // A page that added no row can still have changed what the quotes on screen
+    // say, because the answers are part of the page and an answer that leaves a
+    // target out takes its line with it.
+    if (repliesChanged && !older.length && state.messages.length) {
+      const box = $('#messages');
+      const anchors = visibleMessageAnchors(box);
+      renderMessages();
       restoreMessageAnchor(box, anchors);
     }
   } catch (err) {

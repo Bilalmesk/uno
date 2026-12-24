@@ -3074,6 +3074,21 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-preview.shaped.missing .inline-preview-fallback {
   background: linear-gradient(135deg, var(--fill-2), var(--fill-1));
 }
+/* The stripped preview Telegram ships inside the photo, painted at the photo's
+   own shape before any request is made. It is a few hundred bytes with the
+   middle missing, so it is shown blurred and slightly larger than the box:
+   the blur is what makes it read as the photo arriving rather than as a small
+   picture stretched to the stage. It sits under the status text, and a card
+   with one does not draw the glyph - the picture is the placeholder now. */
+.inline-preview-blur {
+  position: absolute; inset: 0; inline-size: 100%; block-size: 100%;
+  object-fit: cover; filter: blur(18px); transform: scale(1.08);
+  pointer-events: none;
+}
+.inline-preview.has-blur .inline-preview-glyph { visibility: hidden; }
+/* The picture itself replaces it: a blurred copy over the real photo would be
+   a worse picture than no placeholder at all. */
+.inline-preview[data-state="ready"] .inline-preview-blur { display: none; }
 .inline-preview-glyph { display: grid; place-items: center; color: var(--muted); }
 .inline-preview-glyph svg { inline-size: 26px; block-size: 26px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 /* The state is said in words for a reader who cannot see the shape, and never

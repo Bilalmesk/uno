@@ -8454,10 +8454,17 @@ function inlineImage(m, kind) {
   const classes = photo
     ? `inline-preview shot shaped${knownRatio ? '' : ' unknown-ratio'}`
     : `inline-preview inline-sticker${knownRatio ? ' shaped' : ''}`;
-  return `<div class="${classes}${missing ? ' missing' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
+  // Telegram ships a stripped preview inside the photo itself: a JPEG header
+  // and tail with the middle missing, which blurs up to the photo's own shape.
+  // It is the only thing that can be painted before any request is made, so it
+  // is what the placeholder shows instead of a grey block. Most photos carry
+  // one; the ones that do not keep the plain placeholder rather than pretending.
+  const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
+  return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
+    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" />` : ''}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status">${esc(missing ? t('This photo is not on this device.') : t('Loading preview…'))}</span>

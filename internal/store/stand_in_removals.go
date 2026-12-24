@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"time"
 )
 
@@ -32,10 +33,45 @@ func (s *Store) RecordStandInRemoval(peerKey, text string, ts int64, realID int)
 	// whose text was edited between them. The removal is already recorded, so
 	// this is a no-op, and it must never turn into a failed delete: a delete that
 	// fails is the failure this whole path exists to remove.
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO stand_in_removals (peer_key, text, ts, real_id, removed_at) VALUES (?, ?, ?, ?, ?)
+	return recordStandInRemoval(s.db, peerKey, text, ts, realID)
+}
+
+type standInRemovalExec interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func recordStandInRemoval(db standInRemovalExec, peerKey, text string, ts int64, realID int) error {
+	_, err := db.Exec(`INSERT OR IGNORE INTO stand_in_removals (peer_key, text, ts, real_id, removed_at) VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, text, ts, real_id) DO UPDATE SET removed_at = excluded.removed_at`,
 		peerKey, text, ts, realID, time.Now().Unix())
 	return err
+}
+
+// RemoveStandInHere commits the exact-removal marker and all local deletion
+// effects together. A reported failure must leave neither a dropped row nor
+// a marker that would later suppress a real message.
+func (s *Store) RemoveStandInHere(peerKey, text string, ts int64, msgID, realID int) error {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := recordStandInRemoval(tx, peerKey, text, ts, realID); err != nil {
+		return err
+	}
+	autoDelete, err := deleteMessageTx(tx, peerKey, msgID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if autoDelete {
+		s.recordAutoDeleteRemovalLocked(peerKey, msgID)
+	}
+	return nil
 }
 
 // UpgradeStandInRemoval ties a removal that was recorded before Telegram reported

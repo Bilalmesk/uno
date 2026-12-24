@@ -23,6 +23,7 @@ type request struct {
 	ID   int64           `json:"id"`
 	Path string          `json:"path"`
 	Body json.RawMessage `json:"body"`
+	Scope string          `json:"account_scope"`
 }
 
 func main() {
@@ -32,8 +33,9 @@ func main() {
 	}
 	now := time.Now().Unix()
 	out := bufio.NewWriter(os.Stdout)
+	replyScope := ""
 	reply := func(id int64, status int, body any) {
-		raw, _ := json.Marshal(map[string]any{"id": id, "status": status, "body": body})
+		raw, _ := json.Marshal(map[string]any{"id": id, "status": status, "body": body, "account_scope": replyScope})
 		out.Write(raw)
 		out.WriteByte('\n')
 		out.Flush()
@@ -48,6 +50,7 @@ func main() {
 		if json.Unmarshal(scanner.Bytes(), &r) != nil {
 			continue
 		}
+		replyScope = r.Scope
 		switch strings.SplitN(r.Path, "?", 2)[0] {
 		case "/api/state":
 			state := map[string]any{"state": "ready", "configured": true, "has_api_id": true,
@@ -60,6 +63,20 @@ func main() {
 				state["caps"] = map[string]bool{"outgoing_calls": true}
 			}
 			send(r.ID, state)
+		case "/api/call/camera-intent":
+			var body struct {
+				ID string `json:"id"`
+				Peer string `json:"peer"`
+				Account string `json:"account"`
+				Video bool `json:"video"`
+			}
+			if !callProbe || r.Scope != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ||
+				json.Unmarshal(r.Body, &body) != nil || len(body.ID) != 36 ||
+				body.Account != "99" || body.Peer != "user:1" || !body.Video {
+				reply(r.ID, 403, map[string]any{"error": "fixture refuses camera intent"})
+				continue
+			}
+			send(r.ID, map[string]any{"camera_intent":true,"id":body.ID,"account":body.Account,"peer":body.Peer})
 		case "/api/call":
 			if !callProbe {
 				reply(r.ID, 403, map[string]any{"error": "fixture refuses calls"})

@@ -3,6 +3,8 @@
 No Telegram session, actual caller/callee or physical media. Not an installer test.
 """
 import argparse
+import ctypes as C
+import threading
 import json
 import os
 from pathlib import Path
@@ -47,6 +49,10 @@ def run_cases(app, expect_camera):
     click(cdp, '#chatlist .row[data-peer="user:1"]')
     await_(lambda: js(cdp, "state.active === 'user:1' && !document.querySelector('#btn-voice-call').hidden"),
            "owned person not callable", seconds=20)
+    if expect_camera == "allow":
+        # The synthetic pipe core uses a dummy, fixed account scope only in
+        # this proof. Normal packaged authorization comes from the real router.
+        js(cdp, "accountView.snapshot={...(accountView.snapshot||{}),scope:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}")
     js(cdp, """(() => {
       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       window.__nativeCallProof = {requested:0, streams:[], errors:[], hold:false, grant:null};
@@ -102,9 +108,45 @@ def run_cases(app, expect_camera):
     require(not dial_files(), "cancelled permission grant reached synthetic dial route")
     print("W04 CancelLateGrantNoDial 1", flush=True)
 
+    def answer_camera(yes):
+        title = "Uno camera permission"
+        errors = []
+        def answer():
+            try:
+                win = app.win
+                hwnd = await_(lambda: win.windows(app.proc.pid,title,dialog=True),
+                              "native camera consent prompt missing",seconds=20)
+                require(win.pid(hwnd)==app.proc.pid and win.text(hwnd)==title and win.text(hwnd,True)=="#32770",
+                        "native camera consent belongs to another window")
+                ctl = win.u.GetDlgItem(hwnd,6 if yes else 7)
+                require(ctl and win.pid(ctl)==app.proc.pid,"native Yes/No control missing")
+                win.u.SetForegroundWindow(hwnd)
+                out = C.c_size_t()
+                require(win.u.SendMessageTimeoutW(ctl,0x00F5,0,0,2,2500,C.byref(out)),
+                        "native camera consent button failed")
+            except Exception as e:
+                errors.append(e)
+        worker = threading.Thread(target=answer,daemon=True)
+        worker.start()
+        click(cdp,"#call-start")
+        worker.join(timeout=25)
+        require(not worker.is_alive() and not errors,"native camera consent could not be exercised")
+
+    def unarmed_camera():
+        # This is an owned synthetic device. Any unexpected grant is stopped
+        # immediately and is a red check, never evidence of a permitted call.
+        result = cdp.call("Runtime.evaluate", expression="""(async()=>{
+          try { const s=await navigator.mediaDevices.getUserMedia({video:true}); s.getTracks().forEach(t=>t.stop());return 'granted'; }
+          catch(e){ return String(e?.name||'Error'); }
+        })()""",returnByValue=True,awaitPromise=True,timeout=20)
+        require(result.get("result",{}).get("value")=="NotAllowedError","unarmed camera request was not declined")
+
     def refused_pipe(video, count, stream_count):
         open_call(video)
-        click(cdp, "#call-start")
+        if video and expect_camera == "allow":
+            answer_camera(True)
+        else:
+            click(cdp, "#call-start")
         await_(lambda: len(dial_files()) >= count, "no synthetic pipe dial arrived", seconds=25)
         settle(stream_count)
         require(len(dial_files()) == count, "unexpected duplicate or late call request")
@@ -136,11 +178,21 @@ def run_cases(app, expect_camera):
         return {"held_no_device":True,"cancel_late_grant":True,"voice_pipe":True,
                 "camera_denied":True,"all_tracks_stopped":True}
 
-    # Positive mode is reserved for a reviewed new camera authorization.
+    # Unarmed requests must not acquire a camera before or after a legitimate
+    # attempt. Native No does not even ask the runtime for a device.
+    unarmed_camera()
+    before = js(cdp, "__nativeCallProof.requested")
+    open_call(True)
+    answer_camera(False)
+    await_(lambda: js(cdp,"!document.querySelector('#outgoing-call').open"),"native camera decline did not close")
+    require(js(cdp,"__nativeCallProof.requested")==before and len(dial_files())==1,
+            "native decline reached media or dial")
+    print("W04 CameraConsentNoDevice 1",flush=True)
+
     # Distinct real synthetic grant after account ownership changes.
     open_call(True)
     js(cdp, "__nativeCallProof.hold=true; __nativeCallProof.grant=null")
-    click(cdp, "#call-start")
+    answer_camera(True)
     await_(lambda: js(cdp, "typeof __nativeCallProof.grant==='function' && __nativeCallProof.streams.length===3"),
            "WebView2 synthetic camera grant missing", seconds=25)
     require(js(cdp, "__nativeCallProof.streams[2].getVideoTracks().some(t=>t.readyState==='live')"),
@@ -152,9 +204,15 @@ def run_cases(app, expect_camera):
     js(cdp, "handleEvent('state', __nativeCallStatus)")
     print("W04 RetiredCameraGrantNoDial 1", flush=True)
     refused_pipe(True, 2, 4)
-    require(js(cdp, "__nativeCallProof.requested===4"), "unexpected extra device request")
+    # Two deliberately denied unarmed requests count in the wrapper, but
+    # never become a device stream or dial. Native consent is not persistent.
+    unarmed_camera()
+    require(js(cdp, "__nativeCallProof.requested===6 && __nativeCallProof.streams.length===4"), "unexpected device request/stream count")
+    require(len(dial_files())==2,"unarmed request reached the pipe")
+    print("W04 CameraNonPersistent 1",flush=True)
     return {"held_no_device":True,"cancel_late_grant":True,"retired_camera_grant":True,
-            "voice_pipe":True,"video_pipe":True,"all_tracks_stopped":True}
+            "voice_pipe":True,"video_pipe":True,"camera_decline":True,
+            "unarmed_camera_denied":True,"all_tracks_stopped":True}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

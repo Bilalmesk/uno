@@ -18,12 +18,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
       - name: Parse proof-only fixture
         run: python -m py_compile test/windows/call-probe/call_probe.py
+      - name: Held and tagged core camera admission contracts
+        shell: pwsh
+        run: |
+          go test -count=1 ./internal/tg ./internal/server -run "TestOutgoingCallCapabilityAndAdmission|TestCameraIntentRouteRejectsUnreadyAndNonVideo"
+          if ($LASTEXITCODE -ne 0) { throw 'held core camera contract failed' }
+          go test -count=1 -tags calls_on ./internal/tg ./internal/server -run "TestOutgoingCallCapabilityAndAdmission|TestCameraIntentRouteRejectsUnreadyAndNonVideo"
+          if ($LASTEXITCODE -ne 0) { throw 'tagged core camera contract failed' }
+      - name: Native consent ticket contracts
+        shell: pwsh
+        run: |
+          cargo test --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-call-proof camera_consent::tests
+          if ($LASTEXITCODE -ne 0) { throw 'camera ticket contract failed' }
       - name: Build instrumented shell and run synthetic lifecycle
         shell: pwsh
         run: |
           cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-call-proof
           if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
-          python test/windows/call-probe/call_probe.py --root $PWD --shell (Join-Path $PWD 'target-call-proof/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/native-call --expect-camera deny --execute
+          python test/windows/call-probe/call_probe.py --root $PWD --shell (Join-Path $PWD 'target-call-proof/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/native-call --expect-camera allow --execute
           if ($LASTEXITCODE -ne 0) { throw 'native synthetic call proof failed' }
           $result = Get-Content out/native-call/call-proof.json -Raw | ConvertFrom-Json
           if (-not $result.complete) { throw 'proof missing terminal marker' }

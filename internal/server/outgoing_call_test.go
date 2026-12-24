@@ -41,3 +41,22 @@ func TestCallRouteGuards(t *testing.T) {
 		t.Fatalf("end a retired call: %d", w.Code)
 	}
 }
+
+func TestCameraIntentRouteRejectsUnreadyAndNonVideo(t *testing.T) {
+	s := &Server{mgr: &tg.Manager{}}
+	const identity = `"id":"f768145d-7772-45fe-a8ef-58c92cdc2577","account":"42"`
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{` + identity + `,"peer":"user:3","video":true}`, http.StatusConflict},
+		{`{` + identity + `,"peer":"user:3","video":false}`, http.StatusBadRequest},
+		{`{` + identity + `,"peer":"chat:3","video":true}`, http.StatusBadRequest},
+	} {
+		w := httptest.NewRecorder()
+		s.handleCallCameraIntent(w, httptest.NewRequest(http.MethodPost, "/api/call/camera-intent", strings.NewReader(tc.body)))
+		if w.Code != tc.code || strings.Contains(w.Body.String(), "camera_intent") {
+			t.Fatalf("camera intent accepted or wrong refusal: %d %s", w.Code, w.Body.String())
+		}
+	}
+}

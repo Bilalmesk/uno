@@ -1762,9 +1762,10 @@ fn main() {
     // records the app as not in front, and the camera gate and the close prompt
     // - which read that one flag - stop asking. So startup is left exactly as
     // it was, with the platform menu on the tray icon, and our window is built
-    // on the first moment nothing is waiting for it: the main window losing the
-    // focus, or a tray click if that comes first. From then on the click opens
-    // a page that is already warm.
+    // when the menu is asked for, on the first tray click, and kept warm from
+    // then on. A first click that takes longer is a cost a person understands;
+    // a warm-up hung on the window losing focus is a behaviour change nobody
+    // would predict, and a native dialog would pay for it.
     let mut popup_menu: Option<(tao::window::Window, wry::WebView)> = None;
     let mut popup_id: Option<tao::window::WindowId> = None;
     // One attempt, and its answer stands for the session: a menu that is
@@ -2145,15 +2146,6 @@ fn main() {
             } => {
                 focused = is_focused;
                 window_focused.store(is_focused, Ordering::SeqCst);
-                if !focused {
-                    // Nobody is waiting on the app at this moment, so this is
-                    // where the menu window is built rather than in front of
-                    // someone who just right-clicked the tray icon.
-                    warm_popup_menu(
-                        &mut popup_menu, &mut popup_id, &mut popup_tried,
-                        &tray, event_target, &popup_token, &popup_proxy,
-                    );
-                }
                 if focused {
                     if let Some(t) = tray.as_ref() {
                         let _ = t.set_tooltip(Some("Uno"));

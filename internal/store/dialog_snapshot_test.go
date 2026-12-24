@@ -103,3 +103,66 @@ func TestDialogSnapshotOverflow(t *testing.T) {
 	}
 	st.EndDialogSnapshot(token)
 }
+
+
+// A read alone (without an arrival or any other mutation) fences a page that
+// was requested before the receipt. The live-arrival fixture cannot detect a
+// missing read fence because that other mutation would also invalidate it.
+func TestDialogSnapshotConfirmedReadAlone(t *testing.T) {
+	st := openTest(t)
+	const key = "user:735"
+	if err := st.UpsertDialog(Dialog{PeerKey: key, TopMessage: 12, ReadInbox: 7, Unread: 5, UnreadMentions: 1, OrderTS: 30}); err != nil {
+		t.Fatal(err)
+	}
+	token := st.BeginDialogSnapshot()
+	defer st.EndDialogSnapshot(token)
+	ok, err := st.ConfirmReadThrough(context.Background(), key, 12)
+	if err != nil || !ok {
+		t.Fatalf("confirm read: %v %v", ok, err)
+	}
+	if err := st.UpsertDialogSnapshot(token, Dialog{PeerKey: key, TopMessage: 20, ReadInbox: 7, Unread: 13, UnreadMentions: 2, OrderTS: 31}); err != nil {
+		t.Fatal(err)
+	}
+	got := findDialog(t, st, key)
+	if got.TopMessage != 12 || got.ReadInbox != 12 || got.Unread != 0 || got.UnreadMentions != 0 || got.OrderTS != 30 {
+		t.Fatalf("a page fetched before the read put the badge back: %+v", got)
+	}
+}
+
+// A token proves the request started after our last local mutation, not that
+// the returned server page was newer. Equal-cursor/lower-top pages may not
+// decrease the badge or rewind top/order so the next duplicate clears it.
+func TestDialogSnapshotRepeatingOlderTopCannotLowerCounts(t *testing.T) {
+	st := openTest(t)
+	const key = "user:736"
+	put := func(d Dialog) {
+		t.Helper()
+		token := st.BeginDialogSnapshot()
+		defer st.EndDialogSnapshot(token)
+		if err := st.UpsertDialogSnapshot(token, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertDialog(Dialog{PeerKey: key, TopMessage: 101, ReadInbox: 50, Unread: 5, UnreadMentions: 2, OrderTS: 40}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		put(Dialog{PeerKey: key, TopMessage: 100, ReadInbox: 50, Unread: 4, UnreadMentions: 1, OrderTS: 39})
+		got := findDialog(t, st, key)
+		if got.TopMessage != 101 || got.OrderTS != 40 || got.Unread != 5 || got.UnreadMentions != 2 {
+			t.Fatalf("older top page %d lowered counts or rewound provenance: %+v", i, got)
+		}
+	}
+	// A genuinely advancing read can still reconcile a lower server top.
+	put(Dialog{PeerKey: key, TopMessage: 100, ReadInbox: 101, Unread: 0, UnreadMentions: 0, OrderTS: 39})
+	got := findDialog(t, st, key)
+	if got.TopMessage != 100 || got.ReadInbox != 101 || got.Unread != 0 || got.UnreadMentions != 0 || got.OrderTS != 39 {
+		t.Fatalf("advancing authoritative read/lower top blocked: %+v", got)
+	}
+	// A server page with a behind-cursor and the same top is not authoritative.
+	put(Dialog{PeerKey: key, TopMessage: 100, ReadInbox: 50, Unread: 5, UnreadMentions: 2, OrderTS: 39})
+	got = findDialog(t, st, key)
+	if got.Unread != 0 || got.UnreadMentions != 0 || got.ReadInbox != 101 {
+		t.Fatalf("behind-cursor same-top page resurrected counts: %+v", got)
+	}
+}

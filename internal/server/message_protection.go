@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -52,13 +51,6 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	peer := strings.TrimSpace(body.Peer)
-	// The proof the installed build needs: this line can only exist if the
-	// page's request crossed the shell's bridge and arrived here. It is written
-	// before anything answers, because a request that arrives and is refused for
-	// want of a session still proves the part that was broken.
-	if protectionProbeEnabled() {
-		log.Printf("protection probe: received /api/message-protection for %s/%d ids=%d", peer, body.MsgID, len(body.IDs))
-	}
 	if len(body.IDs) > 0 {
 		if len(body.IDs) > maxProtectionIDs {
 			fail(w, http.StatusBadRequest, errors.New("protection was asked about too many messages at once"))
@@ -71,7 +63,6 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		if s.protection == nil {
-			probeProtection(peer, body.IDs, store.ProtectionUnknown)
 			writeJSON(w, http.StatusOK, map[string]any{"states": map[string]string{},
 				"reason": "The app is not connected, so it cannot confirm these messages may be copied."})
 			return
@@ -80,7 +71,6 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 		defer cancel()
 		states, err := s.protection.ProtectionOfEach(ctx, peer, body.IDs)
 		if err != nil {
-			probeProtection(peer, body.IDs, store.ProtectionUnknown)
 			writeJSON(w, http.StatusOK, map[string]any{"states": map[string]string{},
 				"reason": "The app could not confirm that these messages may be copied. Try again."})
 			return
@@ -88,7 +78,6 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 		out := make(map[string]string, len(states))
 		for id, state := range states {
 			out[strconv.Itoa(id)] = state.String()
-			probeProtection(peer, []int{id}, state)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"states": out})
 		return
@@ -98,7 +87,6 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if s.protection == nil {
-		probeProtection(peer, []int{body.MsgID}, store.ProtectionUnknown)
 		writeJSON(w, http.StatusOK, map[string]any{"state": store.ProtectionUnknown.String(),
 			"reason": "The app is not connected, so it cannot confirm this message may be copied."})
 		return
@@ -107,23 +95,9 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 	defer cancel()
 	state, err := s.protection.ProtectionOf(ctx, peer, body.MsgID)
 	if err != nil {
-		probeProtection(peer, []int{body.MsgID}, store.ProtectionUnknown)
 		writeJSON(w, http.StatusOK, map[string]any{"state": store.ProtectionUnknown.String(),
 			"reason": "The app could not confirm that this message may be copied. Try again."})
 		return
 	}
-	probeProtection(peer, []int{body.MsgID}, state)
 	writeJSON(w, http.StatusOK, map[string]any{"state": state.String()})
-}
-
-// probeProtection writes down what a probe launch answered, and nothing at all
-// in a normal launch. It is the only line the installed-app job reads, so it
-// says the peer, the message and the answer in one place.
-func probeProtection(peer string, ids []int, state store.Protection) {
-	if !protectionProbeEnabled() {
-		return
-	}
-	for _, id := range ids {
-		log.Printf("protection probe: served /api/message-protection for %s/%d -> %s", peer, id, state.String())
-	}
 }

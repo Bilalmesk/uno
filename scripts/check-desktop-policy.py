@@ -32,8 +32,8 @@ import re
 import sys
 
 CONSTRUCT = re.compile(r"WebViewBuilder::new\(\)")
-BUILD = re.compile(r"\.build\(&window\)")
-POLICY_CALL = re.compile(r"^\s*install_desktop_policy\(&webview\);\s*$", re.M)
+BUILD = re.compile(r"\.build\(&\w+\)")
+POLICY_CALL = re.compile(r"^\s*install_desktop_policy\(&\w+\);\s*$", re.M)
 SHOWN = re.compile(r"set_visible\(true\)")
 LOAD = re.compile(r"\.load_url\(")
 SWITCHES = [
@@ -65,24 +65,44 @@ def check(source):
     """Every reason the desktop policy is not in force. Empty means it is."""
     problems = []
     constructions = list(CONSTRUCT.finditer(source))
-    if len(constructions) != 1:
-        where = ", ".join(str(line_of(source, m.start())) for m in constructions) or "none"
-        problems.append(
-            f"{len(constructions)} places build a webview (line {where}): a new one arrives with the browser keys on"
-        )
+    if not constructions:
+        problems.append("no webview construction found: this check does not know where the policy belongs")
+        return problems
 
     builds = list(BUILD.finditer(source))
     if not builds:
         problems.append("no webview build found: this check does not know where the policy belongs")
         return problems
-    build = builds[0]
 
+    # Every webview is its own object and arrives with the switches at their
+    # defaults, so the rule is per construction: each one is built and then has
+    # the policy installed on it, before the next one is created. One window's
+    # switches say nothing about another's.
     calls = list(POLICY_CALL.finditer(source))
+    for index, construction in enumerate(constructions):
+        end = constructions[index + 1].start() if index + 1 < len(constructions) else len(source)
+        span = (construction.start(), end)
+        built = [b for b in builds if span[0] <= b.start() < span[1]]
+        if not built:
+            problems.append(
+                f"the webview constructed at line {line_of(source, construction.start())} is never built"
+            )
+            continue
+        installed = [c for c in calls if built[0].start() <= c.start() < span[1]]
+        if not installed:
+            problems.append(
+                f"the webview constructed at line {line_of(source, construction.start())} "
+                f"has no desktop policy: it arrives with the browser keys on"
+            )
     if not calls:
         problems.append("the desktop policy is never installed on the webview that is built")
-    elif len(calls) > 1:
-        problems.append(f"the desktop policy is installed {len(calls)} times")
-    else:
+        return problems
+    if len(calls) > len(constructions):
+        problems.append(
+            f"the desktop policy is installed {len(calls)} times for {len(constructions)} webviews"
+        )
+    build = builds[0]
+    if True:
         call = calls[0]
         if call.start() < build.start():
             problems.append("the desktop policy is installed before the webview exists")

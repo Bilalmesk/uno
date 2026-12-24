@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tray menu</title>
+<link rel="stylesheet" href="/tray-menu.css">
+</head>
+<body>
+  <div id="tray-menu" role="menu" aria-label="Uno">
+    <p id="tray-header" class="tray-header" role="presentation">Ask me each time</p>
+    <button type="button" role="menuitem" id="tray-open" data-action="open">Open Uno</button>
+    <hr role="separator">
+    <button type="button" role="menuitemradio" id="tray-ask" data-action="ask" aria-checked="false">Ask me each time</button>
+    <button type="button" role="menuitemradio" id="tray-tray" data-action="tray" aria-checked="false">Keep running in the tray</button>
+    <button type="button" role="menuitemradio" id="tray-quit-on-close" data-action="quit-on-close" aria-checked="false">Quit when I close the window</button>
+    <hr role="separator">
+    <button type="button" role="menuitem" id="tray-quit" data-action="quit">Quit Uno</button>
+  </div>
+  <script src="/tray-menu.js"></script>
+</body>
+</html>

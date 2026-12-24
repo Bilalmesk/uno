@@ -124,6 +124,18 @@ def publish(name, payload):
 
 PINNED_MESSAGE_ID = 305
 
+# The photo placeholder: one channel photo that carries Telegram's stripped
+# preview and one that does not, so a test can show the placeholder is the photo
+# when there is one and an honest empty box when there is not. The bytes are a
+# real 16 by 10 JPEG, which is the shape a stripped preview has: enough for a
+# browser to decode and blur, nothing anyone would look at directly.
+MINI_JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAKABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCokPtUyQ+1SJUyVomRTmz/2Q=="
+PLACEHOLDER_MESSAGES = MESSAGES[:2] + [
+  {**msg(511, now-40, "", kind="photo",
+         mj='{"w": 320, "h": 200, "minithumb": "%s"}' % MINI_JPEG)},
+  msg(512, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'),
+]
+
 MESSAGES = [
   msg(401, now-7200, "did the login flow finally work with the two-step password?"),
   # A custom emoji reaction is a document, not an emoji, and its id is wider
@@ -701,7 +713,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({'caps': {'voice': True},
              'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
-             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
+             'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-placeholder': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
@@ -800,6 +812,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-placeholder':
+                msgs = list(PLACEHOLDER_MESSAGES)
             if MODE == 'app-entities':
                 msgs = list(ENTITY_MESSAGES)
 

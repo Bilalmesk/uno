@@ -40,6 +40,23 @@ async function run() {
       }
       return data.map(x => x.body);
     }
+    // Keep in tray is the leading choice and Quit the trailing one: the same
+    // order in the reading direction, so the mirror is asserted rather than
+    // assumed. A stacked pair at a narrow width leads with its top.
+    async function sides() {
+      return page.evaluate(() => {
+        const box = id => document.getElementById(id).getBoundingClientRect();
+        const keep = box('window-close-keep'), quit = box('window-close-quit');
+        const rtl = getComputedStyle(document.getElementById('window-close-confirm')).direction === 'rtl';
+        const sameRow = Math.abs(keep.top - quit.top) < 4;
+        return {
+          rtl, sameRow,
+          keep: {left: Math.round(keep.left), top: Math.round(keep.top)},
+          quit: {left: Math.round(quit.left), top: Math.round(quit.top)},
+          keepLeads: sameRow ? (rtl ? keep.left > quit.left : keep.left < quit.left) : keep.top < quit.top,
+        };
+      });
+    }
     async function show(id) {
       await page.evaluate(id => window.__unoNativeClose.show(id), id);
       await page.waitForFunction(() => closeRecords.length > 0);
@@ -65,6 +82,9 @@ async function run() {
     // gap is refused. The attribute is that moment, observable from outside.
     assert.equal(await page.$eval('#window-close-confirm', d => d.dataset.presented), '1',
       'the panel did not mark itself presented');
+    const enSides = await sides();
+    assert.equal(enSides.rtl, false, 'the English prompt is not left to right');
+    assert.ok(enSides.keepLeads, 'Keep in tray is not the leading choice in English: ' + JSON.stringify(enSides));
     assert.equal(await focus(), 'window-close-keep');
     assert.deepEqual(await page.$eval('#window-close-confirm', d =>
       [d.getAttribute('role'), d.lang, d.dir, d.matches(':modal'),
@@ -127,6 +147,9 @@ async function run() {
         hasArabic: /[\u0600-\u06ff]/.test(d.textContent)};
     });
     assert.deepEqual(layout, {rtl:true, lang:'ar', forced:true, onScreen:true, hasArabic:true});
+    const arSides = await sides();
+    assert.equal(arSides.rtl, true, 'the Arabic prompt is not right to left');
+    assert.ok(arSides.keepLeads, 'Keep in tray is not the leading choice in Arabic: ' + JSON.stringify(arSides));
     // Two claims this used to make with scrollWidth, which does not grow when a
     // word runs out past the box's start edge - the right in Arabic: the prompt
     // fits, and nothing wrapped out of the keep button.
@@ -148,7 +171,7 @@ async function run() {
     assert.equal(await isOpen(), false, 'a dismissed session cannot be drawn again');
     assert.deepEqual(await read(), []);
     assert.deepEqual(issues, []);
-    console.log('Uno close modal: dark EN, 320px Arabic forced colors, name/description, Tab, Escape, both answers, stale/synthetic response and focus restoration');
+    console.log('Uno close modal: dark EN, 320px Arabic forced colors, leading/trailing order in both languages, name/description, Tab, Escape, both answers, stale/synthetic response and focus restoration');
   } finally { await browser.close(); }
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });

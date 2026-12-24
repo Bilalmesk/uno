@@ -132,6 +132,54 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('the same action succeeds once the core has answered',
     seen.texts.some((v) => v.includes('not checked this one')), JSON.stringify(seen.texts));
 
+  // A selection is one action: if any member of it may not leave the app, none
+  // of it does. Trimming the allowed rows out would be the quiet partial copy
+  // that leaves someone believing they copied everything.
+  await page.evaluate(() => { startSelect(501); toggleSelected(502); });
+  await sleep(200);
+  const beforeMixed = (await spies()).texts.length;
+  await page.click('[data-sel="copy"]');
+  await sleep(700);
+  seen = await spies();
+  check('a mixed selection copies nothing at all',
+    seen.texts.length === beforeMixed && !seen.texts.some((v) => v.includes('must not be copied')), JSON.stringify(seen.texts));
+  check('and says which member stopped it', seen.toasts.some((v) => /protected/i.test(v)), JSON.stringify(seen.toasts));
+
+  // The positive half: an all-allowed selection still copies, so the refusal
+  // above is about the protected member and not about selection copy at large.
+  await page.evaluate(() => { stopSelect(true); startSelect(501); toggleSelected(503); });
+  await sleep(200);
+  await page.click('[data-sel="copy"]');
+  await sleep(700);
+  seen = await spies();
+  check('an all-allowed selection copies', seen.texts.some((v) => v.includes('an ordinary line')), JSON.stringify(seen.texts));
+
+  // Two copies in flight: the second one owns the clipboard. When the first
+  // answer arrives late it must not write over it, and must not report success
+  // for something it no longer owns.
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    let release = null;
+    window.__releaseProtection = () => { if (release) { const go = release; release = null; go(); } };
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      const body = String((init && init.body) || '');
+      if (url.includes('/api/message-protection') && body.includes('"msg_id":501') && !window.__heldOne) {
+        window.__heldOne = true;
+        return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+      }
+      return real(input, init);
+    };
+  });
+  await useAction(501, 'copy_text');
+  const heldSpies = await spies();
+  await useAction(503, 'copy_image');
+  await page.evaluate(() => window.__releaseProtection());
+  await sleep(800);
+  seen = await spies();
+  check('a newer copy owns the clipboard, and a late answer does not write over it',
+    seen.texts.length === heldSpies.texts.length && seen.images === heldSpies.images + 1, JSON.stringify(seen));
+
   check('the page logged no errors', errors.length === 0, JSON.stringify(errors.slice(0, 3)));
 
   const failed = results.filter((r) => !r.ok);

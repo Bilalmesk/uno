@@ -2035,7 +2035,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    the four actions a reader uses while reading (react, reply, forward, copy)
    are one press, and the rarer ones live in the sheet the ellipsis opens, so
    nothing is lost and the row is not six buttons wide. */
-.msg-actions { position: absolute; inset-block-start: -24px; inset-inline-end: 10px; z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
+.msg-actions { --action-overlap: 24px; --action-end: 10px; position: absolute; inset-block-start: var(--action-top, calc(-1 * var(--action-overlap))); inset-inline-end: var(--action-inline-end, var(--action-end)); z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
 /* A `display: none` subtree leaves the tab order, so a rule keyed to
    :hover alone made these buttons unreachable to anyone who never
    touches the mouse. .msg-more already used the focus-within pattern for

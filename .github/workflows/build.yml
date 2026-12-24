@@ -2330,6 +2330,12 @@ jobs:
         run: go test -race -v ./...
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno ./cmd/uno
+      # The browser's menu and keys are off per webview, so a second webview is a
+      # second chance for them to be on, and a switch set after the first load
+      # does not apply to it. This reads the shell's source for both, and runs
+      # its own mutations first: a check that cannot fail is not a check.
+      - name: The shell keeps the browser's menu and keys off
+        run: python scripts/check-desktop-policy.py --self-test
       # Kept as a workflow artifact, not a release asset: the download users
       # see is the Windows installer and nothing else.
       # freeze-repair: calls-licence-in-linux-artifact

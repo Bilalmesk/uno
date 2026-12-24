@@ -26,76 +26,163 @@ var ErrProtectionUnavailable = errors.New("The app could not confirm that this m
 // Every path that exports something - saving a video, copying text or a picture
 // - asks this, so there is one answer and it cannot drift between them.
 func messageProtection(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, msg *tg.Message, chats []tg.ChatClass, selfID int64) error {
+	if err := messageLevelProtection(msg); err != nil {
+		return err
+	}
+	return verifyVideoChat(ctx, api, peer, chats, selfID)
+}
+
+// messageFlagProtection answers only what the message itself says about being
+// copied. It is separate from the chat's proof because a caller with its own
+// established order for the two - saving a video asks the message, then the
+// media, then the document's identity, and only then the chat - has to be able
+// to keep that order rather than have it decided here.
+func messageFlagProtection(msg *tg.Message) error {
 	if msg == nil {
 		return ErrProtectionUnavailable
 	}
 	if msg.Noforwards || msg.TTLPeriod != 0 {
 		return ErrVideoSaveProtected
 	}
-	if media, ok := msg.Media.(*tg.MessageMediaDocument); ok && media != nil && media.TTLSeconds != 0 {
-		return ErrVideoSaveProtected
-	}
-	if media, ok := msg.Media.(*tg.MessageMediaPhoto); ok && media != nil && media.TTLSeconds != 0 {
-		return ErrVideoSaveProtected
-	}
-	return verifyVideoChat(ctx, api, peer, chats, selfID)
+	return nil
 }
 
-// ProtectionOf answers, for the page, whether a message may leave the app. It
-// asks Telegram rather than trusting the cache, because a row that has never
-// been answered is unknown and unknown withholds - and because a chat's
-// protection can change after the message was cached. The answer is written
-// back, so the next question about the same message is cheap.
+// mediaTimerProtection answers for the attachment's own timer, which makes a
+// one-time picture or document non-exportable whatever the chat says.
+func mediaTimerProtection(media tg.MessageMediaClass) error {
+	switch m := media.(type) {
+	case *tg.MessageMediaDocument:
+		if m != nil && m.TTLSeconds != 0 {
+			return ErrVideoSaveProtected
+		}
+	case *tg.MessageMediaPhoto:
+		if m != nil && m.TTLSeconds != 0 {
+			return ErrVideoSaveProtected
+		}
+	}
+	return nil
+}
+
+// messageLevelProtection is everything the message says on its own, without
+// asking the chat anything: the flag, the message timer, the media timer.
+func messageLevelProtection(msg *tg.Message) error {
+	if err := messageFlagProtection(msg); err != nil {
+		return err
+	}
+	return mediaTimerProtection(msg.Media)
+}
+
+// ProtectionOf answers, for the page, whether a message may leave the app.
 func (m *Manager) ProtectionOf(ctx context.Context, peerKey string, id int) (store.Protection, error) {
-	if m == nil || m.client == nil || m.client.API() == nil {
-		return store.ProtectionUnknown, ErrProtectionUnavailable
+	states, err := m.ProtectionOfEach(ctx, peerKey, []int{id})
+	if err != nil {
+		return store.ProtectionUnknown, err
 	}
-	api := m.client.API()
-	selfID := int64(0)
-	if m.self != nil {
-		selfID = m.self.ID
+	if state, ok := states[id]; ok {
+		return state, nil
 	}
+	return store.ProtectionUnknown, ErrProtectionUnavailable
+}
+
+// ProtectionOfEach answers for several messages of one chat, in one round trip,
+// because a selection copies as one action and asking per message would make a
+// long selection a queue of Telegram calls.
+//
+// It asks Telegram rather than trusting the cache: a row that has never been
+// answered is unknown, and a chat's protection can change after a message was
+// cached. The answers are written back, so the next question is cheap. The chat
+// is asked once for the whole set, since the chat's protection is the same fact
+// for every message in it.
+func (m *Manager) ProtectionOfEach(ctx context.Context, peerKey string, ids []int) (map[int]store.Protection, error) {
+	if m == nil || len(ids) == 0 {
+		return nil, ErrProtectionUnavailable
+	}
+	// The client and the account are read under the lock that changes them, and
+	// compared again before the answer is used: an account switch while the
+	// request is out makes this answer belong to someone else's session.
+	m.mu.Lock()
+	client, self, ready := m.client, m.self, m.state == StateReady && m.self != nil && m.self.ID != 0
+	m.mu.Unlock()
+	if client == nil || client.API() == nil || !ready {
+		return nil, ErrProtectionUnavailable
+	}
+	api := client.API()
 	peer, err := m.inputPeer(peerKey)
 	if err != nil {
-		return store.ProtectionUnknown, ErrProtectionUnavailable
+		return nil, ErrProtectionUnavailable
 	}
-	ids := []tg.InputMessageClass{&tg.InputMessageID{ID: id}}
+	requested := make(map[int]bool, len(ids))
+	asked := make([]tg.InputMessageClass, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 || requested[id] {
+			continue
+		}
+		requested[id] = true
+		asked = append(asked, &tg.InputMessageID{ID: id})
+	}
+	if len(asked) == 0 {
+		return nil, ErrProtectionUnavailable
+	}
 	var reply tg.MessagesMessagesClass
 	switch p := peer.(type) {
 	case *tg.InputPeerChannel:
 		reply, err = api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
-			Channel: &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash}, ID: ids,
+			Channel: &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash}, ID: asked,
 		})
 	default:
-		reply, err = api.MessagesGetMessages(ctx, ids)
+		reply, err = api.MessagesGetMessages(ctx, asked)
 	}
 	if err != nil {
-		return store.ProtectionUnknown, ErrProtectionUnavailable
+		return nil, ErrProtectionUnavailable
 	}
 	messages, _, chats := unpackMessages(reply)
+	// What the message says on its own first, and the chat's proof after: a
+	// message the chat protects is protected whatever its own flag says, and a
+	// chat that cannot be proved makes the whole answer unknown rather than
+	// allowed.
+	states := make(map[int]store.Protection, len(messages))
 	for _, msg := range messages {
-		if msg == nil || msg.ID != id {
+		if msg == nil || !requested[msg.ID] {
 			continue
 		}
 		actual, ok := PeerKey(msg.PeerID)
 		if !ok || actual != peerKey {
 			continue
 		}
-		state := store.ProtectionAllowed
-		if err := messageProtection(ctx, api, peer, msg, chats, selfID); err != nil {
+		if err := messageLevelProtection(msg); err != nil {
 			if errors.Is(err, ErrVideoSaveProtected) {
-				state = store.ProtectionProtected
-			} else {
-				return store.ProtectionUnknown, ErrProtectionUnavailable
+				states[msg.ID] = store.ProtectionProtected
+				continue
 			}
+			continue // unknown, and left out
 		}
-		if cached, err := m.st.GetMessage(peerKey, id); err == nil {
-			cached.Noforwards = state
-			if err := m.st.UpsertMessage(cached); err != nil {
-				return state, nil
-			}
-		}
-		return state, nil
+		states[msg.ID] = store.ProtectionAllowed
 	}
-	return store.ProtectionUnknown, ErrProtectionUnavailable
+	if len(states) > 0 {
+		selfID := self.ID
+		switch err := verifyVideoChat(ctx, api, peer, chats, selfID); {
+		case err == nil:
+		case errors.Is(err, ErrVideoSaveProtected):
+			for id := range states {
+				states[id] = store.ProtectionProtected
+			}
+		default:
+			// The chat could not be proved, so nothing in it is known to be
+			// allowed. Unknown withholds.
+			return nil, ErrProtectionUnavailable
+		}
+	}
+	m.mu.Lock()
+	current := ctx.Err() == nil && m.client == client && m.self == self && m.state == StateReady
+	m.mu.Unlock()
+	if !current {
+		return nil, ErrProtectionUnavailable
+	}
+	for id, state := range states {
+		if _, err := m.st.SetMessageProtection(peerKey, id, state); err != nil {
+			// The answer is still true; the cache is only where it is kept.
+			continue
+		}
+	}
+	return states, nil
 }

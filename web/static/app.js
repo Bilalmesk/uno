@@ -701,6 +701,9 @@ const AR = {
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
   // Awaiting the owner's review of the Arabic; the English stands until then.
   'One of these messages is protected and cannot be forwarded.': 'One of these messages is protected and cannot be forwarded.',
+  // Proposed for the owner's review before it is written in Arabic; until then
+  // an Arabic window sees the English sentence rather than an invented one.
+  'One of these messages is protected and cannot be copied.': 'One of these messages is protected and cannot be copied.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
@@ -9774,6 +9777,15 @@ async function doForward(view, toKey) {
     toast(t('Select a message first'), true);
     return;
   }
+  // A row the app already knows is protected is refused here, without a request:
+  // the answer is known, and asking again would spend a round trip to be told
+  // what this window was already told. An unknown row is not refused - the core
+  // decides at send, where the answer can be made fresh - so his history stays
+  // forwardable while rows are still unknown.
+  if (messages.some(m => m.noforwards === 'protected')) {
+    toast(t('One of these messages is protected and cannot be forwarded.'), true);
+    return;
+  }
   if (selection) { selectionBusy = selection; renderSelection(); }
   try {
     const data = await api('/api/forward', { method: 'POST', body: JSON.stringify({ from, to: toKey, ids }) });
@@ -17745,16 +17757,29 @@ function surfaceMenuCurrent(target) {
     target.chat === state.active && target.load === state.chatLoad;
 }
 
+// rowsInRange names the messages a selection actually covers. A selection that
+// touches no message row has no row to ask about; one that touches several is
+// refused as a whole if any of them may not leave the app.
+function rowsInRange(range) {
+  const box = $('#messages');
+  if (!box || !range) return [];
+  return [...box.querySelectorAll('.msg[data-id]')]
+    .filter(row => range.intersectsNode(row))
+    .map(row => surfaceMenuRow(row))
+    .filter(Boolean);
+}
+
 function surfaceMenuModel(event) {
   const selected = window.getSelection();
   if (selected && !selected.isCollapsed && String(selected).trim()) {
-    return { kind: 'selection', text: String(selected), origin: event.target instanceof Element ? event.target : null };
+    return { kind: 'selection', text: String(selected), rows: rowsInRange(selected.getRangeAt(0)),
+      origin: event.target instanceof Element ? event.target : null };
   }
   const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
   if (link) {
     const href = link.getAttribute('href') || '';
     if (!/^(https?:\/\/|mailto:|tel:)/i.test(href) && !/^t\.me\//i.test(href)) return null;
-    return { kind: 'link', href, origin: link };
+    return { kind: 'link', href, row: surfaceMenuRow(link), origin: link };
   }
   const image = event.target instanceof Element ? event.target.closest('img[data-media], .shot img') : null;
   if (image) {
@@ -17896,7 +17921,27 @@ async function surfaceMenuAction(action) {
   }
   if (action === 'copy') {
     const text = target.kind === 'selection' ? target.text : target.href;
+    // Words selected out of the conversation are content, so the rows they came
+    // from are asked about before anything is written; a link inside a message
+    // is the same words. A link that belongs to no message has no row to ask
+    // about and is copied as it always was.
+    const rows = target.kind === 'selection' ? (target.rows || []) : [];
+    const row = target.kind === 'link' ? (target.row || null) : null;
+    const intent = ++exportIntent;
     closeSurfaceMenu(true);
+    if (rows.length) {
+      const verdict = await selectionExportVerdict(rows[0].peer_key, rows);
+      if (intent !== exportIntent) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
+    }
+    if (row) {
+      const verdict = await messageProtection(row);
+      if (intent !== exportIntent) return;
+      if (verdict.state !== 'allowed') {
+        toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+        return;
+      }
+    }
     try {
       await navigator.clipboard.writeText(text);
       toast(t('Copied'));
@@ -17946,15 +17991,18 @@ async function surfaceMenuAction(action) {
 // messageProtection asks the core whether this message may leave the app. The
 // answer is the core's, not the page's: the page does not decide, cannot invent
 // it, and treats anything it does not understand as unknown. Unknown withholds.
+//
+// It goes through api(), which is the bridge in the installed shell and a plain
+// request in a browser. A raw fetch here would reach nothing in the real app -
+// the shell's own protocol serves assets and answers the core over the bridge -
+// so every native export would have been refused as unknown while the fixture
+// passed.
 async function messageProtection(message) {
   const unknown = { state: 'unknown', reason: t('Could not check whether this message may be copied.') };
   try {
-    const res = await fetch('/api/message-protection', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ peer: message.peer_key, msg_id: message.msg_id }),
+    const body = await api('/api/message-protection', {
+      method: 'POST', body: JSON.stringify({ peer: message.peer_key, msg_id: message.msg_id }),
     });
-    if (!res.ok) return unknown;
-    const body = await res.json();
     const state = body && body.state;
     if (state !== 'allowed' && state !== 'protected' && state !== 'unknown') return unknown;
     // Keep the page's own copy honest, so the next menu built for this row does
@@ -17966,12 +18014,73 @@ async function messageProtection(message) {
   }
 }
 
+// A selection is one action, so it is answered as one request rather than a
+// queue of them. A message missing from the answer is unknown, and unknown
+// withholds exactly as protected does.
+async function messageProtections(peer, messages) {
+  const ids = messages.map(m => m.msg_id).filter(id => Number.isSafeInteger(id) && id > 0 && id <= 2147483647);
+  const states = new Map();
+  if (!peer || !ids.length) return states;
+  try {
+    const body = await api('/api/message-protection', {
+      method: 'POST', body: JSON.stringify({ peer, ids }),
+    });
+    const answered = (body && body.states) || {};
+    for (const id of ids) {
+      const state = answered[String(id)];
+      states.set(id, state === 'allowed' || state === 'protected' ? state : 'unknown');
+    }
+  } catch (err) {
+    for (const id of ids) states.set(id, 'unknown');
+  }
+  return states;
+}
+
+// selectionExportVerdict decides for a whole selection at once. If any row in it
+// may not leave the app, none of it does: copying the allowed rows and dropping
+// the rest would leave someone believing they copied everything.
+async function selectionExportVerdict(peer, rows) {
+  if (!rows.length) return { ok: false, reason: t('Could not check whether this message may be copied.') };
+  const states = await messageProtections(peer, rows);
+  for (const row of rows) {
+    if (states.get(row.msg_id) !== 'allowed') {
+      return { ok: false, reason: t('One of these messages is protected and cannot be copied.') };
+    }
+  }
+  return { ok: true };
+}
+
+// Every export takes a ticket. The clipboard and the download are one thing
+// each, so the newest action owns them: an answer that arrives late - after a
+// newer copy has already written - must not write, and must not report success
+// for something it no longer owns.
+let exportIntent = 0;
+
 // exportWithPermission is the only way text or a picture leaves the app. The
 // check happens here, when the action is used, rather than when the menu was
 // offered: a menu built before the answer arrived, or before the message
 // changed, must not act on what it was told then.
 async function exportWithPermission(message, action, row) {
+  const intent = ++exportIntent;
+  const peer = message.peer_key;
+  const scope = chatMenuScope(), load = state.chatLoad;
+  const revision = String(message.photo_revision || '');
+  const text = message.text || '';
   const verdict = await messageProtection(message);
+  // A newer export owns the clipboard now, so this one says nothing at all -
+  // neither a write nor a late "Copied" over the newer result.
+  if (intent !== exportIntent) return;
+  // The answer is about the row as it was when the question was asked. If the
+  // window, the chat, the load or the row itself moved while it was out, the
+  // answer is about something that is no longer on screen.
+  const now = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
+  const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
+    load !== state.chatLoad || now.media_kind !== message.media_kind ||
+    String(now.photo_revision || '') !== revision || (now.text || '') !== text || now.noforwards !== verdict.state;
+  if (moved) {
+    toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+    return;
+  }
   if (verdict.state !== 'allowed') {
     toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
     return;
@@ -19534,8 +19643,16 @@ function bindApp() {
     if (!ids.length || !scope) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
     if (act === 'copy') {
-      const text = state.messages.filter((m) => ids.includes(m.msg_id) && m.text).map((m) => m.text).join('\n');
+      const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
+      const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');
       if (!text) { toast(t('Nothing to copy'), true); return; }
+      // Every row in the selection has to be allowed, and the answer is the
+      // core's: a selection is one action, so a member it may not export stops
+      // the whole copy rather than being quietly left out of it.
+      const intent = ++exportIntent;
+      const verdict = await selectionExportVerdict(peer, chosen);
+      if (intent !== exportIntent || !current()) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
       try {
         await navigator.clipboard.writeText(text);
         if (current()) { toast(t('Copied')); stopSelect(true); }
@@ -19638,10 +19755,10 @@ function bindApp() {
     if (btn.dataset.act === 'forward') startForward(id);
     if (btn.dataset.act === 'retry') retrySend(id);
     if (btn.dataset.act === 'copy') {
+      // The pill is a button like any other, so it asks where the action is
+      // dispatched rather than trusting that the menu would have withheld it.
       const m = state.messages.find((x) => x.msg_id === id);
-      if (m && m.text) {
-        navigator.clipboard.writeText(m.text).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
-      }
+      if (m && m.text) void exportWithPermission(m, 'copy_text', row);
     }
   });
 

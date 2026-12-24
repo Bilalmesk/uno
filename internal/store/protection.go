@@ -94,3 +94,24 @@ func (p *Protection) Scan(v any) error {
 func (p Protection) Value() (driver.Value, error) {
 	return int64(p), nil
 }
+
+// SetMessageProtection records Telegram's answer for one message, and touches
+// nothing else on the row. An answer can take a round trip to get, and the row
+// can move on while it is out - an edit, a reaction, a read, a new counter - so
+// writing a snapshot of the whole row back would undo work that landed after
+// the question was asked. It reports whether the cached row changed.
+//
+// The state only ever moves up: protected beats allowed beats unknown, so a
+// later partial copy of the same message cannot open one Telegram protects.
+func (s *Store) SetMessageProtection(peerKey string, msgID int, state Protection) (bool, error) {
+	if state == ProtectionUnknown {
+		return false, nil
+	}
+	res, err := s.db.Exec(`UPDATE messages SET noforwards = MAX(noforwards, ?) WHERE peer_key = ? AND msg_id = ?`,
+		int64(state), peerKey, msgID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}

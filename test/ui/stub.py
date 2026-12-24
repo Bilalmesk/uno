@@ -1110,8 +1110,28 @@ class H(http.server.SimpleHTTPRequestHandler):
             # unknown one so a test can show that unknown withholds and that the
             # same request succeeds once the answer has been refreshed.
             body = json.loads(raw or b'{}')
-            msg_id = str(body.get('msg_id', ''))
             protected = {'502', '504'}
+
+            def answer(one):
+                if MODE != 'app-protected':
+                    return {"state": "allowed"}
+                if one == '505':
+                    seen = STATS.setdefault("protection_asked", [])
+                    seen.append(one)
+                    if seen.count(one) == 1:
+                        return {"state": "unknown",
+                                "reason": "The app has not checked this message yet."}
+                    return {"state": "allowed"}
+                if one in protected:
+                    return {"state": "protected",
+                            "reason": "This message is protected and cannot be copied."}
+                return {"state": "allowed"}
+
+            # A selection is copied as one action, so it is asked about as one
+            # request and answered per message.
+            if body.get('ids'):
+                return self._json({"states": {str(i): answer(str(i))["state"] for i in body['ids']}})
+            msg_id = str(body.get('msg_id', ''))
             if MODE != 'app-protected':
                 return self._json({"state": "allowed"})
             if msg_id == '505':

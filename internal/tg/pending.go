@@ -85,6 +85,7 @@ func (m *Manager) onMessageID(_ context.Context, _ tg.Entities, u *tg.UpdateMess
 		return nil
 	}
 	m.synthMu.Lock()
+	defer m.synthMu.Unlock()
 	s, ok := m.synth[u.RandomID]
 	if !ok {
 		// The id can arrive before the send that owns it: the update comes
@@ -92,20 +93,17 @@ func (m *Manager) onMessageID(_ context.Context, _ tg.Entities, u *tg.UpdateMess
 		// and the reply can carry an ID-only message. Keeping it means the
 		// stand-in is created already knowing its id instead of losing it.
 		m.rememberEarlyIDLocked(u.RandomID, u.ID)
-		m.synthMu.Unlock()
 		return nil
+	}
+	if s.Deleted {
+		// Keep the exact-ID upgrade serialized with matching and local deletion.
+		// Do not publish a new ID in memory if the durable upgrade failed.
+		if _, err := m.st.UpgradeStandInRemoval(s.PeerKey, s.Text, s.TS, u.ID); err != nil {
+			return err
+		}
 	}
 	s.RealID = u.ID
 	m.synth[u.RandomID] = s
-	m.synthMu.Unlock()
-	if !s.Deleted {
-		// An ordinary send: the id is enough, and the copy arriving later
-		// removes the stand-in row the usual way.
-		return nil
-	}
-	if _, err := m.st.UpgradeStandInRemoval(s.PeerKey, s.Text, s.TS, u.ID); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -160,26 +158,26 @@ func messageIDFromUpdates(updates tg.UpdatesClass) int {
 // deleted message back, and dropping it would throw away a real one.
 func (m *Manager) matchStandIn(peerKey, text string, ts int64, realID int) (int, bool, error) {
 	m.synthMu.Lock()
+	defer m.synthMu.Unlock()
 	for randomID, s := range m.synth {
 		if s.PeerKey != peerKey || s.RealID == 0 || s.RealID != realID {
 			continue
 		}
-		delete(m.synth, randomID)
-		m.synthMu.Unlock()
 		if s.Deleted {
 			// The removal is in the store as well, for the restart that empties
 			// this map; consuming it here keeps it from dropping a later copy.
 			if _, err := m.st.TakeStandInRemoval(s.PeerKey, realID); err != nil {
 				return 0, false, err
 			}
+			delete(m.synth, randomID)
 			return 0, true, nil
 		}
 		if err := m.st.DeleteMessage(s.PeerKey, s.MsgID); err != nil {
 			return 0, false, err
 		}
+		delete(m.synth, randomID)
 		return s.MsgID, false, nil
 	}
-	m.synthMu.Unlock()
 	// No entry with this id: either a restart emptied the map, or the send was
 	// one this run never registered. The store is the only record of a removal
 	// then, and it is keyed by the same exact id.
@@ -194,8 +192,6 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64, realID int) (int,
 	// stand-in row so the chat shows one bubble. It never suppresses the copy -
 	// that decision is the id's alone - so a wrong match here costs a duplicate
 	// bubble, not a hidden message.
-	m.synthMu.Lock()
-	defer m.synthMu.Unlock()
 	for randomID, s := range m.synth {
 		if s.PeerKey != peerKey || s.Text != text || s.RealID != 0 {
 			continue
@@ -203,13 +199,14 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64, realID int) (int,
 		if !withinStandInWindow(s.TS, ts) {
 			continue
 		}
-		delete(m.synth, randomID)
 		if s.Deleted {
+			delete(m.synth, randomID)
 			return 0, false, nil
 		}
 		if err := m.st.DeleteMessage(s.PeerKey, s.MsgID); err != nil {
 			return 0, false, err
 		}
+		delete(m.synth, randomID)
 		return s.MsgID, false, nil
 	}
 	return 0, false, nil
@@ -225,57 +222,30 @@ func withinStandInWindow(local, telegram int64) bool {
 	return local-telegram < 300 && telegram-local < 300
 }
 
-// removeStandInHere removes a stand-in from this device and records that the
-// reader removed it, so Telegram's copy is dropped when it arrives instead of
-// putting the message back. The record is written before the row is deleted: a
-// crash between the two leaves a row that can still be removed, not a copy that
-// comes back.
+// removeStandInHere commits the removal marker and local row deletion
+// atomically; hold synthMu across the short local transaction so an exact ID
+// update or arriving copy cannot interleave with a half-completed removal.
 func (m *Manager) removeStandInHere(peerKey string, msgID int) error {
-	text, ts, realID, found := "", int64(0), 0, false
 	m.synthMu.Lock()
-	for _, s := range m.synth {
-		if s.MsgID != msgID || s.PeerKey != peerKey {
-			continue
-		}
-		// Not marked deleted yet: the bit says the removal is durable, and a
-		// failure below must not leave an entry eligible to suppress the real
-		// copy while the reader was told the removal failed.
-		text, ts, realID, found = s.Text, s.TS, s.RealID, true
-		break
-	}
-	m.synthMu.Unlock()
-	if !found {
-		// No entry in this run - the app restarted since the row was written -
-		// so the row itself is the only thing that knows what the send was.
-		row, err := m.st.GetMessage(peerKey, msgID)
-		if err != nil {
-			return err
-		}
-		text, ts = row.Text, row.TS
-	}
-	// The record carries the exact id when this run knows it, and waits for it
-	// otherwise (onMessageID writes it in). A record with no id suppresses
-	// nothing: the copy is stored when it arrives, and the message comes back
-	// rather than risk hiding one the reader kept.
-	if err := m.st.RecordStandInRemoval(peerKey, text, ts, realID); err != nil {
-		return err
-	}
-	if err := m.st.DeleteMessage(peerKey, msgID); err != nil {
-		return err
-	}
-	// Both writes landed: now the entry can say the reader removed it, which is
-	// what lets a later id upgrade the record instead of the copy coming back.
-	m.synthMu.Lock()
+	defer m.synthMu.Unlock()
 	for randomID, s := range m.synth {
 		if s.MsgID != msgID || s.PeerKey != peerKey {
 			continue
 		}
+		if err := m.st.RemoveStandInHere(peerKey, s.Text, s.TS, msgID, s.RealID); err != nil {
+			return err
+		}
 		s.Deleted = true
 		m.synth[randomID] = s
-		break
+		return nil
 	}
-	m.synthMu.Unlock()
-	return nil
+	// A previous run left the row without an in-memory ID. The record may
+	// suppress nothing unless the exact ID is known.
+	row, err := m.st.GetMessage(peerKey, msgID)
+	if err != nil {
+		return err
+	}
+	return m.st.RemoveStandInHere(peerKey, row.Text, row.TS, msgID, 0)
 }
 
 // purgeStandIns drops what a previous run left behind: a message written here

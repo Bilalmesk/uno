@@ -178,3 +178,62 @@ func TestStandInRemovalIsKeyedOnTheExactID(t *testing.T) {
 		t.Fatalf("a pruned record survived: %d", left)
 	}
 }
+
+func TestStandInRemovalRollsBackRowIndexPinAndMarker(t *testing.T) {
+	st, err := Open(t.TempDir() + "/atomic.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const id = 1000000000001
+	const peer = "user:4"
+	for _, key := range []string{peer, "user:5"} {
+		if err := st.UpsertMessage(Message{PeerKey: key, MsgID: id, Text: "uniqueneedle", TS: 1000}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertDialog(Dialog{PeerKey: key, TopMessage: id, PinnedMessage: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.db.Exec(`CREATE TRIGGER fail_stand_in_pin BEFORE UPDATE OF pinned_message ON dialogs
+		WHEN OLD.peer_key = 'user:4' AND NEW.pinned_message = 0
+		BEGIN SELECT RAISE(ABORT,'synthetic pin refusal'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveStandInHere(peer, "uniqueneedle", 1000, id, 91); err == nil {
+		t.Fatal("injected pin failure reported success")
+	}
+	assertState := func(key string, wantPresent bool) {
+		t.Helper()
+		_, err := st.GetMessage(key, id)
+		if (err == nil) != wantPresent {
+			t.Fatalf("row presence for %s: %v", key, err)
+		}
+		var indexCount, pinned int
+		if err := st.db.QueryRow(`SELECT COUNT(*) FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, key, id).Scan(&indexCount); err != nil || (indexCount == 1) != wantPresent {
+			t.Fatalf("index presence for %s: %d %v", key, indexCount, err)
+		}
+		if err := st.db.QueryRow(`SELECT pinned_message FROM dialogs WHERE peer_key = ?`, key).Scan(&pinned); err != nil || (pinned == id) != wantPresent {
+			t.Fatalf("pin presence for %s: %d %v", key, pinned, err)
+		}
+	}
+	assertState(peer, true)
+	assertState("user:5", true)
+	if got, err := st.TakeStandInRemoval(peer, 91); err != nil || got {
+		t.Fatalf("failed transaction left a suppression marker: %t %v", got, err)
+	}
+	if _, err := st.db.Exec("DROP TRIGGER fail_stand_in_pin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveStandInHere(peer, "uniqueneedle", 1000, id, 91); err != nil {
+		t.Fatal(err)
+	}
+	assertState(peer, false)
+	assertState("user:5", true)
+	if got, err := st.TakeStandInRemoval("user:5", 91); err != nil || got {
+		t.Fatalf("marker crossed peer boundary: %t %v", got, err)
+	}
+	if got, err := st.TakeStandInRemoval(peer, 91); err != nil || !got {
+		t.Fatalf("successful retry did not commit marker: %t %v", got, err)
+	}
+}

@@ -17938,12 +17938,15 @@ async function surfaceMenuAction(action) {
     closeSurfaceMenu(true);
     if (rows.length) {
       const verdict = await selectionExportVerdict(rows[0].peer_key, rows);
-      if (intent !== exportIntent) return;
+      // The answer is about the chat and the account the menu was built in, so
+      // the window is checked again after it arrives: a copy must not write
+      // into a chat, or an account, that replaced the one it asked about.
+      if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
       if (!verdict.ok) { toast(verdict.reason, true); return; }
     }
     if (row) {
       const verdict = await messageProtection(row);
-      if (intent !== exportIntent) return;
+      if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
       if (verdict.state !== 'allowed') {
         toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
         return;
@@ -18008,7 +18011,9 @@ async function messageProtection(message) {
   const unknown = { state: 'unknown', reason: t('Could not check whether this message may be copied.') };
   try {
     const body = await api('/api/message-protection', {
-      method: 'POST', body: JSON.stringify({ peer: message.peer_key, msg_id: message.msg_id }),
+      method: 'POST',
+      body: JSON.stringify({ peer: message.peer_key, msg_id: message.msg_id,
+        revision: String(message.photo_revision || '') }),
     });
     const state = body && body.state;
     if (state !== 'allowed' && state !== 'protected' && state !== 'unknown') return unknown;
@@ -18029,8 +18034,10 @@ async function messageProtections(peer, messages) {
   const states = new Map();
   if (!peer || !ids.length) return states;
   try {
+    const revisions = {};
+    for (const m of messages) revisions[String(m.msg_id)] = String(m.photo_revision || '');
     const body = await api('/api/message-protection', {
-      method: 'POST', body: JSON.stringify({ peer, ids }),
+      method: 'POST', body: JSON.stringify({ peer, ids, revisions }),
     });
     const answered = (body && body.states) || {};
     for (const id of ids) {
@@ -18097,13 +18104,73 @@ async function exportWithPermission(message, action, row) {
     navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     return;
   }
-  if (action === 'copy_image') { copyDataImage(src); return; }
+  if (action === 'copy_image') {
+    const copied = await copyMessageImage(message);
+    if (intent !== exportIntent) return;
+    if (copied) toast(t('Copied'));
+    return;
+  }
   if (action === 'save_media') { saveDataImage(src, message.msg_id); }
 }
 
-// copyDataImage puts a photo's bytes on the clipboard as an image. The page
-// already holds them - the picture is what it is showing - so this is the same
-// source Save image uses, handed to the clipboard instead of to a download.
+// copyMessageImage puts the original picture on the clipboard. The image a row
+// draws is a small preview on purpose - it is what makes a long conversation
+// cheap to show - and copying that hands someone a thumbnail that looks like a
+// photo until they paste it. So the bytes come from the message's own media,
+// at the size Telegram sent, and the copy says nothing until they have arrived.
+//
+// It is re-encoded as PNG because that is what the clipboard takes here: a JPEG
+// offered as image/jpeg is refused, which is why the JPEG path used to copy
+// nothing at all. Re-encoding keeps the original's own pixels and dimensions;
+// it is not a downscale.
+async function copyMessageImage(message) {
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    toast(t('Could not copy the image.'), true);
+    return false;
+  }
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  let blob = null;
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) throw new Error('no bytes');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' });
+  } catch (err) {
+    toast(t('Could not copy the image.'), true);
+    return false;
+  }
+  let png = null;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    if (typeof bitmap.close === 'function') bitmap.close();
+    png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } catch (err) {
+    png = null;
+  }
+  if (!png) {
+    toast(t('Could not copy the image.'), true);
+    return false;
+  }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    return true;
+  } catch (err) {
+    toast(t('Could not copy the image.'), true);
+    return false;
+  }
+}
+
+// copyDataImage puts a picture's bytes on the clipboard from a data URL the
+// page already holds. Nothing in the app uses it now - a row's bytes are the
+// preview - and it stays only for the case where the page really does hold the
+// original.
 function copyDataImage(src) {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
   if (!match) { toast(t('Could not copy the image.'), true); return; }
@@ -19657,8 +19724,14 @@ function bindApp() {
       // core's: a selection is one action, so a member it may not export stops
       // the whole copy rather than being quietly left out of it.
       const intent = ++exportIntent;
+      // The rows, not just the selection: a redraw can replace a row's media
+      // while the answer is out, and the answer would then be about a picture
+      // that is no longer the one on screen.
+      const stamp = () => state.messages.filter((m) => ids.includes(m.msg_id))
+        .map((m) => `${m.msg_id}:${String(m.photo_revision || '')}`).join(',');
+      const before = stamp();
       const verdict = await selectionExportVerdict(peer, chosen);
-      if (intent !== exportIntent || !current()) return;
+      if (intent !== exportIntent || !current() || stamp() !== before) return;
       if (!verdict.ok) { toast(verdict.reason, true); return; }
       try {
         await navigator.clipboard.writeText(text);

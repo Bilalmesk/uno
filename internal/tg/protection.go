@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/gotd/td/tg"
@@ -73,8 +74,8 @@ func messageLevelProtection(msg *tg.Message) error {
 }
 
 // ProtectionOf answers, for the page, whether a message may leave the app.
-func (m *Manager) ProtectionOf(ctx context.Context, peerKey string, id int) (store.Protection, error) {
-	states, err := m.ProtectionOfEach(ctx, peerKey, []int{id})
+func (m *Manager) ProtectionOf(ctx context.Context, peerKey string, id int, revision string) (store.Protection, error) {
+	states, err := m.ProtectionOfEach(ctx, peerKey, []int{id}, map[int]string{id: revision})
 	if err != nil {
 		return store.ProtectionUnknown, err
 	}
@@ -93,7 +94,7 @@ func (m *Manager) ProtectionOf(ctx context.Context, peerKey string, id int) (sto
 // cached. The answers are written back, so the next question is cheap. The chat
 // is asked once for the whole set, since the chat's protection is the same fact
 // for every message in it.
-func (m *Manager) ProtectionOfEach(ctx context.Context, peerKey string, ids []int) (map[int]store.Protection, error) {
+func (m *Manager) ProtectionOfEach(ctx context.Context, peerKey string, ids []int, revisions map[int]string) (map[int]store.Protection, error) {
 	if m == nil || len(ids) == 0 {
 		return nil, ErrProtectionUnavailable
 	}
@@ -145,18 +146,9 @@ func (m *Manager) ProtectionOfEach(ctx context.Context, peerKey string, ids []in
 		if msg == nil || !requested[msg.ID] {
 			continue
 		}
-		actual, ok := PeerKey(msg.PeerID)
-		if !ok || actual != peerKey {
-			continue
+		if state, ok := answerFor(msg, peerKey, revisions[msg.ID]); ok {
+			states[msg.ID] = state
 		}
-		if err := messageLevelProtection(msg); err != nil {
-			if errors.Is(err, ErrVideoSaveProtected) {
-				states[msg.ID] = store.ProtectionProtected
-				continue
-			}
-			continue // unknown, and left out
-		}
-		states[msg.ID] = store.ProtectionAllowed
 	}
 	if len(states) > 0 {
 		selfID := self.ID
@@ -172,17 +164,70 @@ func (m *Manager) ProtectionOfEach(ctx context.Context, peerKey string, ids []in
 			return nil, ErrProtectionUnavailable
 		}
 	}
+	// The session is checked and the answers are written under the same lock, so
+	// an account switch cannot land between the check and the write and leave
+	// one account's answer in another's cache.
 	m.mu.Lock()
 	current := ctx.Err() == nil && m.client == client && m.self == self && m.state == StateReady
+	if current {
+		for id, state := range states {
+			if _, err := m.st.SetMessageProtection(peerKey, id, state); err != nil {
+				// The answer is still true; the cache is only where it is kept.
+				continue
+			}
+		}
+	}
 	m.mu.Unlock()
 	if !current {
 		return nil, ErrProtectionUnavailable
 	}
-	for id, state := range states {
-		if _, err := m.st.SetMessageProtection(peerKey, id, state); err != nil {
-			// The answer is still true; the cache is only where it is kept.
-			continue
+	return states, nil
+}
+
+// answerFor decides one message: what Telegram returned, and the revision the
+// page claims it is showing. A message that is not the requested peer, or whose
+// media is no longer the one the page named, is not answered at all - the caller
+// leaves it unknown, which withholds.
+func answerFor(msg *tg.Message, peerKey, wantRevision string) (store.Protection, bool) {
+	if msg == nil {
+		return store.ProtectionUnknown, false
+	}
+	actual, ok := PeerKey(msg.PeerID)
+	if !ok || actual != peerKey {
+		return store.ProtectionUnknown, false
+	}
+	if err := messageLevelProtection(msg); err != nil {
+		if errors.Is(err, ErrVideoSaveProtected) {
+			return store.ProtectionProtected, true
+		}
+		return store.ProtectionUnknown, false
+	}
+	// The page names the picture it is showing. If Telegram's answer is about a
+	// different one - the message was edited, its media replaced, a preview
+	// swapped for another size - then the answer is not about what the person
+	// is looking at, and the row stays unknown rather than authorising a copy
+	// of something else.
+	if wantRevision != "" {
+		if got := messageRevision(msg); got == "" || got != wantRevision {
+			return store.ProtectionUnknown, false
 		}
 	}
-	return states, nil
+	return store.ProtectionAllowed, true
+}
+
+// messageRevision is the same stamp the store gives a cached row, computed for
+// the message Telegram just returned. Comparing the two is how a stale answer
+// is told from a current one without carrying the media itself around.
+func messageRevision(msg *tg.Message) string {
+	if msg == nil {
+		return ""
+	}
+	kind, info := mediaFromTG(msg.Media)
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return ""
+	}
+	row := store.Message{MediaKind: kind, MediaJSON: string(raw)}
+	row.StampPhotoRevision()
+	return row.PhotoRevision
 }

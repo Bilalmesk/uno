@@ -66,6 +66,12 @@ const messages = () => [
     peer_key: 'user:1', msg_id: 707, sender_key: 'user:1', ts: NOW - 10, text: 'legacy cached edit',
     media_kind: '', media_json: '', entities: '', edit_ts: NOW - 5,
   },
+  {
+    // Three versions: the one on screen and the two the store kept.
+    peer_key: 'user:1', msg_id: 708, sender_key: 'user:1', ts: NOW - 40, text: 'third wording',
+    media_kind: '', media_json: '', entities: '', edit_ts: NOW - 5, out: false,
+    edit_history: JSON.stringify([{ text: 'first wording', ts: NOW - 120 }, { text: 'second wording', ts: NOW - 60 }]),
+  },
 ].concat(extra);
 
 const PEER = { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karim', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: NOW, status: 'online', status_at: NOW };
@@ -251,9 +257,49 @@ async function open(browser, port, lang) {
     check('the edit marker does not replace the time or the read tick',
       /✓/.test(edited.editedMeta) && /\d/.test(edited.editedMeta), edited.editedMeta);
 
+    // 5b. Every version, not just the last one.
+    const history = await page.evaluate(() => {
+      const row = document.querySelector('.msg[data-id="708"]');
+      const details = row && row.querySelector('details.superseded-history');
+      return {
+        open: !!details,
+        expanded: details ? details.hasAttribute('open') : null,
+        summary: details ? (details.querySelector('summary')?.textContent || '').trim() : null,
+        expected: t('What this message said before it was edited'),
+        body: (row?.querySelector('.body')?.textContent || '').trim(),
+        versions: details ? [...details.querySelectorAll('.superseded')].map(el => el.textContent.trim()) : [],
+        dates: details ? [...details.querySelectorAll('.superseded bdi')].map(el => el.textContent.trim()) : [],
+      };
+    });
+    check('an edit history lists every version the store kept', history.open && history.versions.length === 2,
+      JSON.stringify(history));
+    check('the wording on screen is the message, not one of the versions',
+      history.body === 'third wording' && !history.versions.join(' ').includes('third wording'),
+      JSON.stringify(history));
+    check('the versions are oldest first',
+      /first wording/.test(history.versions[0] || '') && /second wording/.test(history.versions[1] || ''),
+      JSON.stringify(history.versions));
+    check('each version carries the time it was current',
+      history.dates.length === 2 && history.dates.every(d => /\d/.test(d)), JSON.stringify(history.dates));
+    check('the history is closed until it is asked for', history.expanded === false, JSON.stringify(history));
+    check('the history is labelled with the string the page already had',
+      history.summary === history.expected && !!history.summary, JSON.stringify(history));
+
     // 6. Arabic.
     await page.close();
     const ar = await open(browser, port, 'ar');
+    const arHistory = await ar.page.evaluate(() => {
+      const details = document.querySelector('.msg[data-id="708"] details.superseded-history');
+      return {
+        summary: details ? (details.querySelector('summary')?.textContent || '').trim() : null,
+        expected: t('What this message said before it was edited'),
+        was: t('was:'),
+        versions: details ? [...details.querySelectorAll('.superseded')].map(el => el.textContent.trim()) : [],
+      };
+    });
+    check('the history label and the was: prefix are translated in Arabic',
+      arHistory.summary === arHistory.expected && arHistory.versions.length === 2 &&
+        arHistory.versions.every(v => v.includes(arHistory.was)), JSON.stringify(arHistory));
     const arText = await ar.page.evaluate(() => ({
       tick: document.querySelector('.msg[data-id="702"] .meta .tick')?.title,
       edited: document.querySelector('.msg[data-id="702"] .meta .edited')?.textContent?.trim() || null,

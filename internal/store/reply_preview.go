@@ -44,9 +44,13 @@ func (s *Store) FillReplyPreviews(ctx context.Context, peerKey string, msgs []Me
 		marks = append(marks, "?")
 		args = append(args, id)
 	}
+	// A message hidden on this device is hidden in a quote too. The quote prints
+	// the first line of a message the page is not rendering, so without this the
+	// hide would hold everywhere except the one place that repeats the text
+	// somewhere else on screen.
 	rows, err := s.db.QueryContext(ctx, `
 SELECT msg_id, sender_key, out, text, media_kind FROM messages
-WHERE peer_key = ? AND msg_id IN (`+strings.Join(marks, ",")+`)`, args...)
+WHERE peer_key = ? AND hidden = 0 AND msg_id IN (`+strings.Join(marks, ",")+`)`, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -56,3 +56,42 @@ func TestReplyPreviewsComeFromTheCache(t *testing.T) {
 		t.Fatalf("a quote of a message on the page was looked up again: %+v", present)
 	}
 }
+
+// A message hidden on this device is hidden in a quote as well. Hiding removes
+// the row from the page, so the quote is the one place its first line would
+// still be on screen - and a hide that leaves the words visible somewhere else
+// is not a hide.
+func TestReplyPreviewSkipsAHiddenOriginal(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertPeer(Peer{Key: "user:1", Kind: "user", ID: 1, Title: "Bilal"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 10, SenderKey: "user:1", TS: 100, Text: "the original line"}); err != nil {
+		t.Fatal(err)
+	}
+	page := []Message{{PeerKey: "user:1", MsgID: 11, SenderKey: "user:1", TS: 200, Text: "a reply", ReplyTo: 10}}
+
+	before, err := st.FillReplyPreviews(t.Context(), "user:1", page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := before[10]; !ok {
+		t.Fatalf("the quote had no preview before the hide: %+v", before)
+	}
+
+	if found, err := st.HideMessage("user:1", 10, true); err != nil || !found {
+		t.Fatalf("hiding the quoted message: found=%v err=%v", found, err)
+	}
+
+	after, err := st.FillReplyPreviews(t.Context(), "user:1", page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview, ok := after[10]; ok {
+		t.Fatalf("a hidden message still printed its first line in a quote: %+v", preview)
+	}
+}

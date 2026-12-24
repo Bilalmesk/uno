@@ -99,13 +99,31 @@ const puppeteer = require('puppeteer-core');
     assert.match(accountScoped.theirs, /Press to load the original message/, `another account does not: ${accountScoped.theirs}`);
 
     // 7. A page that lands after the reader left its chat puts nothing into the
-    //    state they are looking at.
+    //    state they are looking at - not its answers, and not its messages. The
+    //    page carries both, so a guard on one of them leaves the other drawn.
     const stale = await page.evaluate(() => {
-      const before = JSON.stringify(state.replies);
-      applyHistory('user:2', { messages: [], peers: {}, replies: { 900001: { name: 'Stale', text: 'stale line', out: false } } }, []);
-      return { unchanged: JSON.stringify(state.replies) === before, leaked: JSON.stringify(state.replies).includes('stale line') };
+      state.active = 'user:1';
+      renderMessages();
+      const repliesBefore = JSON.stringify(state.replies);
+      const messagesBefore = JSON.stringify(state.messages);
+      const screenBefore = document.querySelector('#messages').innerHTML;
+      applyHistory('user:2', {
+        messages: [{ peer_key: 'user:2', msg_id: 700, sender_key: 'user:2', ts: 1765000900, out: false,
+          text: 'from another chat', media_kind: '', media_json: '', reply_to: 900001, edit_ts: 0 }],
+        peers: { 'user:2': { key: 'user:2', kind: 'user', id: 2, access_hash: 0, title: 'Someone else' } },
+        replies: { 900001: { name: 'Stale', text: 'stale line', out: false } },
+      }, []);
+      return {
+        repliesSame: JSON.stringify(state.replies) === repliesBefore,
+        messagesSame: JSON.stringify(state.messages) === messagesBefore,
+        screenSame: document.querySelector('#messages').innerHTML === screenBefore,
+        leakedReply: JSON.stringify(state.replies).includes('stale line'),
+        leakedMessage: state.messages.some((m) => m.msg_id === 700),
+      };
     });
-    assert.ok(stale.unchanged && !stale.leaked, `a stale page merges nothing: ${JSON.stringify(stale)}`);
+    assert.ok(stale.repliesSame && !stale.leakedReply, `a stale page merges no answers: ${JSON.stringify(stale)}`);
+    assert.ok(stale.messagesSame && !stale.leakedMessage, `a stale page draws no messages: ${JSON.stringify(stale)}`);
+    assert.ok(stale.screenSame, `a stale page leaves the screen as it was: ${JSON.stringify(stale)}`);
 
     // 8. Two channels, the same message id: A's answer must never be drawn for
     //    B's quote of a message this device does not hold.
@@ -146,8 +164,37 @@ const puppeteer = require('puppeteer-core');
     assert.match(refreshed.before, /Press to load the original message/, `before the answer: ${refreshed.before}`);
     assert.match(refreshed.after, /a later line/, `after the answer: ${refreshed.after}`);
 
+    // 10. A newer page - the one a fresh message arrives on - carries its own
+    //     answers. The reader walked down from a bounded window, so the message
+    //     this one quotes is above it and unloaded: without the merge the
+    //     newest quote on screen is the one that says "Press to load".
+    const newerPage = await page.evaluate(async () => {
+      const peer = state.peers['user:1'];
+      state.active = peer.key;
+      state.searchTarget = 899;
+      state.replies = { ...(state.replies || {}), [replyScope(peer.key)]: {} };
+      state.messages = [{ peer_key: peer.key, msg_id: 899, sender_key: 'user:1', ts: 1765000500, out: false,
+        text: 'the first unread', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 }];
+      state.dialogs = state.dialogs.filter((d) => d.peer.key !== peer.key);
+      state.dialogs.push({ peer, dialog: { peer_key: peer.key, top_message: 900, unread: 1, read_inbox: 898 } });
+      const view = { account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: peer.key, post: 899 };
+      unreadJumpView = view;
+      renderMessages();
+      await loadNewer();
+      const el = document.querySelector('.msg[data-id="900"] .quote');
+      return {
+        loaded: state.messages.some((m) => m.msg_id === 900),
+        text: el?.querySelector('.quote-text')?.textContent || '',
+        name: el?.querySelector('.quote-name')?.textContent || '',
+      };
+    });
+    assert.ok(newerPage.loaded, `the newer page arrived: ${JSON.stringify(newerPage)}`);
+    assert.notEqual(newerPage.text, 'Press to load the original message',
+      `a quote on a newer page reads the answer that came with it: ${JSON.stringify(newerPage)}`);
+    assert.ok(newerPage.name && newerPage.text, `the newer page's quote names and quotes: ${JSON.stringify(newerPage)}`);
+
     assert.deepEqual(errors, []);
-    console.log('Reply preview: the answer travels with the page, the quote draws it, You for own, a media line, the fallback, and chat scoping');
+    console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {
     await browser.close();
   }

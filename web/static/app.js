@@ -11200,6 +11200,11 @@ function pruneReplyPreviews(key, messages) {
 }
 
 function applyHistory(key, data, changes) {
+  // A page that lands after the reader has left its chat is stale. The answers
+  // and the messages are one page, so both are refused together: guarding the
+  // answers alone left the messages of a page for another chat drawn into the
+  // chat the reader is looking at.
+  if (key !== state.active) return;
   const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m)).map((m) => [m.msg_id, m]));
   for (const change of changes) {
     if (change.message) {
@@ -11234,10 +11239,8 @@ function applyHistory(key, data, changes) {
   // the quote never asks for a message the app has. A message id is only unique
   // inside its chat, so the answers are kept under the chat they belong to:
   // keyed by id alone, two chats' message 10 would be the same entry.
-  // A page that lands after the reader has left its chat is stale: it must not
-  // put anything into the state the reader is looking at.
   const scope = replyScope(key);
-  const repliesChanged = key === state.active && mergeReplyPreviews(scope, data.replies);
+  const repliesChanged = mergeReplyPreviews(scope, data.replies);
   const changed = repliesChanged || JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
@@ -11799,10 +11802,18 @@ async function loadNewer() {
         !hiddenTimedService(m) && !known.has(m.msg_id))
       .sort((a, b) => a.msg_id - b.msg_id);
     state.loadingNewer = false;
+    // A newer page brings quotes too, in the same shape as every other page.
+    // This is where a fresh message lands, and the message it quotes is usually
+    // above the bounded window the reader walked down from, so without the
+    // merge the newest quote on screen is the one that reads "Press to load the
+    // original message".
+    const scope = replyScope(key);
+    mergeReplyPreviews(scope, data.replies);
     if (newer.length) {
       const box = $('#messages');
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
       state.messages = state.messages.concat(newer);
+      pruneReplyPreviews(scope, state.messages);
       appendDOM(newer);
       // The reader was at the bottom of the window: keep them at the bottom so
       // the freshly loaded page is in view and the walk continues down to the

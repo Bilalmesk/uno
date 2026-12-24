@@ -1,0 +1,65 @@
+name: Native camera profile upgrade and restart
+on:
+  pull_request:
+    paths:
+      - 'test/windows/call-probe/camera_profile_proof.py'
+      - '.github/workflows/native-camera-profile.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'test/windows/call-probe/camera_profile_proof.py'
+      - '.github/workflows/native-camera-profile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile-proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '37491dde7129aea8c9289ad254f0a5886085a18c'
+          path: old-v080
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Build previous and candidate probe shells from pinned sources
+        shell: pwsh
+        run: |
+          if ((git -C old-v080 rev-parse HEAD).Trim() -ne '37491dde7129aea8c9289ad254f0a5886085a18c') { throw 'wrong previous shell source' }
+          if ((git rev-parse HEAD).Trim() -ne '${{ github.sha }}') { throw 'wrong candidate proof source' }
+          python -m py_compile test/windows/call-probe/camera_profile_proof.py
+          if ($LASTEXITCODE -ne 0) { throw 'proof parser failed' }
+          go mod download
+          if ($LASTEXITCODE -ne 0) { throw 'stub dependencies failed' }
+          New-Item -ItemType Directory proof-binaries | Out-Null
+          cargo build --locked --release --features probe --manifest-path old-v080/shell/Cargo.toml --target-dir target-camera-old
+          if ($LASTEXITCODE -ne 0) { throw 'previous shell build failed' }
+          Copy-Item target-camera-old/release/uno-shell.exe proof-binaries/old-shell.exe
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-camera-current
+          if ($LASTEXITCODE -ne 0) { throw 'current shell build failed' }
+          Copy-Item target-camera-current/release/uno-shell.exe proof-binaries/current-shell.exe
+          $oldHash = (Get-FileHash proof-binaries/old-shell.exe -Algorithm SHA256).Hash
+          $newHash = (Get-FileHash proof-binaries/current-shell.exe -Algorithm SHA256).Hash
+          if ($oldHash -eq $newHash) { throw 'separately built source revisions produced identical binary digests' }
+          Write-Host "W09 DistinctSourceBuilds 1"
+      - name: Same profile and old-denial conditioned upgrade
+        shell: pwsh
+        run: |
+          python test/windows/call-probe/camera_profile_proof.py --root $PWD --shell (Join-Path $PWD 'proof-binaries/current-shell.exe') --old-shell (Join-Path $PWD 'proof-binaries/old-shell.exe') --candidate ${{ github.sha }} --old-source 37491dde7129aea8c9289ad254f0a5886085a18c --out out/camera-profile --execute
+          if ($LASTEXITCODE -ne 0) { throw 'profile proof failed' }
+          $result = Get-Content out/camera-profile/profile-proof.json -Raw | ConvertFrom-Json
+          if (-not ($result.complete -and $result.same_profile_restart -and $result.old_denial_conditioned_upgrade -and $result.arabic_native_consent)) { throw 'proof missing required case' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: camera-profile-proof
+          path: out/camera-profile/profile-proof.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,10 +1,13 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 )
 
 // TouchDialog updates only the fields a new message changes, leaving pin state
@@ -291,14 +294,64 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 // close together must not each read the same history and have the second write
 // drop the first's version. PrevText and PrevTS stay as the newest previous
 // version, because older rows and the current line read them.
+// How many times an edit is allowed to lose to another writer before the
+// version is given up on, and how long the first wait is. Three attempts cover
+// a burst of edits landing together; the wait doubles so a writer that is
+// taking its time is not hammered.
+const (
+	editWriteAttempts = 3
+	editWriteBackoff  = 40 * time.Millisecond
+)
+
+// SupersedeMessage records the wording an edit replaced, appended to the list
+// the row already carries.
+//
+// The write is retried when it loses to another writer. The list is the whole
+// point of the feature, and a version dropped under exactly the condition the
+// list exists for is worse than no list at all: the row would say the message
+// was edited twice and show one older version.
 func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at int64) error {
-	tx, err := s.db.Begin()
+	var err error
+	for attempt := 1; attempt <= editWriteAttempts; attempt++ {
+		if err = s.appendEditVersion(peerKey, msgID, prevText, at); err == nil {
+			return nil
+		}
+		if !isBusyError(err) {
+			return err
+		}
+		if attempt < editWriteAttempts {
+			time.Sleep(editWriteBackoff * time.Duration(attempt))
+		}
+	}
+	return fmt.Errorf("record the version message %d in %s replaced, after %d attempts: %w", msgID, peerKey, editWriteAttempts, err)
+}
+
+// appendEditVersion takes the write lock before it reads.
+//
+// A deferred transaction reads first and asks to write afterwards. If another
+// connection wrote in between, SQLite answers SQLITE_BUSY_SNAPSHOT, and
+// busy_timeout does not help: waiting cannot repair a snapshot that is already
+// stale. That is the path that silently lost a version. BEGIN IMMEDIATE takes
+// the lock up front, so a second writer waits its turn instead of reading a
+// list that is about to be replaced.
+func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at int64) error {
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
 	var history string
-	if err := tx.QueryRow(`SELECT edit_history FROM messages WHERE peer_key = ? AND msg_id = ?`,
+	if err := conn.QueryRowContext(ctx, `SELECT edit_history FROM messages WHERE peer_key = ? AND msg_id = ?`,
 		peerKey, msgID).Scan(&history); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -311,11 +364,26 @@ func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at 
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE messages SET prev_text = ?, prev_ts = ?, edit_history = ? WHERE peer_key = ? AND msg_id = ?`,
+	if _, err := conn.ExecContext(ctx, `UPDATE messages SET prev_text = ?, prev_ts = ?, edit_history = ? WHERE peer_key = ? AND msg_id = ?`,
 		prevText, at, string(encoded), peerKey, msgID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	done = true
+	return nil
+}
+
+// isBusyError says whether another connection held the write. modernc reports
+// it as "database is locked" and, for the snapshot case, SQLITE_BUSY_SNAPSHOT;
+// both are worth another attempt, and nothing else is.
+func isBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "busy") || strings.Contains(message, "database is locked")
 }
 
 // PeersForMessage lists cached chats in the common ID sequence, excluding

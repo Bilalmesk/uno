@@ -70,6 +70,12 @@ const messages = () => [
     media_kind: '', media_json: '', entities: '', edit_ts: NOW - 5,
   },
   {
+    // One previous version: the line it has always had, with no time on it.
+    peer_key: 'user:1', msg_id: 709, sender_key: 'user:1', ts: NOW - 45, text: 'the current wording',
+    media_kind: '', media_json: '', entities: '', edit_ts: NOW - 8, out: false,
+    prev_text: 'the wording before', prev_ts: NOW - 200,
+  },
+  {
     // Three versions: the one on screen and the two the store kept.
     peer_key: 'user:1', msg_id: 708, sender_key: 'user:1', ts: NOW - 40, text: 'third wording',
     media_kind: '', media_json: '', entities: '', edit_ts: NOW - 5, out: false,
@@ -259,6 +265,23 @@ async function open(browser, port, lang) {
       !edited.oldEdit, JSON.stringify(edited));
     check('the edit marker does not replace the time or the read tick',
       /✓/.test(edited.editedMeta) && /\d/.test(edited.editedMeta), edited.editedMeta);
+
+    // 5a. One previous version keeps the line it always had, with no time on it.
+    const oneLine = await page.evaluate(() => {
+      const row = document.querySelector('.msg[data-id="709"]');
+      const line = row?.querySelector('.superseded');
+      return {
+        line: line ? line.textContent.trim() : null,
+        inList: !!row?.querySelector('details.superseded-history'),
+        body: (row?.querySelector('.body')?.textContent || '').trim(),
+        dated: line ? /\d/.test(line.textContent) : null,
+      };
+    });
+    check('one previous version keeps the single was: line and does not open a list',
+      /^was: the wording before$/.test(oneLine.line || '') && oneLine.inList === false &&
+        oneLine.body === 'the current wording', JSON.stringify(oneLine));
+    check('the single line carries no time, because it is the message before the last edit',
+      oneLine.dated === false, JSON.stringify(oneLine));
 
     // 5b. Every version, not just the last one.
     const history = await page.evaluate(() => {

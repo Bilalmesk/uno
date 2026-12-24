@@ -1,9 +1,12 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 func putEditFixture(t *testing.T, st *Store, msg Message) {
@@ -221,4 +224,128 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(digits)
+}
+
+// openTestWithBusyTimeout opens the same schema over a database that gives up
+// on a lock almost at once, so a test can produce the contention the real
+// store waits out instead of waiting five seconds for it.
+func openTestWithBusyTimeout(t *testing.T, path string, ms int) *Store {
+	t.Helper()
+	// Open builds the schema and runs the column migrations; the pool is then
+	// reopened over the same file with the timeout the test wants.
+	migrated, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	_ = migrated.Close()
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)", path, ms))
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	db.SetMaxOpenConns(4)
+	st := &Store{db: db}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+// holdWrite takes the write lock from a connection outside the store's pool and
+// holds it until the returned func is called.
+func holdWrite(t *testing.T, path string) func() {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(0)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatalf("open holder: %v", err)
+	}
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("holder conn: %v", err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("holder begin: %v", err)
+	}
+	return func() {
+		if _, err := conn.ExecContext(context.Background(), "COMMIT"); err != nil {
+			t.Errorf("holder commit: %v", err)
+		}
+		_ = conn.Close()
+		_ = db.Close()
+	}
+}
+
+// TestSupersedeWaitsForAnotherWriter is the contention the feature exists for.
+// Another connection holds the write, so the first attempt fails busy; the
+// version must still be there afterwards. Without BEGIN IMMEDIATE the first
+// attempt reads a snapshot that is already stale and the update fails with
+// SQLITE_BUSY_SNAPSHOT, which no busy timeout can wait out.
+func TestSupersedeWaitsForAnotherWriter(t *testing.T) {
+	path := t.TempDir() + "/uno.db"
+	st := openTestWithBusyTimeout(t, path, 1)
+	putEditFixture(t, st, Message{PeerKey: "user:7", MsgID: 90, SenderKey: "user:7", TS: 10, Text: "second wording"})
+	if err := st.SupersedeMessage("user:7", 90, "first wording", 11); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	release := holdWrite(t, path)
+	done := make(chan error, 1)
+	go func() { done <- st.SupersedeMessage("user:7", 90, "second wording", 12) }()
+	time.Sleep(60 * time.Millisecond)
+	release()
+	if err := <-done; err != nil {
+		t.Fatalf("a version was given up on while another writer held the lock: %v", err)
+	}
+	msg, err := st.GetMessage("user:7", 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := msg.Versions()
+	if len(got) != 2 || got[0].Text != "first wording" || got[1].Text != "second wording" {
+		t.Fatalf("want both versions kept, got %+v", got)
+	}
+}
+
+// TestEditHistorySurvivesConcurrentEdits is the same property from the other
+// side: many writers at once, through two pools, and nothing lost.
+func TestEditHistorySurvivesConcurrentEdits(t *testing.T) {
+	path := t.TempDir() + "/uno.db"
+	first, second := openTestWithBusyTimeout(t, path, 5000), openTestWithBusyTimeout(t, path, 5000)
+	putEditFixture(t, first, Message{PeerKey: "user:8", MsgID: 91, SenderKey: "user:8", TS: 10, Text: "final"})
+	const writers = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, writers)
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			st := first
+			if n%2 == 1 {
+				st = second
+			}
+			if err := st.SupersedeMessage("user:8", 91, fmt.Sprintf("version %02d", n), int64(100+n)); err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("a concurrent edit was refused: %v", err)
+	}
+	msg, err := first.GetMessage("user:8", 91)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Versions() ends with what the message says now, which is the row's own
+	// text and not one of the versions written here.
+	got := msg.Versions()
+	if len(got) != writers+1 || got[len(got)-1].Text != "final" {
+		t.Fatalf("want %d versions and the current text, got %d: %+v", writers, len(got), got)
+	}
+	seen := map[string]bool{}
+	for _, v := range got {
+		seen[v.Text] = true
+	}
+	for i := 0; i < writers; i++ {
+		if want := fmt.Sprintf("version %02d", i); !seen[want] {
+			t.Errorf("%q was lost: %+v", want, got)
+		}
+	}
 }

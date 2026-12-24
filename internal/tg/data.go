@@ -2894,7 +2894,14 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 	if m.Keep().KeepEdits {
 		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message &&
 			!(prev.Deleted && msg.TTLPeriod > 0) {
-			_ = m.st.SupersedeMessage(key, msg.ID, prev.Text, time.Now().Unix())
+			// The version is recorded before the row is replaced, and a failure
+			// is reported rather than discarded: a message that is not updated
+			// because its history could not be written is worse than one whose
+			// history is short by a version. SupersedeMessage retries a write
+			// that lost to another writer, so this line only sees a real fault.
+			if err := m.st.SupersedeMessage(key, msg.ID, prev.Text, time.Now().Unix()); err != nil {
+				log.Printf("uno: message %d in %s: the version this edit replaced was not kept: %v", msg.ID, key, err)
+			}
 		}
 	}
 	sm := m.messageForCache(key, msg)

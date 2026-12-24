@@ -1,0 +1,21 @@
+name: Exact normal activation marker audit (proof only)
+on:
+  push:
+    branches: ['dot/activation-marker-audit-proof']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Real workflow audit negative controls
+        run: python -m unittest discover -v -s test/windows/close-prompt -p 'test_audit.py'
+      - name: Exact base and candidate frozen workflow comparison
+        run: |
+          git fetch --no-tags --depth=1 origin 0a3af5f79e1c80947fc54d61211f0c1d294e64b1
+          git fetch --no-tags --depth=1 origin c7be6931046c5be19dc10c3366b7bc257a3fd579
+          python test/windows/close-prompt/audit.py . 0a3af5f79e1c80947fc54d61211f0c1d294e64b1 c7be6931046c5be19dc10c3366b7bc257a3fd579 --workflow-only

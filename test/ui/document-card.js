@@ -115,7 +115,9 @@ const docs = [
       assert.deepEqual(await page.$$eval('#message-menu [role="menuitem"]',
         // The menu carries the chat's pin state for every message, so a chat
         // with nothing pinned offers Pin between react and select.
-        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','pin','select','delete_me']);
+        // Copy text is offered on a document with a caption, the same as on any
+        // other message that carries text and is not protected.
+        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','copy_text','pin','select','delete_me']);
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(more,item=>item===document.activeElement),true);
       assert.deepEqual(await page.evaluate(()=>window.documentActions),[]);

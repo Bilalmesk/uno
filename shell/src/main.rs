@@ -105,6 +105,8 @@ enum UserEvent {
     /// The tray menu window answered: a choice, a dismissal, or its own word
     /// that it is on screen.
     TrayMenu(TrayMenuMsg),
+    #[cfg(feature = "probe")]
+    ProbeTrayFocusShow,
 }
 
 /// What the tray menu's page can say. The page owns the wording and the order;
@@ -1457,6 +1459,17 @@ fn main() {
                 }
                 // Track the native-owned document's real core preflight. A
                 // renderer-supplied claim cannot substitute for a core reply.
+                #[cfg(feature = "probe")]
+                if path == "/__shell/probe-tray-focus" && std::env::var("UNO_TRAY_CAMERA_FOCUS_PROBE").as_deref() == Ok("1") {
+                    let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if close_document(request.uri(), &expected)
+                        && (1..(1_i64 << 53)).contains(&id)
+                        && value.get("method").and_then(|v| v.as_str()) == Some("POST") {
+                        let _ = shell_proxy.send_event(UserEvent::ProbeTrayFocusShow);
+                        let _ = shell_proxy.send_event(UserEvent::Eval(format!("window.__unoReply({id}, 200, {{\"ok\":true}});")));
+                    }
+                    return;
+                }
                 if path == "/api/call/camera-intent" {
                     let id = value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
                     let scope = value.get("account_scope").and_then(|v| v.as_str()).unwrap_or("");
@@ -1921,6 +1934,21 @@ fn main() {
                     save_close_action(action);
                     items.header.set_text(close_label(action));
                 }
+                }
+            }
+            #[cfg(feature = "probe")]
+            Event::UserEvent(UserEvent::ProbeTrayFocusShow) => {
+                if popup_menu.is_none() {
+                    warm_popup_menu(&mut popup_menu, &mut popup_id, &mut popup_tried,
+                                    &tray, event_target, &popup_token, &popup_proxy);
+                }
+                if !native_close.pending() {
+                    if menu_ready {
+                        tray_shown_at = show_menu(&popup_menu, probe_icon, action);
+                        tray_shown_label = "owned focus proof";
+                    } else {
+                        pending_show = Some((probe_icon, action));
+                    }
                 }
             }
             Event::UserEvent(UserEvent::TrayMenu(message)) => match message {

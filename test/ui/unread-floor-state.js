@@ -22,7 +22,7 @@ const run = new Function('assert', `
   // quote's preview and a message hidden on this device both arrive through
   // applyHistory, and neither changes the unread floor this asserts.
   const hiddenTimedService=()=>false, hiddenHere=()=>false, replyScope=()=>'scope',
-    mergeReplyPreviews=()=>false, pruneReplyPreviews=()=>{},
+    coveredReplyTargets=()=>new Set(), mergeReplyPreviews=()=>false, pruneReplyPreviews=()=>{},
     updateReadOutbox=()=>{}, rememberPeers=()=>{},
     isDeletedPeer=()=>false, renderMessages=()=>{paints++}, peerOf=()=>({}), savedMessagesKey=()=>saved,
     withdrawShellToast=()=>{}, confirmChannelFinalRead=()=>{}, renderDialogs=()=>{};

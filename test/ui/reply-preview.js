@@ -193,28 +193,76 @@ const puppeteer = require('puppeteer-core');
       `a quote on a newer page reads the answer that came with it: ${JSON.stringify(newerPage)}`);
     assert.ok(newerPage.name && newerPage.text, `the newer page's quote names and quotes: ${JSON.stringify(newerPage)}`);
 
-    // 11. Hiding the quoted message takes its line out of the quote. A quote
-    //     prints the first line the core answered with, so that answer has to go
-    //     when the message does - otherwise the words a hide was meant to take
-    //     off the screen stay on it, in every reply that quotes them.
+    // 11. Hiding the quoted message takes its line out of the quote, and keeps
+    //     it out: an answer produced before the hide can land after it, and a
+    //     current answer that covers the message and leaves it out is the core
+    //     saying there is nothing to print. Neither may put the line back, and
+    //     neither may take an unrelated quote with it.
     const hiddenQuote = await page.evaluate(async () => {
       const peer = state.peers['user:1'];
       state.active = peer.key;
       state.searchTarget = 0;
+      state.hiddenIDs = { ...(state.hiddenIDs || {}), [replyScope(peer.key)]: new Set() };
       const quoted = { peer_key: peer.key, msg_id: 901, sender_key: 'user:1', ts: 1765000600, out: false,
         text: 'the line that must go', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
       const reply = { peer_key: peer.key, msg_id: 902, sender_key: 'user:1', ts: 1765000610, out: false,
         text: 'a reply to it', media_kind: '', media_json: '', reply_to: 901, edit_ts: 0 };
+      const other = { peer_key: peer.key, msg_id: 903, sender_key: 'user:1', ts: 1765000620, out: false,
+        text: 'another reply', media_kind: '', media_json: '', reply_to: 904, edit_ts: 0 };
+      const read = (id) => document.querySelector(`.msg[data-id="${id}"] .quote`)?.textContent || '';
       state.messages = [quoted, reply];
       state.replies = { ...(state.replies || {}), [replyScope(peer.key)]: { 901: { name: 'Bilal', text: 'the line that must go', kind: '', out: false } } };
       renderMessages();
-      const before = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
+      const before = read(902);
+      // Produced while the original was still visible, and held until after the
+      // local hide has succeeded.
+      const delayed = { messages: [{ ...reply }], peers: {}, replies: { 901: { name: 'Fixture', text: 'the line that must go', out: false } }, hidden_count: 0 };
       await hideMessage(quoted, true);
-      const after = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
-      return { before, after };
+      const after = read(902);
+      applyHistory(peer.key, delayed, []);
+      const stale = read(902);
+      applyHistory(peer.key, { messages: [{ ...reply }], peers: {}, replies: {}, hidden_count: 1 }, []);
+      const empty = read(902);
+      // An unrelated quote on the same page must survive both of those.
+      applyHistory(peer.key, {
+        messages: [{ ...reply }, other], peers: {},
+        replies: { 904: { name: 'Bilal', text: 'an unrelated line', out: false } }, hidden_count: 1,
+      }, []);
+      const unrelated = read(903);
+      const keptHidden = read(902);
+      // Showing it again puts the answer back when a current answer carries it.
+      await hideMessage(quoted, false);
+      applyHistory(peer.key, {
+        messages: [{ ...reply }, other], peers: {},
+        replies: { 901: { name: 'Bilal', text: 'the line that must go', out: false },
+          904: { name: 'Bilal', text: 'an unrelated line', out: false } }, hidden_count: 0,
+      }, []);
+      const unhidden = read(902);
+      // A message hidden somewhere else leaves no local record: the answer is
+      // there, and then a current page covers it and leaves it out. That page is
+      // the core saying there is nothing to print, and the kept answer must go.
+      applyHistory(peer.key, {
+        messages: [{ ...reply }, other], peers: {},
+        replies: { 901: { name: 'Bilal', text: 'the line that must go', out: false },
+          904: { name: 'Bilal', text: 'an unrelated line', out: false } }, hidden_count: 0,
+      }, []);
+      const restored = read(902);
+      applyHistory(peer.key, {
+        messages: [{ ...reply }, other], peers: {},
+        replies: { 904: { name: 'Bilal', text: 'an unrelated line', out: false } }, hidden_count: 1,
+      }, []);
+      const dropped = read(902);
+      return { before, after, stale, empty, unrelated, keptHidden, unhidden, restored, dropped };
     });
     assert.match(hiddenQuote.before, /the line that must go/, `the quote prints the line before the hide: ${JSON.stringify(hiddenQuote)}`);
     assert.doesNotMatch(hiddenQuote.after, /the line that must go/, `the quote stops printing a hidden message's line: ${JSON.stringify(hiddenQuote)}`);
+    assert.doesNotMatch(hiddenQuote.stale, /the line that must go/, `an answer produced before the hide does not bring the line back: ${JSON.stringify(hiddenQuote)}`);
+    assert.doesNotMatch(hiddenQuote.empty, /the line that must go/, `a current answer that leaves the message out does not leave the line behind: ${JSON.stringify(hiddenQuote)}`);
+    assert.match(hiddenQuote.unrelated, /an unrelated line/, `an unrelated quote on the same page keeps its answer: ${JSON.stringify(hiddenQuote)}`);
+    assert.doesNotMatch(hiddenQuote.keptHidden, /the line that must go/, `the hidden line stays hidden beside an unrelated answer: ${JSON.stringify(hiddenQuote)}`);
+    assert.match(hiddenQuote.unhidden, /the line that must go/, `showing the message again brings its answer back: ${JSON.stringify(hiddenQuote)}`);
+    assert.match(hiddenQuote.restored, /the line that must go/, `the answer is there before the covering page: ${JSON.stringify(hiddenQuote)}`);
+    assert.doesNotMatch(hiddenQuote.dropped, /the line that must go/, `a covering page that leaves the message out drops the kept answer: ${JSON.stringify(hiddenQuote)}`);
 
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');

@@ -1778,9 +1778,7 @@ fn main() {
                     ));
                     tray_shown_at = Some(Instant::now());
                 }
-                let Some(items) = native.as_ref() else {
-                    continue;
-                };
+                if let Some(items) = native.as_ref() {
                 while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
                     // A native modal used to block this queue. Keep its
                     // decision exclusive, except for the explicit Quit command.
@@ -1813,6 +1811,7 @@ fn main() {
                     }
                     save_close_action(action);
                     items.header.set_text(close_label(action));
+                }
                 }
             }
             Event::UserEvent(UserEvent::TrayMenu(message)) => match message {
@@ -2132,7 +2131,9 @@ fn main() {
                     if action == CloseAction::Ask {
                         action = CloseAction::Tray;
                         save_close_action(action);
-                        header.set_text(close_label(action));
+                        if let Some(items) = native.as_ref() {
+                            items.header.set_text(close_label(action));
+                        }
                     }
                     log_line("close: hiding to the tray");
                     window.set_visible(false);

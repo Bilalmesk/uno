@@ -61,6 +61,12 @@ func TestOutgoingCallCapabilityAndAdmission(t *testing.T) {
 	if err := st.UpsertPeer(store.Peer{Key: "user:8", Kind: store.KindUser, ID: 8, AccessHash: 32}); err != nil {
 		t.Fatal(err)
 	}
+	if err := m.AuthorizeOutgoingCamera(t.Context(), "42", "user:8"); (err == nil) != outgoingCallsEnabled {
+		t.Fatalf("same admission for camera preflight and call: %v", err)
+	}
+	if err := m.AuthorizeOutgoingCamera(t.Context(), "41", "user:8"); !errors.Is(err, ErrCallUnavailable) || m.activeOutgoing() != nil {
+		t.Fatalf("camera preflight admitted wrong account or created call: %v", err)
+	}
 	for _, video := range []bool{false, true} {
 		for _, account := range []string{"41", "42"} {
 			answer, err := m.StartOutgoingCall(t.Context(), "fixture", account, "user:8", video, "invalid SDP")

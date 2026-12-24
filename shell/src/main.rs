@@ -1716,9 +1716,27 @@ fn main() {
         Some((menu, items)) => (Some(menu), Some(items)),
         None => (None, None),
     };
-    // Measured from the click to the page's own word that it is on screen, so
-    // the number in the pull request is the one the app produces.
+    // Measured from the request to show the menu to the page's own word that it
+    // is on screen, so the number in the pull request is the one the app
+    // produces rather than one the shell guessed at.
     let mut tray_shown_at: Option<Instant> = None;
+    let mut tray_shown_label = "the click";
+    // The probe calls the same show path once at startup, from the installed
+    // binary, because a runner has nobody to click a tray icon. It measures the
+    // show path and not the wait for a physical click, which is Windows' and
+    // not ours.
+    let mut probe_pending = std::env::var("UNO_TRAY_MENU_PROBE").is_ok_and(|value| value == "1");
+    let probe_icon = event_loop
+        .primary_monitor()
+        .map(|monitor| {
+            let origin = monitor.position();
+            let size = monitor.size();
+            (
+                f64::from(origin.x + size.width as i32 - 40),
+                f64::from(origin.y + size.height as i32 - 40),
+            )
+        })
+        .unwrap_or((900.0, 700.0));
     if let Ok(icon) = tray_icon::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32) {
         let mut builder = TrayIconBuilder::new()
             .with_menu_on_left_click(false)
@@ -1738,6 +1756,17 @@ fn main() {
         let mut answer: Option<Option<bool>> = None;
         match event {
             Event::NewEvents(_) => {
+                if probe_pending {
+                    probe_pending = false;
+                    match show_menu(&popup_menu, probe_icon, action) {
+                        Some(at) => {
+                            tray_shown_at = Some(at);
+                            tray_shown_label = "the show request";
+                            log_line("tray: probe, the same show path the click uses");
+                        }
+                        None => log_line("tray: probe, no menu window to show"),
+                    }
+                }
                 // One queue or the other, decided at startup: the tray icon has
                 // our window or the platform menu, never both.
                 while let Ok(click) = TrayIconEvent::receiver().try_recv() {
@@ -1747,9 +1776,9 @@ fn main() {
                     if !matches!(button, MouseButton::Left | MouseButton::Right) {
                         continue;
                     }
-                    let Some((tray_window, tray_webview)) = popup_menu.as_ref() else {
+                    if popup_menu.is_none() {
                         continue;
-                    };
+                    }
                     // A native modal is already asking something. Opening the
                     // menu over it would put two questions on the screen.
                     if native_close.pending() {
@@ -1759,24 +1788,8 @@ fn main() {
                     // The work area, not the screen: the screen's edge is behind
                     // the taskbar, and a menu placed against it lands underneath
                     // the very thing that was clicked.
-                    let scale = tray_window.scale_factor().max(1.0);
-                    let size = (TRAY_MENU_WIDTH * scale, TRAY_MENU_HEIGHT * scale);
-                    let (x, y) = match work_area_at(position.x, position.y) {
-                        Some(work) => menu_placement((position.x, position.y), size, work),
-                        None => (position.x, position.y - size.1),
-                    };
-                    tray_window.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
-                    tray_window.set_visible(true);
-                    tray_window.set_focus();
-                    let name = match action {
-                        CloseAction::Ask => "ask",
-                        CloseAction::Tray => "tray",
-                        CloseAction::Quit => "quit-on-close",
-                    };
-                    let _ = tray_webview.evaluate_script(&format!(
-                        "window.__unoTrayMenu.open({{action:'{name}'}});"
-                    ));
-                    tray_shown_at = Some(Instant::now());
+                    tray_shown_at = show_menu(&popup_menu, (position.x, position.y), action);
+                    tray_shown_label = "the click";
                 }
                 if let Some(items) = native.as_ref() {
                 while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
@@ -1857,8 +1870,9 @@ fn main() {
                 TrayMenuMsg::Shown => {
                     if let Some(at) = tray_shown_at.take() {
                         log_line(&format!(
-                            "tray: on screen {} ms after the click",
-                            at.elapsed().as_millis()
+                            "tray: on screen {} ms after {}",
+                            at.elapsed().as_millis(),
+                            tray_shown_label
                         ));
                     }
                 }
@@ -2245,6 +2259,37 @@ struct NativeMenu {
     tray_choice: MenuItem,
     quit_choice: MenuItem,
     quit_now: MenuItem,
+}
+
+/// Shows the menu at the icon and returns the moment the request was made, so
+/// the caller can close the interval when the page says it is on screen.
+///
+/// The click and the probe call this same function: a probe that took its own
+/// path would measure a copy.
+fn show_menu(
+    popup: &Option<(tao::window::Window, wry::WebView)>,
+    icon: (f64, f64),
+    action: CloseAction,
+) -> Option<Instant> {
+    let (tray_window, tray_webview) = popup.as_ref()?;
+    let scale = tray_window.scale_factor().max(1.0);
+    let size = (TRAY_MENU_WIDTH * scale, TRAY_MENU_HEIGHT * scale);
+    let (x, y) = match work_area_at(icon.0, icon.1) {
+        Some(work) => menu_placement(icon, size, work),
+        None => (icon.0, icon.1 - size.1),
+    };
+    tray_window.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
+    tray_window.set_visible(true);
+    tray_window.set_focus();
+    let name = match action {
+        CloseAction::Ask => "ask",
+        CloseAction::Tray => "tray",
+        CloseAction::Quit => "quit-on-close",
+    };
+    let _ = tray_webview.evaluate_script(&format!(
+        "window.__unoTrayMenu.open({{action:'{name}'}});"
+    ));
+    Some(Instant::now())
 }
 
 /// Where the menu goes: above the icon, flipped below when there is no room

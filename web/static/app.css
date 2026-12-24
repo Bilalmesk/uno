@@ -2777,16 +2777,22 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .deleted-mark { display: flex; inline-size: max-content; max-inline-size: 100%; align-items: center; margin: 0 0 4px; padding: 2px 5px; border-radius: 9px; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
 .deleted-mark-icon { display: block; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .msg:has(.deleted-mark) .body { opacity: .72; }
-.superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); text-decoration: line-through; opacity: .8; }
+/* The wording an edit replaced, drawn as small metadata rather than as deleted
+   text. The strike stays, because it is what says the quoted wording is not
+   what the message says now. The colour is the one the bubble already uses for
+   small text beside it: #a2acb4 on the green outgoing bubble was 2.31:1, which
+   is the part he called almost unreadable, and #316b34 on the same green is
+   5.89:1 at full strength. */
+.superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--bubble-in-time, var(--muted)); text-decoration: line-through; }
+.msg.out .superseded { color: var(--bubble-out-time, var(--bubble-out-meta, rgba(255, 255, 255, .72))); }
 /* The versions before the one on screen, when there is more than one: the
    bubble keeps its size and the list is one click away. */
 .superseded-history { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .superseded-history > summary { cursor: pointer; opacity: .8; }
 .superseded-history .superseded:first-of-type { margin-top: 2px; }
-/* Readable rather than struck through: the list is already labelled as what the
-   message used to say, and twelve struck-through grey lines are not something
-   anybody reads. The single was: line above keeps its strike, because there the
-   mark is what tells you it was replaced. */
+/* Nothing in the list is struck through either: the list is already labelled as
+   what the message used to say, and twelve struck-through grey lines are not
+   something anybody reads. */
 .superseded-history .superseded { text-decoration: none; opacity: 1; }
 
 /* A switch that sits under a settings row's own text rather than beside it. */

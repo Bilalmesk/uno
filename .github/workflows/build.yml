@@ -2314,6 +2314,22 @@ jobs:
             tail -40 clean.log
           done < failed.tsv
 
+  # The browser's menu and keys are off per webview, so a second webview is a
+  # second chance for them to be on, and a switch set after the first load does
+  # not apply to it. This job reads the shell's source for both and runs the
+  # check's own mutations first: a check that cannot fail is not a check.
+  #
+  # It is its own job rather than a step in linux because linux is on the
+  # release path and frozen byte for byte, and a guard does not need to live
+  # inside a job that builds a release to be run on every pull request.
+  desktop-policy:
+    name: The shell keeps the browser's menu and keys off
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The check, with its own mutations
+        run: python3 scripts/check-desktop-policy.py --self-test
+
   linux:
     name: Linux core
     runs-on: ubuntu-latest

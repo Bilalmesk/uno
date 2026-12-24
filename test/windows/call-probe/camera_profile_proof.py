@@ -28,6 +28,37 @@ def fresh_receipts(app):
         # Only our synthetic receipts, never the browser profile.
         f.unlink()
 
+def camera_state(app, label):
+    response = app.cdp.call("Runtime.evaluate", expression="""(async()=>{
+      try {const p=await navigator.permissions.query({name:'camera'});return p.state;}
+      catch(e){return 'unavailable';}
+    })()""", returnByValue=True, awaitPromise=True, timeout=10)
+    value = response.get("result",{}).get("value")
+    if value not in ("prompt","denied","granted","unavailable"):
+        value = "unavailable"
+    print("W09 CameraState " + label + " " + value, flush=True)
+    return value
+
+def owned_saved_camera_states(app):
+    root = Path(app.env["WEBVIEW2_USER_DATA_FOLDER"])
+    found = []
+    # Owned fixture only. Read no other contents or permission records into logs.
+    for path in list(root.rglob("Preferences"))[:16]:
+        try:
+            if path.stat().st_size > 12 * 1024 * 1024:
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            entries = data.get("profile",{}).get("content_settings",{}).get("exceptions",{}).get("media_stream_camera",{})
+            for key, item in entries.items():
+                if key.split(",",1)[0] in ("http://uno.localhost", "http://uno.localhost:80", "https://uno.localhost", "https://uno.localhost:443"):
+                    state = item.get("setting")
+                    if type(state) is int and state in (0,1,2,3):
+                        found.append(state)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    print("W09 OwnedSavedCameraSettings " + json.dumps(found),flush=True)
+    return found
+
 def old_unarmed_denial(app):
     result = app.cdp.call("Runtime.evaluate", expression="""(async()=>{
        try {const s=await navigator.mediaDevices.getUserMedia({video:true});s.getTracks().forEach(t=>t.stop());return 'granted';}
@@ -86,16 +117,23 @@ def main():
             app = close_verify.App(close_verify.Win(),work/"upgrade",a.old_shell,stub,baseline=True)
             app.env.update(UNO_DEV_PROBE_MEDIA="1", UNO_STUB_CALL_PROBE="1")
             app.start()
+            camera_state(app, "old_before")
             old_unarmed_denial(app)
+            results["old_after_deny_state"] = camera_state(app, "old_after_deny")
             retire(app)
+            results["old_saved_camera_settings"] = owned_saved_camera_states(app)
             shutil.copyfile(a.shell,app.exe)
             require(close_verify.sha(app.exe)==results["candidate_sha256"],"replacement shell digest mismatch")
             app.baseline=False
             app.start()
+            results["upgrade_before_consent_state"] = camera_state(app, "upgrade_before_consent")
             # This includes unarmed denial, explicit native Yes and same-mode
             # actual synthetic stream and pipe-offer cleanup in reused profile.
             run_cases(app,"allow")
+            require("camera profile: exact origin default restored" in app.log_text(), "profile reset completion not observed")
             retire(app)
+            results["new_saved_camera_settings"] = owned_saved_camera_states(app)
+            require(1 not in results["new_saved_camera_settings"], "camera ALLOW persisted after explicit one-use consent")
             results["old_denial_conditioned_upgrade"] = True
             print("W09 OldDenialUpgrade 1",flush=True)
             results["complete"] = True
@@ -111,6 +149,7 @@ def main():
                 # Fixed numeric checks only; no page URL, tokens, SDP or raw log.
                 results["owned_camera_denial_events"] = app.log_text().count("permission: denied kind 2 ")
                 results["owned_camera_allow_events"] = app.log_text().count("permission: allowed kind 2 ")
+                print("W09 CameraEventCounts denied=%d allowed=%d" % (results["owned_camera_denial_events"],results["owned_camera_allow_events"]),flush=True)
         finally:
             if app is not None:
                 app.cleanup()

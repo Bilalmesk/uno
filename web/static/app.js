@@ -10112,6 +10112,17 @@ async function hideMessage(message, hidden) {
     if (!current()) return;
     message.hidden = hidden;
     state.hiddenCount = Number(res?.hidden_count) || 0;
+    if (hidden) {
+      // A quote prints the first line of the message it quotes, so the answer
+      // kept for this one goes when the message does. Without this the words
+      // stay on screen in every reply that quotes it, until the chat is reopened.
+      const bucket = state.replies?.[replyScope(peer)];
+      if (bucket && bucket[message.msg_id]) {
+        const next = { ...bucket };
+        delete next[message.msg_id];
+        state.replies = { ...state.replies, [replyScope(peer)]: next };
+      }
+    }
     if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
     renderMessages();
     toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
@@ -11435,8 +11446,10 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.pendingOlderHistory = null;
   state.pendingNewerHistory = null;
   state.active = key;
-  // The messages go, so the answers about them go with them.
-  state.replies = { ...(state.replies || {}), [replyScope(key)]: {} };
+  // The messages go, so the answers about them go with them - for every chat,
+  // not just this one. The map is keyed by chat, and a bucket left behind by a
+  // chat the reader has left is answers to questions nobody can ask again.
+  state.replies = { [replyScope(key)]: {} };
   state.loadingOlder = false;
   state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;

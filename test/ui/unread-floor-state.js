@@ -17,7 +17,11 @@ const run = new Function('assert', `
   const incoming = {peer_key:key,msg_id:7,out:false}, outgoing = {peer_key:key,msg_id:5,out:true};
   const state={active:key,dialogs:[],messages:[outgoing],readInbox:0,readInboxKnown:false,readOutbox:0,peers:{}};
   let paints=0;
-  const hiddenTimedService=()=>false, updateReadOutbox=()=>{}, rememberPeers=()=>{},
+  // The helpers applyHistory reads from the page. A quote's preview arrives
+  // through applyHistory, so it is stubbed here rather than extracted: this
+  // harness is about the unread floor, and the preview does not change it.
+  const hiddenTimedService=()=>false, replyScope=()=>'scope', mergeReplyPreviews=()=>false,
+    pruneReplyPreviews=()=>{}, updateReadOutbox=()=>{}, rememberPeers=()=>{},
     isDeletedPeer=()=>false, renderMessages=()=>{paints++}, peerOf=()=>({}), savedMessagesKey=()=>saved,
     withdrawShellToast=()=>{}, confirmChannelFinalRead=()=>{}, renderDialogs=()=>{};
   ${segment(from, '// stepCtx')}

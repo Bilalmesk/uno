@@ -6,13 +6,6 @@ import (
 	"testing"
 )
 
-func putEditFixture(t *testing.T, st *Store, msg Message) {
-	t.Helper()
-	if err := st.UpsertMessage(msg); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func checkEditSearch(t *testing.T, st *Store, peer, query, want string) {
 	t.Helper()
 	hits, err := st.SearchPeer(query, peer, 10)
@@ -32,17 +25,16 @@ func checkEditSearch(t *testing.T, st *Store, peer, query, want string) {
 
 func TestMessageEditCacheRetainsContentAndIndependentState(t *testing.T) {
 	st := openTest(t)
+	keepEditsOn(t, st)
 	latest := Message{
 		PeerKey: "user:5", MsgID: 44, SenderKey: "user:12", TS: 100, ReplyTo: 17,
-		Text: "fresh marigold", EditTS: 150, Entities: "new entities", MediaKind: "video",
+		Text: "fresh marigold", EditTS: 150, Entities: "new entities", MediaKind: "video", Noforwards: ProtectionAllowed,
 		MediaJSON: "new video", InlineButtons: "new buttons", Reactions: "old reactions",
 	}
+	putEditFixture(t, st, Message{PeerKey: "user:5", MsgID: 44, SenderKey: "user:12", TS: 100, ReplyTo: 17, Text: "previous wording", Noforwards: ProtectionAllowed})
 	putEditFixture(t, st, latest)
 	// A second peer may have the same numeric ID and needs its own index.
 	putEditFixture(t, st, Message{PeerKey: "channel:5", MsgID: 44, Text: "other bluebell"})
-	if err := st.SupersedeMessage(latest.PeerKey, latest.MsgID, "previous wording", 151); err != nil {
-		t.Fatal(err)
-	}
 	if kept, err := st.MarkDeleted(latest.PeerKey, latest.MsgID, 160); err != nil || !kept {
 		t.Fatalf("keeping recalled message: %v %v", kept, err)
 	}
@@ -56,7 +48,12 @@ func TestMessageEditCacheRetainsContentAndIndependentState(t *testing.T) {
 		got, err := st.GetMessage(latest.PeerKey, latest.MsgID)
 		want := latest
 		want.Reactions, want.Deleted, want.DeletedAt = stale.Reactions, true, 160
-		want.PrevText, want.PrevTS = "previous wording", 151
+		// This copy says the message was deleted, and a message the other side
+		// took back keeps no older wording: the version recorded while it was
+		// live goes with it, and prev_text goes too because it is the same text
+		// in a different column.
+		want.PrevText, want.PrevTS = "", 0
+		want.EditHistory = ""
 		if err != nil || got != want {
 			t.Fatalf("revision %d changed cached content or state:\ngot  %+v\nwant %+v\nerr %v", revision, got, want, err)
 		}
@@ -68,6 +65,7 @@ func TestMessageEditCacheRetainsContentAndIndependentState(t *testing.T) {
 
 func TestMessageEditCacheAllowsLatestAndEqualSecondUpdates(t *testing.T) {
 	st := openTest(t)
+	keepEditsOn(t, st)
 	msg := Message{PeerKey: "chat:5", MsgID: 4, Text: "first lupine", EditTS: 120, TTL: 30}
 	putEditFixture(t, st, msg)
 	// Telegram only supplies seconds. Do not reject an update with the same
@@ -91,6 +89,7 @@ func TestMessageEditCacheAllowsLatestAndEqualSecondUpdates(t *testing.T) {
 
 func TestMessageEditCacheRollsBackIfSearchCannotUpdate(t *testing.T) {
 	st := openTest(t)
+	keepEditsOn(t, st)
 	msg := Message{PeerKey: "user:7", MsgID: 6, Text: "before cassia", EditTS: 101}
 	putEditFixture(t, st, msg)
 	if _, err := st.db.Exec("DROP TABLE messages_fts"); err != nil {
@@ -109,6 +108,7 @@ func TestMessageEditCacheRollsBackIfSearchCannotUpdate(t *testing.T) {
 
 func TestMessageEditCacheConcurrentRevisionsAndIndexAgree(t *testing.T) {
 	st := openTest(t)
+	keepEditsOn(t, st)
 	const count = 16
 	errs := make(chan error, count)
 	var writers sync.WaitGroup
@@ -141,3 +141,7 @@ func TestMessageEditCacheConcurrentRevisionsAndIndexAgree(t *testing.T) {
 		})
 	}
 }
+
+// Every version a message has had is kept, oldest first, and a newer edit
+// appends rather than replaces. This is the whole point of the list: the one
+// step the app used to keep was lost the second time a message was edited.

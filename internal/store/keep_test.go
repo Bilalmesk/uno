@@ -9,6 +9,10 @@ func keepStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	// The edit switch is on, which is the state a version is kept in.
+	if err := st.PutKV(KeepKey, `{"keep_deleted":true,"keep_edits":true}`); err != nil {
+		t.Fatal(err)
+	}
 	return st
 }
 
@@ -76,19 +80,21 @@ func TestMarkDeletedIgnoresAMessageItDoesNotHave(t *testing.T) {
 
 // The text before an edit is kept, so the version the server replaced is still
 // readable.
-func TestSupersedeMessageKeepsThePreviousText(t *testing.T) {
+func TestAnAcceptedEditKeepsTheWordingItReplaced(t *testing.T) {
 	st := keepStore(t)
-	put(t, st, Message{PeerKey: "user:1", MsgID: 10, TS: 100, Text: "first wording"})
-	if err := st.SupersedeMessage("user:1", 10, "first wording", 150); err != nil {
+	put(t, st, Message{PeerKey: "user:1", MsgID: 10, TS: 100, Text: "first wording", Noforwards: ProtectionAllowed})
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 10, TS: 100, Text: "second wording", EditTS: 150, Noforwards: ProtectionAllowed}); err != nil {
 		t.Fatal(err)
 	}
-	put(t, st, Message{PeerKey: "user:1", MsgID: 10, TS: 100, Text: "second wording", EditTS: 150})
 	m, err := st.GetMessage("user:1", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Text != "second wording" || m.PrevText != "first wording" || m.PrevTS != 150 {
+	if m.Text != "second wording" || m.PrevText != "first wording" || m.PrevTS != 0 {
 		t.Fatalf("text %q, prev %q at %d", m.Text, m.PrevText, m.PrevTS)
+	}
+	if got := m.Versions(); len(got) != 2 || got[0].Text != "first wording" {
+		t.Fatalf("versions %+v", got)
 	}
 }
 

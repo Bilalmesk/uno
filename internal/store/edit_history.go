@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 // EditVersion is one version a message has had: what it said, and when it said
@@ -42,15 +45,65 @@ func decodeEditHistory(raw string) []EditVersion {
 	return out
 }
 
+// previousEditVersions is shared by read and append: an older row or malformed
+// optional history must keep the same readable legacy version on the next edit.
+func previousEditVersions(raw, prevText string, prevTS int64, current string) []EditVersion {
+	versions := decodeEditHistory(raw)
+	if len(versions) == 0 && prevText != "" && prevText != current {
+		versions = []EditVersion{{Text: prevText, TS: prevTS}}
+	}
+	return versions
+}
+
+// appendEditHistory is called only by the accepted-text replacement arm of the
+// message upsert. It uses the same decoder as the reader, not SQLite's JSON
+// parser: malformed optional history cannot prevent the current message from
+// being stored, and the previously visible legacy text is not overwritten.
+func appendEditHistory(raw, prevText string, prevTS int64, current string, currentTS int64) (string, error) {
+	versions := previousEditVersions(raw, prevText, prevTS, current)
+	if current != "" {
+		versions = append(versions, EditVersion{Text: current, TS: currentTS})
+	}
+	if len(versions) > MaxEditHistory {
+		versions = versions[len(versions)-MaxEditHistory:]
+	}
+	encoded, err := json.Marshal(versions)
+	return string(encoded), err
+}
+
+// Register before opening any Store connection. The pure scalar is invoked
+// inside the existing upsert transaction only when accepted text changes.
+// It needs no extra query or migration and makes malformed history recoverable
+// without changing the strict retention/protection branches.
+func init() {
+	if err := sqlite.RegisterDeterministicScalarFunction("uno_append_edit_history", 5,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			// SQLite TEXT values are strings; tolerate BLOBs in old cache rows
+			// as database/sql's string scan does.
+			text := func(v driver.Value) string {
+				switch v := v.(type) {
+				case string:
+					return v
+				case []byte:
+					return string(v)
+				default:
+					return ""
+				}
+			}
+			prevTS, _ := args[2].(int64)
+			currentTS, _ := args[4].(int64)
+			return appendEditHistory(text(args[0]), text(args[1]), prevTS, text(args[3]), currentTS)
+		}); err != nil {
+		panic(err)
+	}
+}
+
 // Versions is every version this message has had, oldest first, ending with
 // what it says now. A row written before the history column existed has one
 // previous version and no list, so its list is derived from that version rather
 // than migrated: the same text the row has always shown, in the same place.
 func (m Message) Versions() []EditVersion {
-	versions := decodeEditHistory(m.EditHistory)
-	if len(versions) == 0 && m.PrevText != "" && m.PrevText != m.Text {
-		versions = []EditVersion{{Text: m.PrevText, TS: m.PrevTS}}
-	}
+	versions := previousEditVersions(m.EditHistory, m.PrevText, m.PrevTS, m.Text)
 	if m.Text != "" && (len(versions) == 0 || versions[len(versions)-1].Text != m.Text) {
 		versions = append(versions, EditVersion{Text: m.Text, TS: m.EditTS})
 	}

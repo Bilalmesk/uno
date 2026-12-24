@@ -2888,15 +2888,9 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 	if !ok {
 		return nil
 	}
-	// An edit replaces the text on the row. When keeping edits is on, the text
-	// that is about to be replaced is recorded first, so the version the server
-	// overwrote can still be read.
-	if m.Keep().KeepEdits {
-		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message &&
-			!(prev.Deleted && msg.TTLPeriod > 0) {
-			_ = m.st.SupersedeMessage(key, msg.ID, prev.Text, time.Now().Unix())
-		}
-	}
+	// An edit replaces the text on the row, and the store records the wording it
+	// replaced in the same write - only when that write is the one that wins, so
+	// a stale revision records nothing. There is nothing to do here.
 	sm := m.messageForCache(key, msg)
 	removed, writeErr := m.st.UpsertMessageWithRemoval(sm)
 	if writeErr != nil {
@@ -2905,6 +2899,13 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 	if removed {
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
+	}
+	// The copy that came off the wire knows nothing about the versions before
+	// this one; the row does, because the append above just put them there.
+	// Publishing the wire copy would take the list away from a bubble that has
+	// been showing it, so what is published is what was stored.
+	if stored, err := m.st.GetMessage(key, msg.ID); err == nil {
+		sm = stored
 	}
 	m.hub.Publish(Event{Type: "message", Data: map[string]any{
 		"peer_key":    key,

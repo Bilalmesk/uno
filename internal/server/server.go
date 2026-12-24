@@ -827,6 +827,15 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	// A version list is only kept for a message that may have one, and the row
+	// enforces that on every write. This is the same rule at the answer, so a
+	// row written by an older build cannot send one through the API either: the
+	// payload is where "it is hidden in the page" stops being good enough.
+	for i := range msgs {
+		if !s.st.MayKeepVersion(msgs[i]) {
+			msgs[i].EditHistory, msgs[i].PrevText, msgs[i].PrevTS = "", "", 0
+		}
+	}
 	body := map[string]any{
 		"messages": msgs, "peers": peers,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,

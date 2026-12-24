@@ -17701,15 +17701,22 @@ async function saveViewerImage(target) {
   if (!viewerMenuCurrent(target)) return;
   // The menu target wraps the viewer's target; the message is the viewer's.
   const shown = target.viewer;
-  const message = { peer_key: shown.peer, msg_id: shown.id, photo_revision: shown.revision };
+  const message = { peer_key: shown.peer, msg_id: shown.id, photo_revision: shown.revision, media_kind: shown.kind };
   const intent = ++exportIntent;
+  const scope = chatMenuScope(), load = state.chatLoad;
   const verdict = await messageProtection(message);
   if (intent !== exportIntent || !viewerMenuCurrent(target)) return;
   if (verdict.state !== 'allowed') {
     toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
     return;
   }
-  const saved = await saveMessageImage(message, () => intent === exportIntent && viewerMenuCurrent(target),
+  // The answer is written to the row, so the predicate below can see whether the
+  // row still says what the answer said.
+  const row = state.messages.find(m => m.peer_key === message.peer_key && m.msg_id === message.msg_id);
+  if (row) row.noforwards = verdict.state;
+  const saved = await saveMessageImage(message,
+    exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer: message.peer_key,
+      revision: String(message.photo_revision || '') }),
     `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}-${target.viewer.id}`);
   if (saved === 'saved' && intent === exportIntent) toast(t('Photo saved.'));
 }
@@ -18057,6 +18064,23 @@ async function selectionExportVerdict(peer, rows) {
   return { ok: true };
 }
 
+// exportStillCurrent is what an export asks immediately before it writes. It is
+// not only "is this the same message": identity is not permission. A message
+// that became protected, or was removed, or turned one-time, while the bytes
+// were in flight must not be written, and the revision alone would never say so.
+function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision }) {
+  return () => {
+    if (intent !== exportIntent || accountView.changing) return false;
+    if (scope !== chatMenuScope() || load !== state.chatLoad || peer !== state.active) return false;
+    const row = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
+    if (!row || row.deleted || row.ttl || row.media_kind !== message.media_kind) return false;
+    if (String(row.photo_revision || '') !== revision) return false;
+    // The answer that opened this export has to still be the answer: allowed,
+    // and the row still allowed rather than protected or unknown.
+    return verdictState === 'allowed' && row.noforwards === 'allowed';
+  };
+}
+
 // Every export takes a ticket. The clipboard and the download are one thing
 // each, so the newest action owns them: an answer that arrives late - after a
 // newer copy has already written - must not write, and must not report success
@@ -18098,19 +18122,15 @@ async function exportWithPermission(message, action, row) {
     return;
   }
   if (action === 'copy_image') {
-    const copied = await copyMessageImage(message, () => intent === exportIntent &&
-      !accountView.changing && scope === chatMenuScope() && load === state.chatLoad && peer === state.active &&
-      state.messages.some(m => m.peer_key === peer && m.msg_id === message.msg_id &&
-        String(m.photo_revision || '') === revision));
+    const copied = await copyMessageImage(message,
+      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
     // Only the newest copy says anything: a stale one has already given up.
     if (copied === 'copied' && intent === exportIntent) toast(t('Copied'));
     return;
   }
   if (action === 'save_media') {
-    const saved = await saveMessageImage(message, () => intent === exportIntent &&
-      !accountView.changing && scope === chatMenuScope() && load === state.chatLoad && peer === state.active &&
-      state.messages.some(m => m.peer_key === peer && m.msg_id === message.msg_id &&
-        String(m.photo_revision || '') === revision));
+    const saved = await saveMessageImage(message,
+      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
     if (saved === 'saved' && intent === exportIntent) toast(t('Photo saved.'));
   }
 }

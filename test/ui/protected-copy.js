@@ -310,6 +310,41 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('and says why rather than saving quietly',
     seen.toasts.some((v) => /protected/i.test(v)), JSON.stringify(seen.toasts.slice(-3)));
 
+  // Identity is not permission. The revision never changes when a message
+  // becomes protected or is removed, so a copy whose bytes are still in flight
+  // must ask the permission again rather than the identity alone.
+  const midFlight = async (mutate, label) => {
+    await page.evaluate(() => { if (document.querySelector('#viewer').open) closeViewer(true); });
+    await sleep(250);
+    await page.evaluate(() => {
+      window.__heldMedia = false;
+      const real = window.fetch.bind(window);
+      let release = null;
+      window.__releaseMedia = () => { if (release) { const go = release; release = null; go(); } };
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const full = url.includes('/api/media-b64') && url.includes('id=503') && !url.includes('thumb=1');
+        if (full && !window.__heldMedia) {
+          window.__heldMedia = true;
+          return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+        }
+        return real(input, init);
+      };
+    });
+    const before = (await spies()).images;
+    await useAction(503, 'copy_image');
+    await page.evaluate(mutate);
+    await page.evaluate(() => window.__releaseMedia());
+    await sleep(900);
+    const after = await spies();
+    check(label, after.images === before, JSON.stringify({ before, after: after.images }));
+  };
+  await midFlight(() => { state.messages.find((m) => m.msg_id === 503).noforwards = 'protected'; },
+    'a message that becomes protected while its bytes are in flight is not written');
+  await page.evaluate(() => { state.messages.find((m) => m.msg_id === 503).noforwards = 'allowed'; });
+  await midFlight(() => { state.messages.find((m) => m.msg_id === 503).deleted = true; },
+    'a message removed while its bytes are in flight is not written');
+
   check('the page logged no errors', errors.length === 0, JSON.stringify(errors.slice(0, 3)));
 
   const failed = results.filter((r) => !r.ok);

@@ -56,16 +56,31 @@ def run(app, results):
         item='#viewer-menu [data-viewer-action="save"]'
         await_(lambda:cdp.js("!document.querySelector('#viewer-menu').hidden && !!document.querySelector("+json.dumps(item)+")"),
                "viewer Save action missing",seconds=12)
-        # Keyboard activation on the real focused button avoids native WebView2
-        # popup pointer routing differences. No direct JS Save invocation.
-        cdp.js("document.querySelector("+json.dumps(item)+").focus({preventScroll:true})")
+        # Observe trusted native pointer delivery; no direct JS invocation or
+        # state mutation. Wait for the menu's positioning/animation to settle.
+        cdp.js("""(() => {
+          window.__w06Events = [];
+          for (const name of ['pointerdown','mousedown','pointerup','mouseup','click']) {
+            document.addEventListener(name,e => {
+              const save=e.target instanceof Element && !!e.target.closest('#viewer-menu [data-viewer-action="save"]');
+              window.__w06Events.push({type:name,save,trust:e.isTrusted});
+            }, {capture:true});
+          }
+        })()""")
+        time.sleep(0.4)
         before_intent=cdp.js("exportIntent")
         ready=cdp.js("!!viewerMenuTarget && viewerMenuCurrent(viewerMenuTarget) && viewerMenuModel()?.actions.includes('save')")
         print("W06 MenuCurrent "+str(int(bool(ready))),flush=True)
         require(ready,"viewer Save target was already retired")
-        for kind in ("keyDown","keyUp"):
-            cdp.call("Input.dispatchKeyEvent",type=kind,key="Enter",code="Enter",windowsVirtualKeyCode=13,nativeVirtualKeyCode=13)
-        time.sleep(0.3)
+        p=await_(lambda:point(cdp,item),"Save button not hit-testable",seconds=15)
+        cdp.call("Input.dispatchMouseEvent",type="mouseMoved",x=p["x"],y=p["y"])
+        time.sleep(0.15)
+        p=await_(lambda:point(cdp,item),"Save moved off the hit target",seconds=15)
+        cdp.call("Input.dispatchMouseEvent",type="mousePressed",x=p["x"],y=p["y"],button="left",buttons=1,clickCount=1)
+        cdp.call("Input.dispatchMouseEvent",type="mouseReleased",x=p["x"],y=p["y"],button="left",buttons=0,clickCount=1)
+        time.sleep(0.4)
+        events=cdp.js("window.__w06Events||[]")
+        print("W06 Events "+json.dumps(events,separators=(",",":")),flush=True)
         print("W06 IntentAdvanced "+str(int(cdp.js("exportIntent")>before_intent)),flush=True)
         print("W06 BridgeRequest "+str(int((app.fixture/"protection-request").exists())),flush=True)
         marker=app.fixture/("verdict-"+str(msg))

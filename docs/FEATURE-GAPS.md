@@ -4,6 +4,33 @@ Audit date: 18 December 2026. Source: `main` at `a838af5` (fresh clone), `web/st
 
 **Status at 18 Dec:** PR #286 (caption edit + 4096-unit limit: 3.1, 7.3), #291 (diff entity styling: 7.13), #295 (Copy link / Delete in the message menu: 1.2, 1.4), #296 (poll hidden results, closes #264: 7.17), #299 (name story/giveaway/invoice/game unsupported media: 7.12). The rest below is open work.
 
+## Status at 24 December 2026, main `55c0947c`
+
+The list below is unchanged from the 18 December audit; this table is what has landed since, checked against the tree rather than against the PR titles. Each row names the proof that exists now, because a merged PR is not the same claim as a covered behaviour.
+
+| Item | Landed as | Proof in the tree |
+| --- | --- | --- |
+| 1.1 Copy text in the message menu | present in `messageMenuActions` | `test/ui/message-menu-actions.js` |
+| 1.2 Copy message link | #295 | `test/ui/message-menu-actions.js`, `links.js` |
+| 1.4 Delete in the message menu | #295 | `test/ui/message-menu-actions.js` |
+| 1.5 Pin, unpin and the pinned banner | — | `test/ui/pinned-banner.js` |
+| 1.6 Forwarded-from attribution | — | `test/ui/forwarded.js` |
+| 1.7 A service message is a line, not a card | #651 | `test/ui/service-labels.js` |
+| 1.9 A reply to your own message is named You | in flight, #689 | `test/ui/reply-preview.js` |
+| 1.10 Every version of an edited message | #674 | the message history dialog, `test/ui/message-appearance.js` |
+| 2.1 Member list | — | `test/ui/member-list.js` |
+| 2.3 Block, unblock, report | — | `test/ui/peer-actions.js` |
+| 2.8 Archive all and unarchive all | — | `test/ui/archive-all.js` |
+| 2.11 Join requests | #258 | `test/ui/join-requests.js` |
+| 3.3 Draft sync | — | `test/ui/draft-sync.js` |
+| 3.6 Sticker picker | — | `test/ui/stickers.js` |
+| 3.10 Emoji shortcodes in the composer | — | `test/ui/emoji-shortcodes.js` |
+| 4.1 Photo viewer zoom and pan | #278 | `test/ui/viewer-zoom.js` |
+| Not in the 18 Dec list: message details | #688 | `test/ui/message-details.js` |
+| Not in the 18 Dec list: a quote prints its name and line without asking | in flight, #689 | `test/ui/reply-preview.js`, `internal/store/reply_preview_test.go` |
+
+What this table does not claim: that the rest of the file is still accurate. Items not listed here were not re-checked, and a few may have landed without being crossed out. The next pass over this document should start from the sections with no rows above - **Composer** and **Media** - because they have moved least.
+
 Every item is written to be a small, testable PR on its own branch. Each says where the code is, what is wrong or missing today, and how to prove the fix with a Go test and/or a `test/ui` harness. Items are ordered by value and grouped by where the change lands: **Messages** (the user's main ask), **Conversations & groups**, **Composer**, **Media**, **Navigation**, **Local customisation (AyuGram-style, local only)**, and **Bugs already open**.
 
 Anything that is server-visible and forbidden by API ToS §1.4 (ghost mode, sending a message as deleted on other devices, TTL resurrection, bypassing `noforwards`, screenshotting secret chats) is **not** proposed as a feature; a few are listed only to say "do not do this".

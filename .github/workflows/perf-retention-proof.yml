@@ -1,0 +1,40 @@
+name: Edit history first-insert and cap regression (proof only)
+on:
+  push:
+    branches: [dot/edit-history-perf-retention-proof]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify exact pre-optimization base passes
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/perf-base" 380dd81a9fbc95014d08eaeab32f927bf5d22263
+          cp internal/store/perf_retention_probe_test.go "$RUNNER_TEMP/perf-base/internal/store/"
+          cd "$RUNNER_TEMP/perf-base"
+          go test -count=1 -v ./internal/store -run 'TestPerf(FirstInsertKeepsNoForbiddenHistory|SuppliedHistoryAlwaysBounded)$'
+      - name: Confirm exact optimized candidate regresses both guarantees
+        run: |
+          set -euo pipefail
+          set +e
+          go test -count=1 -v ./internal/store -run 'TestPerf(FirstInsertKeepsNoForbiddenHistory|SuppliedHistoryAlwaysBounded)$' >red.log 2>&1
+          status=$?
+          set -e
+          cat red.log
+          test "$status" -ne 0
+          grep -F -- '--- FAIL: TestPerfFirstInsertKeepsNoForbiddenHistory' red.log
+          grep -F -- '--- FAIL: TestPerfSuppliedHistoryAlwaysBounded' red.log
+          grep -F -- 'first insert retained forbidden synthetic version:' red.log
+          grep -F -- 'supplied history escaped bound:' red.log
+          echo 'Pre-optimization permission and cap checks pass; optimized candidate regresses both'

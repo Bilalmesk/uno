@@ -33,6 +33,7 @@ func (s *Store) DialogReadCursors(ctx context.Context, key string) (readInbox, p
 // CacheDialogActionRead preserves a newer message or read event that arrives
 // while the per-dialog network request is in flight.
 func (s *Store) CacheDialogActionRead(ctx context.Context, key string, top, inbox, unread int, mark bool) error {
+	defer s.dialogMutation(key)()
 	_, err := s.db.ExecContext(ctx, `UPDATE dialogs SET read_inbox = MAX(read_inbox, ?), read_inbox_known = 1,
 	  read_provisional = MAX(read_provisional, ?),
 	  unread_mark = ?, unread = CASE WHEN top_message <= ? THEN ? ELSE unread END
@@ -44,6 +45,7 @@ func (s *Store) CacheDialogActionRead(ctx context.Context, key string, top, inbo
 // Telegram is answering an older read. Unlike a dialog refresh there is no
 // authoritative unread count for messages after the requested boundary.
 func (s *Store) ConfirmReadThrough(ctx context.Context, key string, maxID int) (bool, error) {
+	defer s.dialogMutation(key)()
 	// A previous build put local stand-ins in top_message and sometimes
 	// read_inbox. Repair only a proven boundary in this exact chat. An older
 	// receipt must not consume a newer cached row, even between insertion and
@@ -91,6 +93,7 @@ func (s *Store) ProvisionalReadThrough(ctx context.Context, key string, maxID in
 // CacheDialogActionPlacement keeps Telegram's archive/pin combination
 // together, since Telegram can unpin a conversation when it moves.
 func (s *Store) CacheDialogActionPlacement(ctx context.Context, key string, folder int, pinned bool) error {
+	defer s.dialogMutation(key)()
 	_, err := s.db.ExecContext(ctx, "UPDATE dialogs SET folder = ?, pinned = ? WHERE peer_key = ?", folder, boolInt(pinned), key)
 	return err
 }
@@ -102,6 +105,7 @@ func (s *Store) CacheDialogActionPlacement(ctx context.Context, key string, fold
 func (s *Store) ClearDialogHistory(key string) error {
 	s.refillMu.Lock()
 	defer s.refillMu.Unlock()
+	defer s.dialogMutation(key)()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -135,6 +139,7 @@ top_message = 0, read_inbox = 0, read_inbox_known = 0, read_outbox = 0 WHERE pee
 func (s *Store) DeleteDialog(key string) error {
 	s.refillMu.Lock()
 	defer s.refillMu.Unlock()
+	defer s.dialogMutation(key)()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err

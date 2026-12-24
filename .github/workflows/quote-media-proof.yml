@@ -1,0 +1,60 @@
+name: Quote fixture media deadline differential (proof only)
+on:
+  push:
+    branches: [dot/quote-media-deadline-proof]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Compare exact candidate geometry with fixture-only and visible-photo controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp test/ui/stub.py "$RUNNER_TEMP/stub-exact.py"
+          check() {
+            local label=$1 port=$2 scroll=$3 pid ready status
+            ready="$RUNNER_TEMP/$label.ready"
+            ORDER=desc SEND_MODE=settle UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py "$port" app >"$RUNNER_TEMP/$label.stub.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' RETURN
+            for i in {1..50}; do
+              if [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid $port" ]]; then break; fi
+              sleep .2
+            done
+            [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid $port" ]]
+            set +e
+            CHROME_PATH=/usr/bin/google-chrome PROBE_SCROLL_PHOTO="$scroll" node test/ui/media-deadline-probe.js "http://127.0.0.1:$port/#peer=user:1" >"$RUNNER_TEMP/$label.log" 2>&1
+            status=$?
+            set -e
+            cat "$RUNNER_TEMP/$label.log"
+            echo "PROBE_RESULT $label exit=$status"
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            trap - RETURN
+            # Every trial must reach the actual late-case diagnostic; a dead
+            # fixture or setup error cannot be mistaken for a meaningful result.
+            grep -F 'LATE_PROBE' "$RUNNER_TEMP/$label.log"
+          }
+          check exact_candidate 8902 0
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("test/ui/stub.py")
+          s=p.read_text()
+          needle='MESSAGES = [m for m in MESSAGES if m["msg_id"] != 900] + [REPLY_TO_HIDDEN]'
+          assert s.count(needle)==1
+          p.write_text(s.replace(needle, '# proof control: leave unrelated common messages unchanged'))
+          PY
+          check no_global_reply 8903 0
+          cp "$RUNNER_TEMP/stub-exact.py" test/ui/stub.py
+          check explicit_visible_photo 8904 1
+          # Diagnostic workflow, not a clearance gate: outcomes printed above.

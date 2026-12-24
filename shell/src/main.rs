@@ -1317,7 +1317,6 @@ fn main() {
             "window.__unoBuild = '{}@{}';{}",
             BUILD_COMMIT, BUILD_DATE, language_seed
         ))
-        .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
             let mut body = request.body().clone();
             let expected = ipc_token_for_handler.clone();
@@ -1571,6 +1570,14 @@ fn main() {
     // before the first paint, not after somebody has already used them.
     #[cfg(windows)]
     install_desktop_policy(&webview);
+
+    // The page is asked for here rather than from the builder, so the policy
+    // above is in force before the first byte of it is loaded. The uno:// host
+    // is mapped by the builder's custom protocol, which is registered when the
+    // webview is built, so the address resolves by the time this runs.
+    if let Err(err) = webview.load_url(&format!("uno://localhost/index.html?t={}", ipc_token)) {
+        log_line(&format!("page: the first load was refused: {err}"));
+    }
 
     // The tray is how Uno keeps running after the window goes away, and where
     // the close behaviour can be changed later.

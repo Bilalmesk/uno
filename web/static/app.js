@@ -9765,7 +9765,11 @@ function quoteText(m) {
 
 function quoteHTML(m) {
   if (!m.reply_to) return '';
-  const target = state.messages.find((x) => x.msg_id === m.reply_to);
+  const loaded = state.messages.find((x) => x.msg_id === m.reply_to);
+  // A row that is hidden here is not a source for the quote, however it got
+  // loaded: the deliberate jump shows the message itself, labelled, and that is
+  // the one place its line belongs. An ordinary reply prints the fallback.
+  const target = loaded && hiddenIdentity(loaded) ? null : loaded;
   // A quote is a way back to the message it quotes, so it is a button whether
   // or not that message is loaded yet: pressing it is what fetches it.
   const go = `type="button" class="quote" data-quote="${m.reply_to}" title="${esc(t('Go to the original message'))}"`;
@@ -11264,11 +11268,19 @@ function hiddenHere(message) {
 // enough, because a page, a change or a page fetched before the hide still
 // carries the row without it. Every path that accepts a row asks this one
 // question, so none of them can disagree about what is hidden.
-function hiddenEffective(message) {
+// Whether this message is hidden here, whoever is looking. Drawing a hidden row
+// is a separate permission - the show-hidden view - and it must not change the
+// answer to this question: a quote reads the row it quotes, so a display mode
+// that let the row back in would also let the line back out.
+function hiddenIdentity(message) {
   if (!message) return false;
-  if (message.hidden === true) return !showHidden(message.peer_key);
+  if (message.hidden === true) return true;
   const set = state.hiddenIDs?.[replyScope(message.peer_key)];
-  return !!(set && set.has(message.msg_id)) && !showHidden(message.peer_key);
+  return !!(set && set.has(message.msg_id));
+}
+
+function hiddenEffective(message) {
+  return hiddenIdentity(message) && !showHidden(message.peer_key);
 }
 
 // The same answer, carried on the row, so whatever draws it labels it instead
@@ -12018,6 +12030,9 @@ function appendMessage(msg, edited = false) {
   // (and lands on the badge) even while the reader is above it.
   const jumpingHistory = unreadJumpView && unreadJumpCurrent(unreadJumpView);
   if ((state.searchTarget && !jumpingHistory) || !state.active || msg.peer_key !== state.active) return;
+  // A live arrival is the same question as a page: a message this device hid
+  // does not come back because a copy of it was delivered.
+  if (hiddenEffective(msg)) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
   // An edit to an unloaded older message is not a new bubble at the bottom.
   if ((edited && known < 0) || (known >= 0 && (

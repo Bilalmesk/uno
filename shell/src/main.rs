@@ -2115,6 +2115,15 @@ fn main() {
                 if Some(window_id) == popup_id =>
             {
                 match event {
+                    // The menu is part of this app, so while it holds the focus
+                    // the app is still in front: without this the main window's
+                    // own focus loss would mark the app as gone to the background
+                    // and the next arrival would raise a notification over a menu
+                    // the person is already looking at.
+                    WindowEvent::Focused(true) => {
+                        focused = true;
+                        window_focused.store(true, Ordering::SeqCst);
+                    }
                     WindowEvent::Focused(false) => {
                         if let Some((tray_window, _)) = popup_menu.as_ref() {
                             tray_window.set_visible(false);

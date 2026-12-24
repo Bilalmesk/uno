@@ -11259,6 +11259,25 @@ function hiddenHere(message) {
   return message?.hidden === true && !showHidden(message.peer_key);
 }
 
+// Whether a row is hidden as far as this view is concerned: the core's flag, or
+// a hide this view confirmed and has not undone. The core's flag alone is not
+// enough, because a page, a change or a page fetched before the hide still
+// carries the row without it. Every path that accepts a row asks this one
+// question, so none of them can disagree about what is hidden.
+function hiddenEffective(message) {
+  if (!message) return false;
+  if (message.hidden === true) return !showHidden(message.peer_key);
+  const set = state.hiddenIDs?.[replyScope(message.peer_key)];
+  return !!(set && set.has(message.msg_id)) && !showHidden(message.peer_key);
+}
+
+// The same answer, carried on the row, so whatever draws it labels it instead
+// of presenting a hidden message as one that was never hidden.
+function withHiddenFlag(message) {
+  if (!message || message.hidden === true || !hiddenEffective(message)) return message;
+  return { ...message, hidden: true };
+}
+
 // Apply a history snapshot with the events that arrived while it was in flight.
 // A quoted message belongs to one account and one chat: message ids are only
 // unique inside a chat, and two accounts are two separate Telegrams. The scope
@@ -11336,19 +11355,24 @@ function applyHistory(key, data, changes) {
   // name, so that message is kept even when this device hides it, and the row
   // says so. Everything else hidden stays out of the page.
   const aimed = Number(state.searchTarget) || 0;
-  // What this device hid here, so a page produced before the hide cannot put
-  // the row back. A deliberate jump still names the one message it aimed at.
-  const hiddenLocal = state.hiddenIDs?.[replyScope(key)] || new Set();
-  const keptHidden = (m) => hiddenLocal.has(m.msg_id) && !(aimed > 0 && m.msg_id === aimed);
-  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m) &&
-    (!hiddenHere(m) || (aimed > 0 && m.msg_id === aimed)) && !keptHidden(m)).map((m) => [m.msg_id, m]));
+  // Every row is normalised before anything accepts it, so a page produced
+  // before the hide carries the flag the hide gave it. A deliberate jump still
+  // names the one message it aimed at: that row is kept, and kept labelled.
+  const mayDraw = (m) => !hiddenEffective(m) || (aimed > 0 && m.msg_id === aimed);
+  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m))
+    .map(withHiddenFlag).filter(mayDraw).map((m) => [m.msg_id, m]));
   // How many messages this device holds out of sight here, so the header menu
   // can offer them back without a second request. A page older than a hide
   // still says zero, and a zero from before the hide is not news.
+  const hiddenLocal = state.hiddenIDs?.[replyScope(key)] || new Set();
   state.hiddenCount = Math.max(Number(data.hidden_count) || 0, hiddenLocal.size);
   for (const change of changes) {
     if (change.message) {
       if (hiddenTimedService(change.message)) continue;
+      // A change that arrived while the page was in flight can carry the row of
+      // a message hidden since it was produced. It is the same question as the
+      // page, asked in the same place.
+      if (!mayDraw(change.message)) continue;
       const id = change.message.msg_id;
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
@@ -11793,7 +11817,7 @@ async function loadOlder() {
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
     const older = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && !hiddenHere(m) &&
+        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && !hiddenEffective(m) &&
         pending.deleted.get(m.msg_id) !== false)
       .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
       .sort((a, b) => a.msg_id - b.msg_id);
@@ -11957,7 +11981,7 @@ async function loadNewer() {
     const known = new Set(state.messages.map((m) => m.msg_id));
     const newer = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > newest &&
-        !hiddenTimedService(m) && !hiddenHere(m) && !known.has(m.msg_id))
+        !hiddenTimedService(m) && !hiddenEffective(m) && !known.has(m.msg_id))
       .sort((a, b) => a.msg_id - b.msg_id);
     state.loadingNewer = false;
     // A newer page brings quotes too, in the same shape as every other page.

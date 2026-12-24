@@ -274,14 +274,14 @@ FREEZE_REPAIR = {
     # them is what happens when it is missing - a fallback to generated notes
     # before, a stop here after.
     "publish": 'if [ ! -f "$notes" ]; then',
-    # The release build's refusal to carry build tags. `-tags calls_on` is the
-    # only thing that turns outgoing calls on, and a release that carries it is a
-    # release that can dial and open the microphone. The check reads the workflow
-    # it is running in, so a tag that reaches a shipping build fails the job that
-    # makes the installer instead of shipping it. Keyed to a marker for the same
-    # reason as the entries above: prose is not a key.
+    # The no-tags tripwire remains frozen. The owner requested a separate
+    # intentional normal-calls activation after actual remote and native
+    # safeguard proof. The new marker is a one-time named review of the
+    # shipping binary assertion (normal-enabled, neither exceptional stamp),
+    # not removal of the original no-tags or licence checks.
     "windows": ('# freeze-repair: release-build-carries-no-tags',
-                '# freeze-repair: calls-licence-windows-payload'),
+                '# freeze-repair: calls-licence-windows-payload',
+                '# freeze-repair: reviewed-normal-calls-activation'),
     # The portable folder carries the MIT notice for the vendored call package.
     # The shell job builds that folder, so the copy belongs in the job that makes
     # it rather than in a later step that could be reordered away. Keyed to a

@@ -21,12 +21,16 @@ func TestAnEarlyMessageIDIsAttachedToTheStandIn(t *testing.T) {
 	m := &Manager{st: st, hub: NewHub()}
 
 	const randomID, realID = int64(4242), 907
-	// The update lands before the send registers anything.
+	// Register before issuing the RPC; the dispatcher can beat the reply.
+	if !m.reserveSendID(randomID) {
+		t.Fatal("reserve send")
+	}
 	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: realID}); err != nil {
 		t.Fatalf("early id: %v", err)
 	}
 
 	sm := m.standInMessage("user:1", randomID, "hello", "", "", 0)
+	m.endStandInSend(randomID)
 	m.synthMu.Lock()
 	entry, ok := m.synth[randomID]
 	_, kept := m.earlyIDs[randomID]
@@ -109,6 +113,9 @@ func TestSendReplyIDRequiresExactRandomID(t *testing.T) {
 				&tg.UpdatesCombined{Updates: tc.rows},
 			} {
 				m := &Manager{}
+				if !m.reserveSendID(own) {
+					t.Fatal("reserve send")
+				}
 				m.rememberSendReplyID(reply, own)
 				if got := m.earlyIDs[own]; got != tc.want {
 					t.Fatalf("%T: got %d, want %d", reply, got, tc.want)
@@ -138,6 +145,10 @@ func TestIDOnlyReplyRemovalDoesNotSuppressAnotherSend(t *testing.T) {
 	m := &Manager{st: st, hub: NewHub()}
 	const own int64 = 4242
 	const other int64 = 4343
+	if !m.reserveSendID(own) {
+		t.Fatal("reserve send")
+	}
+	defer m.endStandInSend(own)
 	m.rememberSendReplyID(&tg.UpdatesCombined{Updates: []tg.UpdateClass{
 		&tg.UpdateMessageID{RandomID: other, ID: 808},
 		&tg.UpdateMessageID{RandomID: own, ID: 909},
@@ -151,5 +162,75 @@ func TestIDOnlyReplyRemovalDoesNotSuppressAnotherSend(t *testing.T) {
 	}
 	if _, drop, err := m.matchStandIn(sm.PeerKey, sm.Text, sm.TS, 909); err != nil || !drop {
 		t.Fatalf("exact removed send was not suppressed: drop=%v err=%v", drop, err)
+	}
+}
+
+func TestEarlyIDsBelongOnlyToInFlightSends(t *testing.T) {
+	m := &Manager{}
+	ctx := context.Background()
+	deliver := func(randomID int64, id int) {
+		t.Helper()
+		if err := m.onMessageID(ctx, tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const first int64 = 100
+	if !m.reserveSendID(first) || m.reserveSendID(first) {
+		t.Fatal("duplicate reservation was accepted")
+	}
+	deliver(first, 900)
+	// More than the former 64-entry global reset limit. Unknown traffic
+	// cannot evict a live send, even while other local RPCs are in flight.
+	for i := int64(1); i <= 256; i++ {
+		deliver(1000+i, int(i))
+	}
+	for i := int64(1); i <= 80; i++ {
+		if !m.reserveSendID(2000+i) {
+			t.Fatal("reserve concurrent send")
+		}
+		deliver(2000+i, int(i))
+	}
+	if got := m.earlyIDs[first]; got != 900 {
+		t.Fatalf("active mapping lost: %d", got)
+	}
+	if got := len(m.earlyIDs); got != 81 {
+		t.Fatalf("unrelated traffic was retained: %d entries", got)
+	}
+	for i := int64(1); i <= 80; i++ {
+		m.endStandInSend(2000+i)
+		deliver(2000+i, int(i)) // an update after the RPC ended
+	}
+	m.endStandInSend(first)
+	deliver(first, 900)
+	if got := len(m.earlyIDs); got != 0 {
+		t.Fatalf("completed sends retained: %d", got)
+	}
+}
+
+func TestConflictingEarlyIDsCannotAuthorizeRemoval(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := &Manager{st: st, hub: NewHub()}
+	randomID := m.beginStandInSend()
+	defer m.endStandInSend(randomID)
+	for _, id := range []int{900, 901, 900} {
+		if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sm := m.standInMessage("user:1", randomID, "same", "", "", 0)
+	if m.synth[randomID].RealID != 0 {
+		t.Fatal("contradictory early ID was used")
+	}
+	if err := m.removeStandInHere(sm.PeerKey, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{900, 901} {
+		if _, drop, err := m.matchStandIn(sm.PeerKey, sm.Text, sm.TS, id); err != nil || drop {
+			t.Fatalf("contradictory ID %d suppressed: drop=%v err=%v", id, drop, err)
+		}
 	}
 }

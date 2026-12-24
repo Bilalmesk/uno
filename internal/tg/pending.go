@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"math/rand"
 	"strconv"
 	"time"
 
@@ -64,9 +65,8 @@ func (m *Manager) standInMessage(peerKey string, randomID int64, text, mediaKind
 	}
 	entry := standIn{PeerKey: peerKey, Text: text, TS: sm.TS, MsgID: id}
 	// An id that arrived while the send was open belongs to this stand-in.
-	if realID, ok := m.earlyIDs[randomID]; ok {
+	if realID := m.earlyIDs[randomID]; realID > 0 {
 		entry.RealID = realID
-		delete(m.earlyIDs, randomID)
 	}
 	m.synth[randomID] = entry
 	m.synthMu.Unlock()
@@ -107,25 +107,60 @@ func (m *Manager) onMessageID(_ context.Context, _ tg.Entities, u *tg.UpdateMess
 	return nil
 }
 
-// rememberEarlyIDLocked keeps an id for a random id no stand-in exists for yet.
-// Called with synthMu held. The map is cleared when it grows past its bound: an
-// id is only useful for a send that is still open, and a send that never
-// produced a stand-in leaves nothing to attach it to.
-func (m *Manager) rememberEarlyIDLocked(randomID int64, id int) {
-	if randomID == 0 || id <= 0 {
-		return
+// reserveSendID registers a local send before its RPC can emit an ID update.
+// Only in-flight sends occupy earlyIDs; unrelated updates cannot evict them.
+// Zero denotes no mapping yet, and -1 denotes contradictory early mappings.
+func (m *Manager) reserveSendID(randomID int64) bool {
+	if randomID == 0 {
+		return false
+	}
+	m.synthMu.Lock()
+	defer m.synthMu.Unlock()
+	if _, ok := m.earlyIDs[randomID]; ok {
+		return false
+	}
+	if _, ok := m.synth[randomID]; ok {
+		return false
 	}
 	if m.earlyIDs == nil {
 		m.earlyIDs = make(map[int64]int)
 	}
-	if len(m.earlyIDs) >= earlyIDLimit {
-		m.earlyIDs = make(map[int64]int)
+	m.earlyIDs[randomID] = 0
+	return true
+}
+
+func (m *Manager) beginStandInSend() int64 {
+	for {
+		id := rand.Int63()
+		if m.reserveSendID(id) {
+			return id
+		}
+	}
+}
+
+// Every local send defers this, including message-bearing replies and errors.
+func (m *Manager) endStandInSend(randomID int64) {
+	m.synthMu.Lock()
+	delete(m.earlyIDs, randomID)
+	m.synthMu.Unlock()
+}
+
+// rememberEarlyIDLocked accepts an update only for a registered local send.
+// Contradictory early mappings must not authorize an exact-ID removal.
+func (m *Manager) rememberEarlyIDLocked(randomID int64, id int) {
+	if randomID == 0 || id <= 0 {
+		return
+	}
+	previous, active := m.earlyIDs[randomID]
+	if !active || previous < 0 {
+		return
+	}
+	if previous != 0 && previous != id {
+		m.earlyIDs[randomID] = -1
+		return
 	}
 	m.earlyIDs[randomID] = id
 }
-
-// earlyIDLimit bounds the ids kept for sends that have not registered yet.
-const earlyIDLimit = 64
 
 // messageIDFromUpdates pulls the id out of a send reply that carried only
 // UpdateMessageID, which is the other shape a send can answer with. The message

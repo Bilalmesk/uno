@@ -76,6 +76,14 @@ const messages = () => [
     prev_text: 'the wording before', prev_ts: NOW - 200,
   },
   {
+    // A to B and back to A: the wording on screen is the original one, and the
+    // original is still a version the store kept. Filtering the list by the
+    // current text dropped it, so the bubble showed the middle wording only.
+    peer_key: 'user:1', msg_id: 710, sender_key: 'user:1', ts: NOW - 35, text: 'return to amber',
+    media_kind: '', media_json: '', entities: '', edit_ts: NOW - 3, out: false,
+    edit_history: JSON.stringify([{ text: 'return to amber', ts: NOW - 130 }, { text: 'middle cobalt', ts: NOW - 70 }]),
+  },
+  {
     // Three versions: the one on screen and the two the store kept.
     peer_key: 'user:1', msg_id: 708, sender_key: 'user:1', ts: NOW - 40, text: 'third wording',
     media_kind: '', media_json: '', entities: '', edit_ts: NOW - 5, out: false,
@@ -310,6 +318,25 @@ async function open(browser, port, lang) {
     check('the history is closed until it is asked for', history.expanded === false, JSON.stringify(history));
     check('the history is labelled with the string the page already had',
       history.summary === history.expected && !!history.summary, JSON.stringify(history));
+
+    // 5c. A wording the message came back to is still a version of it.
+    const back = await page.evaluate(() => {
+      const row = document.querySelector('.msg[data-id="710"]');
+      const details = row && row.querySelector('details.superseded-history');
+      return {
+        body: (row?.querySelector('.body')?.textContent || '').trim(),
+        open: !!details,
+        versions: details ? [...details.querySelectorAll('.superseded')].map(el => el.textContent.trim()) : [],
+        single: row ? !!row.querySelector('.superseded:not(details .superseded)') : null,
+      };
+    });
+    check('a message that was edited back to its first wording still lists that wording',
+      back.open && back.versions.length === 2 &&
+        back.versions.some(v => v.includes('return to amber')) &&
+        back.versions.some(v => v.includes('middle cobalt')),
+      JSON.stringify(back));
+    check('and the wording on screen is the message, not a version',
+      back.body === 'return to amber' && back.single === false, JSON.stringify(back));
 
     // 6. Arabic.
     await page.close();

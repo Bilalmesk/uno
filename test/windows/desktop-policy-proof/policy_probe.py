@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Native accelerator proof only, runs on isolated GitHub Windows runner."""
+import argparse
+import ctypes as C
+from ctypes import wintypes as W
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"close-prompt"))
+import verify
+require=verify.require
+await_=verify.await_
+
+def bind_key_api(app):
+    u=app.win.u
+    app.win._bind(u,"GetForegroundWindow",W.HWND)
+    app.win._bind(u,"keybd_event",None,C.c_ubyte,C.c_ubyte,W.DWORD,C.c_size_t)
+    return u
+
+def dispatch(app,keys):
+    # No keystroke may leave the owned process: check its actual HWND before
+    # issuing any keys, and release all pressed modifiers in a finally block.
+    u=bind_key_api(app)
+    require(app.win.pid(app.hwnd)==app.proc.pid,"fixture window owner changed")
+    u.SetForegroundWindow(app.hwnd)
+    await_(lambda:u.GetForegroundWindow()==app.hwnd,"fixture is not foreground",seconds=5)
+    down=[]
+    try:
+        for key in keys:
+            require(u.GetForegroundWindow()==app.hwnd,"foreground changed before key")
+            u.keybd_event(key,0,0,0)
+            down.append(key)
+            time.sleep(0.06)
+    finally:
+        for key in reversed(down):
+            u.keybd_event(key,0,2,0)
+    time.sleep(0.2)
+
+def live_js(app,expr):
+    if app.proc.poll() is not None: raise RuntimeError("fixture exited")
+    try:
+        return app.cdp.js(expr)
+    except Exception:
+        return None
+
+def ready(app):
+    await_(lambda:live_js(app,"document.readyState==='complete' && state.status?.self?.id===99"),
+           "synthetic page did not bootstrap",seconds=30)
+
+def arm(app):
+    ready(app)
+    # Focus real page via a trusted CDP click, not a synthetic keyboard event;
+    # the actual accelerator under test comes from Win32 keyboard input.
+    p=app.cdp.js("""(() => { const r=document.querySelector('#search').getBoundingClientRect();
+       return {x:r.x+r.width/2,y:r.y+r.height/2}; })()""")
+    for kind in ("mousePressed","mouseReleased"):
+        app.cdp.call("Input.dispatchMouseEvent",type=kind,x=p["x"],y=p["y"],button="left",clickCount=1)
+    app.cdp.js("""(() => {window.__w07Probe=1;window.__w07Keys=0;
+      document.addEventListener('keydown', e=>{if(e.isTrusted&&e.ctrlKey&&e.key.toLowerCase()==='r')window.__w07Keys++;});
+      return document.hasFocus();})()""")
+    require(app.cdp.js("document.hasFocus()"),"native document did not have input focus")
+
+def assert_order(app, mutant):
+    lines=app.log.read_text(encoding="utf-8",errors="replace").splitlines()
+    policy=[i for i,l in enumerate(lines) if "desktop: browser context menu off: true, browser keys off: true" in l]
+    first=[i for i,l in enumerate(lines) if "page: first request /index.html" in l]
+    # Mutant changes the call argument but the boolean in the shell's log is
+    # just a setter-success diagnostic, not a readback; actual native input
+    # is the real positive control for the test.
+    require(policy and first and policy[0]<first[0],"policy did not precede the first custom-protocol page")
+    print("W07 "+("Mutant" if mutant else "Normal")+"PolicyBeforePage 1",flush=True)
+
+def normal(app,results):
+    assert_order(app,False)
+    for stage in ("First","Reloaded"):
+        arm(app)
+        dispatch(app,[0x11,0x52]) # actual Ctrl+R; no synthetic JS key
+        time.sleep(1.7)
+        same=app.cdp.js("window.__w07Probe===1")
+        delivered=app.cdp.js("window.__w07Keys>0")
+        results[stage+"_no_reload"]=bool(same)
+        results[stage+"_trusted_key"]=bool(delivered)
+        print("W07 "+stage+"NoReload "+str(int(bool(same))),flush=True)
+        print("W07 "+stage+"TrustedR "+str(int(bool(delivered))),flush=True)
+        require(same,"browser accelerator reloaded normal build")
+        # Uno's actual keyboard shortcut and normal text input must survive.
+        dispatch(app,[0x11,0x4b])
+        await_(lambda:live_js(app,"!document.querySelector('#overlay').hidden && document.activeElement?.id==='palette-input'"),
+               "Uno Ctrl+K did not focus search",seconds=8)
+        dispatch(app,[0x41])
+        await_(lambda:live_js(app,"document.querySelector('#palette-input').value.toLowerCase()==='a'"),
+               "ordinary native typing did not reach Uno",seconds=8)
+        results[stage+"_uno_keys"]=True
+        print("W07 "+stage+"UnoShortcutAndTyping 1",flush=True)
+        dispatch(app,[0x1b])
+        await_(lambda:live_js(app,"document.querySelector('#overlay').hidden"),"search did not close",seconds=8)
+        if stage=="First":
+            # Controlled CDP reload, not the accelerator under test.
+            app.cdp.call("Page.reload")
+            await_(lambda:live_js(app,"typeof window.__w07Probe==='undefined' && state.status?.self?.id===99"),
+                   "explicit reload never re-bootstrapped",seconds=30)
+    return all(results.get(stage+k) for stage in ("First","Reloaded") for k in ("_no_reload","_uno_keys"))
+
+def mutation(app,results):
+    assert_order(app,True)
+    arm(app)
+    dispatch(app,[0x11,0x52])
+    await_(lambda:live_js(app,"typeof window.__w07Probe==='undefined' && state.status?.self?.id===99"),
+           "enabled-accelerator negative control failed to reload",seconds=15)
+    results["mutant_reloaded"]=True
+    print("W07 EnabledAcceleratorReloaded 1",flush=True)
+    return True
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--root",type=Path,required=True)
+    p.add_argument("--normal",type=Path,required=True)
+    p.add_argument("--mutant",type=Path,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--execute",action="store_true")
+    a=p.parse_args()
+    require(a.execute and os.environ.get("GITHUB_ACTIONS")=="true","disposable hosted fixture required")
+    a.out.mkdir(parents=True,exist_ok=True)
+    results={"synthetic_only":True,"normal_sha256":verify.sha(a.normal),"mutant_sha256":verify.sha(a.mutant)}
+    require(results["normal_sha256"]!=results["mutant_sha256"],"mutant did not change binary")
+    with tempfile.TemporaryDirectory(prefix="uno-native-policy-proof-",ignore_cleanup_errors=True) as tmp:
+        work=Path(tmp)
+        stub=work/"synthetic-core.exe"
+        env=os.environ.copy()
+        env.update(GOPROXY="off",GOSUMDB="off",GOTOOLCHAIN="local")
+        subprocess.run(["go","build","-trimpath","-o",str(stub),"./test/windows/desktop-policy-proof/stub.go"],
+                       cwd=a.root,env=env,timeout=180,check=True)
+        try:
+            for name,shell,exercise in (("normal",a.normal,normal),("mutant",a.mutant,mutation)):
+                app=verify.App(verify.Win(),work/name,shell,stub)
+                try:
+                    app.start()
+                    results[name]=exercise(app,results)
+                finally:
+                    app.cleanup()
+            results["complete"]=bool(results["normal"] and results["mutant"])
+        except Exception as e:
+            results["failure"]=str(e)[:150] if "://" not in str(e) else "harness connection error"
+            results["complete"]=False
+            print("W07 fixture failed: "+results["failure"],flush=True)
+        finally:
+            (a.out/"policy-proof.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
+    print("W07 Complete "+str(int(results["complete"])),flush=True)
+    return 0 if results["complete"] else 1
+
+if __name__=="__main__":
+    raise SystemExit(main())

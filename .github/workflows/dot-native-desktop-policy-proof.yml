@@ -1,0 +1,52 @@
+name: Native desktop accelerator fixture (proof only)
+on:
+  push:
+    branches: [dot/native-desktop-policy-proof]
+permissions:
+  contents: read
+jobs:
+  native-accelerator:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Parse fixture
+        run: python -m py_compile test/windows/desktop-policy-proof/policy_probe.py
+      - name: Build exact normal shell and controlled accelerator mutant
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-policy-proof
+          if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
+          New-Item -ItemType Directory -Path out/native-policy -Force | Out-Null
+          Copy-Item target-policy-proof/release/uno-shell.exe out/native-policy/normal.exe
+          $path = Join-Path $PWD 'shell/src/main.rs'
+          $bytes = [IO.File]::ReadAllBytes($path)
+          $text = [IO.File]::ReadAllText($path)
+          $needle = 'SetAreBrowserAcceleratorKeysEnabled(false)'
+          if ([regex]::Matches($text, [regex]::Escape($needle)).Count -ne 1) { throw 'mutant not unique' }
+          try {
+            [IO.File]::WriteAllText($path, $text.Replace($needle, 'SetAreBrowserAcceleratorKeysEnabled(true)'))
+            cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-policy-proof
+            if ($LASTEXITCODE -ne 0) { throw 'controlled mutant build failed' }
+            Copy-Item target-policy-proof/release/uno-shell.exe out/native-policy/mutant.exe
+          } finally {
+            [IO.File]::WriteAllBytes($path, $bytes)
+          }
+      - name: Actual Windows keyboard positive and negative controls
+        shell: pwsh
+        run: |
+          python test/windows/desktop-policy-proof/policy_probe.py --root $PWD --normal (Join-Path $PWD 'out/native-policy/normal.exe') --mutant (Join-Path $PWD 'out/native-policy/mutant.exe') --out out/native-policy --execute
+          if ($LASTEXITCODE -ne 0) { throw 'actual native key proof failed; inspect fixed markers' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-policy-proof
+          path: out/native-policy/policy-proof.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -49,13 +49,19 @@ func main() {
   case "/api/messages":
    body=map[string]any{"messages":messages(now),"peers":map[string]any{"user:1":peer()},"read_outbox":503,"read_inbox":503}
   case "/api/avatar-b64":
-   body=map[string]any{"mime":"image/png","data":picture(false)}
+   body=map[string]any{"mime":"image/png","data":picture(false,false)}
   case "/api/media-b64":
    id,_:=strconv.Atoi(u.Query().Get("id"))
    isJPEG:=id==502
    mime:="image/png"
    if isJPEG { mime="image/jpeg" }
-   body=map[string]any{"mime":mime,"data":picture(isJPEG)}
+   thumb:=u.Query().Get("thumb")=="1"
+   mode:="full"
+   if thumb { mode="thumb" }
+   if id>=501 && id<=503 {
+    if err:=os.WriteFile(filepath.Join(dir,"media-"+strconv.Itoa(id)+"-"+mode),[]byte("1"),0o600);err!=nil { panic(err) }
+   }
+   body=map[string]any{"mime":mime,"data":picture(isJPEG,thumb)}
   case "/api/message-protection":
    var req struct { Peer string `json:"peer"`; MsgID int `json:"msg_id"` }
    if r.Scope!=scope || json.Unmarshal(r.Body,&req)!=nil || req.Peer!="user:1" || req.MsgID<501 || req.MsgID>503 {
@@ -79,11 +85,14 @@ func messages(now int64) []any {
  }
  return rows
 }
-func picture(isJPEG bool) string {
- img:=image.NewRGBA(image.Rect(0,0,96,64))
- for y:=0;y<64;y++ { for x:=0;x<96;x++ {
-  c:=color.RGBA{R:200,G:40,B:70,A:255}
-  if x>=48 { c=color.RGBA{R:40,G:180,B:200,A:255} }
+func picture(isJPEG, thumb bool) string {
+ w,h:=96,64
+ a,b:=color.RGBA{R:200,G:40,B:70,A:255},color.RGBA{R:40,G:180,B:200,A:255}
+ if thumb { w,h=48,32; a,b=color.RGBA{R:90,G:130,B:230,A:255},color.RGBA{R:230,G:190,B:30,A:255} }
+ img:=image.NewRGBA(image.Rect(0,0,w,h))
+ for y:=0;y<h;y++ { for x:=0;x<w;x++ {
+  c:=a
+  if x>=w/2 { c=b }
   img.Set(x,y,c)
  }}
  var buf bytes.Buffer

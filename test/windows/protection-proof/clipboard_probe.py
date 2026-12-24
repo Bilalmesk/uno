@@ -45,7 +45,7 @@ def clipboard(fixture, reset=False):
         if ([Windows.Forms.Clipboard]::ContainsImage()) {
           $i=[Windows.Forms.Clipboard]::GetImage(); $b=[Drawing.Bitmap]::new($i)
           try {
-            $a=$b.GetPixel(12,20); $c=$b.GetPixel(80,20)
+            $a=$b.GetPixel([int]($b.Width/8),[int]($b.Height/3)); $c=$b.GetPixel([int]($b.Width*7/8),[int]($b.Height/3))
             @{image=$true;width=$b.Width;height=$b.Height;left=@($a.R,$a.G,$a.B);right=@($c.R,$c.G,$c.B)} | ConvertTo-Json -Compress
           } finally {$b.Dispose();$i.Dispose()}
         } else {
@@ -57,9 +57,10 @@ def clipboard(fixture, reset=False):
     require(p.returncode==0,"native clipboard helper failed")
     return True if reset else json.loads(p.stdout.strip())
 
-def pixels_ok(v):
-    return v.get("image") and v.get("width")==96 and v.get("height")==64 and all(
-        abs(a-b)<=12 for a,b in zip(v.get("left",[])+v.get("right",[]),[200,40,70,40,180,200])
+def pixels_ok(v, thumb=False):
+    expected = [90,130,230,230,190,30] if thumb else [200,40,70,40,180,200]
+    return v.get("image") and v.get("width")== (48 if thumb else 96) and v.get("height")== (32 if thumb else 64) and all(
+        abs(a-b)<=12 for a,b in zip(v.get("left",[])+v.get("right",[]),expected)
     ) and len(v.get("left",[]))==3 and len(v.get("right",[]))==3
 
 def run(app,results):
@@ -73,12 +74,12 @@ def run(app,results):
     for msg,mime in ((501,"png"),(502,"jpeg"),(503,"png")):
         row='#messages .msg[data-id="%d"]'%msg
         image=row+" .shot img"
-        await_(lambda:cdp.js("""(() => {const e=document.querySelector(%s);return !!e && e.complete && e.naturalWidth===96 && e.naturalHeight===64 && e.src.startsWith('data:image/%s;');})()"""%(json.dumps(image),mime)),
+        await_(lambda:cdp.js("""(() => {const e=document.querySelector(%s);return !!e && e.complete && e.naturalWidth===48 && e.naturalHeight===32 && e.src.startsWith('data:image/%s;');})()"""%(json.dumps(image),mime)),
                "fixture photo did not arrive in expected MIME",seconds=20)
         clipboard(app.fixture,True)
         require(clipboard(app.fixture).get("sentinel"),"owned clipboard sentinel was not set")
         mouse(cdp,row+" .bubble",False)
-        mouse(cdp,row+" .msg-actions [data-act=menu]")
+        mouse(cdp,row+" .msg-more[data-act=menu]")
         item='#message-menu [data-message-menu-action="copy_image"]'
         await_(lambda:cdp.js("!document.querySelector('#message-menu').hidden && !!document.querySelector("+json.dumps(item)+")"),
                "copy image action missing",seconds=12)
@@ -94,8 +95,12 @@ def run(app,results):
             print("W05 ProtectedNoWrite "+str(int(results["protected_no_write"])),flush=True)
         else:
             name=mime+"_pixels"
-            results[name]=bool(pixels_ok(v))
-            print("W05 "+mime.upper()+"Pixels "+str(int(results[name])),flush=True)
+            results[name]=bool(pixels_ok(v) and (app.fixture/("media-"+str(msg)+"-full")).exists())
+            results[mime+"_thumbnail_pixels"]=bool(pixels_ok(v,thumb=True))
+            results[mime+"_full_requested"]=(app.fixture/("media-"+str(msg)+"-full")).exists()
+            print("W05 "+mime.upper()+"FullPixels "+str(int(results[name])),flush=True)
+            print("W05 "+mime.upper()+"ThumbnailPixels "+str(int(results[mime+"_thumbnail_pixels"])),flush=True)
+            print("W05 "+mime.upper()+"FullRequested "+str(int(results[mime+"_full_requested"])),flush=True)
         # No write result is a real negative for a positive operation, not a
         # reason to stop before checking the protected control.
     return all(results.get(k) for k in ("png_pixels","jpeg_pixels","protected_no_write"))

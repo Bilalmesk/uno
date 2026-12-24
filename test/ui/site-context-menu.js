@@ -174,6 +174,85 @@ async function testLanguage(context, root, lang, width, height) {
     }, voiceMenu);
     assert.deepEqual(clipped, [], lang + ' at ' + w + 'px');
   }
+  // Place a real text bubble at the top of the scrollport, not merely the
+  // first DOM child. Its old -24px pill would be clipped by the history.
+  // Temporary fixture padding permits the same geometry at both screen
+  // sizes regardless of how many messages the stub supplied.
+  const clipping = await page.evaluate(() => {
+    const history = document.querySelector('#messages');
+    const row = [...history.querySelectorAll('.msg:has(.msg-actions)')].find(el => {
+      const b = el.querySelector('.bubble').getBoundingClientRect();
+      return b.width > 0 && b.height > 20 && b.height < 140;
+    });
+    if (!row) throw new Error('fixture has no short text bubble');
+    const saved = { scroll: history.scrollTop, start: history.style.paddingBlockStart,
+      end: history.style.paddingBlockEnd, tab: row.getAttribute('tabindex'), id: row.dataset.id };
+    history.style.paddingBlockStart = '180px';
+    history.style.paddingBlockEnd = '700px';
+    row.tabIndex = -1;
+    const b = row.querySelector('.bubble').getBoundingClientRect();
+    history.scrollTop += b.top - history.getBoundingClientRect().top - 5;
+    row.focus({ preventScroll: true });
+    return saved;
+  });
+  const textRow = `#messages .msg[data-id="${clipping.id}"]`;
+  const textPill = textRow + ' .msg-actions';
+  const textMenu = textPill + ' [data-act="menu"]';
+  const checkPill = async (edge, focused) => {
+    await page.waitForFunction((selector, atEdge) => {
+      const pill = document.querySelector(selector);
+      if (!pill) return false;
+      const history = document.querySelector('#messages');
+      const h = history.getBoundingClientRect(), b = pill.getBoundingClientRect();
+      const left = h.left + history.clientLeft, top = h.top + history.clientTop;
+      const bubble = pill.parentElement.getBoundingClientRect();
+      const shifted = !!pill.style.getPropertyValue('--action-top');
+      return b.width > 0 && b.height > 0 && b.top >= top - 0.5 &&
+        b.bottom <= top + history.clientHeight + 0.5 &&
+        b.left >= left - 0.5 && b.right <= left + history.clientWidth + 0.5 &&
+        (atEdge ? shifted && bubble.top <= top + 9 && b.top > bubble.top :
+          !shifted && Math.abs(b.top - bubble.top + 24) < 3);
+    }, { timeout: 5000 }, textPill, edge);
+    const hit = await page.$eval(textMenu, (button, wantFocus) => {
+      const b = button.getBoundingClientRect();
+      return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button') === button &&
+        (!wantFocus || document.activeElement === button);
+    }, focused);
+    assert.ok(hit, lang + ': clipped-edge message action must be hit-testable and keep focus');
+  };
+  await checkPill(true, false);
+  await page.$eval(textMenu, button => button.focus({ preventScroll: true }));
+  await checkPill(true, true);
+  // Scrolling the focused row away from the edge restores the normal overlap.
+  await page.$eval(textRow, row => {
+    const history = document.querySelector('#messages');
+    history.scrollTop += row.querySelector('.bubble').getBoundingClientRect().top -
+      history.getBoundingClientRect().top - Math.min(90, history.clientHeight / 3);
+  });
+  await checkPill(false, true);
+  // Pointer path independently reacquires the same clipped row.
+  await page.focus(more);
+  const point = await page.$eval(textRow, row => {
+    const history = document.querySelector('#messages');
+    history.scrollTop += row.querySelector('.bubble').getBoundingClientRect().top - history.getBoundingClientRect().top - 5;
+    const b = row.querySelector('.bubble').getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + Math.min(10, b.height / 2) };
+  });
+  await page.mouse.move(point.x, point.y);
+  await checkPill(true, false);
+  await page.mouse.move(5, 5);
+  await page.evaluate(saved => {
+    const history = document.querySelector('#messages');
+    const row = history.querySelector(`.msg[data-id="${saved.id}"]`);
+    if (row) {
+      if (saved.tab === null) row.removeAttribute('tabindex'); else row.setAttribute('tabindex', saved.tab);
+    }
+    history.style.paddingBlockStart = saved.start;
+    history.style.paddingBlockEnd = saved.end;
+    history.scrollTop = saved.scroll;
+  }, clipping);
+  console.log(lang + ' text action pill fits clipped scrollport for pointer, focus and scroll');
+
   await page.click(more);
   await visible(HEADER_MENU);
   assert.equal(await insideViewport(HEADER_MENU), true);

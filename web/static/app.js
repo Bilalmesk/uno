@@ -4700,9 +4700,101 @@ function positionMessageMenu(menu, row, point, trigger) {
   menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
 }
 
+// The action pill normally overlaps the top of its bubble. When that bubble
+// reaches a clipped edge of the scroller, keep the pill reachable without
+// adding padding to history (which would move unread anchors). Only the
+// hovered and/or focused row is measured, never the entire message window.
+function bindMessageActionPlacement(history) {
+  let hovered = null, focused = null, frame = 0;
+  const pillOf = row => row?.querySelector('.msg-actions');
+  const clear = row => {
+    const pill = pillOf(row);
+    pill?.style.removeProperty('--action-top');
+    pill?.style.removeProperty('--action-inline-end');
+  };
+  const fit = row => {
+    const pill = pillOf(row);
+    const bubble = pill?.parentElement;
+    if (!row?.isConnected || !bubble || !pill.offsetHeight) { clear(row); return; }
+    const box = history.getBoundingClientRect();
+    const rect = bubble.getBoundingClientRect();
+    const size = pill.getBoundingClientRect();
+    const style = getComputedStyle(pill);
+    // Include the scroller's client edges (including an RTL scrollbar).
+    // Three pixels also leave space for the button's focus outline.
+    const top = Math.max(0, box.top + history.clientTop) + 3;
+    const bottom = Math.min(innerHeight, box.top + history.clientTop + history.clientHeight) - 3;
+    const left = Math.max(0, box.left + history.clientLeft) + 3;
+    const right = Math.min(innerWidth, box.left + history.clientLeft + history.clientWidth) - 3;
+    if (rect.bottom <= top || rect.top >= bottom || size.height > bottom - top || size.width > right - left) {
+      clear(row);
+      return;
+    }
+    const overlap = parseFloat(style.getPropertyValue('--action-overlap'));
+    const end = parseFloat(style.getPropertyValue('--action-end'));
+    if (!Number.isFinite(overlap) || !Number.isFinite(end)) { clear(row); return; }
+    const originY = rect.top + bubble.clientTop;
+    const normalTop = originY - overlap;
+    // Flip beneath a top-clipped bubble when there is room there. A tall,
+    // partly visible bubble has neither outside edge available; tuck the
+    // pill just inside the viewport instead, only while it is in use.
+    const below = originY + bubble.clientHeight + overlap - size.height;
+    const y = normalTop < top && below >= top && below + size.height <= bottom
+      ? below : Math.max(top, Math.min(normalTop, bottom - size.height));
+    if (Math.abs(y - normalTop) < 0.5) pill.style.removeProperty('--action-top');
+    else pill.style.setProperty('--action-top', (y - originY) + 'px');
+    const originX = rect.left + bubble.clientLeft;
+    const rtl = style.direction === 'rtl';
+    const normalLeft = rtl ? originX + end : originX + bubble.clientWidth - end - size.width;
+    const x = Math.max(left, Math.min(normalLeft, right - size.width));
+    if (Math.abs(x - normalLeft) < 0.5) pill.style.removeProperty('--action-inline-end');
+    else pill.style.setProperty('--action-inline-end', (end + (rtl ? x - normalLeft : normalLeft - x)) + 'px');
+  };
+  const schedule = () => {
+    if (frame || (!hovered && !focused)) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (hovered) fit(hovered);
+      if (focused && focused !== hovered) fit(focused);
+      if (hovered && !hovered.isConnected) hovered = null;
+      if (focused && !focused.isConnected) focused = null;
+      // A keyboard menu follows its focused trigger after a scroll; update
+      // its anchor after the geometry above, without invoking menu actions.
+      const target = messageMenuTarget;
+      if (target?.keyboard && target.trigger && target.row === focused &&
+          target.row.contains(target.trigger) && messageMenuCurrent(target) &&
+          messageMenuMessage(target.row) === target.message) {
+        positionMessageMenu($('#message-menu'), target.row, null, target.trigger);
+      }
+    });
+  };
+  const rowOf = target => {
+    const row = target?.closest?.('.msg');
+    return row && history.contains(row) && pillOf(row) ? row : null;
+  };
+  const set = (kind, row) => {
+    const old = kind === 'hover' ? hovered : focused;
+    if (kind === 'hover') hovered = row;
+    else focused = row;
+    if (old && old !== hovered && old !== focused) clear(old);
+    schedule();
+  };
+  history.addEventListener('pointerover', event => set('hover', rowOf(event.target)));
+  history.addEventListener('pointerout', event => {
+    if (!hovered?.contains(event.relatedTarget)) set('hover', rowOf(event.relatedTarget));
+  });
+  history.addEventListener('focusin', event => set('focus', rowOf(event.target)));
+  history.addEventListener('focusout', event => {
+    if (!focused?.contains(event.relatedTarget)) set('focus', rowOf(event.relatedTarget));
+  });
+  history.addEventListener('scroll', schedule, { passive: true });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(history);
+}
+
 function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
+  bindMessageActionPlacement(history);
   const visibleTarget = () => {
     const bounds = history.getBoundingClientRect();
     return [...history.querySelectorAll('.msg')].reverse().find(row => {

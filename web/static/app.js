@@ -697,7 +697,14 @@ const AR = {
   'Opens in your browser': 'يُفتح في المتصفح',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
   'Nothing to paste': 'لا شيء للصقه',
-  'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
+  'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
+  'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
+  // Awaiting the owner's review of the Arabic; the English stands until then.
+  'One of these messages is protected and cannot be forwarded.': 'One of these messages is protected and cannot be forwarded.',
+  // Proposed for the owner's review before it is written in Arabic; until then
+  // an Arabic window sees the English sentence rather than an invented one.
+  'One of these messages is protected and cannot be copied.': 'One of these messages is protected and cannot be copied.',
+  'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
   'That link cannot be opened.': 'لا يمكن فتح هذا الرابط.', 'Could not open that link.': 'تعذّر فتح هذا الرابط.',
@@ -4494,7 +4501,8 @@ let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
-  forward: 'Forward', save_media: 'Save image' };
+  forward: 'Forward', save_media: 'Save image',
+  copy_text: 'Copy text', copy_image: 'Copy image' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
@@ -4526,12 +4534,19 @@ function messageLinkFor(message) {
 
 function messageMenuActions(row, message) {
   const actions = ['reply', 'react', 'forward'];
-  // A photo carries the one action a photo has that is not the clipboard:
-  // saving it to a file. It already exists on the hover pill; the menu is where
-  // a person looks for it.
-  if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
-  // Don't add clipboard actions: the cache doesn't retain Telegram's
-  // content-protection flags. The existing editor still checks Telegram on save.
+  // Anything that takes bytes out of the app - copying text, copying a picture,
+  // saving one - is offered unless the core has said this message is protected.
+  // Offering it on an unknown is deliberate: the core is asked when the action
+  // is used, and that answer is what authorises it. Hiding the action would mean
+  // a person could never ask about a message the app has not refreshed yet.
+  //
+  // What this controls is what our menu offers. Content already rendered can be
+  // captured another way, and none of this is a guarantee against that.
+  if (message.noforwards !== 'protected') {
+    if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
+    if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
+    if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
+  }
   // A media message's text is its caption, and Telegram edits captions through
   // the same messages.editMessage call as a plain text message.
   if (message.out === true && !message.ttl &&
@@ -4841,9 +4856,11 @@ function bindMessageMenu() {
     }
     if (action === 'reply') startReply(message.msg_id);
     if (action === 'forward') startForward(message.msg_id);
-    if (action === 'save_media') {
-      const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
-      saveDataImage(src, message.msg_id);
+    // Every export asks the core at the moment it is used, not when the menu was
+    // built: the answer can be stale, and a button offered a second ago is not
+    // permission now.
+    if (action === 'save_media' || action === 'copy_text' || action === 'copy_image') {
+      void exportWithPermission(message, action, target.row);
     }
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
@@ -8858,7 +8875,7 @@ function bubbleContent(m) {
     // Only single, known-size portrait photos can opt into the Cinema card.
     // This is layout only: use the original preview/viewer and its identity.
     cinemaPhoto = m.media_kind === 'photo' && hasCaption && !m.ttl && !m.deleted &&
-      !m.noforwards && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
+      m.noforwards !== 'protected' && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
       Number.isSafeInteger(geometry.w) && Number.isSafeInteger(geometry.h) && geometry.w > 0 && geometry.h > geometry.w;
     if (cinemaPhoto) html += '<div class="cinema-photo"><div class="cinema-photo-layout">';
     html += inlineImage(m, m.media_kind);
@@ -9738,6 +9755,16 @@ function startForward(msgID) {
   $('#palette-input').focus();
 }
 
+// forwardRefusal maps the core's refusals to the strings this page shows, so a
+// refusal is translated like everything else. An unknown sentence is returned
+// as it arrived rather than swallowed.
+function forwardRefusal(message) {
+  if (String(message || '') === 'One of these messages is protected and cannot be forwarded.') {
+    return t('One of these messages is protected and cannot be forwarded.');
+  }
+  return '';
+}
+
 async function doForward(view, toKey) {
   // Closing or replacing this picker retires its buttons before any await.
   if (!state.forwardID || state.forwardIDs !== view.ids || $('#overlay').hidden) return;
@@ -9753,8 +9780,17 @@ async function doForward(view, toKey) {
   if (!current()) return;
   if (!destination || toKey === from || !sameSelection() || selected.size !== ids.length ||
       messages.length !== ids.length || messages.some((m, i) => !selectableMessage(m) ||
-        m.msg_id !== ids[i] || m.msg_id > 2147483647 || m.ttl || m.noforwards || m.media_kind === 'service')) {
+        m.msg_id !== ids[i] || m.msg_id > 2147483647 || m.ttl || m.media_kind === 'service')) {
     toast(t('Select a message first'), true);
+    return;
+  }
+  // A row the app already knows is protected is refused here, without a request:
+  // the answer is known, and asking again would spend a round trip to be told
+  // what this window was already told. An unknown row is not refused - the core
+  // decides at send, where the answer can be made fresh - so his history stays
+  // forwardable while rows are still unknown.
+  if (messages.some(m => m.noforwards === 'protected')) {
+    toast(t('One of these messages is protected and cannot be forwarded.'), true);
     return;
   }
   if (selection) { selectionBusy = selection; renderSelection(); }
@@ -9771,7 +9807,10 @@ async function doForward(view, toKey) {
     if (selection && sameSelection()) stopSelect(true);
     toast(t('Forwarded') + ' to ' + peerTitle(destination.peer, t('Unnamed')));
   } catch (err) {
-    if (current()) toast(err.message, true);
+    // The core refuses a protected forward with a sentence, and it arrives as
+    // the server's English. It goes through the same table as every other
+    // string the page shows, so an Arabic window does not answer in English.
+    if (current()) toast(t(forwardRefusal(err && err.message) || err.message), true);
   } finally {
     if (selection && selectionBusy === selection) {
       selectionBusy = null;
@@ -10234,7 +10273,7 @@ function messageMarkup(m, ctx) {
           ${msgActionButton('react', 'Add a reaction')}
           ${msgActionButton('reply', 'Reply')}
           ${msgActionButton('forward', 'Forward')}
-          ${m.text ? msgActionButton('copy', 'Copy text') : ''}
+          ${m.text && m.noforwards !== 'protected' ? msgActionButton('copy', 'Copy text') : ''}
           <span class="msg-act-sep" aria-hidden="true"></span>
           ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
@@ -17233,7 +17272,7 @@ function currentViewerMessage(target) {
   return state.messages.find(m => m.msg_id === target.id && m.peer_key === target.peer &&
     m.media_kind === target.kind && m.media_json === target.media &&
     (target.kind !== 'photo' || String(m.photo_revision || '') === target.revision) &&
-    !!m.ttl === target.ttl && !!m.deleted === target.deleted && !!m.noforwards === target.noforwards);
+    !!m.ttl === target.ttl && !!m.deleted === target.deleted && m.noforwards === target.noforwards);
 }
 
 function viewerTargetFor(m) {
@@ -17241,7 +17280,7 @@ function viewerTargetFor(m) {
     // Which picture this is, as the core stamped it. A photo the core could not
     // stamp has none, and is fetched the way it always was.
     revision: m.media_kind === 'photo' ? String(m.photo_revision || '') : '',
-    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted, noforwards: !!m.noforwards };
+    scope: chatMenuScope(), load: state.chatLoad, ttl: !!m.ttl, deleted: !!m.deleted, noforwards: m.noforwards };
 }
 
 // Only a still image the full-size viewer can draw belongs in the run: a video
@@ -17256,7 +17295,7 @@ function viewerImage(m, info = mediaInfoOf(m)) {
 // chat holds them. A one-time, removed or no-forwards item is left out because
 // it needs its own opener, not because it is not a picture.
 function viewerCanNavigate(m) {
-  if (!m || m.ttl || m.deleted || m.noforwards ||
+  if (!m || m.ttl || m.deleted || m.noforwards === 'protected' ||
       !Number.isSafeInteger(m.msg_id) || m.msg_id <= 0 || m.msg_id > 2147483647) return false;
   return viewerImage(m);
 }
@@ -17382,7 +17421,7 @@ function openViewer(m) {
 // Only borrow a decoded thumbnail that was served for this exact account and
 // photo revision. Old rows without a photo stamp still open directly at full size.
 function viewerPhotoPreview(target) {
-  if (target.kind !== 'photo' || !target.revision || target.ttl || target.deleted || target.noforwards) return '';
+  if (target.kind !== 'photo' || !target.revision || target.ttl || target.deleted || target.noforwards === 'protected') return '';
   const node = $(`#messages .msg[data-id="${target.id}"] .shot[data-state="ready"] img[data-media]`);
   if (!node || node.hidden || !node.complete || !node.naturalWidth || node.dataset.photoScope !== target.scope ||
       node.dataset.media !== viewerMediaPath(target.peer, target.id, true, target.revision)) return '';
@@ -17655,40 +17694,36 @@ function showViewerMenu(point, trigger) {
   return true;
 }
 
-function saveViewerImage(target) {
-  if (!viewerMenuCurrent(target) || !target.src || target.src !== $('#viewer-img').getAttribute('src')) return;
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(target.src);
-  if (!match) { toast(t('Could not save the image.'), true); return; }
-  let blob = null;
-  try {
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    blob = new Blob([bytes], { type: match[1].toLowerCase() });
-  } catch (err) {
-    blob = null;
-  }
-  if (!blob) { toast(t('Could not save the image.'), true); return; }
-  const subtype = match[1].toLowerCase().split('/')[1];
-  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}-${target.viewer.id}.${ext}`;
-  link.hidden = true;
-  document.body.append(link);
-  try {
-    link.click();
-  } catch (err) {
-    link.remove();
-    URL.revokeObjectURL(url);
-    toast(t('Could not save the image.'), true);
+// The viewer's Save is an export like any other: it asks the core when it is
+// used, and it writes the message's own picture rather than the copy the viewer
+// happens to be drawing. A save that cannot be authorised writes nothing.
+async function saveViewerImage(target) {
+  if (!viewerMenuCurrent(target)) return;
+  // The menu target wraps the viewer's target; the message is the viewer's.
+  const shown = target.viewer;
+  const message = { peer_key: shown.peer, msg_id: shown.id, photo_revision: shown.revision, media_kind: shown.kind };
+  const intent = ++exportIntent;
+  const scope = chatMenuScope(), load = state.chatLoad;
+  const verdict = await messageProtection(message);
+  if (intent !== exportIntent || !viewerMenuCurrent(target)) return;
+  if (verdict.state !== 'allowed') {
+    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
     return;
   }
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  toast(t(target.kind === 'sticker' ? 'Sticker saved.' : 'Photo saved.'));
+  // The answer is written to the row and to the viewer's own snapshot of it,
+  // together: the snapshot is what the viewer compares against to decide the
+  // photo is still the one it opened, and updating one without the other would
+  // make the viewer think its target had been replaced.
+  const row = state.messages.find(m => m.peer_key === message.peer_key && m.msg_id === message.msg_id);
+  if (row) row.noforwards = verdict.state;
+  if (shown) shown.noforwards = verdict.state;
+  const saved = await saveMessageImage(message,
+    exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer: message.peer_key,
+      revision: String(message.photo_revision || '') }),
+    `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}`);
+  if (saved === 'saved' && intent === exportIntent) toast(t('Photo saved.'));
 }
+
 
 /* ---------- the menu every other surface gets ---------- */
 
@@ -17725,16 +17760,32 @@ function surfaceMenuCurrent(target) {
     target.chat === state.active && target.load === state.chatLoad;
 }
 
+// rowsInRange names the messages a selection actually covers. A selection that
+// touches no message row has no row to ask about; one that touches several is
+// refused as a whole if any of them may not leave the app.
+function rowsInRange(range) {
+  const box = $('#messages');
+  if (!box || !range) return { rows: [], unresolved: 0 };
+  const covered = [...box.querySelectorAll('.msg[data-id]')].filter(row => range.intersectsNode(row));
+  // A row the window cannot name is not a row it may copy: dropping it would
+  // leave the rest of the selection looking like the whole of it, so it is
+  // counted and the copy is refused while any of them is unresolved.
+  const rows = covered.map(row => surfaceMenuRow(row));
+  return { rows: rows.filter(Boolean), unresolved: rows.filter(row => !row).length };
+}
+
 function surfaceMenuModel(event) {
   const selected = window.getSelection();
   if (selected && !selected.isCollapsed && String(selected).trim()) {
-    return { kind: 'selection', text: String(selected), origin: event.target instanceof Element ? event.target : null };
+    const covered = rowsInRange(selected.getRangeAt(0));
+    return { kind: 'selection', text: String(selected), rows: covered.rows, unresolved: covered.unresolved,
+      origin: event.target instanceof Element ? event.target : null };
   }
   const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
   if (link) {
     const href = link.getAttribute('href') || '';
     if (!/^(https?:\/\/|mailto:|tel:)/i.test(href) && !/^t\.me\//i.test(href)) return null;
-    return { kind: 'link', href, origin: link };
+    return { kind: 'link', href, row: surfaceMenuRow(link), origin: link };
   }
   const image = event.target instanceof Element ? event.target.closest('img[data-media], .shot img') : null;
   if (image) {
@@ -17742,10 +17793,11 @@ function surfaceMenuModel(event) {
     // one-time item, not removed, not no-forwards, and a picture it can draw.
     // An image the app cannot prove is offered nothing at all.
     const message = surfaceMenuRow(image);
-    // ttl and deleted are real: the store keeps both, and a one-time or removed
-    // picture is not offered a menu at all. noforwards is not kept by the store,
-    // so nothing here reads it; what it would protect is protected by offering
-    // no copy or save to any picture.
+    // ttl and deleted are real and the store keeps both, so a one-time or
+    // removed picture is not offered a menu at all. noforwards is kept too now,
+    // and it is read where the export happens rather than here: the menu is
+    // offered on an unknown so the core can be asked, and the core's answer is
+    // what authorises the copy.
     if (!message || message.ttl || message.deleted || !viewerImage(message)) return null;
     return { kind: 'image', image, message, origin: image };
   }
@@ -17875,7 +17927,34 @@ async function surfaceMenuAction(action) {
   }
   if (action === 'copy') {
     const text = target.kind === 'selection' ? target.text : target.href;
+    // Words selected out of the conversation are content, so the rows they came
+    // from are asked about before anything is written; a link inside a message
+    // is the same words. A link that belongs to no message has no row to ask
+    // about and is copied as it always was.
+    const rows = target.kind === 'selection' ? (target.rows || []) : [];
+    const row = target.kind === 'link' ? (target.row || null) : null;
+    const intent = ++exportIntent;
     closeSurfaceMenu(true);
+    if (target.kind === 'selection' && target.unresolved > 0) {
+      toast(t('Could not check whether this message may be copied.'), true);
+      return;
+    }
+    if (rows.length) {
+      const verdict = await selectionExportVerdict(rows[0].peer_key, rows);
+      // The answer is about the chat and the account the menu was built in, so
+      // the window is checked again after it arrives: a copy must not write
+      // into a chat, or an account, that replaced the one it asked about.
+      if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
+    }
+    if (row) {
+      const verdict = await messageProtection(row);
+      if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
+      if (verdict.state !== 'allowed') {
+        toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+        return;
+      }
+    }
     try {
       await navigator.clipboard.writeText(text);
       toast(t('Copied'));
@@ -17922,9 +18001,258 @@ async function surfaceMenuAction(action) {
 
 // A picture the page already holds as bytes is saved from those bytes; nothing
 // is fetched to save it.
-function saveDataImage(src, id) {
+// messageProtection asks the core whether this message may leave the app. The
+// answer is the core's, not the page's: the page does not decide, cannot invent
+// it, and treats anything it does not understand as unknown. Unknown withholds.
+//
+// It goes through api(), which is the bridge in the installed shell and a plain
+// request in a browser. A raw fetch here would reach nothing in the real app -
+// the shell's own protocol serves assets and answers the core over the bridge -
+// so every native export would have been refused as unknown while the fixture
+// passed.
+async function messageProtection(message) {
+  const unknown = { state: 'unknown', reason: t('Could not check whether this message may be copied.') };
+  try {
+    const body = await api('/api/message-protection', {
+      method: 'POST',
+      body: JSON.stringify({ peer: message.peer_key, msg_id: message.msg_id,
+        revision: String(message.photo_revision || '') }),
+    });
+    const state = body && body.state;
+    if (state !== 'allowed' && state !== 'protected' && state !== 'unknown') return unknown;
+    // Keep the page's own copy honest, so the next menu built for this row does
+    // not have to ask again and cannot offer what the core has just refused.
+    message.noforwards = state;
+    return { state, reason: (body && body.reason) || '' };
+  } catch (err) {
+    return unknown;
+  }
+}
+
+// A selection is one action, so it is answered as one request rather than a
+// queue of them. A message missing from the answer is unknown, and unknown
+// withholds exactly as protected does.
+async function messageProtections(peer, messages) {
+  const ids = messages.map(m => m.msg_id).filter(id => Number.isSafeInteger(id) && id > 0 && id <= 2147483647);
+  const states = new Map();
+  if (!peer || !ids.length) return states;
+  try {
+    const revisions = {};
+    for (const m of messages) revisions[String(m.msg_id)] = String(m.photo_revision || '');
+    const body = await api('/api/message-protection', {
+      method: 'POST', body: JSON.stringify({ peer, ids, revisions }),
+    });
+    const answered = (body && body.states) || {};
+    for (const id of ids) {
+      const state = answered[String(id)];
+      states.set(id, state === 'allowed' || state === 'protected' ? state : 'unknown');
+    }
+  } catch (err) {
+    for (const id of ids) states.set(id, 'unknown');
+  }
+  return states;
+}
+
+// selectionExportVerdict decides for a whole selection at once. If any row in it
+// may not leave the app, none of it does: copying the allowed rows and dropping
+// the rest would leave someone believing they copied everything.
+async function selectionExportVerdict(peer, rows) {
+  if (!rows.length) return { ok: false, reason: t('Could not check whether this message may be copied.') };
+  const states = await messageProtections(peer, rows);
+  for (const row of rows) {
+    if (states.get(row.msg_id) !== 'allowed') {
+      return { ok: false, reason: t('One of these messages is protected and cannot be copied.') };
+    }
+  }
+  return { ok: true };
+}
+
+// exportStillCurrent is what an export asks immediately before it writes. It is
+// not only "is this the same message": identity is not permission. A message
+// that became protected, or was removed, or turned one-time, while the bytes
+// were in flight must not be written, and the revision alone would never say so.
+function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision }) {
+  return () => {
+    if (intent !== exportIntent || accountView.changing) return false;
+    if (scope !== chatMenuScope() || load !== state.chatLoad || peer !== state.active) return false;
+    const row = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
+    if (!row || row.deleted || row.ttl || row.media_kind !== message.media_kind) return false;
+    if (String(row.photo_revision || '') !== revision) return false;
+    // The answer that opened this export has to still be the answer: allowed,
+    // and the row still allowed rather than protected or unknown.
+    return verdictState === 'allowed' && row.noforwards === 'allowed';
+  };
+}
+
+// Every export takes a ticket. The clipboard and the download are one thing
+// each, so the newest action owns them: an answer that arrives late - after a
+// newer copy has already written - must not write, and must not report success
+// for something it no longer owns.
+let exportIntent = 0;
+
+// exportWithPermission is the only way text or a picture leaves the app. The
+// check happens here, when the action is used, rather than when the menu was
+// offered: a menu built before the answer arrived, or before the message
+// changed, must not act on what it was told then.
+async function exportWithPermission(message, action, row) {
+  const intent = ++exportIntent;
+  const peer = message.peer_key;
+  const scope = chatMenuScope(), load = state.chatLoad;
+  const revision = String(message.photo_revision || '');
+  const text = message.text || '';
+  const verdict = await messageProtection(message);
+  // A newer export owns the clipboard now, so this one says nothing at all -
+  // neither a write nor a late "Copied" over the newer result.
+  if (intent !== exportIntent) return;
+  // The answer is about the row as it was when the question was asked. If the
+  // window, the chat, the load or the row itself moved while it was out, the
+  // answer is about something that is no longer on screen.
+  const now = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
+  const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
+    load !== state.chatLoad || now.media_kind !== message.media_kind ||
+    String(now.photo_revision || '') !== revision || (now.text || '') !== text || now.noforwards !== verdict.state;
+  if (moved) {
+    toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+    return;
+  }
+  if (verdict.state !== 'allowed') {
+    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    return;
+  }
+  const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
+  if (action === 'copy_text') {
+    navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    return;
+  }
+  if (action === 'copy_image') {
+    const copied = await copyMessageImage(message,
+      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
+    // Only the newest copy says anything: a stale one has already given up.
+    if (copied === 'copied' && intent === exportIntent) toast(t('Copied'));
+    return;
+  }
+  if (action === 'save_media') {
+    const saved = await saveMessageImage(message,
+      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
+    if (saved === 'saved' && intent === exportIntent) toast(t('Photo saved.'));
+  }
+}
+
+// copyMessageImage puts the original picture on the clipboard. The image a row
+// draws is a small preview on purpose - it is what makes a long conversation
+// cheap to show - and copying that hands someone a thumbnail that looks like a
+// photo until they paste it. So the bytes come from the message's own media,
+// at the size Telegram sent, and the copy says nothing until they have arrived.
+//
+// It is re-encoded as PNG because that is what the clipboard takes here: a JPEG
+// offered as image/jpeg is refused, which is why the JPEG path used to copy
+// nothing at all. Re-encoding keeps the original's own pixels and dimensions;
+// it is not a downscale.
+async function copyMessageImage(message, current) {
+  // The answer arrives before the bytes do, and the bytes take a fetch, a decode
+  // and an encode. `current` is the caller's statement that this copy still owns
+  // the clipboard and still belongs to the row on screen; it is asked again at
+  // every point where a switch could have happened, and the last ask is
+  // immediately before the write, which is the only one that can prevent it.
+  const check = () => (typeof current === 'function' ? current() : true);
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    toast(t('Could not copy the image.'), true);
+    return 'failed';
+  }
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  let blob = null;
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) throw new Error('no bytes');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' });
+  } catch (err) {
+    toast(t('Could not copy the image.'), true);
+    return 'failed';
+  }
+  if (!check()) return 'stale';
+  let png = null;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    if (typeof bitmap.close === 'function') bitmap.close();
+    png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } catch (err) {
+    png = null;
+  }
+  if (!png) {
+    toast(t('Could not copy the image.'), true);
+    return 'failed';
+  }
+  if (!check()) return 'stale';
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    return 'copied';
+  } catch (err) {
+    toast(t('Could not copy the image.'), true);
+    return 'failed';
+  }
+}
+
+// saveMessageImage writes the message's own picture to a file, the same bytes
+// Copy image puts on the clipboard. It used to write the row's preview, which
+// meant the same photo saved as two different pictures depending on where the
+// save came from.
+async function saveMessageImage(message, current, prefix) {
+  const check = () => (typeof current === 'function' ? current() : true);
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  let blob = null;
+  let mime = 'image/jpeg';
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) throw new Error('no bytes');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    mime = String((body && body.mime) || 'image/jpeg').toLowerCase();
+    blob = new Blob([bytes], { type: mime });
+  } catch (err) {
+    toast(t('Could not save the image.'), true);
+    return 'failed';
+  }
+  if (!check()) return 'stale';
+  const subtype = mime.split('/')[1] || 'jpeg';
+  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${prefix || 'uno-photo'}-${message.msg_id}.${ext}`;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    // The write is the click, so the last check is immediately before it.
+    if (!check()) { link.remove(); URL.revokeObjectURL(url); return 'stale'; }
+    link.click();
+  } catch (err) {
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast(t('Could not save the image.'), true);
+    return 'failed';
+  }
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return 'saved';
+}
+
+// copyDataImage puts a picture's bytes on the clipboard from a data URL the
+// page already holds. Nothing in the app uses it now - a row's bytes are the
+// preview - and it stays only for the case where the page really does hold the
+// original.
+function copyDataImage(src) {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
-  if (!match) { toast(t('Could not save the image.'), true); return; }
+  if (!match) { toast(t('Could not copy the image.'), true); return; }
   let blob = null;
   try {
     const binary = atob(match[2]);
@@ -17934,27 +18262,15 @@ function saveDataImage(src, id) {
   } catch (err) {
     blob = null;
   }
-  if (!blob) { toast(t('Could not save the image.'), true); return; }
-  const subtype = match[1].toLowerCase().split('/')[1];
-  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `uno-photo-${id}.${ext}`;
-  link.hidden = true;
-  document.body.append(link);
-  try {
-    link.click();
-  } catch (err) {
-    link.remove();
-    URL.revokeObjectURL(url);
-    toast(t('Could not save the image.'), true);
+  if (!blob) { toast(t('Could not copy the image.'), true); return; }
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    toast(t('Could not copy the image.'), true);
     return;
   }
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  toast(t('Photo saved.'));
+  navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
+    .then(() => toast(t('Copied')), () => toast(t('Could not copy the image.'), true));
 }
+
 
 function bindSurfaceMenu() {
   const menu = $('#surface-menu');
@@ -18046,7 +18362,7 @@ function bindViewerMenu() {
     const allowed = Boolean(model && target.actions.includes(action) && model.actions.includes(action));
     closeViewerMenu(true);
     if (!allowed) return;
-    if (action === 'save') { saveViewerImage(target); return; }
+    if (action === 'save') { void saveViewerImage(target); return; }
     if (action === 'close') closeViewer(true);
   });
   bindPopupMenuKeys(menu, restore => closeViewerMenu(restore));
@@ -19447,8 +19763,22 @@ function bindApp() {
     if (!ids.length || !scope) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
     if (act === 'copy') {
-      const text = state.messages.filter((m) => ids.includes(m.msg_id) && m.text).map((m) => m.text).join('\n');
+      const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
+      const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');
       if (!text) { toast(t('Nothing to copy'), true); return; }
+      // Every row in the selection has to be allowed, and the answer is the
+      // core's: a selection is one action, so a member it may not export stops
+      // the whole copy rather than being quietly left out of it.
+      const intent = ++exportIntent;
+      // The rows, not just the selection: a redraw can replace a row's media
+      // while the answer is out, and the answer would then be about a picture
+      // that is no longer the one on screen.
+      const stamp = () => state.messages.filter((m) => ids.includes(m.msg_id))
+        .map((m) => `${m.msg_id}:${String(m.photo_revision || '')}`).join(',');
+      const before = stamp();
+      const verdict = await selectionExportVerdict(peer, chosen);
+      if (intent !== exportIntent || !current() || stamp() !== before) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
       try {
         await navigator.clipboard.writeText(text);
         if (current()) { toast(t('Copied')); stopSelect(true); }
@@ -19551,10 +19881,10 @@ function bindApp() {
     if (btn.dataset.act === 'forward') startForward(id);
     if (btn.dataset.act === 'retry') retrySend(id);
     if (btn.dataset.act === 'copy') {
+      // The pill is a button like any other, so it asks where the action is
+      // dispatched rather than trusting that the menu would have withheld it.
       const m = state.messages.find((x) => x.msg_id === id);
-      if (m && m.text) {
-        navigator.clipboard.writeText(m.text).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
-      }
+      if (m && m.text) void exportWithPermission(m, 'copy_text', row);
     }
   });
 
@@ -20341,6 +20671,10 @@ async function boot() {
     return;
   }
   if (state.status.media_probe) runMediaProbe();
+  // The build's protection probe: one ask, over the bridge, for a message that
+  // does not exist. What it proves is the round trip - the core writes down the
+  // request it served, and a page whose call reached nothing leaves no line.
+  if (state.status.protection_probe) void messageProtection({ peer_key: 'channel:1', msg_id: 1 });
   setBootStep('Connecting to Telegram…');
   if (state.status.state === 'ready') {
     setBootStep('Loading your chats…');

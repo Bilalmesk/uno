@@ -59,9 +59,14 @@ type Server struct {
 	// running can be driven by a fake: whether a redundant refresh waits for
 	// that walk or answers from the cache is the difference between a window
 	// that says "busy" to everything and one that keeps working.
-	dialogSync   func(context.Context) error
-	joinReq      joinRequestManager
-	peerActions  peerActionManager
+	dialogSync  func(context.Context) error
+	joinReq     joinRequestManager
+	peerActions peerActionManager
+	// protection answers whether a message may leave the app. A field rather
+	// than a direct call on mgr so the route's fail-closed behaviour can be
+	// driven by a fake: an answer that could not be obtained must withhold, and
+	// that is the part a test has to pin.
+	protection   messageProtectionSource
 	draft        draftSaver
 	stories      storyManager
 	everywhere   everywhereSearchManager
@@ -76,7 +81,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -100,6 +105,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("POST /api/message-protection", s.handleMessageProtection)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
@@ -239,7 +245,7 @@ func decode(r *http.Request, v any) error {
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	status := s.mgr.Status()
-	if !probeEnabled() {
+	if !probeEnabled() && !protectionProbeEnabled() {
 		writeJSON(w, http.StatusOK, status)
 		return
 	}
@@ -255,7 +261,15 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, status)
 		return
 	}
-	out["media_probe"] = true
+	if probeEnabled() {
+		out["media_probe"] = true
+	}
+	// The protection probe asks the page to make exactly one protection request
+	// at boot, so the request's arrival at the core can be read from the log.
+	// A page that could not reach the core leaves no such line.
+	if protectionProbeEnabled() {
+		out["protection_probe"] = true
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -1153,6 +1167,26 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
+	// A protected message may be read but not passed on, and this is the round
+	// trip the page already makes, so the refusal belongs here rather than in a
+	// hidden button. Only a definite "protected" refuses: an unknown must not
+	// turn his existing history into something he cannot forward, and Telegram
+	// is the last word either way.
+	if s.protection != nil {
+		for _, id := range req.IDs {
+			// No revision is claimed here: forwarding hands the message ids to
+			// Telegram, which is the authority on what those ids are now, so a
+			// stale answer can only mislead this refusal and never the send.
+			state, err := s.protection.ProtectionOf(ctx, req.From, id, "")
+			if err != nil {
+				continue
+			}
+			if state == store.ProtectionProtected {
+				fail(w, http.StatusForbidden, errors.New("One of these messages is protected and cannot be forwarded."))
+				return
+			}
+		}
+	}
 	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
 	if err != nil {
 		messageActionFailure(w, err)
@@ -1450,6 +1484,12 @@ var probeClip []byte
 
 // probeEnabled says whether this build was started to check playback.
 func probeEnabled() bool { return os.Getenv("UNO_MEDIA_PROBE") == "1" }
+
+// protectionProbeEnabled asks the page to make one protection request at boot
+// and has the core write down that it served it. It exists because the page's
+// protection call has to cross the shell's bridge to reach the core at all, and
+// a request that never arrives leaves nothing in the log.
+func protectionProbeEnabled() bool { return os.Getenv("UNO_PROTECTION_PROBE") == "1" }
 
 // IsSyntheticPlaybackProbe identifies the embedded clip and its report route.
 // It is never true for a user's media, even when the test flag is enabled.

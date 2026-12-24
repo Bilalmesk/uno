@@ -62,7 +62,7 @@ const photo = (id, extra = {}) => ({
   text: extra.text || '', media_kind: extra.kind || 'photo',
   media_json: JSON.stringify({ kind: extra.kind || 'photo', photo_id: id, thumb_type: 'm', ...extra.json }),
   entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
-  ttl: extra.ttl ? 60 : 0, noforwards: !!extra.noforwards, deleted: !!extra.deleted,
+  ttl: extra.ttl ? 60 : 0, noforwards: extra.noforwards ? 'protected' : 'unknown', deleted: !!extra.deleted,
 });
 const textMessage = (id, text) => ({
   peer_key: 'user:1', msg_id: id, sender_key: 'user:1', ts: NOW - 300 + id, text,

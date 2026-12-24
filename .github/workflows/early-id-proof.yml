@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$(gofmt -l internal/tg/{pending.go,pending_early_id_test.go,data.go,manager.go})"
-          go test -race -count=1 -v ./internal/tg -run 'Test(AnEarlyMessageIDIsAttachedToTheStandIn|EarlyIDsBelongOnlyToInFlightSends|ConflictingEarlyIDsCannotAuthorizeRemoval|SendReplyIDRequiresExactRandomID|IDOnlyReplyRemovalDoesNotSuppressAnotherSend|AFailedRemovalLeavesTheStandInLive)$'
+          go test -race -count=1 -v ./internal/tg -run 'Test(AnEarlyMessageIDIsAttachedToTheStandIn|EarlyIDsBelongOnlyToInFlightSends|ConflictingEarlyIDsCannotAuthorizeRemoval|SendReplyIDRequiresExactRandomID|IDOnlyReplyRemovalDoesNotSuppressAnotherSend|AFailedRemovalLeavesTheStandInLive|ActualSendRPCReservesAndReleasesEarlyID)$'
       - name: Restore old global-cache behavior as negative control
         run: |
           set -euo pipefail

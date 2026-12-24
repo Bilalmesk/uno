@@ -2051,13 +2051,16 @@ jobs:
           # the page ask and the core write the request down.
           $env:UNO_PROTECTION_PROBE = "1"
           $proc = Start-Process -FilePath $exe -PassThru
-          $served = "protection probe: served /api/message-protection for channel:1/1 -> "
+          # The core writes one of these for every request it serves over the
+          # bridge, and nothing but the core can write it: a page that asked the
+          # shell's asset protocol instead gets a 404 and leaves no such line.
+          $received = "POST /api/message-protection"
           $text = ""
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
             if (Test-Path $log) {
               $text = Get-Content $log -Raw
-              if ($text -match [regex]::Escape($served)) { break }
+              if ($text -match [regex]::Escape($received)) { break }
             }
             if ($proc.HasExited) { break }
           }
@@ -2066,14 +2069,14 @@ jobs:
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           if ($text -notmatch [regex]::Escape("bridge: page token accepted")) { Write-Error "the page never reached the shell"; exit 1 }
           if ($text -match [regex]::Escape("asset: nothing is served at /api/message-protection")) { Write-Error "the page asked the shell's asset protocol instead of the bridge"; exit 1 }
-          if ($text -notmatch [regex]::Escape($served)) { Write-Error "the page's protection request never reached the core"; exit 1 }
-          Write-Host "the protection request crossed the bridge and the core served it"
+          if ($text -notmatch [regex]::Escape($received)) { Write-Error "the page's protection request never reached the core"; exit 1 }
+          Write-Host "the page asked, the request crossed the bridge, and the core served it"
+          Copy-Item $log "uno.log" -Force
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: protection-bridge-log
-          path: |
-            ${{ env.APPDATA }}/uno/uno.log
+          path: uno.log
           retention-days: 14
           if-no-files-found: ignore
 

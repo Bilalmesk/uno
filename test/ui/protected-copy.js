@@ -28,11 +28,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.evaluateOnNewDocument(() => {
     window.__textCopies = [];
     window.__imageCopies = 0;
+    window.__imageSizes = [];
     window.__downloads = 0;
     window.__toasts = [];
     const clipboard = navigator.clipboard || {};
     clipboard.writeText = (text) => { window.__textCopies.push(String(text)); return Promise.resolve(); };
-    clipboard.write = (items) => { window.__imageCopies += 1; return Promise.resolve(); };
+    clipboard.write = (items) => {
+      window.__imageCopies += 1;
+      // What was written, not only that something was: the size of the picture
+      // on the clipboard is the difference between the photo and its preview.
+      const item = items && items[0];
+      const read = async () => {
+        // The real ClipboardItem keeps its blobs to itself; the stub this file
+        // installs keeps them in `parts`. Both are read here.
+        let blob = null;
+        let type = '';
+        if (item && typeof item.getType === 'function') {
+          for (const candidate of ['image/png', 'image/jpeg']) {
+            try { blob = await item.getType(candidate); type = candidate; break; } catch (err) { blob = null; }
+          }
+        }
+        if (!blob && item && item.parts) {
+          type = Object.keys(item.parts)[0] || '';
+          blob = item.parts[type];
+        }
+        if (!blob) return { w: 0, h: 0, type };
+        const bitmap = await createImageBitmap(blob);
+        return { w: bitmap.width, h: bitmap.height, type: blob.type || type };
+      };
+      window.__imageSizes.push(read().catch(() => ({ w: 0, h: 0, type: '' })));
+      return Promise.resolve();
+    };
     navigator.clipboard = clipboard;
     window.ClipboardItem = window.ClipboardItem || function (parts) { this.parts = parts; };
     const click = HTMLAnchorElement.prototype.click;
@@ -81,7 +107,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return { opened: true, actions, clicked: Boolean(item) };
   }
 
-  const spies = () => page.evaluate(() => ({ texts: window.__textCopies, images: window.__imageCopies, downloads: window.__downloads, toasts: window.__toasts }));
+  const spies = () => page.evaluate(async () => ({ texts: window.__textCopies, images: window.__imageCopies,
+    downloads: window.__downloads, toasts: window.__toasts, sizes: await Promise.all(window.__imageSizes) }));
 
   // An ordinary message: the copy happens.
   await useAction(501, 'copy_text');
@@ -103,16 +130,33 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await useAction(503, 'copy_image');
   seen = await spies();
   check('an ordinary photo is copied to the clipboard', seen.images === 1, JSON.stringify(seen));
+  // The preview this row draws is 320x200 and the picture itself is 1600x1000.
+  // Copying what the row holds would pass "something was written" and hand the
+  // person a thumbnail, so the size is what this asserts.
+  check('the clipboard holds the original picture, not the preview it drew',
+    seen.sizes.length === 1 && seen.sizes[0].w === 1600 && seen.sizes[0].h === 1000,
+    JSON.stringify(seen.sizes));
+  check('and it is written as PNG, which is what the clipboard accepts here',
+    seen.sizes.length === 1 && seen.sizes[0].type === 'image/png', JSON.stringify(seen.sizes));
   await useAction(503, 'save_media');
   seen = await spies();
   check('an ordinary photo saves to a file', seen.downloads === 1, JSON.stringify(seen));
 
+  // A photo Telegram sends as JPEG: the clipboard here takes PNG, so the copy
+  // decodes and re-encodes rather than offering image/jpeg and being refused.
+  await useAction(506, 'copy_image');
+  seen = await spies();
+  check('a JPEG photo is copied as a PNG of the original size',
+    seen.sizes.length === 2 && seen.sizes[1].type === 'image/png' && seen.sizes[1].w === 1600 && seen.sizes[1].h === 1000,
+    JSON.stringify(seen.sizes));
+
   // A protected photo: neither happens.
+  const imagesBefore = (await spies()).images;
   const protectedPhoto = await useAction(504, 'save_media');
   check('a protected photo withholds Copy image from the menu', !protectedPhoto.actions.includes('copy_image'),
     JSON.stringify(protectedPhoto.actions));
   seen = await spies();
-  check('a protected photo copies nothing and saves nothing', seen.images === 1 && seen.downloads === 1,
+  check('a protected photo copies nothing and saves nothing', seen.images === imagesBefore && seen.downloads === 1,
     JSON.stringify(seen));
 
   // Unknown: the first use is withheld because the core has not answered yet,

@@ -201,6 +201,9 @@ PROTECTED_MESSAGES = MESSAGES[:3] + [
   {**msg(502, now-50, "this one must not be copied out"), "noforwards": "protected"},
   msg(503, now-40, "", kind="photo", mj='{"w": 320, "h": 200}'),
   {**msg(504, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'), "noforwards": "protected"},
+  # An ordinary photo whose original is a JPEG. Copy image has to work for the
+  # format Telegram actually sends, and the clipboard here takes PNG.
+  msg(506, now-25, "", kind="photo", mj='{"w": 320, "h": 200}'),
   # Never answered: the core says unknown once and allowed afterwards, so a test
   # can show that the action waits for the answer rather than guessing.
   {**msg(505, now-20, "the app has not checked this one yet"), "noforwards": "unknown"},
@@ -1085,6 +1088,20 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self._json({"mime": "video/mp4", "size": len(clip), "data": base64.b64encode(clip).decode()})
                 return
             w, h = 320, 200
+            if MODE == 'app-protected':
+                # The row draws a 320x200 preview; the message's own picture is
+                # larger. A copy that hands the preview back is then a wrong
+                # size rather than merely a small file, which is what the
+                # harness asserts against.
+                thumb = (query.get('thumb') or [''])[0] == '1'
+                mime = 'image/png'
+                if not thumb:
+                    w, h = 1600, 1000
+                    if msg_id == '506':
+                        mime = 'image/jpeg'
+                png = _make_png(w, h)
+                self._json({"mime": mime, "size": len(png), "data": base64.b64encode(png).decode()})
+                return
             if MODE == 'app-shape':
                 # The picture is generated at the size the message declares, so a
                 # box that crops it shows up as a crop rather than as a wrong

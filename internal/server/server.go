@@ -1174,7 +1174,10 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	// is the last word either way.
 	if s.protection != nil {
 		for _, id := range req.IDs {
-			state, err := s.protection.ProtectionOf(ctx, req.From, id)
+			// No revision is claimed here: forwarding hands the message ids to
+			// Telegram, which is the authority on what those ids are now, so a
+			// stale answer can only mislead this refusal and never the send.
+			state, err := s.protection.ProtectionOf(ctx, req.From, id, "")
 			if err != nil {
 				continue
 			}

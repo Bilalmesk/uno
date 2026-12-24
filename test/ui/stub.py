@@ -124,18 +124,6 @@ def publish(name, payload):
 
 PINNED_MESSAGE_ID = 305
 
-# The photo placeholder: one channel photo that carries Telegram's stripped
-# preview and one that does not, so a test can show the placeholder is the photo
-# when there is one and an honest empty box when there is not. The bytes are a
-# real 16 by 10 JPEG, which is the shape a stripped preview has: enough for a
-# browser to decode and blur, nothing anyone would look at directly.
-MINI_JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAKABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCokPtUyQ+1SJUyVomRTmz/2Q=="
-PLACEHOLDER_MESSAGES = MESSAGES[:2] + [
-  {**msg(511, now-40, "", kind="photo",
-         mj='{"w": 320, "h": 200, "minithumb": "%s"}' % MINI_JPEG)},
-  msg(512, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'),
-]
-
 MESSAGES = [
   msg(401, now-7200, "did the login flow finally work with the two-step password?"),
   # A custom emoji reaction is a document, not an emoji, and its id is wider
@@ -168,6 +156,18 @@ MESSAGES = [
 
 # The quote jump's fixture: a long history served in pages, a reply whose
 # original sits two pages back, and a reply whose original does not exist at all.
+# The photo placeholder: one channel photo that carries Telegram's stripped
+# preview and one that does not, so a test can show the placeholder is the photo
+# when there is one and an honest empty box when there is not. The bytes are a
+# real 16 by 10 JPEG, which is the shape a stripped preview has: enough for a
+# browser to decode and blur, nothing anyone would look at directly.
+MINI_JPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAKABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCokPtUyQ+1SJUyVomRTmz/2Q=="
+PLACEHOLDER_MESSAGES = MESSAGES[:2] + [
+  {**msg(511, now-40, "", kind="photo",
+         mj='{"w": 320, "h": 200, "minithumb": "%s"}' % MINI_JPEG)},
+  msg(512, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'),
+]
+
 PAGED = [msg(i, now - (500 - i) * 60, "history line %d" % i, out=(i % 3 == 0)) for i in range(300, 421)]
 PAGED.append({**msg(421, now - 5, "that quote is old", sender="user:1"), "reply_to": 305})
 PAGED.append({**msg(422, now - 4, "that quote is gone", sender="user:1"), "reply_to": 999})

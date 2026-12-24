@@ -631,6 +631,10 @@ run node test/ui/settings-shortcuts.js
 # Self-contained: it serves web/static itself. The About box names the build the
 # shell stamped into itself, not the core's "dev", and a page with no stamp, an
 # unknown stamp or a commit without a date each fall back the way they should.
+# Self-contained: it serves web/static itself. The tray menu is our own window,
+# so its order, keyboard, remembered state and both languages are asserted here
+# rather than left to a Windows runner that can only photograph a native popup.
+run node test/ui/tray-menu.js
 run node test/ui/build-stamp.js
 # Self-contained: it serves web/static itself. A voice note recorded in a chat
 # reaches the upload API addressed to that chat, a note is never posted into a

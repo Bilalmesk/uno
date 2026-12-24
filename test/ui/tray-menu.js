@@ -4,9 +4,34 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
+// Self-contained like chat-typeahead.js: it serves web/static itself, so the
+// interface runner needs no stub and no fixed port for it.
+function serveStatic() {
+  const http = require('http');
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..', '..', 'web', 'static');
+  const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml' };
+  const server = http.createServer((request, response) => {
+    const name = decodeURIComponent((request.url || '/').split('?')[0]);
+    const file = path.join(root, name === '/' ? 'index.html' : name);
+    if (!file.startsWith(root)) { response.writeHead(403).end(); return; }
+    fs.readFile(file, (error, body) => {
+      if (error) { response.writeHead(404).end(); return; }
+      response.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+      response.end(body);
+    });
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+
 async function run() {
-  const base = process.argv[2];
-  if (!base) throw Error('Pass the URL of a static server for web/static');
+  let server = null;
+  let base = process.argv[2];
+  if (!base) {
+    server = await serveStatic();
+    base = `http://127.0.0.1:${server.address().port}/`;
+  }
   const token = 'ab'.repeat(16);
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true,
@@ -84,6 +109,9 @@ async function run() {
 
     assert.deepEqual(issues, []);
     console.log('Tray menu: order, the shell-supplied state, arrows/Home/End/Enter, Escape, click, Arabic labels and a 320px fit');
-  } finally { await browser.close(); }
+  } finally {
+    await browser.close();
+    if (server) await new Promise(resolve => server.close(resolve));
+  }
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });

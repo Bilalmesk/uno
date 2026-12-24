@@ -8,6 +8,12 @@ they do not survive a new webview, which arrives with the defaults. So the thing
 that matters is how many webviews are created and whether the one that is
 created gets the policy.
 
+The window is created hidden and shown once the policy is on. That is what makes
+the order safe: the page still begins loading inside build(), but until the
+window is shown there is nobody to press a key at it. Moving the load itself was
+tried and reverted - the installed app came up with no page at all, and the
+Windows job said so ("the page never reached the shell with its token").
+
 What this cannot see: a reordering that moves the policy into a different
 function called late, and a navigation that happens somewhere the text does not
 show. The Windows keystroke test is what would cover those.
@@ -25,12 +31,14 @@ CONSTRUCT = re.compile(r"WebViewBuilder::new\(\)")
 BUILD = re.compile(r"\.build\(&window\)")
 POLICY_CALL = re.compile(r"^\s*install_desktop_policy\(&webview\);\s*$", re.M)
 SHOWN = re.compile(r"set_visible\(true\)")
-LOAD = re.compile(r"\.load_url\(|with_url\(")
+LOAD = re.compile(r"\.load_url\(")
 SWITCHES = [
     ("the context menu", "SetAreDefaultContextMenusEnabled", re.compile(r"SetAreDefaultContextMenusEnabled\(false\)")),
     ("the browser keys", "SetAreBrowserAcceleratorKeysEnabled", re.compile(r"SetAreBrowserAcceleratorKeysEnabled\(false\)")),
 ]
 CFG = re.compile(r"^\s*#\[cfg\(")
+HIDDEN = re.compile(r"\.with_visible\(false\)")
+VISIBLE_FROM_CREATION = re.compile(r"\.with_visible\(true\)")
 
 
 def line_of(text, index):
@@ -84,19 +92,21 @@ def check(source):
             )
 
     loads = list(LOAD.finditer(source))
-    builder_load = [m for m in loads if m.group(0).startswith("with_url")]
-    if builder_load:
-        problems.append(
-            f"the page is loaded from the builder (line {line_of(source, builder_load[0].start())}), "
-            "so it begins loading before the policy is installed"
-        )
-    elif loads and calls:
+    if loads and calls:
         first = loads[0]
         if calls[0].start() > first.start():
             problems.append(
                 f"the page is loaded at line {line_of(source, first.start())}, before the policy is installed "
                 f"at line {line_of(source, calls[0].start())}"
             )
+
+    if VISIBLE_FROM_CREATION.search(source):
+        problems.append("the window is created visible: it can take a key before the policy is installed")
+    elif not HIDDEN.search(source):
+        problems.append(
+            "the window is not created hidden: it is visible from creation, so a key can reach the page "
+            "before the policy is installed"
+        )
 
     for what, call_name, pattern in SWITCHES:
         found = pattern.search(source)
@@ -125,10 +135,8 @@ def mutations(source):
     yield "the policy installed after the window is shown", re.sub(
         r"(set_visible\(true\);)", r"\1\n    install_desktop_policy(&webview);", source, count=1
     ).replace("    install_desktop_policy(&webview);\n", "", 1)
-    yield "the page loaded before the policy is installed", source.replace(
-        '        .expect("webview");',
-        '        .expect("webview");\n    let _ = webview.load_url("uno://localhost/index.html");',
-        1,
+    yield "the window visible from creation", source.replace(
+        "        .with_visible(false)\n", "", 1
     )
     yield "the keys switch behind a cfg", source.replace(
         "        if let Err(err) = third.SetAreBrowserAcceleratorKeysEnabled(false) {",

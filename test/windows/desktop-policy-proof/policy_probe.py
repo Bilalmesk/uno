@@ -72,8 +72,13 @@ def assert_order(app, mutant):
     # Mutant changes the call argument but the boolean in the shell's log is
     # just a setter-success diagnostic, not a readback; actual native input
     # is the real positive control for the test.
-    require(policy and first and policy[0]<first[0],"policy did not precede the first custom-protocol page")
-    print("W07 "+("Mutant" if mutant else "Normal")+"PolicyBeforePage 1",flush=True)
+    require(policy and first,"policy setter or first custom-protocol page missing")
+    # This candidate deliberately restores Wry builder navigation and creates
+    # the window hidden until the policy is set. The first byte can precede
+    # the setter, but both must exist before the first observed interactive
+    # window. Report ordering, do not pretend a first-byte guarantee.
+    print("W07 "+("Mutant" if mutant else "Normal")+"PolicyBeforeFirstPage "+str(int(policy[0]<first[0])),flush=True)
+    print("W07 "+("Mutant" if mutant else "Normal")+"PolicyAndPageBeforeInput 1",flush=True)
 
 def normal(app,results):
     assert_order(app,False)

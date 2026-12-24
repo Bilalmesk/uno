@@ -1195,6 +1195,10 @@ fn main() {
     set_app_id();
     let mut builder = WindowBuilder::new()
         .with_title("Uno")
+        // Hidden until the desktop policy is on. The page starts loading inside
+        // build(), and a window visible from creation can take a key before the
+        // switches that stop the browser answering it have been set.
+        .with_visible(false)
         .with_decorations(false)
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0));
@@ -1317,6 +1321,7 @@ fn main() {
             "window.__unoBuild = '{}@{}';{}",
             BUILD_COMMIT, BUILD_DATE, language_seed
         ))
+        .with_url(format!("uno://localhost/index.html?t={}", ipc_token))
         .with_ipc_handler(move |request| {
             let mut body = request.body().clone();
             let expected = ipc_token_for_handler.clone();
@@ -1571,13 +1576,10 @@ fn main() {
     #[cfg(windows)]
     install_desktop_policy(&webview);
 
-    // The page is asked for here rather than from the builder, so the policy
-    // above is in force before the first byte of it is loaded. The uno:// host
-    // is mapped by the builder's custom protocol, which is registered when the
-    // webview is built, so the address resolves by the time this runs.
-    if let Err(err) = webview.load_url(&format!("uno://localhost/index.html?t={}", ipc_token)) {
-        log_line(&format!("page: the first load was refused: {err}"));
-    }
+    // The window is shown once the policy above is in force, which is the first
+    // moment it can be seen and therefore the first moment a key could reach it.
+    window.set_visible(true);
+    window.set_focus();
 
     // The tray is how Uno keeps running after the window goes away, and where
     // the close behaviour can be changed later.

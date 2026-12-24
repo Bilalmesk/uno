@@ -1,0 +1,34 @@
+name: Native redesign matrix (proof only)
+on:
+  push:
+    branches: [dot/native-redesign-matrix-proof]
+permissions:
+  contents: read
+jobs:
+  native-layout:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Build probe-only shell and run native layout matrix
+        shell: pwsh
+        run: |
+          python -m py_compile test/windows/layout-probe/layout_probe.py
+          if ($LASTEXITCODE -ne 0) { throw 'layout fixture syntax failed' }
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-layout-proof
+          if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
+          python test/windows/layout-probe/layout_probe.py --root $PWD --shell (Join-Path $PWD 'target-layout-proof/release/uno-shell.exe') --sha ${{ github.sha }} --out out/native-layout
+          if ($LASTEXITCODE -ne 0) { throw 'native layout matrix did not finish' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-layout-proof
+          path: out/native-layout/
+          if-no-files-found: warn
+          retention-days: 7

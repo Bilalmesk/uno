@@ -123,6 +123,41 @@ const row = (id, key = GROUP, floor = 600) => ({
     assert.equal(boundary.aboveIsMessage, true, 'the boundary has the last read message above it');
     assert.equal(boundary.aboveVisible, true, 'that message is on screen, so the landing starts with context');
 
+    // The date and unread separators share a single layout rule. Keep the
+    // old effective cascade (including the rounded hover backing), not the
+    // obsolete pill geometry that the later rules had already overridden.
+    const dividerStyle = await page.evaluate(() => {
+      const rules = [...document.styleSheets].flatMap(sheet => {
+        try { return [...sheet.cssRules]; } catch { return []; }
+      });
+      const count = selector => rules.filter(rule => rule.selectorText === selector).length;
+      const measure = divider => {
+        const row = getComputedStyle(divider);
+        const label = getComputedStyle(divider.querySelector('span'));
+        return {
+          geometry: [row.display, row.alignItems, row.justifyContent, row.columnGap,
+            row.marginTop, row.marginBottom, row.alignSelf],
+          label: [label.paddingTop, label.paddingInlineStart, label.paddingInlineEnd,
+            label.borderTopWidth, label.borderTopLeftRadius, label.fontSize, label.whiteSpace],
+          lines: [getComputedStyle(divider, '::before').height, getComputedStyle(divider, '::after').height],
+        };
+      };
+      const date = document.querySelector('#messages .divider:not(.unread)');
+      return {
+        ruleCounts: [count('.divider'), count('.divider span')],
+        unread: measure(document.querySelector('#messages .divider.unread')),
+        date: date ? measure(date) : null,
+      };
+    });
+    assert.deepEqual(dividerStyle.ruleCounts, [1, 1], 'one authoritative rule per separator selector');
+    const separatorGeometry = {
+      geometry: ['flex', 'center', 'center', '10px', '16px', '12px', 'stretch'],
+      label: ['0px', '8px', '8px', '0px', '99px', '11.5px', 'nowrap'],
+      lines: ['1px', '1px'],
+    };
+    assert.deepEqual(dividerStyle.unread, separatorGeometry, 'unread divider keeps its effective spacing and hover backing');
+    assert.deepEqual(dividerStyle.date, separatorGeometry, 'date divider shares the same effective geometry');
+
     // Enter sends from the landing, not only from the bottom of the chat.
     await page.click('#composer');
     await page.type('#composer', 'answering from the landing');

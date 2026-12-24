@@ -2888,31 +2888,9 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 	if !ok {
 		return nil
 	}
-	// An edit replaces the text on the row. When keeping edits is on, the text
-	// that is about to be replaced is recorded first, so the version the server
-	// overwrote can still be read.
-	if m.Keep().KeepEdits {
-		// The row decides whether this message may carry a version at all:
-		// protected, timed, deleted and hidden edits are answered there, and the
-		// incoming copy's own timer is the last piece. A version recorded for a
-		// message that may not have one is a version the API would have to take
-		// back out again.
-		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message &&
-			m.st.MayKeepVersion(prev) && msg.TTLPeriod == 0 {
-			// The version is recorded before the row is replaced, and a failure
-			// is reported rather than discarded: a message that is not updated
-			// because its history could not be written is worse than one whose
-			// history is short by a version. SupersedeMessage retries a write
-			// that lost to another writer, so this line only sees a real fault.
-			// The error itself is not printed: this line may only carry a fixed
-			// sentence, a number and a peer key, and the store's failure is
-			// already described by the sentence. What matters here is that the
-			// failure is not silent.
-			if err := m.st.SupersedeMessage(key, msg.ID, prev.Text, time.Now().Unix()); err != nil {
-				log.Printf("uno: message %d in %s: the version this edit replaced was not kept", msg.ID, key)
-			}
-		}
-	}
+	// An edit replaces the text on the row, and the store records the wording it
+	// replaced in the same write - only when that write is the one that wins, so
+	// a stale revision records nothing. There is nothing to do here.
 	sm := m.messageForCache(key, msg)
 	removed, writeErr := m.st.UpsertMessageWithRemoval(sm)
 	if writeErr != nil {

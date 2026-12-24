@@ -2782,8 +2782,8 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
    what the message says now. The colour is the one the bubble already uses for
    small text beside it: #a2acb4 on the green outgoing bubble was 2.31:1, which
    is the part he called almost unreadable, and #316b34 on the same green is
-   3.85:1 at this opacity. */
-.superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--bubble-in-time, var(--muted)); text-decoration: line-through; opacity: .8; }
+   5.89:1 at full strength. */
+.superseded { display: block; margin-top: 4px; font-size: 12px; color: var(--bubble-in-time, var(--muted)); text-decoration: line-through; }
 .msg.out .superseded { color: var(--bubble-out-time, var(--bubble-out-meta, rgba(255, 255, 255, .72))); }
 /* The versions before the one on screen, when there is more than one: the
    bubble keeps its size and the list is one click away. */

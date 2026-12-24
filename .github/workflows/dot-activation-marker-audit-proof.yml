@@ -17,5 +17,5 @@ jobs:
       - name: Exact base and candidate frozen workflow comparison
         run: |
           git fetch --no-tags --depth=1 origin 0a3af5f79e1c80947fc54d61211f0c1d294e64b1
-          git fetch --no-tags --depth=1 origin c7be6931046c5be19dc10c3366b7bc257a3fd579
-          python test/windows/close-prompt/audit.py . 0a3af5f79e1c80947fc54d61211f0c1d294e64b1 c7be6931046c5be19dc10c3366b7bc257a3fd579 --workflow-only
+          git fetch --no-tags --depth=1 origin 8becd2e85ded1688f7c814a70101fd3d5120d722
+          python test/windows/close-prompt/audit.py . 0a3af5f79e1c80947fc54d61211f0c1d294e64b1 8becd2e85ded1688f7c814a70101fd3d5120d722 --workflow-only

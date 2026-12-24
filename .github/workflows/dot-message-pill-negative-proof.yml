@@ -1,0 +1,67 @@
+name: Message pill clipped-edge mutation proof (test only)
+on:
+  push:
+    branches: [dot/message-pill-negative-proof]
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser driver
+        run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Positive candidate and exact old-product red control
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          BASE: '1b5bfb8c8a123c3569e0aff14d5e811175e34577'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          pid=
+          cleanup() {
+            if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          start_fixture() {
+            rm -f "$tmp/ready"
+            UNO_UI_FIXTURE_READY="$tmp/ready" python3 test/ui/stub.py 8907 app >"$tmp/fixture.log" 2>&1 &
+            pid=$!
+            for n in {1..100}; do
+              kill -0 "$pid"
+              if [ -f "$tmp/ready" ] && [ "$(cat "$tmp/ready")" = "$pid 8907" ]; then break; fi
+              sleep .1
+            done
+            test "$(cat "$tmp/ready")" = "$pid 8907"
+          }
+          start_fixture
+          node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1 | tee "$tmp/positive.log"
+          grep -F 'en text action pill fits clipped scrollport for pointer, focus and scroll' "$tmp/positive.log"
+          grep -F 'ar text action pill fits clipped scrollport for pointer, focus and scroll' "$tmp/positive.log"
+          kill "$pid"
+          wait "$pid" 2>/dev/null || true
+          pid=
+          # Restore only the two product files from the exact old base;
+          # retain the new regression harness and all synthetic fixtures.
+          git show "$BASE:web/static/app.css" > web/static/app.css
+          git show "$BASE:web/static/app.js" > web/static/app.js
+          test "$(git diff --name-only | sort)" = "$(printf 'web/static/app.css\nweb/static/app.js')"
+          start_fixture
+          set +e
+          node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1 >"$tmp/negative.log" 2>&1
+          code=$?
+          set -e
+          cat "$tmp/negative.log"
+          test "$code" -ne 0
+          grep -F 'PILL_EDGE_CONTROL_TIMEOUT en atEdge=true' "$tmp/negative.log"
+          grep -F '"shifted":false' "$tmp/negative.log"
+          echo 'PROOF: exact old product fails the clipped-edge assertion; candidate passes English and Arabic.'

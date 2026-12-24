@@ -212,7 +212,19 @@ async function testLanguage(context, root, lang, width, height) {
         b.left >= left - 0.5 && b.right <= left + history.clientWidth + 0.5 &&
         (atEdge ? shifted && bubble.top <= top + 9 && b.top > bubble.top :
           !shifted && Math.abs(b.top - bubble.top + 24) < 3);
-    }, { timeout: 5000 }, textPill, edge);
+    }, { timeout: 5000 }, textPill, edge).catch(async error => {
+      const geometry = await page.$eval(textPill, pill => {
+        const box = document.querySelector('#messages');
+        const viewport = box.getBoundingClientRect();
+        const b = pill.getBoundingClientRect();
+        const bubble = pill.parentElement.getBoundingClientRect();
+        return {
+          viewport: [viewport.top, viewport.bottom], pill: [b.top, b.bottom],
+          bubble: [bubble.top, bubble.bottom], shifted: !!pill.style.getPropertyValue('--action-top'),
+        };
+      });
+      throw new Error('PILL_EDGE_CONTROL_TIMEOUT ' + lang + ' atEdge=' + edge + ' ' + JSON.stringify(geometry));
+    });
     const hit = await page.$eval(textMenu, (button, wantFocus) => {
       const b = button.getBoundingClientRect();
       return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('button') === button &&

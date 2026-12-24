@@ -1735,6 +1735,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .alert-modal-body { display: flex; gap: 14px; align-items: flex-start; padding: 20px 20px 6px; }
 .alert-modal-icon { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgb(226 74 74 / 16%); color: #ef5b5b; }
 .alert-modal-body p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The same dialog carries the message details, which are information rather
+   than a warning: no red mark, and no mark at all where there is nothing to
+   warn about. */
+.alert-modal.info .alert-modal-icon { display: none; }
 .alert-modal-ok { display: block; margin: 8px 20px 18px auto; padding: 7px 22px; }
 .chat-invite::backdrop { background: rgb(0 0 0 / 58%); }
 .chat-invite-body { align-items: start; gap: 8px; padding: clamp(16px, 5vw, 26px); }

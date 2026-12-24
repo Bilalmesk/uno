@@ -1,0 +1,36 @@
+name: Native WebView2 synthetic call lifecycle (proof only)
+on:
+  push:
+    branches: [dot/native-call-lifecycle-proof]
+permissions:
+  contents: read
+jobs:
+  native-call:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Parse proof-only fixture
+        run: python -m py_compile test/windows/call-probe/call_probe.py
+      - name: Build instrumented shell and run synthetic lifecycle
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-call-proof
+          if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
+          python test/windows/call-probe/call_probe.py --root $PWD --shell (Join-Path $PWD 'target-call-proof/release/uno-shell.exe') --shell-sha ${{ github.sha }} --out out/native-call --execute
+          if ($LASTEXITCODE -ne 0) { throw 'native synthetic call proof failed' }
+          $result = Get-Content out/native-call/call-proof.json -Raw | ConvertFrom-Json
+          if (-not $result.complete) { throw 'proof missing terminal marker' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-call-proof
+          path: out/native-call/call-proof.json
+          if-no-files-found: warn
+          retention-days: 7

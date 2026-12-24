@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -19,8 +20,9 @@ import (
 )
 
 type request struct {
-	ID   int64  `json:"id"`
-	Path string `json:"path"`
+	ID   int64           `json:"id"`
+	Path string          `json:"path"`
+	Body json.RawMessage `json:"body"`
 }
 
 func main() {
@@ -30,12 +32,15 @@ func main() {
 	}
 	now := time.Now().Unix()
 	out := bufio.NewWriter(os.Stdout)
-	send := func(id int64, body any) {
-		raw, _ := json.Marshal(map[string]any{"id": id, "status": 200, "body": body})
+	reply := func(id int64, status int, body any) {
+		raw, _ := json.Marshal(map[string]any{"id": id, "status": status, "body": body})
 		out.Write(raw)
 		out.WriteByte('\n')
 		out.Flush()
 	}
+	send := func(id int64, body any) { reply(id, 200, body) }
+	callProbe := os.Getenv("UNO_STUB_CALL_PROBE") == "1"
+	dials := 0
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
@@ -45,9 +50,45 @@ func main() {
 		}
 		switch strings.SplitN(r.Path, "?", 2)[0] {
 		case "/api/state":
-			send(r.ID, map[string]any{"state": "ready", "configured": true, "has_api_id": true,
+			state := map[string]any{"state": "ready", "configured": true, "has_api_id": true,
 				"device_name": "Uno Desktop",
-				"self": map[string]any{"id": 1, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk"}})
+				"self": map[string]any{"id": 1, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk"}}
+			if callProbe {
+				// A deliberately different dummy account and synthetic
+				// capabilities. There is no Telegram client in this process.
+				state["self"] = map[string]any{"id": 99, "first_name": "Fixture"}
+				state["caps"] = map[string]bool{"outgoing_calls": true}
+			}
+			send(r.ID, state)
+		case "/api/call":
+			if !callProbe {
+				reply(r.ID, 403, map[string]any{"error": "fixture refuses calls"})
+				continue
+			}
+			var body struct {
+				ID      string `json:"id"`
+				Peer    string `json:"peer"`
+				Account string `json:"account"`
+				Offer   string `json:"offer"`
+				Video   *bool  `json:"video"`
+			}
+			valid := json.Unmarshal(r.Body, &body) == nil && body.Video != nil
+			video := valid && *body.Video
+			dials++
+			// Only fixed fixture assertions, never SDP, ICE, IDs or user data.
+			// Always refuse; never contact Telegram or a remote peer.
+			evidence, _ := json.Marshal(map[string]bool{
+				"valid":        valid && len(body.ID) == 36 && body.Peer == "user:1" && body.Account == "99",
+				"video":        video,
+				"audioOffer":   strings.Count(body.Offer, "m=audio ") == 1,
+				"videoOffer":   strings.Count(body.Offer, "m=video ") == 1,
+				"noCandidates": !strings.Contains(body.Offer, "a=candidate:"),
+			})
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("call-probe-dial-%02d.json", dials)), evidence, 0o600); err != nil {
+				reply(r.ID, 500, map[string]any{"error": "fixture could not record request"})
+				continue
+			}
+			reply(r.ID, 403, map[string]any{"error": "synthetic call refusal"})
 		case "/api/dialogs":
 			send(r.ID, map[string]any{"dialogs": dialogs(now)})
 		case "/api/messages":

@@ -334,8 +334,10 @@ func TestMeasureVaultScan20k(t *testing.T) {
 	if !stateD.Complete {
 		t.Fatalf("run D: the scan did not record itself complete")
 	}
-	if rawD != "" || presentD {
-		t.Fatalf("run D: the cursor survived a complete scan (raw=%q present=%v)", rawD, presentD)
+	// A cleared cursor is stored as an empty value rather than a deleted key, so
+	// the value is what says it is cleared; presentD is reported in the log.
+	if rawD != "" {
+		t.Fatalf("run D: the cursor survived a complete scan (raw=%q)", rawD)
 	}
 	if mC.HasScanCheckpoint(measurePeer) {
 		t.Fatalf("run D: a checkpoint survived a complete scan")

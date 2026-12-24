@@ -60,9 +60,8 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
         dividerOnScreen,
         lastOnScreen: [...box.querySelectorAll('.msg[data-id]')].some((row) =>
           Number(row.dataset.id) === 640 && row.getBoundingClientRect().top < boxRect.bottom),
-        contextLabel: document.querySelector('#search-context-label')?.textContent,
-        contextVisible: !document.querySelector('#search-context')?.hidden,
-        latestLabel: document.querySelector('#search-latest')?.textContent,
+        contextVisible: !document.querySelector('#jump')?.hidden,
+        latestLabel: document.querySelector('#jump-label')?.textContent,
         count: ids.length, oldest: Math.min(...ids), newest: Math.max(...ids),
       };
     });
@@ -73,8 +72,10 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     assert.equal(landed.dividerBeforeUnread, 601, 'the unread divider leads the first unseen message');
     assert.equal(landed.dividerOnScreen, true, 'the divider is on screen, not scrolled off above');
     assert.equal(landed.lastOnScreen, false, 'the bottom of the chat is not on screen');
-    assert.equal(landed.contextLabel, 'First unread message');
-    assert.equal(landed.contextVisible, true, 'the context bar says where the reader is');
+    // The landing names the line with the divider and offers the way out in the
+    // button above the composer. The strip that repeated both is gone: it read
+    // as a second control for the same thing.
+    assert.equal(landed.contextVisible, true, 'the way back is offered while the landing is up in history');
     assert.equal(landed.latestLabel, 'Back to latest');
     // The production bounded around window: radius 20 around 601.
     assert.equal(landed.count, 41, `the land is the bounded 41-row window, got ${landed.count}`);
@@ -168,9 +169,9 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
       const st = await (await fetch('/api/_stats')).json();
       return st.full_reads.length >= 1;
     }, { timeout: 8000, polling: 300 });
-    await page.waitForFunction(() => document.querySelector('#search-context')?.hidden === true,
+    await page.waitForFunction(() => document.querySelector('#jump')?.hidden === true,
       { timeout: 4000, polling: 200 });
-    assert.equal(await page.$eval('#search-context', (el) => el.hidden), true, 'the unread context bar closes at the bottom');
+    assert.equal(await page.$eval('#jump', (el) => el.hidden), true, 'the unread context bar closes at the bottom');
     assert.equal(errors.length, 0, 'no page errors: ' + errors.join(' | '));
     await page.close();
 
@@ -179,14 +180,20 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const backErrors = [];
     back.on('pageerror', (err) => backErrors.push(err.message));
     await openJump(back);
-    const beforeBack = await stats(back);
-    await back.click('#search-latest');
-    await back.waitForFunction(async (n) => {
-      const st = await (await fetch('/api/_stats')).json();
-      return st.message_requests.length > n &&
-        st.message_requests.slice(n).some((r) => !r.around && !r.before && !r.after && r.limit === 50);
-    }, { timeout: 6000, polling: 200 }, beforeBack.message_requests.length);
-    await back.waitForFunction(() => document.querySelector('#search-context')?.hidden === true,
+    // The bubble is a scroll to the newest message, not a fresh window: it
+    // walks down from the landing through the pages that follow it, which is
+    // what the reader sees, so wait for the newest row to be in the list and on
+    // screen rather than for one request of a particular shape.
+    await back.click('#jump');
+    await back.waitForFunction(() => {
+      const box = document.querySelector('#messages');
+      const rows = [...box.querySelectorAll('.msg[data-id]')];
+      if (!rows.length) return false;
+      const last = rows[rows.length - 1];
+      return Number(last.dataset.id) === 640 &&
+        last.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom + 4;
+    }, { timeout: 10000, polling: 200 });
+    await back.waitForFunction(() => document.querySelector('#jump')?.hidden === true,
       { timeout: 4000, polling: 200 });
     await new Promise((r) => setTimeout(r, 500));
     const latestView = await back.evaluate(() => {
@@ -196,7 +203,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
       return {
         newest: rows.length ? Math.max(...rows.map((r) => Number(r.dataset.id))) : 0,
         newestOnScreen: !!rows.length && rows[rows.length - 1].getBoundingClientRect().bottom <= boxRect.bottom + 4,
-        contextHidden: document.querySelector('#search-context')?.hidden === true,
+        contextHidden: document.querySelector('#jump')?.hidden === true,
       };
     });
     assert.equal(latestView.newest, 640, `Back to latest shows the newest messages, newest ${latestView.newest}`);
@@ -224,7 +231,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const arrival = await arr.evaluate(() => ({
       unread: state.dialogs.find((d) => d.peer.key === 'user:2')?.dialog?.unread,
       has: state.messages.some((m) => m.msg_id === 641),
-      contextVisible: !document.querySelector('#search-context')?.hidden,
+      contextVisible: !document.querySelector('#jump')?.hidden,
     }));
     assert.equal(arrival.unread, 7, 'an arrival in the historical view counts on the badge');
     assert.equal(arrival.has, true, 'an arrival in the historical view is kept in the list');
@@ -259,7 +266,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     const fallback = await gone.evaluate(() => ({
       failed: !!document.querySelector('#messages .hit-empty-failed'),
       rows: document.querySelectorAll('#messages .msg[data-id]').length,
-      contextHidden: document.querySelector('#search-context')?.hidden === true,
+      contextHidden: document.querySelector('#jump')?.hidden === true,
     }));
     assert.equal(saw404, true, 'the test served the 404 anchor');
     assert.equal(fallback.failed, false, 'a cache 404 on the anchor does not show an error');
@@ -399,10 +406,10 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     ]);
     await channel.waitForSelector('#chat-retry', { visible: true });
     assert.deepEqual(missingRequests, ['501', '501'], 'a missing row in a 200 response retains the retry');
-    assert.equal(await channel.$eval('#search-context', (el) => el.hidden), false, 'unread context remains available');
+    assert.equal(await channel.$eval('#jump', (el) => el.hidden), false, 'unread context remains available');
     assert.deepEqual(channelReads, [], 'unresolved boundary cannot advance a read');
 
-    await channel.click('#search-latest');
+    await channel.click('#jump');
     await channel.waitForSelector('#messages .msg[data-id="801"]');
     await new Promise((r) => setTimeout(r, 250));
     assert.equal(await channelBadge(804), '99+', 'explicit latest navigation still preserves the unread badge');
@@ -463,7 +470,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     });
     await channel.waitForSelector('#messages .msg[data-id="502"]', { visible: true });
     assert.equal(await channel.$('#chat-retry'), null, 'a boundary already read opens the chat, not the failure screen');
-    assert.equal(await channel.$eval('#search-context', (el) => el.hidden), false, 'the unread context stays open');
+    assert.equal(await channel.$eval('#jump', (el) => el.hidden), false, 'the unread context stays open');
     assert.equal(dialogsSnapshots, beforeMeta,
       'the cursor moved in place: a dialogs snapshot here would rebuild the row and orphan the jump');
 
@@ -476,7 +483,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await answerHeld('channel:812', 0, 404, { error: 'that message is no longer in the cache' });
     await channel.waitForSelector('#messages .msg[data-id="801"]', { visible: true });
     assert.equal(await channel.$('#chat-retry'), null, 'a boundary fully behind the cursor opens the newest messages');
-    assert.equal(await channel.$eval('#search-context', (el) => el.hidden), true, 'and the unread context closes');
+    assert.equal(await channel.$eval('#jump', (el) => el.hidden), true, 'and the unread context closes');
     assert.equal(heldJump['channel:812'].length, 1, 'the newest page is asked for without an anchor');
     for (let i = 0; i < 60 && shapeReads.length < 1; i++) await new Promise((r) => setTimeout(r, 100));
     assert.equal(shapeReads.length, 1, `the read is confirmed once: ${JSON.stringify(shapeReads)}`);
@@ -517,7 +524,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
       }
     });
     const retryButton = '#retry-channel-read';
-    const contextOpen = () => channel.$eval('#search-context', (el) => !el.hidden);
+    const contextOpen = () => channel.$eval('#jump', (el) => !el.hidden);
     const waitForReadStatus = (message) => channel.waitForFunction((expected) =>
       document.querySelector('#channel-read-status')?.textContent === expected, { timeout: 8000 }, message);
     const respondRead = (status) => heldFinalReads.shift().respond({

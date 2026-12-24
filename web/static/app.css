@@ -120,7 +120,7 @@
   --deleted-foreground: #f0a24a;
   --deleted-background: rgba(240, 162, 74, .10);
   --deleted-border: rgba(240, 162, 74, .50);
-}
+  --accent-foreground: #12131a;}
 
 /* This palette's quoted text, and only this one: it sits in its own block so a
    theme that inherits the rest of the default palette still gets its own value.
@@ -196,7 +196,7 @@
   --deleted-foreground: #71450f;
   --deleted-background: rgba(240, 162, 74, .14);
   --deleted-border: rgba(240, 162, 74, .55);
-}
+  --accent-foreground: #12131a;}
 
 [data-theme="uno"],
 [data-theme="midnight"] {
@@ -237,7 +237,7 @@
   --fill-3: rgba(255, 255, 255, 0.14);
   --code-surface: rgba(0, 0, 0, 0.35);
   --text-dim: var(--muted);
-}
+  --accent-foreground: #12131a;}
 
 [data-theme="graphite"] {
   color-scheme: dark;
@@ -286,7 +286,7 @@
   --reaction-mine-fg: #ffd9b0;
   --reaction-mine-bg: rgba(255, 159, 67, .18);
   --reaction-mine-border: rgba(255, 159, 67, .42);
-}
+  --accent-foreground: #12131a;}
 
 /* Opt-in color themes. Existing theme IDs and the default stay unchanged. */
 [data-theme="parchment"] {
@@ -1002,7 +1002,7 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row-preview { margin-top: 3px; font-size: 12.8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .row-time { font-size: 11.5px; color: var(--text-meta); display: inline-flex; align-items: center; gap: 4px; }
-.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
+.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--accent-foreground, #fff); font-size: 11.5px; font-weight: 600; display: grid; place-items: center; }
 /* One-click way to move a chat into or out of the archive. Hidden until the
    row is hovered or focused on pointer devices, always reachable on touch. */
 .row-archive {
@@ -1173,7 +1173,15 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .icon-btn:hover { background: var(--panel); color: var(--text); }
 .icon-btn.small { width: 26px; height: 26px; font-size: 16px; }
 
-.messages { flex: 1; min-height: 0; overflow-y: auto; background: var(--chat-bg, var(--bg)); padding: 22px 22px 10px; display: flex; flex-direction: column; gap: 2px; }
+.messages {
+  flex: 1; min-height: 0; overflow-y: auto; background: var(--chat-bg, var(--bg));
+  /* The list runs all the way down to the composer, so the end of its content
+     needs the room the composer takes. Padding inside the scroller paints
+     nothing and reserves nothing outside it, and it keeps the last message
+     whole above the composer instead of cut by its edge. */
+  padding: 22px 22px calc(var(--composer-h, 60px) + 8px);
+  display: flex; flex-direction: column; gap: 2px;
+}
 .messages::-webkit-scrollbar { width: 8px; }
 .load-more { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 14px; }
 
@@ -1443,8 +1451,35 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    app.js measures the top edge of whatever is below the list and sets it, so a
    grown composer cannot cover the button and a hidden one cannot let it float
    down over the bar underneath. */
-.jump { position: absolute; inset-inline-end: 26px; bottom: 96px; width: 38px; height: 38px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); display: grid; place-items: center; box-shadow: var(--shadow); transition: background .15s, color .15s, border-color .15s; }
+/* Back to latest is its own control above the composer, not something floating
+   over the history and not part of the unread divider: it carries the count of
+   what is waiting below, and it exists only while the reader is scrolled away. */
+.composer { flex-wrap: wrap; }
+/* The row exists only so the button can be its own size and centred: a flex
+   item forced onto its own line would otherwise stretch the pill across the
+   whole composer. */
+/* The bubble floats over the messages on its own. The row that holds it is out
+   of the composer's flow and above its top edge, so the composer keeps its
+   surface for the pill alone: no band of any colour sits behind the button in
+   either theme, and the button keeps only its own fill and shadow. */
+.jump-row {
+  position: absolute; inset-block-end: 100%; inset-inline: 0;
+  display: flex; justify-content: center; padding-block-end: 8px;
+  background: none; pointer-events: none;
+}
+.jump-row > .jump { pointer-events: auto; }
+.jump-row:has(> .jump[hidden]) { display: none; }
+.jump { display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 14px 6px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line);
+  color: var(--text-2); font: inherit; font-size: 12.5px; box-shadow: var(--shadow); cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s; }
+.jump svg { inline-size: 15px; block-size: 15px; }
 .jump:hover { background: var(--panel); border-color: var(--control-focus, var(--accent)); color: var(--text); }
+.jump-count { min-inline-size: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent);
+  /* White on the accent is unreadable in the mint and apricot palettes; every
+     palette names the foreground that belongs on its accent. */
+  color: var(--accent-foreground, #fff);
+  font-size: 11px; line-height: 18px; text-align: center; }
 
 .bot-link-start { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
 .bot-link-start[hidden] { display: none; }
@@ -2009,6 +2044,16 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
+/* The action pill sits on the bubble's top edge, and a divider's label sits on
+   the line just above it: on the first unread message the two can land in the
+   same place and the pill covers the label. The label is the thing that says
+   what the line means, so it steps to the other end of its line while that
+   row's controls are open - a hidden label left the line saying nothing, and
+   the space it had was still there. */
+#messages .divider:has(+ .msg:hover) span,
+#messages .divider:has(+ .msg:focus-within) span {
+  position: relative; z-index: 5; background: var(--chat-bg, var(--bg));
+}
 .msg-actions button { inline-size: 26px; block-size: 26px; border-radius: 8px; color: var(--text-2); display: grid; place-items: center; transition: background .12s ease, color .12s ease; }
 .msg-actions button svg { inline-size: 17px; block-size: 17px; }
 .msg-actions button:hover { background: var(--fill-2); color: var(--text); }
@@ -2051,7 +2096,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .msg:not(.out) .tick { display: none; }
 
 /* unread divider */
-.divider.unread span { background: var(--accent-soft); color: var(--accent); border-color: rgba(91,140,255,.35); }
+.divider.unread span { background: none; color: var(--accent); }
 
 /* The shortcode list answers ":smi" above the composer. It is a list, not a
    grid: every row is a name with the emoji it stands for, so the arrow keys and
@@ -2401,12 +2446,16 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   height: 1px;
   background: var(--popup-border);
 }
+/* One line with one small label on it. A pill in a box made the separator the
+   loudest thing in the conversation; the line is the separator and the label
+   only names it. */
 .divider span {
-  padding: 2px 10px;
-  border-radius: 10px;
-  background: var(--fill-1);
+  padding: 0 8px;
+  background: none;
+  border: 0;
   color: var(--text-dim, var(--text-2));
   font-size: 11.5px;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
@@ -3761,7 +3810,7 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   --deleted-foreground: #f0a24a;
   --deleted-background: rgba(240, 162, 74, 0.12);
   --deleted-border: rgba(240, 162, 74, 0.50);
-}
+  --accent-foreground: #12131a;}
 
 [data-theme="warm-light"] {
   color-scheme: light;
@@ -3814,7 +3863,7 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   --deleted-foreground: #8a4a00;
   --deleted-background: rgba(240, 162, 74, 0.14);
   --deleted-border: rgba(138, 74, 0, 0.40);
-}
+  --accent-foreground: #ffffff;}
 
 /* Warm Light's muted token is too faint for small, informative text on
    selected/hovered chat rows and on the conversation preview background. */

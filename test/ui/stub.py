@@ -723,10 +723,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
+            if MODE == 'app-protection-probe':
+                # The build's protection probe: the core tells the page this
+                # launch is one, and the page is expected to ask once.
+                return self._json({'state': STATE_READY, 'protection_probe': True})
             return self._json({'caps': {'voice': True},
              'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
              'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-protected': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-placeholder': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
+             'app-protection-probe': STATE_READY,
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
@@ -735,6 +740,9 @@ class H(http.server.SimpleHTTPRequestHandler):
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
+        if p == '/__probe/asked':
+            return self._json({'asked': len(STATS.get('protection_requests', [])),
+                               'details': STATS.get('protection_requests', [])})
         if p == '/api/dialogs':
             if MODE == 'app-calls':
                 # The chat's newest message is a call the user placed that
@@ -826,6 +834,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
             if MODE == 'app-protected':
+                msgs = list(PROTECTED_MESSAGES)
+            if MODE == 'app-protection-probe':
                 msgs = list(PROTECTED_MESSAGES)
             if MODE == 'app-placeholder':
                 msgs = list(PLACEHOLDER_MESSAGES)
@@ -1143,6 +1153,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
             # A selection is copied as one action, so it is asked about as one
             # request and answered per message.
+            STATS.setdefault("protection_requests", []).append(body)
             if body.get('ids'):
                 return self._json({"states": {str(i): answer(str(i))["state"] for i in body['ids']}})
             msg_id = str(body.get('msg_id', ''))

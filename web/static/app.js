@@ -20552,6 +20552,10 @@ async function boot() {
     return;
   }
   if (state.status.media_probe) runMediaProbe();
+  // The build's protection probe: one ask, over the bridge, for a message that
+  // does not exist. What it proves is the round trip - the core writes down the
+  // request it served, and a page whose call reached nothing leaves no line.
+  if (state.status.protection_probe) void messageProtection({ peer_key: 'channel:1', msg_id: 1 });
   setBootStep('Connecting to Telegram…');
   if (state.status.state === 'ready') {
     setBootStep('Loading your chats…');

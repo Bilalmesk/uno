@@ -512,6 +512,14 @@ start_fixture 8952 app-placeholder || exit 1
 run node test/ui/photo-placeholder.js http://127.0.0.1:8952/#peer=user:1
 stop_fixture
 
+# The page half of the build's protection probe: told by the core that this
+# launch is a probe, the page asks about one message exactly once, through the
+# same call every copy uses. The other half is the installed-app job that reads
+# the core's log, because a browser cannot prove a bridge.
+start_fixture 8953 app-protection-probe || exit 1
+run node test/ui/protection-probe.js http://127.0.0.1:8953/#peer=user:1
+stop_fixture
+
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.
 start_fixture 8666 site || exit 1

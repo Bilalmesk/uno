@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -94,6 +95,11 @@ func (s *Server) handleMessageProtection(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	state, err := s.protection.ProtectionOf(ctx, peer, body.MsgID)
+	if protectionProbeEnabled() {
+		// The proof the installed build needs: this line can only exist if the
+		// page's request crossed the shell's bridge and arrived here.
+		log.Printf("protection probe: served /api/message-protection for %s/%d -> %s", peer, body.MsgID, state.String())
+	}
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"state": store.ProtectionUnknown.String(),
 			"reason": "The app could not confirm that this message may be copied. Try again."})

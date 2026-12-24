@@ -499,6 +499,13 @@ start_fixture 8922 app-anim || exit 1
 run node test/ui/animations.js http://127.0.0.1:8922/#peer=user:1
 stop_fixture
 
+# A protected message may be shown but not copied out: its own mode, with a
+# protected and an unprotected message of each kind, so the clipboard actions
+# have to follow Telegram's flag rather than the message kind.
+start_fixture 8951 app-protected || exit 1
+run node test/ui/protected-copy.js http://127.0.0.1:8951/#peer=user:1
+stop_fixture
+
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.
 start_fixture 8666 site || exit 1

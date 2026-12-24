@@ -181,6 +181,16 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
+# Content protection, the way Telegram reports it on the message itself. Two
+# messages of each kind, one protected and one not, so a test can show that the
+# clipboard actions follow the flag rather than the message kind.
+PROTECTED_MESSAGES = MESSAGES[:3] + [
+  msg(501, now-60, "an ordinary line anyone may copy"),
+  {**msg(502, now-50, "this one must not be copied out"), "protected": True},
+  msg(503, now-40, "", kind="photo", mj='{"w": 320, "h": 200}'),
+  {**msg(504, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'), "protected": True},
+]
+
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
 # them. These messages put an emoji before a span, inside a span, an Arabic word
 # with combining marks inside a link, and a custom emoji next to both, so a
@@ -700,7 +710,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/state':
             return self._json({'caps': {'voice': True},
              'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-protected': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
@@ -800,6 +810,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-protected':
+                msgs = list(PROTECTED_MESSAGES)
             if MODE == 'app-entities':
                 msgs = list(ENTITY_MESSAGES)
 

@@ -4494,7 +4494,8 @@ let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
-  forward: 'Forward', save_media: 'Save image' };
+  forward: 'Forward', save_media: 'Save image',
+  copy_text: 'Copy text', copy_image: 'Copy image' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
@@ -4530,8 +4531,16 @@ function messageMenuActions(row, message) {
   // saving it to a file. It already exists on the hover pill; the menu is where
   // a person looks for it.
   if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
-  // Don't add clipboard actions: the cache doesn't retain Telegram's
-  // content-protection flags. The existing editor still checks Telegram on save.
+  // A protected message may be shown but not copied out, so the clipboard
+  // actions exist only where the message is not protected. The flag comes from
+  // the core with the message; the page does not decide it and cannot invent it.
+  // What this controls is what our menu offers - content that is already
+  // rendered can always be captured another way, and this is not a guarantee
+  // against that.
+  if (message.protected !== true) {
+    if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
+    if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
+  }
   // A media message's text is its caption, and Telegram edits captions through
   // the same messages.editMessage call as a plain text message.
   if (message.out === true && !message.ttl &&
@@ -4752,6 +4761,13 @@ function bindMessageMenu() {
     if (action === 'save_media') {
       const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
       saveDataImage(src, message.msg_id);
+    }
+    if (action === 'copy_text' && message.protected !== true) {
+      navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    }
+    if (action === 'copy_image' && message.protected !== true) {
+      const src = $('.shot img[data-media]', target.row)?.currentSrc || $('.shot img[data-media]', target.row)?.src || '';
+      copyDataImage(src);
     }
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
@@ -10135,7 +10151,7 @@ function messageMarkup(m, ctx) {
           ${msgActionButton('react', 'Add a reaction')}
           ${msgActionButton('reply', 'Reply')}
           ${msgActionButton('forward', 'Forward')}
-          ${m.text ? msgActionButton('copy', 'Copy text') : ''}
+          ${m.text && m.protected !== true ? msgActionButton('copy', 'Copy text') : ''}
           <span class="msg-act-sep" aria-hidden="true"></span>
           ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
@@ -17823,6 +17839,30 @@ async function surfaceMenuAction(action) {
 
 // A picture the page already holds as bytes is saved from those bytes; nothing
 // is fetched to save it.
+// copyDataImage puts a photo's bytes on the clipboard as an image. The page
+// already holds them - the picture is what it is showing - so this is the same
+// source Save image uses, handed to the clipboard instead of to a download.
+function copyDataImage(src) {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
+  if (!match) { toast(t('Could not copy the image.'), true); return; }
+  let blob = null;
+  try {
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes], { type: match[1].toLowerCase() });
+  } catch (err) {
+    blob = null;
+  }
+  if (!blob) { toast(t('Could not copy the image.'), true); return; }
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    toast(t('Could not copy the image.'), true);
+    return;
+  }
+  navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
+    .then(() => toast(t('Copied')), () => toast(t('Could not copy the image.'), true));
+}
+
 function saveDataImage(src, id) {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
   if (!match) { toast(t('Could not save the image.'), true); return; }

@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -37,7 +39,7 @@ func TestMessageEditCacheRetainsContentAndIndependentState(t *testing.T) {
 	st := openTest(t)
 	latest := Message{
 		PeerKey: "user:5", MsgID: 44, SenderKey: "user:12", TS: 100, ReplyTo: 17,
-		Text: "fresh marigold", EditTS: 150, Entities: "new entities", MediaKind: "video",
+		Text: "fresh marigold", EditTS: 150, Entities: "new entities", MediaKind: "video", Noforwards: ProtectionAllowed,
 		MediaJSON: "new video", InlineButtons: "new buttons", Reactions: "old reactions",
 	}
 	putEditFixture(t, st, latest)
@@ -59,10 +61,12 @@ func TestMessageEditCacheRetainsContentAndIndependentState(t *testing.T) {
 		got, err := st.GetMessage(latest.PeerKey, latest.MsgID)
 		want := latest
 		want.Reactions, want.Deleted, want.DeletedAt = stale.Reactions, true, 160
-		want.PrevText, want.PrevTS = "previous wording", 151
-		// The version the edit replaced is also the first entry of the history,
-		// which a stale copy of the message must not remove.
-		want.EditHistory = `[{"text":"previous wording","ts":151}]`
+		// This copy says the message was deleted, and a message the other side
+		// took back keeps no older wording: the version recorded while it was
+		// live goes with it, and prev_text goes too because it is the same text
+		// in a different column.
+		want.PrevText, want.PrevTS = "", 0
+		want.EditHistory = ""
 		if err != nil || got != want {
 			t.Fatalf("revision %d changed cached content or state:\ngot  %+v\nwant %+v\nerr %v", revision, got, want, err)
 		}
@@ -153,7 +157,7 @@ func TestMessageEditCacheConcurrentRevisionsAndIndexAgree(t *testing.T) {
 // step the app used to keep was lost the second time a message was edited.
 func TestEditHistoryKeepsEveryVersion(t *testing.T) {
 	st := openTest(t)
-	putEditFixture(t, st, Message{PeerKey: "user:7", MsgID: 70, SenderKey: "user:7", TS: 100, Text: "first wording"})
+	putEditFixture(t, st, Message{PeerKey: "user:7", MsgID: 70, SenderKey: "user:7", TS: 100, Text: "first wording", Noforwards: ProtectionAllowed})
 	for _, step := range []struct {
 		prev string
 		at   int64
@@ -165,7 +169,7 @@ func TestEditHistoryKeepsEveryVersion(t *testing.T) {
 		if err := st.SupersedeMessage("user:7", 70, step.prev, step.at); err != nil {
 			t.Fatal(err)
 		}
-		putEditFixture(t, st, Message{PeerKey: "user:7", MsgID: 70, SenderKey: "user:7", TS: 100, Text: step.now, EditTS: step.at})
+		putEditFixture(t, st, Message{PeerKey: "user:7", MsgID: 70, SenderKey: "user:7", TS: 100, Text: step.now, EditTS: step.at, Noforwards: ProtectionAllowed})
 	}
 	got, err := st.GetMessage("user:7", 70)
 	if err != nil {
@@ -195,7 +199,7 @@ func TestEditHistoryKeepsEveryVersion(t *testing.T) {
 // are the ones worth keeping.
 func TestEditHistoryIsBounded(t *testing.T) {
 	st := openTest(t)
-	putEditFixture(t, st, Message{PeerKey: "user:8", MsgID: 80, SenderKey: "user:8", TS: 100, Text: "v0"})
+	putEditFixture(t, st, Message{PeerKey: "user:8", MsgID: 80, SenderKey: "user:8", TS: 100, Text: "v0", Noforwards: ProtectionAllowed})
 	for i := 1; i <= MaxEditHistory+5; i++ {
 		if err := st.SupersedeMessage("user:8", 80, "v"+itoa(i), int64(100+i)); err != nil {
 			t.Fatal(err)
@@ -285,7 +289,7 @@ func holdWrite(t *testing.T, path string) func() {
 func TestSupersedeWaitsForAnotherWriter(t *testing.T) {
 	path := t.TempDir() + "/uno.db"
 	st := openTestWithBusyTimeout(t, path, 1)
-	putEditFixture(t, st, Message{PeerKey: "user:7", MsgID: 90, SenderKey: "user:7", TS: 10, Text: "second wording"})
+	putEditFixture(t, st, Message{PeerKey: "user:7", MsgID: 90, SenderKey: "user:7", TS: 10, Text: "second wording", Noforwards: ProtectionAllowed})
 	if err := st.SupersedeMessage("user:7", 90, "first wording", 11); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -312,7 +316,7 @@ func TestSupersedeWaitsForAnotherWriter(t *testing.T) {
 func TestEditHistorySurvivesConcurrentEdits(t *testing.T) {
 	path := t.TempDir() + "/uno.db"
 	first, second := openTestWithBusyTimeout(t, path, 5000), openTestWithBusyTimeout(t, path, 5000)
-	putEditFixture(t, first, Message{PeerKey: "user:8", MsgID: 91, SenderKey: "user:8", TS: 10, Text: "final"})
+	putEditFixture(t, first, Message{PeerKey: "user:8", MsgID: 91, SenderKey: "user:8", TS: 10, Text: "final", Noforwards: ProtectionAllowed})
 	const writers = 12
 	var wg sync.WaitGroup
 	errs := make(chan error, writers)
@@ -367,7 +371,7 @@ func TestSupersedeSurvivesAWriteLandingBetweenTheReadAndTheWrite(t *testing.T) {
 	path := t.TempDir() + "/uno.db"
 	st := openTestWithBusyTimeout(t, path, 50)
 	other := openTestWithBusyTimeout(t, path, 50)
-	putEditFixture(t, st, Message{PeerKey: "user:9", MsgID: 92, SenderKey: "user:9", TS: 10, Text: "third wording"})
+	putEditFixture(t, st, Message{PeerKey: "user:9", MsgID: 92, SenderKey: "user:9", TS: 10, Text: "third wording", Noforwards: ProtectionAllowed})
 	if _, err := st.db.Exec(`CREATE TABLE IF NOT EXISTS write_probe (x INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
@@ -397,5 +401,130 @@ func TestSupersedeSurvivesAWriteLandingBetweenTheReadAndTheWrite(t *testing.T) {
 	got := msg.Versions()
 	if len(got) != 3 || got[0].Text != "first wording" || got[1].Text != "second wording" || got[2].Text != "third wording" {
 		t.Fatalf("want every version in order, got %+v", got)
+	}
+}
+
+// The negatives below are the ones dot33 asked for: not "the page hides it" but
+// "the row does not carry it and the answer the API sends does not carry it".
+// Each one is paired with a positive control in the same test, so a run where
+// nothing is ever kept cannot read as a pass.
+
+// apiPayload is what GET /api/messages puts on the wire for one message: the
+// handler sends the store slice, so the row's own JSON is the answer.
+func apiPayload(t *testing.T, m Message) string {
+	t.Helper()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func historyOf(t *testing.T, st *Store, peer string, id int) Message {
+	t.Helper()
+	m, err := st.GetMessage(peer, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestHistoryIsNotKeptForAMessageThatMayNotHaveOne(t *testing.T) {
+	hidden := true
+	cases := []struct {
+		name  string
+		build func() Message
+	}{
+		{"protected", func() Message {
+			return Message{PeerKey: "user:21", MsgID: 110, SenderKey: "user:21", TS: 10, Text: "now", Noforwards: ProtectionProtected}
+		}},
+		{"timed", func() Message {
+			return Message{PeerKey: "user:21", MsgID: 110, SenderKey: "user:21", TS: 10, Text: "now", TTL: 30, Noforwards: ProtectionAllowed}
+		}},
+		// A deleted message follows the same rule, and is covered where it can be
+		// reached: a row becomes deleted through the delete path rather than an
+		// insert, so the case lives in
+		// TestMessageEditCacheRetainsContentAndIndependentState.
+		{"a hidden edit", func() Message {
+			return Message{PeerKey: "user:21", MsgID: 110, SenderKey: "user:21", TS: 10, Text: "now", EditHide: &hidden, Noforwards: ProtectionAllowed}
+		}},
+		{"protection unknown", func() Message {
+			return Message{PeerKey: "user:21", MsgID: 110, SenderKey: "user:21", TS: 10, Text: "now"}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st := openTest(t)
+			putEditFixture(t, st, c.build())
+			if err := st.SupersedeMessage("user:21", 110, "before", 11); err != nil {
+				t.Fatal(err)
+			}
+			m := historyOf(t, st, "user:21", 110)
+			if m.EditHistory != "" || m.PrevText != "" || m.PrevTS != 0 {
+				t.Fatalf("%s: the row kept a version it may not: %+v", c.name, m)
+			}
+			if payload := apiPayload(t, m); strings.Contains(payload, "edit_history") || strings.Contains(payload, "prev_text") {
+				t.Fatalf("%s: the API answer carries the version: %s", c.name, payload)
+			}
+			// Positive control: the same fixture, allowed, does keep one.
+			control := openTest(t)
+			putEditFixture(t, control, Message{PeerKey: "user:21", MsgID: 110, SenderKey: "user:21", TS: 10, Text: "now", Noforwards: ProtectionAllowed})
+			if err := control.SupersedeMessage("user:21", 110, "before", 11); err != nil {
+				t.Fatal(err)
+			}
+			if got := historyOf(t, control, "user:21", 110); len(got.Versions()) != 2 {
+				t.Fatalf("%s: the control kept %d versions, so this test proves nothing", c.name, len(got.Versions()))
+			}
+		})
+	}
+}
+
+// TestBecomingProtectedDropsTheHistoryAlreadyKept is the sharp case: text kept
+// while the message was public, then noforwards set afterwards.
+func TestBecomingProtectedDropsTheHistoryAlreadyKept(t *testing.T) {
+	st := openTest(t)
+	putEditFixture(t, st, Message{PeerKey: "user:22", MsgID: 120, SenderKey: "user:22", TS: 10, Text: "second", Noforwards: ProtectionAllowed})
+	if err := st.SupersedeMessage("user:22", 120, "first", 11); err != nil {
+		t.Fatal(err)
+	}
+	if got := historyOf(t, st, "user:22", 120); got.EditHistory == "" {
+		t.Fatal("the fixture never recorded a version, so this test proves nothing")
+	}
+	if err := st.UpsertMessage(Message{PeerKey: "user:22", MsgID: 120, SenderKey: "user:22", TS: 10, Text: "second", Noforwards: ProtectionProtected}); err != nil {
+		t.Fatal(err)
+	}
+	m := historyOf(t, st, "user:22", 120)
+	if m.EditHistory != "" || m.PrevText != "" || m.PrevTS != 0 {
+		t.Fatalf("the row kept the versions a protection answer forbids: %+v", m)
+	}
+	// Protection lifted again does not bring the list back: it was dropped, and
+	// nothing else holds a copy.
+	if err := st.UpsertMessage(Message{PeerKey: "user:22", MsgID: 120, SenderKey: "user:22", TS: 10, Text: "second", Noforwards: ProtectionAllowed}); err != nil {
+		t.Fatal(err)
+	}
+	if m := historyOf(t, st, "user:22", 120); m.EditHistory != "" {
+		t.Fatalf("the dropped list came back: %+v", m)
+	}
+}
+
+// TestPurgeEditHistoryEmptiesTheLists is what turning the setting off runs.
+func TestPurgeEditHistoryEmptiesTheLists(t *testing.T) {
+	st := openTest(t)
+	putEditFixture(t, st, Message{PeerKey: "user:23", MsgID: 130, SenderKey: "user:23", TS: 10, Text: "second", Noforwards: ProtectionAllowed})
+	if err := st.SupersedeMessage("user:23", 130, "first", 11); err != nil {
+		t.Fatal(err)
+	}
+	if got := historyOf(t, st, "user:23", 130); got.EditHistory == "" || got.PrevText == "" {
+		t.Fatal("nothing to purge, so this test proves nothing")
+	}
+	if err := st.PurgeEditHistory(); err != nil {
+		t.Fatal(err)
+	}
+	m := historyOf(t, st, "user:23", 130)
+	if m.EditHistory != "" || m.PrevText != "" || m.PrevTS != 0 {
+		t.Fatalf("the purge left a version behind: %+v", m)
+	}
+	if m.Text != "second" {
+		t.Fatalf("the purge took the message's own text: %+v", m)
 	}
 }

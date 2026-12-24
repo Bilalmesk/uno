@@ -818,6 +818,8 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 	}
 	var text string
 	var deleted, autoDelete int
+	var protection Protection
+	var ttl, editHide int
 	if m.ForwardKey != "" {
 		// A linked origin resolves from the peer cache, so a stored name beside a
 		// key would only be a second, staler copy of it.
@@ -889,10 +891,22 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- without one leaves the history alone rather than blanking it.
   edit_history = CASE WHEN excluded.edit_history != '' THEN excluded.edit_history
                       ELSE messages.edit_history END
-RETURNING text, deleted, auto_delete`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards, m.EditHistory).Scan(&text, &deleted, &autoDelete)
+RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0)`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards, m.EditHistory).Scan(&text, &deleted, &autoDelete, &protection, &ttl, &editHide)
 	if err != nil {
 		return false, err
+	}
+	// The write that tells us a message became protected, timed, deleted or a
+	// hidden edit is the write that drops what was kept for it. Doing it here
+	// rather than only where a version is appended is what keeps the sharp case
+	// clean: text recorded while the message was public, and noforwards set
+	// afterwards.
+	if !historyAllowed(deleted == 1, ttl, protection, editHide == 1) {
+		if _, err := tx.Exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
+			WHERE peer_key = ? AND msg_id = ? AND (edit_history != '' OR prev_text != '' OR prev_ts != 0)`,
+			m.PeerKey, m.MsgID); err != nil {
+			return false, err
+		}
 	}
 	// Learning the timer after the keep decision landed is the other order of
 	// the same rule: a row that is already kept and now known to auto-delete

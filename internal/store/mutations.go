@@ -354,9 +354,30 @@ func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at
 		}
 	}()
 	var history string
-	if err := conn.QueryRowContext(ctx, `SELECT edit_history FROM messages WHERE peer_key = ? AND msg_id = ?`,
-		peerKey, msgID).Scan(&history); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var deleted, ttl, noforwards, editHide int
+	err = conn.QueryRowContext(ctx, `SELECT edit_history, deleted, ttl, noforwards, COALESCE(edit_hide, 0)
+		FROM messages WHERE peer_key = ? AND msg_id = ?`,
+		peerKey, msgID).Scan(&history, &deleted, &ttl, &noforwards, &editHide)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	// Nothing may be kept for this message, and anything kept before this answer
+	// arrived goes now: a message that became protected, timed, deleted or a
+	// hidden edit after its versions were recorded is the case that matters.
+	// Protection lifted later does not bring the list back - it is gone, and the
+	// next edit starts a new one from what the message says then.
+	if !historyAllowed(deleted == 1, ttl, Protection(noforwards), editHide == 1) {
+		if history != "" {
+			if _, err := conn.ExecContext(ctx, `UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
+				WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
+				return err
+			}
+		}
+		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+			return err
+		}
+		done = true
+		return nil
 	}
 	// The one window a deferred transaction cannot survive is between the read
 	// and the write, and there is no way to hold it open from outside. A test

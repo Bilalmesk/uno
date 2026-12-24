@@ -2892,8 +2892,13 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 	// that is about to be replaced is recorded first, so the version the server
 	// overwrote can still be read.
 	if m.Keep().KeepEdits {
+		// The row decides whether this message may carry a version at all:
+		// protected, timed, deleted and hidden edits are answered there, and the
+		// incoming copy's own timer is the last piece. A version recorded for a
+		// message that may not have one is a version the API would have to take
+		// back out again.
 		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message &&
-			!(prev.Deleted && msg.TTLPeriod > 0) {
+			prev.HistoryAllowed() && msg.TTLPeriod == 0 {
 			// The version is recorded before the row is replaced, and a failure
 			// is reported rather than discarded: a message that is not updated
 			// because its history could not be written is worse than one whose

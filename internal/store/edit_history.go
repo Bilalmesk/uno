@@ -50,3 +50,38 @@ func (m Message) Versions() []EditVersion {
 	}
 	return versions
 }
+
+// historyAllowed is the one place that answers whether the wording a message
+// had before its current text may be kept at all.
+//
+// It is deliberately strict. Protection is compared rather than tested for
+// truthiness, and only a positive "allowed" from Telegram counts: "unknown" is
+// not permission, and a row written before the answer existed keeps no history
+// until one arrives. A timed message is the other person's timer, a deleted
+// message is one they took back, and a hidden edit is one the server chose not
+// to announce - keeping the older wording in any of those is keeping something
+// that was not ours to keep.
+func historyAllowed(deleted bool, ttl int, protection Protection, editHide bool) bool {
+	if deleted || ttl > 0 || editHide {
+		return false
+	}
+	return protection == ProtectionAllowed
+}
+
+// HistoryAllowed is historyAllowed for a row.
+func (m Message) HistoryAllowed() bool {
+	return historyAllowed(m.Deleted, m.TTL, m.Noforwards, m.EditHide != nil && *m.EditHide)
+}
+
+// PurgeEditHistory drops every version list this store holds, and the single
+// previous version kept beside it.
+//
+// It is what turning "keep edits" off runs: a retention setting that is turned
+// off must not leave behind what it collected, and the row must not keep the
+// older wording in prev_text either, which is the same text in a different
+// column.
+func (s *Store) PurgeEditHistory() error {
+	_, err := s.db.Exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
+		WHERE edit_history != '' OR prev_text != '' OR prev_ts != 0`)
+	return err
+}

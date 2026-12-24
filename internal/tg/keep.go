@@ -54,6 +54,14 @@ func (m *Manager) SetKeep(ctx context.Context, k KeepSettings) error {
 	if err := m.st.PutKV(keepKey, string(raw)); err != nil {
 		return err
 	}
+	// Turning the switch off drops what it collected. A retention setting that is
+	// turned off must not leave the older wording at rest, in either column, and
+	// it must not be rebuilt later from anything else: what is dropped is gone.
+	if !k.KeepEdits {
+		if err := m.st.PurgeEditHistory(); err != nil {
+			return err
+		}
+	}
 	m.hub.Publish(Event{Type: "keep", Data: k})
 	return nil
 }

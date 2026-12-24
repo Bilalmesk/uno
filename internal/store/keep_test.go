@@ -78,7 +78,7 @@ func TestMarkDeletedIgnoresAMessageItDoesNotHave(t *testing.T) {
 // readable.
 func TestSupersedeMessageKeepsThePreviousText(t *testing.T) {
 	st := keepStore(t)
-	put(t, st, Message{PeerKey: "user:1", MsgID: 10, TS: 100, Text: "first wording"})
+	put(t, st, Message{PeerKey: "user:1", MsgID: 10, TS: 100, Text: "first wording", Noforwards: ProtectionAllowed})
 	if err := st.SupersedeMessage("user:1", 10, "first wording", 150); err != nil {
 		t.Fatal(err)
 	}

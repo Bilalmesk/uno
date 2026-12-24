@@ -2506,6 +2506,10 @@ body { padding-top: 34px; }
 
 /* A message opened from a link, held for a moment so the eye finds it. */
 .msg.linked .bubble { box-shadow: 0 0 0 2px var(--accent); }
+/* A message this device hides, shown because something jumped to it by name: it
+   is readable, and it says why it is only here on purpose. */
+.msg.hidden-here .bubble { opacity: 0.75; }
+.msg.hidden-here .hidden-here-label { display: block; font-size: 11px; opacity: 0.8; margin-bottom: 2px; }
 
 /* Peer colours. Telegram picks one of seven gradients from the peer's id; the
    initials avatar uses the same seven, so a person keeps the same colour as in

@@ -17,7 +17,13 @@ const run = new Function('assert', `
   const incoming = {peer_key:key,msg_id:7,out:false}, outgoing = {peer_key:key,msg_id:5,out:true};
   const state={active:key,dialogs:[],messages:[outgoing],readInbox:0,readInboxKnown:false,readOutbox:0,peers:{}};
   let paints=0;
-  const hiddenTimedService=()=>false, updateReadOutbox=()=>{}, rememberPeers=()=>{},
+  // The helpers applyHistory reads from the page. They are stubbed here rather
+  // than extracted, so the harness tests the merge and not its neighbours: a
+  // quote's preview and a message hidden on this device both arrive through
+  // applyHistory, and neither changes the unread floor this asserts.
+  const hiddenTimedService=()=>false, hiddenHere=()=>false, replyScope=()=>'scope',
+    mergeReplyPreviews=()=>false, pruneReplyPreviews=()=>{},
+    updateReadOutbox=()=>{}, rememberPeers=()=>{},
     isDeletedPeer=()=>false, renderMessages=()=>{paints++}, peerOf=()=>({}), savedMessagesKey=()=>saved,
     withdrawShellToast=()=>{}, confirmChannelFinalRead=()=>{}, renderDialogs=()=>{};
   ${segment(from, '// stepCtx')}

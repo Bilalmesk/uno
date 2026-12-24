@@ -240,23 +240,34 @@ func TestMeasureVaultScan20k(t *testing.T) {
 	defer stC.Close()
 	mC := &Manager{st: stC}
 	mC.state, mC.self = StateReady, &Self{ID: 2}
+	// The expiry is controlled rather than timed: the context is cancelled from
+	// the fetch once a fixed number of pages have been committed, so C always
+	// stops on the same committed-page boundary. A wall-clock budget made the
+	// stop depend on how fast the runner was - at 60 seconds it never fired at
+	// all, and at 20 it stopped wherever the machine happened to be.
+	const commitPagesC = 40
 	pagesC := 0
+	ctxC, cancelC := context.WithCancel(context.Background())
+	defer cancelC()
 	fetchC := func(ctx context.Context, offsetID, minID int) ([]tg.MessageClass, error) {
+		if pagesC >= commitPagesC {
+			// Every earlier page is already committed; the cancel lands between
+			// pages, which is where a real expiry lands too.
+			cancelC()
+			return nil, ctx.Err()
+		}
 		pagesC++
 		return measurePage(offsetID, minID), nil
 	}
-	// The deadline must be shorter than the whole scan, or it never fires: at 60
-	// seconds the scan finished first and C reported no deadline at all. A real
-	// expiry is a cut-off part way through, so the budget here is deliberately
-	// well under the measured wall clock.
-	ctxC, cancelC := context.WithTimeout(context.Background(), 20*time.Second)
 	startC := time.Now()
 	scannedC, errC := mC.scanChannel(ctxC, measurePeer,
 		func(string) (vaultHistoryFetch, error) { return fetchC, nil }, nil)
 	elapsedC := time.Since(startC)
-	cancelC()
-	if !errors.Is(errC, context.DeadlineExceeded) {
-		t.Fatalf("run C: want a deadline, got %v", errC)
+	if !errors.Is(errC, context.Canceled) {
+		t.Fatalf("run C: want the controlled expiry to stop the scan, got %v", errC)
+	}
+	if pagesC != commitPagesC {
+		t.Fatalf("run C: committed %d pages, want exactly %d before the expiry", pagesC, commitPagesC)
 	}
 	stateC, _ := stC.ScanStateOf(measurePeer)
 	rawC, presentC := stC.GetKV(scanCursorKey(measurePeer))
@@ -294,28 +305,90 @@ func TestMeasureVaultScan20k(t *testing.T) {
 	if firstOffsetD != curC.offset {
 		t.Fatalf("run D: first request offset=%d, want the cursor C left, offset=%d", firstOffsetD, curC.offset)
 	}
-	// pagesC is what C actually fetched before the deadline; scannedD is what D
-	// reported. Together they must cover the channel exactly once.
-	if got := pagesC*scanPageSize + scannedD; got != measureTotal {
-		t.Fatalf("run D: C fetched %d pages (%d rows) and D scanned %d rows, %d in total, want %d (a gap or a repeat)",
-			pagesC, pagesC*scanPageSize, scannedD, got, measureTotal)
+	// The cursor is the durable record of how far C got, so the cursor - not the
+	// number of pages it fetched - says how many rows C committed. A page fetched
+	// but not committed leaves the cursor where it was, and D then has to scan
+	// that page itself; counting fetched pages would hide exactly that gap.
+	if curC.offset <= 1 || curC.offset > measureTotal {
+		t.Fatalf("run C: cursor offset %d is not a resume point inside the channel (1..%d]", curC.offset, measureTotal)
+	}
+	committedC := measureTotal - (curC.offset - 1)
+	if scannedD != curC.offset-1 {
+		t.Fatalf("run D: scanned %d rows, want exactly the %d rows below the cursor C left at offset %d",
+			scannedD, curC.offset-1, curC.offset)
+	}
+	if got := committedC + scannedD; got != measureTotal {
+		t.Fatalf("run D: C committed %d rows (cursor left at offset %d) and D scanned %d, %d in total, want %d",
+			committedC, curC.offset, scannedD, got, measureTotal)
+	}
+	// D starts at the bottom of the history below the cursor, so its first
+	// request carries min=0 rather than a bounded window.
+	if firstMinD != 0 {
+		t.Fatalf("run D: first request min=%d, want 0 - the resume walks to the oldest message", firstMinD)
 	}
 	stateD, _ := stC.ScanStateOf(measurePeer)
 	rawD, presentD := stC.GetKV(scanCursorKey(measurePeer))
+	if stateD.WatermarkID != measureTotal {
+		t.Fatalf("run D: watermark is %d after a complete scan, want %d", stateD.WatermarkID, measureTotal)
+	}
+	if !stateD.Complete {
+		t.Fatalf("run D: the scan did not record itself complete")
+	}
+	// A cleared cursor is stored as an empty value rather than a deleted key, so
+	// the value is what says it is cleared; presentD is reported in the log.
+	if rawD != "" {
+		t.Fatalf("run D: the cursor survived a complete scan (raw=%q)", rawD)
+	}
+	if mC.HasScanCheckpoint(measurePeer) {
+		t.Fatalf("run D: a checkpoint survived a complete scan")
+	}
+	// The arithmetic above says the two halves add up; this says what actually
+	// landed in the store. The scan writes Vault items, one per eligible
+	// message, so every message id in the channel must be there exactly once.
+	items, errItems := stC.VaultItems(measurePeer)
+	if errItems != nil {
+		t.Fatalf("read the stored vault items: %v", errItems)
+	}
+	if len(items) != measureTotal {
+		t.Fatalf("the store holds %d vault items for the channel, want %d", len(items), measureTotal)
+	}
+	seen := make(map[int]bool, len(items))
+	lowest, highest := measureTotal+1, 0
+	for _, it := range items {
+		if seen[it.MsgID] {
+			t.Fatalf("message %d was stored twice", it.MsgID)
+		}
+		seen[it.MsgID] = true
+		if it.MsgID < lowest {
+			lowest = it.MsgID
+		}
+		if it.MsgID > highest {
+			highest = it.MsgID
+		}
+	}
+	for id := 1; id <= measureTotal; id++ {
+		if !seen[id] {
+			t.Fatalf("message %d is missing from the store after a complete scan", id)
+		}
+	}
+	t.Logf("D store distinct_ids=%d want=%d lowest=%d highest=%d duplicates=0 missing=0",
+		len(items), measureTotal, lowest, highest)
 	t.Logf("D resume first_request_offset=%d first_request_min=%d (cursor_after_C=%d) pages=%d scanned=%d elapsed=%.3fs",
 		firstOffsetD, firstMinD, curC.offset, pagesD, scannedD, elapsedD.Seconds())
-	t.Logf("D totals scanned_C_plus_D=%d want=%d (C rows from %d fetched pages, D rows %d) watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
-		pagesC*scanPageSize+scannedD, measureTotal, pagesC, scannedD, stateD.WatermarkID, stateD.Complete, rawD, presentD, mC.HasScanCheckpoint(measurePeer))
+	t.Logf("D totals scanned_C_plus_D=%d want=%d (C committed %d rows below cursor offset %d from %d fetched pages, D rows %d) watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
+		committedC+scannedD, measureTotal, committedC, curC.offset, pagesC, scannedD, stateD.WatermarkID, stateD.Complete, rawD, presentD, mC.HasScanCheckpoint(measurePeer))
 
 	// ---- Budget answer, and the largest channel that fits.
 	fitMessages := int(measureBudget/perPage) * scanPageSize
-	t.Logf("BUDGET measured=%.1fs budget=%.0fs fits=%v headroom=%.1fs largest_channel_that_fits=%d messages (%d pages) dominant_cost=%s",
+	t.Logf("BUDGET measured=%.1fs budget=%.0fs fits=%v headroom=%.1fs dominant_cost=%s",
 		elapsedA.Seconds(), measureBudget.Seconds(), elapsedA < measureBudget,
-		measureBudget.Seconds()-elapsedA.Seconds(), fitMessages, int(measureBudget/perPage), dominant(paceSum, rowSum, fetchSum))
-	// An extrapolation from the measured per-page cost, not a measurement: a
-	// channel large enough to hit the budget outright. It assumes the cost stays
-	// linear in page count, which it does while pacing is the dominant share
-	// (93.9% of B), since pacing is one fixed gap per page.
+		measureBudget.Seconds()-elapsedA.Seconds(), dominant(paceSum, rowSum, fetchSum))
+	// The only statement about a channel size that is not the one measured, and
+	// labelled as such: an extrapolation from the measured per-page cost. It
+	// assumes the cost stays linear in page count, which it does while pacing is
+	// the dominant share, since pacing is one fixed gap per page. Nothing else
+	// in this output names a channel size, so there is no second, unlabelled
+	// number to be mistaken for a measurement.
 	t.Logf("EXTRAPOLATION budget_hit_at=%d messages (%d pages) from per_page=%dms x %d rows per page; assumption=linear in pages because %s dominates",
 		fitMessages, int(measureBudget/perPage), perPage.Milliseconds(), scanPageSize, dominant(paceSum, rowSum, fetchSum))
 }

@@ -504,6 +504,8 @@ stop_fixture
 # have to follow Telegram's flag rather than the message kind.
 start_fixture 8951 app-protected || exit 1
 run node test/ui/protected-copy.js http://127.0.0.1:8951/#peer=user:1
+stop_fixture
+
 # A photo placeholder is the photo itself, blurred, before any request is made -
 # and an honest empty box for the photos Telegram ships no stripped preview for.
 start_fixture 8952 app-placeholder || exit 1

@@ -193,6 +193,29 @@ const puppeteer = require('puppeteer-core');
       `a quote on a newer page reads the answer that came with it: ${JSON.stringify(newerPage)}`);
     assert.ok(newerPage.name && newerPage.text, `the newer page's quote names and quotes: ${JSON.stringify(newerPage)}`);
 
+    // 11. Hiding the quoted message takes its line out of the quote. A quote
+    //     prints the first line the core answered with, so that answer has to go
+    //     when the message does - otherwise the words a hide was meant to take
+    //     off the screen stay on it, in every reply that quotes them.
+    const hiddenQuote = await page.evaluate(async () => {
+      const peer = state.peers['user:1'];
+      state.active = peer.key;
+      state.searchTarget = 0;
+      const quoted = { peer_key: peer.key, msg_id: 901, sender_key: 'user:1', ts: 1765000600, out: false,
+        text: 'the line that must go', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
+      const reply = { peer_key: peer.key, msg_id: 902, sender_key: 'user:1', ts: 1765000610, out: false,
+        text: 'a reply to it', media_kind: '', media_json: '', reply_to: 901, edit_ts: 0 };
+      state.messages = [quoted, reply];
+      state.replies = { ...(state.replies || {}), [replyScope(peer.key)]: { 901: { name: 'Bilal', text: 'the line that must go', kind: '', out: false } } };
+      renderMessages();
+      const before = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
+      await hideMessage(quoted, true);
+      const after = document.querySelector('.msg[data-id="902"] .quote')?.textContent || '';
+      return { before, after };
+    });
+    assert.match(hiddenQuote.before, /the line that must go/, `the quote prints the line before the hide: ${JSON.stringify(hiddenQuote)}`);
+    assert.doesNotMatch(hiddenQuote.after, /the line that must go/, `the quote stops printing a hidden message's line: ${JSON.stringify(hiddenQuote)}`);
+
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {

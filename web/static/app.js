@@ -17769,17 +17769,20 @@ function surfaceMenuCurrent(target) {
 // refused as a whole if any of them may not leave the app.
 function rowsInRange(range) {
   const box = $('#messages');
-  if (!box || !range) return [];
-  return [...box.querySelectorAll('.msg[data-id]')]
-    .filter(row => range.intersectsNode(row))
-    .map(row => surfaceMenuRow(row))
-    .filter(Boolean);
+  if (!box || !range) return { rows: [], unresolved: 0 };
+  const covered = [...box.querySelectorAll('.msg[data-id]')].filter(row => range.intersectsNode(row));
+  // A row the window cannot name is not a row it may copy: dropping it would
+  // leave the rest of the selection looking like the whole of it, so it is
+  // counted and the copy is refused while any of them is unresolved.
+  const rows = covered.map(row => surfaceMenuRow(row));
+  return { rows: rows.filter(Boolean), unresolved: rows.filter(row => !row).length };
 }
 
 function surfaceMenuModel(event) {
   const selected = window.getSelection();
   if (selected && !selected.isCollapsed && String(selected).trim()) {
-    return { kind: 'selection', text: String(selected), rows: rowsInRange(selected.getRangeAt(0)),
+    const covered = rowsInRange(selected.getRangeAt(0));
+    return { kind: 'selection', text: String(selected), rows: covered.rows, unresolved: covered.unresolved,
       origin: event.target instanceof Element ? event.target : null };
   }
   const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
@@ -17936,6 +17939,10 @@ async function surfaceMenuAction(action) {
     const row = target.kind === 'link' ? (target.row || null) : null;
     const intent = ++exportIntent;
     closeSurfaceMenu(true);
+    if (target.kind === 'selection' && target.unresolved > 0) {
+      toast(t('Could not check whether this message may be copied.'), true);
+      return;
+    }
     if (rows.length) {
       const verdict = await selectionExportVerdict(rows[0].peer_key, rows);
       // The answer is about the chat and the account the menu was built in, so
@@ -18105,9 +18112,12 @@ async function exportWithPermission(message, action, row) {
     return;
   }
   if (action === 'copy_image') {
-    const copied = await copyMessageImage(message);
-    if (intent !== exportIntent) return;
-    if (copied) toast(t('Copied'));
+    const copied = await copyMessageImage(message, () => intent === exportIntent &&
+      !accountView.changing && scope === chatMenuScope() && load === state.chatLoad && peer === state.active &&
+      state.messages.some(m => m.peer_key === peer && m.msg_id === message.msg_id &&
+        String(m.photo_revision || '') === revision));
+    // Only the newest copy says anything: a stale one has already given up.
+    if (copied === 'copied' && intent === exportIntent) toast(t('Copied'));
     return;
   }
   if (action === 'save_media') { saveDataImage(src, message.msg_id); }
@@ -18123,10 +18133,16 @@ async function exportWithPermission(message, action, row) {
 // offered as image/jpeg is refused, which is why the JPEG path used to copy
 // nothing at all. Re-encoding keeps the original's own pixels and dimensions;
 // it is not a downscale.
-async function copyMessageImage(message) {
+async function copyMessageImage(message, current) {
+  // The answer arrives before the bytes do, and the bytes take a fetch, a decode
+  // and an encode. `current` is the caller's statement that this copy still owns
+  // the clipboard and still belongs to the row on screen; it is asked again at
+  // every point where a switch could have happened, and the last ask is
+  // immediately before the write, which is the only one that can prevent it.
+  const check = () => (typeof current === 'function' ? current() : true);
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
     toast(t('Could not copy the image.'), true);
-    return false;
+    return 'failed';
   }
   const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
     (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
@@ -18140,8 +18156,9 @@ async function copyMessageImage(message) {
     blob = new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' });
   } catch (err) {
     toast(t('Could not copy the image.'), true);
-    return false;
+    return 'failed';
   }
+  if (!check()) return 'stale';
   let png = null;
   try {
     const bitmap = await createImageBitmap(blob);
@@ -18156,14 +18173,15 @@ async function copyMessageImage(message) {
   }
   if (!png) {
     toast(t('Could not copy the image.'), true);
-    return false;
+    return 'failed';
   }
+  if (!check()) return 'stale';
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-    return true;
+    return 'copied';
   } catch (err) {
     toast(t('Could not copy the image.'), true);
-    return false;
+    return 'failed';
   }
 }
 

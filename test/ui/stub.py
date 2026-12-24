@@ -1096,9 +1096,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                 thumb = (query.get('thumb') or [''])[0] == '1'
                 mime = 'image/png'
                 if not thumb:
+                    # Two different originals, so a copy of the wrong one is a
+                    # wrong size and not merely a wrong file.
                     w, h = 1600, 1000
                     if msg_id == '506':
-                        mime = 'image/jpeg'
+                        w, h, mime = 1200, 800, 'image/jpeg'
                 png = _make_png(w, h)
                 self._json({"mime": mime, "size": len(png), "data": base64.b64encode(png).decode()})
                 return

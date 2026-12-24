@@ -9742,7 +9742,7 @@ function quoteHTML(m) {
     // core sent its name and first line with the page, so the quote prints them
     // now: pressing it is a way back to the message, never the thing that makes
     // the quote readable.
-    const preview = state.replies?.[m.reply_to];
+    const preview = state.replies?.[m.peer_key]?.[m.reply_to];
     if (preview) {
       const who = preview.out ? t('You') : (preview.name || t('Reply'));
       const line = preview.text || preview.kind || '';
@@ -11195,8 +11195,11 @@ function applyHistory(key, data, changes) {
   updateReadOutbox(key, data.read_outbox);
   const peers = data.peers || {};
   // The core answers every quote in this page from what it already holds, so
-  // the quote never asks for a message the app has.
-  state.replies = { ...(state.replies || {}), ...(data.replies || {}) };
+  // the quote never asks for a message the app has. A message id is only unique
+  // inside its chat, so the answers are kept under the chat they belong to:
+  // keyed by id alone, two chats' message 10 would be the same entry.
+  const chatReplies = { ...(state.replies?.[key] || {}), ...(data.replies || {}) };
+  state.replies = { ...(state.replies || {}), [key]: chatReplies };
   const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
@@ -11302,6 +11305,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.pendingOlderHistory = null;
   state.pendingNewerHistory = null;
   state.active = key;
+  // The messages go, so the answers about them go with them.
+  state.replies = { ...(state.replies || {}), [key]: {} };
   state.loadingOlder = false;
   state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;

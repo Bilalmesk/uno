@@ -196,6 +196,17 @@ ANIM_MESSAGES = MESSAGES + [
 # Content protection, the way Telegram reports it on the message itself. Two
 # messages of each kind, one protected and one not, so a test can show that the
 # clipboard actions follow the flag rather than the message kind.
+# A message this device holds but does not return in the page, and a reply that
+# quotes it. The quote has to print its name and first line from the core's
+# answer, because the message itself is not in the window.
+HIDDEN_REPLY_TARGET = {"peer_key": "user:1", "msg_id": 900001, "sender_key": "user:2", "ts": now - 7200,
+                       "text": "the message the reply quotes", "media_kind": "", "media_json": "",
+                       "out": False, "reply_to": 0, "edit_ts": 0}
+REPLY_TO_HIDDEN = {"peer_key": "user:1", "msg_id": 900, "sender_key": "user:1", "ts": now - 5,
+                   "text": "a reply to something older", "media_kind": "", "media_json": "",
+                   "out": True, "reply_to": 900001, "edit_ts": 0}
+MESSAGES = [m for m in MESSAGES if m["msg_id"] != 900] + [REPLY_TO_HIDDEN]
+
 PROTECTED_MESSAGES = MESSAGES[:3] + [
   msg(501, now-60, "an ordinary line anyone may copy"),
   {**msg(502, now-50, "this one must not be copied out"), "noforwards": "protected"},
@@ -922,7 +933,22 @@ class H(http.server.SimpleHTTPRequestHandler):
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             read_inbox = 600 if MODE == 'app-unread' else 404
-            return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": read_inbox})
+            # The core answers every quote in the page from its own rows, so the
+            # stub does too: a reply to a message that is not in this page comes
+            # back with the name and first line, and the page never asks.
+            replies = {}
+            present = {m["msg_id"] for m in msgs}
+            for m in msgs:
+                target = m.get("reply_to") or 0
+                if target and target not in present:
+                    quoted = next((row for row in MESSAGES + [HIDDEN_REPLY_TARGET] if row["msg_id"] == target), None)
+                    if quoted:
+                        replies[target] = {"name": (P.get(quoted.get("sender_key"), {}) or {}).get("title", ""),
+                                           "text": quoted.get("text") or quoted.get("media_kind") or "",
+                                           "kind": quoted.get("media_kind") or "",
+                                           "out": bool(quoted.get("out"))}
+            return self._json({"messages": msgs, "peers": P, "replies": replies,
+                               "read_outbox": 404, "read_inbox": read_inbox})
         if p == '/api/stickers':
             # The packs the account has installed. Two of them, in Telegram's
             # order, so the strip has something to switch between.

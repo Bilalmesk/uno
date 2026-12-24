@@ -27,6 +27,7 @@ use close_prompt::{Choice as CloseChoice, NativePrompt, Prompt, RendererCall, Re
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{UserAttentionType, WindowBuilder};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, TrayIconEvent};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
@@ -1607,10 +1608,20 @@ fn main() {
     let mut tray: Option<TrayIcon> = None;
     // The menu is a window of our own, built here and kept hidden. A platform
     // menu cannot take the page's palette or direction, cannot carry the
-    // remembered close behaviour as a state, and cannot be measured. Built
-    // now rather than on the click so the click opens a page that is already
-    // warm instead of starting a webview while the pointer is down.
-    let tray_window = WindowBuilder::new()
+    // remembered close behaviour as a state, and cannot be measured. Built now
+    // rather than on the click so the click opens a page that is already warm
+    // instead of starting a webview while the pointer is down.
+    //
+    // Whether we get that window is decided once, here. A tray icon whose menu
+    // does not open is the one failure a person cannot work around, because
+    // that is where Quit lives and the close prompt is only reachable from a
+    // window they may have hidden. So the platform menu is kept as a fallback
+    // for the whole session, and never per click: a menu that is sometimes a
+    // Windows popup and sometimes ours would make the measured number mean
+    // nothing.
+    let mut popup_menu: Option<(tao::window::Window, wry::WebView)> = None;
+    let mut popup_id: Option<tao::window::WindowId> = None;
+    match WindowBuilder::new()
         .with_title("Uno menu")
         .with_decorations(false)
         .with_visible(false)
@@ -1618,58 +1629,105 @@ fn main() {
         .with_always_on_top(true)
         .with_inner_size(tao::dpi::LogicalSize::new(TRAY_MENU_WIDTH, TRAY_MENU_HEIGHT))
         .build(&event_loop)
-        .expect("tray menu window");
-    let tray_window_id = tray_window.id();
-    let tray_token = ipc_token.clone();
-    let tray_token_for_handler = tray_token.clone();
-    let tray_proxy = proxy.clone();
-    let tray_webview = WebViewBuilder::new()
-        .with_url(format!("uno://localhost/tray-menu.html?t={}", tray_token))
-        .with_ipc_handler(move |request| {
-            // The same rule as the main page: the token is the only thing that
-            // separates our menu from any other document the webview might be
-            // showing, so a message without it is refused rather than acted on.
-            let body = request.body().clone();
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
-                return;
-            };
-            if value.get("token").and_then(|v| v.as_str()) != Some(tray_token_for_handler.as_str()) {
-                return;
-            }
-            if value.get("path").and_then(|v| v.as_str()) != Some("/__shell/tray-menu") {
-                return;
-            }
-            let inner = value.get("body");
-            let kind = inner
-                .and_then(|b| b.get("kind"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let message = match kind {
-                "choose" => UserEvent::TrayMenu(TrayMenuMsg::Chosen(
-                    inner
-                        .and_then(|b| b.get("id"))
+    {
+        Ok(tray_window) => {
+            let tray_token = ipc_token.clone();
+            let tray_token_for_handler = tray_token.clone();
+            let tray_proxy = proxy.clone();
+            let built = WebViewBuilder::new()
+                .with_url(format!("uno://localhost/tray-menu.html?t={}", tray_token))
+                .with_ipc_handler(move |request| {
+                    // The same rule as the main page: the token is the only
+                    // thing that separates our menu from any other document the
+                    // webview might be showing, so a message without it is
+                    // refused rather than acted on.
+                    let body = request.body().clone();
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+                        return;
+                    };
+                    if value.get("token").and_then(|v| v.as_str())
+                        != Some(tray_token_for_handler.as_str())
+                    {
+                        return;
+                    }
+                    if value.get("path").and_then(|v| v.as_str()) != Some("/__shell/tray-menu") {
+                        return;
+                    }
+                    let inner = value.get("body");
+                    let kind = inner
+                        .and_then(|b| b.get("kind"))
                         .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
+                        .unwrap_or("");
+                    let message = match kind {
+                        "choose" => UserEvent::TrayMenu(TrayMenuMsg::Chosen(
+                            inner
+                                .and_then(|b| b.get("id"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        )),
+                        "close" => UserEvent::TrayMenu(TrayMenuMsg::Close),
+                        "shown" => UserEvent::TrayMenu(TrayMenuMsg::Shown),
+                        _ => return,
+                    };
+                    let _ = tray_proxy.send_event(message);
+                })
+                .build(&tray_window);
+            match built {
+                Ok(tray_webview) => {
+                    popup_id = Some(tray_window.id());
+                    popup_menu = Some((tray_window, tray_webview));
+                }
+                Err(error) => log_line(&format!(
+                    "tray: our menu could not start ({error}); the platform menu is used for this session"
                 )),
-                "close" => UserEvent::TrayMenu(TrayMenuMsg::Close),
-                "shown" => UserEvent::TrayMenu(TrayMenuMsg::Shown),
-                _ => return,
-            };
-            let _ = tray_proxy.send_event(message);
-        })
-        .build(&tray_window)
-        .expect("tray menu webview");
+            }
+        }
+        Err(error) => log_line(&format!(
+            "tray: our menu window could not be created ({error}); the platform menu is used for this session"
+        )),
+    }
+    let native_menu = if popup_menu.is_none() {
+        let menu = Menu::new();
+        let header = MenuItem::new(close_label(action), false, None);
+        let open_item = MenuItem::new("Open Uno", true, None);
+        let ask_item = MenuItem::new("Ask me each time", true, None);
+        let tray_choice = MenuItem::new("Keep running in the tray", true, None);
+        let quit_choice = MenuItem::new("Quit when I close the window", true, None);
+        let quit_now = MenuItem::new("Quit Uno", true, None);
+        let _ = menu.append_items(&[
+            &header,
+            &open_item,
+            &PredefinedMenuItem::separator(),
+            &ask_item,
+            &tray_choice,
+            &quit_choice,
+            &PredefinedMenuItem::separator(),
+            &quit_now,
+        ]);
+        Some((
+            menu,
+            NativeMenu { header, open_item, ask_item, tray_choice, quit_choice, quit_now },
+        ))
+    } else {
+        None
+    };
+    let (native_menu_handle, native) = match native_menu {
+        Some((menu, items)) => (Some(menu), Some(items)),
+        None => (None, None),
+    };
     // Measured from the click to the page's own word that it is on screen, so
     // the number in the pull request is the one the app produces.
     let mut tray_shown_at: Option<Instant> = None;
     if let Ok(icon) = tray_icon::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32) {
-        tray = TrayIconBuilder::new()
+        let mut builder = TrayIconBuilder::new()
             .with_menu_on_left_click(false)
             .with_tooltip("Uno")
-            .with_icon(icon)
-            .build()
-            .ok();
+            .with_icon(icon);
+        if let Some(menu) = native_menu_handle {
+            builder = builder.with_menu(Box::new(menu));
+        }
+        tray = builder.build().ok();
     }
 
     let mut close_prompt = Prompt::default();
@@ -1680,6 +1738,8 @@ fn main() {
         let mut answer: Option<Option<bool>> = None;
         match event {
             Event::NewEvents(_) => {
+                // One queue or the other, decided at startup: the tray icon has
+                // our window or the platform menu, never both.
                 while let Ok(click) = TrayIconEvent::receiver().try_recv() {
                     let TrayIconEvent::Click { button, position, .. } = click else {
                         continue;
@@ -1687,36 +1747,24 @@ fn main() {
                     if !matches!(button, MouseButton::Left | MouseButton::Right) {
                         continue;
                     }
+                    let Some((tray_window, tray_webview)) = popup_menu.as_ref() else {
+                        continue;
+                    };
                     // A native modal is already asking something. Opening the
                     // menu over it would put two questions on the screen.
                     if native_close.pending() {
                         continue;
                     }
                     // The icon sits in the taskbar, so the menu goes above it.
-                    // The work area, not the screen: the screen's edge is
-                    // behind the taskbar, and a menu placed against it lands
-                    // underneath the very thing that was clicked.
+                    // The work area, not the screen: the screen's edge is behind
+                    // the taskbar, and a menu placed against it lands underneath
+                    // the very thing that was clicked.
                     let scale = tray_window.scale_factor().max(1.0);
-                    let width = TRAY_MENU_WIDTH * scale;
-                    let height = TRAY_MENU_HEIGHT * scale;
-                    let mut x = position.x;
-                    let mut y = position.y - height;
-                    if let Some((left, top, right, bottom)) = work_area_at(position.x, position.y) {
-                        if y < top {
-                            // No room above: open downward and let the flip
-                            // happen where a person would expect it.
-                            y = position.y;
-                        }
-                        if y + height > bottom {
-                            y = (bottom - height).max(top);
-                        }
-                        if x + width > right {
-                            x = right - width;
-                        }
-                        if x < left {
-                            x = left;
-                        }
-                    }
+                    let size = (TRAY_MENU_WIDTH * scale, TRAY_MENU_HEIGHT * scale);
+                    let (x, y) = match work_area_at(position.x, position.y) {
+                        Some(work) => menu_placement((position.x, position.y), size, work),
+                        None => (position.x, position.y - size.1),
+                    };
                     tray_window.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
                     tray_window.set_visible(true);
                     tray_window.set_focus();
@@ -1725,14 +1773,53 @@ fn main() {
                         CloseAction::Tray => "tray",
                         CloseAction::Quit => "quit-on-close",
                     };
-                    let _ = tray_webview
-                        .evaluate_script(&format!("window.__unoTrayMenu.open({{action:'{name}'}});"));
+                    let _ = tray_webview.evaluate_script(&format!(
+                        "window.__unoTrayMenu.open({{action:'{name}'}});"
+                    ));
                     tray_shown_at = Some(Instant::now());
+                }
+                let Some(items) = native.as_ref() else {
+                    continue;
+                };
+                while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
+                    // A native modal used to block this queue. Keep its
+                    // decision exclusive, except for the explicit Quit command.
+                    if native_close.pending() && menu_event.id != *items.quit_now.id() {
+                        continue;
+                    }
+                    if menu_event.id == *items.open_item.id() {
+                        window.set_visible(true);
+                        window.set_focus();
+                        continue;
+                    } else if menu_event.id == *items.ask_item.id() {
+                        action = CloseAction::Ask;
+                    } else if menu_event.id == *items.tray_choice.id() {
+                        action = CloseAction::Tray;
+                    } else if menu_event.id == *items.quit_choice.id() {
+                        action = CloseAction::Quit;
+                    } else if menu_event.id == *items.quit_now.id() {
+                        let code = core_shutdown_exit_code(stop_core(&mut child));
+                        tray = None;
+                        *control_flow = ControlFlow::Exit;
+                        if code != 0 {
+                            std::process::exit(code);
+                        }
+                        return;
+                    } else {
+                        continue;
+                    }
+                    if let Some(id) = close_prompt.cancel() {
+                        dismiss_close(&webview, &id);
+                    }
+                    save_close_action(action);
+                    items.header.set_text(close_label(action));
                 }
             }
             Event::UserEvent(UserEvent::TrayMenu(message)) => match message {
                 TrayMenuMsg::Chosen(id) => {
-                    tray_window.set_visible(false);
+                    if let Some((tray_window, _)) = popup_menu.as_ref() {
+                        tray_window.set_visible(false);
+                    }
                     match id.as_str() {
                         "open" => {
                             window.set_visible(true);
@@ -1763,7 +1850,11 @@ fn main() {
                         _ => {}
                     }
                 }
-                TrayMenuMsg::Close => tray_window.set_visible(false),
+                TrayMenuMsg::Close => {
+                    if let Some((tray_window, _)) = popup_menu.as_ref() {
+                        tray_window.set_visible(false);
+                    }
+                }
                 TrayMenuMsg::Shown => {
                     if let Some(at) = tray_shown_at.take() {
                         log_line(&format!(
@@ -1859,10 +1950,20 @@ fn main() {
             // The menu window's own events, before the window arms below: those
             // arms decide whether the app is in front, and a menu that takes
             // the pointer must not tell the shell the app went away.
-            Event::WindowEvent { event, window_id, .. } if window_id == tray_window_id => {
+            Event::WindowEvent { event, window_id, .. }
+                if Some(window_id) == popup_id =>
+            {
                 match event {
-                    WindowEvent::Focused(false) => tray_window.set_visible(false),
-                    WindowEvent::CloseRequested => tray_window.set_visible(false),
+                    WindowEvent::Focused(false) => {
+                        if let Some((tray_window, _)) = popup_menu.as_ref() {
+                            tray_window.set_visible(false);
+                        }
+                    }
+                    WindowEvent::CloseRequested => {
+                        if let Some((tray_window, _)) = popup_menu.as_ref() {
+                            tray_window.set_visible(false);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -2133,6 +2234,50 @@ fn work_area_at(x: f64, y: f64) -> Option<(f64, f64, f64, f64)> {
 #[cfg(not(windows))]
 fn work_area_at(_x: f64, _y: f64) -> Option<(f64, f64, f64, f64)> {
     None
+}
+
+/// The platform menu's items, kept only when our own menu could not start.
+struct NativeMenu {
+    header: MenuItem,
+    open_item: MenuItem,
+    ask_item: MenuItem,
+    tray_choice: MenuItem,
+    quit_choice: MenuItem,
+    quit_now: MenuItem,
+}
+
+/// Where the menu goes: above the icon, flipped below when there is no room
+/// there, and pulled back inside the work area at either side.
+///
+/// A pure function of the icon and the work area, so the cases a runner cannot
+/// show us are arithmetic that can be asserted: an icon at the bottom edge of a
+/// monitor whose origin is negative is just different numbers here. What it
+/// does not prove is that Windows hands us those rectangles; that needs a
+/// display.
+fn menu_placement(
+    icon: (f64, f64),
+    size: (f64, f64),
+    work: (f64, f64, f64, f64),
+) -> (f64, f64) {
+    let (icon_x, icon_y) = icon;
+    let (width, height) = size;
+    let (left, top, right, bottom) = work;
+    let mut y = icon_y - height;
+    if y < top {
+        // No room above the icon: open downward instead.
+        y = icon_y;
+    }
+    if y + height > bottom {
+        y = (bottom - height).max(top);
+    }
+    let mut x = icon_x;
+    if x + width > right {
+        x = right - width;
+    }
+    if x < left {
+        x = left;
+    }
+    (x, y)
 }
 
 fn close_label(action: CloseAction) -> &'static str {
@@ -2562,5 +2707,64 @@ mod asset_serving {
         // A reference that cannot be parsed is an error, not a skip.
         assert!(page_references("<link href=>").is_err());
         assert!(page_references("<link href=\"unclosed>").is_err());
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::menu_placement;
+
+    const SIZE: (f64, f64) = (264.0, 300.0);
+
+    #[test]
+    fn opens_above_the_icon_in_the_middle_of_a_screen() {
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        assert_eq!(menu_placement((1700.0, 1010.0), SIZE, work), (1656.0, 710.0));
+    }
+
+    #[test]
+    fn flips_below_when_there_is_no_room_above() {
+        // An icon near the top of the screen: opening above would put the menu
+        // off the top, so it opens downward instead.
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        assert_eq!(menu_placement((100.0, 120.0), SIZE, work), (100.0, 120.0));
+    }
+
+    #[test]
+    fn an_icon_at_the_bottom_edge_opens_above_it() {
+        // The ordinary case: the tray icon is the last thing in the taskbar, so
+        // the menu's bottom sits on the icon and its top is a menu above.
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        assert_eq!(menu_placement((100.0, 1040.0), SIZE, work), (100.0, 740.0));
+    }
+
+    #[test]
+    fn clamps_when_the_work_area_is_shorter_than_the_menu() {
+        // Neither above nor below fits. The menu still starts inside the work
+        // area rather than off the top of it.
+        let work = (0.0, 0.0, 1920.0, 200.0);
+        assert_eq!(menu_placement((100.0, 100.0), SIZE, work), (100.0, 0.0));
+    }
+
+    #[test]
+    fn pulls_back_from_the_right_edge() {
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        assert_eq!(menu_placement((1900.0, 1010.0), SIZE, work), (1656.0, 710.0));
+    }
+
+    #[test]
+    fn keeps_the_menu_inside_a_monitor_whose_origin_is_negative() {
+        // A second monitor to the left of the primary: the icon is at the
+        // bottom right of it, which is x = 0 and the work area ends there.
+        let work = (-1920.0, 0.0, 0.0, 1040.0);
+        assert_eq!(menu_placement((-40.0, 1010.0), SIZE, work), (-264.0, 710.0));
+    }
+
+    #[test]
+    fn an_icon_past_the_right_edge_is_pulled_in() {
+        // Guards against a rect that is reported a few pixels outside the work
+        // area: the menu still lands inside it.
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        assert_eq!(menu_placement((1950.0, 1010.0), SIZE, work), (1656.0, 710.0));
     }
 }

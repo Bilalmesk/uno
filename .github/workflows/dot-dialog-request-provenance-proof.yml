@@ -17,5 +17,18 @@ jobs:
           go-version: '1.26.12'
       - name: Actual store provenance controls
         run: go test ./internal/store -run '^TestDialogSnapshot.*Proof$' -count=1 -v
+      - name: Actual manager RPC provenance and same-page peer control
+        run: go test ./internal/tg -run '^TestSyncDialogPageRetainsLiveReadAndArrivalProof$' -count=1 -v
+      - name: Red control bypassing only snapshot-aware row admission
+        shell: bash
+        run: |
+          sed -i 's/return m.st.UpsertDialogSnapshot(dialogSnapshot, d)/return m.st.UpsertDialog(d)/' internal/tg/data.go
+          if go test ./internal/tg -run '^TestSyncDialogPageRetainsLiveReadAndArrivalProof$' -count=1 -v > red.log 2>&1; then
+            cat red.log
+            exit 1
+          fi
+          cat red.log
+          grep -F 'real sync callback rewound live dialog' red.log
+          git checkout -- internal/tg/data.go
       - name: Existing complete store and Telegram manager
         run: go test ./internal/store ./internal/tg -count=1

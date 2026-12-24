@@ -254,6 +254,12 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 		return false, err
 	}
 	if kept != 0 {
+		// A kept message keeps its text, not the wording it had before it was
+		// deleted: the other side took the message back, and the versions are the
+		// same text in another column. This is the path that forgot.
+		if err := dropEditHistory(txExec{tx: tx}, peerKey, msgID); err != nil {
+			return false, err
+		}
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
@@ -282,11 +288,20 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 	return false, nil
 }
 
-// SupersedeMessage records the text a message had before it was edited, so the
-// version the server replaced can still be read. Only the last version is kept.
-func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at int64) error {
-	_, err := s.db.Exec(`UPDATE messages SET prev_text = ?, prev_ts = ? WHERE peer_key = ? AND msg_id = ?`, prevText, at, peerKey, msgID)
-	return err
+// IsBusy reports whether the error is another connection holding the write,
+// which is worth another attempt. Callers outside the store - the keep switch,
+// for one - need the same answer.
+func IsBusy(err error) bool { return isBusyError(err) }
+
+// isBusyError says whether another connection held the write. modernc reports
+// it as "database is locked" and, for the snapshot case, SQLITE_BUSY_SNAPSHOT;
+// both are worth another attempt, and nothing else is.
+func isBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "busy") || strings.Contains(message, "database is locked")
 }
 
 // PeersForMessage lists cached chats in the common ID sequence, excluding

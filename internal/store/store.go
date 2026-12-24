@@ -5,6 +5,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -132,6 +133,12 @@ type Message struct {
 	// AutoDelete is the writer's message-level timer marker, separate from
 	// ephemeral media TTL. It affects local deletion retention, not rendering.
 	AutoDelete bool `json:"-"`
+	// EditHistory is every version this message has had, oldest first, as JSON:
+	// [{"text":"...","ts":123}, ...]. PrevText and PrevTS below are the newest
+	// previous version, kept because the page and the older rows read them; a
+	// row written before this column existed has only those two, and its history
+	// is derived from them on read rather than migrated in place.
+	EditHistory string `json:"edit_history,omitempty"`
 	// PrevText and PrevTS hold the version of the text before the last edit,
 	// so an edit the server overwrote can still be read.
 	PrevText string `json:"prev_text,omitempty"`
@@ -470,6 +477,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "messages", "edit_history", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "messages", "prev_ts", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -803,14 +814,17 @@ func (s *Store) upsertMessage(m Message) (removed bool, err error) {
 	}
 	var text string
 	var deleted, autoDelete int
+	var protection Protection
+	var ttl, editHide int
+	var history string
 	if m.ForwardKey != "" {
 		// A linked origin resolves from the peer cache, so a stored name beside a
 		// key would only be a second, staler copy of it.
 		m.ForwardName = ""
 	}
 	err = tx.QueryRow(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, noforwards)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, noforwards, edit_history)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -867,11 +881,85 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- the greater of the two wins: protected beats allowed beats unknown. A copy
   -- that arrives without an answer cannot turn a protected message into an
   -- allowed one.
-  noforwards = MAX(messages.noforwards, excluded.noforwards)
-RETURNING text, deleted, auto_delete`,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards).Scan(&text, &deleted, &autoDelete)
+  noforwards = MAX(messages.noforwards, excluded.noforwards),
+  -- The version list grows in the same write that replaces the text, and only
+  -- when that write is the one that wins: a stale revision that loses the
+  -- edit_ts comparison records nothing. That ordering is the point - a rejected
+  -- edit used to append the version it replaced, so a message edited three
+  -- times showed four versions and one of them named wording nothing ever
+  -- replaced. An arriving copy of a message never carries this list; a copy that
+  -- does (a fresh row) replaces it, and a copy without one leaves it alone.
+  edit_history = CASE
+    WHEN MAX(messages.noforwards, excluded.noforwards) != 1
+      OR MAX(messages.deleted, excluded.deleted) = 1
+      OR (CASE WHEN excluded.ttl > 0 THEN excluded.ttl ELSE messages.ttl END) > 0
+      OR MAX(messages.auto_delete, excluded.auto_delete) = 1
+      OR (CASE
+            WHEN excluded.edit_ts < messages.edit_ts THEN messages.edit_hide
+            WHEN excluded.edit_ts > messages.edit_ts THEN excluded.edit_hide
+            WHEN messages.edit_hide = 1 THEN 1
+            ELSE COALESCE(excluded.edit_hide, messages.edit_hide) END) = 1
+    THEN ''
+    -- Appended exactly when this write replaced the text, derived from the same
+    -- expression that does the replacing, in the text assignment above. A bare
+    -- greater-than here lost an edit when two arrived inside one second, because
+    -- Telegram's edit date has one-second resolution; a bare greater-or-equal
+    -- would append for a partial copy that carried the same revision and no
+    -- text. Comparing the replacement itself cannot disagree with it either way.
+    WHEN messages.text != ''
+     AND (CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+               WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+               ELSE excluded.text END) != messages.text
+    THEN json_insert(CASE WHEN messages.edit_history = '' THEN '[]' ELSE messages.edit_history END,
+                     '$[#]', json_object('text', messages.text, 'ts', messages.edit_ts))
+    WHEN excluded.edit_history != '' THEN excluded.edit_history
+    ELSE messages.edit_history END,
+  -- The wording this edit replaced, in the same clause that replaced it, so the
+  -- single was: line and the list can never disagree about which version was
+  -- last.
+  prev_text = CASE
+    WHEN messages.text != ''
+     AND (CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+               WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+               ELSE excluded.text END) != messages.text
+    THEN messages.text ELSE messages.prev_text END,
+  prev_ts = CASE
+    WHEN messages.text != ''
+     AND (CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
+               WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
+               ELSE excluded.text END) != messages.text
+    THEN messages.edit_ts ELSE messages.prev_ts END
+RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0), edit_history`,
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Noforwards, m.EditHistory).Scan(&text, &deleted, &autoDelete, &protection, &ttl, &editHide, &history)
 	if err != nil {
 		return false, err
+	}
+	// The write that tells us a message became protected, timed, deleted or a
+	// hidden edit is the write that drops what was kept for it. Doing it here
+	// rather than only where a version is appended is what keeps the sharp case
+	// clean: text recorded while the message was public, and noforwards set
+	// afterwards.
+	became := Message{Deleted: deleted == 1, TTL: ttl, Noforwards: protection, AutoDelete: autoDelete == 1}
+	if editHide == 1 {
+		hidden := true
+		became.EditHide = &hidden
+	}
+	if !s.MayKeepVersion(became) {
+		if err := dropEditHistory(txExec{tx: tx}, m.PeerKey, m.MsgID); err != nil {
+			return false, err
+		}
+	} else if versions := decodeEditHistory(history); len(versions) > MaxEditHistory {
+		// The bound, in the transaction that grew the list: the newest versions
+		// are the ones anybody scrolls back to.
+		trimmed := versions[len(versions)-MaxEditHistory:]
+		encoded, err := json.Marshal(trimmed)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(`UPDATE messages SET edit_history = ? WHERE peer_key = ? AND msg_id = ?`,
+			string(encoded), m.PeerKey, m.MsgID); err != nil {
+			return false, err
+		}
 	}
 	// Learning the timer after the keep decision landed is the other order of
 	// the same rule: a row that is already kept and now known to auto-delete
@@ -906,10 +994,10 @@ RETURNING text, deleted, auto_delete`,
 // A linked origin is resolved from this account's current peer cache in the
 // same query, so a renamed or deleted source is what the header says. A
 // name-only attribution is literal text, not a lookup key.
-const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, inline_buttons,
+const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, edit_history, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, noforwards`
+    views, replies, noforwards, auto_delete`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -985,12 +1073,14 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var isOut int
 		var deleted int
 		var protection Protection
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &protection); err != nil {
+		var autoDelete int
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &protection, &autoDelete); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
 		m.Deleted = deleted == 1
 		m.Noforwards = protection
+		m.AutoDelete = autoDelete == 1
 		m.StampPhotoRevision()
 		out = append(out, m)
 	}
@@ -1003,14 +1093,16 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var isOut int
 	var deleted int
 	var protection Protection
+	var autoDelete int
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
-		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &protection)
+		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
+		&m.Views, &m.Replies, &protection, &autoDelete)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.Noforwards = protection
+	m.AutoDelete = autoDelete == 1
 	m.StampPhotoRevision()
 	return m, err
 }

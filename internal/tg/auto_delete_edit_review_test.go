@@ -18,10 +18,12 @@ func TestLateTimedEditNeverPublishesAPurgedBody(t *testing.T) {
 	if err := m.SetKeep(ctx, KeepSettings{KeepDeleted: true, KeepEdits: true}); err != nil {
 		t.Fatal(err)
 	}
+	// Telegram answers "allowed" for an ordinary message; the fixtures say so,
+	// because a version is only kept where that answer exists.
 	for _, row := range []store.Message{
-		{PeerKey: "channel:9", MsgID: 8, Text: "synthetic previous"},
-		{PeerKey: "channel:9", MsgID: 9, Text: "synthetic normal previous"},
-		{PeerKey: "channel:10", MsgID: 8, Text: "synthetic sibling"},
+		{PeerKey: "channel:9", MsgID: 8, Text: "synthetic previous", Noforwards: store.ProtectionAllowed},
+		{PeerKey: "channel:9", MsgID: 9, Text: "synthetic normal previous", Noforwards: store.ProtectionAllowed},
+		{PeerKey: "channel:10", MsgID: 8, Text: "synthetic sibling", Noforwards: store.ProtectionAllowed},
 	} {
 		if err := st.UpsertMessage(row); err != nil {
 			t.Fatal(err)

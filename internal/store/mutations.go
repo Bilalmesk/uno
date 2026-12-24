@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -283,10 +284,38 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 }
 
 // SupersedeMessage records the text a message had before it was edited, so the
-// version the server replaced can still be read. Only the last version is kept.
+// version the server replaced can still be read - and appends it to the list of
+// every version the message has had, oldest first.
+//
+// The list is read and written in one transaction because two edits arriving
+// close together must not each read the same history and have the second write
+// drop the first's version. PrevText and PrevTS stay as the newest previous
+// version, because older rows and the current line read them.
 func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at int64) error {
-	_, err := s.db.Exec(`UPDATE messages SET prev_text = ?, prev_ts = ? WHERE peer_key = ? AND msg_id = ?`, prevText, at, peerKey, msgID)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var history string
+	if err := tx.QueryRow(`SELECT edit_history FROM messages WHERE peer_key = ? AND msg_id = ?`,
+		peerKey, msgID).Scan(&history); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	versions := decodeEditHistory(history)
+	versions = append(versions, EditVersion{Text: prevText, TS: at})
+	if len(versions) > MaxEditHistory {
+		versions = versions[len(versions)-MaxEditHistory:]
+	}
+	encoded, err := json.Marshal(versions)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE messages SET prev_text = ?, prev_ts = ?, edit_history = ? WHERE peer_key = ? AND msg_id = ?`,
+		prevText, at, string(encoded), peerKey, msgID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // PeersForMessage lists cached chats in the common ID sequence, excluding

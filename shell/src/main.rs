@@ -1806,6 +1806,10 @@ fn main() {
     // is on screen, so the number in the pull request is the one the app
     // produces rather than one the shell guessed at.
     let mut tray_shown_at: Option<Instant> = None;
+    // The probe's own start, so the first open - the one that pays for the
+    // window and the page - is a number too, and not a guess about how much
+    // slower it is.
+    let mut probe_build_at: Option<Instant> = None;
     let mut tray_shown_label = "the click";
     // The page says when its own script has run. Anything asked of it before
     // that is lost, so a show waits for it rather than racing it.
@@ -1838,6 +1842,7 @@ fn main() {
                 // The probe asks for the menu at startup, so it builds it here:
                 // the same build the focus loss does, on the same path.
                 if probe_pending && !popup_tried {
+                    probe_build_at = Some(Instant::now());
                     warm_popup_menu(
                         &mut popup_menu, &mut popup_id, &mut popup_tried,
                         &tray, event_target, &popup_token, &popup_proxy,
@@ -1982,6 +1987,12 @@ fn main() {
                             "tray: on screen {} ms after {}",
                             at.elapsed().as_millis(),
                             tray_shown_label
+                        ));
+                    }
+                    if let Some(start) = probe_build_at.take() {
+                        log_line(&format!(
+                            "tray: first open took {} ms from building the window",
+                            start.elapsed().as_millis()
                         ));
                     }
                 }

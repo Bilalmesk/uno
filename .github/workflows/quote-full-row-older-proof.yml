@@ -1,0 +1,41 @@
+name: Hidden full-row and older preview (proof only)
+on:
+  push:
+    branches: [dot/quote-full-row-older-proof]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Exercise exact old full-row and older overlapping response
+        shell: bash
+        run: |
+          set -euo pipefail
+          ready="$RUNNER_TEMP/quote.ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8901 app >"$RUNNER_TEMP/stub.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            if [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]; then break; fi
+            sleep .2
+          done
+          [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]
+          set +e
+          CHROME_PATH=/usr/bin/google-chrome node test/ui/reply-full-row-older-probe.js 'http://127.0.0.1:8901/#peer=user:1' >red.log 2>&1
+          status=$?
+          set -e
+          cat red.log
+          test "$status" -ne 0
+          grep -F 'FULL_ROW_PROBE' red.log
+          grep -F 'OLDER_COVER_PROBE' red.log
+          grep -F 'FULL_ROW_OLDER_REGRESSION stale pre-hide full row returned' red.log
+          grep -F 'FULL_ROW_OLDER_REGRESSION older covered absence failed to remove or repaint quote' red.log

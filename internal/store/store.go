@@ -717,10 +717,21 @@ ON CONFLICT(peer_key) DO UPDATE SET
   -- how a read on another device reaches this cache. An older one may only
   -- raise it.
   unread = CASE WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
-                THEN MAX(dialogs.unread, excluded.unread) ELSE excluded.unread END,
+                THEN MAX(dialogs.unread, excluded.unread)
+                -- A page fetched before a read landed, at the same newest message,
+                -- knows nothing the read did not settle: its own read cursor is
+                -- behind ours, so the count it carried is the one the read
+                -- cleared. Taking it would put the badge back on a chat he just
+                -- read, which is the report this came from.
+                WHEN excluded.top_message = dialogs.top_message AND excluded.read_inbox < dialogs.read_inbox
+                THEN dialogs.unread
+                ELSE excluded.unread END,
   unread_mark = excluded.unread_mark,
   unread_mentions = CASE WHEN excluded.top_message = 0 OR excluded.top_message < dialogs.top_message
-                THEN MAX(dialogs.unread_mentions, excluded.unread_mentions) ELSE excluded.unread_mentions END,
+                THEN MAX(dialogs.unread_mentions, excluded.unread_mentions)
+                WHEN excluded.top_message = dialogs.top_message AND excluded.read_inbox < dialogs.read_inbox
+                THEN dialogs.unread_mentions
+                ELSE excluded.unread_mentions END,
   mute_until = excluded.mute_until,
   top_message = CASE WHEN excluded.top_message != 0 THEN excluded.top_message ELSE dialogs.top_message END,
   folder = excluded.folder,

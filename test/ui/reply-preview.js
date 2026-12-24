@@ -325,6 +325,83 @@ const puppeteer = require('puppeteer-core');
     assert.equal(older.cached, '', `a covering older page drops the kept answer: ${JSON.stringify(older)}`);
     assert.doesNotMatch(older.after, /SYNTHETIC-OLD-PREVIEW/, `and the quote on screen is repainted without it: ${JSON.stringify(older)}`);
 
+    // 14. Every path that accepts a row asks the same question. Older, newer
+    //     and an in-flight change can each carry the row of a message hidden
+    //     since they were produced, and a deliberate jump must show it with the
+    //     label that says what it is rather than as a message never hidden.
+    const paths = await page.evaluate(async () => {
+      const key = 'user:1';
+      const row = (id, text) => ({ peer_key: key, msg_id: id, sender_key: key, ts: 1765000900 + id, out: false, text, media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 });
+      const setup = async (original, anchor) => {
+        state.active = key; state.searchTarget = 0; unreadJumpView = null;
+        state.hiddenIDs = { [replyScope(key)]: new Set() };
+        state.showHidden = {}; state.replies = { [replyScope(key)]: {} };
+        state.messages = [original, anchor].sort((a, b) => a.msg_id - b.msg_id);
+        renderMessages();
+        await hideMessage(original, true);
+        return !state.messages.some((m) => m.msg_id === original.msg_id);
+      };
+      const found = (id) => ({ state: state.messages.some((m) => m.msg_id === id),
+        visible: !!document.querySelector('.msg[data-id="' + id + '"]'),
+        labeled: !!document.querySelector('.msg[data-id="' + id + '"]')?.classList.contains('hidden-here') });
+
+      const old = row(951, 'SYNTHETIC-OLDER-HIDDEN'), anchor = row(960, 'older anchor'), other = row(950, 'older unrelated');
+      const savedOld = { ...old };
+      const oldImmediate = await setup(old, anchor);
+      state.memFrom = 0; state.hasMore = true; state.historyBefore = 960; state.loadingOlder = false; state.pendingOlderHistory = null;
+      let olderCalls = 0; const origAPI = api;
+      api = async (path, opts) => {
+        if (String(path).includes('before=960')) { olderCalls++; return { messages: [other, savedOld], peers: {}, replies: {}, next_before: 950, hidden_count: 0 }; }
+        return origAPI(path, opts);
+      };
+      try { await loadOlder(); } finally { api = origAPI; }
+      const older = { immediate: oldImmediate, calls: olderCalls, hidden: found(951), unrelated: found(950), cursor: state.historyBefore };
+
+      const fresh = row(971, 'SYNTHETIC-NEWER-HIDDEN'), first = row(970, 'newer anchor'), next = row(972, 'newer unrelated');
+      const savedFresh = { ...fresh };
+      const newImmediate = await setup(fresh, first);
+      state.searchTarget = 970; state.loadingNewer = false; state.pendingNewerHistory = null;
+      const peer = state.peers[key];
+      state.dialogs = state.dialogs.filter((d) => d.peer.key !== key);
+      state.dialogs.push({ peer, dialog: { peer_key: key, top_message: 980, unread: 10, read_inbox: 969 } });
+      unreadJumpView = { account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: key, post: 970 };
+      let newerCalls = 0;
+      api = async (path, opts) => {
+        if (String(path).includes('after=970')) { newerCalls++; return { messages: [savedFresh, next], peers: {}, replies: {}, hidden_count: 0 }; }
+        return origAPI(path, opts);
+      };
+      try { await loadNewer(); } finally { api = origAPI; }
+      const newer = { immediate: newImmediate, calls: newerCalls, hidden: found(971), unrelated: found(972) };
+
+      const replay = row(991, 'SYNTHETIC-REPLAY-HIDDEN'), base = row(992, 'replay anchor'), extra = row(993, 'event unrelated');
+      const savedReplay = { ...replay };
+      const replayImmediate = await setup(replay, base);
+      applyHistory(key, { messages: [base], peers: {}, replies: {}, hidden_count: 1 }, [{ message: savedReplay, edited: false }, { message: extra, edited: false }]);
+      const event = { immediate: replayImmediate, hidden: found(991), unrelated: found(993) };
+
+      const aimed = row(995, 'SYNTHETIC-AIM-HIDDEN'), otherAim = row(996, 'aim anchor'), savedAim = { ...aimed };
+      const aimImmediate = await setup(aimed, otherAim);
+      state.searchTarget = 995;
+      applyHistory(key, { messages: [savedAim, otherAim], peers: {}, replies: {}, hidden_count: 0 }, []);
+      const aim = { immediate: aimImmediate, hidden: found(995) };
+      return { older, newer, event, aim };
+    });
+    assert.equal(paths.older.immediate, true, `the hide removes the older row at once: ${JSON.stringify(paths)}`);
+    assert.equal(paths.older.calls, 1, `the older loader made one call: ${JSON.stringify(paths)}`);
+    assert.equal(paths.older.cursor, 950, `the older loader advanced the cursor: ${JSON.stringify(paths)}`);
+    assert.equal(paths.older.unrelated.state, true, `the unrelated older row is kept: ${JSON.stringify(paths)}`);
+    assert.equal(paths.older.hidden.state, false, `an older page does not restore a hidden row: ${JSON.stringify(paths.older)}`);
+    assert.equal(paths.newer.immediate, true, `the hide removes the newer row at once: ${JSON.stringify(paths)}`);
+    assert.equal(paths.newer.calls, 1, `the newer loader made one call: ${JSON.stringify(paths)}`);
+    assert.equal(paths.newer.unrelated.state, true, `the unrelated newer row is kept: ${JSON.stringify(paths)}`);
+    assert.equal(paths.newer.hidden.state, false, `a newer page does not restore a hidden row: ${JSON.stringify(paths.newer)}`);
+    assert.equal(paths.event.immediate, true, `the hide removes the replayed row at once: ${JSON.stringify(paths)}`);
+    assert.equal(paths.event.unrelated.state, true, `the unrelated change is kept: ${JSON.stringify(paths)}`);
+    assert.equal(paths.event.hidden.state, false, `a change in flight does not restore a hidden row: ${JSON.stringify(paths.event)}`);
+    assert.equal(paths.aim.immediate, true, `the hide removes the aimed row at once: ${JSON.stringify(paths)}`);
+    assert.equal(paths.aim.hidden.state, true, `a deliberate jump still shows the message it aimed at: ${JSON.stringify(paths.aim)}`);
+    assert.equal(paths.aim.hidden.labeled, true, `and labels it as hidden on this device: ${JSON.stringify(paths.aim)}`);
+
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {

@@ -910,8 +910,8 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
      AND (CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.text
                WHEN excluded.edit_ts = messages.edit_ts AND excluded.text = '' THEN messages.text
                ELSE excluded.text END) != messages.text
-    THEN json_insert(CASE WHEN messages.edit_history = '' THEN '[]' ELSE messages.edit_history END,
-                     '$[#]', json_object('text', messages.text, 'ts', messages.edit_ts))
+    THEN uno_append_edit_history(messages.edit_history, messages.prev_text, messages.prev_ts,
+                                 messages.text, messages.edit_ts)
     WHEN excluded.edit_history != '' THEN excluded.edit_history
     ELSE messages.edit_history END,
   -- The wording this edit replaced, in the same clause that replaced it, so the

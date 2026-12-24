@@ -635,6 +635,10 @@ run node test/ui/settings-shortcuts.js
 # so its order, keyboard, remembered state and both languages are asserted here
 # rather than left to a Windows runner that can only photograph a native popup.
 run node test/ui/tray-menu.js
+# Self-contained assertions on the message details: every fact the core holds,
+# a counter Telegram never reported left out rather than drawn as a zero, and
+# both languages.
+run node test/ui/message-details.js
 run node test/ui/build-stamp.js
 # Self-contained: it serves web/static itself. A voice note recorded in a chat
 # reaches the upload API addressed to that chat, a note is never posted into a

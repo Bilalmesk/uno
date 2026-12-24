@@ -1159,6 +1159,23 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
+	// A protected message may be read but not passed on, and this is the round
+	// trip the page already makes, so the refusal belongs here rather than in a
+	// hidden button. Only a definite "protected" refuses: an unknown must not
+	// turn his existing history into something he cannot forward, and Telegram
+	// is the last word either way.
+	if s.protection != nil {
+		for _, id := range req.IDs {
+			state, err := s.protection.ProtectionOf(ctx, req.From, id)
+			if err != nil {
+				continue
+			}
+			if state == store.ProtectionProtected {
+				fail(w, http.StatusForbidden, errors.New("One of these messages is protected and cannot be forwarded."))
+				return
+			}
+		}
+	}
 	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
 	if err != nil {
 		messageActionFailure(w, err)

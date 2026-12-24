@@ -8771,7 +8771,7 @@ function bubbleContent(m) {
     // Only single, known-size portrait photos can opt into the Cinema card.
     // This is layout only: use the original preview/viewer and its identity.
     cinemaPhoto = m.media_kind === 'photo' && hasCaption && !m.ttl && !m.deleted &&
-      m.noforwards === 'allowed' && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
+      m.noforwards !== 'protected' && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
       Number.isSafeInteger(geometry.w) && Number.isSafeInteger(geometry.h) && geometry.w > 0 && geometry.h > geometry.w;
     if (cinemaPhoto) html += '<div class="cinema-photo"><div class="cinema-photo-layout">';
     html += inlineImage(m, m.media_kind);
@@ -17655,10 +17655,11 @@ function surfaceMenuModel(event) {
     // one-time item, not removed, not no-forwards, and a picture it can draw.
     // An image the app cannot prove is offered nothing at all.
     const message = surfaceMenuRow(image);
-    // ttl and deleted are real: the store keeps both, and a one-time or removed
-    // picture is not offered a menu at all. noforwards is not kept by the store,
-    // so nothing here reads it; what it would protect is protected by offering
-    // no copy or save to any picture.
+    // ttl and deleted are real and the store keeps both, so a one-time or
+    // removed picture is not offered a menu at all. noforwards is kept too now,
+    // and it is read where the export happens rather than here: the menu is
+    // offered on an unknown so the core can be asked, and the core's answer is
+    // what authorises the copy.
     if (!message || message.ttl || message.deleted || !viewerImage(message)) return null;
     return { kind: 'image', image, message, origin: image };
   }

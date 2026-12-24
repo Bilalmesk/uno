@@ -901,10 +901,13 @@ RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0)`,
 	// rather than only where a version is appended is what keeps the sharp case
 	// clean: text recorded while the message was public, and noforwards set
 	// afterwards.
-	if !historyAllowed(deleted == 1, ttl, protection, editHide == 1) {
-		if _, err := tx.Exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
-			WHERE peer_key = ? AND msg_id = ? AND (edit_history != '' OR prev_text != '' OR prev_ts != 0)`,
-			m.PeerKey, m.MsgID); err != nil {
+	became := Message{Deleted: deleted == 1, TTL: ttl, Noforwards: protection, AutoDelete: autoDelete == 1}
+	if editHide == 1 {
+		hidden := true
+		became.EditHide = &hidden
+	}
+	if !s.MayKeepVersion(became) {
+		if err := dropEditHistory(txExec{tx: tx}, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
 	}
@@ -944,7 +947,7 @@ RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0)`,
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, edit_history, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, noforwards`
+    views, replies, noforwards, auto_delete`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -1020,12 +1023,14 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var isOut int
 		var deleted int
 		var protection Protection
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &protection); err != nil {
+		var autoDelete int
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &protection, &autoDelete); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
 		m.Deleted = deleted == 1
 		m.Noforwards = protection
+		m.AutoDelete = autoDelete == 1
 		m.StampPhotoRevision()
 		out = append(out, m)
 	}
@@ -1038,14 +1043,16 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var isOut int
 	var deleted int
 	var protection Protection
+	var autoDelete int
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &protection)
+		&m.Views, &m.Replies, &protection, &autoDelete)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.Noforwards = protection
+	m.AutoDelete = autoDelete == 1
 	m.StampPhotoRevision()
 	return m, err
 }

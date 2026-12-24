@@ -832,7 +832,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	// row written by an older build cannot send one through the API either: the
 	// payload is where "it is hidden in the page" stops being good enough.
 	for i := range msgs {
-		if !msgs[i].HistoryAllowed() {
+		if !s.st.MayKeepVersion(msgs[i]) {
 			msgs[i].EditHistory, msgs[i].PrevText, msgs[i].PrevTS = "", "", 0
 		}
 	}

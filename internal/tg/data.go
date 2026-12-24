@@ -2898,7 +2898,7 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		// message that may not have one is a version the API would have to take
 		// back out again.
 		if prev, err := m.st.GetMessage(key, msg.ID); err == nil && prev.Text != "" && prev.Text != msg.Message &&
-			prev.HistoryAllowed() && msg.TTLPeriod == 0 {
+			m.st.MayKeepVersion(prev) && msg.TTLPeriod == 0 {
 			// The version is recorded before the row is replaced, and a failure
 			// is reported rather than discarded: a message that is not updated
 			// because its history could not be written is worse than one whose

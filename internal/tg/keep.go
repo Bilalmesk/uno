@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 
 	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
 )
 
 // Keeping what the other side deletes.
@@ -23,7 +25,7 @@ import (
 //
 // An edit the server replaced is kept as the "superseded" version: the text the
 // message had before the last edit stays on the row and can be shown.
-const keepKey = "keep.v1"
+const keepKey = store.KeepKey
 
 // KeepSettings is what the two switches are set to.
 type KeepSettings struct {

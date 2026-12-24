@@ -1,6 +1,10 @@
 package store
 
-import "encoding/json"
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+)
 
 // EditVersion is one version a message has had: what it said, and when it said
 // it. The timestamp is the edit time of the version that replaced it, which is
@@ -51,26 +55,86 @@ func (m Message) Versions() []EditVersion {
 	return versions
 }
 
-// historyAllowed is the one place that answers whether the wording a message
-// had before its current text may be kept at all.
-//
-// It is deliberately strict. Protection is compared rather than tested for
-// truthiness, and only a positive "allowed" from Telegram counts: "unknown" is
-// not permission, and a row written before the answer existed keeps no history
-// until one arrives. A timed message is the other person's timer, a deleted
-// message is one they took back, and a hidden edit is one the server chose not
-// to announce - keeping the older wording in any of those is keeping something
-// that was not ours to keep.
-func historyAllowed(deleted bool, ttl int, protection Protection, editHide bool) bool {
-	if deleted || ttl > 0 || editHide {
+// KeepKey is where the two keep switches live. The store reads the edit switch
+// itself rather than being handed it: the rule below is enforced here, and a
+// rule that has to be passed in from outside is a rule that will be missing from
+// one of the paths that need it.
+const KeepKey = "keep.v1"
+
+// keepEditsOn reads the setting. Anything unreadable means off, because a switch
+// we cannot read is not permission.
+func (s *Store) keepEditsOn() bool {
+	raw, ok := s.GetKV(KeepKey)
+	if !ok || raw == "" {
 		return false
 	}
-	return protection == ProtectionAllowed
+	var settings struct {
+		KeepEdits bool `json:"keep_edits"`
+	}
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		return false
+	}
+	return settings.KeepEdits
 }
 
-// HistoryAllowed is historyAllowed for a row.
-func (m Message) HistoryAllowed() bool {
-	return historyAllowed(m.Deleted, m.TTL, m.Noforwards, m.EditHide != nil && *m.EditHide)
+// mayKeepVersion is the whole rule, in one place: may this message carry the
+// wording it had before its current text?
+//
+// It is strict on purpose. Protection is compared rather than tested for
+// truthiness, and only a positive "allowed" from Telegram counts - "unknown" is
+// not permission, and a row written before the answer existed keeps no history
+// until one arrives. A timed message is the other person's timer, an auto-delete
+// message is the same thing a different way, a deleted message is one they took
+// back, and a hidden edit is one the server chose not to announce. Keeping the
+// older wording in any of those is keeping something that was not ours to keep.
+func mayKeepVersion(m Message) bool {
+	if m.Deleted || m.TTL > 0 || m.AutoDelete {
+		return false
+	}
+	if m.EditHide != nil && *m.EditHide {
+		return false
+	}
+	return m.Noforwards == ProtectionAllowed
+}
+
+// MayKeepVersion is the rule with the setting in front of it, which is the only
+// form any caller should ask. Every path that records a version, drops one, or
+// answers with one goes through this, so a path added later has one thing to
+// call rather than a rule to remember.
+func (s *Store) MayKeepVersion(m Message) bool {
+	return s.keepEditsOn() && mayKeepVersion(m)
+}
+
+// execer is what dropEditHistory needs, so the same one-liner serves a
+// transaction and a connection. (*sql.Conn spells its method ExecContext.)
+type execer interface {
+	exec(query string, args ...any) error
+}
+
+type txExec struct{ tx *sql.Tx }
+
+func (e txExec) exec(query string, args ...any) error {
+	_, err := e.tx.Exec(query, args...)
+	return err
+}
+
+type connExec struct {
+	conn *sql.Conn
+	ctx  context.Context
+}
+
+func (e connExec) exec(query string, args ...any) error {
+	_, err := e.conn.ExecContext(e.ctx, query, args...)
+	return err
+}
+
+// dropEditHistory clears the list and the single previous version beside it for
+// one row. It runs whether or not there is anything there: the point is that the
+// row ends up without a version, and a check that only fires on a non-empty list
+// is how a row with prev_text and no list survived a refusal.
+func dropEditHistory(db execer, peerKey string, msgID int) error {
+	return db.exec(`UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
+		WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID)
 }
 
 // PurgeEditHistory drops every version list this store holds, and the single

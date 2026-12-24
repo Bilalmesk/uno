@@ -9,6 +9,10 @@ func keepStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	// The edit switch is on, which is the state a version is kept in.
+	if err := st.PutKV(KeepKey, `{"keep_deleted":true,"keep_edits":true}`); err != nil {
+		t.Fatal(err)
+	}
 	return st
 }
 

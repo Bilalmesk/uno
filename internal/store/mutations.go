@@ -258,6 +258,12 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 		return false, err
 	}
 	if kept != 0 {
+		// A kept message keeps its text, not the wording it had before it was
+		// deleted: the other side took the message back, and the versions are the
+		// same text in another column. This is the path that forgot.
+		if err := dropEditHistory(txExec{tx: tx}, peerKey, msgID); err != nil {
+			return false, err
+		}
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
@@ -354,24 +360,26 @@ func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at
 		}
 	}()
 	var history string
-	var deleted, ttl, noforwards, editHide int
-	err = conn.QueryRowContext(ctx, `SELECT edit_history, deleted, ttl, noforwards, COALESCE(edit_hide, 0)
+	var deleted, ttl, noforwards, editHide, autoDelete int
+	err = conn.QueryRowContext(ctx, `SELECT edit_history, deleted, ttl, noforwards, COALESCE(edit_hide, 0), auto_delete
 		FROM messages WHERE peer_key = ? AND msg_id = ?`,
-		peerKey, msgID).Scan(&history, &deleted, &ttl, &noforwards, &editHide)
+		peerKey, msgID).Scan(&history, &deleted, &ttl, &noforwards, &editHide, &autoDelete)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	// Nothing may be kept for this message, and anything kept before this answer
-	// arrived goes now: a message that became protected, timed, deleted or a
-	// hidden edit after its versions were recorded is the case that matters.
-	// Protection lifted later does not bring the list back - it is gone, and the
-	// next edit starts a new one from what the message says then.
-	if !historyAllowed(deleted == 1, ttl, Protection(noforwards), editHide == 1) {
-		if history != "" {
-			if _, err := conn.ExecContext(ctx, `UPDATE messages SET edit_history = '', prev_text = '', prev_ts = 0
-				WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
-				return err
-			}
+	// arrived goes now - whether or not there is a list to drop, because a row
+	// with a previous version and no list is the same text in a different column.
+	// Protection lifted later does not bring it back: it is gone, and the next
+	// edit starts a new list from what the message says then.
+	keep := Message{Deleted: deleted == 1, TTL: ttl, Noforwards: Protection(noforwards), AutoDelete: autoDelete == 1}
+	if editHide == 1 {
+		hidden := true
+		keep.EditHide = &hidden
+	}
+	if !s.MayKeepVersion(keep) {
+		if err := dropEditHistory(connExec{conn: conn, ctx: ctx}, peerKey, msgID); err != nil {
+			return err
 		}
 		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 			return err

@@ -1826,17 +1826,6 @@ fn main() {
             )
         })
         .unwrap_or((900.0, 700.0));
-    if let Ok(icon) = tray_icon::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32) {
-        let mut builder = TrayIconBuilder::new()
-            .with_menu_on_left_click(false)
-            .with_tooltip("Uno")
-            .with_icon(icon);
-        if let Some(menu) = native_menu_handle {
-            builder = builder.with_menu(Box::new(menu));
-        }
-        tray = builder.build().ok();
-    }
-
     let mut close_prompt = Prompt::default();
     let mut native_close = NativePrompt::default();
     event_loop.run(move |event, event_target, control_flow| {

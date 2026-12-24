@@ -43,6 +43,7 @@ jobs:
             trap - RETURN
             # Every trial must reach the actual late-case diagnostic; a dead
             # fixture or setup error cannot be mistaken for a meaningful result.
+            grep -F 'HANG_PROBE' "$RUNNER_TEMP/$label.log"
             grep -F 'LATE_PROBE' "$RUNNER_TEMP/$label.log"
           }
           check exact_candidate 8902 0

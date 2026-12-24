@@ -50,42 +50,54 @@ async function open(browser, url, mode) {
   try {
     const url = process.argv[2];
 
-    // 1. A request that never answers fails at the deadline, by name.
-    const hanging = await open(browser, url, 'hang');
-    await hanging.page.waitForSelector('.msg .inline-preview');
-    await hanging.page.waitForFunction(
-      () => document.querySelector('.msg .inline-preview[data-state="failed"]'),
-      { timeout: DEADLINE_MS + 8000 });
-    assert.equal(await hanging.page.evaluate(() =>
-      document.querySelectorAll('.msg .inline-preview[data-state="loading"]').length), 0,
-    'a request that never answers must not leave the card loading for ever');
-    const named = hanging.warnings.filter((w) => /did not answer within/.test(w));
-    assert.equal(named.length > 0, true, 'the deadline names the request instead of failing silently');
-    assert.match(named[0], /\/api\/media-b64 user:\d+\/\d+ .*did not answer within 1s/,
-      'the warning names the route, the chat, the message and the deadline');
-
-    // 2. A request that answers late, but inside the deadline, still renders.
-    const late = await open(browser, url, 'late');
-    await late.page.waitForSelector('.msg .inline-preview');
-    if (process.env.PROBE_SCROLL_PHOTO === '1') {
-      await late.page.$eval('.msg[data-id="411"] .inline-preview', el => el.scrollIntoView({block:'center'}));
-    }
-    try {
-      await late.page.waitForFunction(
-        () => document.querySelector('.msg .inline-preview[data-state="ready"]'),
-        { timeout: DEADLINE_MS + 8000 });
-    } finally {
-      const snapshot = await late.page.evaluate(() => ({
+    async function observe(page, label) {
+      const snapshot = await page.evaluate(() => ({
         viewport: innerHeight, requests: globalThis.__probeMedia,
         rows: [...document.querySelectorAll('.msg .inline-preview')].map(el => {
           const r=el.getBoundingClientRect();
           return {id:el.closest('.msg').dataset.id,state:el.dataset.state,top:r.top,bottom:r.bottom};
         }),
       }));
-      console.log('LATE_PROBE', JSON.stringify(snapshot));
+      console.log(label+'_PROBE', JSON.stringify(snapshot));
     }
-    assert.equal(late.warnings.filter((w) => /did not answer within/.test(w)).length, 0,
-      'an answer inside the deadline must not produce the deadline error');
+    async function prepare(page) {
+      await page.waitForSelector('.msg .inline-preview');
+      if (process.env.PROBE_SCROLL_PHOTO === '1') {
+        await page.$eval('.msg[data-id="411"] .inline-preview', el => el.scrollIntoView({block:'center'}));
+      }
+    }
+    let failure = null;
+    const hanging = await open(browser, url, 'hang');
+    try {
+      await prepare(hanging.page);
+      await hanging.page.waitForFunction(
+        () => document.querySelector('.msg .inline-preview[data-state="failed"]'),
+        { timeout: DEADLINE_MS + 8000 });
+      assert.equal(await hanging.page.evaluate(() =>
+        document.querySelectorAll('.msg .inline-preview[data-state="loading"]').length), 0);
+      const named = hanging.warnings.filter((w) => /did not answer within/.test(w));
+      assert.equal(named.length > 0, true);
+      assert.match(named[0], /\/api\/media-b64 user:\d+\/\d+ .*did not answer within 1s/);
+    } catch(err) {
+      failure=err;
+      console.log('HANG_ERROR', err.message);
+    } finally {
+      await observe(hanging.page,'HANG');
+    }
+    const late = await open(browser, url, 'late');
+    try {
+      await prepare(late.page);
+      await late.page.waitForFunction(
+        () => document.querySelector('.msg .inline-preview[data-state="ready"]'),
+        { timeout: DEADLINE_MS + 8000 });
+      assert.equal(late.warnings.filter((w) => /did not answer within/.test(w)).length, 0);
+    } catch(err) {
+      failure = failure || err;
+      console.log('LATE_ERROR',err.message);
+    } finally {
+      await observe(late.page,'LATE');
+    }
+    if (failure) throw failure;
 
     console.log(`Media deadline: a request that never answers fails by name at ${DEADLINE_MS}ms, and a late answer inside the deadline still renders.`);
   } finally {

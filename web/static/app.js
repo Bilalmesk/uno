@@ -9004,7 +9004,11 @@ function bubbleContent(m) {
       html += `<span class="superseded" title="${esc(t('What this message said before it was edited'))}">${esc(t('was:'))} ${esc(versions[0].text)}</span>`;
     } else if (versions.length > 1) {
       const rows = versions.map((v) => `<span class="superseded">` +
-        `${v.ts ? `<bdi dir="ltr">${esc(rowTime(v.ts))}</bdi> · ` : ''}${esc(t('was:'))} ${esc(v.text)}</span>`).join('');
+        // No dir on the bdi: a clock reads the way the app's own timestamps
+        // read, so "11:40 ص" keeps its number before its marker in Arabic. A
+        // forced ltr would put the marker first, which is the one thing an
+        // Arabic reader would notice.
+        `${v.ts ? `<bdi>${esc(rowTime(v.ts))}</bdi> · ` : ''}${esc(t('was:'))} ${esc(v.text)}</span>`).join('');
       html += `<details class="superseded-history"><summary title="${esc(t('What this message said before it was edited'))}">` +
         `${esc(t('What this message said before it was edited'))}</summary>${rows}</details>`;
     }

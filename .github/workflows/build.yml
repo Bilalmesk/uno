@@ -1705,21 +1705,27 @@ jobs:
             $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), (New-Object System.Drawing.Rectangle $x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
             $g.Dispose(); $full.Dispose()
             $y0 = [int]($h * 0.20); $y1 = [int]($h * 0.80)
-            $panel = Dominant $bmp ($w - 6) $y0 $y1
+            # The seam is the first column whose colour differs from the leftmost
+            # column's, not the first that matches the rightmost one's: the panel
+            # may be two surfaces (the list and the rail) and matching only the
+            # right edge would step straight over the list to the rail.
             $chat = Dominant $bmp 6 $y0 $y1
             $boundary = 0
-            if ($panel -ne $chat) {
-              for ($col = 0; $col -lt $w; $col++) {
-                if ((Dominant $bmp $col $y0 $y1) -eq $panel) { $boundary = $col; break }
-              }
+            for ($col = 2; $col -lt $w; $col++) {
+              if ((Dominant $bmp $col $y0 $y1) -ne $chat) { $boundary = $col; break }
             }
+            # A seam in the last few columns is the window's own edge, not a panel.
+            if ($boundary -gt ($w - 8)) { $boundary = 0 }
             $pane = $w
             if ($boundary -gt 0) { $pane = $boundary }
             $sendSum = 0; $sendN = 0; $darkMax = -1
             for ($row = $h - 64; $row -lt $h - 6; $row++) {
               for ($col = 0; $col -lt $pane - 4; $col++) {
                 $p = $bmp.GetPixel($col, $row)
-                if ($p.B -gt 150 -and ($p.B - $p.R) -gt 60 -and ($p.B - $p.G) -gt 30) { $sendSum += $col; $sendN++ }
+                # The send button is #3390ec: strongly blue against both red and
+                # green. A teal avatar in the rail is blue against red but not
+                # against green, which is what the second test excludes.
+                if ($p.B -gt 150 -and ($p.R -lt 130) -and ($p.B - $p.R) -gt 90 -and ($p.B - $p.G) -gt 60) { $sendSum += $col; $sendN++ }
                 if ($p.R -lt 120 -and $p.G -lt 120 -and $p.B -lt 120) { if ($col -gt $darkMax) { $darkMax = $col } }
               }
             }

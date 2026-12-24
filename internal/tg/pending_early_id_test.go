@@ -109,7 +109,7 @@ func TestSendReplyIDRequiresExactRandomID(t *testing.T) {
 		{"other only", []tg.UpdateClass{id(other, 808)}, 0},
 		{"zero id", []tg.UpdateClass{id(own, 0)}, 0},
 		{"same mapping repeated", []tg.UpdateClass{id(own, 909), id(own, 909)}, 909},
-		{"conflicting mapping", []tg.UpdateClass{id(own, 909), id(own, 910)}, 0},
+		{"conflicting mapping", []tg.UpdateClass{id(own, 909), id(own, 910)}, -1},
 		{"nil mapping", []tg.UpdateClass{(*tg.UpdateMessageID)(nil), id(own, 909)}, 909},
 	}
 	for _, tc := range cases {
@@ -125,6 +125,12 @@ func TestSendReplyIDRequiresExactRandomID(t *testing.T) {
 				m.rememberSendReplyID(reply, own)
 				if got := m.earlyIDs[own]; got != tc.want {
 					t.Fatalf("%T: got %d, want %d", reply, got, tc.want)
+				}
+				// The public exact-ID lookup still exposes no positive ID for
+				// contradictory mappings; the active reservation additionally
+				// remembers the conflict so a later reply cannot resurrect it.
+				if got := messageIDFromUpdates(reply, own); got != max(0, tc.want) {
+					t.Fatalf("%T: parsed ID %d, want %d", reply, got, max(0, tc.want))
 				}
 				if _, ok := m.earlyIDs[other]; ok {
 					t.Fatal("remembered another send's id")

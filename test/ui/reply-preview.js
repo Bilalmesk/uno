@@ -402,6 +402,46 @@ const puppeteer = require('puppeteer-core');
     assert.equal(paths.aim.hidden.state, true, `a deliberate jump still shows the message it aimed at: ${JSON.stringify(paths.aim)}`);
     assert.equal(paths.aim.hidden.labeled, true, `and labels it as hidden on this device: ${JSON.stringify(paths.aim)}`);
 
+    // 15. The live receiver and the quote's own lookup obey the same invariant.
+    //     A delivered copy does not bring a hidden row back, and a quote does
+    //     not print a hidden original's line just because a deliberate jump
+    //     loaded that row on screen.
+    const liveLabel = await page.evaluate(async () => {
+      const key = 'user:1';
+      const row = (id, text, replyTo = 0) => ({ peer_key: key, msg_id: id, sender_key: key, ts: 1765001000 + id, out: false, text, media_kind: '', media_json: '', reply_to: replyTo, edit_ts: 0 });
+      const setup = async (original, anchor) => {
+        state.active = key; state.searchTarget = 0; unreadJumpView = null;
+        state.hiddenIDs = { [replyScope(key)]: new Set() };
+        state.showHidden = {}; state.replies = { [replyScope(key)]: {} };
+        state.messages = [original, anchor].sort((a, b) => a.msg_id - b.msg_id);
+        renderMessages();
+        await hideMessage(original, true);
+        return !state.messages.some((m) => m.msg_id === original.msg_id);
+      };
+      const found = (id) => ({ state: state.messages.some((m) => m.msg_id === id),
+        visible: !!document.querySelector('.msg[data-id="' + id + '"]'),
+        labeled: !!document.querySelector('.msg[data-id="' + id + '"]')?.classList.contains('hidden-here') });
+      const original = row(1001, 'SYNTHETIC-LIVE-HIDDEN'), anchor = row(1002, 'live anchor'), old = { ...original };
+      const immediate = await setup(original, anchor);
+      appendMessage(old, false);
+      appendMessage(row(1003, 'live unrelated'), false);
+      const live = { immediate, hidden: found(1001), unrelated: found(1003) };
+      const aim = row(1011, 'SYNTHETIC-LABELLED-ORIGINAL'), reply = row(1012, 'ordinary reply', 1011), saved = { ...aim };
+      const aimImmediate = await setup(aim, reply);
+      state.searchTarget = 1011;
+      applyHistory(key, { messages: [saved, reply], peers: {}, replies: {}, hidden_count: 1 }, []);
+      const quoted = document.querySelector('.msg[data-id="1012"] .quote')?.textContent || '';
+      return { live, aim: { immediate: aimImmediate, target: found(1011), quoted } };
+    });
+    assert.equal(liveLabel.live.immediate, true, `the hide removes the live row at once: ${JSON.stringify(liveLabel.live)}`);
+    assert.equal(liveLabel.live.hidden.state, false, `a delivered copy does not restore a hidden row: ${JSON.stringify(liveLabel.live)}`);
+    assert.equal(liveLabel.live.hidden.visible, false, `and it is not drawn: ${JSON.stringify(liveLabel.live)}`);
+    assert.equal(liveLabel.live.unrelated.state, true, `an unrelated live row is kept: ${JSON.stringify(liveLabel.live)}`);
+    assert.equal(liveLabel.aim.immediate, true, `the hide removes the aimed row at once: ${JSON.stringify(liveLabel.aim)}`);
+    assert.equal(liveLabel.aim.target.state, true, `the deliberate jump still shows the message: ${JSON.stringify(liveLabel.aim)}`);
+    assert.equal(liveLabel.aim.target.labeled, true, `and labels it hidden here: ${JSON.stringify(liveLabel.aim)}`);
+    assert.doesNotMatch(liveLabel.aim.quoted, /SYNTHETIC-LABELLED-ORIGINAL/, `an ordinary quote does not print the hidden original's line: ${JSON.stringify(liveLabel.aim)}`);
+
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {

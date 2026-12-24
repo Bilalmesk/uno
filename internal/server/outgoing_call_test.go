@@ -25,14 +25,14 @@ func TestCallRouteGuards(t *testing.T) {
 			t.Errorf("accepted %s", body)
 		}
 	}
-	// Correctly formed call requests still fail closed in normal builds, even
-	// with no store/client. The endpoint cannot create a call or media answer.
+	// A correctly formed call request without a ready account/store/client
+	// cannot create a call or media answer, even when calling is supported.
 	for _, mode := range []string{"false", "true"} {
 		w := httptest.NewRecorder()
 		s.handleOutgoingCall(w, httptest.NewRequest(http.MethodPost, "/api/call", strings.NewReader(
 			"{"+identity+`,"peer":"user:3","video":`+mode+`,"offer":"sdp"}`)))
 		if w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "sdp") {
-			t.Fatalf("unverified call accepted: %d %s", w.Code, w.Body.String())
+			t.Fatalf("unready call accepted: %d %s", w.Code, w.Body.String())
 		}
 	}
 	w := httptest.NewRecorder()

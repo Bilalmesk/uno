@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
@@ -15,15 +16,145 @@ import (
 	"uno/internal/store"
 )
 
-func TestOutgoingCallReleaseHoldBeforeAnyStoreOrDevice(t *testing.T) {
-	m := &Manager{state: StateReady, self: &Self{ID: 42}} // deliberately no store or Telegram client
+func TestOutgoingCallCapabilityAndAdmission(t *testing.T) {
+	m, st := keepManager(t)
 	if m.Status().Caps["outgoing_calls"] {
-		t.Fatal("unverified remote calling was advertised by a normal build")
+		t.Fatal("unready account advertises calling")
+	}
+	// Construct, but never connect, an isolated client. No account or network
+	// is used; even the eligible request below supplies an invalid local SDP.
+	m.client = telegram.NewClient(1, "fixture", telegram.Options{})
+	m.self = &Self{ID: 42}
+	life, stop := context.WithCancel(t.Context())
+	defer stop()
+	m.runContext = life
+	events, unsubscribe := m.hub.Subscribe()
+	defer unsubscribe()
+	capabilityEvent := func() bool {
+		t.Helper()
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case event := <-events:
+				if event.Type == "state" {
+					return event.Data.(Status).Caps["outgoing_calls"]
+				}
+			case <-timer.C:
+				t.Fatal("no state capability event")
+				return false
+			}
+		}
+	}
+	m.setState(StateReady, "")
+	if capabilityEvent() || m.Status().Caps["outgoing_calls"] {
+		t.Fatal("unverified profile advertises calling")
+	}
+	m.profileVerified.Store(true)
+	m.setState(StateReady, "")
+	if capabilityEvent() != outgoingCallsEnabled || m.Status().Caps["outgoing_calls"] != outgoingCallsEnabled {
+		t.Fatal("ready verified profile's capabilities disagree with build flag")
+	}
+	if m.Status().CallsBuild != outgoingCallsBuild {
+		t.Fatal("ready verified profile lost its call build marker")
+	}
+	if err := st.UpsertPeer(store.Peer{Key: "user:8", Kind: store.KindUser, ID: 8, AccessHash: 32}); err != nil {
+		t.Fatal(err)
 	}
 	for _, video := range []bool{false, true} {
-		answer, err := m.StartOutgoingCall(t.Context(), "fixture", "42", "user:8", video, "synthetic offer")
-		if answer != "" || !errors.Is(err, ErrCallUnavailable) || m.activeOutgoing() != nil {
-			t.Fatalf("video=%v answer=%q err=%v; hold must precede store, media and RPC", video, answer, err)
+		for _, account := range []string{"41", "42"} {
+			answer, err := m.StartOutgoingCall(t.Context(), "fixture", account, "user:8", video, "invalid SDP")
+			if answer != "" || !errors.Is(err, ErrCallUnavailable) || m.activeOutgoing() != nil {
+				t.Fatalf("account=%s video=%v answer=%q err=%v; call must fail and release", account, video, answer, err)
+			}
+		}
+	}
+	// A valid synthetic voice offer reaches the real normal-build admission
+	// and creates a loopback answer. Never apply that answer to the local
+	// peer: Cancel must retire the pending media before any remote request.
+	ctx, finish := context.WithTimeout(t.Context(), 5*time.Second)
+	defer finish()
+	var settings webrtc.SettingEngine
+	settings.SetNet(&callLoopback{})
+	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	settings.SetIncludeLoopbackCandidate(true)
+	window, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer window.Close()
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "fixture", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := window.AddTrack(track); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := window.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outgoingCallsEnabled {
+		// A normal held build must reject even a verified account with a
+		// valid offer, not just a nil/unready fixture.
+		if answer, err := m.StartOutgoingCall(ctx, "held-fixture", "42", "user:8", false, offer.SDP); answer != "" || !errors.Is(err, ErrCallUnavailable) || m.activeOutgoing() != nil {
+			t.Fatalf("held build admitted verified local offer: %q %v", answer, err)
+		}
+		return
+	}
+	for _, id := range []string{"accepted-fixture", "second-fixture"} {
+		// A cancel racing before admission is a harmless no-op. Without
+		// applying the answer, the browser cannot connect the local leg.
+		// Cancel after admission must drain the attempt, and the next must
+		// be able to use the same account without retaining its handle.
+		m.EndOutgoingCall(id, "42")
+		answer, err := m.StartOutgoingCall(ctx, id, "42", "user:8", false, offer.SDP)
+		if err != nil || !strings.Contains(answer, "a=candidate:") {
+			t.Fatalf("eligible synthetic call did not reach loopback media: %v", err)
+		}
+		active := m.activeOutgoing()
+		if active == nil || active.id != id || active.account != "42" || active.user.UserID != 8 || active.input.Load() != nil {
+			t.Fatal("wrong call scope, or remote request before local media readiness")
+		}
+		m.EndOutgoingCall(id, "42")
+		drained := make(chan struct{})
+		go func() { m.background.Wait(); close(drained) }()
+		select {
+		case <-drained:
+		case <-ctx.Done():
+			t.Fatal("canceled media did not drain")
+		}
+		if m.activeOutgoing() != nil || active.input.Load() != nil {
+			t.Fatal("canceled local media remained active or acquired a remote handle")
+		}
+	}
+	stop()
+	if m.Status().Caps["outgoing_calls"] {
+		t.Fatal("retired run advertises calling")
+	}
+	if answer, err := m.StartOutgoingCall(t.Context(), "fixture", "42", "user:8", false, "invalid SDP"); answer != "" || !errors.Is(err, ErrCallUnavailable) {
+		t.Fatalf("retired run admitted a call: %q %v", answer, err)
+	}
+	m.setState(StateNeedPhone, "")
+	if capabilityEvent() {
+		t.Fatal("sign-out event advertises calling")
+	}
+}
+
+func TestCanceledCallCannotEnterRemoteDial(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		life, stop := context.WithCancel(t.Context())
+		c := &outgoingCall{id: "fixture", account: "42", ctx: life, stop: stop,
+			hub: NewHub(), media: &callMedia{ready: make(chan struct{}, 1)}}
+		if ready {
+			c.media.ready <- struct{}{}
+		}
+		// Deliberately no RPC or remote client: cancellation must win even
+		// when local readiness and retirement are already simultaneously set.
+		stop()
+		c.run()
+		if c.input.Load() != nil {
+			t.Fatal("canceled local call acquired a remote handle")
 		}
 	}
 }

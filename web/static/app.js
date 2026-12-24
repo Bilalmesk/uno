@@ -8592,7 +8592,12 @@ function earlierVersions(m) {
   if (!Array.isArray(versions) || !versions.length) {
     if (m.prev_text && m.prev_text !== m.text) versions = [{ text: m.prev_text, ts: m.prev_ts || 0 }];
   }
-  return versions.filter((v) => v && typeof v.text === 'string' && v.text && v.text !== m.text);
+  // A version is kept when it says something, not when it differs from the text
+  // on screen: an edit can come back to a wording it used before, and filtering
+  // the list by the current text hid the original wording of a message that
+  // returned to it. The single-line path above still guards the legacy case,
+  // where prev_text is the message's own text on a row that never changed.
+  return versions.filter((v) => v && typeof v.text === 'string' && v.text);
 }
 
 // A media Telegram did send and Uno cannot draw is a different fact from one

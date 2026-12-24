@@ -66,6 +66,10 @@
     if (state && typeof state.action === 'string') action = state.action;
     paint();
     focusAt(0);
+    // The host measures the click to here, so the number it reports is the one
+    // the app produces rather than the one the shell guessed at: two frames
+    // after paint is the first moment the menu is actually on the screen.
+    requestAnimationFrame(() => requestAnimationFrame(() => post({ kind: 'shown' })));
   }
 
   function close() {

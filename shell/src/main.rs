@@ -27,7 +27,7 @@ use close_prompt::{Choice as CloseChoice, NativePrompt, Prompt, RendererCall, Re
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{UserAttentionType, WindowBuilder};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{MouseButton, TrayIconEvent};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
 // What this program is, stamped into it by build.rs. Compiled in rather than
@@ -46,6 +46,16 @@ use wry::WebViewBuilder;
 
 /// Assets compiled into the shell, so the interface has no server behind it.
 const INDEX_HTML: &[u8] = include_bytes!("../../web/static/index.html");
+// The tray menu is a page too, and it ships inside the same binary: a menu that
+// had to be fetched would open blank on the click that asked for it.
+const TRAY_MENU_HTML: &[u8] = include_bytes!("../../web/static/tray-menu.html");
+const TRAY_MENU_CSS: &[u8] = include_bytes!("../../web/static/tray-menu.css");
+const TRAY_MENU_JS: &[u8] = include_bytes!("../../web/static/tray-menu.js");
+// The page fills the window, so the size is the shell's to choose. Wide enough
+// for the longest item in either language at the interface's own size, tall
+// enough for five items and two rules without a scrollbar.
+const TRAY_MENU_WIDTH: f64 = 264.0;
+const TRAY_MENU_HEIGHT: f64 = 300.0;
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const UPDATES_JS: &[u8] = include_bytes!("../../web/static/updates.js");
@@ -88,6 +98,18 @@ enum UserEvent {
     /// Another process asked this one to quit: the installer, before it
     /// replaces the files.
     Quit,
+    /// The tray menu window answered: a choice, a dismissal, or its own word
+    /// that it is on screen.
+    TrayMenu(TrayMenuMsg),
+}
+
+/// What the tray menu's page can say. The page owns the wording and the order;
+/// the shell owns what a choice means.
+#[derive(Clone, Debug)]
+enum TrayMenuMsg {
+    Chosen(String),
+    Close,
+    Shown,
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -102,6 +124,9 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/shared-media.js" => Some(("text/javascript", SHARED_MEDIA_JS)),
         "/shell-layout.css" => Some(("text/css", SHELL_LAYOUT_CSS)),
         "/shell-layout.js" => Some(("text/javascript", SHELL_LAYOUT_JS)),
+        "/tray-menu.html" => Some(("text/html", TRAY_MENU_HTML)),
+        "/tray-menu.css" => Some(("text/css", TRAY_MENU_CSS)),
+        "/tray-menu.js" => Some(("text/javascript", TRAY_MENU_JS)),
         "/tmdb-logo.svg" => Some(("image/svg+xml", TMDB_SVG)),
         "/mark.png" => Some(("image/png", MARK_PNG)),
         "/mark-32.png" => Some(("image/png", MARK_32_PNG)),
@@ -1577,29 +1602,70 @@ fn main() {
     let mut action = load_close_action();
     let download_prefs_path = state_dir().join("download-preferences.json");
     let mut download_prefs = download_preferences::Preferences::load(&download_prefs_path);
-    let menu = Menu::new();
-    let header = MenuItem::new(close_label(action), false, None);
-    let open_item = MenuItem::new("Open Uno", true, None);
-    let ask_item = MenuItem::new("Ask me each time", true, None);
-    let tray_choice = MenuItem::new("Keep running in the tray", true, None);
-    let quit_choice = MenuItem::new("Quit when I close the window", true, None);
-    let quit_now = MenuItem::new("Quit Uno", true, None);
-    let _ = menu.append_items(&[
-        &header,
-        &open_item,
-        &PredefinedMenuItem::separator(),
-        &ask_item,
-        &tray_choice,
-        &quit_choice,
-        &PredefinedMenuItem::separator(),
-        &quit_now,
-    ]);
     // A fresh window is in front, so nothing is nudged until it loses focus.
     let mut focused = true;
     let mut tray: Option<TrayIcon> = None;
+    // The menu is a window of our own, built here and kept hidden. A platform
+    // menu cannot take the page's palette or direction, cannot carry the
+    // remembered close behaviour as a state, and cannot be measured. Built
+    // now rather than on the click so the click opens a page that is already
+    // warm instead of starting a webview while the pointer is down.
+    let tray_window = WindowBuilder::new()
+        .with_title("Uno menu")
+        .with_decorations(false)
+        .with_visible(false)
+        .with_resizable(false)
+        .with_always_on_top(true)
+        .with_inner_size(tao::dpi::LogicalSize::new(TRAY_MENU_WIDTH, TRAY_MENU_HEIGHT))
+        .build(&event_loop)
+        .expect("tray menu window");
+    let tray_window_id = tray_window.id();
+    let tray_token = ipc_token.clone();
+    let tray_token_for_handler = tray_token.clone();
+    let tray_proxy = proxy.clone();
+    let tray_webview = WebViewBuilder::new()
+        .with_url(format!("uno://localhost/tray-menu.html?t={}", tray_token))
+        .with_ipc_handler(move |request| {
+            // The same rule as the main page: the token is the only thing that
+            // separates our menu from any other document the webview might be
+            // showing, so a message without it is refused rather than acted on.
+            let body = request.body().clone();
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+                return;
+            };
+            if value.get("token").and_then(|v| v.as_str()) != Some(tray_token_for_handler.as_str()) {
+                return;
+            }
+            if value.get("path").and_then(|v| v.as_str()) != Some("/__shell/tray-menu") {
+                return;
+            }
+            let inner = value.get("body");
+            let kind = inner
+                .and_then(|b| b.get("kind"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let message = match kind {
+                "choose" => UserEvent::TrayMenu(TrayMenuMsg::Chosen(
+                    inner
+                        .and_then(|b| b.get("id"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                )),
+                "close" => UserEvent::TrayMenu(TrayMenuMsg::Close),
+                "shown" => UserEvent::TrayMenu(TrayMenuMsg::Shown),
+                _ => return,
+            };
+            let _ = tray_proxy.send_event(message);
+        })
+        .build(&tray_window)
+        .expect("tray menu webview");
+    // Measured from the click to the page's own word that it is on screen, so
+    // the number in the pull request is the one the app produces.
+    let mut tray_shown_at: Option<Instant> = None;
     if let Ok(icon) = tray_icon::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32) {
         tray = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
             .with_tooltip("Uno")
             .with_icon(icon)
             .build()
@@ -1614,40 +1680,99 @@ fn main() {
         let mut answer: Option<Option<bool>> = None;
         match event {
             Event::NewEvents(_) => {
-                while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
-                    // A native modal used to block this queue. Keep its
-                    // decision exclusive, except for the explicit Quit command.
-                    if native_close.pending() && menu_event.id != *quit_now.id() {
+                while let Ok(click) = TrayIconEvent::receiver().try_recv() {
+                    let TrayIconEvent::Click { button, position, .. } = click else {
+                        continue;
+                    };
+                    if !matches!(button, MouseButton::Left | MouseButton::Right) {
                         continue;
                     }
-                    if menu_event.id == *open_item.id() {
-                        window.set_visible(true);
-                        window.set_focus();
+                    // A native modal is already asking something. Opening the
+                    // menu over it would put two questions on the screen.
+                    if native_close.pending() {
                         continue;
-                    } else if menu_event.id == *ask_item.id() {
-                        action = CloseAction::Ask;
-                    } else if menu_event.id == *tray_choice.id() {
-                        action = CloseAction::Tray;
-                    } else if menu_event.id == *quit_choice.id() {
-                        action = CloseAction::Quit;
-                    } else if menu_event.id == *quit_now.id() {
-                        let code = core_shutdown_exit_code(stop_core(&mut child));
-                        tray = None;
-                        *control_flow = ControlFlow::Exit;
-                        if code != 0 {
-                            std::process::exit(code);
+                    }
+                    // The icon sits in the taskbar, so the menu goes above it.
+                    // The work area, not the screen: the screen's edge is
+                    // behind the taskbar, and a menu placed against it lands
+                    // underneath the very thing that was clicked.
+                    let scale = tray_window.scale_factor().max(1.0);
+                    let width = TRAY_MENU_WIDTH * scale;
+                    let height = TRAY_MENU_HEIGHT * scale;
+                    let mut x = position.x;
+                    let mut y = position.y - height;
+                    if let Some((left, top, right, bottom)) = work_area_at(position.x, position.y) {
+                        if y < top {
+                            // No room above: open downward and let the flip
+                            // happen where a person would expect it.
+                            y = position.y;
                         }
-                        return;
-                    } else {
-                        continue;
+                        if y + height > bottom {
+                            y = (bottom - height).max(top);
+                        }
+                        if x + width > right {
+                            x = right - width;
+                        }
+                        if x < left {
+                            x = left;
+                        }
                     }
-                    if let Some(id) = close_prompt.cancel() {
-                        dismiss_close(&webview, &id);
-                    }
-                    save_close_action(action);
-                    header.set_text(close_label(action));
+                    tray_window.set_outer_position(tao::dpi::PhysicalPosition::new(x, y));
+                    tray_window.set_visible(true);
+                    tray_window.set_focus();
+                    let name = match action {
+                        CloseAction::Ask => "ask",
+                        CloseAction::Tray => "tray",
+                        CloseAction::Quit => "quit-on-close",
+                    };
+                    let _ = tray_webview
+                        .evaluate_script(&format!("window.__unoTrayMenu.open({{action:'{name}'}});"));
+                    tray_shown_at = Some(Instant::now());
                 }
             }
+            Event::UserEvent(UserEvent::TrayMenu(message)) => match message {
+                TrayMenuMsg::Chosen(id) => {
+                    tray_window.set_visible(false);
+                    match id.as_str() {
+                        "open" => {
+                            window.set_visible(true);
+                            window.set_focus();
+                        }
+                        "quit" => {
+                            let code = core_shutdown_exit_code(stop_core(&mut child));
+                            tray = None;
+                            *control_flow = ControlFlow::Exit;
+                            if code != 0 {
+                                std::process::exit(code);
+                            }
+                            return;
+                        }
+                        "ask" | "tray" | "quit-on-close" => {
+                            action = match id.as_str() {
+                                "tray" => CloseAction::Tray,
+                                "quit-on-close" => CloseAction::Quit,
+                                _ => CloseAction::Ask,
+                            };
+                            // A prompt already on screen is asking about the
+                            // old behaviour, so it goes with it.
+                            if let Some(prompt) = close_prompt.cancel() {
+                                dismiss_close(&webview, &prompt);
+                            }
+                            save_close_action(action);
+                        }
+                        _ => {}
+                    }
+                }
+                TrayMenuMsg::Close => tray_window.set_visible(false),
+                TrayMenuMsg::Shown => {
+                    if let Some(at) = tray_shown_at.take() {
+                        log_line(&format!(
+                            "tray: on screen {} ms after the click",
+                            at.elapsed().as_millis()
+                        ));
+                    }
+                }
+            },
             Event::UserEvent(UserEvent::DownloadPreferences { id, command }) => {
                 use download_preferences::Command;
                 let mut next = download_prefs.clone();
@@ -1730,6 +1855,16 @@ fn main() {
                     }
                 }
                 let _ = webview.evaluate_script(&script);
+            }
+            // The menu window's own events, before the window arms below: those
+            // arms decide whether the app is in front, and a menu that takes
+            // the pointer must not tell the shell the app went away.
+            Event::WindowEvent { event, window_id, .. } if window_id == tray_window_id => {
+                match event {
+                    WindowEvent::Focused(false) => tray_window.set_visible(false),
+                    WindowEvent::CloseRequested => tray_window.set_visible(false),
+                    _ => {}
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::ScaleFactorChanged { scale_factor, .. },
@@ -1961,6 +2096,43 @@ fn requires_confirmed_worker_exit() {
     assert_eq!(core_shutdown_exit_code(stop_owned_core(&mut worker, |_| {
         panic!("no wait required when no worker was spawned")
     })), 0);
+}
+
+/// The work area of the monitor a point is on: the screen minus the taskbar and
+/// any other panel the person has put there. The tray icon lives inside the
+/// taskbar, so the screen's own edge is the wrong edge to place a menu against.
+#[cfg(windows)]
+fn work_area_at(x: f64, y: f64) -> Option<(f64, f64, f64, f64)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    unsafe {
+        let monitor = MonitorFromPoint(
+            POINT { x: x as i32, y: y as i32 },
+            MONITOR_DEFAULTTONEAREST,
+        );
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let area = info.rcWork;
+            Some((
+                area.left as f64,
+                area.top as f64,
+                area.right as f64,
+                area.bottom as f64,
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn work_area_at(_x: f64, _y: f64) -> Option<(f64, f64, f64, f64)> {
+    None
 }
 
 fn close_label(action: CloseAction) -> &'static str {

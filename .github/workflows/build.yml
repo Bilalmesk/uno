@@ -2182,6 +2182,39 @@ jobs:
       - name: Ask once from the page and read what the core wrote down
         shell: pwsh
         run: |
+          # The three things this job requires of the log, as one function, so the
+          # control below and the real run cannot drift apart.
+          function Test-ProtectionLog([string]$text) {
+            $failures = @()
+            if ($text -notmatch [regex]::Escape("bridge: page token accepted")) { $failures += "the page never reached the shell" }
+            if ($text -match [regex]::Escape("asset: nothing is served at /api/message-protection")) { $failures += "the page asked the shell's asset protocol instead of the bridge" }
+            if ($text -notmatch [regex]::Escape("POST /api/message-protection")) { $failures += "the page's protection request never reached the core" }
+            return $failures
+          }
+          # A check that fires on text containing the line it was looking for is
+          # worse than no check, so the check is shown failing before it is trusted:
+          # each of these is a log missing one thing, and each must produce its own
+          # sentence. The last one must pass, so the control cannot pass by failing
+          # everything.
+          $complete = "shell: bridge: page token accepted`n2026/12/24 15:43:16 ipc: request id=1 POST /api/message-protection"
+          $controls = @(
+            @{ name = "a log with no bridge token"; text = "2026/12/24 15:43:16 ipc: request id=1 POST /api/message-protection"; want = "the page never reached the shell" },
+            @{ name = "a log where the asset protocol answered"; text = ($complete + "`nasset: nothing is served at /api/message-protection"); want = "the page asked the shell's asset protocol instead of the bridge" },
+            @{ name = "a log with no protection request"; text = "shell: bridge: page token accepted"; want = "the page's protection request never reached the core" }
+          )
+          foreach ($control in $controls) {
+            $found = Test-ProtectionLog ([string]$control.text)
+            if ($found -notcontains $control.want) {
+              Write-Error "the control '$($control.name)' did not fail the way it has to: got [$($found -join '; ')]"
+              exit 1
+            }
+            Write-Host "control ok: $($control.name) -> $($control.want)"
+          }
+          if ((Test-ProtectionLog ([string]$complete)).Count -ne 0) {
+            Write-Error "the control with every line in it did not pass"
+            exit 1
+          }
+          Write-Host "control ok: a log with all three lines passes"
           $exe = Join-Path (Join-Path $env:LOCALAPPDATA "Uno") "uno-shell.exe"
           if (-not (Test-Path $exe)) { Write-Error "the installed app is missing at $exe"; exit 1 }
           $log = Join-Path $env:APPDATA "uno\uno.log"
@@ -2190,25 +2223,33 @@ jobs:
           # the page ask and the core write the request down.
           $env:UNO_PROTECTION_PROBE = "1"
           $proc = Start-Process -FilePath $exe -PassThru
-          # The core writes one of these for every request it serves over the
-          # bridge, and nothing but the core can write it: a page that asked the
-          # shell's asset protocol instead gets a 404 and leaves no such line.
-          $received = "POST /api/message-protection"
+          # Wait for all three rather than breaking on the first that appears: the
+          # run that made this change printed a text containing every line it
+          # wanted and then failed the first check anyway, because the read was not
+          # the string it looked like.
           $text = ""
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
             if (Test-Path $log) {
-              $text = Get-Content $log -Raw
-              if ($text -match [regex]::Escape($received)) { break }
+              $raw = Get-Content $log -Raw
+              if ($raw -is [array]) { $raw = $raw -join "`n" }
+              $text = [string]$raw
+              if ((Test-ProtectionLog $text).Count -eq 0) { break }
             }
             if ($proc.HasExited) { break }
           }
-          Write-Host "----- uno.log -----"
+          # Behind markers, so a red run shows what was read and not only what was
+          # wanted. The app's own console output looks the same in the job log as a
+          # printed string does, which is how the last red run read as a passing log.
+          Write-Host "----- uno.log begins -----"
           Write-Host $text
+          Write-Host "----- uno.log ends -----"
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-          if ($text -notmatch [regex]::Escape("bridge: page token accepted")) { Write-Error "the page never reached the shell"; exit 1 }
-          if ($text -match [regex]::Escape("asset: nothing is served at /api/message-protection")) { Write-Error "the page asked the shell's asset protocol instead of the bridge"; exit 1 }
-          if ($text -notmatch [regex]::Escape($received)) { Write-Error "the page's protection request never reached the core"; exit 1 }
+          $failures = Test-ProtectionLog $text
+          if ($failures.Count -gt 0) {
+            foreach ($failure in $failures) { Write-Error $failure }
+            exit 1
+          }
           Write-Host "the page asked, the request crossed the bridge, and the core served it"
           Copy-Item $log "uno.log" -Force
       - uses: actions/upload-artifact@v4

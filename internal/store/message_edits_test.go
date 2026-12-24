@@ -349,3 +349,48 @@ func TestEditHistorySurvivesConcurrentEdits(t *testing.T) {
 		}
 	}
 }
+
+// TestSupersedeSurvivesAWriteLandingBetweenTheReadAndTheWrite is the lost
+// version, reproduced rather than hoped for.
+//
+// A deferred transaction reads the list and only then asks to write. If another
+// connection commits in that window, SQLite answers SQLITE_BUSY_SNAPSHOT and
+// busy_timeout does not wait, because a stale snapshot cannot be repaired by
+// waiting. Taking the write lock before the read closes the window instead of
+// papering over it, and this test opens the window by hand.
+func TestSupersedeSurvivesAWriteLandingBetweenTheReadAndTheWrite(t *testing.T) {
+	path := t.TempDir() + "/uno.db"
+	st := openTestWithBusyTimeout(t, path, 50)
+	other := openTestWithBusyTimeout(t, path, 50)
+	putEditFixture(t, st, Message{PeerKey: "user:9", MsgID: 92, SenderKey: "user:9", TS: 10, Text: "third wording"})
+	if _, err := st.db.Exec(`CREATE TABLE IF NOT EXISTS write_probe (x INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SupersedeMessage("user:9", 92, "first wording", 11); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	// The competing commit. It is ignored on purpose: while this transaction
+	// holds the write lock the other connection cannot get in, which is the
+	// point, and its refusal is the evidence that it could not.
+	var refused bool
+	st.editAfterRead = func() {
+		_, err := other.db.Exec(`INSERT INTO write_probe (x) VALUES (1)`)
+		refused = err != nil
+	}
+	err := st.SupersedeMessage("user:9", 92, "second wording", 12)
+	st.editAfterRead = nil
+	if err != nil {
+		t.Fatalf("the version was refused when a write landed mid-transaction: %v", err)
+	}
+	if !refused {
+		t.Fatalf("another connection committed inside the transaction: the read and the write are not under one lock")
+	}
+	msg, err := st.GetMessage("user:9", 92)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := msg.Versions()
+	if len(got) != 3 || got[0].Text != "first wording" || got[1].Text != "second wording" || got[2].Text != "third wording" {
+		t.Fatalf("want every version in order, got %+v", got)
+	}
+}

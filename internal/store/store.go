@@ -148,6 +148,11 @@ type Message struct {
 type Store struct {
 	db *sql.DB
 
+	// editAfterRead runs inside SupersedeMessage's transaction, between the
+	// read of the list and the write of it. It exists so a test can put another
+	// connection's commit in that window; nothing in the app sets it.
+	editAfterRead func()
+
 	refillMu        sync.Mutex
 	autoDeleteEpoch uint64
 	// removals and droppedGen are the row-scoped half of the refill guard: what

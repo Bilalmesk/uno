@@ -355,6 +355,14 @@ func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at
 		peerKey, msgID).Scan(&history); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	// The one window a deferred transaction cannot survive is between the read
+	// and the write, and there is no way to hold it open from outside. A test
+	// sets this to a function that lets another connection commit there, which
+	// is how the snapshot conflict is reproduced on demand rather than hoped
+	// for. It is nil in the shipped binary.
+	if s.editAfterRead != nil {
+		s.editAfterRead()
+	}
 	versions := decodeEditHistory(history)
 	versions = append(versions, EditVersion{Text: prevText, TS: at})
 	if len(versions) > MaxEditHistory {

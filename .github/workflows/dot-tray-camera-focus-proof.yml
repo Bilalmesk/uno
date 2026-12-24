@@ -1,0 +1,39 @@
+name: Tray focus camera authority (proof only)
+on:
+  push:
+    branches: ['dot/tray-camera-focus-proof']
+permissions:
+  contents: read
+jobs:
+  native-focus:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Build exact owned probe shell
+        shell: pwsh
+        run: |
+          python -m py_compile test/windows/call-probe/tray_camera_focus_proof.py
+          if ($LASTEXITCODE -ne 0) { throw 'parser failed' }
+          go mod download
+          if ($LASTEXITCODE -ne 0) { throw 'stub dependencies failed' }
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-tray-focus
+          if ($LASTEXITCODE -ne 0) { throw 'shell build failed' }
+      - name: Real OS foreground tray vs main camera intent
+        shell: pwsh
+        run: |
+          python test/windows/call-probe/tray_camera_focus_proof.py --root $PWD --shell (Join-Path $PWD 'target-tray-focus/release/uno-shell.exe') --out out/tray-focus --execute
+          if ($LASTEXITCODE -ne 0) { throw 'focus proof failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tray-camera-focus-proof
+          path: out/tray-focus/focus-proof.json
+          if-no-files-found: warn
+          retention-days: 7

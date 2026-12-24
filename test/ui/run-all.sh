@@ -499,6 +499,12 @@ start_fixture 8922 app-anim || exit 1
 run node test/ui/animations.js http://127.0.0.1:8922/#peer=user:1
 stop_fixture
 
+# A photo placeholder is the photo itself, blurred, before any request is made -
+# and an honest empty box for the photos Telegram ships no stripped preview for.
+start_fixture 8952 app-placeholder || exit 1
+run node test/ui/photo-placeholder.js http://127.0.0.1:8952/#peer=user:1
+stop_fixture
+
 # The product site is a static page, so it needs only a file server. It is
 # checked because it is the first thing anyone sees.
 start_fixture 8666 site || exit 1

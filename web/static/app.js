@@ -17694,40 +17694,33 @@ function showViewerMenu(point, trigger) {
   return true;
 }
 
-function saveViewerImage(target) {
-  if (!viewerMenuCurrent(target) || !target.src || target.src !== $('#viewer-img').getAttribute('src')) return;
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(target.src);
-  if (!match) { toast(t('Could not save the image.'), true); return; }
-  let blob = null;
-  try {
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    blob = new Blob([bytes], { type: match[1].toLowerCase() });
-  } catch (err) {
-    blob = null;
-  }
-  if (!blob) { toast(t('Could not save the image.'), true); return; }
-  const subtype = match[1].toLowerCase().split('/')[1];
-  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}-${target.viewer.id}.${ext}`;
-  link.hidden = true;
-  document.body.append(link);
-  try {
-    link.click();
-  } catch (err) {
-    link.remove();
-    URL.revokeObjectURL(url);
-    toast(t('Could not save the image.'), true);
+// The viewer's Save is an export like any other: it asks the core when it is
+// used, and it writes the message's own picture rather than the copy the viewer
+// happens to be drawing. A save that cannot be authorised writes nothing.
+async function saveViewerImage(target) {
+  if (!viewerMenuCurrent(target)) return;
+  // The menu target wraps the viewer's target; the message is the viewer's.
+  const shown = target.viewer;
+  const message = { peer_key: shown.peer, msg_id: shown.id, photo_revision: shown.revision, media_kind: shown.kind };
+  const intent = ++exportIntent;
+  const scope = chatMenuScope(), load = state.chatLoad;
+  const verdict = await messageProtection(message);
+  if (intent !== exportIntent || !viewerMenuCurrent(target)) return;
+  if (verdict.state !== 'allowed') {
+    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
     return;
   }
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  toast(t(target.kind === 'sticker' ? 'Sticker saved.' : 'Photo saved.'));
+  // The answer is written to the row, so the predicate below can see whether the
+  // row still says what the answer said.
+  const row = state.messages.find(m => m.peer_key === message.peer_key && m.msg_id === message.msg_id);
+  if (row) row.noforwards = verdict.state;
+  const saved = await saveMessageImage(message,
+    exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer: message.peer_key,
+      revision: String(message.photo_revision || '') }),
+    `uno-${target.kind === 'sticker' ? 'sticker' : 'photo'}-${target.viewer.id}`);
+  if (saved === 'saved' && intent === exportIntent) toast(t('Photo saved.'));
 }
+
 
 /* ---------- the menu every other surface gets ---------- */
 
@@ -18071,6 +18064,23 @@ async function selectionExportVerdict(peer, rows) {
   return { ok: true };
 }
 
+// exportStillCurrent is what an export asks immediately before it writes. It is
+// not only "is this the same message": identity is not permission. A message
+// that became protected, or was removed, or turned one-time, while the bytes
+// were in flight must not be written, and the revision alone would never say so.
+function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision }) {
+  return () => {
+    if (intent !== exportIntent || accountView.changing) return false;
+    if (scope !== chatMenuScope() || load !== state.chatLoad || peer !== state.active) return false;
+    const row = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
+    if (!row || row.deleted || row.ttl || row.media_kind !== message.media_kind) return false;
+    if (String(row.photo_revision || '') !== revision) return false;
+    // The answer that opened this export has to still be the answer: allowed,
+    // and the row still allowed rather than protected or unknown.
+    return verdictState === 'allowed' && row.noforwards === 'allowed';
+  };
+}
+
 // Every export takes a ticket. The clipboard and the download are one thing
 // each, so the newest action owns them: an answer that arrives late - after a
 // newer copy has already written - must not write, and must not report success
@@ -18112,15 +18122,17 @@ async function exportWithPermission(message, action, row) {
     return;
   }
   if (action === 'copy_image') {
-    const copied = await copyMessageImage(message, () => intent === exportIntent &&
-      !accountView.changing && scope === chatMenuScope() && load === state.chatLoad && peer === state.active &&
-      state.messages.some(m => m.peer_key === peer && m.msg_id === message.msg_id &&
-        String(m.photo_revision || '') === revision));
+    const copied = await copyMessageImage(message,
+      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
     // Only the newest copy says anything: a stale one has already given up.
     if (copied === 'copied' && intent === exportIntent) toast(t('Copied'));
     return;
   }
-  if (action === 'save_media') { saveDataImage(src, message.msg_id); }
+  if (action === 'save_media') {
+    const saved = await saveMessageImage(message,
+      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
+    if (saved === 'saved' && intent === exportIntent) toast(t('Photo saved.'));
+  }
 }
 
 // copyMessageImage puts the original picture on the clipboard. The image a row
@@ -18185,6 +18197,52 @@ async function copyMessageImage(message, current) {
   }
 }
 
+// saveMessageImage writes the message's own picture to a file, the same bytes
+// Copy image puts on the clipboard. It used to write the row's preview, which
+// meant the same photo saved as two different pictures depending on where the
+// save came from.
+async function saveMessageImage(message, current, name) {
+  const check = () => (typeof current === 'function' ? current() : true);
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  let blob = null;
+  let mime = 'image/jpeg';
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) throw new Error('no bytes');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    mime = String((body && body.mime) || 'image/jpeg').toLowerCase();
+    blob = new Blob([bytes], { type: mime });
+  } catch (err) {
+    toast(t('Could not save the image.'), true);
+    return 'failed';
+  }
+  if (!check()) return 'stale';
+  const subtype = mime.split('/')[1] || 'jpeg';
+  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name || `uno-photo-${message.msg_id}.${ext}`;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    // The write is the click, so the last check is immediately before it.
+    if (!check()) { link.remove(); URL.revokeObjectURL(url); return 'stale'; }
+    link.click();
+  } catch (err) {
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast(t('Could not save the image.'), true);
+    return 'failed';
+  }
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return 'saved';
+}
+
 // copyDataImage puts a picture's bytes on the clipboard from a data URL the
 // page already holds. Nothing in the app uses it now - a row's bytes are the
 // preview - and it stays only for the case where the page really does hold the
@@ -18210,39 +18268,6 @@ function copyDataImage(src) {
     .then(() => toast(t('Copied')), () => toast(t('Could not copy the image.'), true));
 }
 
-function saveDataImage(src, id) {
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
-  if (!match) { toast(t('Could not save the image.'), true); return; }
-  let blob = null;
-  try {
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    blob = new Blob([bytes], { type: match[1].toLowerCase() });
-  } catch (err) {
-    blob = null;
-  }
-  if (!blob) { toast(t('Could not save the image.'), true); return; }
-  const subtype = match[1].toLowerCase().split('/')[1];
-  const ext = /^[a-z0-9]+$/.test(subtype) ? (subtype === 'jpeg' ? 'jpg' : subtype) : 'img';
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `uno-photo-${id}.${ext}`;
-  link.hidden = true;
-  document.body.append(link);
-  try {
-    link.click();
-  } catch (err) {
-    link.remove();
-    URL.revokeObjectURL(url);
-    toast(t('Could not save the image.'), true);
-    return;
-  }
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  toast(t('Photo saved.'));
-}
 
 function bindSurfaceMenu() {
   const menu = $('#surface-menu');
@@ -18334,7 +18359,7 @@ function bindViewerMenu() {
     const allowed = Boolean(model && target.actions.includes(action) && model.actions.includes(action));
     closeViewerMenu(true);
     if (!allowed) return;
-    if (action === 'save') { saveViewerImage(target); return; }
+    if (action === 'save') { void saveViewerImage(target); return; }
     if (action === 'close') closeViewer(true);
   });
   bindPopupMenuKeys(menu, restore => closeViewerMenu(restore));

@@ -61,6 +61,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
     navigator.clipboard = clipboard;
     window.ClipboardItem = window.ClipboardItem || function (parts) { this.parts = parts; };
+    window.__savedSizes = [];
+    const create = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      if (blob && typeof blob.type === 'string' && blob.type.startsWith('image/')) {
+        window.__savedSizes.push(createImageBitmap(blob)
+          .then((b) => ({ w: b.width, h: b.height, type: blob.type }))
+          .catch(() => ({ w: 0, h: 0, type: blob.type || '' })));
+      }
+      return create.call(URL, blob);
+    };
     const click = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function () {
       if (this.hasAttribute('download')) { window.__downloads += 1; return; }
@@ -108,7 +118,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   const spies = () => page.evaluate(async () => ({ texts: window.__textCopies, images: window.__imageCopies,
-    downloads: window.__downloads, toasts: window.__toasts, sizes: await Promise.all(window.__imageSizes) }));
+    downloads: window.__downloads, toasts: window.__toasts, sizes: await Promise.all(window.__imageSizes),
+    saved: await Promise.all(window.__savedSizes) }));
 
   // An ordinary message: the copy happens.
   await useAction(501, 'copy_text');
@@ -141,6 +152,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await useAction(503, 'save_media');
   seen = await spies();
   check('an ordinary photo saves to a file', seen.downloads === 1, JSON.stringify(seen));
+  // Save writes the message's own picture, the same one Copy now writes. It
+  // used to write the row's 320x200 preview, so the same photo saved as two
+  // different pictures depending on which menu was used.
+  check('and it saves the original picture, not the preview',
+    seen.saved.length === 1 && seen.saved[0].w === 1600 && seen.saved[0].h === 1000, JSON.stringify(seen.saved));
 
   // A photo Telegram sends as JPEG: the clipboard here takes PNG, so the copy
   // decodes and re-encodes rather than offering image/jpeg and being refused.
@@ -251,6 +267,83 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('a copy still fetching when a newer copy writes does not write over it',
     seen.sizes.length === beforeLate + 1 && seen.sizes[seen.sizes.length - 1].w === 1200 &&
       seen.sizes[seen.sizes.length - 1].h === 800, JSON.stringify(seen.sizes));
+
+  // The viewer's Save is the same export as the row's, so it has to ask the core
+  // too. A protected photo opened full screen used to save to disk from the
+  // viewer's own data URL without asking anything.
+  // The page's own opener, so this is about the save and not about where a
+  // synthetic click lands.
+  const openViewer = async (id) => {
+    await page.evaluate((want) => {
+      const m = state.messages.find((x) => x.msg_id === want);
+      if (m) openViewer(m);
+    }, id);
+    await page.waitForFunction(() => document.querySelector('#viewer').open &&
+      document.querySelector('#viewer-img').hidden === false, { timeout: 8000 });
+  };
+  const viewerSave = async () => {
+    await page.click('#viewer', { button: 'right' });
+    await page.waitForSelector('#viewer-menu:not([hidden])', { timeout: 5000 });
+    const item = await page.$('#viewer-menu [data-viewer-action="save"]');
+    if (!item) { await page.keyboard.press('Escape'); return false; }
+    await item.click();
+    await sleep(700);
+    return true;
+  };
+
+  const downloadsBefore = (await spies()).downloads;
+  await openViewer(503);
+  check('the viewer offers Save for an ordinary photo', await viewerSave(), 'no save item');
+  seen = await spies();
+  check('and the viewer saves the original picture',
+    seen.downloads === downloadsBefore + 1 && seen.saved[seen.saved.length - 1].w === 1600,
+    JSON.stringify(seen.saved));
+  await page.keyboard.press('Escape');
+  await sleep(200);
+
+  const beforeProtectedViewer = (await spies()).downloads;
+  await openViewer(504);
+  const offered = await viewerSave();
+  seen = await spies();
+  check('a protected photo opened in the viewer writes nothing',
+    seen.downloads === beforeProtectedViewer, JSON.stringify({ offered, downloads: seen.downloads }));
+  check('and says why rather than saving quietly',
+    seen.toasts.some((v) => /protected/i.test(v)), JSON.stringify(seen.toasts.slice(-3)));
+
+  // Identity is not permission. The revision never changes when a message
+  // becomes protected or is removed, so a copy whose bytes are still in flight
+  // must ask the permission again rather than the identity alone.
+  const midFlight = async (mutate, label) => {
+    await page.evaluate(() => { if (document.querySelector('#viewer').open) closeViewer(true); });
+    await sleep(250);
+    await page.evaluate(() => {
+      window.__heldMedia = false;
+      const real = window.fetch.bind(window);
+      let release = null;
+      window.__releaseMedia = () => { if (release) { const go = release; release = null; go(); } };
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const full = url.includes('/api/media-b64') && url.includes('id=503') && !url.includes('thumb=1');
+        if (full && !window.__heldMedia) {
+          window.__heldMedia = true;
+          return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+        }
+        return real(input, init);
+      };
+    });
+    const before = (await spies()).images;
+    await useAction(503, 'copy_image');
+    await page.evaluate(mutate);
+    await page.evaluate(() => window.__releaseMedia());
+    await sleep(900);
+    const after = await spies();
+    check(label, after.images === before, JSON.stringify({ before, after: after.images }));
+  };
+  await midFlight(() => { state.messages.find((m) => m.msg_id === 503).noforwards = 'protected'; },
+    'a message that becomes protected while its bytes are in flight is not written');
+  await page.evaluate(() => { state.messages.find((m) => m.msg_id === 503).noforwards = 'allowed'; });
+  await midFlight(() => { state.messages.find((m) => m.msg_id === 503).deleted = true; },
+    'a message removed while its bytes are in flight is not written');
 
   check('the page logged no errors', errors.length === 0, JSON.stringify(errors.slice(0, 3)));
 

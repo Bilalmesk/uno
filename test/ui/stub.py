@@ -1094,6 +1094,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # size rather than merely a small file, which is what the
                 # harness asserts against.
                 thumb = (query.get('thumb') or [''])[0] == '1'
+                # A full-size request for a message that has no photo is not a
+                # photo: answering it with the default picture would let a copy
+                # or a save of nothing pass by getting bytes anyway.
+                if not thumb and msg_id not in {'503', '504', '506'}:
+                    self.send_error(404, 'no such photo')
+                    return
                 mime = 'image/png'
                 if not thumb:
                     # Two different originals, so a copy of the wrong one is a

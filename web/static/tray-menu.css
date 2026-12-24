@@ -1,0 +1,36 @@
+/* The tray menu is a window of our own rather than a Win32 popup, so it takes
+   the page's palette and direction: the same variables every other surface
+   uses, which is the point of the change. */
+:root {
+  --bg: #ffffff; --panel: #ffffff; --panel-2: #f4f4f5; --text: #000000;
+  --text-2: #707579; --line: #dadce0; --line-soft: #e6e8ea; --muted: #a2acb4;
+  --popup-bg: #ffffff; --popup-border: rgba(0, 0, 0, .10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, .16); --accent: #3390ec;
+  --accent-soft: rgba(51, 144, 236, .10); --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "SF Pro Text", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+[data-theme="telegram-dark"], [data-theme="midnight"] {
+  --bg: #0f0f0f; --panel: #212121; --panel-2: #2c2c2c; --text: #ffffff;
+  --text-2: #aaaaaa; --line: #303030; --line-soft: #2a2a2a; --muted: #717579;
+  --popup-bg: #212121; --popup-border: rgba(255, 255, 255, .10);
+  --popup-shadow: 0 8px 24px rgba(0, 0, 0, .45); --accent: #8774e1;
+  --accent-soft: rgba(135, 116, 225, .16);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: transparent; }
+body { font: 13.5px/1.35 var(--font); color: var(--text); }
+#tray-menu {
+  margin: 0; padding: 6px; min-inline-size: 220px; max-inline-size: 320px;
+  background: var(--popup-bg); border: 1px solid var(--popup-border);
+  border-radius: 12px; box-shadow: var(--popup-shadow); outline: none;
+}
+.tray-header { margin: 4px 8px 6px; font-size: 11.5px; color: var(--text-2); }
+hr { margin: 5px 6px; border: 0; border-block-start: 1px solid var(--line-soft); }
+button {
+  display: flex; align-items: center; gap: 8px; inline-size: 100%;
+  margin: 1px 0; padding: 7px 9px; border: 0; border-radius: 8px;
+  background: none; color: inherit; font: inherit; text-align: start; cursor: default;
+}
+button[aria-checked="true"]::before { content: "✓"; inline-size: 12px; color: var(--accent); }
+button:not([aria-checked="true"])::before { content: ""; inline-size: 12px; }
+button[data-focused="true"], button:hover { background: var(--accent-soft); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -154,6 +154,12 @@
       <Component Id="UnoExe">
         <File Id="UnoExeFile" Source="dist\uno.exe" KeyPath="yes" />
       </Component>
+      <!-- The MIT notice for the vendored call package, installed beside the
+           binaries that carry its code. A notice that only exists in the source
+           tree is a notice the person running the program never sees. -->
+      <Component Id="CallsLicence">
+        <File Id="CallsLicenceFile" Source="internal\remote\calls\LICENSE" Name="LICENSE-calls.txt" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
 
     <Component Id="StartMenuShortcut" Directory="AppMenuFolder">

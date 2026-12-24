@@ -280,7 +280,21 @@ FREEZE_REPAIR = {
     # it is running in, so a tag that reaches a shipping build fails the job that
     # makes the installer instead of shipping it. Keyed to a marker for the same
     # reason as the entries above: prose is not a key.
-    "windows": '# freeze-repair: release-build-carries-no-tags',
+    "windows": ('# freeze-repair: release-build-carries-no-tags',
+                '# freeze-repair: calls-licence-windows-payload'),
+    # The portable folder carries the MIT notice for the vendored call package.
+    # The shell job builds that folder, so the copy belongs in the job that makes
+    # it rather than in a later step that could be reordered away. Keyed to a
+    # marker, like every entry above, because prose is not a key.
+    "shell": '# freeze-repair: calls-licence-in-portable-folder',
+    # The installed payload carries the same notice. The installer job is the one
+    # that sees what actually landed on the machine, so the assertion belongs
+    # there rather than in the job that builds the MSI.
+    "installer": '# freeze-repair: calls-licence-installed',
+    # The Linux artifact carries the same notice, and its copy is compared with
+    # the repository's rather than assumed: every artifact is a way someone can
+    # receive the code without its licence.
+    "linux": '# freeze-repair: calls-licence-in-linux-artifact',
 }
 
 # One frozen job carries a reviewed change: the Linux job's test command now

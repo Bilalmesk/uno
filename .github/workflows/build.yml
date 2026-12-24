@@ -339,6 +339,18 @@ jobs:
       # freeze-repair: release-build-carries-no-tags
       - name: The shipping binary is the held build
         run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=hold --absent uno-calls-build=calls_on
+      # The notice is copied and hashed here, in the job that has a checkout and
+      # therefore a source to compare against; the installer job only downloads
+      # artifacts and could not read the repository even if it wanted to.
+      # freeze-repair: calls-licence-windows-payload
+      - name: The Windows payload carries the call package's notice
+        shell: pwsh
+        run: |
+          Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          $source = (Get-FileHash internal/remote/calls/LICENSE -Algorithm SHA256).Hash
+          $staged = (Get-FileHash dist/LICENSE-calls.txt -Algorithm SHA256).Hash
+          if ($source -ne $staged) { Write-Error "the staged notice is not the repository's"; exit 1 }
+          $source | Out-File -FilePath dist/LICENSE-calls.sha256 -Encoding ascii -NoNewline
       - name: Test native download destinations
         run: go test ./internal/nativeexport
       - name: Verify and build the uninstall cleanup helper
@@ -517,6 +529,8 @@ jobs:
             dist/uno.exe
             dist/uno-0.1.80-x64.msi
             dist/Uno-Setup-0.1.80.exe
+            dist/LICENSE-calls.txt
+            dist/LICENSE-calls.sha256
           retention-days: 7
 
   installer:
@@ -524,6 +538,8 @@ jobs:
     runs-on: windows-latest
     needs: windows
     steps:
+      # No if-no-files-found here: that is an upload-artifact input, and the
+      # download action already fails when nothing matches the name.
       - uses: actions/download-artifact@v4
         with:
           name: uno-windows-x64
@@ -545,6 +561,29 @@ jobs:
           Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
           foreach ($f in @("uno-shell.exe", "uno.exe")) {
             if (-not (Test-Path (Join-Path $dir $f))) { Write-Error "$f was not installed"; exit 1 }
+          }
+          # freeze-repair: calls-licence-installed
+          # The vendored call package is MIT, and its notice has to be on the
+          # machine beside the code, not only in the source tree. A release that
+          # installs the binaries and not the notice fails here.
+          $notice = Join-Path $dir "LICENSE-calls.txt"
+          if (-not (Test-Path $notice)) {
+            Write-Error "the call package's MIT notice was not installed"; exit 1
+          }
+          # Present is not the same as right: the installed copy has to be the
+          # repository's copy, byte for byte. A truncated or substituted notice
+          # is the failure a presence check cannot see.
+          # Compared with the digest the Windows job computed from the repository,
+          # shipped in the same artifact: this job has no checkout, so the expected
+          # value has to come to it rather than be looked up here.
+          if (-not (Test-Path "dist/LICENSE-calls.sha256")) {
+            Write-Error "the Windows artifact did not carry the expected digest"; exit 1
+          }
+          $installed = (Get-FileHash $notice -Algorithm SHA256).Hash
+          $expected = (Get-Content "dist/LICENSE-calls.sha256" -Raw).Trim()
+          if (-not $expected) { Write-Error "the expected digest is empty"; exit 1 }
+          if ($installed -ne $expected) {
+            Write-Error "the installed notice is not the repository's: $installed vs $expected"; exit 1
           }
           $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
             Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -like "Uno*" }
@@ -2231,10 +2270,17 @@ jobs:
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno ./cmd/uno
       # Kept as a workflow artifact, not a release asset: the download users
       # see is the Windows installer and nothing else.
+      # freeze-repair: calls-licence-in-linux-artifact
+      - name: The Linux artifact carries the call package's notice
+        run: |
+          cp internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          cmp internal/remote/calls/LICENSE dist/LICENSE-calls.txt
       - uses: actions/upload-artifact@v4
         with:
           name: uno-linux-x64
-          path: dist/uno
+          path: |
+            dist/uno
+            dist/LICENSE-calls.txt
           retention-days: 7
 
   shell:
@@ -2249,16 +2295,25 @@ jobs:
         run: cargo test --locked --manifest-path shell/Cargo.toml
       - name: Build the shell
         run: cargo build --locked --release --manifest-path shell/Cargo.toml
+      # freeze-repair: calls-licence-in-portable-folder
       - name: Bundle the portable folder
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item shell/target/release/uno-shell.exe dist/uno-shell.exe
+          # The MIT notice for the vendored call package travels beside the
+          # binary that carries its code, not only in the source tree.
+          Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          if (-not (Test-Path dist/LICENSE-calls.txt)) { Write-Error "the call package's MIT notice is missing from the portable folder"; exit 1 }
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
         with:
           name: uno-shell
-          path: dist/uno-shell.exe
+          # The notice travels with the binary here too: an artifact that carries
+          # the executable and not its licence is the same gap one layer down.
+          path: |
+            dist/uno-shell.exe
+            dist/LICENSE-calls.txt
           retention-days: 7
 
 
@@ -2395,10 +2450,16 @@ jobs:
         run: go build -tags calls_on -trimpath -ldflags "-s -w" -o dist/uno-calls.exe ./cmd/uno
       - name: The manual binary is the calls build
         run: python scripts/check-binary-marker.py --file dist/uno-calls.exe --present uno-calls-build=calls_on --absent uno-calls-build=hold
+      - name: The manual artifact carries the call package's notice
+        run: |
+          Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          if (-not (Test-Path dist/LICENSE-calls.txt)) { throw "the notice is missing from the manual artifact" }
       - uses: actions/upload-artifact@v4
         with:
           name: uno-calls-manual
-          path: dist/uno-calls.exe
+          path: |
+            dist/uno-calls.exe
+            dist/LICENSE-calls.txt
           retention-days: 7
 
   # Manual dispatch only. This measures the shipped scan path on 20,000 rows with

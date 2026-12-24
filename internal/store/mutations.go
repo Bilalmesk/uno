@@ -76,17 +76,8 @@ func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
-		return err
-	}
-	var autoDelete bool
-	err = tx.QueryRow(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ? RETURNING auto_delete`, peerKey, msgID).Scan(&autoDelete)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	// A pin is a pointer to a message. Once the message is gone the bar must go
-	// with it, or tapping it says the message is no longer in the cache.
-	if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, msgID); err != nil {
+	autoDelete, err := deleteMessageTx(tx, peerKey, msgID)
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -96,6 +87,25 @@ func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 		s.recordAutoDeleteRemovalLocked(peerKey, msgID)
 	}
 	return nil
+}
+
+// deleteMessageTx is shared with stand-in removal, where the exact-ID marker
+// must be committed with the row, FTS and pin changes or not at all.
+func deleteMessageTx(tx *sql.Tx, peerKey string, msgID int) (bool, error) {
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID); err != nil {
+		return false, err
+	}
+	var autoDelete bool
+	err := tx.QueryRow(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ? RETURNING auto_delete`, peerKey, msgID).Scan(&autoDelete)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	// A pin is a pointer to a message. Once the message is gone the bar must go
+	// with it, or tapping it says the message is no longer in the cache.
+	if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, peerKey, msgID); err != nil {
+		return false, err
+	}
+	return autoDelete, nil
 }
 
 // PurgeStandIns removes the messages a previous run wrote locally before

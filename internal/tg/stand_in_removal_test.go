@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -236,5 +237,67 @@ func TestAMixedDeleteSaysTheLocalMessageWasRemoved(t *testing.T) {
 	}
 	if !isCached(t, m, "user:4", 5) {
 		t.Fatal("a message Telegram refused to delete was removed locally anyway")
+	}
+}
+
+func TestFailedStandInDeleteCannotSuppressRealCopy(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		name := "deliver after reported failure"
+		if retry {
+			name = "retry then deliver"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := t.TempDir() + "/standin.db"
+			st, err := store.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			m := &Manager{st: st, hub: NewHub()}
+			const peer = "user:4"
+			if err := st.UpsertPeer(store.Peer{Key: peer, Kind: store.KindUser, ID: 4, AccessHash: 55}); err != nil {
+				t.Fatal(err)
+			}
+			id := registerStandIn(t, m, 801, peer, "unique needle", 1000)
+			idFor(t, m, 801, 91)
+			if _, err := db.Exec(`CREATE TRIGGER fail_stand_in_delete BEFORE DELETE ON messages
+				WHEN OLD.msg_id >= 1000000000000 BEGIN SELECT RAISE(ABORT,'synthetic delete refusal'); END`); err != nil {
+				t.Fatal(err)
+			}
+			f := &deleteFake{t: t}
+			if err := m.deleteMessages(t.Context(), f, peer, []int{id}, false); err == nil {
+				t.Fatal("delete failure reported success")
+			}
+			if !isCached(t, m, peer, id) || m.synth[801].Deleted || len(f.calls) != 0 {
+				t.Fatal("failed local deletion changed the row, map, or remote calls")
+			}
+			var count int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM stand_in_removals WHERE peer_key = ? AND real_id = 91`, peer).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("failed deletion leaked suppression marker: count=%d err=%v", count, err)
+			}
+			if _, err := db.Exec("DROP TRIGGER fail_stand_in_delete"); err != nil {
+				t.Fatal(err)
+			}
+			if retry {
+				if err := m.deleteMessages(t.Context(), f, peer, []int{id}, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deliver(t, m, peer, 91, "unique needle", 1000)
+			if isCached(t, m, peer, 91) == retry {
+				t.Fatalf("real copy visibility wrong after retry=%t", retry)
+			}
+			if isCached(t, m, peer, id) {
+				t.Fatal("stand-in survived reconciliation")
+			}
+			if err := db.QueryRow(`SELECT COUNT(*) FROM stand_in_removals WHERE peer_key = ? AND real_id = 91`, peer).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("suppression marker survived delivery: count=%d err=%v", count, err)
+			}
+		})
 	}
 }

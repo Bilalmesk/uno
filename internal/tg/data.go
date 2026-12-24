@@ -52,6 +52,13 @@ type MediaInfo struct {
 	Description string `json:"description,omitempty"`
 	ThumbType   string `json:"thumb_type,omitempty"`
 	PreviewType string `json:"preview_type,omitempty"`
+	// MiniThumb is Telegram's stripped preview: the few hundred bytes the photo
+	// carries inside the message itself, a JPEG header and tail with the middle
+	// missing. It is not a picture to show, it is a picture to blur - and it is
+	// the only thing that can be painted before any request is made, which is
+	// what a photo placeholder needs. Most photos carry one; the ones that do
+	// not keep the plain placeholder.
+	MiniThumb []byte `json:"minithumb,omitempty"`
 	// Missing marks a media Telegram named but did not send: an empty photo, an
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
@@ -1108,6 +1115,9 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		previewArea := 0
 		for _, size := range ph.Sizes {
+			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
+				info.MiniThumb = stripped.Bytes
+			}
 			kind, w, h, bytes := downloadedPhotoSize(size)
 			if kind == "" {
 				continue

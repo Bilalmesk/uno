@@ -380,13 +380,15 @@ func TestMeasureVaultScan20k(t *testing.T) {
 
 	// ---- Budget answer, and the largest channel that fits.
 	fitMessages := int(measureBudget/perPage) * scanPageSize
-	t.Logf("BUDGET measured=%.1fs budget=%.0fs fits=%v headroom=%.1fs largest_channel_that_fits=%d messages (%d pages) dominant_cost=%s",
+	t.Logf("BUDGET measured=%.1fs budget=%.0fs fits=%v headroom=%.1fs dominant_cost=%s",
 		elapsedA.Seconds(), measureBudget.Seconds(), elapsedA < measureBudget,
-		measureBudget.Seconds()-elapsedA.Seconds(), fitMessages, int(measureBudget/perPage), dominant(paceSum, rowSum, fetchSum))
-	// An extrapolation from the measured per-page cost, not a measurement: a
-	// channel large enough to hit the budget outright. It assumes the cost stays
-	// linear in page count, which it does while pacing is the dominant share
-	// (93.9% of B), since pacing is one fixed gap per page.
+		measureBudget.Seconds()-elapsedA.Seconds(), dominant(paceSum, rowSum, fetchSum))
+	// The only statement about a channel size that is not the one measured, and
+	// labelled as such: an extrapolation from the measured per-page cost. It
+	// assumes the cost stays linear in page count, which it does while pacing is
+	// the dominant share, since pacing is one fixed gap per page. Nothing else
+	// in this output names a channel size, so there is no second, unlabelled
+	// number to be mistaken for a measurement.
 	t.Logf("EXTRAPOLATION budget_hit_at=%d messages (%d pages) from per_page=%dms x %d rows per page; assumption=linear in pages because %s dominates",
 		fitMessages, int(measureBudget/perPage), perPage.Milliseconds(), scanPageSize, dominant(paceSum, rowSum, fetchSum))
 }

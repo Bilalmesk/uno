@@ -1847,7 +1847,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	if err != nil {
 		return store.Message{}, err
 	}
-	if msg := messageFromUpdates(res); msg != nil {
+	if msg := m.messageForSendReply(res, randomID, peerKey); msg != nil {
 		sm := m.cacheMessage(peerKey, msg)
 		_ = m.st.TouchDialog(peerKey, msg.ID, int64(msg.Date), 0)
 		return sm, nil
@@ -1857,10 +1857,8 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	// The local copy carries the same spans, so the bubble does not lose its
 	// styling when the server's copy replaces it.
 	//
-	// A reply can carry the id without the message, and that id is the only
-	// exact correlation there is - so it is kept for the stand-in rather than
-	// dropped on the floor.
-	m.rememberSendReplyID(res, randomID)
+	// messageForSendReply already retained the exact reply ID, if present,
+	// so the stand-in can use it even when there is no matching message.
 	sm := m.standInMessage(peerKey, randomID, text, "", "", replyTo)
 	if len(styled) > 0 {
 		sm.Entities = entitiesToJSON(styled)
@@ -2082,7 +2080,7 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 	if err != nil {
 		return store.Message{}, m.noteUploadWait(req.client, err)
 	}
-	if msg := messageFromUpdates(res); msg != nil {
+	if msg := m.messageForSendReply(res, randomID, req.peer); msg != nil {
 		sm := m.cacheMessage(req.peer, msg)
 		_ = m.st.TouchDialog(req.peer, msg.ID, int64(msg.Date), 0)
 		return sm, nil
@@ -2095,7 +2093,6 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 		}
 	}
 	info += "}"
-	m.rememberSendReplyID(res, randomID)
 	return m.standInMessage(req.peer, randomID, req.caption, kind, info, 0), nil
 }
 

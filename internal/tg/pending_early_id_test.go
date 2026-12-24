@@ -109,7 +109,7 @@ func TestSendReplyIDRequiresExactRandomID(t *testing.T) {
 		{"other only", []tg.UpdateClass{id(other, 808)}, 0},
 		{"zero id", []tg.UpdateClass{id(own, 0)}, 0},
 		{"same mapping repeated", []tg.UpdateClass{id(own, 909), id(own, 909)}, 909},
-		{"conflicting mapping", []tg.UpdateClass{id(own, 909), id(own, 910)}, 0},
+		{"conflicting mapping", []tg.UpdateClass{id(own, 909), id(own, 910)}, -1},
 		{"nil mapping", []tg.UpdateClass{(*tg.UpdateMessageID)(nil), id(own, 909)}, 909},
 	}
 	for _, tc := range cases {
@@ -125,6 +125,12 @@ func TestSendReplyIDRequiresExactRandomID(t *testing.T) {
 				m.rememberSendReplyID(reply, own)
 				if got := m.earlyIDs[own]; got != tc.want {
 					t.Fatalf("%T: got %d, want %d", reply, got, tc.want)
+				}
+				// The public exact-ID lookup still exposes no positive ID for
+				// contradictory mappings; the active reservation additionally
+				// remembers the conflict so a later reply cannot resurrect it.
+				if got := messageIDFromUpdates(reply, own); got != max(0, tc.want) {
+					t.Fatalf("%T: parsed ID %d, want %d", reply, got, max(0, tc.want))
 				}
 				if _, ok := m.earlyIDs[other]; ok {
 					t.Fatal("remembered another send's id")
@@ -191,7 +197,7 @@ func TestEarlyIDsBelongOnlyToInFlightSends(t *testing.T) {
 		deliver(1000+i, int(i))
 	}
 	for i := int64(1); i <= 80; i++ {
-		if !m.reserveSendID(2000+i) {
+		if !m.reserveSendID(2000 + i) {
 			t.Fatal("reserve concurrent send")
 		}
 		deliver(2000+i, int(i))
@@ -203,7 +209,7 @@ func TestEarlyIDsBelongOnlyToInFlightSends(t *testing.T) {
 		t.Fatalf("unrelated traffic was retained: %d entries", got)
 	}
 	for i := int64(1); i <= 80; i++ {
-		m.endStandInSend(2000+i)
+		m.endStandInSend(2000 + i)
 		deliver(2000+i, int(i)) // an update after the RPC ended
 	}
 	m.endStandInSend(first)
@@ -312,6 +318,140 @@ func TestActualSendRPCReservesAndReleasesEarlyID(t *testing.T) {
 				}
 				if err != nil || msg.MsgID < synthBase || m.synth[sentID].RealID != 777 {
 					t.Fatalf("accepted RPC lost early exact ID: err=%v realID=%d", err, m.synth[sentID].RealID)
+				}
+			})
+		}
+	}
+}
+
+func TestMessageBearingSendReplySelectsExactIdentity(t *testing.T) {
+	const own int64 = 99
+	user := &tg.PeerUser{UserID: 30}
+	other := &tg.PeerUser{UserID: 31}
+	channel := &tg.PeerChannel{ChannelID: 30}
+	row := func(peer tg.PeerClass, id int, text string) *tg.Message {
+		return &tg.Message{PeerID: peer, ID: id, Out: true, Message: text}
+	}
+	target := row(user, 777, "owned result")
+	channelTarget := row(channel, 777, "channel result")
+	foreign := &tg.UpdateNewMessage{Message: row(other, 777, "other peer")}
+	samePeer := &tg.UpdateNewMessage{Message: row(user, 778, "other send")}
+	right := &tg.UpdateNewMessage{Message: target}
+	mapping := &tg.UpdateMessageID{RandomID: own, ID: 777}
+	conflict := &tg.UpdateMessageID{RandomID: own, ID: 778}
+	for _, tc := range []struct {
+		name  string
+		peer  string
+		rows  []tg.UpdateClass
+		early int
+		want  *tg.Message
+	}{
+		{"exact", "user:30", []tg.UpdateClass{foreign, samePeer, mapping, right}, 0, target},
+		{"dispatcher only", "user:30", []tg.UpdateClass{foreign, samePeer, right}, 777, target},
+		{"no correlation", "user:30", []tg.UpdateClass{right}, 0, nil},
+		{"reply conflict", "user:30", []tg.UpdateClass{mapping, conflict, right}, 777, nil},
+		{"dispatcher conflict", "user:30", []tg.UpdateClass{mapping, right}, 778, nil},
+		{"other request mapping", "user:30", []tg.UpdateClass{&tg.UpdateMessageID{RandomID: 100, ID: 777}, right}, 0, nil},
+		{"wrong peer", "user:30", []tg.UpdateClass{mapping, foreign}, 0, nil},
+		{"channel", "channel:30", []tg.UpdateClass{foreign, mapping, &tg.UpdateNewChannelMessage{Message: channelTarget}}, 0, channelTarget},
+		{"nil peer", "user:30", []tg.UpdateClass{mapping, &tg.UpdateNewMessage{Message: row((*tg.PeerUser)(nil), 777, "nil")}}, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, reply := range []tg.UpdatesClass{&tg.Updates{Updates: tc.rows}, &tg.UpdatesCombined{Updates: tc.rows}} {
+				m := &Manager{}
+				if !m.reserveSendID(own) {
+					t.Fatal("reserve send")
+				}
+				if tc.early > 0 {
+					if err := m.onMessageID(t.Context(), tg.Entities{}, &tg.UpdateMessageID{RandomID: own, ID: tc.early}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := m.messageForSendReply(reply, own, tc.peer); got != tc.want {
+					t.Fatalf("%T selected %+v, want %+v", reply, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestActualSendKindsCacheOnlyCorrelatedReply(t *testing.T) {
+	for _, kind := range []string{"text", "file", "sticker"} {
+		for _, missing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/missing=%v", kind, missing), func(t *testing.T) {
+				dir := t.TempDir()
+				st, err := store.Open(filepath.Join(dir, "cache.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer st.Close()
+				path := filepath.Join(dir, "fixture")
+				if err := os.WriteFile(path, []byte("owned fixture"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				m := &Manager{st: st, hub: NewHub(), self: &Self{ID: 30}, stickers: map[int64]MediaInfo{101: {DocID: 101, AccessHash: 17, FileRef: "AQID"}}}
+				var randomID int64
+				mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+					return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
+						switch req := in.(type) {
+						case *tg.UploadSaveFilePartRequest:
+							out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+							return nil
+						case *tg.MessagesSendMessageRequest:
+							randomID = req.RandomID
+						case *tg.MessagesSendMediaRequest:
+							randomID = req.RandomID
+						default:
+							return fmt.Errorf("unexpected RPC %T", in)
+						}
+						m.synthMu.Lock()
+						_, reserved := m.earlyIDs[randomID]
+						m.synthMu.Unlock()
+						if !reserved {
+							return errors.New("no request reservation")
+						}
+						if err := m.onMessageID(ctx, tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: 777}); err != nil {
+							return err
+						}
+						updates := []tg.UpdateClass{
+							&tg.UpdateNewMessage{Message: &tg.Message{PeerID: &tg.PeerUser{UserID: 31}, ID: 777, Out: true, Message: "foreign peer"}},
+							&tg.UpdateNewMessage{Message: &tg.Message{PeerID: &tg.PeerUser{UserID: 30}, ID: 778, Out: true, Message: "other send"}},
+							&tg.UpdateMessageID{RandomID: randomID, ID: 777},
+						}
+						if !missing {
+							updates = append(updates, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: &tg.PeerUser{UserID: 30}, ID: 777, Out: true, Message: "actual result", Date: 1234}})
+						}
+						out.(*tg.UpdatesBox).Updates = &tg.UpdatesCombined{Updates: updates}
+						return nil
+					}
+				})
+				m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
+				var msg store.Message
+				switch kind {
+				case "text":
+					msg, err = m.SendText(t.Context(), "user:30", "hello", 0, false, nil)
+				case "file":
+					msg, err = m.SendFile(t.Context(), "user:30", path, "fixture.txt", "text/plain", "hello", false)
+				case "sticker":
+					msg, err = m.SendSticker(t.Context(), "user:30", 101, false)
+				}
+				if err != nil || randomID == 0 || len(m.earlyIDs) != 0 {
+					t.Fatalf("send did not release reservation: err=%v active=%d", err, len(m.earlyIDs))
+				}
+				if missing {
+					if msg.MsgID < synthBase || m.synth[randomID].RealID != 777 {
+						t.Fatalf("missing exact reply did not keep its own stand-in: %+v", msg)
+					}
+				} else if msg.MsgID != 777 || msg.Text != "actual result" {
+					t.Fatalf("wrong message was cached: %+v", msg)
+				}
+				if row, err := st.GetMessage("user:30", 778); err == nil {
+					t.Fatalf("other request entered this chat: %+v", row)
+				}
+				if missing {
+					if row, err := st.GetMessage("user:30", 777); err == nil {
+						t.Fatalf("foreign peer entered this chat: %+v", row)
+					}
 				}
 			})
 		}

@@ -197,6 +197,8 @@ run node test/ui/window-close.js http://127.0.0.1:8901/
 # Message details: every fact the core holds, a counter Telegram never reported
 # left out rather than drawn as a zero, and both languages.
 run node test/ui/message-details.js http://127.0.0.1:8901/#peer=user:1
+# Hiding one message keeps it on this device and asks Telegram nothing.
+run node test/ui/hide-message.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1

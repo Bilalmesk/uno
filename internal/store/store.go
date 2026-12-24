@@ -123,6 +123,10 @@ type Message struct {
 	// in the message details, and zero means Telegram has not reported one.
 	Forwards int   `json:"forwards,omitempty"`
 	FwdDate  int64 `json:"fwd_date,omitempty"`
+	// Hidden is this device's own choice about one message: the row is kept,
+	// Telegram is never told, and the chat leaves it out until it is shown. It
+	// is not a deletion and does not reach any other device.
+	Hidden bool `json:"hidden,omitempty"`
 	// Deleted marks a message the other side deleted and this app kept. The
 	// text and media stay; the interface draws it as deleted.
 	Deleted   bool  `json:"deleted,omitempty"`
@@ -221,6 +225,9 @@ CREATE TABLE IF NOT EXISTS messages (
   reply_to   INTEGER NOT NULL DEFAULT 0,
   edit_ts    INTEGER NOT NULL DEFAULT 0,
   edit_hide  INTEGER,
+  -- Hidden on this device: the row stays, Telegram is never told, and the
+  -- interface leaves it out of the chat until it is shown.
+  hidden     INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (peer_key, msg_id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_ts ON messages(peer_key, ts DESC);
@@ -502,6 +509,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := ensureColumn(db, "messages", "inline_buttons", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "hidden", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -1042,7 +1053,7 @@ RETURNING text, deleted, auto_delete, noforwards, ttl, COALESCE(edit_hide, 0), e
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, edit_history, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, forwards, fwd_date, noforwards, auto_delete`
+    views, replies, forwards, fwd_date, noforwards, auto_delete, hidden`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -1119,13 +1130,15 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var deleted int
 		var protection Protection
 		var autoDelete int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete); err != nil {
+		var hidden int
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
 		m.Deleted = deleted == 1
 		m.Noforwards = protection
 		m.AutoDelete = autoDelete == 1
+		m.Hidden = hidden == 1
 		m.StampPhotoRevision()
 		out = append(out, m)
 	}
@@ -1139,15 +1152,17 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var deleted int
 	var protection Protection
 	var autoDelete int
+	var hidden int
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete)
+		&m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.Noforwards = protection
 	m.AutoDelete = autoDelete == 1
+	m.Hidden = hidden == 1
 	m.StampPhotoRevision()
 	return m, err
 }
@@ -1186,7 +1201,7 @@ const searchHitSelect = `
 SELECT m.peer_key, m.msg_id, m.sender_key, m.ts, m.text, m.media_kind, m.media_json, m.entities, m.out, m.reply_to, m.edit_ts, m.edit_hide,
        COALESCE(p.title, ''), COALESCE(p.is_deleted, 0)
 FROM messages_fts f
-JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id
+JOIN messages m ON m.peer_key = f.peer_key AND m.msg_id = f.msg_id AND m.hidden = 0
 LEFT JOIN peers p ON p.key = m.peer_key`
 
 // SearchPeer restricts cached full-text search to one chat when peerKey is set.

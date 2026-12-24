@@ -126,6 +126,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/account/sessions/end", s.handleSessions)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
 	s.mux.HandleFunc("POST /api/pin", s.handlePin)
+	s.mux.HandleFunc("POST /api/message/hide", s.handleHideMessage)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
 	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
@@ -837,8 +838,15 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			msgs[i].EditHistory, msgs[i].PrevText, msgs[i].PrevTS = "", "", 0
 		}
 	}
+	// How many messages this device is holding out of sight in this chat, so the
+	// header menu can offer them back without a second request.
+	hiddenCount, err := s.st.HiddenCount(peer)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
 	body := map[string]any{
-		"messages": msgs, "peers": peers,
+		"messages": msgs, "peers": peers, "hidden_count": hiddenCount,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,
 	}
 	if refreshReason != "" {
@@ -989,6 +997,44 @@ func (s *Server) handlePin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleHideMessage hides one message on this device, or puts it back.
+//
+// Nothing leaves the machine. Telegram has no per-device hide: the nearest call
+// is a delete for this account, which would take the message off every device
+// and tell the other side in a private chat. The core keeps the row and marks
+// it, and the interface decides what to draw.
+func (s *Server) handleHideMessage(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer string `json:"peer"`
+		ID   int    `json:"id"`
+		// Hidden false puts the message back. Explicit rather than inferred,
+		// because unhiding is the same call the other way.
+		Hidden *bool `json:"hidden"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || !validDialogActionPeer(req.Peer) ||
+		req.ID <= 0 || req.ID > 1<<31-1 || req.Hidden == nil || dec.Decode(new(any)) != io.EOF {
+		fail(w, http.StatusBadRequest, errors.New("That hide request was not valid."))
+		return
+	}
+	found, err := s.st.HideMessage(req.Peer, req.ID, *req.Hidden)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !found {
+		fail(w, http.StatusNotFound, errors.New("That message is not in this device's cache."))
+		return
+	}
+	count, err := s.st.HiddenCount(req.Peer)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hidden_count": count})
 }
 
 func (s *Server) handleBotButton(w http.ResponseWriter, r *http.Request) {

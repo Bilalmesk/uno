@@ -796,11 +796,11 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 		TS:      int64(msg.Date),
 		Text:    msg.Message,
 		Out:     msg.Out,
-		// Telegram's own no-forward flag on the message. A channel can also be
-		// protected as a whole, but that is a property of the chat, not of the
-		// message, so it is not written here: the interface asks for it where it
-		// already knows the peer.
-		Protected: msg.Noforwards,
+		// Telegram's own answer for this message: protected or allowed. A chat
+		// can also be protected as a whole, but that is a property of the chat
+		// rather than of the message, so it is not written here - the policy that
+		// answers for an action reads both.
+		Noforwards: protectionFromTelegram(msg.Noforwards),
 	}
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk
@@ -3070,4 +3070,14 @@ func withPhotoFields(info MediaInfo, ph *tg.Photo) MediaInfo {
 		}
 	}
 	return info
+}
+
+// protectionFromTelegram turns Telegram's own flag into the stored state. It is
+// the only place that decides what a message-level answer means, so the meaning
+// cannot drift between the paths that read it.
+func protectionFromTelegram(noforwards bool) store.Protection {
+	if noforwards {
+		return store.ProtectionProtected
+	}
+	return store.ProtectionAllowed
 }

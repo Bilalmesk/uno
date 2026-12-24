@@ -2,8 +2,14 @@ package tg
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 
 	"uno/internal/store"
@@ -21,12 +27,16 @@ func TestAnEarlyMessageIDIsAttachedToTheStandIn(t *testing.T) {
 	m := &Manager{st: st, hub: NewHub()}
 
 	const randomID, realID = int64(4242), 907
-	// The update lands before the send registers anything.
+	// Register before issuing the RPC; the dispatcher can beat the reply.
+	if !m.reserveSendID(randomID) {
+		t.Fatal("reserve send")
+	}
 	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: realID}); err != nil {
 		t.Fatalf("early id: %v", err)
 	}
 
 	sm := m.standInMessage("user:1", randomID, "hello", "", "", 0)
+	m.endStandInSend(randomID)
 	m.synthMu.Lock()
 	entry, ok := m.synth[randomID]
 	_, kept := m.earlyIDs[randomID]
@@ -109,6 +119,9 @@ func TestSendReplyIDRequiresExactRandomID(t *testing.T) {
 				&tg.UpdatesCombined{Updates: tc.rows},
 			} {
 				m := &Manager{}
+				if !m.reserveSendID(own) {
+					t.Fatal("reserve send")
+				}
 				m.rememberSendReplyID(reply, own)
 				if got := m.earlyIDs[own]; got != tc.want {
 					t.Fatalf("%T: got %d, want %d", reply, got, tc.want)
@@ -138,6 +151,10 @@ func TestIDOnlyReplyRemovalDoesNotSuppressAnotherSend(t *testing.T) {
 	m := &Manager{st: st, hub: NewHub()}
 	const own int64 = 4242
 	const other int64 = 4343
+	if !m.reserveSendID(own) {
+		t.Fatal("reserve send")
+	}
+	defer m.endStandInSend(own)
 	m.rememberSendReplyID(&tg.UpdatesCombined{Updates: []tg.UpdateClass{
 		&tg.UpdateMessageID{RandomID: other, ID: 808},
 		&tg.UpdateMessageID{RandomID: own, ID: 909},
@@ -151,5 +168,152 @@ func TestIDOnlyReplyRemovalDoesNotSuppressAnotherSend(t *testing.T) {
 	}
 	if _, drop, err := m.matchStandIn(sm.PeerKey, sm.Text, sm.TS, 909); err != nil || !drop {
 		t.Fatalf("exact removed send was not suppressed: drop=%v err=%v", drop, err)
+	}
+}
+
+func TestEarlyIDsBelongOnlyToInFlightSends(t *testing.T) {
+	m := &Manager{}
+	ctx := context.Background()
+	deliver := func(randomID int64, id int) {
+		t.Helper()
+		if err := m.onMessageID(ctx, tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const first int64 = 100
+	if !m.reserveSendID(first) || m.reserveSendID(first) {
+		t.Fatal("duplicate reservation was accepted")
+	}
+	deliver(first, 900)
+	// More than the former 64-entry global reset limit. Unknown traffic
+	// cannot evict a live send, even while other local RPCs are in flight.
+	for i := int64(1); i <= 256; i++ {
+		deliver(1000+i, int(i))
+	}
+	for i := int64(1); i <= 80; i++ {
+		if !m.reserveSendID(2000+i) {
+			t.Fatal("reserve concurrent send")
+		}
+		deliver(2000+i, int(i))
+	}
+	if got := m.earlyIDs[first]; got != 900 {
+		t.Fatalf("active mapping lost: %d", got)
+	}
+	if got := len(m.earlyIDs); got != 81 {
+		t.Fatalf("unrelated traffic was retained: %d entries", got)
+	}
+	for i := int64(1); i <= 80; i++ {
+		m.endStandInSend(2000+i)
+		deliver(2000+i, int(i)) // an update after the RPC ended
+	}
+	m.endStandInSend(first)
+	deliver(first, 900)
+	if got := len(m.earlyIDs); got != 0 {
+		t.Fatalf("completed sends retained: %d", got)
+	}
+}
+
+func TestConflictingEarlyIDsCannotAuthorizeRemoval(t *testing.T) {
+	st, err := store.Open(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := &Manager{st: st, hub: NewHub()}
+	randomID := m.beginStandInSend()
+	defer m.endStandInSend(randomID)
+	for _, id := range []int{900, 901, 900} {
+		if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sm := m.standInMessage("user:1", randomID, "same", "", "", 0)
+	if m.synth[randomID].RealID != 0 {
+		t.Fatal("contradictory early ID was used")
+	}
+	if err := m.removeStandInHere(sm.PeerKey, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{900, 901} {
+		if _, drop, err := m.matchStandIn(sm.PeerKey, sm.Text, sm.TS, id); err != nil || drop {
+			t.Fatalf("contradictory ID %d suppressed: drop=%v err=%v", id, drop, err)
+		}
+	}
+}
+
+func TestActualSendRPCReservesAndReleasesEarlyID(t *testing.T) {
+	for _, media := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			t.Run(fmt.Sprintf("media=%v/fail=%v", media, fail), func(t *testing.T) {
+				dir := t.TempDir()
+				st, err := store.Open(filepath.Join(dir, "cache.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer st.Close()
+				path := filepath.Join(dir, "fixture")
+				if err := os.WriteFile(path, []byte("owned fixture"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				m := &Manager{st: st, hub: NewHub(), self: &Self{ID: 30}}
+				refusal := errors.New("synthetic final RPC refusal")
+				var sentID int64
+				mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+					return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
+						switch req := in.(type) {
+						case *tg.UploadSaveFilePartRequest:
+							out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+							return nil
+						case *tg.MessagesSendMessageRequest:
+							sentID = req.RandomID
+						case *tg.MessagesSendMediaRequest:
+							sentID = req.RandomID
+						default:
+							return fmt.Errorf("unexpected RPC %T", in)
+						}
+						m.synthMu.Lock()
+						_, reserved := m.earlyIDs[sentID]
+						m.synthMu.Unlock()
+						if !reserved {
+							return errors.New("final RPC began without an active reservation")
+						}
+						// The exact update reaches the real dispatcher handler
+						// before the final RPC reply, amid unrelated updates.
+						if err := m.onMessageID(ctx, tg.Entities{}, &tg.UpdateMessageID{RandomID: sentID, ID: 777}); err != nil {
+							return err
+						}
+						for i := int64(1); i <= 80; i++ {
+							if err := m.onMessageID(ctx, tg.Entities{}, &tg.UpdateMessageID{RandomID: sentID ^ i, ID: int(i)}); err != nil {
+								return err
+							}
+						}
+						if fail {
+							return refusal
+						}
+						out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+						return nil
+					}
+				})
+				m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
+				var msg store.Message
+				if media {
+					msg, err = m.SendFile(t.Context(), "user:30", path, "fixture.txt", "text/plain", "hello", false)
+				} else {
+					msg, err = m.SendText(t.Context(), "user:30", "hello", 0, false, nil)
+				}
+				if sentID == 0 || len(m.earlyIDs) != 0 {
+					t.Fatalf("final RPC reservation not released: sent=%v active=%d", sentID != 0, len(m.earlyIDs))
+				}
+				if fail {
+					if !errors.Is(err, refusal) || len(m.synth) != 0 {
+						t.Fatalf("failed RPC left a stand-in or lost error: %v", err)
+					}
+					return
+				}
+				if err != nil || msg.MsgID < synthBase || m.synth[sentID].RealID != 777 {
+					t.Fatalf("accepted RPC lost early exact ID: err=%v realID=%d", err, m.synth[sentID].RealID)
+				}
+			})
+		}
 	}
 }

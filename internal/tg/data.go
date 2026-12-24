@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1841,7 +1840,8 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	if err != nil {
 		return store.Message{}, err
 	}
-	randomID := rand.Int63()
+	randomID := m.beginStandInSend()
+	defer m.endStandInSend(randomID)
 	req := sendTextRequest(ip, text, replyTo, randomID, silent, styled)
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {
@@ -2072,7 +2072,8 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 	if progress != nil && progress.acked == progress.total {
 		progress.report(UploadProgress{Stage: "confirming", Acked: progress.acked, Total: progress.total})
 	}
-	randomID := rand.Int63()
+	randomID := m.beginStandInSend()
+	defer m.endStandInSend(randomID)
 	// The silent flag travels with the send through the struct, so a silent
 	// file or audio send stays silent on this path too; the request itself is
 	// built by the same helper a text send uses.

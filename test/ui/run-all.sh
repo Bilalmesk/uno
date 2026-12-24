@@ -499,10 +499,25 @@ start_fixture 8922 app-anim || exit 1
 run node test/ui/animations.js http://127.0.0.1:8922/#peer=user:1
 stop_fixture
 
+# A protected message may be shown but not copied out: its own mode, with a
+# protected and an unprotected message of each kind, so the clipboard actions
+# have to follow Telegram's flag rather than the message kind.
+start_fixture 8951 app-protected || exit 1
+run node test/ui/protected-copy.js http://127.0.0.1:8951/#peer=user:1
+stop_fixture
+
 # A photo placeholder is the photo itself, blurred, before any request is made -
 # and an honest empty box for the photos Telegram ships no stripped preview for.
 start_fixture 8952 app-placeholder || exit 1
 run node test/ui/photo-placeholder.js http://127.0.0.1:8952/#peer=user:1
+stop_fixture
+
+# The page half of the build's protection probe: told by the core that this
+# launch is a probe, the page asks about one message exactly once, through the
+# same call every copy uses. The other half is the installed-app job that reads
+# the core's log, because a browser cannot prove a bridge.
+start_fixture 8953 app-protection-probe || exit 1
+run node test/ui/protection-probe.js http://127.0.0.1:8953/#peer=user:1
 stop_fixture
 
 # The product site is a static page, so it needs only a file server. It is

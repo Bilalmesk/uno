@@ -7,7 +7,7 @@ const preview = 'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAYCAIAAABBUIs9AAAAHUlEQVR4nGOQdNt
 const media = { kind: 'photo', w: 240, h: 480 };
 const cases = [
   { id: 109, info: media },
-  { id: 108, info: media, flags: { noforwards: true } },
+  { id: 108, info: media, flags: { noforwards: 'protected' } },
   { id: 107, info: media, flags: { ttl: true } },
   { id: 106, info: { ...media, grouped_id: '5001' } },
   { id: 105, info: { ...media, grouped_id: '5001' } },

@@ -193,6 +193,22 @@ ANIM_MESSAGES = MESSAGES + [
    "media_json": json.dumps({"mime": "image/webp", "size": 900, "w": 512, "h": 512})},
 ]
 
+# Content protection, the way Telegram reports it on the message itself. Two
+# messages of each kind, one protected and one not, so a test can show that the
+# clipboard actions follow the flag rather than the message kind.
+PROTECTED_MESSAGES = MESSAGES[:3] + [
+  msg(501, now-60, "an ordinary line anyone may copy"),
+  {**msg(502, now-50, "this one must not be copied out"), "noforwards": "protected"},
+  msg(503, now-40, "", kind="photo", mj='{"w": 320, "h": 200}'),
+  {**msg(504, now-30, "", kind="photo", mj='{"w": 320, "h": 200}'), "noforwards": "protected"},
+  # An ordinary photo whose original is a JPEG. Copy image has to work for the
+  # format Telegram actually sends, and the clipboard here takes PNG.
+  msg(506, now-25, "", kind="photo", mj='{"w": 320, "h": 200}'),
+  # Never answered: the core says unknown once and allowed afterwards, so a test
+  # can show that the action waits for the answer rather than guessing.
+  {**msg(505, now-20, "the app has not checked this one yet"), "noforwards": "unknown"},
+]
+
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
 # them. These messages put an emoji before a span, inside a span, an Arabic word
 # with combining marks inside a link, and a custom emoji next to both, so a
@@ -710,10 +726,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
+            if MODE == 'app-protection-probe':
+                # The build's protection probe: the core tells the page this
+                # launch is one, and the page is expected to ask once.
+                return self._json({'state': STATE_READY, 'protection_probe': True})
             return self._json({'caps': {'voice': True},
              'app': STATE_READY, 'app-inline': STATE_READY, 'app-paged': STATE_READY,
-             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-entities': STATE_READY,
+             'app-emoji': STATE_READY, 'app-anim': STATE_READY, 'app-protected': STATE_READY, 'app-entities': STATE_READY,
              'app-entities-all': STATE_READY, 'app-blanks': STATE_READY, 'app-placeholder': STATE_READY, 'app-media': STATE_READY, 'app-calls': STATE_READY,
+             'app-protection-probe': STATE_READY,
              'app-dice': STATE_READY, 'app-polls': STATE_READY,
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
@@ -722,6 +743,9 @@ class H(http.server.SimpleHTTPRequestHandler):
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
+        if p == '/__probe/asked':
+            return self._json({'asked': len(STATS.get('protection_requests', [])),
+                               'details': STATS.get('protection_requests', [])})
         if p == '/api/dialogs':
             if MODE == 'app-calls':
                 # The chat's newest message is a call the user placed that
@@ -812,6 +836,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(EMOJI_MANY_MESSAGES)
             if MODE == 'app-anim':
                 msgs = list(ANIM_MESSAGES)
+            if MODE == 'app-protected':
+                msgs = list(PROTECTED_MESSAGES)
+            if MODE == 'app-protection-probe':
+                msgs = list(PROTECTED_MESSAGES)
             if MODE == 'app-placeholder':
                 msgs = list(PLACEHOLDER_MESSAGES)
             if MODE == 'app-entities':
@@ -1060,6 +1088,28 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self._json({"mime": "video/mp4", "size": len(clip), "data": base64.b64encode(clip).decode()})
                 return
             w, h = 320, 200
+            if MODE == 'app-protected':
+                # The row draws a 320x200 preview; the message's own picture is
+                # larger. A copy that hands the preview back is then a wrong
+                # size rather than merely a small file, which is what the
+                # harness asserts against.
+                thumb = (query.get('thumb') or [''])[0] == '1'
+                # A full-size request for a message that has no photo is not a
+                # photo: answering it with the default picture would let a copy
+                # or a save of nothing pass by getting bytes anyway.
+                if not thumb and msg_id not in {'503', '504', '506'}:
+                    self.send_error(404, 'no such photo')
+                    return
+                mime = 'image/png'
+                if not thumb:
+                    # Two different originals, so a copy of the wrong one is a
+                    # wrong size and not merely a wrong file.
+                    w, h = 1600, 1000
+                    if msg_id == '506':
+                        w, h, mime = 1200, 800, 'image/jpeg'
+                png = _make_png(w, h)
+                self._json({"mime": mime, "size": len(png), "data": base64.b64encode(png).decode()})
+                return
             if MODE == 'app-shape':
                 # The picture is generated at the size the message declares, so a
                 # box that crops it shows up as a crop rather than as a wrong
@@ -1103,6 +1153,48 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/api/message-protection':
+            # The core answers whether a message may leave the app. Here it
+            # answers from the fixture's own state, and it answers twice for the
+            # unknown one so a test can show that unknown withholds and that the
+            # same request succeeds once the answer has been refreshed.
+            body = json.loads(raw or b'{}')
+            protected = {'502', '504'}
+
+            def answer(one):
+                if MODE != 'app-protected':
+                    return {"state": "allowed"}
+                if one == '505':
+                    seen = STATS.setdefault("protection_asked", [])
+                    seen.append(one)
+                    if seen.count(one) == 1:
+                        return {"state": "unknown",
+                                "reason": "The app has not checked this message yet."}
+                    return {"state": "allowed"}
+                if one in protected:
+                    return {"state": "protected",
+                            "reason": "This message is protected and cannot be copied."}
+                return {"state": "allowed"}
+
+            # A selection is copied as one action, so it is asked about as one
+            # request and answered per message.
+            STATS.setdefault("protection_requests", []).append(body)
+            if body.get('ids'):
+                return self._json({"states": {str(i): answer(str(i))["state"] for i in body['ids']}})
+            msg_id = str(body.get('msg_id', ''))
+            if MODE != 'app-protected':
+                return self._json({"state": "allowed"})
+            if msg_id == '505':
+                seen = STATS.setdefault("protection_asked", [])
+                seen.append(msg_id)
+                if seen.count(msg_id) == 1:
+                    return self._json({"state": "unknown",
+                                       "reason": "The app has not checked this message yet."})
+                return self._json({"state": "allowed"})
+            if msg_id in protected:
+                return self._json({"state": "protected",
+                                   "reason": "This message is protected and cannot be copied."})
+            return self._json({"state": "allowed"})
         if route == '/api/read-partial' and MODE == 'app-unread':
             body = json.loads(raw or b'{}')
             STATS.setdefault("partial_reads", []).append(body)

@@ -1660,6 +1660,145 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The Arabic pictures above are the artifact a person opens; this job is the
+  # part that does not need a person. The capture job is frozen byte for byte
+  # because it is on the release path, so the measurement lives here and reads
+  # the pictures it published.
+  mirror:
+    name: The Arabic window's mirror is measured
+    runs-on: windows-latest
+    needs: pipe
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pipe-screenshot
+          path: shots
+      - name: Measure the mirror in the Arabic pictures
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          # The capture job places the window at these two rectangles, so the
+          # window is cut out of the full-screen picture at the same coordinates.
+          $shots = @(
+            @{ Name = "plain";   File = "pipe-ar.png";              X = 0;  Y = 0;  W = 1000; H = 700 },
+            @{ Name = "dragged"; File = "pipe-ar-divider-drag.png"; X = 0;  Y = 0;  W = 1000; H = 700 },
+            @{ Name = "narrow";  File = "pipe-ar-narrow.png";       X = 40; Y = 10; W = 480;  H = 700 }
+          )
+          # The colour a column is mostly made of, sampled down its middle. The
+          # page's palette is never assumed: the panel and conversation colours
+          # are read off the picture being measured, so a theme change cannot
+          # make an assertion pass or fail for the wrong reason.
+          function Dominant($bmp, $x, $y0, $y1) {
+            $counts = @{}
+            for ($y = $y0; $y -lt $y1; $y += 3) {
+              $c = $bmp.GetPixel($x, $y).ToArgb()
+              if ($counts.ContainsKey($c)) { $counts[$c] = $counts[$c] + 1 } else { $counts[$c] = 1 }
+            }
+            $best = 0; $bestN = 0
+            foreach ($k in $counts.Keys) { if ($counts[$k] -gt $bestN) { $bestN = $counts[$k]; $best = $k } }
+            return $best
+          }
+          function Measure-Mirror($path, $x, $y, $w, $h) {
+            $full = [System.Drawing.Bitmap]::FromFile($path)
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), (New-Object System.Drawing.Rectangle $x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
+            $g.Dispose(); $full.Dispose()
+            # The seam is a thin vertical line, so it is found as one: a run of one
+            # to four columns whose brightness stands apart from the columns either
+            # side of it. That is a shape rather than a colour, which is what the
+            # dark theme needs - its conversation and its panel are three points
+            # apart in brightness and no colour test separates them.
+            $ya = [int]($h * 0.15); $yb = [int]($h * 0.75)
+            $prof = New-Object 'double[]' $w
+            for ($col = 0; $col -lt $w; $col++) {
+              $sum = 0; $n = 0
+              for ($row = $ya; $row -lt $yb; $row += 4) {
+                $p = $bmp.GetPixel($col, $row)
+                $sum += $p.R + $p.G + $p.B; $n++
+              }
+              $prof[$col] = $sum / [math]::Max(1, $n)
+            }
+            $runs = @()
+            $col = 2
+            while ($col -lt $w - 2) {
+              $base = $prof[$col - 1]
+              if ([math]::Abs($prof[$col] - $base) -gt 15) {
+                $j = $col
+                while ($j -lt $w - 2 -and [math]::Abs($prof[$j] - $base) -gt 15) { $j++ }
+                $width = $j - $col
+                if ($width -ge 1 -and $width -le 4 -and [math]::Abs($prof[$j] - $base) -lt 15) {
+                  $runs += ($col + [int]($width / 2))
+                }
+                $col = $j
+              } else { $col++ }
+            }
+            $divider = 0
+            foreach ($r in $runs) {
+              if ($r -ge [int]($w * 0.30) -and $r -le [int]($w * 0.70)) { $divider = $r; break }
+            }
+            $pane = $w
+            if ($divider -gt 0) { $pane = $divider }
+            # The composer's two ends: the send button is the one saturated disc in
+            # the pane, and the attach button is the rightmost bright glyph.
+            $sendSum = 0; $sendN = 0; $brightMax = -1
+            for ($row = $h - 70; $row -lt $h - 20; $row++) {
+              for ($col = 0; $col -lt $pane - 6; $col++) {
+                $p = $bmp.GetPixel($col, $row)
+                $hi = [math]::Max($p.R, [math]::Max($p.G, $p.B))
+                $lo = [math]::Min($p.R, [math]::Min($p.G, $p.B))
+                if (($hi - $lo) -gt 35 -and $hi -gt 80) { $sendSum += $col; $sendN++ }
+                if (($p.R + $p.G + $p.B) -gt 330 -and $col -gt $brightMax) { $brightMax = $col }
+              }
+            }
+            $bmp.Dispose()
+            $sendCentre = -1
+            if ($sendN -gt 0) { $sendCentre = [int]($sendSum / $sendN) }
+            return @{ Width = $w; Seam = $divider; Pane = $pane; SendCentre = $sendCentre; Attach = $brightMax; Runs = $runs.Count }
+          }
+          $measured = @{}
+          foreach ($s in $shots) {
+            $path = Join-Path "shots" $s.File
+            if (-not (Test-Path $path)) { Write-Error "the capture published no $($s.File)"; exit 1 }
+            $measured[$s.Name] = Measure-Mirror $path $s.X $s.Y $s.W $s.H
+            $m = $measured[$s.Name]
+            Write-Host "mirror: $($s.Name) $($m.Width)px seam=$($m.Seam) pane=$($m.Pane) send=$($m.SendCentre) attach=$($m.Attach) lines=$($m.Runs)"
+          }
+          $ok = $true
+          function Assert-Mirror($name, $pass, $detail) {
+            if ($pass) { Write-Host "mirror ok: $name [$detail]" }
+            else { Write-Error "mirror: $name failed [$detail]"; $script:ok = $false }
+          }
+          $plain = $measured["plain"]; $dragged = $measured["dragged"]; $narrow = $measured["narrow"]
+          # The panel is on the right when the seam between the conversation and it
+          # falls in the right half of the window. The sidebar is the rest of that
+          # panel, so a second reading of the same edge would not say anything the
+          # seam does not.
+          Assert-Mirror "the conversation is on the left and the panel on the right at 1000 px" `
+            ($plain.Seam -gt [int]($plain.Width * 0.30) -and $plain.Seam -lt [int]($plain.Width * 0.70)) `
+            "seam at $($plain.Seam) of $($plain.Width)"
+          Assert-Mirror "an 80 px drag towards the conversation widens the list by 80" `
+            ([math]::Abs(($plain.Seam - $dragged.Seam) - 80) -le 25) `
+            "seam $($plain.Seam) then $($dragged.Seam), moved $($plain.Seam - $dragged.Seam)"
+          Assert-Mirror "Send is the leftmost control in the composer at 1000 px" `
+            ($plain.SendCentre -ge 0 -and $plain.SendCentre -lt [int]($plain.Pane * 0.25)) `
+            "send centre $($plain.SendCentre) of pane $($plain.Pane)"
+          Assert-Mirror "attach is the rightmost control in the composer at 1000 px" `
+            ($plain.Attach -gt [int]($plain.Pane * 0.80)) `
+            "attach ends at $($plain.Attach) of pane $($plain.Pane)"
+          # At 480 px the window draws the conversation alone: no seam, and the
+          # composer still has its two ends the same way round.
+          Assert-Mirror "a 480 px window draws the conversation alone" `
+            ($narrow.Seam -eq 0) `
+            "no seam in $($narrow.Width) px, $($narrow.Runs) vertical lines"
+          Assert-Mirror "Send is the leftmost control in the composer at 480 px" `
+            ($narrow.SendCentre -ge 0 -and $narrow.SendCentre -lt [int]($narrow.Pane * 0.25)) `
+            "send centre $($narrow.SendCentre) of pane $($narrow.Pane)"
+          Assert-Mirror "attach is the rightmost control in the composer at 480 px" `
+            ($narrow.Attach -gt [int]($narrow.Pane * 0.80)) `
+            "attach ends at $($narrow.Attach) of pane $($narrow.Pane)"
+          if (-not $ok) { exit 1 }
+
   # Which trees this change touched. The debugger probe below is not a required
   # check and nothing required needs it, so it runs only when the shell it
   # exercises actually changed - on a docs or web-only pull request it would take

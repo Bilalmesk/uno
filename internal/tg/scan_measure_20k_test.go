@@ -343,20 +343,28 @@ func TestMeasureVaultScan20k(t *testing.T) {
 		t.Fatalf("run D: a checkpoint survived a complete scan")
 	}
 	// The arithmetic above says the two halves add up; this says what actually
-	// landed in the store. Every id in the channel is present exactly once.
-	stored, errIDs := storedMessageIDs(stC, measurePeer)
-	if errIDs != nil {
-		t.Fatalf("read the stored messages: %v", errIDs)
+	// landed in the store. The scan writes Vault items, one per eligible
+	// message, so every message id in the channel must be there exactly once.
+	items, errItems := stC.VaultItems(measurePeer)
+	if errItems != nil {
+		t.Fatalf("read the stored vault items: %v", errItems)
 	}
-	if len(stored) != measureTotal {
-		t.Fatalf("the store holds %d messages for the channel, want %d", len(stored), measureTotal)
+	if len(items) != measureTotal {
+		t.Fatalf("the store holds %d vault items for the channel, want %d", len(items), measureTotal)
 	}
-	seen := make(map[int]bool, len(stored))
-	for _, id := range stored {
-		if seen[id] {
-			t.Fatalf("message %d was stored twice", id)
+	seen := make(map[int]bool, len(items))
+	lowest, highest := measureTotal+1, 0
+	for _, it := range items {
+		if seen[it.MsgID] {
+			t.Fatalf("message %d was stored twice", it.MsgID)
 		}
-		seen[id] = true
+		seen[it.MsgID] = true
+		if it.MsgID < lowest {
+			lowest = it.MsgID
+		}
+		if it.MsgID > highest {
+			highest = it.MsgID
+		}
 	}
 	for id := 1; id <= measureTotal; id++ {
 		if !seen[id] {
@@ -364,7 +372,7 @@ func TestMeasureVaultScan20k(t *testing.T) {
 		}
 	}
 	t.Logf("D store distinct_ids=%d want=%d lowest=%d highest=%d duplicates=0 missing=0",
-		len(stored), measureTotal, stored[len(stored)-1], stored[0])
+		len(items), measureTotal, lowest, highest)
 	t.Logf("D resume first_request_offset=%d first_request_min=%d (cursor_after_C=%d) pages=%d scanned=%d elapsed=%.3fs",
 		firstOffsetD, firstMinD, curC.offset, pagesD, scannedD, elapsedD.Seconds())
 	t.Logf("D totals scanned_C_plus_D=%d want=%d (C committed %d rows below cursor offset %d from %d fetched pages, D rows %d) watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
@@ -393,25 +401,4 @@ func dominant(pace, rows, fetch time.Duration) string {
 		best = "network (stubbed)"
 	}
 	return best
-}
-
-// storedMessageIDs reads every message id the store holds for one chat, walking
-// the pages the way the app does.
-func storedMessageIDs(st *store.Store, peerKey string) ([]int, error) {
-	var ids []int
-	before := 0
-	for {
-		page, err := st.Messages(peerKey, before, 200)
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			break
-		}
-		for _, m := range page {
-			ids = append(ids, m.MsgID)
-		}
-		before = page[0].MsgID
-	}
-	return ids, nil
 }

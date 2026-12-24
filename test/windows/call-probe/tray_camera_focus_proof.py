@@ -41,11 +41,12 @@ def main():
             win._bind(win.u,"GetForegroundWindow",W.HWND)
             await_(lambda: app.cdp.js("state.status?.self?.id===99 && state.status?.caps?.outgoing_calls===true && accountView.snapshot?.scope==='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"),
                    "main document did not bootstrap",seconds=30)
-            result=app.cdp.call("Runtime.evaluate",expression="""(async()=>{
-              const r=await api('/__shell/probe-tray-focus',{method:'POST',deadlineMs:5000,body:'{}'});
-              return r?.ok===true;
-            })()""",returnByValue=True,awaitPromise=True,timeout=10)
-            require(result.get("result",{}).get("value") is True,"owned on-demand tray probe not accepted")
+            # WebView construction may block the main event loop until Ready.
+            # Trigger without awaiting a renderer reply; find the native event
+            # marker and foreground window themselves instead of a 5s reply.
+            app.cdp.js("void api('/__shell/probe-tray-focus',{method:'POST',deadlineMs:20000,body:'{}'}).catch(()=>{})")
+            await_(lambda: "W10 probe route accepted" in app.log_text(),
+                   "owned on-demand tray probe route was not accepted",seconds=15)
             tray=await_(lambda: win.windows(app.proc.pid,"Uno menu"),"owned tray popup not visible",seconds=20)
             await_(lambda: win.u.GetForegroundWindow()==tray and app.cdp.js("!document.hasFocus()"),
                    "could not establish actual tray foreground and unfocused main document",seconds=10)

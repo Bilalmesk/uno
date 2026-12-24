@@ -331,9 +331,12 @@ func (s *Store) SupersedeMessage(peerKey string, msgID int, prevText string, at 
 // A deferred transaction reads first and asks to write afterwards. If another
 // connection wrote in between, SQLite answers SQLITE_BUSY_SNAPSHOT, and
 // busy_timeout does not help: waiting cannot repair a snapshot that is already
-// stale. That is the path that silently lost a version. BEGIN IMMEDIATE takes
-// the lock up front, so a second writer waits its turn instead of reading a
-// list that is about to be replaced.
+// stale. That is the path that lost a version, and the retry above is what
+// saves it - this function would be correct with a plain BEGIN, just busier,
+// because a lost attempt would re-read and land on the next one. Taking the
+// lock up front is what keeps the common case from needing that second attempt,
+// and it keeps this read from seeing a list another writer is in the middle of
+// replacing. It narrows the window; the retry is what closes it.
 func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at int64) error {
 	ctx := context.Background()
 	conn, err := s.db.Conn(ctx)
@@ -365,6 +368,11 @@ func (s *Store) appendEditVersion(peerKey string, msgID int, prevText string, at
 	}
 	versions := decodeEditHistory(history)
 	versions = append(versions, EditVersion{Text: prevText, TS: at})
+	// The trim runs here, in the same transaction as the append, so the cap
+	// cannot cost a version that was not superseded: a failed attempt rolls back
+	// and trims nothing, and a retried attempt appends once. What it does drop
+	// is the oldest version once there are more than MaxEditHistory, which is
+	// the point of the bound.
 	if len(versions) > MaxEditHistory {
 		versions = versions[len(versions)-MaxEditHistory:]
 	}

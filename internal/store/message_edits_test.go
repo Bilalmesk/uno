@@ -272,11 +272,16 @@ func holdWrite(t *testing.T, path string) func() {
 	}
 }
 
-// TestSupersedeWaitsForAnotherWriter is the contention the feature exists for.
-// Another connection holds the write, so the first attempt fails busy; the
-// version must still be there afterwards. Without BEGIN IMMEDIATE the first
-// attempt reads a snapshot that is already stale and the update fails with
-// SQLITE_BUSY_SNAPSHOT, which no busy timeout can wait out.
+// TestSupersedeWaitsForAnotherWriter is the contention the feature exists for:
+// another connection holds the write, so the first attempt fails busy, and the
+// version must still be there afterwards.
+//
+// It pins the retry, not the lock. With a plain BEGIN instead of BEGIN
+// IMMEDIATE this test still passes, because the second attempt re-reads and
+// lands once the holder has gone - which is exactly why the comment above used
+// to be wrong. What it catches is a retry that gives up too early, or a caller
+// that discards the error: the version would simply be missing. The snapshot
+// window itself is the next test's job, where it is opened by hand.
 func TestSupersedeWaitsForAnotherWriter(t *testing.T) {
 	path := t.TempDir() + "/uno.db"
 	st := openTestWithBusyTimeout(t, path, 1)

@@ -15,20 +15,39 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
-      - name: Actual store provenance controls
-        run: go test ./internal/store -run '^TestDialogSnapshot.*Proof$' -count=1 -v
-      - name: Actual manager RPC provenance and same-page peer control
-        run: go test ./internal/tg -run '^TestSyncDialogPageRetainsLiveReadAndArrivalProof$' -count=1 -v
-      - name: Red control bypassing only snapshot-aware row admission
+      - name: Actual store and RPC provenance
+        run: |
+          go test ./internal/store -run '^TestDialogSnapshot' -count=1 -v
+          go test ./internal/tg -run '^TestSyncDialogPageRetainsLiveReadAndArrival$' -count=1 -v
+      - name: Isolated confirmed read fence negative
         shell: bash
         run: |
-          sed -i 's/return m.st.UpsertDialogSnapshot(dialogSnapshot, d)/return m.st.UpsertDialog(d)/' internal/tg/data.go
-          if go test ./internal/tg -run '^TestSyncDialogPageRetainsLiveReadAndArrivalProof$' -count=1 -v > red.log 2>&1; then
-            cat red.log
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('internal/store/dialog_actions.go')
+          s=p.read_text()
+          old='func (s *Store) ConfirmReadThrough(ctx context.Context, key string, maxID int) (bool, error) {\n\tdefer s.dialogMutation(key)()'
+          assert s.count(old)==1
+          p.write_text(s.replace(old, old.split('\n')[0]))
+          PY
+          if go test ./internal/store -run '^TestDialogSnapshotConfirmedReadAlone$' -count=1 -v > read-red.log 2>&1; then
+            cat read-red.log
             exit 1
           fi
-          cat red.log
-          grep -F 'real sync callback rewound live dialog' red.log
-          git checkout -- internal/tg/data.go
+          cat read-red.log
+          grep -F 'a page fetched before the read put the badge back' read-red.log
+          git checkout -- internal/store/dialog_actions.go
+      - name: Older top and count negative against previous exact product store
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin 612ae97e48feb05553ad2150bfa7d700b173b9cd
+          git show 612ae97e48feb05553ad2150bfa7d700b173b9cd:internal/store/store.go > internal/store/store.go
+          if go test ./internal/store -run '^TestDialogSnapshotRepeatingOlderTopCannotLowerCounts$' -count=1 -v > top-red.log 2>&1; then
+            cat top-red.log
+            exit 1
+          fi
+          cat top-red.log
+          grep -F 'older top page' top-red.log
+          git checkout -- internal/store/store.go
       - name: Existing complete store and Telegram manager
         run: go test ./internal/store ./internal/tg -count=1

@@ -27,6 +27,28 @@ func decodeCall(w http.ResponseWriter, r *http.Request, body any, identity *call
 	return false
 }
 
+// The native shell tracks this exact core reply before it offers its own
+// one-use camera consent. A held, stale, or non-video request cannot qualify.
+func (s *Server) handleCallCameraIntent(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		callIdentity
+		Peer  string `json:"peer"`
+		Video *bool  `json:"video"`
+	}
+	if !decodeCall(w, r, &req, &req.callIdentity) {
+		return
+	}
+	if req.Video == nil || !*req.Video || !validDialogActionPeer(req.Peer) || !strings.HasPrefix(req.Peer, "user:") {
+		fail(w, http.StatusBadRequest, errors.New("invalid camera intent"))
+		return
+	}
+	if err := s.mgr.AuthorizeOutgoingCamera(r.Context(), req.Account, req.Peer); err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"camera_intent": true, "id": req.ID, "account": req.Account, "peer": req.Peer})
+}
+
 func (s *Server) handleOutgoingCall(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		callIdentity

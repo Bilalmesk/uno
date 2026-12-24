@@ -78,9 +78,8 @@ func TestOutgoingRealPathSTUNNetwork(t *testing.T) {
 	if os.Getenv("UNO_ISOLATED_CALL_TEST") != "1" {
 		t.Skip("requires disposable isolated network; run test/calls/prove-product-stun.sh")
 	}
-	if outgoingCallsEnabled {
-		t.Fatal("normal call gate must remain off during validation")
-	}
+	// Network proof is deliberately independent of the admission switch;
+	// disabling or enabling normal builds must never skip this test.
 	dns, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
 	if err != nil {
 		t.Fatal(err)

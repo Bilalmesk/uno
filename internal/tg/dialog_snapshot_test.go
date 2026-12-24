@@ -9,7 +9,7 @@ import (
 	"uno/internal/store"
 )
 
-func TestSyncDialogPageRetainsLiveReadAndArrivalProof(t *testing.T) {
+func TestSyncDialogPageRetainsLiveReadAndArrival(t *testing.T) {
 	m := dialogPageManager(t)
 	const peer, other = "channel:720", "channel:721"
 	if err := m.st.UpsertDialog(store.Dialog{PeerKey: peer, TopMessage: 11, ReadInbox: 7, Unread: 4, UnreadMentions: 1, OrderTS: 30}); err != nil {

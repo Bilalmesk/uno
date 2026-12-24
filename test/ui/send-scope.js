@@ -172,7 +172,7 @@ const puppeteer = require('puppeteer-core');
         if (change === 'destination') state.dialogs = state.dialogs.filter(row => row.peer.key !== 'user:22');
         if (change === 'source') state.chatLoad++;
         if (change === 'deleted') state.messages.find(m => m.msg_id === 62).deleted = true;
-        if (change === 'protected') state.messages.find(m => m.msg_id === 62).noforwards = true;
+        if (change === 'protected') state.messages.find(m => m.msg_id === 62).noforwards = 'protected';
         if (change === 'timer') state.messages.find(m => m.msg_id === 62).ttl = 5;
         button.click();
       }, change);

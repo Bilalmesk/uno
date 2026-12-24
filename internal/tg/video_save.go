@@ -148,15 +148,22 @@ func exactSavableVideo(ctx context.Context, api videoSaveRPC, peer tg.InputPeerC
 		if !ok || actual != key || msg.ID != id {
 			continue
 		}
-		if msg.Noforwards || msg.TTLPeriod != 0 {
-			return MediaInfo{}, ErrVideoSaveProtected
+		// The same policy every other export path asks, so a message that
+		// cannot be copied cannot be saved either, for the same reasons - and
+		// in the order this path has always asked it: what the message itself
+		// says, then the shape of the media, then the media's timer, then the
+		// document's own identity, and only then the chat's proof. The order is
+		// part of what the save tests pin: a document that was replaced is
+		// refused for that reason, not for whatever the chat would have said.
+		if err := messageFlagProtection(msg); err != nil {
+			return MediaInfo{}, err
 		}
 		media, ok := msg.Media.(*tg.MessageMediaDocument)
 		if !ok || media == nil {
 			return MediaInfo{}, ErrVideoSaveUnavailable
 		}
-		if media.TTLSeconds != 0 {
-			return MediaInfo{}, ErrVideoSaveProtected
+		if err := mediaTimerProtection(msg.Media); err != nil {
+			return MediaInfo{}, err
 		}
 		kind, info := mediaFromTG(msg.Media)
 		if kind != "video" || info.Size <= 0 || documentID != info.DocID {

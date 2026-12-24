@@ -2913,6 +2913,13 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": []int{msg.ID}}})
 		return nil
 	}
+	// The copy that came off the wire knows nothing about the versions before
+	// this one; the row does, because the append above just put them there.
+	// Publishing the wire copy would take the list away from a bubble that has
+	// been showing it, so what is published is what was stored.
+	if stored, err := m.st.GetMessage(key, msg.ID); err == nil {
+		sm = stored
+	}
 	m.hub.Publish(Event{Type: "message", Data: map[string]any{
 		"peer_key":    key,
 		"message":     m.withForwardTitle(sm),

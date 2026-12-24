@@ -130,17 +130,46 @@ const earlyIDLimit = 64
 // messageIDFromUpdates pulls the id out of a send reply that carried only
 // UpdateMessageID, which is the other shape a send can answer with. The message
 // itself is not in it, so the id is the only thing worth keeping.
-func messageIDFromUpdates(updates tg.UpdatesClass) int {
-	u, ok := updates.(*tg.Updates)
-	if !ok || u == nil {
+func messageIDFromUpdates(updates tg.UpdatesClass, randomID int64) int {
+	if randomID == 0 {
 		return 0
 	}
-	for _, item := range u.Updates {
-		if id, ok := item.(*tg.UpdateMessageID); ok && id != nil && id.ID > 0 {
-			return id.ID
+	var items []tg.UpdateClass
+	switch u := updates.(type) {
+	case *tg.Updates:
+		if u != nil {
+			items = u.Updates
+		}
+	case *tg.UpdatesCombined:
+		if u != nil {
+			items = u.Updates
 		}
 	}
-	return 0
+	// A response can contain other sends' updates. Only Telegram's exact
+	// random-id mapping for this request can authorize a future removal.
+	// Contradictory mappings are not a usable identity.
+	realID := 0
+	for _, item := range items {
+		id, ok := item.(*tg.UpdateMessageID)
+		if !ok || id == nil || id.RandomID != randomID || id.ID <= 0 {
+			continue
+		}
+		if realID != 0 && realID != id.ID {
+			return 0
+		}
+		realID = id.ID
+	}
+	return realID
+}
+
+// rememberSendReplyID is shared by text and media sends, including ID-only
+// replies. It never associates another request's random id with this send.
+func (m *Manager) rememberSendReplyID(updates tg.UpdatesClass, randomID int64) {
+	if id := messageIDFromUpdates(updates, randomID); id > 0 {
+		m.synthMu.Lock()
+		m.rememberEarlyIDLocked(randomID, id)
+		m.synthMu.Unlock()
+	}
 }
 
 // matchStandIn reconciles Telegram's copy of a message this machine already put

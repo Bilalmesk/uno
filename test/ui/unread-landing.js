@@ -91,14 +91,14 @@ const row = (id, key = GROUP, floor = 600) => ({
 
     const landing = await page.evaluate(() => ({
       classed: document.querySelector('#chat-pane').classList.contains('search-context'),
-      barShown: !document.querySelector('#search-context').hidden,
-      label: document.querySelector('#search-context-label').textContent,
+      barShown: !document.querySelector('#jump').hidden,
+      label: document.querySelector('#jump-label').textContent,
       composerShown: getComputedStyle(document.querySelector('.composer')).display !== 'none',
       usable: !document.querySelector('#composer').disabled &&
         document.querySelector('#composer').getBoundingClientRect().height > 0,
     }));
-    assert.equal(landing.barShown, true, 'the landing says where the reader is');
-    assert.equal(landing.label, 'First unread message', `the landing names itself: ${landing.label}`);
+    assert.equal(landing.barShown, true, 'the landing offers the way back above the composer');
+    assert.equal(landing.label, 'Back to latest', `the way back names itself: ${landing.label}`);
     assert.equal(landing.classed, false, 'the unread landing is not a read-only search window');
     assert.equal(landing.composerShown, true, 'a group landed on its first unread has a composer');
     assert.equal(landing.usable, true, 'that composer can be typed in');

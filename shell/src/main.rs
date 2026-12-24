@@ -1753,148 +1753,54 @@ fn main() {
     // A fresh window is in front, so nothing is nudged until it loses focus.
     let mut focused = true;
     let mut tray: Option<TrayIcon> = None;
-    // The menu is a window of our own, built here and kept hidden. A platform
-    // menu cannot take the page's palette or direction, cannot carry the
-    // remembered close behaviour as a state, and cannot be measured. Built now
-    // rather than on the click so the click opens a page that is already warm
-    // instead of starting a webview while the pointer is down.
+    // The menu is a window of our own. A platform menu cannot take the page's
+    // palette or direction, cannot carry the remembered close behaviour as a
+    // state, and cannot be measured.
     //
-    // Whether we get that window is decided once, here. A tray icon whose menu
-    // does not open is the one failure a person cannot work around, because
-    // that is where Quit lives and the close prompt is only reachable from a
-    // window they may have hidden. So the platform menu is kept as a fallback
-    // for the whole session, and never per click: a menu that is sometimes a
-    // Windows popup and sometimes ours would make the measured number mean
-    // nothing.
+    // It is not built here. A second top-level window exists from the moment it
+    // is created, and its creation deactivates the main window: the shell then
+    // records the app as not in front, and the camera gate and the close prompt
+    // - which read that one flag - stop asking. So startup is left exactly as
+    // it was, with the platform menu on the tray icon, and our window is built
+    // on the first moment nothing is waiting for it: the main window losing the
+    // focus, or a tray click if that comes first. From then on the click opens
+    // a page that is already warm.
     let mut popup_menu: Option<(tao::window::Window, wry::WebView)> = None;
     let mut popup_id: Option<tao::window::WindowId> = None;
-    match WindowBuilder::new()
-        .with_title("Uno menu")
-        .with_decorations(false)
-        .with_visible(false)
-        // A window that takes the focus at startup would take it from the
-        // window the person is looking at, and the close prompt only asks when
-        // the app is in front.
-        .with_focused(false)
-        .with_resizable(false)
-        .with_always_on_top(true)
-        .with_inner_size(tao::dpi::LogicalSize::new(TRAY_MENU_WIDTH, TRAY_MENU_HEIGHT))
-        .build(&event_loop)
-    {
-        Ok(tray_window) => {
-            let tray_token = ipc_token.clone();
-            let tray_token_for_handler = tray_token.clone();
-            let tray_proxy = proxy.clone();
-            let built = WebViewBuilder::new()
-                // The same embedded table as the window, registered on this
-                // webview too: the protocol is per webview, and a menu whose
-                // address resolves nowhere is a blank rectangle that never says
-                // it is on screen.
-                .with_custom_protocol("uno".into(), move |_id, request| {
-                    let path = request.uri().path().to_string();
-                    match asset(&path) {
-                        Some((mime, body)) => wry::http::Response::builder()
-                            .header("Content-Type", mime)
-                            .body(body.to_vec().into())
-                            .unwrap(),
-                        None => {
-                            log_line(&format!("tray: nothing is served at {path}"));
-                            wry::http::Response::builder()
-                                .status(404)
-                                .header("Content-Type", "text/plain")
-                                .body(b"not found".to_vec().into())
-                                .unwrap()
-                        }
-                    }
-                })
-                .with_url(format!("uno://localhost/tray-menu.html?t={}", tray_token))
-                .with_ipc_handler(move |request| {
-                    // The same rule as the main page: the token is the only
-                    // thing that separates our menu from any other document the
-                    // webview might be showing, so a message without it is
-                    // refused rather than acted on.
-                    let body = request.body().clone();
-                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
-                        return;
-                    };
-                    if value.get("token").and_then(|v| v.as_str())
-                        != Some(tray_token_for_handler.as_str())
-                    {
-                        return;
-                    }
-                    if value.get("path").and_then(|v| v.as_str()) != Some("/__shell/tray-menu") {
-                        return;
-                    }
-                    let inner = value.get("body");
-                    let kind = inner
-                        .and_then(|b| b.get("kind"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    let message = match kind {
-                        "choose" => UserEvent::TrayMenu(TrayMenuMsg::Chosen(
-                            inner
-                                .and_then(|b| b.get("id"))
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                        )),
-                        "close" => UserEvent::TrayMenu(TrayMenuMsg::Close),
-                        "shown" => UserEvent::TrayMenu(TrayMenuMsg::Shown),
-                "ready" => UserEvent::TrayMenu(TrayMenuMsg::Ready),
-                        _ => return,
-                    };
-                    let _ = tray_proxy.send_event(message);
-                })
-                .build(&tray_window);
-            match built {
-                Ok(tray_webview) => {
-                    // The menu is a webview too, and a webview arrives with the
-                    // engine's own menu and keys on. Its own right-click menu
-                    // over our menu would be a second, foreign one. It needs no
-                    // permission policy: a menu never asks for a device.
-                    #[cfg(windows)]
-                    install_desktop_policy(&tray_webview);
-                    popup_id = Some(tray_window.id());
-                    popup_menu = Some((tray_window, tray_webview));
-                }
-                Err(error) => log_line(&format!(
-                    "tray: our menu could not start ({error}); the platform menu is used for this session"
-                )),
-            }
-        }
-        Err(error) => log_line(&format!(
-            "tray: our menu window could not be created ({error}); the platform menu is used for this session"
-        )),
+    // One attempt, and its answer stands for the session: a menu that is
+    // sometimes a Windows popup and sometimes ours would make the measured
+    // number mean nothing.
+    let mut popup_tried = false;
+    let popup_token = ipc_token.clone();
+    let popup_proxy = proxy.clone();
+    let menu = Menu::new();
+    let header = MenuItem::new(close_label(action), false, None);
+    let open_item = MenuItem::new("Open Uno", true, None);
+    let ask_item = MenuItem::new("Ask me each time", true, None);
+    let tray_choice = MenuItem::new("Keep running in the tray", true, None);
+    let quit_choice = MenuItem::new("Quit when I close the window", true, None);
+    let quit_now = MenuItem::new("Quit Uno", true, None);
+    let _ = menu.append_items(&[
+        &header,
+        &open_item,
+        &PredefinedMenuItem::separator(),
+        &ask_item,
+        &tray_choice,
+        &quit_choice,
+        &PredefinedMenuItem::separator(),
+        &quit_now,
+    ]);
+    let native = NativeMenu { header, open_item, ask_item, tray_choice, quit_choice, quit_now };
+    if let Ok(icon) = tray_icon::Icon::from_rgba(TRAY_ICON.to_vec(), 32, 32) {
+        tray = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("Uno")
+            .with_icon(icon)
+            .build()
+            .ok();
     }
-    let native_menu = if popup_menu.is_none() {
-        let menu = Menu::new();
-        let header = MenuItem::new(close_label(action), false, None);
-        let open_item = MenuItem::new("Open Uno", true, None);
-        let ask_item = MenuItem::new("Ask me each time", true, None);
-        let tray_choice = MenuItem::new("Keep running in the tray", true, None);
-        let quit_choice = MenuItem::new("Quit when I close the window", true, None);
-        let quit_now = MenuItem::new("Quit Uno", true, None);
-        let _ = menu.append_items(&[
-            &header,
-            &open_item,
-            &PredefinedMenuItem::separator(),
-            &ask_item,
-            &tray_choice,
-            &quit_choice,
-            &PredefinedMenuItem::separator(),
-            &quit_now,
-        ]);
-        Some((
-            menu,
-            NativeMenu { header, open_item, ask_item, tray_choice, quit_choice, quit_now },
-        ))
-    } else {
-        None
-    };
-    let (native_menu_handle, native) = match native_menu {
-        Some((menu, items)) => (Some(menu), Some(items)),
-        None => (None, None),
-    };
+
     // Measured from the request to show the menu to the page's own word that it
     // is on screen, so the number in the pull request is the one the app
     // produces rather than one the shell guessed at.
@@ -1933,14 +1839,22 @@ fn main() {
 
     let mut close_prompt = Prompt::default();
     let mut native_close = NativePrompt::default();
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, event_target, control_flow| {
         *control_flow = ControlFlow::Wait;
         let mut wants_close = false;
         let mut answer: Option<Option<bool>> = None;
         match event {
             Event::NewEvents(_) => {
-                // One queue or the other, decided at startup: the tray icon has
-                // our window or the platform menu, never both.
+                // The probe asks for the menu at startup, so it builds it here:
+                // the same build the focus loss does, on the same path.
+                if probe_pending && !popup_tried {
+                    warm_popup_menu(
+                        &mut popup_menu, &mut popup_id, &mut popup_tried,
+                        &tray, event_target, &popup_token, &popup_proxy,
+                    );
+                }
+                // One queue or the other: the tray icon has our window or the
+                // platform menu, never both.
                 while let Ok(click) = TrayIconEvent::receiver().try_recv() {
                     let TrayIconEvent::Click { button, position, .. } = click else {
                         continue;
@@ -1949,6 +1863,14 @@ fn main() {
                         continue;
                     }
                     if popup_menu.is_none() {
+                        warm_popup_menu(
+                            &mut popup_menu, &mut popup_id, &mut popup_tried,
+                            &tray, event_target, &popup_token, &popup_proxy,
+                        );
+                    }
+                    if popup_menu.is_none() {
+                        // No window and no second attempt: the platform menu
+                        // has this click, and the loop below answers it.
                         continue;
                     }
                     // A native modal is already asking something. Opening the
@@ -1967,7 +1889,10 @@ fn main() {
                         pending_show = Some(((position.x, position.y), action));
                     }
                 }
-                if let Some(items) = native.as_ref() {
+                // The platform menu answers only while our own window does not
+                // exist: once it does, the tray icon has no menu to open.
+                if popup_menu.is_none() {
+                let items = &native;
                 while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
                     // A native modal used to block this queue. Keep its
                     // decision exclusive, except for the explicit Quit command.
@@ -2231,6 +2156,15 @@ fn main() {
             } => {
                 focused = is_focused;
                 window_focused.store(is_focused, Ordering::SeqCst);
+                if !focused {
+                    // Nobody is waiting on the app at this moment, so this is
+                    // where the menu window is built rather than in front of
+                    // someone who just right-clicked the tray icon.
+                    warm_popup_menu(
+                        &mut popup_menu, &mut popup_id, &mut popup_tried,
+                        &tray, event_target, &popup_token, &popup_proxy,
+                    );
+                }
                 if focused {
                     if let Some(t) = tray.as_ref() {
                         let _ = t.set_tooltip(Some("Uno"));
@@ -2381,9 +2315,7 @@ fn main() {
                     if action == CloseAction::Ask {
                         action = CloseAction::Tray;
                         save_close_action(action);
-                        if let Some(items) = native.as_ref() {
-                            items.header.set_text(close_label(action));
-                        }
+                        native.header.set_text(close_label(action));
                     }
                     log_line("close: hiding to the tray");
                     window.set_visible(false);
@@ -2495,6 +2427,128 @@ struct NativeMenu {
     tray_choice: MenuItem,
     quit_choice: MenuItem,
     quit_now: MenuItem,
+}
+
+/// Builds the menu window and its page, once. Returns why it could not.
+///
+/// Called the first time nothing is waiting for it - the main window losing the
+/// focus - so the cost is paid where nobody is looking, and again from the tray
+/// click only if that never happened.
+fn build_popup_menu(
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    ipc_token: &str,
+    proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+) -> Result<(tao::window::Window, wry::WebView), String> {
+    let tray_window = WindowBuilder::new()
+        .with_title("Uno menu")
+        .with_decorations(false)
+        .with_visible(false)
+        .with_focused(false)
+        .with_resizable(false)
+        .with_always_on_top(true)
+        .with_inner_size(tao::dpi::LogicalSize::new(TRAY_MENU_WIDTH, TRAY_MENU_HEIGHT))
+        .build(target)
+        .map_err(|error| error.to_string())?;
+    let token = ipc_token.to_string();
+    let expected = token.clone();
+    let webview = WebViewBuilder::new()
+        // The same embedded table as the window, registered on this webview
+        // too: the protocol is per webview, and a menu whose address resolves
+        // nowhere is a blank rectangle that never says it is on screen.
+        .with_custom_protocol("uno".into(), move |_id, request| {
+            let path = request.uri().path().to_string();
+            match asset(&path) {
+                Some((mime, body)) => wry::http::Response::builder()
+                    .header("Content-Type", mime)
+                    .body(body.to_vec().into())
+                    .unwrap(),
+                None => {
+                    log_line(&format!("tray: nothing is served at {path}"));
+                    wry::http::Response::builder()
+                        .status(404)
+                        .header("Content-Type", "text/plain")
+                        .body(b"not found".to_vec().into())
+                        .unwrap()
+                }
+            }
+        })
+        .with_url(format!("uno://localhost/tray-menu.html?t={}", token))
+        .with_ipc_handler(move |request| {
+            // The same rule as the main page: the token is the only thing that
+            // separates our menu from any other document the webview might be
+            // showing, so a message without it is refused rather than acted on.
+            let body = request.body().clone();
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+                return;
+            };
+            if value.get("token").and_then(|v| v.as_str()) != Some(expected.as_str()) {
+                return;
+            }
+            if value.get("path").and_then(|v| v.as_str()) != Some("/__shell/tray-menu") {
+                return;
+            }
+            let inner = value.get("body");
+            let kind = inner
+                .and_then(|b| b.get("kind"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let message = match kind {
+                "choose" => UserEvent::TrayMenu(TrayMenuMsg::Chosen(
+                    inner
+                        .and_then(|b| b.get("id"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                )),
+                "close" => UserEvent::TrayMenu(TrayMenuMsg::Close),
+                "shown" => UserEvent::TrayMenu(TrayMenuMsg::Shown),
+                "ready" => UserEvent::TrayMenu(TrayMenuMsg::Ready),
+                _ => return,
+            };
+            let _ = proxy.send_event(message);
+        })
+        .build(&tray_window)
+        .map_err(|error| error.to_string())?;
+    // The menu is a webview too, and a webview arrives with the engine's own
+    // menu and keys on. Its own right-click menu over our menu would be a
+    // second, foreign one. It needs no permission policy: a menu never asks
+    // for a device.
+    #[cfg(windows)]
+    install_desktop_policy(&webview);
+    Ok((tray_window, webview))
+}
+
+/// Builds the menu window if it has not been built yet. One attempt per
+/// session: its answer stands, so a menu is never sometimes ours and sometimes
+/// the platform's.
+fn warm_popup_menu(
+    popup_menu: &mut Option<(tao::window::Window, wry::WebView)>,
+    popup_id: &mut Option<tao::window::WindowId>,
+    popup_tried: &mut bool,
+    tray: &Option<TrayIcon>,
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    ipc_token: &str,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+) {
+    if *popup_tried {
+        return;
+    }
+    *popup_tried = true;
+    match build_popup_menu(target, ipc_token, proxy.clone()) {
+        Ok((window, webview)) => {
+            *popup_id = Some(window.id());
+            *popup_menu = Some((window, webview));
+            // The tray icon's platform menu goes now, off the click path: from
+            // here the right-click opens ours.
+            if let Some(tray) = tray.as_ref() {
+                tray.set_menu(None);
+            }
+            log_line("tray: our menu is built and warm");
+        }
+        Err(error) => log_line(&format!(
+            "tray: our menu could not be built ({error}); the platform menu is used for this session"
+        )),
+    }
 }
 
 /// Shows the menu at the icon and returns the moment the request was made, so

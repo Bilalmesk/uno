@@ -294,18 +294,28 @@ func TestMeasureVaultScan20k(t *testing.T) {
 	if firstOffsetD != curC.offset {
 		t.Fatalf("run D: first request offset=%d, want the cursor C left, offset=%d", firstOffsetD, curC.offset)
 	}
-	// pagesC is what C actually fetched before the deadline; scannedD is what D
-	// reported. Together they must cover the channel exactly once.
-	if got := pagesC*scanPageSize + scannedD; got != measureTotal {
-		t.Fatalf("run D: C fetched %d pages (%d rows) and D scanned %d rows, %d in total, want %d (a gap or a repeat)",
-			pagesC, pagesC*scanPageSize, scannedD, got, measureTotal)
+	// The cursor is the durable record of how far C got, so the cursor - not the
+	// number of pages it fetched - says how many rows C committed. A page fetched
+	// but not committed leaves the cursor where it was, and D then has to scan
+	// that page itself; counting fetched pages would hide exactly that gap.
+	if curC.offset <= 1 || curC.offset > measureTotal {
+		t.Fatalf("run C: cursor offset %d is not a resume point inside the channel (1..%d]", curC.offset, measureTotal)
+	}
+	committedC := measureTotal - (curC.offset - 1)
+	if scannedD != curC.offset-1 {
+		t.Fatalf("run D: scanned %d rows, want exactly the %d rows below the cursor C left at offset %d",
+			scannedD, curC.offset-1, curC.offset)
+	}
+	if got := committedC + scannedD; got != measureTotal {
+		t.Fatalf("run D: C committed %d rows (cursor left at offset %d) and D scanned %d, %d in total, want %d",
+			committedC, curC.offset, scannedD, got, measureTotal)
 	}
 	stateD, _ := stC.ScanStateOf(measurePeer)
 	rawD, presentD := stC.GetKV(scanCursorKey(measurePeer))
 	t.Logf("D resume first_request_offset=%d first_request_min=%d (cursor_after_C=%d) pages=%d scanned=%d elapsed=%.3fs",
 		firstOffsetD, firstMinD, curC.offset, pagesD, scannedD, elapsedD.Seconds())
-	t.Logf("D totals scanned_C_plus_D=%d want=%d (C rows from %d fetched pages, D rows %d) watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
-		pagesC*scanPageSize+scannedD, measureTotal, pagesC, scannedD, stateD.WatermarkID, stateD.Complete, rawD, presentD, mC.HasScanCheckpoint(measurePeer))
+	t.Logf("D totals scanned_C_plus_D=%d want=%d (C committed %d rows below cursor offset %d from %d fetched pages, D rows %d) watermark=%d complete=%v cursor_raw=%q cursor_present=%v checkpoint=%v",
+		committedC+scannedD, measureTotal, committedC, curC.offset, pagesC, scannedD, stateD.WatermarkID, stateD.Complete, rawD, presentD, mC.HasScanCheckpoint(measurePeer))
 
 	// ---- Budget answer, and the largest channel that fits.
 	fitMessages := int(measureBudget/perPage) * scanPageSize

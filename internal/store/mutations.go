@@ -19,6 +19,7 @@ func (s *Store) TouchDialog(peerKey string, topMessage int, orderTS int64, incUn
 // takes the same guard as the unread count: a mention in a message at or behind
 // the confirmed read cursor is not new.
 func (s *Store) TouchDialogMention(peerKey string, topMessage int, orderTS int64, incUnread, incMention int) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`
 INSERT INTO dialogs (peer_key, pinned, unread, top_message, folder, order_ts, unread_mentions)
 VALUES (?, 0, ?, ?, 0, ?, ?)
@@ -38,6 +39,7 @@ ON CONFLICT(peer_key) DO UPDATE SET
 // TouchPendingDialog moves a just-sent preview into place without storing
 // its temporary ID as a Telegram message or advancing any receipt.
 func (s *Store) TouchPendingDialog(peerKey string, orderTS int64) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`INSERT INTO dialogs (peer_key,order_ts) VALUES (?,?)
  ON CONFLICT(peer_key) DO UPDATE SET order_ts=MAX(dialogs.order_ts,excluded.order_ts)`, peerKey, orderTS)
 	return err
@@ -53,6 +55,7 @@ func (s *Store) SetPeerStatus(peerKey, status string, statusAt int64) error {
 
 // SetReadOutbox records how far the other side has read your messages.
 func (s *Store) SetReadOutbox(peerKey string, maxID int) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`UPDATE dialogs SET read_outbox = MAX(read_outbox, ?) WHERE peer_key = ?`, maxID, peerKey)
 	return err
 }
@@ -60,6 +63,7 @@ func (s *Store) SetReadOutbox(peerKey string, maxID int) error {
 // ClearUnread marks a chat as read in the local cache. A read chat has no
 // unread mentions left: the @ badge is drawn from the same row.
 func (s *Store) ClearUnread(peerKey string) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`UPDATE dialogs SET unread = 0, unread_mark = 0, unread_mentions = 0, read_inbox = MAX(read_inbox, top_message) WHERE peer_key = ?`, peerKey)
 	return err
 }

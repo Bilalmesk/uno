@@ -57,21 +57,25 @@ ON CONFLICT(id) DO UPDATE SET snapshot = excluded.snapshot`, raw)
 }
 
 func (s *Store) SetDialogMute(peerKey string, until *int64) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`UPDATE dialogs SET mute_until = ? WHERE peer_key = ?`, until, peerKey)
 	return err
 }
 
 func (s *Store) SetDialogArchive(peerKey string, folder int) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`UPDATE dialogs SET folder = ? WHERE peer_key = ?`, folder, peerKey)
 	return err
 }
 
 func (s *Store) SetDialogUnreadMark(peerKey string, unread bool) error {
+	defer s.dialogMutation(peerKey)()
 	_, err := s.db.Exec(`UPDATE dialogs SET unread_mark = ? WHERE peer_key = ?`, boolInt(unread), peerKey)
 	return err
 }
 
 func (s *Store) SetDialogReadInbox(peerKey string, maxID, remaining int) error {
+	defer s.dialogMutation(peerKey)()
 	// A confirmed read cursor is at least as far as any provisional viewport
 	// progress already made: keep the provisional floor from trailing it. The @
 	// count clears only when nothing is left unread, because the mentions among

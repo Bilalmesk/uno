@@ -1,0 +1,21 @@
+name: Dialog request provenance prototype (proof only)
+on:
+  push:
+    branches: ['dot/dialog-request-provenance-proof']
+permissions:
+  contents: read
+jobs:
+  actual-store-and-manager:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Actual store provenance controls
+        run: go test ./internal/store -run '^TestDialogSnapshot.*Proof$' -count=1 -v
+      - name: Existing complete store and Telegram manager
+        run: go test ./internal/store ./internal/tg -count=1

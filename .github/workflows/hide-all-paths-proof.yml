@@ -1,0 +1,42 @@
+name: All hide history accept paths (proof only)
+on:
+  push:
+    branches: [dot/hide-all-accept-paths-proof]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Test actual independent history paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          ready="$RUNNER_TEMP/quote.ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8901 app >"$RUNNER_TEMP/stub.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            if [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]; then break; fi
+            sleep .2
+          done
+          [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]
+          set +e
+          CHROME_PATH=/usr/bin/google-chrome node test/ui/hide-all-paths-probe.js 'http://127.0.0.1:8901/#peer=user:1' >red.log 2>&1
+          status=$?
+          set -e
+          cat red.log
+          test "$status" -ne 0
+          grep -F 'ALL_HIDE_PATHS' red.log
+          grep -F 'HIDE_PATH_REGRESSION older restored hidden row' red.log
+          grep -F 'HIDE_PATH_REGRESSION newer restored hidden row' red.log
+          grep -F 'HIDE_PATH_REGRESSION event restored hidden row' red.log
+          grep -F 'HIDE_PATH_REGRESSION explicit stale aim missing hidden label' red.log

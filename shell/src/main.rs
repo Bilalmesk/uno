@@ -111,6 +111,7 @@ enum TrayMenuMsg {
     Chosen(String),
     Close,
     Shown,
+    Ready,
 }
 
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -1689,6 +1690,7 @@ fn main() {
                         )),
                         "close" => UserEvent::TrayMenu(TrayMenuMsg::Close),
                         "shown" => UserEvent::TrayMenu(TrayMenuMsg::Shown),
+                "ready" => UserEvent::TrayMenu(TrayMenuMsg::Ready),
                         _ => return,
                     };
                     let _ = tray_proxy.send_event(message);
@@ -1742,6 +1744,10 @@ fn main() {
     // produces rather than one the shell guessed at.
     let mut tray_shown_at: Option<Instant> = None;
     let mut tray_shown_label = "the click";
+    // The page says when its own script has run. Anything asked of it before
+    // that is lost, so a show waits for it rather than racing it.
+    let mut menu_ready = false;
+    let mut pending_show: Option<((f64, f64), CloseAction)> = None;
     // The probe calls the same show path once at startup, from the installed
     // binary, because a runner has nobody to click a tray icon. It measures the
     // show path and not the wait for a physical click, which is Windows' and
@@ -1777,17 +1783,6 @@ fn main() {
         let mut answer: Option<Option<bool>> = None;
         match event {
             Event::NewEvents(_) => {
-                if probe_pending {
-                    probe_pending = false;
-                    match show_menu(&popup_menu, probe_icon, action) {
-                        Some(at) => {
-                            tray_shown_at = Some(at);
-                            tray_shown_label = "the show request";
-                            log_line("tray: probe, the same show path the click uses");
-                        }
-                        None => log_line("tray: probe, no menu window to show"),
-                    }
-                }
                 // One queue or the other, decided at startup: the tray icon has
                 // our window or the platform menu, never both.
                 while let Ok(click) = TrayIconEvent::receiver().try_recv() {
@@ -1809,8 +1804,12 @@ fn main() {
                     // The work area, not the screen: the screen's edge is behind
                     // the taskbar, and a menu placed against it lands underneath
                     // the very thing that was clicked.
-                    tray_shown_at = show_menu(&popup_menu, (position.x, position.y), action);
-                    tray_shown_label = "the click";
+                    if menu_ready {
+                        tray_shown_at = show_menu(&popup_menu, (position.x, position.y), action);
+                        tray_shown_label = "the click";
+                    } else {
+                        pending_show = Some(((position.x, position.y), action));
+                    }
                 }
                 if let Some(items) = native.as_ref() {
                 while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
@@ -1881,6 +1880,24 @@ fn main() {
                             save_close_action(action);
                         }
                         _ => {}
+                    }
+                }
+                TrayMenuMsg::Ready => {
+                    menu_ready = true;
+                    if probe_pending {
+                        probe_pending = false;
+                        match show_menu(&popup_menu, probe_icon, action) {
+                            Some(at) => {
+                                tray_shown_at = Some(at);
+                                tray_shown_label = "the show request";
+                                log_line("tray: probe, the same show path the click uses");
+                            }
+                            None => log_line("tray: probe, no menu window to show"),
+                        }
+                    }
+                    if let Some((icon, action)) = pending_show.take() {
+                        tray_shown_at = show_menu(&popup_menu, icon, action);
+                        tray_shown_label = "the click";
                     }
                 }
                 TrayMenuMsg::Close => {

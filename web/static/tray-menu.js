@@ -93,4 +93,7 @@
   });
 
   Object.defineProperty(window, '__unoTrayMenu', { value: Object.freeze({ open, close, state: () => ({ action, items: items.map(el => el.dataset.action) }) }) });
+  // The host waits for this before it asks for anything: a menu that is told
+  // to open before its own script has run would stay blank.
+  post({ kind: 'ready' });
 })();

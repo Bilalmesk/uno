@@ -24,12 +24,12 @@ async function run() {
     await page.goto(new URL('/tray-menu.html?t=' + token, base).toString(), { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => !!window.__unoTrayMenu);
 
-    // The page also tells the host when it is on screen, which is how the
-    // click-to-visible number is measured. That word is not a choice and is
-    // dropped here, so the assertions stay about what the menu decided.
+    // The page also tells the host that it is ready and when it is on screen,
+    // which is how the show path is measured. Neither is a choice, so both are
+    // dropped here and the assertions stay about what the menu decided.
     const read = () => page
       .evaluate(() => window.trayRecords.splice(0))
-      .then(rows => rows.filter(r => r.body?.kind !== 'shown'));
+      .then(rows => rows.filter(r => r.body?.kind !== 'shown' && r.body?.kind !== 'ready'));
     const ids = await page.evaluate(() => [...document.querySelectorAll('[data-action]')].map(el => el.dataset.action));
     assert.deepEqual(ids, ['open', 'ask', 'tray', 'quit-on-close', 'quit'], 'the menu items are in the order the native one had');
 

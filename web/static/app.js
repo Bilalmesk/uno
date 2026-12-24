@@ -9738,6 +9738,16 @@ function quoteHTML(m) {
   // or not that message is loaded yet: pressing it is what fetches it.
   const go = `type="button" class="quote" data-quote="${m.reply_to}" title="${esc(t('Go to the original message'))}"`;
   if (!target) {
+    // The message being quoted is usually outside the page that is loaded. The
+    // core sent its name and first line with the page, so the quote prints them
+    // now: pressing it is a way back to the message, never the thing that makes
+    // the quote readable.
+    const preview = state.replies?.[m.reply_to];
+    if (preview) {
+      const who = preview.out ? t('You') : (preview.name || t('Reply'));
+      const line = preview.text || preview.kind || '';
+      return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(clipText(line, 120))}</span></button>`;
+    }
     return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
   }
   const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
@@ -11184,6 +11194,9 @@ function applyHistory(key, data, changes) {
   const outbox = state.readOutbox;
   updateReadOutbox(key, data.read_outbox);
   const peers = data.peers || {};
+  // The core answers every quote in this page from what it already holds, so
+  // the quote never asks for a message the app has.
+  state.replies = { ...(state.replies || {}), ...(data.replies || {}) };
   const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&

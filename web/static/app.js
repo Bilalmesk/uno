@@ -9742,7 +9742,7 @@ function quoteHTML(m) {
     // core sent its name and first line with the page, so the quote prints them
     // now: pressing it is a way back to the message, never the thing that makes
     // the quote readable.
-    const preview = state.replies?.[m.peer_key]?.[m.reply_to];
+    const preview = state.replies?.[replyScope(m.peer_key)]?.[m.reply_to];
     if (preview) {
       const who = preview.out ? t('You') : (preview.name || t('Reply'));
       const line = preview.text || preview.kind || '';
@@ -11163,9 +11163,13 @@ function hiddenTimedService(message) {
 }
 
 // Apply a history snapshot with the events that arrived while it was in flight.
-// Quoted-message answers are kept under the chat they belong to. A message id
-// only means something inside its chat, so two chats' message 10 are two
-// different messages and must never share an entry.
+// A quoted message belongs to one account and one chat: message ids are only
+// unique inside a chat, and two accounts are two separate Telegrams. The scope
+// is both, so switching either one can never show the other's quote.
+function replyScope(key) {
+  return `${signedInAccount()}|${key}`;
+}
+
 function mergeReplyPreviews(key, replies) {
   if (!key || !replies) return false;
   const current = state.replies?.[key] || {};
@@ -11230,14 +11234,17 @@ function applyHistory(key, data, changes) {
   // the quote never asks for a message the app has. A message id is only unique
   // inside its chat, so the answers are kept under the chat they belong to:
   // keyed by id alone, two chats' message 10 would be the same entry.
-  const repliesChanged = mergeReplyPreviews(key, data.replies);
+  // A page that lands after the reader has left its chat is stale: it must not
+  // put anything into the state the reader is looking at.
+  const scope = replyScope(key);
+  const repliesChanged = key === state.active && mergeReplyPreviews(scope, data.replies);
   const changed = repliesChanged || JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
       JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
   const wasEmpty = state.messages.length === 0;
   state.messages = messages;
-  pruneReplyPreviews(key, messages);
+  pruneReplyPreviews(scope, messages);
   state.readInbox = inbox;
   state.readInboxKnown = inboxKnown;
   for (const [key, peer] of Object.entries(peers)) {
@@ -11338,7 +11345,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.pendingNewerHistory = null;
   state.active = key;
   // The messages go, so the answers about them go with them.
-  state.replies = { ...(state.replies || {}), [key]: {} };
+  state.replies = { ...(state.replies || {}), [replyScope(key)]: {} };
   state.loadingOlder = false;
   state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
@@ -11649,7 +11656,7 @@ async function loadOlder() {
     // An older page brings quotes too, and the core answered them in the same
     // shape as the first page: without this the previews only ever arrive with
     // the initial history.
-    mergeReplyPreviews(key, data.replies);
+    if (key === state.active) mergeReplyPreviews(replyScope(key), data.replies);
     if (next !== null) {
       state.historyBefore = next;
       state.hasMore = next > 0;

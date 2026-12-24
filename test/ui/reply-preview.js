@@ -30,7 +30,7 @@ const puppeteer = require('puppeteer-core');
       }
       state.active = peer.key;
       // Each case starts from a page with no answers merged yet.
-      state.replies = { ...(state.replies || {}), [peer.key]: {} };
+      state.replies = { ...(state.replies || {}), [replyScope(peer.key)]: {} };
       applyHistory(peer.key, {
         messages: [{ peer_key: 'user:1', msg_id: 900, sender_key: 'user:1', ts: 1765000200, out: false,
           text: 'a reply', media_kind: '', media_json: '', reply_to: 900001, edit_ts: 0 }],
@@ -64,19 +64,87 @@ const puppeteer = require('puppeteer-core');
     // 5. Answers are keyed by chat as well as by id: a message id only means
     //    something inside its chat.
     const scoped = await page.evaluate(() => {
-      state.replies['user:99'] = { 900001: { name: 'Someone else', text: 'a different chat', out: false } };
-      const before = state.replies['user:1'];
-      delete state.replies['user:1'];
+      const here = replyScope('user:1'), there = replyScope('user:99');
+      state.replies[there] = { 900001: { name: 'Someone else', text: 'a different chat', out: false } };
+      const before = state.replies[here];
+      delete state.replies[here];
       state.messages = state.messages.map((m) => ({ ...m, peer_key: 'user:99' }));
       renderMessages();
       const el = document.querySelector('.msg[data-id="900"] .quote');
       const text = el?.querySelector('.quote-text')?.textContent;
       state.messages = state.messages.map((m) => ({ ...m, peer_key: 'user:1' }));
-      state.replies['user:1'] = before;
+      state.replies[here] = before;
       renderMessages();
       return text;
     });
     assert.equal(scoped, 'a different chat', `the answer is read under the message's own chat: ${scoped}`);
+
+    // 6. The answer belongs to an account as well as a chat: switching account
+    //    must not show the previous account's quote. The read path is what is
+    //    asserted, so the row cache cannot hide it.
+    const accountScoped = await page.evaluate(() => {
+      const message = state.messages.find((m) => m.msg_id === 900);
+      const self = state.status.self;
+      // This account knows the quoted message.
+      state.replies[replyScope('user:1')] = { 900001: { name: 'Bilal', text: 'the original line', out: false } };
+      const mine = quoteHTML(message);
+      state.status.self = { ...self, id: Number(self.id) + 1 };
+      const theirs = quoteHTML(message);
+      const scopesDiffer = replyScope('user:1') !== `${self.id}|user:1`;
+      state.status.self = self;
+      return { mine, theirs, scopesDiffer };
+    });
+    assert.ok(accountScoped.scopesDiffer, 'the scope carries the account');
+    assert.match(accountScoped.mine, /the original line/, `this account reads its own answer: ${accountScoped.mine}`);
+    assert.match(accountScoped.theirs, /Press to load the original message/, `another account does not: ${accountScoped.theirs}`);
+
+    // 7. A page that lands after the reader left its chat puts nothing into the
+    //    state they are looking at.
+    const stale = await page.evaluate(() => {
+      const before = JSON.stringify(state.replies);
+      applyHistory('user:2', { messages: [], peers: {}, replies: { 900001: { name: 'Stale', text: 'stale line', out: false } } }, []);
+      return { unchanged: JSON.stringify(state.replies) === before, leaked: JSON.stringify(state.replies).includes('stale line') };
+    });
+    assert.ok(stale.unchanged && !stale.leaked, `a stale page merges nothing: ${JSON.stringify(stale)}`);
+
+    // 8. Two channels, the same message id: A's answer must never be drawn for
+    //    B's quote of a message this device does not hold.
+    const twoChannels = await page.evaluate(() => {
+      const load = (key, id, replyTo, replies) => {
+        state.active = key;
+        state.replies = { ...(state.replies || {}), [replyScope(key)]: {} };
+        applyHistory(key, {
+          messages: [{ peer_key: key, msg_id: id, sender_key: 'user:1', ts: 1765000300, out: false,
+            text: 'a reply', media_kind: '', media_json: '', reply_to: replyTo, edit_ts: 0 }],
+          peers: {},
+          replies,
+        }, []);
+        const el = quoteHTML(state.messages.find((m) => m.msg_id === id));
+        return el;
+      };
+      const a = load('channel:9', 500, 10, { 10: { name: 'Channel A', text: 'A line', out: false } });
+      const b = load('channel:10', 500, 10, {});
+      return { a, b };
+    });
+    assert.match(twoChannels.a, /A line/, `channel A reads its own answer: ${twoChannels.a}`);
+    assert.match(twoChannels.b, /Press to load the original message/, `channel B does not read A's: ${twoChannels.b}`);
+
+    // 9. A refresh that only brings new answers redraws the quotes rather than
+    //    counting as no change.
+    const refreshed = await page.evaluate(() => {
+      state.active = 'channel:11';
+      state.replies = { ...(state.replies || {}), [replyScope('channel:11')]: {} };
+      const page1 = { messages: [{ peer_key: 'channel:11', msg_id: 600, sender_key: 'user:1', ts: 1765000400,
+        out: false, text: 'a reply', media_kind: '', media_json: '', reply_to: 11, edit_ts: 0 }], peers: {}, replies: {} };
+      applyHistory('channel:11', page1, []);
+      const before = quoteHTML(state.messages.find((m) => m.msg_id === 600));
+      const changed = mergeReplyPreviews(replyScope('channel:11'), { 11: { name: 'Later', text: 'a later line', out: false } });
+      const after = quoteHTML(state.messages.find((m) => m.msg_id === 600));
+      return { before, after, changed };
+    });
+    assert.equal(refreshed.changed, true, 'a new answer counts as a change, so the quote is redrawn');
+    assert.match(refreshed.before, /Press to load the original message/, `before the answer: ${refreshed.before}`);
+    assert.match(refreshed.after, /a later line/, `after the answer: ${refreshed.after}`);
 
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with the page, the quote draws it, You for own, a media line, the fallback, and chat scoping');

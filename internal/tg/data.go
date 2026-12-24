@@ -796,6 +796,11 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 		TS:      int64(msg.Date),
 		Text:    msg.Message,
 		Out:     msg.Out,
+		// Telegram's own no-forward flag on the message. A channel can also be
+		// protected as a whole, but that is a property of the chat, not of the
+		// message, so it is not written here: the interface asks for it where it
+		// already knows the peer.
+		Protected: msg.Noforwards,
 	}
 	if sk, ok := PeerKey(msg.FromID); ok {
 		sm.SenderKey = sk

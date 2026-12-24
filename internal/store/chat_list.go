@@ -86,7 +86,7 @@ func (s *Store) DialogPreviews(ctx context.Context) (map[string]Peer, map[string
 	}
 
 	latest, err := s.db.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE rowid IN (
-		SELECT (SELECT m.rowid FROM messages m WHERE m.peer_key=d.peer_key ORDER BY m.msg_id DESC LIMIT 1)
+		SELECT (SELECT m.rowid FROM messages m WHERE m.peer_key=d.peer_key AND m.hidden=0 ORDER BY m.msg_id DESC LIMIT 1)
 		FROM dialogs d)`)
 	if err != nil {
 		return nil, nil, err

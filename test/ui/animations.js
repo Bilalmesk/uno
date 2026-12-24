@@ -20,6 +20,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForSelector('.msg');
   await sleep(1500);
 
+  // The gif is scrolled into view before it is asserted on, deliberately.
+  //
+  // An inline preview is fetched when the card comes near the list's viewport,
+  // not on every open - that is the behaviour a long chat on a modest machine
+  // needs, and the app keeps its prefetch margin tight on purpose. The list's
+  // bottom padding also grew, so the last message stays whole above the
+  // composer, and that moved this card just past the margin at first paint:
+  // no request for its bytes until it is in view. Asserting "a card has real
+  // bytes" on a card that is off-screen was only ever true by accident.
+  //
+  // So put it where the assertion is about it, then check the thing that
+  // matters: once visible, it gets its bytes and plays. Do not delete this as
+  // noise - without it the harness fails the moment anyone changes the list's
+  // padding, and it fails for a reason that is not a defect.
+  await page.evaluate(() => {
+    const el = document.querySelector('#messages .msg[data-id="431"]');
+    if (el) el.scrollIntoView({ block: 'center' });
+  });
+  await sleep(400);
+
   const row = (id) => page.evaluate((msgID) => {
     const el = document.querySelector(`#messages .msg[data-id="${msgID}"]`);
     if (!el) return null;

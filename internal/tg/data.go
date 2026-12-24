@@ -2899,8 +2899,12 @@ func (m *Manager) onAnyEditMessage(ctx context.Context, e tg.Entities, mc tg.Mes
 			// because its history could not be written is worse than one whose
 			// history is short by a version. SupersedeMessage retries a write
 			// that lost to another writer, so this line only sees a real fault.
+			// The error itself is not printed: this line may only carry a fixed
+			// sentence, a number and a peer key, and the store's failure is
+			// already described by the sentence. What matters here is that the
+			// failure is not silent.
 			if err := m.st.SupersedeMessage(key, msg.ID, prev.Text, time.Now().Unix()); err != nil {
-				log.Printf("uno: message %d in %s: the version this edit replaced was not kept: %v", msg.ID, key, err)
+				log.Printf("uno: message %d in %s: the version this edit replaced was not kept", msg.ID, key)
 			}
 		}
 	}

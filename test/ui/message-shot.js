@@ -186,7 +186,23 @@ function serve() {
 
 // openMenu right-clicks a message the way a person does. The handlers check
 // event.isTrusted, so a dispatched event would prove nothing.
-async function openMenu(page, id) {
+async function openMenu(page, id, keyboard = false) {
+  if (keyboard) {
+    // Quote buttons and actual photo pixels own their own pointer context
+    // menus. Exercise the real, trusted row keyboard menu for these rows.
+    const message = await page.$(`.msg[data-id="${id}"]`);
+    if (!message) return false;
+    await message.evaluate(node => {
+      node.scrollIntoView({ block: 'center' });
+      node.tabIndex = -1; node.focus({ preventScroll: true });
+    });
+    await sleep(150);
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('F10');
+    await page.keyboard.up('Shift');
+    await sleep(250);
+    return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+  }
   const row = await page.$(`.msg[data-id="${id}"] .bubble`);
   if (!row) return false;
   await row.evaluate(node => node.scrollIntoView({ block: 'center' }));
@@ -263,10 +279,16 @@ async function setOption(page, name, on) {
   await sleep(250);
 }
 
-async function openShot(page, id) {
-  if (!await openMenu(page, id)) return false;
+async function openShot(page, id, keyboard = false) {
+  if (!await openMenu(page, id, keyboard)) {
+    console.log('Missing fixture message menu for row', id, keyboard ? 'keyboard' : 'pointer');
+    return false;
+  }
   const actions = await menuActions(page);
-  if (!actions.includes('shot')) return false;
+  if (!actions.includes('shot')) {
+    console.log('Missing fixture shot action for row', id, actions.join(','));
+    return false;
+  }
   await page.click('#message-menu [data-message-menu-action="shot"]');
   await page.waitForSelector('#message-shot:not([hidden])', { timeout: 8000 });
   await sleep(400);
@@ -488,7 +510,7 @@ async function open(browser, port, lang) {
 
     // A protected quote cannot become plaintext in an otherwise allowed shot.
     await page.evaluate(() => { window.__shotInk = []; });
-    check('ordinary reply still opens a shot', await openShot(page, 905));
+    check('ordinary reply still opens a shot', await openShot(page, 905, true));
     const quoted = await page.evaluate(() => window.__shotInk.join('|'));
     check('unverified quote is a generic reply marker only', quoted.includes('Reply') && !quoted.includes('this one may not be copied'), quoted);
     await page.keyboard.press('Escape');
@@ -497,7 +519,7 @@ async function open(browser, port, lang) {
     check('verified formatted document caption is retained', await openShot(page, 908));
     await page.keyboard.press('Escape');
     await sleep(150);
-    check('verified photo caption is retained', await openShot(page, 909));
+    check('verified photo caption is retained', await openShot(page, 909, true));
     check('the exact verified dummy photo is painted', await page.evaluate(() => window.__shotPhotos > 0));
     await page.keyboard.press('Escape');
     await sleep(150);

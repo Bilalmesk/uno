@@ -1,0 +1,40 @@
+name: Translation caption menu targets (proof only)
+on:
+  push:
+    branches: [dot/translate-caption-target-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Real decoded photo, caption pointer and keyboard; old coordinate red
+        run: |
+          test "$(git rev-parse HEAD^)" = "9c62818c9a15994a405d33e60433d22248443a83"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/translate-caption-target-proof.yml"
+          node --check test/ui/translate.js
+          timeout 180 node test/ui/translate.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('test/ui/translate.js')
+          s=p.read_text()
+          old='const caption = await openCaptionMenu(targetPage, 601);'
+          assert s.count(old)==1
+          s=s.replace(old,'const caption = await openMenu(targetPage, 601);')
+          click="  await page.mouse.click(box.x + Math.min(24, box.width / 2), box.y + Math.min(16, box.height / 2), { button: 'right' });"
+          assert s.count(click)==1
+          s=s.replace(click,"  console.log('OLD_COORDINATE_HIT '+JSON.stringify(await page.evaluate(({x,y})=>{const e=document.elementFromPoint(x,y);return {lang:document.documentElement.lang,tag:e?.tagName,excluded:!!e?.closest('img[data-media],button'),cls:typeof e?.className==='string'?e.className:''};},{x:box.x+Math.min(24,box.width/2),y:box.y+Math.min(16,box.height/2)})));\n"+click)
+          p.write_text(s)
+          PY
+          if timeout 180 node test/ui/translate.js >/tmp/translate-coordinate-red.log 2>&1; then cat /tmp/translate-coordinate-red.log; exit 1; fi
+          cat /tmp/translate-coordinate-red.log
+          grep 'FAIL  .* actual caption pointer opens Translate' /tmp/translate-coordinate-red.log
+          grep 'OLD_COORDINATE_HIT.*"excluded":true' /tmp/translate-coordinate-red.log

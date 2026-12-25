@@ -521,18 +521,31 @@ func (m *Manager) Start() {
 	m.profileVerified.Store(false)
 	sessionsConn := newSessionConnection()
 	sessionsChanges := make(chan struct{}, 1)
+	// A stored proxy that cannot be used stops the connection instead of being
+	// ignored. A person who asked for a proxy must not be routed around it
+	// because the saved config went bad, so the reason is shown and nothing is
+	// dialled.
+	resolver, err := m.resolverFor()
+	if err != nil {
+		cancel()
+		m.mu.Lock()
+		m.cancel = nil
+		m.mu.Unlock()
+		m.setState(StateError, err.Error())
+		return
+	}
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{
-		Resolver:       m.resolver,
+		Resolver:       resolver,
 		SessionStorage: m.sessionStorage(ctx),
 		UpdateHandler:  telegram.UpdateHandlerFunc(m.handleRawUpdates),
 		Logger:         gotdLogger{},
-		Device: telegram.DeviceConfig{
+		Device: deviceConfig(telegram.DeviceConfig{
 			DeviceModel:    cfg.DeviceName,
 			SystemVersion:  "desktop",
 			AppVersion:     "0.1.80",
 			LangCode:       "en",
 			SystemLangCode: "en",
-		},
+		}, m.ClientIdentity()),
 		OnConnectionState: func(state telegram.ConnectionState) {
 			sessionsConn.update(state)
 			select {

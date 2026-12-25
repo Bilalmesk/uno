@@ -427,6 +427,9 @@ run node test/ui/scrollbars.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/client-identity.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/proxy-settings.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/message-effect.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 # Message typography: a local bubble typeface and text size (13-18 px), code
 # keeps its monospace face, the composer and chat list are untouched.

@@ -16,6 +16,7 @@ const puppeteer = require('puppeteer-core');
       ['user:9', 'Offline bot', true],
       ['user:10', 'Second bot', true],
       ['user:11', 'Already started', true],
+      ['user:12', 'Empty contact', false],
     ];
     const bots = Object.fromEntries(fixtures.map(([key, title, bot]) => [key, { key, title, kind: 'user', bot }]));
     const dialogs = fixtures.map(([key]) => ({ peer: bots[key], dialog: { peer_key: key, unread: 0 } }));
@@ -27,6 +28,8 @@ const puppeteer = require('puppeteer-core');
     const errors = [];
     const heldIntro = [];
     const heldStart = [];
+    let failNextContact = false;
+    let rejectContact;
     let holdIntroFor = 'user:7';
     let holdStartFor = 'user:7';
     let releaseIntro;
@@ -43,6 +46,11 @@ const puppeteer = require('puppeteer-core');
         case '/api/dialogs':
           return answer({ dialogs });
         case '/api/messages':
+          if (key === 'user:8' && failNextContact) {
+            if (tail.searchParams.get('cached') === '1') return answer({ peers: { [key]: bots[key] }, messages: [] });
+            rejectContact = () => { failNextContact = false; return answer({ error: 'offline' }, 502); };
+            return;
+          }
           return answer({
             peers: { [key]: bots[key] },
             messages: key === 'user:8' || key === 'user:11' ? [historical(key)] : [],
@@ -94,6 +102,36 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('.bot-intro-description', (el) => el.childElementCount), 0, 'description became markup');
     assert.equal(await page.$eval('#composer', (el) => getComputedStyle(el.closest('.composer')).display), 'none');
     assert.equal(starts.length, 0, 'rendering the card sent Start');
+
+    // The old card's data marker must be cleared even if the next chat
+    // has no cached rows and the live response is still held or fails.
+    failNextContact = true;
+    await select('user:8');
+    await page.waitForSelector('#messages > .hit-empty');
+    const markerState = () => page.$eval('#messages', el => ({
+      bot: el.hasAttribute('data-bot-intro'),
+      empty: el.classList.contains('hit-empty-state'),
+      composer: getComputedStyle(document.querySelector('#composer').closest('.composer')).display !== 'none',
+    }));
+    assert.deepEqual(await markerState(), { bot: false, empty: true, composer: true }, 'ordinary chat loading drops stale bot marker');
+    assert.equal(typeof rejectContact, 'function');
+    await rejectContact();
+    await page.waitForSelector('#chat-retry');
+    assert.deepEqual(await markerState(), { bot: false, empty: true, composer: true }, 'ordinary retry state remains centered, composer visible');
+    await page.click('#chat-retry');
+    await page.waitForSelector('.msg[data-id="30"]');
+    assert.deepEqual(await markerState(), { bot: false, empty: false, composer: true });
+
+    await select('user:12');
+    await page.waitForSelector('#messages > .hit-empty-empty');
+    assert.deepEqual(await markerState(), { bot: false, empty: true, composer: true });
+    // Exercise the same append function as a live message; no redraw.
+    await page.evaluate(() => appendMessage({ msg_id: 301, peer_key: 'user:12', text: 'First live message', ts: 101 }));
+    await page.waitForSelector('.msg[data-id="301"]');
+    assert.deepEqual(await markerState(), { bot: false, empty: false, composer: true }, 'first live append clears empty-state marker');
+
+    await select('user:7');
+    await page.waitForSelector('#bot-start', { visible: true });
     await page.focus('#bot-start');
     await page.keyboard.press('Enter');
     await startPosted;

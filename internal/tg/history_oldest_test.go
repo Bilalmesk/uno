@@ -81,7 +81,7 @@ func TestOldestAnchorUsesRawExactHistory(t *testing.T) {
 				t.Fatalf("discovery modified cached body: %+v %v", old, err)
 			}
 			if kind == "candidate" {
-				rows, err := m.HistoryAround(t.Context(), key, id)
+				rows, err := m.RefillOldestAnchor(t.Context(), key, id)
 				found := false
 				for _, row := range rows {
 					found = found || (row.MsgID == id && row.Text == "synthetic first" && row.PeerKey == key)
@@ -151,6 +151,68 @@ func TestOldestAnchorSharesFloodBudgetAndRetirement(t *testing.T) {
 				t.Fatalf("cancel made extra RPCs: %d", calls)
 			}
 			t.Logf("OLDEST_BUDGET %s RPCs=%d", mode, calls)
+		})
+	}
+}
+
+func TestOldestAnchorRefillRetirementAndOfflineNeverUseCache(t *testing.T) {
+	for _, mode := range []string{"offline", "retire", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			m, st := keepManager(t)
+			const key = "channel:9"
+			if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 67}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertMessage(store.Message{PeerKey: key, MsgID: 316, Text: "stale cache"}); err != nil {
+				t.Fatal(err)
+			}
+			m.state, m.self = StateReady, &Self{ID: 2}
+			calls := 0
+			m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{
+				telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+					return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+						req, ok := in.(*tg.MessagesGetHistoryRequest)
+						if !ok {
+							return fmt.Errorf("unexpected RPC: %T", in)
+						}
+						calls++
+						msgs := []tg.MessageClass{&tg.Message{ID: 316, PeerID: &tg.PeerChannel{ChannelID: 9}, Message: "live copy"}}
+						if calls == 2 {
+							if req.OffsetID != 316 || req.AddOffset != -20 || req.Limit != 41 {
+								return errors.New("wrong refill scope")
+							}
+							if mode == "missing" {
+								msgs = nil
+							} else if mode == "retire" {
+								m.mu.Lock()
+								m.vaultScanEpoch++
+								m.mu.Unlock()
+							}
+						}
+						out.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: msgs}
+						return nil
+					}
+				}),
+			}})
+			anchor, err := m.DiscoverOldestAnchor(t.Context(), key)
+			if err != nil || anchor.ID != 316 {
+				t.Fatalf("discovery fixture: %+v %v", anchor, err)
+			}
+			if mode == "offline" {
+				m.mu.Lock()
+				m.client = nil
+				m.mu.Unlock()
+			}
+			rows, err := m.RefillOldestAnchor(t.Context(), key, anchor.ID)
+			if len(rows) != 0 || (mode == "missing" && err != nil) || (mode != "missing" && err == nil) {
+				t.Fatalf("refill leaked cache: rows=%d error=%v", len(rows), err)
+			}
+			if mode == "offline" && calls != 1 || mode != "offline" && calls != 2 {
+				t.Fatalf("unexpected RPC count: %d", calls)
+			}
+			if row, err := st.GetMessage(key, 316); err != nil || row.Text != "stale cache" {
+				t.Fatalf("unverified refill wrote cache: %+v %v", row, err)
+			}
 		})
 	}
 }

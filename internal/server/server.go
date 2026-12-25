@@ -681,12 +681,30 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	rawAround := r.URL.Query().Get("around")
+	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
+	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "oldest_bad_request"})
+		return
+	}
 	verifyLatest := rawAround == "" && r.URL.Query().Get("verify_access") == "1"
 	if verifyLatest && (r.URL.Query().Get("cached") == "1" || history == nil || history.Status().State != tg.StateReady) {
 		fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before previewing that channel."))
 		return
 	}
-	if rawAround != "" {
+	if oldestRefill {
+		id, parseErr := strconv.Atoi(rawAround)
+		if parseErr != nil || id <= 0 || id > 1<<31-1 {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "oldest_bad_request"})
+			return
+		}
+		var verified bool
+		msgs, verified = strictOldestRefill(w, r, history, peer, id)
+		if !verified {
+			return
+		}
+	} else if rawAround != "" {
 		id, parseErr := strconv.Atoi(rawAround)
 		if parseErr != nil || id <= 0 {
 			fail(w, http.StatusBadRequest, errors.New("around must be a positive message id"))
@@ -857,6 +875,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	body := map[string]any{
 		"messages": msgs, "peers": peers, "replies": replies, "hidden_count": hiddenCount,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,
+	}
+	if oldestRefill {
+		body["oldest_anchor_verified"] = true
 	}
 	if refreshReason != "" {
 		body["refresh_reason"] = refreshReason

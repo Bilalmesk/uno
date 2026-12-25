@@ -243,7 +243,13 @@ FREEZE_REPAIR = {
     "installer": '# freeze-repair: uninstall-precondition',
     # Reviewed in #540, which added the microphone probe, and here, which makes
     # the release wait for it: a probe that cannot stop a release is a report.
-    "manifest": '# freeze-repair: manifest-needs-mic-probe',
+    # Reviewed: main's call on Bilal's "do what best" (2026-12-25), carried by
+    # main; the pull request that lands this names its number. The manifest now
+    # waits for the installed app's protection-call check, so a red one stops a
+    # release instead of being a report nobody can act on. It costs no wall time:
+    # the job takes 18-21 s and the setup-window photograph beside it takes 142-148.
+    "manifest": ('# freeze-repair: manifest-needs-mic-probe',
+                 '# freeze-repair: protection-bridge-gates-the-release'),
     # The pipe job's photographs. It drives the packaged shell, and the four
     # files that job finally serves change the layout it renders, so the job has
     # to photograph two explicit window sizes with the pointer moved away. Keyed
@@ -279,8 +285,19 @@ FREEZE_REPAIR = {
     # safeguard proof. The new marker is a one-time named review of the
     # shipping binary assertion (normal-enabled, neither exceptional stamp),
     # not removal of the original no-tags or licence checks.
+    # Reviewed: Bilal's word on 2026-12-25 ("1-yes"), carried by main; the pull
+    # request that lands this names its number. The advisory gate moved from this
+    # job to the release: manifest and publish both need `audit`, so nothing can
+    # publish unaudited, and the Windows build no longer waits 275 s for a job
+    # that compiles cargo-audit.
     "windows": ('# freeze-repair: release-build-carries-no-tags',
-                '# freeze-repair: calls-licence-windows-payload'),
+                '# freeze-repair: calls-licence-windows-payload',
+                '# freeze-repair: advisory-gate-on-the-release-not-the-build'),
+    # Reviewed: Bilal's word on 2026-12-25 ("1-yes"), carried by main; the pull
+    # request that lands this names its number. The pinned cargo-audit binary is
+    # cached so the job stops spending 138 s compiling it every run. What is
+    # audited and which versions are pinned are unchanged.
+    "audit": '# freeze-repair: cache-pinned-cargo-audit',
     # The portable folder carries the MIT notice for the vendored call package.
     # The shell job builds that folder, so the copy belongs in the job that makes
     # it rather than in a later step that could be reordered away. Keyed to a

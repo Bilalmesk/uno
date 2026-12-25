@@ -315,9 +315,17 @@ jobs:
   windows:
     name: Windows core and installer
     runs-on: windows-latest
-    # Gated on the advisory check: an artifact that would ship with a known,
-    # reachable advisory should not be built at all.
-    needs: [shell, audit]
+    # freeze-repair: advisory-gate-on-the-release-not-the-build
+    #
+    # This job used to wait for the advisory check, so a Windows build sat still
+    # for 275 s (measured, run 51431544033) while another runner compiled
+    # cargo-audit, and the whole release chain queued behind that wait. The gate
+    # moved to where it can still stop a release: `manifest` and `publish` both
+    # need `audit`, so an artifact built with a known advisory cannot reach a
+    # manifest or a release. What changed is that it is built and then withheld
+    # instead of not being built. scripts/test-audit-gate.sh proves both halves
+    # and runs in `changes`, so removing either gate is red on the next run.
+    needs: [shell]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -1818,6 +1826,12 @@ jobs:
           persist-credentials: false
       - name: Test the shipped-debugger scope decision
         run: bash scripts/test-debugger-proof-scope.sh
+      # Proves where the advisory gate sits: the Windows job must not wait for
+      # it, and the manifest and the publish must. Its self-test puts the edge
+      # back in a copy and requires the check to fail, so a check that has
+      # stopped detecting anything cannot pass.
+      - name: Test the advisory gate's position
+        run: bash scripts/test-audit-gate.sh
       - id: diff
         env:
           UNO_PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -2598,9 +2612,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
       # The lockfile is committed and the shell builds with --locked, so this
       # audits exactly the versions that ship.
+      # freeze-repair: cache-pinned-cargo-audit
+      #
+      # The install, not the audit, is what this job spends its time on: 138 s of
+      # a 165 s job in run 51431544033, compiling cargo-audit from source on
+      # every run. The tool is pinned by version, so the binary is cached under
+      # that version and rebuilt only when the pin changes.
+      - name: Keep the pinned cargo-audit between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
       - name: Look for known advisories in the shell's dependencies
         run: |
-          cargo install cargo-audit --locked --version 0.23.0
+          command -v cargo-audit >/dev/null || cargo install cargo-audit --locked --version 0.23.0
           cargo audit --file shell/Cargo.lock
 
   # Runs only when every other job passed, so its artifact exists only for a
@@ -2615,7 +2640,17 @@ jobs:
     # cannot put the job back under byte comparison.
     name: The release manifest names the commit and the hashes
     runs-on: ubuntu-latest
-    needs: [setup-ui, windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit, mic-probe]
+    # freeze-repair: protection-bridge-gates-the-release
+    #
+    # "The installed app's protection call reaches its core" was the only check
+    # that made that request in the installed build, and nothing waited for it:
+    # a red one left the manifest and the release green. A check that cannot stop
+    # a release is a report, and a report that goes red on every pull request
+    # while the release ships teaches people to ignore red. Same reasoning as the
+    # microphone probe in #540. Measured on three green runs: the job takes
+    # 18-21 s and finishes before `setup-window` (142-148 s) does, so it adds
+    # nothing to the critical path.
+    needs: [setup-ui, windows, installer, installer-upgrade, setup-window, pipe, harness, launch, linux, shell, audit, mic-probe, protection-bridge]
     steps:
       - uses: actions/download-artifact@v4
         with:

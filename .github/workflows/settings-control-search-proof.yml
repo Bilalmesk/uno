@@ -1,0 +1,50 @@
+name: Settings exact control search (proof only)
+on:
+  push:
+    branches: [dot/settings-control-search-proof-v2]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Real settings search, keyboard and layout; old section-only red
+        run: |
+          test "$(git rev-parse HEAD^)" = "61b6720bb29ba78fc7cc375596583dfa3b9a37e5"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/settings-control-search-proof.yml"
+          node --check web/static/app.js
+          node --check test/ui/settings-search.js
+          run_fixture() {
+            local port="$1"
+            local test="$2"
+            python3 test/ui/stub.py "$port" app >"/tmp/uno-settings-$port.log" 2>&1 &
+            local pid=$!
+            local ready=0
+            for i in $(seq 1 50); do
+              if curl -fsS "http://127.0.0.1:$port/api/state" >/dev/null; then ready=1; break; fi
+              sleep 0.2
+            done
+            if [ "$ready" != 1 ]; then cat "/tmp/uno-settings-$port.log"; kill "$pid" || true; return 1; fi
+            local result=0
+            timeout 150 node "test/ui/$test.js" "http://127.0.0.1:$port/#peer=user:1" || result=$?
+            kill "$pid" || true
+            wait "$pid" || true
+            return "$result"
+          }
+          run_fixture 19410 settings-search
+          run_fixture 19411 settings-keyboard
+          run_fixture 19412 settings-layout
+          cp web/static/app.js /tmp/settings-control-green.js
+          git show 76555100d6bd477cabcf16acaac801e892cb6839:web/static/app.js > web/static/app.js
+          if run_fixture 19413 settings-search >/tmp/settings-control-red.log 2>&1; then cat /tmp/settings-control-red.log; exit 1; fi
+          cat /tmp/settings-control-red.log
+          grep 'exact labeled radius result' /tmp/settings-control-red.log
+          cp /tmp/settings-control-green.js web/static/app.js

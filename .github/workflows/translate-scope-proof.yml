@@ -1,0 +1,22 @@
+name: Translate exact peer model (proof only)
+on:
+  push:
+    branches: [dot/translate-scope-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual module wrong-peer restore negative
+        shell: bash
+        run: |
+          set -euo pipefail
+          if node test/proof/translate-scope.js >"$RUNNER_TEMP/scope.log" 2>&1; then echo 'original bug not reproduced'; exit 1; fi
+          cat "$RUNNER_TEMP/scope.log"
+          grep -F 'TRANSLATE_SCOPE posted=channel:1 B=DUMMY-A-ORIGINAL' "$RUNNER_TEMP/scope.log"
+          grep -F 'TRANSLATE_SCOPE original HTML crossed peer boundary' "$RUNNER_TEMP/scope.log"

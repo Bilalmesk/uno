@@ -151,6 +151,9 @@ MESSAGES = [
   msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4", "thumb_type": "m"}'),
   # A voice note arrives with the envelope its sender measured, so this one
   # carries one: the shape on the bubble is these bytes, not a drawing.
+  # A message with a run of stacking marks: 30 of them on one letter, which is
+  # what the stacked-mark filter is for. The stored text keeps all 30.
+  msg(414, now-5, "zalgo" + "\u0301" * 30 + " end", sender="user:1"),
   msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2, "waveform": "AQYMEhYaHR8fHhwZFRAKBAIIDhMXGx0fHx4bGBQOCQMECg8UGRweHx8dGhcSDQcBBQsRFhodHh8eHBoVEQsF"}'),
 ]
 

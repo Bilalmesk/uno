@@ -699,6 +699,27 @@
         </div>
           <div class="setting-row">
             <div>
+              <label for="message-seconds"><strong>Show message seconds</strong></label>
+              <p id="message-seconds-note">Print the time on every message to the second, on this device only.</p>
+            </div>
+            <input type="checkbox" id="message-seconds" aria-describedby="message-seconds-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="filter-zalgo"><strong>Filter stacked marks</strong></label>
+              <p id="filter-zalgo-note">Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.</p>
+            </div>
+            <input type="checkbox" id="filter-zalgo" aria-describedby="filter-zalgo-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="no-stories"><strong>Disable stories</strong></label>
+              <p id="no-stories-note">Remove the story shelf and the viewer on this device. Nothing changes on Telegram.</p>
+            </div>
+            <input type="checkbox" id="no-stories" aria-describedby="no-stories-note" />
+          </div>
+          <div class="setting-row">
+            <div>
               <label for="show-peer-id"><strong>Show peer ID in profile</strong></label>
               <p id="show-peer-id-note">Show the chat's numeric Telegram ID at the bottom of its profile on this device. Useful when reporting a bug; off by default.</p>
             </div>
@@ -945,6 +966,11 @@
             </div>
           </div>
           <p class="settings-note" id="proxy-status" role="status"></p>
+          <div class="setting-row">
+            <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
+            <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
+          </div>
+          <p id="reset-settings-status" role="status"></p>
           </div>
         </section>
 

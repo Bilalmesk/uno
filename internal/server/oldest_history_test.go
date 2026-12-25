@@ -6,10 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"uno/internal/config"
+	"uno/internal/store"
 	"uno/internal/tg"
 )
 
@@ -84,5 +87,94 @@ func TestOldestHistoryRouteNeverFallsBackToCache(t *testing.T) {
 				t.Fatalf("incorrect wait: %v", body)
 			}
 		})
+	}
+}
+
+type strictOldestFixture struct {
+	messageHistoryFixture
+	oldestHistoryFixture
+	rows        []store.Message
+	refillError error
+	refills     int
+}
+
+func (f *strictOldestFixture) Status() tg.Status { return f.oldestHistoryFixture.Status() }
+
+func (f *strictOldestFixture) RefillOldestAnchor(_ context.Context, peer string, id int) ([]store.Message, error) {
+	f.refills++
+	if peer != "channel:9" || id != 316 {
+		return nil, errors.New("wrong fixture anchor")
+	}
+	return f.rows, f.refillError
+}
+
+func TestOldestRefillCannotCertifyOfflineCache(t *testing.T) {
+	const peer = "channel:9"
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "uno.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertMessage(store.Message{PeerKey: peer, MsgID: 316, Text: "unverified cached anchor"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertDialog(store.Dialog{PeerKey: peer, TopMessage: 320, ReadInbox: 310, Unread: 10}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(config.Config{}, dir, st, nil, tg.NewHub(), nil)
+	f := &strictOldestFixture{oldestHistoryFixture: oldestHistoryFixture{
+		ready: true, result: tg.OldestAnchor{Kind: "candidate", ID: 316},
+	}}
+	discovery := httptest.NewRecorder()
+	serveOldestHistory(discovery, httptest.NewRequest(http.MethodGet, "/api/messages/oldest?peer="+peer, nil), f)
+	if discovery.Code != 200 || !strings.Contains(discovery.Body.String(), `"id":316`) {
+		t.Fatalf("discovery fixture failed: %d %s", discovery.Code, discovery.Body.String())
+	}
+	request := func(extra string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.serveMessages(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+peer+"&around=316"+extra, nil), f)
+		return w
+	}
+	f.ready = false
+	legacy := request("&refill=1") // unchanged caller behavior, not a live proof
+	if legacy.Code != 200 || !strings.Contains(legacy.Body.String(), "unverified cached anchor") ||
+		strings.Contains(legacy.Body.String(), "oldest_anchor_verified") {
+		t.Fatalf("fixture must reproduce legacy offline fallback: %d %s", legacy.Code, legacy.Body.String())
+	}
+	if w := request("&oldest_refill=1"); w.Code != 503 || strings.Contains(w.Body.String(), "unverified cached anchor") || f.refills != 0 {
+		t.Fatalf("OFFLINE_OLDEST returned cached anchor: %d %s", w.Code, w.Body.String())
+	}
+	f.ready = true
+	for _, tc := range []struct {
+		name   string
+		rows   []store.Message
+		err    error
+		status int
+	}{
+		{"missing", nil, nil, 404},
+		{"foreign", []store.Message{{PeerKey: "channel:10", MsgID: 316}}, nil, 404},
+		{"hidden", []store.Message{{PeerKey: peer, MsgID: 316, Hidden: true}}, nil, 404},
+		{"service", []store.Message{{PeerKey: peer, MsgID: 316, MediaKind: "service"}}, nil, 404},
+		{"wait", nil, &tg.WaitError{D: 1500 * time.Millisecond}, 429},
+		{"raw error", nil, errors.New("DUMMY_PRIVATE_UPSTREAM"), 503},
+		{"live", []store.Message{{PeerKey: peer, MsgID: 316, Text: "fresh verified anchor"}}, nil, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.rows, f.refillError = tc.rows, tc.err
+			w := request("&oldest_refill=1")
+			if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" ||
+				strings.Contains(w.Body.String(), "unverified cached anchor") || strings.Contains(w.Body.String(), "DUMMY_PRIVATE_UPSTREAM") ||
+				strings.Contains(w.Body.String(), `"oldest_anchor_verified":true`) != (tc.status == 200) {
+				t.Fatalf("unexpected strict refill: %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+	if f.refills != 7 {
+		t.Fatalf("wrong number of live calls: %d", f.refills)
+	}
+	rows, err := st.Dialogs()
+	if err != nil || len(rows) != 1 || rows[0].ReadInbox != 310 || rows[0].Unread != 10 {
+		t.Fatalf("strict refill changed the read boundary: %+v %v", rows, err)
 	}
 }

@@ -38,3 +38,9 @@ jobs:
           cat "$RUNNER_TEMP/retire.log"
           grep -F 'invalid candidate id=1 err=<nil>' "$RUNNER_TEMP/retire.log"
           cp "$RUNNER_TEMP/oldest.go" internal/tg/history_oldest.go
+          sed -i 's/oldestRefill := r.URL.Query().Get("oldest_refill") == "1"/oldestRefill := false/' internal/server/server.go
+          if go test -count=1 -v ./internal/server -run '^TestOldestRefillCannotCertifyOfflineCache$' >"$RUNNER_TEMP/offline.log" 2>&1; then
+            echo 'offline cache was accepted'; exit 1
+          fi
+          cat "$RUNNER_TEMP/offline.log"
+          grep -F 'OFFLINE_OLDEST returned cached anchor: 200' "$RUNNER_TEMP/offline.log"

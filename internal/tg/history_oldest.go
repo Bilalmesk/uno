@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
 )
 
 // OldestAnchor is deliberately a discovery hint, not proof that the reader
@@ -98,4 +100,29 @@ func oldestExactPeer(peer tg.PeerClass, key string) bool {
 	}
 	actual, ok := PeerKey(peer)
 	return ok && actual == key
+}
+
+// RefillOldestAnchor is the second, explicitly live step. The discovery
+// response is a hint and may have outlived its connection. Do not use a
+// cached around result when offline, retired, hidden or missing.
+func (m *Manager) RefillOldestAnchor(ctx context.Context, key string, id int) ([]store.Message, error) {
+	scope := m.vaultScope()
+	client, live := m.linkReadSession(ctx)
+	current := func() bool { return live() && m.vaultScopeCurrent(scope) }
+	if client == nil || !current() || id <= 0 {
+		return nil, errStaleLinkRead
+	}
+	rows, err := m.historyAroundPage(ctx, client.API(), key, id, current)
+	if err != nil {
+		return nil, err
+	}
+	if !current() {
+		return nil, errStaleLinkRead
+	}
+	for _, row := range rows {
+		if row.PeerKey == key && row.MsgID == id && !row.Hidden && !row.Deleted && row.MediaKind != "service" {
+			return rows, nil
+		}
+	}
+	return nil, nil
 }

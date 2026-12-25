@@ -120,10 +120,14 @@ if [ "${SKIP_SETTINGS_LAYOUT-}" != "1" ]; then
     stub=$!
     for _ in $(seq 1 40); do [ -f "$ready" ] && break; sleep 0.25; done
     if [ -f "$ready" ]; then
-      node test/ui/settings-layout.js "http://127.0.0.1:$port/#peer=user:1" >/dev/null || {
+      # A harness that cannot start is not a harness that failed: say which.
+      if ! node -e "require.resolve('puppeteer-core', { paths: ['test/ui', '.'] })" >/dev/null 2>&1; then
+        note "the Settings-in-Arabic check needs puppeteer-core, which is not installed here: install it, then run this again"
+        fail=1
+      elif ! node test/ui/settings-layout.js "http://127.0.0.1:$port/#peer=user:1" >/dev/null; then
         note "Settings does not read Arabic, or overflows: run node test/ui/settings-layout.js against the stub"
         fail=1
-      }
+      fi
     else
       note "the fixture for the Settings check did not start; see /tmp/pre-push-stub.log"
       fail=1

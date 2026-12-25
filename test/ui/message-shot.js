@@ -65,12 +65,29 @@ const MESSAGES = [
   {
     peer_key: 'chat:1', msg_id: 905, sender_key: 'user:2', ts: NOW - 50,
     text: 'answering the first line', media_kind: '', media_json: '', entities: '',
-    out: false, reply_to: 901, edit_ts: 0, reactions: '',
+    out: false, reply_to: 904, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'chat:1', msg_id: 906, sender_key: 'user:2', ts: NOW - 40,
+    text: 'UNKNOWN-DUMMY-PRIVATE', media_kind: '', media_json: '', entities: '',
+    out: false, reply_to: 0, edit_ts: 0, reactions: '', noforwards: 'unknown',
+  },
+  {
+    peer_key: 'chat:1', msg_id: 907, sender_key: 'user:2', ts: NOW - 30,
+    text: 'MALFORMED-DUMMY-PRIVATE', media_kind: '', media_json: '',
+    entities: '[{"t":"spoiler","o":0,"l":999}]',
+    out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'chat:1', msg_id: 908, sender_key: 'user:2', ts: NOW - 20,
+    text: 'visible styled caption', media_kind: 'file', media_json: '{"kind":"file","name":"dummy.pdf","doc_id":123}',
+    entities: '[{"t":"bold","o":0,"l":7}]', out: false, reply_to: 0, edit_ts: 0, reactions: '',
   },
 ];
 
 function serve() {
   const streams = [];
+  const policy = { blocked: new Set([904, 906]), requests: 0, held: null, holdNext: false };
   const json = (res, obj) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -100,6 +117,30 @@ function serve() {
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    // Exact-source proof fixture, never a live Telegram account.
+    if (p === '/api/message-shot/verify') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        policy.requests++;
+        const asked = JSON.parse(body || '{}');
+        const answer = () => {
+          const valid = asked.peer === 'chat:1' && Array.isArray(asked.ids) && asked.ids.length &&
+            asked.ids.every(id => {
+              const m = MESSAGES.find(m => m.msg_id === id), source = asked.sources?.[id];
+              return m && source && !policy.blocked.has(id) && source.text === m.text &&
+                source.entities === m.entities && source.edit_ts === m.edit_ts &&
+                source.media_kind === m.media_kind && source.sender_key === m.sender_key &&
+                source.ts === m.ts && source.out === m.out && source.reply_to === m.reply_to &&
+                source.reactions === m.reactions;
+            });
+          return json(res, valid ? { proof: 'a'.repeat(64) } : {});
+        };
+        if (policy.holdNext) { policy.holdNext = false; policy.held = answer; }
+        else answer();
+      });
+      return;
+    }
     // The core's answer about one message: 904 is the protected one.
     if (p === '/api/message-protection') {
       let body = '';
@@ -131,7 +172,7 @@ function serve() {
     fs.createReadStream(file).pipe(res);
   });
   server.on('close', () => streams.forEach((s) => s.end()));
-  return { server };
+  return { server, policy };
 }
 
 // openMenu right-clicks a message the way a person does. The handlers check
@@ -139,6 +180,8 @@ function serve() {
 async function openMenu(page, id) {
   const row = await page.$(`.msg[data-id="${id}"] .bubble`);
   if (!row) return false;
+  await row.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  await sleep(100);
   const box = await row.boundingBox();
   if (!box) return false;
   await page.mouse.click(box.x + Math.min(24, box.width / 2), box.y + Math.min(18, box.height / 2), { button: 'right' });
@@ -233,13 +276,30 @@ async function open(browser, port, lang) {
     // clipboard to write to and no place to save a file.
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { write: (items) => { window.__clip = items.map((item) => item.types); return Promise.resolve(); } },
+      value: { write: async (items) => {
+        const png = await items[0].getType('image/png');
+        window.__clip = items.map(item => item.types);
+        window.__clipBytes = Array.from(new Uint8Array(await png.arrayBuffer()));
+        window.__writes = (window.__writes || 0) + 1;
+      } },
     });
     window.__downloads = [];
     const click = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function patched() {
-      if (this.download) { window.__downloads.push({ name: this.download, href: this.href }); return; }
+      if (this.download) {
+        const record = { name: this.download, href: this.href };
+        window.__downloads.push(record);
+        fetch(this.href).then(r => r.arrayBuffer()).then(bytes => { record.bytes = Array.from(new Uint8Array(bytes)); });
+        return;
+      }
       return click.call(this);
+    };
+    // Capture only actual canvas fillText inputs from the dummy fixture.
+    window.__shotInk = [];
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function patched(text, ...args) {
+      if (this.canvas.id === 'message-shot-canvas') window.__shotInk.push(String(text));
+      return fillText.call(this, text, ...args);
     };
   }, lang || '');
   await page.goto(`http://127.0.0.1:${port}/#peer=chat:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
@@ -325,23 +385,23 @@ async function open(browser, port, lang) {
       `${withReactions.height} -> ${withoutReactions.height}`);
     await setOption(page, 'reactions', true);
 
-    // 7. A spoiler stays hidden unless it is asked for. The spoiled message is
-    // its own shot, so the ink counted here is that message's line and not a
-    // neighbour's.
+    // 7. Concealment is permanent in an exported shot. No original
+    // concealed glyph ever reaches even the actual canvas drawing call.
     await page.keyboard.press('Escape');
     await sleep(200);
-    check('the shot opens on the message with the spoiler', await openShot(page, 903));
+    await page.evaluate(() => { window.__shotInk = []; });
+    check('the verified shot opens on a message with a spoiler', await openShot(page, 903));
     const hiddenState = await shotState(page);
-    const hiddenRun = await whiteRun(page);
+    const hiddenInk = await page.evaluate(() => [...window.__shotInk]);
+    check('concealed source is replaced before canvas drawing',
+      hiddenInk.some(x => x.includes('██████')) && hiddenInk.every(x => !x.includes('hidden')), hiddenInk.join('|'));
+    const revealOff = await page.$eval('[data-shot-option="spoilers"]', el => el.disabled && !el.checked);
+    check('spoiler reveal stays disabled in an exported shot', revealOff);
     await setOption(page, 'spoilers', true);
-    const revealed = await shotState(page);
-    const revealedRun = await whiteRun(page);
-    check('a spoiler that is still hidden is drawn as a block', hiddenRun >= 20, `${hiddenRun}px of white`);
-    check('revealing a spoiler replaces the block with the words',
-      revealed.height === hiddenState.height && revealedRun < hiddenRun,
-      `block ${hiddenRun}px -> letters ${revealedRun}px, height ${hiddenState.height} -> ${revealed.height}`);
-    await setOption(page, 'spoilers', false);
-
+    const stillHidden = await shotState(page);
+    check('the disabled control cannot redraw concealed text',
+      stillHidden.height === hiddenState.height && await page.evaluate(() => window.__shotInk.every(x => !x.includes('hidden'))));
+ 
     // 8. The theme changes the colours of the picture.
     const appTheme = await shotState(page);
     await page.select('[data-shot-theme]', 'dark');
@@ -374,16 +434,131 @@ async function open(browser, port, lang) {
     // 10. Save downloads the picture with a name.
     await page.click('#message-shot-save');
     await sleep(400);
-    const downloads = await page.evaluate(() => window.__downloads || []);
+    const downloads = await page.evaluate(() => (window.__downloads || []).map(({ name, href }) => ({ name, href })));
     check('save downloads a picture with a name',
       downloads.length === 1 && /^uno-shot-\d+\.png$/.test(downloads[0].name) && downloads[0].href.startsWith('blob:'),
       JSON.stringify(downloads));
+    const samePNG = await page.evaluate(() => {
+      const a = window.__clipBytes, b = window.__downloads[0]?.bytes;
+      return !!a && !!b && a.length > 8 && a[0] === 137 && a[1] === 80 && a[2] === 78 && a[3] === 71 &&
+        a.length === b.length && a.every((v, i) => v === b[i]);
+    });
+    check('copy/save use the exact same verified PNG bytes', samePNG);
 
     // 11. Escape closes it.
     await page.keyboard.press('Escape');
     await sleep(250);
     const closed = await shotState(page);
-    check('escape closes the shot window', closed.open === false);
+    check('escape closes and clears the shot canvas', closed.open === false && closed.width === 1 && closed.height === 1);
+
+    // Unknown and malformed material must never reach preview or output.
+    for (const id of [906, 907]) {
+      await page.evaluate(() => { window.__shotInk = []; });
+      await openMenu(page, id);
+      if ((await menuActions(page)).includes('shot')) await page.click('#message-menu [data-message-menu-action="shot"]');
+      await sleep(350);
+      check('refused row ' + id + ' never reaches canvas',
+        await page.evaluate(() => document.querySelector('#message-shot').hidden && window.__shotInk.length === 0));
+    }
+
+    // A protected quote cannot become plaintext in an otherwise allowed shot.
+    await page.evaluate(() => { window.__shotInk = []; });
+    check('ordinary reply still opens a shot', await openShot(page, 905));
+    const quoted = await page.evaluate(() => window.__shotInk.join('|'));
+    check('unverified quote is a generic reply marker only', quoted.includes('Reply') && !quoted.includes('this one may not be copied'), quoted);
+    await page.keyboard.press('Escape');
+    await sleep(150);
+
+    check('verified formatted document caption is retained', await openShot(page, 908));
+    await page.keyboard.press('Escape');
+    await sleep(150);
+
+    // Revoke permission while Copy's proof is in flight. ClipboardItem must
+    // receive no PNG bytes and the stale preview must be scrubbed.
+    check('ordinary shot opens before permission is revoked', await openShot(page, 901));
+    const writesBefore = await page.evaluate(() => window.__writes || 0);
+    app.policy.holdNext = true;
+    await page.click('#message-shot-copy');
+    for (let i = 0; i < 40 && !app.policy.held; i++) await sleep(20);
+    check('copy asks for a fresh proof', Boolean(app.policy.held));
+    app.policy.blocked.add(901);
+    app.policy.held?.(); app.policy.held = null;
+    await sleep(350);
+    check('revoked copy passes no PNG to clipboard and clears preview',
+      await page.evaluate(before => (window.__writes || 0) === before &&
+        document.querySelector('#message-shot').hidden && document.querySelector('#message-shot-canvas').width === 1, writesBefore));
+    app.policy.blocked.delete(901);
+
+    // Save starts with private preview permission; a chat retirement while
+    // the proof is held must not create an object URL or a download.
+    check('shot opens again after policy is restored', await openShot(page, 901));
+    const savedBefore = await page.evaluate(() => window.__downloads.length);
+    app.policy.holdNext = true;
+    await page.click('#message-shot-save');
+    for (let i = 0; i < 40 && !app.policy.held; i++) await sleep(20);
+    check('save asks for a fresh proof', Boolean(app.policy.held));
+    await page.evaluate(() => { void openPeer('chat:1', 0, null, { latest: true }); });
+    app.policy.held?.(); app.policy.held = null;
+    await page.waitForSelector('.msg[data-id="901"]');
+    await sleep(350);
+    check('retired chat save cannot download an earlier shot',
+      await page.evaluate(before => window.__downloads.length === before &&
+        document.querySelector('#message-shot').hidden, savedBefore));
+
+    // Two actual asynchronous encodes finish out of order. Only the current
+    // drawing's PNG may be used, and Copy/Save remain disabled while drawing.
+    check('shot opens for delayed PNG generation', await openShot(page, 901));
+    await page.evaluate(() => {
+      window.__heldEncodes = [];
+      const native = HTMLCanvasElement.prototype.toBlob;
+      window.__restoreEncode = () => { HTMLCanvasElement.prototype.toBlob = native; };
+      HTMLCanvasElement.prototype.toBlob = function(callback, ...args) {
+        const record = { made: null, callback };
+        window.__heldEncodes.push(record);
+        return native.call(this, made => { record.made = made; }, ...args);
+      };
+    });
+    await setOption(page, 'header', false);
+    await setOption(page, 'date', false);
+    await page.waitForFunction(() => window.__heldEncodes.length === 2 && window.__heldEncodes.every(e => e.made));
+    check('both output buttons are disabled while PNG is being generated',
+      await page.evaluate(() => document.querySelector('#message-shot-copy').disabled &&
+        document.querySelector('#message-shot-save').disabled));
+    await page.evaluate(async () => {
+      const last = window.__heldEncodes[1], first = window.__heldEncodes[0];
+      window.__latestPNG = Array.from(new Uint8Array(await last.made.arrayBuffer()));
+      last.callback(last.made); first.callback(first.made);
+    });
+    await page.click('#message-shot-copy');
+    await sleep(400);
+    check('late first encode cannot replace the newest PNG',
+      await page.evaluate(() => window.__latestPNG.length === window.__clipBytes.length &&
+        window.__latestPNG.every((v, i) => v === window.__clipBytes[i])));
+
+    // An actual message update invalidates the displayed source while another
+    // PNG callback is held. It cannot resurrect the retired preview.
+    await setOption(page, 'header', true);
+    await page.waitForFunction(() => window.__heldEncodes.length === 3 && window.__heldEncodes.every(e => e.made));
+    await page.evaluate(() => {
+      const current = state.messages.find(m => m.msg_id === 901);
+      appendMessage({ ...current, noforwards: 'protected' }, true);
+      const late = window.__heldEncodes[2];
+      late.callback(late.made);
+      window.__restoreEncode();
+    });
+    check('policy change during encode clears the preview and late PNG',
+      await page.evaluate(() => document.querySelector('#message-shot').hidden &&
+        document.querySelector('#message-shot-canvas').width === 1 &&
+        document.querySelector('#message-shot-copy').disabled));
+    // Reload the dummy current history to reset that synthetic policy update.
+    await page.evaluate(() => { void openPeer('chat:1', 0, null, { latest: true }); });
+    await page.waitForSelector('.msg[data-id="901"]');
+    await sleep(350);
+    // Restore the fixture's default display options.
+    await openShot(page, 901);
+    await setOption(page, 'date', true);
+    await page.keyboard.press('Escape');
+    await sleep(150);
 
     // 12. A selection is drawn as one picture.
     await openMenu(page, 901);

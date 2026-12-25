@@ -1,12 +1,9 @@
 /* Message shot: draw one message, or a run of selected messages, as a picture
    a person can copy or save and send on.
 
-   It draws what the conversation already shows - sender, time, text, the
-   reactions that arrived, a quoted reply - and nothing it cannot read: a photo
-   is drawn only when the page has the bytes and the core has said the message
-   may leave the app, and otherwise it is a labelled card saying what the
-   message was. Spoilers are drawn as blocks unless the person asks for them,
-   which is the one option here that can show something the chat hid.
+   The adapter supplies only freshly verified allowed messages and permanently
+   redacted spoiler text. Unverified quotes are generic reply indicators, never
+   raw quoted text. The adapter re-proves the exact source before export.
 
    The window is a dialog with a live preview, so every option is seen before
    it is saved. Options belong to the signed-in account, like the other display
@@ -32,6 +29,8 @@ window.createMessageShot = function createMessageShot(deps) {
   let model = null;
   let blob = null;
   let lastFocus = null;
+  let generation = 0;
+  let busy = false;
 
   const byId = (id) => document.getElementById(id);
   const box = () => byId('message-shot');
@@ -42,7 +41,7 @@ window.createMessageShot = function createMessageShot(deps) {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(profileKey(storeKey)) || 'null'); } catch (err) { saved = null; }
     if (!saved || typeof saved !== 'object') return out;
-    for (const key of ['background', 'date', 'reactions', 'header', 'colourful', 'spoilers']) {
+    for (const key of ['background', 'date', 'reactions', 'header', 'colourful']) {
       if (typeof saved[key] === 'boolean') out[key] = saved[key];
     }
     if (['app', 'light', 'dark', 'custom'].includes(saved.theme)) out.theme = saved.theme;
@@ -151,18 +150,6 @@ window.createMessageShot = function createMessageShot(deps) {
     return lines.length ? lines : [''];
   }
 
-  // spoilerRanges keeps the offsets the core stored with the message, dropping
-  // any range that does not fit its text: a shot is not the place to guess at a
-  // broken offset, and the chat does not hide anything there either.
-  function spoilerRanges(message) {
-    const text = String(message.text || '');
-    const list = Array.isArray(message.spoilers) ? message.spoilers : [];
-    return list
-      .filter((r) => r && Number.isInteger(r.o) && Number.isInteger(r.l) &&
-        r.o >= 0 && r.l > 0 && r.o + r.l <= text.length)
-      .sort((a, b) => a.o - b.o);
-  }
-
   // layoutLines wraps the whole message and remembers where each line starts,
   // so a spoiler is marked inside a line rather than wrapped on its own: a block
   // laid out from a separately wrapped fragment moved the line breaks around it
@@ -195,29 +182,6 @@ window.createMessageShot = function createMessageShot(deps) {
       lines.push({ text: line.replace(/\s+$/, ''), start: lineStart });
     }
     return lines;
-  }
-
-  // lineParts cuts one laid-out line at the spoiler edges and keeps the glyphs
-  // where the line put them.
-  function lineParts(line, ranges, reveal) {
-    const from = line.start;
-    const to = from + line.text.length;
-    const cuts = [];
-    for (const range of ranges) {
-      const cutFrom = Math.max(from, range.o);
-      const cutTo = Math.min(to, range.o + range.l);
-      if (cutTo > cutFrom) cuts.push({ from: cutFrom, to: cutTo });
-    }
-    if (!cuts.length || reveal) return [{ text: line.text, hidden: false }];
-    const parts = [];
-    let at = from;
-    for (const cut of cuts) {
-      if (cut.from > at) parts.push({ text: line.text.slice(at - from, cut.from - from), hidden: false });
-      parts.push({ text: line.text.slice(cut.from - from, cut.to - from), hidden: true });
-      at = cut.to;
-    }
-    if (at < to) parts.push({ text: line.text.slice(at - from), hidden: false });
-    return parts;
   }
 
   function reactionRows(message) {
@@ -321,9 +285,8 @@ window.createMessageShot = function createMessageShot(deps) {
       const name = String(message.sender || '');
       const showName = !outgoing && name && !message.grouped;
       const text = String(message.text || '');
-      const ranges = spoilerRanges(message);
       const body = layoutLines(ctx, text, maxText)
-        .map((line) => ({ parts: lineParts(line, ranges, opt.spoilers) }));
+        .map((line) => ({ parts: [{ text: line.text }] }));
       const mediaLabel = message.media && MEDIA_LABELS[message.media] ? t(MEDIA_LABELS[message.media]) : '';
       const reply = message.reply && String(message.reply.text || '').trim() ? String(message.reply.text).trim() : '';
       const reactions = opt.reactions ? reactionRows(message) : [];
@@ -408,14 +371,8 @@ window.createMessageShot = function createMessageShot(deps) {
             let at = x + 16;
             for (const part of line.parts) {
               const width = target.measureText(part.text).width;
-              if (part.hidden) {
-                target.fillStyle = outgoing ? pal.onOut : pal.text;
-                rounded(target, at, cursor + 4, Math.max(8, width), lineHeight - 8, 4);
-                target.fill();
-              } else {
-                target.fillStyle = outgoing ? pal.onOut : pal.onIn;
-                target.fillText(part.text, at, cursor);
-              }
+              target.fillStyle = outgoing ? pal.onOut : pal.onIn;
+              target.fillText(part.text, at, cursor);
               at += width;
             }
             cursor += lineHeight;
@@ -457,13 +414,32 @@ window.createMessageShot = function createMessageShot(deps) {
     return `hsl(${hash}, ${light ? 55 : 70}%, ${light ? 42 : 72}%)`;
   }
 
+  function setActions() {
+    for (const id of ['message-shot-copy', 'message-shot-save']) {
+      const button = byId(id);
+      if (button) button.disabled = !blob || busy;
+    }
+  }
+
   function render() {
     const target = canvas();
-    if (!target || !model) return;
+    if (!target || !model) return false;
+    if (!model.current()) { close(false); return false; }
+    const drawing = model;
+    const revision = ++generation;
+    blob = null;
+    busy = false;
+    setActions();
     const opt = options();
     const pal = palette(opt);
     const plan = layout(opt, pal);
     const scale = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    // Bound canvas allocation even for a pathological line/photo selection.
+    if (plan.height > 3200 || plan.width * plan.height * scale * scale > 8 * 1024 * 1024) {
+      toast(t('Could not confirm these messages for a shot.'), true);
+      close(false);
+      return false;
+    }
     target.width = Math.round(plan.width * scale);
     target.height = Math.round(plan.height * scale);
     target.style.width = `${plan.width}px`;
@@ -488,10 +464,18 @@ window.createMessageShot = function createMessageShot(deps) {
       block.draw(ctx, y);
       y += block.height;
     }
-    blob = null;
-    target.toBlob((made) => { blob = made; }, 'image/png');
-    const copy = byId('message-shot-copy');
-    if (copy) copy.disabled = false;
+    try {
+      target.toBlob((made) => {
+        if (model !== drawing || generation !== revision) return;
+        if (!drawing.current() || !made || made.type !== 'image/png') { close(false); return; }
+        blob = made;
+        setActions();
+      }, 'image/png');
+    } catch {
+      close(false);
+      return false;
+    }
+    return true;
   }
 
   /* ---------- the window ---------- */
@@ -501,7 +485,8 @@ window.createMessageShot = function createMessageShot(deps) {
     const root = box();
     if (!root) return;
     for (const input of root.querySelectorAll('[data-shot-option]')) {
-      input.checked = opt[input.dataset.shotOption] === true;
+      input.checked = input.dataset.shotOption !== 'spoilers' && opt[input.dataset.shotOption] === true;
+      if (input.dataset.shotOption === 'spoilers') input.disabled = true;
     }
     const theme = root.querySelector('[data-shot-theme]');
     if (theme) theme.value = opt.theme;
@@ -513,7 +498,8 @@ window.createMessageShot = function createMessageShot(deps) {
   }
 
   function open(next) {
-    if (!next || !Array.isArray(next.messages) || !next.messages.length) {
+    if (!next || !Array.isArray(next.messages) || !next.messages.length ||
+        typeof next.current !== 'function' || typeof next.authorize !== 'function' || !next.current()) {
       toast(t('There is nothing to draw.'), true);
       return false;
     }
@@ -522,21 +508,30 @@ window.createMessageShot = function createMessageShot(deps) {
     model = next;
     lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     paintOptions();
-    render();
     root.hidden = false;
     root.dataset.open = '1';
-    const first = byId('message-shot-copy') || root.querySelector('button');
-    first?.focus({ preventScroll: true });
+    if (!render()) return false;
+    // Copy is disabled until the exact PNG is ready.
+    byId('message-shot-close')?.focus({ preventScroll: true });
     return true;
   }
 
   function close(restore) {
     const root = box();
-    if (!root || root.hidden) return;
+    if (!root) return;
+    const previous = model;
+    ++generation;
     root.hidden = true;
     delete root.dataset.open;
     model = null;
     blob = null;
+    busy = false;
+    // Clear the actual bitmap, not just the dialog's visibility.
+    const target = canvas();
+    if (target) { target.width = 1; target.height = 1; }
+    previous?.messages.forEach(m => m.photo?.close());
+    previous?.onClose?.();
+    setActions();
     if (restore && lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true });
     lastFocus = null;
   }
@@ -545,33 +540,77 @@ window.createMessageShot = function createMessageShot(deps) {
     const root = box();
     if (!root) return;
     byId('message-shot-close')?.addEventListener('click', () => close(true));
-    byId('message-shot-copy')?.addEventListener('click', () => {
-      if (!blob) { toast(t('The shot is still being drawn.'), true); return; }
+    byId('message-shot-copy')?.addEventListener('click', (event) => {
+      if (!event.isTrusted || busy || !blob || !model) return;
+      if (!model.current()) { close(false); return; }
       if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
         toast(t('Could not copy the image.'), true);
         return;
       }
-      const png = blob;
-      navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
-        .then(() => toast(t('Copied')), () => toast(t('Could not copy the image.'), true));
+      const drawing = model, revision = generation, png = blob;
+      const current = () => model === drawing && generation === revision && blob === png && drawing.current();
+      busy = true;
+      setActions();
+      // Initiate clipboard permission within the trusted gesture, but give it
+      // no PNG bytes until the asynchronous exact-source proof succeeds.
+      const authorized = (async () => {
+        if (!current() || !await drawing.authorize() || !current()) {
+          if (model === drawing && generation === revision) close(false);
+          throw new Error('shot proof expired');
+        }
+        return png;
+      })();
+      authorized.catch(() => {});
+      let writing;
+      try { writing = navigator.clipboard.write([new ClipboardItem({ 'image/png': authorized })]); }
+      catch { writing = Promise.reject(new Error('clipboard unavailable')); }
+      Promise.resolve(writing).then(
+        () => { if (current()) toast(t('Copied')); },
+        () => { if (model === drawing && generation === revision) toast(t('Could not copy the image.'), true); },
+      ).finally(() => {
+        if (model === drawing && generation === revision) { busy = false; setActions(); }
+      });
     });
-    byId('message-shot-save')?.addEventListener('click', () => {
-      if (!blob) { toast(t('The shot is still being drawn.'), true); return; }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `uno-shot-${model && model.messages[0] ? model.messages[0].id : Date.now()}.png`;
-      link.hidden = true;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      toast(t('Shot saved.'));
+    byId('message-shot-save')?.addEventListener('click', async (event) => {
+      if (!event.isTrusted || busy || !blob || !model) return;
+      const drawing = model, revision = generation, png = blob;
+      const current = () => model === drawing && generation === revision && blob === png && drawing.current();
+      busy = true;
+      setActions();
+      try {
+        if (!current() || !await drawing.authorize() || !current()) {
+          if (model === drawing && generation === revision) {
+            close(false);
+            toast(t('Could not confirm these messages for a shot.'), true);
+          }
+          return;
+        }
+        const url = URL.createObjectURL(png);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `uno-shot-${drawing.messages[0].id}.png`;
+        link.hidden = true;
+        document.body.append(link);
+        try {
+          if (current()) { link.click(); toast(t('Shot saved.')); }
+        } finally {
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+        }
+      } catch {
+        if (model === drawing && generation === revision) {
+          close(false);
+          toast(t('Could not confirm these messages for a shot.'), true);
+        }
+      } finally {
+        if (model === drawing && generation === revision) { busy = false; setActions(); }
+      }
     });
     root.addEventListener('change', (event) => {
       const opt = options();
       const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
+      if (!(target instanceof HTMLElement) || !model || target.dataset.shotOption === 'spoilers') return;
+      if (!model.current()) { close(false); return; }
       if (target.dataset.shotOption) opt[target.dataset.shotOption] = target.checked === true;
       else if (target.matches('[data-shot-theme]')) opt.theme = target.value;
       else if (target.matches('[data-shot-accent]')) opt.accent = target.value;

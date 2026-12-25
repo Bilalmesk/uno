@@ -210,7 +210,7 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 		if _, err = tx.Exec("DELETE FROM messages"+filter, args...); err != nil {
 			return err
 		}
-		if _, err = tx.Exec("UPDATE dialogs SET pinned_message = 0 WHERE pinned_message IN (?"+strings.Repeat(",?", n-1)+")", args...); err != nil {
+		if _, err = tx.Exec("UPDATE dialogs SET pinned_message = 0 WHERE pinned_message IN (?"+strings.Repeat(",?", n-1)+") AND "+commonMessagePeers, args...); err != nil {
 			return err
 		}
 		ids = ids[n:]

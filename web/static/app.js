@@ -11311,26 +11311,31 @@ function coveredReplyTargets(page) {
 }
 
 function mergeReplyPreviews(key, replies, covered = null, hiddenOnPage = null) {
-  if (!key || !replies) return false;
+  // A page whose preview lookup failed has no answers to merge, but it can
+  // still carry a row the core marks hidden. That mark is the page's own word,
+  // not a missing answer, so it is acted on either way.
+  const pageHidden = hiddenOnPage && hiddenOnPage.size ? hiddenOnPage : null;
+  if (!key || (!replies && !pageHidden)) return false;
   const current = state.replies?.[key] || {};
   const hidden = state.hiddenIDs?.[key];
   let changed = false;
   const next = { ...current };
-  for (const [id, preview] of Object.entries(replies)) {
+  for (const [id, preview] of Object.entries(replies || {})) {
     // A page produced before a local hide still carries the line that was
     // hidden. The hide is the newer fact, so the older answer is refused.
     if (hidden && hidden.has(Number(id))) continue;
     // The page itself can say a message is hidden - the core marks the row and
     // may still send the line it used to print. A hidden message has no line to
     // print, so the answer that came with the row is refused like any other.
-    if (hiddenOnPage && hiddenOnPage.has(Number(id))) continue;
+    if (pageHidden && pageHidden.has(Number(id))) continue;
     if (JSON.stringify(current[id]) === JSON.stringify(preview)) continue;
     next[id] = preview;
     changed = true;
   }
   // An answer that covers an id and leaves it out says there is no preview for
   // it now. Keeping the entry we already had is how a hidden line outlives the
-  // hide that removed it.
+  // hide that removed it. Only a page that actually answered can say that: a
+  // failed lookup leaves every id out, and its silence is not a denial.
   if (covered) {
     for (const id of covered) {
       if (Object.prototype.hasOwnProperty.call(replies, String(id))) continue;
@@ -11340,8 +11345,10 @@ function mergeReplyPreviews(key, replies, covered = null, hiddenOnPage = null) {
       }
     }
   }
-  if (hiddenOnPage) {
-    for (const id of hiddenOnPage) {
+  // The row the page marks hidden is present and hidden at once, so it is never
+  // in the covered set - which is how the answer we already had outlived it.
+  if (pageHidden) {
+    for (const id of pageHidden) {
       if (!Object.prototype.hasOwnProperty.call(next, String(id))) continue;
       delete next[String(id)];
       changed = true;
@@ -11349,6 +11356,24 @@ function mergeReplyPreviews(key, replies, covered = null, hiddenOnPage = null) {
   }
   if (changed) state.replies = { ...(state.replies || {}), [key]: next };
   return changed;
+}
+
+// What one page says about the quotes on it, in the one place every loader can
+// ask. Three loaders read pages - the first, an older one, a newer one - and a
+// rule kept in one of them is a rule the other two break. The page's hidden
+// rows are read from the core's mark on the row, before any local hide is
+// folded in: a hide this view made is already refused by mergeReplyPreviews,
+// and folding it in again would be one question answered in two places.
+function applyPageReplies(key, data) {
+  if (!key || key !== state.active) return false;
+  const hiddenOnPage = new Set();
+  for (const m of data.messages || []) {
+    if (m?.peer_key === key && m.hidden === true) hiddenOnPage.add(m.msg_id);
+  }
+  // A lookup that failed is not an answer: absence from it must not clear a
+  // quote the reader can still see.
+  const replies = data.replies ?? null;
+  return mergeReplyPreviews(replyScope(key), replies, replies ? coveredReplyTargets(data.messages) : null, hiddenOnPage);
 }
 
 // The answers are only ever read for a quote on screen, so the map is held to
@@ -11425,17 +11450,7 @@ function applyHistory(key, data, changes) {
   // inside its chat, so the answers are kept under the chat they belong to:
   // keyed by id alone, two chats' message 10 would be the same entry.
   const scope = replyScope(key);
-  const covered = coveredReplyTargets(data.messages);
-  // A page that carries a row and says it is hidden is the core answering for
-  // it: there is nothing to print, whatever an earlier page told us. The row is
-  // present, so the covered set leaves it alone - which is how the answer we
-  // already had outlived the hide. Named here, it goes with the row, and so does
-  // an answer the same page sends for it. Only the core's mark is read: a hide
-  // this view made is already refused by mergeReplyPreviews, and folding it in
-  // again would be one question answered in two places.
-  const hiddenOnPage = new Set();
-  for (const m of data.messages || []) if (m?.peer_key === key && m.hidden === true) hiddenOnPage.add(m.msg_id);
-  const repliesChanged = mergeReplyPreviews(scope, data.replies, covered, hiddenOnPage);
+  const repliesChanged = applyPageReplies(key, data);
   const changed = repliesChanged || JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
@@ -11860,10 +11875,7 @@ async function loadOlder() {
     // An older page brings quotes too, and the core answered them in the same
     // shape as the first page: without this the previews only ever arrive with
     // the initial history.
-    let repliesChanged = false;
-    if (key === state.active) {
-      repliesChanged = mergeReplyPreviews(replyScope(key), data.replies, coveredReplyTargets(data.messages));
-    }
+    const repliesChanged = applyPageReplies(key, data);
     if (next !== null) {
       state.historyBefore = next;
       state.hasMore = next > 0;
@@ -12021,7 +12033,7 @@ async function loadNewer() {
     // merge the newest quote on screen is the one that reads "Press to load the
     // original message".
     const scope = replyScope(key);
-    mergeReplyPreviews(scope, data.replies, coveredReplyTargets(data.messages));
+    applyPageReplies(key, data);
     if (newer.length) {
       const box = $('#messages');
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;

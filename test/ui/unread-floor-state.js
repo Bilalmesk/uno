@@ -23,7 +23,8 @@ const run = new Function('assert', `
   // applyHistory, and neither changes the unread floor this asserts.
   const hiddenTimedService=()=>false, hiddenEffective=()=>false,
     withHiddenFlag=(m)=>m, replyScope=()=>'scope',
-    coveredReplyTargets=()=>new Set(), mergeReplyPreviews=()=>false, pruneReplyPreviews=()=>{},
+    coveredReplyTargets=()=>new Set(), mergeReplyPreviews=()=>false, applyPageReplies=()=>false,
+    pruneReplyPreviews=()=>{},
     updateReadOutbox=()=>{}, rememberPeers=()=>{},
     isDeletedPeer=()=>false, renderMessages=()=>{paints++}, peerOf=()=>({}), savedMessagesKey=()=>saved,
     withdrawShellToast=()=>{}, confirmChannelFinalRead=()=>{}, renderDialogs=()=>{};

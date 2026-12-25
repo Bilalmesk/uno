@@ -480,6 +480,58 @@ const puppeteer = require('puppeteer-core');
     assert.equal(presentHidden.jump.label, true, `and labels it hidden: ${JSON.stringify(presentHidden)}`);
     assert.doesNotMatch(presentHidden.jump.quote, /SYNTHETIC-STALE-PRESENT/, `and its quote does not fall back to the old answer: ${JSON.stringify(presentHidden)}`);
 
+    // 17. The same rule on the other two loaders. An older page and a page
+    //     whose preview lookup failed both carry the core's hidden mark, and
+    //     both must drop the answer kept for it - while a failed lookup, which
+    //     has no answers at all, must not clear a quote the reader can see.
+    const otherPages = await page.evaluate(async () => {
+      const key = 'user:1', scope = replyScope(key);
+      state.active = key; state.searchTarget = 0; unreadJumpView = null;
+      state.hiddenIDs = { [scope]: new Set() }; state.showHidden = {};
+      const row = (id, text, reply_to = 0) => ({ peer_key: key, msg_id: id, sender_key: key, ts: 1765001200 + id, out: false, text, media_kind: '', media_json: '', reply_to, edit_ts: 0 });
+      const original = row(1201, 'SYNTHETIC-PAGE-HIDDEN'), reply = row(1202, 'ordinary reply', 1201), unrelated = row(1203, 'unrelated reply', 1200);
+      const current = { messages: [{ ...original, hidden: true }, reply, unrelated], peers: {}, replies: {}, hidden_count: 1 };
+      const before = { messages: [reply, unrelated], peers: {}, replies: { 1201: { name: 'Fixture', text: 'SYNTHETIC-PAGE-HIDDEN' }, 1200: { name: 'Fixture', text: 'SYNTHETIC-UNRELATED' } }, hidden_count: 0 };
+      const read = (id) => document.querySelector('.msg[data-id="' + id + '"] .quote')?.textContent || '';
+      const reset = () => { state.replies = { [scope]: {} }; applyHistory(key, before, []); renderMessages(); };
+      reset();
+      const prior = read(1202);
+      // The real older loader: one page, cursor advanced, the row marked hidden.
+      state.memFrom = 0; state.hasMore = true; state.historyBefore = 1204; state.loadingOlder = false; state.pendingOlderHistory = null;
+      const orig = api;
+      let calls = 0;
+      api = async (path, opts) => {
+        if (String(path).includes('before=1204')) { calls++; return { ...current, replies: { 1200: { name: 'Fixture', text: 'SYNTHETIC-UNRELATED' } }, next_before: 1200 }; }
+        return orig(path, opts);
+      };
+      try { await loadOlder(); } finally { api = orig; }
+      const older = { calls, cursor: state.historyBefore, quote: read(1202), cache: state.replies[scope]?.[1201]?.text || '', unrelated: read(1203) };
+      // A page whose preview lookup failed still carries the mark.
+      reset();
+      applyHistory(key, { ...current, replies: null }, []);
+      const failedPreview = { quote: read(1202), cache: state.replies[scope]?.[1201]?.text || '', unrelated: read(1203) };
+      return { prior, older, failedPreview };
+    });
+    assert.match(otherPages.prior, /SYNTHETIC-PAGE-HIDDEN/, `the answer was there before: ${JSON.stringify(otherPages)}`);
+    assert.equal(otherPages.older.calls, 1, `the older loader read one page: ${JSON.stringify(otherPages)}`);
+    assert.equal(otherPages.older.cursor, 1200, `and advanced the cursor: ${JSON.stringify(otherPages)}`);
+    assert.equal(otherPages.older.cache, '', `an older page's hidden row drops the answer kept for it: ${JSON.stringify(otherPages)}`);
+    assert.doesNotMatch(otherPages.older.quote, /SYNTHETIC-PAGE-HIDDEN/, `and its quote stops printing it: ${JSON.stringify(otherPages)}`);
+    assert.equal(otherPages.failedPreview.cache, '', `a page with no answers at all still drops a row it marks hidden: ${JSON.stringify(otherPages)}`);
+    assert.doesNotMatch(otherPages.failedPreview.quote, /SYNTHETIC-PAGE-HIDDEN/, `and its quote stops printing it: ${JSON.stringify(otherPages)}`);
+    assert.match(otherPages.older.unrelated, /SYNTHETIC-UNRELATED/, `an unrelated quote keeps its answer: ${JSON.stringify(otherPages)}`);
+    assert.match(otherPages.failedPreview.unrelated, /SYNTHETIC-UNRELATED/, `a failed lookup is not a denial of every answer: ${JSON.stringify(otherPages)}`);
+
+    // The newer loader cannot be driven from here without an unread jump, so
+    // what is checked is that it asks the same one helper the other two do: a
+    // rule that lives in one loader is a rule the others break.
+    const sharedHelper = await page.evaluate(() => ({
+      older: loadOlder.toString().includes('applyPageReplies'),
+      newer: loadNewer.toString().includes('applyPageReplies'),
+    }));
+    assert.equal(sharedHelper.older, true, `the older loader asks the shared helper: ${JSON.stringify(sharedHelper)}`);
+    assert.equal(sharedHelper.newer, true, `and so does the newer loader: ${JSON.stringify(sharedHelper)}`);
+
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {

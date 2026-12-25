@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"uno/internal/store"
@@ -338,5 +339,85 @@ func TestCommonDeleteWithoutKeepRemovesOnlyTheAffectedCachedMessage(t *testing.T
 	hits, err := st.Search("collision fixture", 10)
 	if err != nil || len(hits) != 1 || hits[0].PeerKey != "channel:9" {
 		t.Fatalf("search after deletion = %+v, %v; want only the channel copy", hits, err)
+	}
+}
+
+// A message deleted in the seconds before Telegram confirms its id is the case
+// people actually hit: they send, regret it, and delete. Keeping deleted
+// messages promises the row survives, so it has to survive here too.
+func TestStandInRemovedBeforeItsIDIsKeptWhenKeeping(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	sm := m.standInMessage(key, 4242, "said then unsaid", "", "", 0)
+	if err := m.removeStandInHere(key, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, sm.MsgID); err == nil {
+		t.Fatal("the stand-in row survived its removal")
+	}
+	// Telegram's copy arrives afterwards, carrying the id the stand-in never had.
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 900, Date: time.Now().Unix(), Out: true, Message: "said then unsaid"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 900)
+	if err != nil {
+		t.Fatalf("the copy was dropped and the message is gone: %v", err)
+	}
+	if !got.Deleted {
+		t.Fatalf("the kept copy is not marked deleted: %+v", got)
+	}
+	if got.Text != "said then unsaid" {
+		t.Fatalf("text = %q", got.Text)
+	}
+}
+
+// Keeping off: the copy is dropped exactly as before, and the message stays
+// gone.
+func TestStandInRemovedBeforeItsIDIsDroppedWithoutKeeping(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "user:8"
+	sm := m.standInMessage(key, 4343, "said then unsaid", "", "", 0)
+	if err := m.removeStandInHere(key, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 901, Date: time.Now().Unix(), Out: true, Message: "said then unsaid"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, 901); err == nil {
+		t.Fatal("the copy was stored with keeping off")
+	}
+}
+
+// The other order: the id arrives first, the stand-in is replaced by the real
+// row, and the delete then arrives against that row. Keeping has to be
+// consulted on the row that exists, not on the stand-in that no longer does.
+func TestDeleteAfterTheIDArrivesKeepsTheRealRow(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	sm := m.standInMessage(key, 4444, "said then unsaid", "", "", 0)
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 902, Date: time.Now().Unix(), Out: true, Message: "said then unsaid"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, sm.MsgID); err == nil {
+		t.Fatal("the stand-in row was not replaced by the real copy")
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{902}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 902)
+	if err != nil {
+		t.Fatalf("the real row was not kept: %v", err)
+	}
+	if !got.Deleted || got.Text != "said then unsaid" {
+		t.Fatalf("row = %+v", got)
 	}
 }

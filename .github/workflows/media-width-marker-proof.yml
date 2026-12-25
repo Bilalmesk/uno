@@ -1,0 +1,26 @@
+name: Media width marker parity (proof only)
+on:
+  push:
+    branches: [dot/media-width-marker-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Compare actual renderer markers and computed layout
+        run: |
+          test "$(git rev-parse HEAD^)" = "f5fea5f10d0bb6d2e5165ab38a800fefe05772c4"
+          python3 test/ui/stub.py 19405 app >/tmp/width-fixture.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 50); do curl -fsS http://127.0.0.1:19405/api/state >/dev/null && break; sleep 0.2; done
+          timeout 120 node test/ui/media-width-marker-proof.js 'http://127.0.0.1:19405/#peer=user:1'

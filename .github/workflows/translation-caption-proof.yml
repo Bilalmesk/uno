@@ -1,0 +1,67 @@
+name: Translation visible styles and caption proof only
+on:
+  push:
+    branches: [dot/translation-visible-caption-proof]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact source and format check
+        run: |
+          test "$(git rev-parse HEAD^)" = "f3bc43bb296a022ed169501860eee6fd18714d53"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/translation-caption-proof.yml"
+          gofmt -d internal/tg/translate.go internal/tg/translate_test.go internal/server/translate_test.go
+          go test -race -count=1 -v ./internal/tg ./internal/server -run 'Test(Translate|ScopedTranslation|CachedTranslation|TranslationEntity)'
+      - name: Exact identity and style mutation negatives
+        run: |
+          cp internal/tg/translate.go /tmp/original-translate.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/tg/translate.go')
+          s=p.read_text()
+          old='identity != expected[msg.ID] || '
+          assert s.count(old)==1
+          p.write_text(s.replace(old,''))
+          PY
+          if go test -count=1 -v ./internal/tg -run 'TestScopedTranslationRefusesConcealedStaleOrRetiredSources/(wrong-document|replaced-document-after)$' > /tmp/media-red.log 2>&1; then cat /tmp/media-red.log; exit 1; fi
+          cat /tmp/media-red.log
+          grep 'refused result=' /tmp/media-red.log
+          cp /tmp/original-translate.go internal/tg/translate.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/tg/translate.go')
+          s=p.read_text()
+          old='raw == normalizedTranslationEntities(expected) && '
+          assert s.count(old)==1
+          p.write_text(s.replace(old,''))
+          PY
+          if go test -count=1 -v ./internal/tg -run 'TestScopedTranslationRefusesConcealedStaleOrRetiredSources/changed-formatting$' > /tmp/format-red.log 2>&1; then cat /tmp/format-red.log; exit 1; fi
+          cat /tmp/format-red.log
+          grep 'refused result=' /tmp/format-red.log
+          cp /tmp/original-translate.go internal/tg/translate.go
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Actual integrated browser translation fixture
+        run: |
+          test "$(git rev-parse HEAD^)" = "f3bc43bb296a022ed169501860eee6fd18714d53"
+          node --check web/static/app.js
+          node --check web/static/translate.js
+          node test/ui/translate.js

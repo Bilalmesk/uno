@@ -1,0 +1,33 @@
+name: Exact bot start correlation (proof only)
+on:
+  push:
+    branches: [dot/bot-start-reply-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Actual fake-RPC paths before and after exact correlation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/tg/bot_intro.go internal/tg/bot_start_reply_test.go)"
+          git worktree add --detach "$RUNNER_TEMP/base" 4f670ca57c5c12c2be0777a957fe7672dc2551cc
+          cp internal/tg/bot_start_reply_test.go "$RUNNER_TEMP/base/internal/tg/"
+          if (cd "$RUNNER_TEMP/base" && go test -count=1 -v ./internal/tg -run '^TestBotStartExactMessageReply$') >"$RUNNER_TEMP/red.log" 2>&1; then
+            echo 'baseline unexpectedly passed'; exit 1
+          fi
+          cat "$RUNNER_TEMP/red.log"
+          grep -F 'BOT_REPLY got=87 want=88' "$RUNNER_TEMP/red.log"
+          grep -F 'BOT_REPLY got=87 want=0' "$RUNNER_TEMP/red.log"
+          go test -race -count=1 -v ./internal/tg -run 'Test(Bot|LinkedBot)' | tee "$RUNNER_TEMP/green.log"
+          grep -F -- '--- PASS: TestBotStartExactMessageReply' "$RUNNER_TEMP/green.log"

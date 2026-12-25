@@ -5944,7 +5944,7 @@ function bindOutgoingCalls() {
       if (!event.isTrusted) return;
       const view = peerProfileView;
       const dialog = $('#peer-profile');
-      if (!view || !dialog.open || !peerProfileCurrent(view) || !callablePeer(peerOf(view.peer))) return;
+      if (!dialog.open || !profileCallAllowed(view)) return;
       const name = view.name;
       // The confirmation replaces the profile, so the person sees one dialog
       // and it is the one that asks before anything is sent.
@@ -7133,17 +7133,29 @@ function paintOutgoingCallControls(peer) {
 // The profile's two call actions. They share the header's confirmation and its
 // capability hold: a missing, false or malformed outgoing_calls hides both,
 // because the hold is a privacy decision rather than a permission prompt.
+// A cached callable dialog alone does not establish the live profile's
+// identity or confirmed relationship. Paint and trusted activation agree.
+function profileCallAllowed(view) {
+  const profile = view?.profile;
+  return !!view && peerProfileCurrent(view) && profile?.live === true &&
+    profile.peer === view.peer && profile.kind === 'user' &&
+    (profile.blocked === undefined || profile.blocked === false) &&
+    callablePeer(peerOf(view.peer));
+}
+
 function paintPeerProfileCalls() {
   const box = $('#peer-profile-calls');
   if (!box) return;
-  const view = peerProfileView;
-  const profile = view?.profile;
-  const live = profile?.live === true && profile.kind !== 'deleted';
-  const canCall = Boolean(view) && live && callablePeer(peerOf(view.peer));
+  const canCall = profileCallAllowed(peerProfileView);
   box.hidden = !canCall;
+  const voice = $('#peer-profile-voice'), video = $('#peer-profile-video');
+  voice.disabled = video.disabled = !canCall;
   if (!canCall) return;
-  $('#peer-profile-voice').textContent = t('Voice call');
-  $('#peer-profile-video').textContent = t('Video call');
+  const voiceLabel = t('Voice call'), videoLabel = t('Video call');
+  $('span', voice).textContent = voiceLabel;
+  $('span', video).textContent = videoLabel;
+  voice.setAttribute('aria-label', voiceLabel);
+  video.setAttribute('aria-label', videoLabel);
 }
 
 function renderChatHead(peer) {

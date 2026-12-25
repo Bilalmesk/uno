@@ -197,7 +197,7 @@ for a while after you send something.
 | Feature | What it actually does | Status |
 | --- | --- | --- |
 | Streamer mode | Blurs names, numbers and avatars for screenshots | planned |
-| Message shot | Renders one message as a shareable image | planned |
+| Message shot | Draws one message, or a run of selected ones, as a picture: chat title, sender, time, text, the reactions that arrived and a quoted reply, with the background, the date, the header, the reaction row, the coloured sender names and the spoilers each switchable, and a theme that is the app's, a fixed light or dark, or a custom accent. Copy puts a PNG on the clipboard, Save downloads one. A message the core marks protected is not offered the action, and a picture is drawn into the shot only when the core allows it. See `test/ui/message-shot.js` | done (a photo inside the shot needs the core's permission per message, so a refused one is drawn as its label; the spoiler option shows text the chat hid, which is what it is for) |
 | Wide messages | Off by default; the switch widens bubbles on this device only | done |
 | Show peer ID in profile | Prints the numeric id and access hash | planned |
 | Mono font / font customisation | Font family, size and spacing | part (themes done) |

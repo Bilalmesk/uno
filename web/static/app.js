@@ -4516,7 +4516,7 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
-  copy_text: 'Copy text', copy_image: 'Copy image',
+  copy_text: 'Copy text', copy_image: 'Copy image', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
@@ -4558,6 +4558,10 @@ function messageMenuActions(row, message) {
   // What this controls is what our menu offers. Content already rendered can be
   // captured another way, and none of this is a guarantee against that.
   if (message.noforwards !== 'protected') {
+    // A shot turns the conversation into a picture that leaves the app, so it
+    // sits behind the same answer as copying: offered unless the core has said
+    // this message is protected, and asked again when the picture is drawn.
+    actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
@@ -4933,6 +4937,7 @@ function bindMessageMenu() {
       const link = messageLinkFor(message);
       if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     }
+    if (action === 'shot') void openMessageShot([message]);
     if (action === 'hide') void hideMessage(message, true);
     if (action === 'unhide') void hideMessage(message, false);
     if (action === 'delete') void deleteMessage(message.msg_id, true);
@@ -14234,6 +14239,31 @@ Object.assign(AR, {
   'Change TMDB match': 'تغيير مطابقة TMDB',
   'Find on TMDB': 'ابحث في TMDB',
 });
+// The message shot's own words: the window, its options, and what it says when
+// there is nothing to draw or the picture is still being made. Arabic proposed
+// in the same voice as the rest of the table.
+Object.assign(AR, {
+  'Message shot': 'لقطة للرسالة',
+  'Shot preview': 'معاينة اللقطة',
+  'Shot options': 'خيارات اللقطة',
+  'There is nothing to draw.': 'لا يوجد ما يُرسم.',
+  'The shot is still being drawn.': 'ما زالت اللقطة قيد الرسم.',
+  'Shot saved.': 'حُفظت اللقطة.',
+  '{count} messages': '{count} رسالة',
+  'Background': 'الخلفية',
+  'Date': 'التاريخ',
+  'Reactions': 'التفاعلات',
+  'Chat header': 'ترويسة المحادثة',
+  'Colourful replies': 'أسماء ملوّنة',
+  'Reveal spoilers': 'إظهار المحتوى المخفي',
+  'Theme': 'السمة',
+  'App theme': 'سمة التطبيق',
+  'Light': 'فاتح',
+  'Dark': 'داكن',
+  'Custom accent': 'لون مخصّص',
+  'Accent colour': 'اللون المميّز',
+  'Animation': 'صورة متحركة',
+});
 
 function everywhereSnapshotCurrent(view) {
   // The same conditions the local and directory gates use: the scope, this
@@ -18727,6 +18757,79 @@ function copyDataImage(src) {
 }
 
 
+/* ---------- message shot ---------- */
+
+let messageShot = null;
+
+function bindMessageShot() {
+  if (!window.createMessageShot) return;
+  messageShot = window.createMessageShot({ t, toast, profileKey, locale: dateLocale });
+  messageShot.bind();
+}
+
+// shotPhoto fetches the picture a shot draws, and only when the core has said
+// this message may leave the app. A refusal is not an error: the shot then
+// carries the message's own label instead of its picture, which is what the
+// menu promised by offering the action at all.
+async function shotPhoto(message, allowed) {
+  if (!allowed || message.media_kind !== 'photo') return null;
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return await createImageBitmap(new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' }));
+  } catch (err) {
+    return null;
+  }
+}
+
+// shotSpoilers reads the hidden offsets the core kept with the message. A
+// message with none is drawn as it reads.
+function shotSpoilers(message) {
+  if (typeof message.entities !== 'string' || !message.entities) return [];
+  let parsed = null;
+  try { parsed = JSON.parse(message.entities); } catch (err) { return []; }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((e) => e && e.t === 'spoiler' && Number.isInteger(e.o) && Number.isInteger(e.l))
+    .map((e) => ({ o: e.o, l: e.l }));
+}
+
+function shotReplyText(message) {
+  const quoted = state.messages.find((m) => m.msg_id === message.reply_to && m.peer_key === message.peer_key);
+  return quoted && typeof quoted.text === 'string' ? quoted.text.trim() : '';
+}
+
+// openMessageShot draws the chosen messages as one picture. The words are the
+// reader's own screen, so they are drawn; a picture is fetched only when the
+// core allows it, because that is the part that leaves the app as bytes.
+async function openMessageShot(chosen) {
+  if (!messageShot || !chosen || !chosen.length) return;
+  const peer = peerOf(state.active);
+  const states = await messageProtections(state.active, chosen);
+  const messages = [];
+  for (const m of chosen) {
+    const reply = shotReplyText(m);
+    messages.push({
+      id: m.msg_id,
+      out: m.out === true,
+      sender: m.out === true ? t('You') : (peerTitle(peerOf(m.sender_key)) || peerTitle(peer) || ''),
+      ts: m.ts,
+      text: m.text || '',
+      media: m.media_kind || '',
+      reactions: typeof m.reactions === 'string' ? m.reactions : '',
+      spoilers: shotSpoilers(m),
+      reply: reply ? { text: reply } : null,
+      photo: await shotPhoto(m, states.get(m.msg_id) === 'allowed'),
+    });
+  }
+  messageShot.open({ title: peerTitle(peer) || t('Saved Messages'), messages });
+}
+
 function bindSurfaceMenu() {
   const menu = $('#surface-menu');
   if (!menu) return;
@@ -19693,6 +19796,7 @@ function bindSharedMedia() {
 
 function bindApp() {
   bindSharedMedia();
+  bindMessageShot();
   unoUpdates.bind();
   bindPeerProfile();
   bindStories();
@@ -20217,6 +20321,18 @@ function bindApp() {
     const ids = state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).map(m => m.msg_id);
     if (!ids.length || !scope) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
+    if (act === 'shot') {
+      const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
+      if (!chosen.length) { toast(t('Select a message first'), true); return; }
+      // One answer for the whole selection, for the same reason a copy asks
+      // once: the shot is one picture, and a member the core refuses cannot be
+      // quietly left out of it.
+      const verdict = await selectionExportVerdict(peer, chosen);
+      if (!current()) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      await openMessageShot(chosen);
+      return;
+    }
     if (act === 'copy') {
       const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
       const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');

@@ -29,9 +29,11 @@ type MessageEffect struct {
 }
 
 // effectsAPI is the one call this feature makes, behind an interface so the
-// parse can be tested without a connection.
+// parse can be tested without a connection. It matches the generated client
+// exactly: the call answers the class, not the concrete type, because Telegram
+// may answer "not modified" instead of a list.
 type effectsAPI interface {
-	MessagesGetAvailableEffects(ctx context.Context, hash int) (*tg.MessagesAvailableEffects, error)
+	MessagesGetAvailableEffects(ctx context.Context, hash int) (tg.MessagesAvailableEffectsClass, error)
 }
 
 // effectsFrom turns Telegram's answer into the picker's list. An entry with no
@@ -74,7 +76,13 @@ func effectsVia(ctx context.Context, api effectsAPI) ([]MessageEffect, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := effectsFrom(res)
+	// "Not modified" carries no list. With no cache to compare against, the
+	// honest answer is that there is nothing to offer right now.
+	list, ok := res.(*tg.MessagesAvailableEffects)
+	if !ok {
+		return nil, ErrNoEffects
+	}
+	out := effectsFrom(list)
 	if len(out) == 0 {
 		return nil, ErrNoEffects
 	}

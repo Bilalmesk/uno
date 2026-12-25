@@ -1,13 +1,6 @@
 name: vault-scan-measure
 
-# The number this produces is the repository's, not one agent's: how long a
-# 20,000-message Vault scan takes against the 240-second request budget in
-# internal/server/vault.go, and where the time goes.
-#
-# The measurement lives behind the `measure` build tag, so no ordinary suite runs
-# it and it costs nothing until this job asks for it. It was written on 23
-# December and run by hand; a measurement nothing runs is worse than none, which
-# is why it has a job.
+# Measure the real synthetic scanner against the actual server request budget.
 on:
   workflow_dispatch:
   pull_request:
@@ -16,7 +9,14 @@ on:
       - 'internal/tg/scan.go'
       - 'internal/tg/scan_measure_20k_test.go'
       - 'internal/store/vault.go'
+      - 'internal/server/vault.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'test/vault-measure-gate.sh'
       - '.github/workflows/vault-scan-measure.yml'
+
+permissions:
+  contents: read
 
 jobs:
   measure:
@@ -25,29 +25,52 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
-      - name: Run the measurement
+      - name: Pin the measurement to the real 240s server timeout
+        shell: bash
         run: |
-          go test -tags measure ./internal/tg -run TestMeasureVaultScan20k -v -timeout 15m | tee /tmp/measure.log
-      - name: Say the numbers, and hold the budget
+          set -euo pipefail
+          # A timeout implementation change must update this explicit
+          # contract rather than silently measuring the former budget.
+          test "$(grep -Ec 'context\.WithTimeout\(r\.Context\(\), 240\*time\.Second\)' internal/server/vault.go)" -eq 1
+          test "$(grep -Ec '^[[:space:]]*measureBudget[[:space:]]*=[[:space:]]*240[[:space:]]*\*[[:space:]]*time\.Second[[:space:]]*$' internal/tg/scan_measure_20k_test.go)" -eq 1
+      - name: Prove the gate rejects failed and ambiguous commands
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture='    scan_measure_20k_test.go:1: BUDGET measured=54.8s budget=240s fits=true headroom=185.2s dominant_cost=pacing'
+          log="$RUNNER_TEMP/measure-control.log"
+          gate=test/vault-measure-gate.sh
+          bash "$gate" "$log" printf '%s\n' "$fixture"
+          bash "$gate" "$log" printf '%s\n' "${fixture/dominant_cost=pacing/dominant_cost=store rows}"
+          bash "$gate" "$log" printf '%s\n' "${fixture/dominant_cost=pacing/dominant_cost=network (stubbed)}"
+          if bash "$gate" "$log" bash -c 'printf "%s\n" "$1"; exit 17' _ "$fixture"; then
+            echo 'positive-looking output masked a failed command'; exit 1
+          fi
+          if bash "$gate" "$log" printf '%s\n' "$fixture" "$fixture"; then
+            echo 'duplicate budget answers were accepted'; exit 1
+          fi
+          if bash "$gate" "$log" printf '%s\n' "${fixture/fits=true/fits=false}"; then
+            echo 'failed budget was accepted'; exit 1
+          fi
+          if bash "$gate" "$log" printf '%s\n' 'BUDGET'; then
+            echo 'malformed budget was accepted'; exit 1
+          fi
+          if bash "$gate" "$log" printf '%s\n' 'no result'; then
+            echo 'missing budget was accepted'; exit 1
+          fi
+      - name: Run the measurement and hold its budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash test/vault-measure-gate.sh "$RUNNER_TEMP/measure.log" go test -count=1 -tags measure ./internal/tg -run '^TestMeasureVaultScan20k$' -v -timeout 15m
+      - name: Report the observed numbers even on failure
         if: always()
+        shell: bash
         run: |
-          # The wall clock, the split, and the per-page cursor trace, so the log
-          # holds the answer rather than the fact that a test passed.
-          grep -E 'wall_clock|split pacing|per_page_cursor|BUDGET|EXTRAPOLATION|end_state' /tmp/measure.log || true
-          if [ ! -s /tmp/measure.log ]; then echo "the measurement produced no output"; exit 1; fi
-          # A scan that does not fit the budget is the result this job exists to
-          # report, and it fails rather than passing quietly. The test states it
-          # itself in one line; this reads that line rather than recomputing it.
-          if ! grep -q 'BUDGET' /tmp/measure.log; then
-            echo "the measurement did not state the budget answer"
-            exit 1
-          fi
-          if grep -q 'BUDGET .*fits=false' /tmp/measure.log; then
-            echo "a 20k scan no longer fits the 240s budget"
-            exit 1
-          fi
-          grep -oE 'BUDGET .*' /tmp/measure.log | tail -1
+          grep -E 'wall_clock|split pacing|per_page_cursor|BUDGET|EXTRAPOLATION|end_state' "$RUNNER_TEMP/measure.log" || true

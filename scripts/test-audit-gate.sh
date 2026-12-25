@@ -1,67 +1,145 @@
 #!/usr/bin/env bash
-# Proves where the advisory check sits.
-#
-# The gate has two halves and both are load-bearing:
-#   1. `windows` must NOT wait for `audit`. Waiting cost the release chain 275 s
-#      in run 51431544033, because the advisory job installs cargo-audit before
-#      it says anything.
-#   2. `manifest` and `publish` must wait for `audit`. That is what stops a
-#      vulnerable dependency from reaching a manifest or a release.
-#
-# A comment cannot hold that; this can. Run with --self-test to prove the check
-# still fails when the edge comes back.
+# Check the release-gate dependency graph, not words in comments or steps.
+# Only the workflow's simple job-level needs syntax (scalar or inline list) is
+# supported. A change to that syntax fails closed instead of silently guessing.
 set -euo pipefail
 
-workflow="${1:-.github/workflows/build.yml}"
-status=0
+python3 - "$@" <<'PY'
+import argparse
+from pathlib import Path
+import re
+import sys
 
-job_block() {
-  # the lines of one top-level job, from its key to the next job key
-  awk -v want="$1" '
-    /^  [A-Za-z0-9_-]+:[ ]*$/ {
-      name = $0; sub(/^  /, "", name); sub(/:[ ]*$/, "", name)
-      inside = (name == want)
-    }
-    inside { print }
-  ' "$workflow"
+args = argparse.ArgumentParser(description="Check Uno release-gate dependencies")
+args.add_argument("workflow", nargs="?", default=".github/workflows/build.yml")
+args.add_argument("--self-test", action="store_true")
+options = args.parse_args()
+IDENT = r"[A-Za-z0-9_-]+"
+REQUIRED = {
+    "manifest": ("audit", "protection-bridge"),
+    "publish": ("audit", "manifest"),
 }
 
-needs_has() {
-  local block
-  block="$(job_block "$1")"
-  # A here-string, not a pipe: grep -q closing a pipe early makes awk die of
-  # SIGPIPE, and under pipefail that reads as "no match" on the run that matched.
-  grep -Eq "^[[:space:]]*needs:[[:space:]]*.*\b$2\b" <<<"$block"
-}
 
-if needs_has windows audit; then
-  echo "FAIL: the Windows build waits for the advisory check again; the release chain pays for it before it can start"
-  status=1
-fi
-for job in manifest publish; do
-  if ! needs_has "$job" audit; then
-    echo "FAIL: '$job' does not require the advisory check, so a known advisory could reach a release"
-    status=1
-  fi
-done
+def parse(text):
+    jobs, slots = {}, {}
+    current = None
+    inside = False
+    for index, raw in enumerate(text.splitlines()):
+        # All supported identifiers are unquoted ASCII. Strip YAML comments
+        # before looking for job keys or dependency tokens.
+        line = raw.split("#", 1)[0].rstrip()
+        if not line:
+            continue
+        if not line.startswith(" "):
+            inside = line == "jobs:"
+            current = None
+            continue
+        if not inside:
+            continue
+        if re.fullmatch(r"  " + IDENT + ":", line):
+            current = line[2:-1]
+            if current in jobs:
+                raise ValueError("duplicate job: " + current)
+            jobs[current] = set()
+            continue
+        if current is None:
+            raise ValueError("unsupported jobs syntax")
+        if line.startswith("    needs:"):
+            if current in slots:
+                raise ValueError("duplicate needs: " + current)
+            slots[current] = index
+            value = line[len("    needs:"):].strip()
+            if re.fullmatch(IDENT, value):
+                tokens = [value]
+            elif re.fullmatch(r"\[\s*(?:" + IDENT + r"(?:\s*,\s*" + IDENT + r")*)?\s*\]", value):
+                tokens = [token.strip() for token in value[1:-1].split(",") if token.strip()]
+            else:
+                raise ValueError("unsupported needs syntax: " + current)
+            if len(tokens) != len(set(tokens)):
+                raise ValueError("duplicate dependency: " + current)
+            jobs[current] = set(tokens)
+        elif re.match(r"^    needs\s*:", line):
+            raise ValueError("unsupported needs key: " + current)
+    for name in ("windows", "audit", "protection-bridge", *REQUIRED):
+        if name not in jobs:
+            raise ValueError("missing job: " + name)
+    for job, needs in jobs.items():
+        for need in needs:
+            if need not in jobs:
+                raise ValueError("unknown dependency: " + job + " -> " + need)
+    return jobs, slots
 
-if [ "${2:-}" = "--self-test" ] || [ "${1:-}" = "--self-test" ]; then
-  tmp="$(mktemp)"
-  trap 'rm -f "$tmp"' EXIT
-  # Put the edge back the way it was and prove this script notices.
-  awk '
-    /^  windows:[ ]*$/ { win = 1 }
-    win && /^[[:space:]]*needs:[[:space:]]*\[shell\][[:space:]]*$/ { print "    needs: [shell, audit]"; next }
-    /^  [A-Za-z0-9_-]+:[ ]*$/ && !/^  windows:[ ]*$/ { win = 0 }
-    { print }
-  ' "$workflow" > "$tmp"
-  if bash "$0" "$tmp" >/dev/null 2>&1; then
-    echo "FAIL: the self-test put the advisory edge back on the Windows build and this check still passed"
-    status=1
-  fi
-fi
 
-if [ "$status" -eq 0 ]; then
-  echo "OK: the advisory check gates the manifest and the publish, and not the Windows build"
-fi
-exit "$status"
+def validate(text):
+    try:
+        jobs, _ = parse(text)
+    except ValueError as error:
+        return [str(error)]
+    errors = []
+    for job, needs in REQUIRED.items():
+        for need in needs:
+            if need not in jobs[job]:
+                errors.append(job + " does not require " + need)
+    # The build must not wait for audit either directly or through another job.
+    def upstream(job, visiting):
+        if job in visiting:
+            raise ValueError("cyclic dependencies: " + job)
+        found = set(jobs[job])
+        for need in jobs[job]:
+            found.update(upstream(need, visiting | {job}))
+        return found
+    try:
+        if "audit" in upstream("windows", set()):
+            errors.append("windows waits for audit")
+    except ValueError as error:
+        errors.append(str(error))
+    return errors
+
+
+def replace_needs(text, job, dependencies, comment=""):
+    jobs, slots = parse(text)
+    lines = text.splitlines()
+    next_line = "    needs: [" + ", ".join(sorted(dependencies)) + "]" + comment
+    if job in slots:
+        lines[slots[job]] = next_line
+    else:
+        index = next(i for i, line in enumerate(lines) if line.rstrip() == "  " + job + ":")
+        lines.insert(index + 1, next_line)
+    return "\n".join(lines) + "\n"
+
+
+try:
+    workflow = Path(options.workflow).read_text(encoding="utf-8")
+except OSError as error:
+    print("FAIL:", error, file=sys.stderr)
+    sys.exit(1)
+failures = validate(workflow)
+if failures:
+    for failure in failures:
+        print("FAIL:", failure, file=sys.stderr)
+    sys.exit(1)
+
+if options.self_test:
+    jobs, _ = parse(workflow)
+    mutations = [
+        ("windows direct audit", replace_needs(workflow, "windows", jobs["windows"] | {"audit"}),
+         "windows waits for audit"),
+        ("windows indirect audit", replace_needs(workflow, "shell", jobs["shell"] | {"audit"}),
+         "windows waits for audit"),
+    ]
+    for job, needs in REQUIRED.items():
+        for need in needs:
+            expected = job + " does not require " + need
+            mutations.append((job + " missing " + need,
+                              replace_needs(workflow, job, jobs[job] - {need}), expected))
+            mutations.append((job + " comment-only " + need,
+                              replace_needs(workflow, job, jobs[job] - {need}, " # " + need), expected))
+    for label, mutant, expected in mutations:
+        if expected not in validate(mutant):
+            print("FAIL: self-test missed " + label, file=sys.stderr)
+            sys.exit(1)
+        print("RED control:", label)
+    print("All", len(mutations), "dependency controls rejected.")
+print("OK: audit gates manifest and publish; protection bridge gates manifest and publish; windows does not wait for audit")
+PY

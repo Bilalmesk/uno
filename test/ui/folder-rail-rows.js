@@ -153,7 +153,7 @@ const puppeteer = require('puppeteer-core');
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.setViewport({ width: 1120, height: settings.height || 700 });
-      await page.evaluateOnNewDocument(() => localStorage.setItem('uno-lang', 'en'));
+      await page.evaluateOnNewDocument((lang) => localStorage.setItem('uno-lang', lang), settings.lang || 'en');
       await page.setRequestInterception(true);
       page.on('request', (req) => {
         const dest = new URL(req.url());
@@ -238,6 +238,49 @@ const puppeteer = require('puppeteer-core');
           'the rail keeps its scroll position across a resize: before ' + before + ', after ' + after);
         assert.equal(last.overButton, false, 'the last card stays clear of the settings button: ' + JSON.stringify(last));
         assert.deepEqual(errors, [], 'an overflowing rail raises no page error');
+      } finally { await context.close(); }
+    }
+
+    // A classic scrollbar needs its own space even in the 60px rail.
+    // Reserve a real non-overlay gutter in headless Chromium; the native
+    // WebView2 proof separately observes the system's actual scrollbar.
+    for (const lang of ['en', 'ar']) {
+      const many = [{ id: 0 },
+        ...Array.from({ length: 20 }, (_, i) => ({
+          id: 51 + i, title: 'Uno ' + i + ' مجلد', include: ['user:2'],
+        }))];
+      const { page, errors, context } = await openRail({ filters: many, height: 620, lang });
+      try {
+        await page.click('#btn-sidebar-collapse');
+        await page.waitForFunction(() => Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 60) < 1);
+        await page.addStyleTag({ content: '#folders { scrollbar-gutter: stable !important; scrollbar-width: thin !important; }' });
+        const result = await page.$eval('#folders', (list) => {
+          const bounds = list.getBoundingClientRect();
+          const left = bounds.left + list.clientLeft;
+          const right = left + list.clientWidth;
+          const rows = [...list.querySelectorAll('.chip')];
+          const bad = [];
+          for (const row of rows) {
+            row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+            const r = row.getBoundingClientRect();
+            const icon = row.querySelector('.folder-icon')?.getBoundingClientRect();
+            const y = (r.top + r.bottom) / 2;
+            const hit = (x) => row.contains(document.elementFromPoint(x, y));
+            if (Math.abs(r.width - 44) > 1 || r.left < left - 1 || r.right > right + 1 ||
+                !icon?.width || !hit(r.left + 2) || !hit(r.right - 2)) {
+              bad.push({ id: row.dataset.folder, left: r.left, right: r.right });
+            }
+          }
+          const last = rows[rows.length - 1].getBoundingClientRect();
+          return { gutter: list.offsetWidth - list.clientWidth, client: list.clientWidth,
+            scrollable: list.scrollHeight > list.clientHeight, reachedLast: last.bottom <= bounds.bottom + 1,
+            bad };
+        });
+        assert.ok(result.gutter >= 8, lang + ' actual classic gutter: ' + JSON.stringify(result));
+        assert.ok(result.scrollable && result.reachedLast, lang + ' scroll reaches last row');
+        assert.deepEqual(result.bad, [], lang + ' full compact hit area inside scrollbar-adjusted viewport: ' + JSON.stringify(result));
+        assert.equal(await cardsOverSettings(page), 0);
+        assert.deepEqual(errors, []);
       } finally { await context.close(); }
     }
 

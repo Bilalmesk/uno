@@ -269,7 +269,14 @@ async function open(browser, port, lang) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404|502/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    // These expected HTTP refusals are asserted as visible notices below.
+    // Do not suppress unrelated 409/503 errors or uncaught exceptions.
+    const expectedRefusal = /\/api\/translate$/.test(m.location().url || '') &&
+      /Failed to load resource.*(?:409|503)/.test(m.text());
+    if (!expectedRefusal && !/avatar|404|502/.test(m.text())) errors.push(m.text());
+  });
   await page.evaluateOnNewDocument((value) => {
     if (value) localStorage.setItem('uno-lang', value);
     // The window's own language decides the default target, so the harness sets

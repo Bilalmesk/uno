@@ -1,0 +1,39 @@
+name: Exact common-delete pin isolation (proof only)
+on:
+  push:
+    branches: [dot/common-delete-pin-scope-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact old main fails three channel pin controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" 15789bfdeb9bc205d6fbd3f1abc9c0f1187dd296
+          cp internal/store/common_delete_pin_scope_test.go "$RUNNER_TEMP/base/internal/store/"
+          if (cd "$RUNNER_TEMP/base" && go test -count=1 -v ./internal/store -run '^TestCommonDeletePreservesIndependentChannelPins$') >"$RUNNER_TEMP/red.log" 2>&1; then
+            echo "expected named channel pin regression"; exit 1
+          fi
+          cat "$RUNNER_TEMP/red.log"
+          grep -F 'PIN_SCOPE peer=channel:8 got=0 want=1' "$RUNNER_TEMP/red.log"
+          grep -F 'PIN_SCOPE peer=channel:9 got=0 want=130' "$RUNNER_TEMP/red.log"
+          grep -F 'PIN_SCOPE peer=channel:10 got=0 want=2' "$RUNNER_TEMP/red.log"
+          test "$(grep -c 'PIN_SCOPE peer=' "$RUNNER_TEMP/red.log")" -eq 3
+      - name: Exact fixed store and race checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/store/mutations.go internal/store/common_delete_pin_scope_test.go)"
+          go test -count=1 -v ./internal/store -run '^TestCommonDeletePreservesIndependentChannelPins$'
+          go test -race -short -count=1 ./internal/store

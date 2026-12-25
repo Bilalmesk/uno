@@ -515,6 +515,12 @@ const AR = {
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Show message seconds': 'اعرض ثواني الرسائل',
+  'Print the time on every message to the second, on this device only.': 'اطبع وقت كل رسالة بالثواني، على هذا الجهاز فقط.',
+  'Filter stacked marks': 'رشّح العلامات المتراكمة',
+  'Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.': 'اجمع العلامات المتراكمة التي يضعها بعض المرسلين على الحرف، حتى لا تمدّد رسالة واحدة الشاشة كلها. لا يتغيّر النص المخزّن.',
+  'Disable stories': 'أوقف القصص',
+  'Remove the story shelf and the viewer on this device. Nothing changes on Telegram.': 'أزل رفّ القصص وعارضها على هذا الجهاز. لا يتغيّر شيء في تيليجرام.',
   'Active sessions': 'الجلسات النشطة',
   'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
   'Refresh': 'تحديث',
@@ -1187,6 +1193,12 @@ function timeOf(ts) {
   if (!ts) return '';
   const date = new Date(ts * 1000);
   if (!Number.isFinite(date.getTime())) return '';
+  // Seconds on every message is a local reading choice. The chat row and the
+  // bubble both ask here, so the two cannot disagree about the format.
+  if (document.documentElement.hasAttribute('data-message-seconds')) {
+    messageDates.clockSeconds ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return messageDates.clockSeconds.format(date);
+  }
   messageDates.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
   return messageDates.clock.format(date);
 }
@@ -9508,7 +9520,21 @@ function bindPollVotes() {
   });
 }
 
+// A run of stacking marks past three is noise, not a letter: it drags a line
+// taller than the window and makes a chat unreadable. The filter runs on the
+// finished HTML, after entity offsets have been applied, so a removed mark can
+// never shift a link, a mention or a spoiler that was placed by offset.
+const ZALGO_RUN = /([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])\1{3,}/gu;
+function stripZalgo(html) {
+  return html.replace(ZALGO_RUN, (run, mark) => mark.repeat(3));
+}
+
 function renderText(m) {
+  const html = renderTextRaw(m);
+  return document.documentElement.hasAttribute('data-filter-zalgo') ? stripZalgo(html) : html;
+}
+
+function renderTextRaw(m) {
   const text = m.text || '';
   let ents = [];
   try { ents = JSON.parse(m.entities || '[]') || []; } catch (e) { ents = []; }
@@ -19030,7 +19056,7 @@ function syncStoryShelfFolder() {
   const shelf = $('#story-shelf');
   if (!shelf) return;
   const show = !!signedInAccount() && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
   shelf.hidden = !show;
 }
 
@@ -19039,7 +19065,7 @@ function renderStoryShelf() {
   if (!shelf || !rail) return;
   const account = signedInAccount();
   const show = !!account && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === account && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === account && storiesState.peers.length > 0;
   shelf.hidden = !show;
   if (!show) {
     if (rail.childElementCount) rail.replaceChildren();
@@ -19204,7 +19230,14 @@ function storyErrorMessage(err, fallback) {
   return fallback;
 }
 
+// Stories can be turned off on this device: the shelf is not drawn and nothing
+// opens the viewer, so the switch removes the feature rather than hiding it.
+function storiesDisabled() {
+  return document.documentElement.hasAttribute('data-no-stories');
+}
+
 function openStoryViewer(peerKey, storyID, { ghost = false, launcherKey = peerKey } = {}) {
+  if (storiesDisabled()) return;
   if (storyViewer || storyPrompt) return;
   const account = signedInAccount(), scope = chatMenuScope();
   if (!account || !scope || accountView.changing || state.status?.state !== 'ready') return;
@@ -20686,6 +20719,30 @@ function bindApp() {
       localStorage.setItem(profileKey('uno-streamer-mode'), streamerMode.checked ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
   });
+  // Three more local looks, each one attribute on the root element so the
+  // drawing code reads a single place. Off until asked for, remembered per
+  // profile, and each one is proved by test/ui/general-switches.js.
+  // after() repaints what the switch changes. A switch that only sets an
+  // attribute leaves the chat on screen in the old shape until something else
+  // happens to redraw it, which reads as a switch that does nothing.
+  function localSwitch(element, attribute, key, after) {
+    if (!element) return;
+    let on = false;
+    try { on = localStorage.getItem(profileKey(key)) === '1'; } catch (e) { /* off stands */ }
+    const apply = (value) => {
+      document.documentElement.toggleAttribute(attribute, value);
+      element.checked = value;
+    };
+    apply(on);
+    element.addEventListener('change', () => {
+      apply(element.checked);
+      try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
+      if (after) after();
+    });
+  }
+  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => renderMessages());
+  localSwitch($('#filter-zalgo'), 'data-filter-zalgo', 'uno-filter-zalgo', () => renderMessages());
+  localSwitch($('#no-stories'), 'data-no-stories', 'uno-no-stories', () => renderStoryShelf());
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.

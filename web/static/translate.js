@@ -145,7 +145,14 @@ window.createTranslate = function createTranslate(deps) {
     back.textContent = t('Show original');
     back.addEventListener('click', (event) => {
       if (!event.isTrusted || state.bar !== bar) return;
+      const restoreFocus = document.activeElement === back && current(state);
       dispose(state);
+      // Explicit keyboard return to the original must not lose the reader's
+      // place. Generic retirement never steals focus from a new view.
+      if (restoreFocus && state.row.isConnected && document.activeElement === document.body) {
+        state.row.tabIndex = -1;
+        state.row.focus({ preventScroll: true });
+      }
     });
     const picker = document.createElement('select');
     picker.className = 'translate-target';

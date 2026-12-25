@@ -16,11 +16,11 @@ import (
 //
 // The rules, in the order they decide:
 //   - a min object carries no rights at all: unknown.
-//   - creator, or an admin with post_messages, may post in either kind.
 //   - a channel the account left: no, whatever rights the object still carries.
+//   - creator, or an admin with post_messages, may post in either kind.
 //   - in a megagroup, banned_rights.send_messages means the opposite of its
 //     name - set means this account may not send - and until_date bounds it.
-//     With no personal rights, default_banned_rights decides the same way.
+//     Evaluate default_banned_rights as well; a text-only ban cannot mask an outright denial.
 //   - a broadcast channel that reached this point has no post_messages, so: no.
 //
 // The answer is the store's own three-valued posting capability: nil is
@@ -48,26 +48,17 @@ func canPostFrom(c *tg.Channel, now time.Time) *bool {
 		return canPostAnswer(true)
 	}
 	if c.Megagroup {
-		// A personal denial that has run out does not cancel a default one, so
-		// both are read rather than chained.
-		if banned, ok := c.GetBannedRights(); ok && !restrictionExpired(banned.UntilDate, now) {
-			if banned.SendMessages {
-				return canPostAnswer(false)
-			}
-			if banned.SendPlain {
-				// Text is refused here, media is not. The composer stays: a
-				// field that may fail once beats a wrong "you cannot post".
-				return canPostAnswer(true)
-			}
+		// Check both outright send denials before deciding that the composer
+		// remains useful. A plain-text-only restriction on either source does
+		// not authorize sending over an outright denial on the other.
+		if banned, ok := c.GetBannedRights(); ok && !restrictionExpired(banned.UntilDate, now) && banned.SendMessages {
+			return canPostAnswer(false)
 		}
-		if d, ok := c.GetDefaultBannedRights(); ok && !restrictionExpired(d.UntilDate, now) {
-			if d.SendMessages {
-				return canPostAnswer(false)
-			}
-			if d.SendPlain {
-				return canPostAnswer(true)
-			}
+		if banned, ok := c.GetDefaultBannedRights(); ok && !restrictionExpired(banned.UntilDate, now) && banned.SendMessages {
+			return canPostAnswer(false)
 		}
+		// A text-only ban leaves media controls useful. Telegram still makes
+		// the authoritative mode-specific decision when a message is sent.
 		return canPostAnswer(true)
 	}
 	return canPostAnswer(false)

@@ -9238,8 +9238,14 @@ function deletedMarkIcon() {
     + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
 }
 
+// What the bubble carries, decided here and reported to the caller: the rules
+// that used to ask a rendered bubble whether it contained a card, a dice, a poll
+// or a document now read a class this function sets while it draws the same
+// thing. One decision, one place, so the class and the markup cannot disagree.
 function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   let html = '';
+  const cls = [];
+  const rowCls = [];
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
   let after = '';
@@ -9258,6 +9264,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   const missing = Boolean(m.media_kind) && !['photo', 'sticker', 'gif'].includes(m.media_kind) &&
     mediaInfoOf(m).missing === true;
   if (missing) {
+    cls.push(' has-card');
     html += missingMediaHTML(m.media_kind);
   } else if (m.media_kind === 'gif') {
     html += animationHTML(m, 'GIF');
@@ -9269,6 +9276,11 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     cinemaPhoto = m.media_kind === 'photo' && hasCaption && !m.ttl && !m.deleted &&
       m.noforwards !== 'protected' && !m.pending && !m.failed && !geometry.grouped_id && !geometry.missing &&
       Number.isSafeInteger(geometry.w) && Number.isSafeInteger(geometry.h) && geometry.w > 0 && geometry.h > geometry.w;
+    if (m.media_kind === 'photo') cls.push(' has-photo');
+    if (cinemaPhoto) {
+      cls.push(' has-cinema');
+      rowCls.push(' has-cinema');
+    }
     if (cinemaPhoto) html += '<div class="cinema-photo"><div class="cinema-photo-layout">';
     html += inlineImage(m, m.media_kind);
     if (cinemaPhoto) html += '<div class="cinema-photo-copy">';
@@ -9297,6 +9309,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       // not a fact anyone reads. A track keeps its name, its size and its length.
       const facts = voice ? length : sub;
       const bars = voice ? waveSpan(peaks, false) : '';
+      cls.push(' has-wide');
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
           data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${facts ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
@@ -9308,6 +9321,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     } else {
       const action = m.media_kind === 'round' ? t('Play video message') : t('Play video');
       const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;
+      if (portrait) cls.push(' is-portrait');
       const save = videoSaveControl(m);
       html += `<div class="video-surface${portrait ? ' is-portrait' : ''}">
         <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
@@ -9322,6 +9336,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     }
   } else if (m.media_kind === 'service') {
     const info = mediaInfoOf(m);
+    cls.push(' has-card');
     if (typeof info.name === 'string' && info.kind === 'service' &&
         (info.call_direction || info.call_reason || info.video)) {
       html += callCardHTML(info);
@@ -9329,14 +9344,20 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       html += serviceCardHTML(typeof info.name === 'string' ? info.name : 'other');
     }
   } else if (m.media_kind === 'page') {
-    after = pagePreviewHTML(m);
+    const preview = pagePreviewHTML(m);
+    after = preview.html;
+    // A pending preview and an address-only caption keep their own shape: the
+    // rule this feeds gives a card a minimum width so its text is not a column.
+    if (preview.card) cls.push(' has-preview');
   } else if (m.media_kind === 'dice') {
+    cls.push(' has-dice');
     const { game, value, rolling, result } = dicePresentation(m);
     html += `<div class="dice-surface" role="img" aria-label="${esc(t(game.label) + ' · ' + result)}">
       <span class="dice-face"${rolling ? ' data-rolling="true"' : ''}>${game.faces(value)}</span>
       <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
     </div>`;
   } else if (m.media_kind === 'poll' && pollInfoOf(m)) {
+    cls.push(' has-poll');
     html += pollCardHTML(m, m.peer_key);
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
@@ -9350,6 +9371,10 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     const label = t(Object.hasOwn(labels, m.media_kind) ? labels[m.media_kind] : 'Unsupported attachment');
     const name = m.media_kind !== 'unsupported' && typeof info.name === 'string' && info.name.trim() ? info.name : label;
     const isDocument = m.media_kind === 'file';
+    if (isDocument) {
+      cls.push(' has-document');
+      rowCls.push(' has-document');
+    }
     const extension = isDocument && name.match(/\.([a-z0-9]{1,6})$/i)?.[1].toUpperCase();
     const size = Number.isFinite(info.size) && info.size > 0 ? bytes(info.size) : '';
     const facts = [[extension || (name !== label ? label : ''), extension ? 'ltr' : 'auto'],
@@ -9392,7 +9417,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   if (cinemaPhoto) html += '</div></div></div>';
   html += after;
   if (!timeOverlaid && !keyboard) html += bubbleTime(m);
-  return html;
+  return { html, cls: cls.join(''), rowCls: rowCls.join('') };
 }
 
 // The picture's box is laid out from the page's own proportions before a byte
@@ -9422,7 +9447,7 @@ function pagePreviewHTML(m) {
     // A preview Telegram is still generating is a loading state, not a
     // message that lost something: the real preview replaces it when it lands.
     // It carries no address yet, so there is nothing to press.
-    return `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`;
+    return { html: `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`, card: false };
   }
   // The core sends the page's facts flat, the way it sends a photo's; a nested
   // shape is read too so a card is never empty because two halves of this
@@ -9445,7 +9470,7 @@ function pagePreviewHTML(m) {
   const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
     (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
     (description ? `<span class="page-desc">${esc(description)}</span>` : '');
-  if (!lines) return '';
+  if (!lines) return { html: '', card: false };
   // A page with a picture, a title or a line about it is a card. A page that
   // is only an address is a caption: a bordered box with one word in it reads
   // as a card that failed to load.
@@ -9453,7 +9478,7 @@ function pagePreviewHTML(m) {
   const name = sole ? 'page-preview page-sole' : 'page-preview';
   const href = safeHref(url);
   const open = href ? messageLinkTag(href, name) : `<div class="${name}">`;
-  return `${open}${media}<span class="page-body">${lines}</span>${href ? '</a>' : '</div>'}`;
+  return { html: `${open}${media}<span class="page-body">${lines}</span>${href ? '</a>' : '</div>'}`, card: !sole };
 }
 
 // linkHost is the readable part of a link preview's address, or empty when the
@@ -10727,15 +10752,17 @@ function messageMarkup(m, ctx) {
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup ? peerTitle(sender) : '';
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
-    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+    const bubble = bubbleContent(m, keyboard);
+    const selectable = state.selectMode && selectableMessage(m);
+    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}${m.deleted ? ' kept-deletion' : ''}${bubble.rowCls}${m.reply_to ? ' has-wide' : ''}${selectable ? ' selectable' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
-      <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
+      <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}${m.reply_to ? ' has-quote' : ''}${bubble.cls}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
         ${m.hidden ? `<span class="hidden-here-label">${esc(t('Hidden on this device'))}</span>` : ''}
         ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
-        ${bubbleContent(m, keyboard)}
+        ${bubble.html}
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
@@ -10884,6 +10911,7 @@ function renderMessages(forceFrom) {
   }
   translator?.retire?.();
   box.innerHTML = olderHistoryControls() + html;
+  paintMessageListState();
   paintOlderHistoryControl();
   hydrateAvatars(box);
   hydrateImages(box);
@@ -11160,6 +11188,7 @@ function paintJumpVisibility() {
   const jump = $('#jump');
   if (!jump) return;
   jump.hidden = !jumpShouldShow();
+  paintJumpRow();
   if (!jump.hidden) paintJumpCount();
 }
 
@@ -12065,6 +12094,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       // exactly where the bubble would otherwise stay hidden.
       if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) {
         $('#jump').hidden = false;
+        paintJumpRow();
         paintJumpCount();
       }
     }
@@ -12336,6 +12366,7 @@ function appendMessage(msg, edited = false) {
   if (!state.messages.length) {
     if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
     $('#bot-intro')?.remove();
+    paintMessageListState();
   }
   const box = $('#messages');
   const atBottom = nearHistoryEnd(box);
@@ -12441,6 +12472,32 @@ function loadBotIntro() {
     view.info = intro;
     renderMessages();
   }).catch(() => { /* A failed live check is not proof that the bot is new. */ });
+}
+
+// The composer hides by a sibling selector, so the state that rule reads is
+// written here, from what was actually rendered. It used to be a :has() on
+// .chat-pane, which asked the engine to search the whole message list on every
+// style invalidation; this costs one lookup per render instead.
+// The row around the jump button is a flex container, so [hidden] on the button
+// does not collapse it: the row is hidden from the same fact, written once.
+function paintJumpRow() {
+  const jump = $('#jump');
+  const row = jump && jump.closest('.jump-row');
+  if (row) row.classList.toggle('empty', jump.hidden);
+}
+
+function paintMessageListState() {
+  const box = $('#messages');
+  if (!box) return;
+  // The attribute has to be absent, not empty: the rule is an attribute
+  // presence test, and data-bot-intro="" would match it.
+  if (box.querySelector('#bot-intro')) box.dataset.botIntro = '1';
+  else delete box.dataset.botIntro;
+  // An empty chat centres its state line. That used to be asked of the list as
+  // "contains a state line and no rows"; it is a fact this render already knows,
+  // so it is written here rather than searched for on every invalidation.
+  box.classList.toggle('hit-empty-state',
+    Boolean(box.querySelector(':scope > .hit-empty')) && !box.querySelector('.msg'));
 }
 
 function botIntroMarkup() {
@@ -21236,7 +21293,7 @@ function bindApp() {
     // walking up asks for older messages like any other chat, and the bar
     // stays until the bottom is reached or Back to latest is chosen.
     if (state.searchTarget && !(unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
-      $('#jump').hidden = true; scanVisibleUnread(); return;
+      $('#jump').hidden = true; paintJumpRow(); scanVisibleUnread(); return;
     }
     const box = $('#messages');
     if (box.scrollTop < HISTORY_EDGE) loadOlder();

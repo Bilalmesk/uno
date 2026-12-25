@@ -369,8 +369,12 @@ async function open(browser, port, lang) {
     check('the chat remembers the language', remembered.length === 1 && /user:1=ar$/.test(remembered[0]), remembered.join(','));
 
     // 7. A refusal from the core is its own sentence and leaves the words alone.
-    await page.click('.msg[data-id="601"] .translate-back');
+    await page.focus('.msg[data-id="601"] .translate-back');
+    await page.keyboard.press('Enter');
     await sleep(300);
+    check('English Show original returns keyboard focus to the row',
+      (await bubbleText(page, 601)) === ORIGINAL && (await bar(page, 601)) === null &&
+      await page.evaluate(() => document.activeElement.closest('.msg')?.dataset.id === '601'));
     state.fail = 'Telegram will not translate for this account right now.';
     state.status = 502;
     await openMenu(page, 601);
@@ -444,8 +448,12 @@ async function open(browser, port, lang) {
     const arBar = await bar(ar.page, 601);
     check('the Arabic bar is Arabic', arBar && arBar.note.startsWith('مترجمة إلى') && arBar.back === 'إظهار الأصل',
       arBar ? `${arBar.note} / ${arBar.back}` : 'no bar');
-    await ar.page.click('.msg[data-id="601"] .translate-back');
+    await ar.page.focus('.msg[data-id="601"] .translate-back');
+    await ar.page.keyboard.press('Enter');
     await sleep(250);
+    check('Arabic Show original returns keyboard focus to the row',
+      (await bubbleText(ar.page, 601)) === ORIGINAL && (await bar(ar.page, 601)) === null &&
+      await ar.page.evaluate(() => document.activeElement.closest('.msg')?.dataset.id === '601'));
     const arabicFailures = [
       ['Telegram will not translate for this account right now.', 502, 'الترجمة غير متاحة لهذا الحساب على تيليغرام حاليًا.'],
       ['Could not confirm the original message for translation.', 409, 'تعذّر التحقق من الرسالة الأصلية لترجمتها.'],

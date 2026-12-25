@@ -4187,3 +4187,11 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 
 /* Two buttons that act on the proxy form rather than on a single value. */
 .proxy-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+/* At phone widths the composer row cannot hold a sixth control without
+   squeezing the field below a usable width, so the effect button and its chip
+   step out of the row there. The feature is unchanged; the row is. */
+@media (max-width: 419px) {
+  #btn-effect,
+  #effect-chip { display: none; }
+}

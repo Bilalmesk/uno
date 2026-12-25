@@ -1,0 +1,37 @@
+name: Cold-start proxy repair status (proof only)
+on:
+  push:
+    branches: [dot/proxy-repair-start-proof]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Actual configured Manager cold-start proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "d81a9e939a1a922f59e105d0f3f32acb461b7dff"
+          test "$(git rev-parse HEAD^^)" = "b4edbad9953c3ceb94eae6b93e463e5bc089e20d"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/proxy-repair-start-proof.yml"
+          go test -race -count=1 -v ./internal/tg -run 'TestProxyRepair(ColdStart|Status)'
+          gofmt -d internal/tg/manager.go internal/tg/proxy_start_test.go
+          test -z "$(gofmt -l internal/tg/manager.go internal/tg/proxy_start_test.go)"
+          git show HEAD^^:internal/tg/manager.go > internal/tg/manager.go
+          set +e
+          go test -race -count=1 -v ./internal/tg -run '^TestProxyRepairColdStart' > /tmp/proxy-start-red.log 2>&1
+          red=$?
+          set -e
+          cat /tmp/proxy-start-red.log
+          test "$red" = 1
+          test "$(grep -c 'offline repair not reachable after Start' /tmp/proxy-start-red.log)" = 3
+          grep 'ProxyRepair:false' /tmp/proxy-start-red.log

@@ -427,6 +427,9 @@ run node test/ui/scrollbars.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/client-identity.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/proxy-settings.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/message-effect.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 # Message typography: a local bubble typeface and text size (13-18 px), code
 # keeps its monospace face, the composer and chat list are untouched.
@@ -575,6 +578,14 @@ run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
+# Self-contained: the translator. Telegram's own service is the free one, so the
+# harness drives the action, the words replaced in place, the way back, the
+# language a chat keeps, and the refusal the core sends.
+run node test/ui/translate.js
+# Self-contained: the message shot. The action, the window, every option and
+# every theme, read back from the canvas the window is showing rather than
+# from a flag, because the canvas is the picture that gets sent.
+run node test/ui/message-shot.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/message-tools.js
 # Self-contained: emoji shortcodes in the composer, including the three colons
@@ -673,6 +684,11 @@ run node test/ui/mixed-direction.js
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.
 run node test/ui/chat-row-legibility.js
+# Reset settings puts the preferences back and leaves the chats, files and sign-in alone.
+start_fixture 8960 || exit 1
+run node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Self-contained: the chat header shows live typing for a group or supergroup
 # that was already typing before it was opened, and Saved Messages never does.
 run node test/ui/typing-header.js
@@ -689,9 +705,9 @@ start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
 stop_fixture
 
-# Reset settings puts the preferences back and leaves the chats, files and sign-in alone.
+# Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
 start_fixture 8960 || exit 1
-run node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
+run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

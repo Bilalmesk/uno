@@ -215,6 +215,14 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Creator:     c.Creator,
 		JoinRequest: c.JoinRequest,
 	}
+	// A min channel does not carry authoritative account admin rights. A
+	// complete channel replaces the previous grant, including a missing
+	// admin_rights field (revocation). Only broadcast posting is modeled.
+	if !c.Min {
+		rights, hasRights := c.GetAdminRights()
+		canPost := c.Broadcast && !c.Left && (c.Creator || (hasRights && rights.PostMessages))
+		p.BroadcastPost = &canPost
+	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:
 		if ph != nil {
@@ -228,12 +236,14 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 }
 
 func peerFromForbidden(c *tg.ChannelForbidden) store.Peer {
+	canPost := false
 	return store.Peer{
-		Key:        fmt.Sprintf("channel:%d", c.ID),
-		Kind:       store.KindChannel,
-		ID:         c.ID,
-		AccessHash: c.AccessHash,
-		Title:      c.Title,
+		Key:           fmt.Sprintf("channel:%d", c.ID),
+		Kind:          store.KindChannel,
+		ID:            c.ID,
+		AccessHash:    c.AccessHash,
+		Title:         c.Title,
+		BroadcastPost: &canPost,
 	}
 }
 
@@ -1823,8 +1833,15 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 // SendText sends a message and returns the cached copy. A silent send asks
 // Telegram to deliver the message silently; whether the other side is actually
 // quiet is Telegram's to decide and is not verified here.
-func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool, entities []TextEntity) (store.Message, error) {
+//
+// effect is the id of a message effect to play on the receiving side, or 0 for
+// none. It is checked before anything is sent, so a bad id never reaches the
+// wire attached to a message that would otherwise have been fine.
+func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool, entities []TextEntity, effect int64) (store.Message, error) {
 	if err := ValidMessageText(text); err != nil {
+		return store.Message{}, err
+	}
+	if err := checkEffect(effect); err != nil {
 		return store.Message{}, err
 	}
 	// Refused before anything is sent: a span that does not fit the text would
@@ -1842,7 +1859,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	}
 	randomID := m.beginStandInSend()
 	defer m.endStandInSend(randomID)
-	req := sendTextRequest(ip, text, replyTo, randomID, silent, styled)
+	req := sendTextRequest(ip, text, replyTo, randomID, silent, styled, effect)
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {
 		return store.Message{}, err
@@ -1871,7 +1888,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 // so the flags that decide how the message lands - the reply it answers and
 // whether it arrives without a sound - can be checked without a Telegram
 // connection.
-func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool, entities []tg.MessageEntityClass) *tg.MessagesSendMessageRequest {
+func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool, entities []tg.MessageEntityClass, effect int64) *tg.MessagesSendMessageRequest {
 	req := &tg.MessagesSendMessageRequest{
 		Peer:     peer,
 		Message:  text,
@@ -1887,6 +1904,11 @@ func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID 
 	}
 	if silent {
 		req.SetSilent(true)
+	}
+	// Only a real id is set: the field is conditional, and setting a zero would
+	// put an effect block on the wire that names no effect.
+	if effect != 0 {
+		req.SetEffect(effect)
 	}
 	return req
 }
@@ -2803,7 +2825,46 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		if dropped {
 			// The reader removed this message here before Telegram's copy
 			// arrived. Storing the copy would put back what they deleted, so it
-			// is dropped and nothing is published.
+			// is dropped and nothing is published - unless keeping deleted
+			// messages is on. Then the copy is the only place this message's own
+			// id, text and media can still live: the stand-in row is gone. It is
+			// stored and marked deleted instead, which is the row the delete path
+			// keeps, arriving by the other door. The removal is spent only once
+			// that write has committed, so a failure here leaves nothing on screen
+			// and the copy that is delivered again reaches this branch rather than
+			// landing as an ordinary message.
+			if !m.Keep().KeepDeleted {
+				if err := m.finishStandInDrop(key, msg.ID); err != nil {
+					return err
+				}
+				return nil
+			}
+			sm := m.messageForCache(key, msg)
+			sm.Deleted = true
+			sm.DeletedAt = time.Now().Unix()
+			removed, err := m.st.UpsertMessageWithRemoval(sm)
+			if err != nil {
+				return err
+			}
+			if err := m.finishStandInDrop(key, msg.ID); err != nil {
+				return err
+			}
+			if removed {
+				// A timed or auto-deleting message is never kept, and the store
+				// removed the row rather than marking it. Nothing to draw.
+				return nil
+			}
+			row, err := m.st.GetMessage(key, msg.ID)
+			if err != nil {
+				return err
+			}
+			received := time.Now()
+			m.hub.Publish(Event{Type: "message", Data: map[string]any{
+				"peer_key":    key,
+				"message":     row,
+				"received_at": received.UnixMilli(),
+				"lag_ms":      received.UnixMilli() - int64(msg.Date)*1000,
+			}})
 			return nil
 		}
 	}

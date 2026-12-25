@@ -89,6 +89,29 @@ const puppeteer = require('puppeteer-core');
       return row.top < box.bottom && row.bottom > box.top;
     });
 
+    // Appending a tall message should follow a reader at the end, but never
+    // pull a reader out of history. Test both sides of the paging threshold.
+    const edge = await page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      const jump = document.querySelector('#jump');
+      const seed = state.messages.at(-1);
+      const append = id => appendMessage({ ...seed, msg_id: id, text: 'A tall arrival. '.repeat(80) });
+      const scroll = gap => {
+        box.scrollTop = box.scrollHeight - box.clientHeight - gap;
+        box.dispatchEvent(new Event('scroll'));
+        return !jump.hidden;
+      };
+      scroll(0);
+      append(5001);
+      const gap = box.scrollHeight - box.clientHeight - box.scrollTop;
+      const near = scroll(159);
+      const atEdge = scroll(160);
+      const top = box.scrollTop;
+      append(5002);
+      return { gap, near, atEdge, stayed: box.scrollTop === top };
+    });
+    assert.deepEqual(edge, { gap: 0, near: false, atEdge: true, stayed: true });
+
     // At an ordinary window edge in a large loaded history, draw only the
     // next contiguous page and preserve the visible anchor. The explicit
     // Latest button is the separate, bounded way to jump over those pages.

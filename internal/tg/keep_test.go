@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"uno/internal/store"
@@ -338,5 +340,257 @@ func TestCommonDeleteWithoutKeepRemovesOnlyTheAffectedCachedMessage(t *testing.T
 	hits, err := st.Search("collision fixture", 10)
 	if err != nil || len(hits) != 1 || hits[0].PeerKey != "channel:9" {
 		t.Fatalf("search after deletion = %+v, %v; want only the channel copy", hits, err)
+	}
+}
+
+// A message deleted in the seconds before Telegram confirms its id is the case
+// people actually hit: they send, regret it, and delete. Keeping deleted
+// messages promises the row survives, so it has to survive here too.
+func TestStandInRemovedBeforeItsIDIsKeptWhenKeeping(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	sm := m.standInMessage(key, 4242, "said then unsaid", "", "", 0)
+	if err := m.removeStandInHere(key, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, sm.MsgID); err == nil {
+		t.Fatal("the stand-in row survived its removal")
+	}
+	// The id arrives after the removal, which upgrades the id-less marker to the
+	// exact id: without that the copy could not be suppressed at all, and this
+	// branch is never reached. That upgrade is #601's work, not this change's.
+	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: 4242, ID: 900}); err != nil {
+		t.Fatal(err)
+	}
+	// Telegram's copy arrives afterwards, carrying the id the stand-in never had.
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 900, Date: int(time.Now().Unix()), Out: true, Message: "said then unsaid"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 900)
+	if err != nil {
+		t.Fatalf("the copy was dropped and the message is gone: %v", err)
+	}
+	if !got.Deleted {
+		t.Fatalf("the kept copy is not marked deleted: %+v", got)
+	}
+	if got.Text != "said then unsaid" {
+		t.Fatalf("text = %q", got.Text)
+	}
+}
+
+// Keeping off: the copy is dropped exactly as before, and the message stays
+// gone.
+func TestStandInRemovedBeforeItsIDIsDroppedWithoutKeeping(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "user:8"
+	sm := m.standInMessage(key, 4343, "said then unsaid", "", "", 0)
+	if err := m.removeStandInHere(key, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: 4343, ID: 901}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 901, Date: int(time.Now().Unix()), Out: true, Message: "said then unsaid"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, 901); err == nil {
+		t.Fatal("the copy was stored with keeping off")
+	}
+}
+
+// The other order: the id arrives first, the stand-in is replaced by the real
+// row, and the delete then arrives against that row. Keeping has to be
+// consulted on the row that exists, not on the stand-in that no longer does.
+func TestDeleteAfterTheIDArrivesKeepsTheRealRow(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	sm := m.standInMessage(key, 4444, "said then unsaid", "", "", 0)
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 902, Date: int(time.Now().Unix()), Out: true, Message: "said then unsaid"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, sm.MsgID); err == nil {
+		t.Fatal("the stand-in row was not replaced by the real copy")
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{902}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 902)
+	if err != nil {
+		t.Fatalf("the real row was not kept: %v", err)
+	}
+	if !got.Deleted || got.Text != "said then unsaid" {
+		t.Fatalf("row = %+v", got)
+	}
+}
+
+// keepManagerAt is keepManager with the database path kept, so a test can open a
+// second connection and make one write fail on purpose.
+func keepManagerAt(t *testing.T) (*Manager, *store.Store, string) {
+	t.Helper()
+	path := t.TempDir() + "/uno.db"
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return &Manager{st: st, hub: NewHub()}, st, path
+}
+
+// refuseTheCopy makes the store reject the row for one message id, the way a
+// failing disk or a constraint would. It returns the call that lifts the fault.
+func refuseTheCopy(t *testing.T, path string, msgID int) func() {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(fmt.Sprintf(`CREATE TRIGGER stand_in_keep_fault BEFORE INSERT ON messages
+WHEN NEW.msg_id = %d BEGIN SELECT RAISE(ABORT, 'keep fault'); END;`, msgID)); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if _, err := db.Exec(`DROP TRIGGER stand_in_keep_fault`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// removedBeforeItsID sets up the case the keep branch answers: a send the reader
+// removed here, whose exact id only arrives afterwards, and returns the copy
+// Telegram would deliver next.
+func removedBeforeItsID(t *testing.T, m *Manager, randomID int64, msgID int, text string) *tg.Message {
+	t.Helper()
+	const key = "user:8"
+	sm := m.standInMessage(key, randomID, text, "", "", 0)
+	if err := m.removeStandInHere(key, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: msgID}); err != nil {
+		t.Fatal(err)
+	}
+	return &tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: msgID, Date: int(time.Now().Unix()), Out: true, Message: text}
+}
+
+// A keep that cannot be written leaves nothing on the screen and nothing spent:
+// the row never lands, and the removal is still there for the copy that comes
+// again. This is the case a green suite missed, because it only ever ran the
+// write that succeeds.
+func TestAFailedKeepLeavesNoRowAndKeepsTheRemoval(t *testing.T) {
+	m, st, path := keepManagerAt(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5151, 910, "said then unsaid")
+	lift := refuseTheCopy(t, path, 910)
+
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err == nil {
+		t.Fatal("a keep the store refused was reported as delivered")
+	}
+	if _, err := st.GetMessage(key, 910); err == nil {
+		t.Fatal("a failed keep left an ordinary visible row behind")
+	}
+	pending, err := st.HasStandInRemoval(key, 910)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pending {
+		t.Fatal("the removal was spent by a write that never committed")
+	}
+	lift()
+}
+
+// The copy that comes after a failed keep is kept, not stored as an ordinary
+// message: the removal survived the failure, so the branch is reached again.
+func TestARetryAfterAFailedKeepEndsWithTheKeptRow(t *testing.T) {
+	m, st, path := keepManagerAt(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5252, 911, "said then unsaid")
+	lift := refuseTheCopy(t, path, 911)
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err == nil {
+		t.Fatal("a keep the store refused was reported as delivered")
+	}
+	lift()
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 911)
+	if err != nil {
+		t.Fatalf("the retry did not keep the message: %v", err)
+	}
+	if !got.Deleted || got.DeletedAt == 0 {
+		t.Fatalf("the retried copy is not marked deleted: %+v", got)
+	}
+	if got.Text != "said then unsaid" {
+		t.Fatalf("text = %q", got.Text)
+	}
+}
+
+// The removal is spent after the keep commits, not before it: once the row is
+// kept, nothing is left for the next copy to match, and the kept row stays
+// marked when that copy arrives anyway.
+func TestTheRemovalIsSpentOnlyAfterTheKeepCommits(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5353, 912, "said then unsaid")
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.HasStandInRemoval(key, 912)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending {
+		t.Fatal("the removal is still there after the keep committed")
+	}
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 912)
+	if err != nil || !got.Deleted {
+		t.Fatalf("the second copy un-kept the row: %+v, %v", got, err)
+	}
+}
+
+// An expiring message is never kept, by this door as by the delete path: the
+// row is removed rather than marked, and nothing is drawn.
+func TestAnExpiringCopyIsNotKeptByTheStandInPath(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5454, 913, "burns")
+	copyMsg.TTLPeriod = 60
+	events, cancel := m.hub.Subscribe()
+	defer cancel()
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, 913); err == nil {
+		t.Fatal("an expiring copy was kept")
+	}
+	select {
+	case ev := <-events:
+		if ev.Type == "message" {
+			t.Fatalf("an expiring copy was drawn: %+v", ev)
+		}
+	default:
 	}
 }

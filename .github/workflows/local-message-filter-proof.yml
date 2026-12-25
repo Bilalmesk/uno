@@ -1,0 +1,42 @@
+name: Local display filter evaluator (proof only)
+on:
+  push:
+    branches: [dot/local-message-filter-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact scoped filter, bounded regex and red controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -v ./internal/messagefilter
+          go vet ./internal/messagefilter
+          go test -run '^$' -bench '^BenchmarkFilterLoadedWindow$' -benchtime=200ms -count=3 ./internal/messagefilter
+          cp internal/messagefilter/filter.go "$RUNNER_TEMP/filter.go"
+          sed -i 's/m.scoped\[c.Peer\]/m.scoped["user:9"]/' internal/messagefilter/filter.go
+          if go test -count=1 -v ./internal/messagefilter -run '^TestScopedAndSharedFilters/other_peer$' >"$RUNNER_TEMP/scope.log" 2>&1; then echo 'cross-chat mutation escaped'; exit 1; fi
+          cat "$RUNNER_TEMP/scope.log"
+          grep -F 'Hidden:true RuleID:local' "$RUNNER_TEMP/scope.log"
+          cp "$RUNNER_TEMP/filter.go" internal/messagefilter/filter.go
+          sed -i 's/!c.VisibleComplete || //' internal/messagefilter/filter.go
+          if go test -count=1 -v ./internal/messagefilter -run '^TestFiltersLeaveIneligibleAndIncompleteRowsVisible/hidden_or_incomplete$' >"$RUNNER_TEMP/hidden.log" 2>&1; then echo 'incomplete input mutation escaped'; exit 1; fi
+          cat "$RUNNER_TEMP/hidden.log"
+          grep -F 'ordinary filter hid incomplete/ineligible row' "$RUNNER_TEMP/hidden.log"
+          cp "$RUNNER_TEMP/filter.go" internal/messagefilter/filter.go
+          sed -i 's/expressionCost(ast) > maxProgram/expressionCost(ast) > maxProgram*1000/' internal/messagefilter/filter.go
+          if go test -count=1 -v ./internal/messagefilter -run '^TestFilterValidationAndBoundedRegex/program_budget$' >"$RUNNER_TEMP/budget.log" 2>&1; then echo 'expanded program mutation escaped'; exit 1; fi
+          cat "$RUNNER_TEMP/budget.log"
+          grep -F 'invalid rule accepted or echoed sensitive text' "$RUNNER_TEMP/budget.log"
+          cp "$RUNNER_TEMP/filter.go" internal/messagefilter/filter.go
+          gofmt -d internal/messagefilter/*.go
+          test -z "$(gofmt -l internal/messagefilter/*.go)"

@@ -4161,3 +4161,29 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .call-controls { display: flex; justify-content: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 #call-start { color: var(--accent-foreground); background: var(--accent); border-color: transparent; }
 #call-end { color: var(--danger); }
+
+/* The message-effect chip sits with the composer's tools, because it is the
+   only thing that says the next send will carry an effect: a chosen effect
+   with nothing on screen would be spent on a message nobody meant to
+   decorate. The picker itself reuses the emoji popup's surface and grid. */
+.effect-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 2px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.effect-chip[hidden] { display: none; }
+.effect-chip:hover { border-color: var(--accent); }
+.effect-chip #effect-chip-emoji { font-size: 15px; line-height: 1; }
+
+/* Two buttons that act on the proxy form rather than on a single value. */
+.proxy-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

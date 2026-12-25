@@ -1,0 +1,72 @@
+name: Translation scope and plain source (proof only)
+on:
+  push:
+    branches: [dot/translation-scope-proof]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Validate exact candidate and Go fixtures
+        run: |
+          test "$(git rev-parse HEAD^)" = "e079b6a53ef02f4d3648ead03a73888030124394"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/translation-scope-proof.yml"
+          go test -race -count=1 -v ./internal/tg ./internal/server -run 'Test(Translate|ScopedTranslation|CachedTranslation)'
+          gofmt -d internal/tg/translate.go internal/tg/translate_test.go internal/server/translate.go internal/server/translate_test.go
+          test -z "$(gofmt -l internal/tg/translate.go internal/tg/translate_test.go internal/server/translate.go internal/server/translate_test.go)"
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Actual Chromium module proof (adapter synthetic, not integrated)
+        run: |
+          test "$(git rev-parse HEAD^)" = "e079b6a53ef02f4d3648ead03a73888030124394"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/translation-scope-proof.yml"
+          node --check web/static/translate.js
+          node --check test/ui/translate.js
+          node <<'JS'
+          const fs = require('fs'), http = require('http'), puppeteer = require('puppeteer-core');
+          const source = fs.readFileSync('web/static/translate.js', 'utf8');
+          const harness = fs.readFileSync('test/ui/translate.js','utf8');
+          const start = harness.indexOf('async function exerciseScopeModule()');
+          const end = harness.indexOf('\n\nasync function open(browser', start);
+          if (start < 0 || end < 0) throw Error('missing exact fixture');
+          const run = new Function('return (' + harness.slice(start, end) + ')')();
+          const variants = [
+            ['baseline', source, null],
+            ['retired-peer mutation', source.replace('bodyOf(state.row) === state.body && state.scope() &&', 'bodyOf(state.row) === state.body &&'), 'crossPeer'],
+            ['language-order mutation', source.replace('current(state) && state.request === request', 'current(state)'), 'latestOnly']
+          ];
+          (async () => {
+            const server = http.createServer((req,res) => { res.writeHead(200, {'Content-Type':'text/html'}); res.end('<!doctype html><body>'); });
+            await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+            const browser = await puppeteer.launch({executablePath:'/usr/bin/google-chrome', headless:'new', args:['--no-sandbox','--disable-dev-shm-usage']});
+            try {
+              for (const [name, code, red] of variants) {
+                if (red && code === source) throw Error('mutation was not applied');
+                const page = await browser.newPage();
+                await page.goto('http://127.0.0.1:' + server.address().port);
+                await page.addScriptTag({content:code});
+                const result = await page.evaluate(run);
+                console.log(name, JSON.stringify(result));
+                if (Object.keys(result).length !== 9 || (red ? result[red] !== false : !Object.values(result).every(Boolean))) throw Error(name + ': expected control not observed');
+                await page.close();
+              }
+            } finally {await browser.close();server.close();}
+          })().catch(err=>{console.error(err);process.exitCode=1;});
+          JS

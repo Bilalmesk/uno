@@ -114,9 +114,20 @@ async function openMenu(page, id) {
   const row = await page.$(`.msg[data-id="${id}"] .bubble`);
   const box = row ? await row.boundingBox() : null;
   if (!box) return false;
-  await page.mouse.click(box.x + Math.min(24, box.width / 2), box.y + Math.min(16, box.height / 2), { button: 'right' });
+  const x = box.x + Math.min(24, box.width / 2), y = box.y + Math.min(16, box.height / 2);
+  const hit = await page.evaluate(({x,y,id}) => {
+    const el = document.elementFromPoint(x,y);
+    const row = document.querySelector('.msg[data-id="'+id+'"]');
+    return {lang:document.documentElement.lang, id, media:row?.querySelector('.bubble')?.className,
+      hit:el?.tagName, classes:typeof el?.className==='string'?el.className:'',
+      excluded:!!el?.closest('a,button,audio,video,input,textarea,select,[contenteditable],img[data-media]'),
+      row:el?.closest('.msg')?.dataset.id||'', collapsed:window.getSelection()?.isCollapsed, x,y};
+  },{x,y,id});
+  await page.mouse.click(x,y,{button:'right'});
   await sleep(250);
-  return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+  const opened = await page.evaluate(() => !document.querySelector('#message-menu').hidden);
+  if (hit.media?.includes('media') || !opened) console.log('TRANSLATE_MENU_HIT '+JSON.stringify({...hit,opened}));
+  return opened;
 }
 
 const menuActions = (page) => page.$$eval('#message-menu [data-message-menu-action]',
@@ -464,7 +475,15 @@ async function open(browser, port, lang) {
             html:body.innerHTML, attachment:selector ? row.querySelector(selector) : null};
           return {html:body.innerHTML, attachment:!!window.savedTranslationFixture.attachment};
         }, candidate.selector);
-        await openMenu(targetPage, 601);
+        if (candidate.kind === 'photo' && process.env.TRANSLATE_MEDIA_MENU === 'keyboard') {
+          await targetPage.$eval('.msg[data-id="601"]', row=>{row.tabIndex=-1;row.focus({preventScroll:true});});
+          await targetPage.keyboard.down('Shift');
+          await targetPage.keyboard.press('F10');
+          await targetPage.keyboard.up('Shift');
+          await sleep(250);
+          console.log('TRANSLATE_MEDIA_KEYBOARD '+locale+' opened='+
+            await targetPage.evaluate(()=>!document.querySelector('#message-menu').hidden));
+        } else await openMenu(targetPage, 601);
         check(locale + ' offers ' + candidate.label, (await menuActions(targetPage)).includes('translate'));
         const before = state.asked.length;
         await targetPage.click('#message-menu [data-message-menu-action="translate"]');

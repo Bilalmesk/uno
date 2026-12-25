@@ -1,0 +1,34 @@
+name: Translate photo-menu hit diagnosis (proof only)
+on:
+  push:
+    branches: [dot/translate-photo-menu-diagnostic]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Record actual original coordinate hit on current candidate and main
+        run: |
+          test "$(git rev-parse HEAD^)" = "61b6720bb29ba78fc7cc375596583dfa3b9a37e5"
+          set +e
+          timeout 180 node test/ui/translate.js >/tmp/candidate-coordinate.log 2>&1
+          candidate=$?
+          echo "CANDIDATE_ORIGINAL_EXIT=$candidate"
+          cat /tmp/candidate-coordinate.log
+          git checkout '76555100d6bd477cabcf16acaac801e892cb6839' -- web/static
+          timeout 180 node test/ui/translate.js >/tmp/main-coordinate.log 2>&1
+          main=$?
+          echo "MAIN_ORIGINAL_EXIT=$main"
+          cat /tmp/main-coordinate.log
+          set -e
+          git checkout HEAD -- web/static
+          TRANSLATE_MEDIA_MENU=keyboard timeout 180 node test/ui/translate.js

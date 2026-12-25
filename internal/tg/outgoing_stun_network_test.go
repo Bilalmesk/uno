@@ -2,7 +2,6 @@ package tg
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"math/big"
 	"net"
@@ -13,6 +12,8 @@ import (
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/tg"
+
+	"uno/internal/remote/calls"
 )
 
 // RFC 3526 test prime; all MTProto RPCs are in-process fixtures.
@@ -123,57 +124,54 @@ func TestOutgoingRealPathSTUNNetwork(t *testing.T) {
 	}
 	exp := new(big.Int).Lsh(big.NewInt(1), 2040)
 	gb := new(big.Int).Exp(big.NewInt(2), exp, prime).FillBytes(make([]byte, 256))
-	for _, video := range []bool{false, true} {
-		name := "voice-empty"
-		var endpoints []tg.PhoneConnectionClass
-		if video {
-			name = "video-issued-unreachable"
-			endpoints = []tg.PhoneConnectionClass{&tg.PhoneConnectionWebrtc{Stun: true, IP: "192.0.2.10", Port: port}}
-		}
-		t.Run(name, func(t *testing.T) {
+	// Relay-only: an endpoint list with no turn entry has no path that keeps the
+	// address private, so the call is refused before ICE and nothing is sent to
+	// the direct endpoint it was offered. This is the property the product claim
+	// rests on, and it is measured from outside the process, not from a log line.
+	cases := []struct {
+		name      string
+		endpoints []tg.PhoneConnectionClass
+	}{
+		{name: "voice-no-endpoints"},
+		{name: "voice-stun-only", endpoints: []tg.PhoneConnectionClass{
+			&tg.PhoneConnectionWebrtc{Stun: true, IP: "192.0.2.10", Port: port}}},
+		{name: "voice-reflector-only", endpoints: []tg.PhoneConnectionClass{
+			&tg.PhoneConnection{IP: "192.0.2.10", Port: port, PeerTag: []byte{1, 2, 3, 4}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 			defer cancel()
-			c := &outgoingCall{id: "fixture", account: "42", ctx: ctx, stop: cancel, hub: NewHub(), user: tg.InputUser{UserID: 8}, video: video}
+			c := &outgoingCall{id: "fixture", account: "42", ctx: ctx, stop: cancel, hub: NewHub(), user: tg.InputUser{UserID: 8}}
 			m := &Manager{outgoing: c}
-			f := &stunCallFixture{manager: m, call: c, endpoints: endpoints, prime: prime.Bytes(), gb: gb}
+			f := &stunCallFixture{manager: m, call: c, endpoints: tc.endpoints, prime: prime.Bytes(), gb: gb}
 			c.rpc = f
 			// Same constructor and Request/Invoke/Handle path as actual Manager.
 			// Only the account RPC and remote peer are fixtures; ICE is real.
 			c.client = newRemoteCallClient(c)
 			conn, err := c.client.Request(ctx, &c.user)
-			if err != nil {
+			if conn != nil {
+				defer conn.Close()
+			}
+			// The privacy assertion comes first on purpose: if a build ever
+			// sends to a direct endpoint, the failure has to say that, not
+			// report whatever error came back afterwards.
+			_ = sink.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+			if _, _, err := sink.ReadFromUDP(buf); err == nil {
+				t.Fatal("a refused call still sent a packet to a direct endpoint")
+			} else if e, ok := err.(net.Error); !ok || !e.Timeout() {
 				t.Fatal(err)
 			}
-			defer conn.Close()
-			deadline := time.Now().Add(30 * time.Second)
-			for !conn.LocalICEGatheringComplete() {
-				if time.Now().After(deadline) {
-					t.Fatal("real ICE gather did not finish")
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-			if f.request.Load() != 1 || f.confirm.Load() != 1 || f.signal.Load() == 0 {
-				t.Fatal("real outgoing signaling path was not exercised")
-			}
-			if !video {
-				_ = sink.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-				if _, _, err := sink.ReadFromUDP(buf); err == nil {
-					t.Fatal("unexpected STUN for empty list")
-				} else if e, ok := err.(net.Error); !ok || !e.Timeout() {
-					t.Fatal(err)
-				}
-			} else {
-				_ = sink.SetReadDeadline(time.Now().Add(time.Second))
-				n, _, err := sink.ReadFromUDP(buf)
-				if err != nil || n < 20 || binary.BigEndian.Uint32(buf[4:8]) != 0x2112a442 {
-					t.Fatalf("issued endpoint STUN not observed: n=%d err=%v", n, err)
-				}
-				t.Log("positive control: Telegram-issued numeric STUN received UDP, no response supplied")
-			}
 			if n := dnsCount(t); n != 0 {
-				t.Fatalf("unexpected DNS queries after real outgoing call: %d", n)
+				t.Fatalf("refused call made %d DNS queries", n)
 			}
-			t.Log("real outgoing Request/Invoke and ICE gathering completed with zero fallback DNS")
+			if !errors.Is(err, calls.ErrNoRelay) {
+				t.Fatalf("call with %d endpoint(s) = %v; want ErrNoRelay", len(tc.endpoints), err)
+			}
+			if f.request.Load() != 1 || f.confirm.Load() != 1 {
+				t.Fatal("the refusal did not come from the real outgoing path")
+			}
+			t.Log("relay-only refusal: no packet and no DNS left the machine")
 		})
 	}
 }

@@ -12,10 +12,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Positive exact wire model and actual browser, then old predicate
         shell: bash
         run: |
           set -euo pipefail
+          git merge-base --is-ancestor e8858e06bd826e622ec00a8712e0160e0b0fc546 HEAD
+          test "$(git diff --name-only e8858e06bd826e622ec00a8712e0160e0b0fc546 HEAD)" = ".github/workflows/shared-media-wire-proof.yml"
           node --check web/static/shared-media.js
           npm ci --prefix test/ui --no-audit --no-fund
           node test/ui/shared-media-work.js

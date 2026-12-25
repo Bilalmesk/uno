@@ -1,0 +1,76 @@
+// The connection proxy: a switch, a kind and a form in Advanced. This checks
+// the three things a settings row has to do - start at the documented default,
+// repaint what it changes, and refuse what the core refuses instead of leaving
+// a tick that lies about the next connection.
+//
+//   node test/ui/proxy-settings.js http://127.0.0.1:8909/#peer=user:1
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true,
+    args: ['--no-sandbox', '--disable-gpu'],
+    defaultViewport: { width: 1280, height: 800 },
+  });
+  const page = await browser.newPage();
+  const url = process.argv[2];
+  try {
+    await page.goto(url, { waitUntil: 'networkidle2' });
+    await page.click('#btn-settings');
+    await page.waitForSelector('#settings[open]');
+    await page.click('#settings-tab-advanced');
+    await page.waitForSelector('#settings-panel-advanced:not([hidden])');
+    await page.waitForFunction(() => document.querySelector('#proxy-state')?.textContent.trim() !== '…');
+
+    const read = () => page.evaluate(() => ({
+      enabled: !!document.querySelector('#proxy-enabled')?.checked,
+      state: (document.querySelector('#proxy-state')?.textContent || '').trim(),
+      status: (document.querySelector('#proxy-status')?.textContent || '').trim(),
+      secretRow: !document.querySelector('#proxy-secret-row')?.hidden,
+      userRow: !document.querySelector('#proxy-username-row')?.hidden,
+      passRow: !document.querySelector('#proxy-password-row')?.hidden,
+    }));
+
+    // The untouched state: no proxy, and the readout says so.
+    let v = await read();
+    assert.equal(v.enabled, false, 'the switch starts off');
+    assert.equal(v.state, 'Direct', 'an untouched install connects directly');
+    assert.equal(v.secretRow, true, 'MTProxy fields show first');
+    assert.equal(v.userRow, false, 'SOCKS5 fields are hidden until chosen');
+
+    // A refusal puts the switch back: an address with no port cannot be saved,
+    // and a tick left on would claim a route that is not there.
+    await page.type('#proxy-address', 'nohost');
+    await page.click('#proxy-enabled');
+    await page.waitForFunction(() => (document.querySelector('#proxy-status')?.textContent || '').includes('host:port'));
+    v = await read();
+    assert.equal(v.enabled, false, 'a refused save leaves the switch off');
+    assert.equal(v.state, 'Direct', 'a refused save leaves the readout on Direct');
+
+    // A usable one saves, and the readout names it.
+    await page.evaluate(() => { document.querySelector('#proxy-address').value = ''; });
+    await page.type('#proxy-address', 'proxy.example:443');
+    await page.type('#proxy-secret', 'AQIDBAUGBwgJCgsMDQ4PEA');
+    await page.click('#proxy-save');
+    await page.waitForFunction(() => (document.querySelector('#proxy-status')?.textContent || '').includes('Applies'));
+    await page.click('#proxy-enabled');
+    await page.waitForFunction(() => (document.querySelector('#proxy-state')?.textContent || '').includes('MTProxy at proxy.example:443'));
+    v = await read();
+    assert.equal(v.enabled, true);
+    assert.equal(v.state, 'MTProxy at proxy.example:443', 'the readout names the proxy the next connection will use');
+
+    // The kind changes which fields are on screen, at once.
+    await page.select('#proxy-kind', 'socks5');
+    await page.waitForFunction(() => !document.querySelector('#proxy-secret-row')?.hidden === false);
+    v = await read();
+    assert.equal(v.secretRow, false, 'a SOCKS5 proxy hides the MTProxy secret');
+    assert.equal(v.userRow, true, 'a SOCKS5 proxy shows its credentials');
+    assert.equal(v.passRow, true);
+    assert.equal(v.state, 'SOCKS5 at proxy.example:443', 'the readout names the SOCKS5 proxy');
+    console.log('ok proxy-settings');
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => { console.error(err); process.exit(1); });

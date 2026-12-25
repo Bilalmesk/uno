@@ -12,24 +12,24 @@ import (
 // never set would make the composer's mode do nothing.
 func TestSendTextRequestCarriesSilentOnlyWhenAsked(t *testing.T) {
 	peer := &tg.InputPeerUser{UserID: 1, AccessHash: 2}
-	quiet := sendTextRequest(peer, "hello", 0, 99, true, nil)
+	quiet := sendTextRequest(peer, "hello", 0, 99, true, nil, 0)
 	if !quiet.Silent {
 		t.Fatal("a silent send must set the silent flag on the request")
 	}
-	ordinary := sendTextRequest(peer, "hello", 0, 99, false, nil)
+	ordinary := sendTextRequest(peer, "hello", 0, 99, false, nil, 0)
 	if ordinary.Silent {
 		t.Fatal("an ordinary send must not set the silent flag")
 	}
 	// The flag is independent of the reply: a silent reply is still a reply,
 	// and a reply must not become silent by being a reply.
-	reply := sendTextRequest(peer, "hello", 7, 99, false, nil)
+	reply := sendTextRequest(peer, "hello", 7, 99, false, nil, 0)
 	if reply.Silent {
 		t.Fatal("a reply must not be silent unless it was asked to be")
 	}
 	if reply.ReplyTo == nil {
 		t.Fatal("a reply must carry its reply target")
 	}
-	quietReply := sendTextRequest(peer, "hello", 7, 99, true, nil)
+	quietReply := sendTextRequest(peer, "hello", 7, 99, true, nil, 0)
 	if !quietReply.Silent || quietReply.ReplyTo == nil {
 		t.Fatal("a silent reply must be both silent and a reply")
 	}

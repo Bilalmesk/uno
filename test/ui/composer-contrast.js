@@ -55,6 +55,12 @@ function contrast(a, b) {
       const observations = await page.evaluate(() => {
         const q = id => document.querySelector(id);
         const style = (id, pseudo) => getComputedStyle(q(id), pseudo);
+        // A control that is not in the row at this width is not measured: the
+        // effect button steps out below 420px, where the field needs the room.
+        const shown = id => {
+          const el = q(id);
+          return !!el && getComputedStyle(el).display !== 'none';
+        };
         const toolBackground = id => {
           const bg = style(id).backgroundColor;
           return bg === 'rgba(0, 0, 0, 0)' ? style('.composer').backgroundColor : bg;
@@ -63,6 +69,7 @@ function contrast(a, b) {
           ['plus button', style('#btn-plus').color, toolBackground('#btn-plus'), 3],
           ['emoji button', style('#btn-emoji').color, toolBackground('#btn-emoji'), 3],
           ...(q('#btn-sticker') ? [['sticker button', style('#btn-sticker').color, toolBackground('#btn-sticker'), 3]] : []),
+          ...(shown('#btn-effect') ? [['effect button', style('#btn-effect').color, toolBackground('#btn-effect'), 3]] : []),
           ['settings button', style('#btn-settings').color, style('.sidebar').backgroundColor, 3],
           // The field has no surface of its own any more: the text sits on the
           // pill, so that is the backdrop the placeholder has to be read on.
@@ -93,11 +100,13 @@ function contrast(a, b) {
         // fails for the wrong reason.
         const tools = ['#composer', '#btn-send', '#btn-emoji', '#btn-plus'];
         if (q('#btn-sticker')) tools.push('#btn-sticker');
+        const effectShown = shown('#btn-effect');
+        if (effectShown) tools.push('#btn-effect');
         for (const id of tools) {
           const rect = q(id).getBoundingClientRect();
           inline[id] = rect.left >= box.left && rect.right <= box.right && rect.bottom <= window.innerHeight;
           if (id === '#composer') inline['editor has room'] = rect.width >= 100;
-          if (['#btn-emoji', '#btn-sticker', '#btn-plus'].includes(id)) {
+          if (['#btn-emoji', '#btn-sticker', '#btn-effect', '#btn-plus'].includes(id)) {
             const button = q(id);
             const minimum = innerWidth > 460 ? 48 : 46;
             inline[`${id} enlarged target`] = rect.width >= minimum && rect.height >= minimum;
@@ -153,8 +162,35 @@ function contrast(a, b) {
         await page.keyboard.press('Tab');
         assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-sticker');
       }
+      // The message-effect button sits between the sticker picker and send, so
+      // the walk is emoji, stickers, effect, send. Below 420px it is not in the
+      // row at all, and the walk is one control shorter - asserted rather than
+      // skipped, so a button that silently vanished would show up.
+      const effectInRow = await page.$eval('#btn-effect', el => getComputedStyle(el).display !== 'none');
+      if (effectInRow) {
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-effect');
+      }
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-send');
+
+      // A control that exists but cannot be reached from the keyboard is the
+      // same class of fault as a switch that does nothing. The chip only exists
+      // once an effect is chosen, so it is checked with one chosen: it appears,
+      // Tab from the effect button reaches it, and clearing it puts the row
+      // back the way the steps below expect to find it.
+      if (effectInRow) {
+        await page.click('#btn-effect');
+        await page.waitForSelector('#effect-body button[data-effect]');
+        await page.click('#effect-body button[data-effect]');
+        assert.equal(await page.$eval('#effect-chip', el => el.hidden), false, 'choosing an effect shows the chip');
+        await page.focus('#btn-effect');
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'effect-chip',
+          'Tab from the effect button reaches the chip');
+        await page.click('#effect-chip');
+        assert.equal(await page.$eval('#effect-chip', el => el.hidden), true, 'clearing the effect hides the chip again');
+      }
 
       // The plus opens a menu, and each item opens its own native chooser.
       // Count the openings here without touching any local file.

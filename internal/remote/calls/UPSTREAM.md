@@ -10,16 +10,31 @@ media and incoming-call logic are unchanged. Some standard-library-only
 upstream tests are retained; product-path tests live in internal/tg.
 
 Changes from that tag:
-- Options.DisablePublicSTUN is propagated to every 1:1 Conn constructed
-  by Client.startCall. The ICE gatherer omits the two hardcoded Google
-  STUN URLs when enabled, preserving Telegram-supplied STUN/TURN.
+- Calls are relay-only. relayServers returns only the phoneConnectionWebrtc
+  entries flagged turn, the gatherer is pinned to ICETransportPolicyRelay, and
+  Conn.sendCandidate drops anything that is not a relay candidate, so no host or
+  server-reflexive address is ever sent to the peer. The hardcoded Google STUN
+  URLs are gone with the rest of the STUN list: a STUN server has nothing to
+  discover once there is no server-reflexive candidate.
+- Options.DisablePublicSTUN is removed. It existed to switch a fallback off; with
+  relay-only there is no fallback to switch.
+- A call with no usable relay endpoint is refused with ErrNoRelay instead of
+  gathering direct candidates. Conn.Gathered and Conn.RelayUnavailable report
+  the no-relay case, and Conn.OnRelayUnavailable delivers it.
+- callProtocol advertises udp_p2p false and udp_reflector true.
 - Existing virtual test transport remains host-only.
 - LocalICEGatheringComplete exposes only gathering completion for
   isolated product-path validation; it does not expose any addresses.
-- Uno always selects DisablePublicSTUN at newRemoteCallClient.
+- relay.go, relay_call_test.go and relay_only_test.go are Uno's own files, not
+  upstream ones: the CI compare copies upstream files and applies this patch, and
+  it skips them for that reason.
+- relay_call_test.go runs a real TURN server on loopback and connects two
+  relay-only Conn instances through it. Every other proof in this package is a
+  refusal or a negative, and a transport that refused every call would pass all
+  of them. pion/turn/v5 was already in the module graph through pion/webrtc; it
+  is a direct requirement because of this fixture.
 
 Do not update this copy silently when updating gotd. Review upstream changes,
 rerun the isolated product-path proof and migrate back to upstream when the
-option becomes available there. No relay-only calls or public call activation
-are implied by this patch. Telegram-issued endpoints and direct peer ICE may
-still expose IP addresses; this removes only the hardcoded public fallback.
+option becomes available there. Relay-only means the other participant never
+learns the local address; Telegram's relay still sees both ends of the call.

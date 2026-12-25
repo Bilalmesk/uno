@@ -63,13 +63,13 @@ func TestValidMessageTextBounds(t *testing.T) {
 func TestSendAndEditRefuseOverlongTextBeforeTheNetwork(t *testing.T) {
 	m := &Manager{}
 	tooLong := strings.Repeat("a", MaxMessageTextUnits+1)
-	if _, err := m.SendText(t.Context(), "user:1", tooLong, 0, false, nil); !errors.Is(err, ErrMessageTooLong) {
+	if _, err := m.SendText(t.Context(), "user:1", tooLong, 0, false, nil, 0); !errors.Is(err, ErrMessageTooLong) {
 		t.Fatalf("SendText over the limit: %v", err)
 	}
 	if _, err := m.EditMessage(t.Context(), "user:1", 5, tooLong, nil); !errors.Is(err, ErrMessageTooLong) {
 		t.Fatalf("EditMessage over the limit: %v", err)
 	}
-	if _, err := m.SendText(t.Context(), "user:1", "   ", 0, false, nil); !errors.Is(err, ErrMessageEmpty) {
+	if _, err := m.SendText(t.Context(), "user:1", "   ", 0, false, nil, 0); !errors.Is(err, ErrMessageEmpty) {
 		t.Fatalf("SendText blank: %v", err)
 	}
 	if _, err := m.EditMessage(t.Context(), "user:1", 5, " ", nil); !errors.Is(err, ErrMessageEmpty) {

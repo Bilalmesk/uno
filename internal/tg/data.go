@@ -1823,8 +1823,15 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 // SendText sends a message and returns the cached copy. A silent send asks
 // Telegram to deliver the message silently; whether the other side is actually
 // quiet is Telegram's to decide and is not verified here.
-func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool, entities []TextEntity) (store.Message, error) {
+//
+// effect is the id of a message effect to play on the receiving side, or 0 for
+// none. It is checked before anything is sent, so a bad id never reaches the
+// wire attached to a message that would otherwise have been fine.
+func (m *Manager) SendText(ctx context.Context, peerKey string, text string, replyTo int, silent bool, entities []TextEntity, effect int64) (store.Message, error) {
 	if err := ValidMessageText(text); err != nil {
+		return store.Message{}, err
+	}
+	if err := checkEffect(effect); err != nil {
 		return store.Message{}, err
 	}
 	// Refused before anything is sent: a span that does not fit the text would
@@ -1842,7 +1849,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	}
 	randomID := m.beginStandInSend()
 	defer m.endStandInSend(randomID)
-	req := sendTextRequest(ip, text, replyTo, randomID, silent, styled)
+	req := sendTextRequest(ip, text, replyTo, randomID, silent, styled, effect)
 	res, err := m.client.API().MessagesSendMessage(ctx, req)
 	if err != nil {
 		return store.Message{}, err
@@ -1871,7 +1878,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 // so the flags that decide how the message lands - the reply it answers and
 // whether it arrives without a sound - can be checked without a Telegram
 // connection.
-func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool, entities []tg.MessageEntityClass) *tg.MessagesSendMessageRequest {
+func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID int64, silent bool, entities []tg.MessageEntityClass, effect int64) *tg.MessagesSendMessageRequest {
 	req := &tg.MessagesSendMessageRequest{
 		Peer:     peer,
 		Message:  text,
@@ -1887,6 +1894,11 @@ func sendTextRequest(peer tg.InputPeerClass, text string, replyTo int, randomID 
 	}
 	if silent {
 		req.SetSilent(true)
+	}
+	// Only a real id is set: the field is conditional, and setting a zero would
+	// put an effect block on the wire that names no effect.
+	if effect != 0 {
+		req.SetEffect(effect)
 	}
 	return req
 }

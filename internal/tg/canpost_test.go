@@ -130,6 +130,25 @@ func TestCanPostFromTheChannelsRights(t *testing.T) {
 			want: canPostAnswer(false),
 		},
 		{
+			name:    "personal text-only restriction cannot mask active default outright denial",
+			channel: withDefault(plainOnly(tg.Channel{ID: 1, Megagroup: true}, true, future), true, 0),
+			want:    canPostAnswer(false),
+		},
+		{
+			name:    "personal text-only restriction with expired default outright denial keeps composer",
+			channel: withDefault(plainOnly(tg.Channel{ID: 1, Megagroup: true}, true, future), true, past),
+			want:    canPostAnswer(true),
+		},
+		{
+			name: "personal outright denial dominates default text-only restriction",
+			channel: func() tg.Channel {
+				c := withBan(tg.Channel{ID: 1, Megagroup: true}, true, future)
+				c.SetDefaultBannedRights(tg.ChatBannedRights{SendPlain: true, UntilDate: 0})
+				return c
+			}(),
+			want: canPostAnswer(false),
+		},
+		{
 			name: "a default plain-text ban alone keeps the composer",
 			channel: func() tg.Channel {
 				c := tg.Channel{ID: 1, Megagroup: true}

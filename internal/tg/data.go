@@ -3013,10 +3013,25 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 		key := peerKey
 		if key == "" {
 			peers, err := m.st.PeersForMessage(id)
-			if err != nil || len(peers) != 1 {
-				// The id could not be attributed to one chat. It still has to be
-				// removed from the screen, so it is published as a plain delete
-				// rather than dropped.
+			switch {
+			case err != nil:
+				// The lookup failed, so this device does not know whether a row it
+				// kept is there. That is not evidence either way, and the screen is
+				// told what Telegram said: the next page settles it, which a message
+				// left drawn on a failed read would not.
+				unresolved = append(unresolved, id)
+				continue
+			case len(peers) > 1:
+				// Two chats hold this id and the update names no chat. Marking or
+				// removing either one would put a deletion on a message nobody
+				// deleted, so with keeping on the id is left where it is. This is
+				// only reachable with keeping on: keeping off returns above.
+				continue
+			case len(peers) == 0:
+				// No cached row holds this id, so nothing was kept and the removal
+				// is the truth. A timed or auto-deleting row never reaches here
+				// with a row to keep; if one is cached it is found by this lookup
+				// and handled below like any other.
 				unresolved = append(unresolved, id)
 				continue
 			}
@@ -3046,7 +3061,10 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": list}})
 	}
 	if len(unresolved) > 0 {
-		// Without a named peer, the UI only considers common-sequence chats.
+		// Without a named peer the UI removes the id from whichever
+		// common-sequence chat is open. Every id here is one where that is the
+		// truth: no cached row holds it, or the lookup that would have said so
+		// failed. The ambiguous ids never reach this list.
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": "", "ids": unresolved}})
 	}
 	return nil

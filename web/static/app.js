@@ -20763,6 +20763,57 @@ function bindApp() {
     applyStreamerMode(on, true);
     return on;
   };
+  // Bubble shape and the fade on a kept message: local looks, remembered per
+  // profile. Each one is an attribute or a variable on the root element, so the
+  // stylesheet has one place to read it from and no drawing code has to know.
+  const bubbleRadius = $('#bubble-radius');
+  const bubbleRadiusValue = $('#bubble-radius-value');
+  const noTails = $('#no-tails');
+  const translucentDeleted = $('#translucent-deleted');
+  function applyBubbleRadius(px) {
+    const bubbleRoot = document.documentElement;
+    if (px === 16) {
+      bubbleRoot.style.removeProperty('--bubble-radius');
+      bubbleRoot.style.removeProperty('--bubble-tail-radius');
+    } else {
+      bubbleRoot.style.setProperty('--bubble-radius', px + 'px');
+      bubbleRoot.style.setProperty('--bubble-tail-radius', Math.round(px / 2) + 'px');
+    }
+    if (bubbleRadiusValue) bubbleRadiusValue.textContent = String(px);
+    if (bubbleRadius) bubbleRadius.value = String(px);
+  }
+  if (bubbleRadius) {
+    let radius = 16;
+    try {
+      // A stored zero is a real choice, and no stored value at all is not one:
+      // Number(null) is 0, which would read as "the reader wants square bubbles"
+      // for everyone who never touched the slider.
+      const raw = localStorage.getItem(profileKey('uno-bubble-radius'));
+      const saved = raw === null ? NaN : Number(raw);
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 24) radius = saved;
+    } catch (e) { /* the default stands */ }
+    applyBubbleRadius(radius);
+    bubbleRadius.addEventListener('input', () => applyBubbleRadius(Number(bubbleRadius.value)));
+    bubbleRadius.addEventListener('change', () => {
+      try { localStorage.setItem(profileKey('uno-bubble-radius'), bubbleRadius.value); } catch (e) { /* this window keeps it */ }
+    });
+  }
+  function localToggle(element, attribute, key) {
+    if (!element) return;
+    let on = false;
+    try { on = localStorage.getItem(profileKey(key)) === '1'; } catch (e) { /* off stands */ }
+    const apply = (value) => {
+      document.documentElement.toggleAttribute(attribute, value);
+      element.checked = value;
+    };
+    apply(on);
+    element.addEventListener('change', () => {
+      apply(element.checked);
+      try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
+    });
+  }
+  localToggle(noTails, 'data-no-tails', 'uno-no-tails');
+  localToggle(translucentDeleted, 'data-translucent-deleted', 'uno-translucent-deleted');
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.

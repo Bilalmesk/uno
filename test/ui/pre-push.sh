@@ -35,20 +35,41 @@ while IFS= read -r candidate; do
   fi
 done <<< "$(ls test/ui/*.js 2>/dev/null)"
 
-# 2. Links that leave the repository.
-while IFS= read -r row; do
-  [ -n "$row" ] || continue
-  mode=$(printf '%s' "$row" | awk '{print $1}')
-  path=$(printf '%s' "$row" | awk '{print $4}')
-  [ "$mode" = "120000" ] || continue
-  target=$(git cat-file -p "HEAD:$path" 2>/dev/null || true)
-  case "$target" in
-    /*|../*|*/../*)
+# 2. Links that leave the repository. With BASE_REF set - CI does that - only
+#    the links this branch adds are judged, so a link that is already on main
+#    cannot block every pull request until it is removed on its own.
+link_escapes() {
+  case "$1" in
+    /*|../*|*/../*) return 0 ;;
+  esac
+  return 1
+}
+if [ -n "${BASE_REF-}" ] && git rev-parse --verify --quiet "$BASE_REF" >/dev/null; then
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    mode=$(git ls-tree "$BASE_REF" -- "$path" | awk '{print $1}')
+    [ "$mode" = "120000" ] && continue
+    now=$(git ls-tree HEAD -- "$path" | awk '{print $1}')
+    [ "$now" = "120000" ] || continue
+    target=$(git cat-file -p "HEAD:$path" 2>/dev/null || true)
+    if link_escapes "$target"; then
+      note "this branch adds a link $path that points at $target, outside the repository"
+      fail=1
+    fi
+  done <<< "$(git diff --name-only --diff-filter=A "$BASE_REF"...HEAD)"
+else
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    mode=$(printf '%s' "$row" | awk '{print $1}')
+    path=$(printf '%s' "$row" | awk '{print $4}')
+    [ "$mode" = "120000" ] || continue
+    target=$(git cat-file -p "HEAD:$path" 2>/dev/null || true)
+    if link_escapes "$target"; then
       note "tracked link $path points at $target, which is outside the repository"
       fail=1
-      ;;
-  esac
-done <<< "$(git ls-tree -r HEAD)"
+    fi
+  done <<< "$(git ls-tree -r HEAD)"
+fi
 
 # 3. Arabic entries.
 if [ -f web/static/app.js ]; then
@@ -86,6 +107,12 @@ if [ "${SKIP_SETTINGS_LAYOUT-}" != "1" ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "pre-push: registration, tracked links, Arabic entries and Settings in Arabic all pass"
+  # Say what ran, not what the script can do: a line claiming the browser check
+  # when it was skipped is the same lie as a green suite over a file nothing runs.
+  if [ "${SKIP_SETTINGS_LAYOUT-}" = "1" ]; then
+    echo "pre-push: registration, tracked links and Arabic entries pass; the Settings-in-Arabic check was skipped"
+  else
+    echo "pre-push: registration, tracked links, Arabic entries and Settings in Arabic pass"
+  fi
 fi
 exit "$fail"

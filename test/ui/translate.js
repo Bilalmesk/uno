@@ -29,7 +29,7 @@ const MESSAGES = [
   {
     peer_key: 'user:1', msg_id: 601, sender_key: 'user:1', ts: NOW - 300,
     text: ORIGINAL, media_kind: '', media_json: '', entities: '', out: false,
-    reply_to: 0, edit_ts: 0, reactions: '',
+    reply_to: 0, edit_ts: 0, reactions: '', noforwards: 'allowed',
   },
   {
     peer_key: 'user:1', msg_id: 602, sender_key: 'user:1', ts: NOW - 200,
@@ -94,6 +94,7 @@ function serve(state) {
           const row = TRANSLATIONS[String(id)] || {};
           texts[String(id)] = row[asked.to_lang] || '';
         }
+        if (state.hold) { state.held.push(text => json(res, { texts: { 601: text } })); return; }
         return json(res, { texts });
       });
       return;
@@ -135,11 +136,147 @@ const bar = (page, id) => page.evaluate((row) => {
   };
 }, id);
 
+async function exerciseScopeModule() {
+  const checks = {}, calls = [], notices = [], fixtures = [];
+  let account = 'a', peer = 'channel:1', generation = 1;
+  const revision = (name, chat = peer) => ({
+    peer_key: chat, msg_id: 17, edit_ts: 0, text: name,
+    entities: '', media_kind: '', noforwards: 'allowed',
+  });
+  const makeRow = message => {
+    const row = document.createElement('div');
+    row.className = 'msg';
+    row.dataset.id = String(message.msg_id);
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    const body = document.createElement('div');
+    body.className = 'body';
+    const original = document.createTextNode(message.text);
+    body.append(original);
+    bubble.append(body);
+    row.append(bubble);
+    document.body.append(row);
+    fixtures.push(row);
+    return { row, body, original };
+  };
+  const api = (path, options) => new Promise((resolve, reject) =>
+    calls.push({ path, payload: JSON.parse(options.body), resolve, reject }));
+  const profileKey = key => 'fixture-translation-' + account + ':' + key;
+  const captureScope = (message, row) => {
+    const expected = { account, peer, generation, edit: message.edit_ts };
+    return () => account === expected.account && peer === expected.peer &&
+      peer === message.peer_key && generation === expected.generation &&
+      message.edit_ts === expected.edit && row.isConnected;
+  };
+  const deps = { t: value => value, toast: value => notices.push(value), profileKey, api, captureScope };
+  const translator = window.createTranslate(deps);
+  const respond = (call, text) => call.resolve({ texts: { 17: text } });
+  const bars = row => row.querySelectorAll('.translate-bar').length;
+  const choose = (row, value) => {
+    const picker = row.querySelector('.translate-target');
+    picker.value = value;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  try {
+    const a = revision('DUMMY-A');
+    const one = makeRow(a);
+    const first = translator.toggle(a, one.row);
+    const originalRequest = calls.at(-1);
+    checks.exactSource = originalRequest.payload.peer === a.peer_key &&
+      originalRequest.payload.ids[0] === 17 &&
+      originalRequest.payload.sources['17'].text === 'DUMMY-A' &&
+      originalRequest.payload.sources['17'].edit_ts === 0;
+    respond(originalRequest, 'FIRST');
+    await first;
+    choose(one.row, 'ar');
+    const earlier = calls.at(-1);
+    choose(one.row, 'en');
+    const later = calls.at(-1);
+    respond(later, 'LATEST');
+    await tick();
+    respond(earlier, 'STALE');
+    await tick();
+    checks.latestOnly = one.body.textContent === 'LATEST' && bars(one.row) === 1;
+    await translator.toggle(a, one.row);
+    checks.exactRestore = one.body.firstChild === one.original && bars(one.row) === 0;
+    // Same-number rows in two chats, with the earlier row still connected.
+    const pending = translator.toggle(a, one.row);
+    const old = calls.at(-1);
+    peer = 'channel:2';
+    generation++;
+    const b = revision('DUMMY-B');
+    const two = makeRow(b);
+    const second = translator.toggle(b, two.row);
+    respond(calls.at(-1), 'B-TRANSLATION');
+    await second;
+    respond(old, 'A-TRANSLATION');
+    await pending;
+    checks.crossPeer = two.body.textContent === 'B-TRANSLATION' &&
+      one.body.textContent === 'DUMMY-A' && bars(one.row) === 0;
+    await translator.toggle(b, two.row);
+    checks.crossPeerRestore = two.body.firstChild === two.original && bars(two.row) === 0;
+    // A prior account's held error cannot notify or repaint the current one.
+    const held = translator.toggle(b, two.row);
+    const oldError = calls.at(-1);
+    const noticeCount = notices.length;
+    account = 'b';
+    generation++;
+    translator.retire();
+    oldError.reject(new Error('DUMMY-OLD-FAILURE'));
+    await held;
+    checks.retiredError = notices.length === noticeCount && bars(two.row) === 0;
+    const newer = translator.toggle(b, two.row);
+    respond(calls.at(-1), 'NEW-ACCOUNT');
+    await newer;
+    // Renderer replacement, even in the same DOM body, wins over restore.
+    two.body.replaceChildren(document.createTextNode('NEW-REVISION'));
+    b.edit_ts++;
+    b.text = 'NEW-REVISION';
+    translator.retire(two.row);
+    checks.newRevision = two.body.textContent === 'NEW-REVISION' && bars(two.row) === 0;
+    const outstanding = translator.toggle(b, two.row);
+    const stale = calls.at(-1);
+    b.edit_ts++;
+    b.text = 'AFTER';
+    two.body.replaceChildren(document.createTextNode('AFTER'));
+    respond(stale, 'STALE-EDIT');
+    await outstanding;
+    checks.heldEdit = two.body.textContent === 'AFTER' && bars(two.row) === 0;
+    translator.retire();
+    const before = calls.length;
+    const denied = revision('DUMMY-SPOILER');
+    denied.entities = '[{"type":"spoiler"}]';
+    const three = makeRow(denied);
+    await translator.toggle(denied, three.row);
+    denied.entities = '';
+    denied.noforwards = 'protected';
+    await translator.toggle(denied, three.row);
+    const noScope = window.createTranslate({ ...deps, captureScope: undefined });
+    await noScope.toggle(b, two.row);
+    checks.deniedBeforeRequest = calls.length === before && bars(three.row) === 0;
+  } finally {
+    translator.retire();
+    for (const row of fixtures) row.remove();
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('fixture-translation-')) localStorage.removeItem(key);
+    }
+  }
+  return checks;
+}
+
 async function open(browser, port, lang) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404|502/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    // These expected HTTP refusals are asserted as visible notices below.
+    // Do not suppress unrelated 409/503 errors or uncaught exceptions.
+    const expectedRefusal = /\/api\/translate$/.test(m.location().url || '') &&
+      /Failed to load resource.*(?:409|503)/.test(m.text());
+    if (!expectedRefusal && !/avatar|404|502/.test(m.text())) errors.push(m.text());
+  });
   await page.evaluateOnNewDocument((value) => {
     if (value) localStorage.setItem('uno-lang', value);
     // The window's own language decides the default target, so the harness sets
@@ -162,12 +299,14 @@ async function open(browser, port, lang) {
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1280,860'],
     defaultViewport: { width: 1280, height: 860 },
   });
-  const state = { asked: [], fail: '', status: 0 };
+  const state = { asked: [], fail: '', status: 0, hold: false, held: [] };
   const app = serve(state);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   try {
     const { page, errors } = await open(browser, port);
+    const scopeChecks = await page.evaluate(exerciseScopeModule);
+    for (const [name, ok] of Object.entries(scopeChecks)) check('direct module / ' + name, ok);
 
     // 1. The action is offered on a message with words, and not on one without.
     await openMenu(page, 601);
@@ -192,7 +331,8 @@ async function open(browser, port, lang) {
       await bubbleText(page, 601));
     check('the request names the chat, the message and the language',
       state.asked.length === 1 && state.asked[0].peer === 'user:1' &&
-        Array.isArray(state.asked[0].ids) && state.asked[0].ids[0] === 601 && state.asked[0].to_lang === 'fr',
+        Array.isArray(state.asked[0].ids) && state.asked[0].ids[0] === 601 && state.asked[0].to_lang === 'fr' &&
+        state.asked[0].sources?.['601']?.text === ORIGINAL && state.asked[0].sources?.['601']?.edit_ts === 0,
       JSON.stringify(state.asked[0] || {}));
 
     // 4. The bar says where it came from and offers the way back, and names the
@@ -229,8 +369,12 @@ async function open(browser, port, lang) {
     check('the chat remembers the language', remembered.length === 1 && /user:1=ar$/.test(remembered[0]), remembered.join(','));
 
     // 7. A refusal from the core is its own sentence and leaves the words alone.
-    await page.click('.msg[data-id="601"] .translate-back');
+    await page.focus('.msg[data-id="601"] .translate-back');
+    await page.keyboard.press('Enter');
     await sleep(300);
+    check('English Show original returns keyboard focus to the row',
+      (await bubbleText(page, 601)) === ORIGINAL && (await bar(page, 601)) === null &&
+      await page.evaluate(() => document.activeElement.closest('.msg')?.dataset.id === '601'));
     state.fail = 'Telegram will not translate for this account right now.';
     state.status = 502;
     await openMenu(page, 601);
@@ -242,6 +386,132 @@ async function open(browser, port, lang) {
     state.fail = '';
     state.status = 0;
 
+    // A real held HTTP response through the page adapter must not repaint an
+    // edited, protected or retired row. Give each response distinguishable text.
+    async function holdTranslation() {
+      state.hold = true;
+      const before = state.held.length;
+      await openMenu(page, 601);
+      await page.click('#message-menu [data-message-menu-action="translate"]');
+      for (let i = 0; i < 50 && state.held.length === before; i++) await sleep(30);
+      if (state.held.length !== before + 1) throw new Error('held page request was not dispatched');
+      state.hold = false;
+      return state.held.pop();
+    }
+    const edited = await holdTranslation();
+    await page.evaluate(() => {
+      const m = state.messages.find(m => m.msg_id === 601);
+      appendMessage({ ...m, text: 'DUMMY-EDITED-ROW', edit_ts: m.edit_ts + 1 }, true);
+    });
+    edited('DUMMY-STALE-EDIT');
+    await sleep(300);
+    check('actual page retires a held edit', (await bubbleText(page, 601)) === 'DUMMY-EDITED-ROW' &&
+      (await bar(page, 601)) === null, await bubbleText(page, 601));
+
+    const protectedReply = await holdTranslation();
+    await page.evaluate(() => {
+      const m = state.messages.find(m => m.msg_id === 601);
+      appendMessage({ ...m, noforwards: 'protected' }, true);
+    });
+    protectedReply('DUMMY-STALE-POLICY');
+    await sleep(300);
+    check('actual page retires a held protection change', (await bubbleText(page, 601)) === 'DUMMY-EDITED-ROW' &&
+      (await bar(page, 601)) === null);
+    await openMenu(page, 601);
+    check('protected rows do not offer translation', !(await menuActions(page)).includes('translate'));
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(() => openPeer('user:1', 0, null, { latest: true }));
+    await page.waitForSelector('.msg[data-id="601"]');
+    const accountReply = await holdTranslation();
+    await page.evaluate(() => setAccountSwitchBusy(true));
+    await page.evaluate(() => setAccountSwitchBusy(false));
+    accountReply('DUMMY-STALE-ACCOUNT');
+    await sleep(300);
+    check('actual page retires a held account switch even if cancelled', (await bubbleText(page, 601)) === ORIGINAL &&
+      (await bar(page, 601)) === null);
+
+    const reopened = await holdTranslation();
+    await page.evaluate(() => openPeer('user:1', 0, null, { latest: true }));
+    await page.waitForSelector('.msg[data-id="601"]');
+    reopened('DUMMY-STALE-LOAD');
+    await sleep(300);
+    check('actual page retires a held previous load with the same message ID', (await bubbleText(page, 601)) === ORIGINAL &&
+      (await bar(page, 601)) === null);
+
+    // Preserve visible formatting and real attachment caption markup. The
+    // translated view is plain text; Show original must restore the same DOM
+    // nodes, not recreate an approximation or remove the attachment.
+    async function exerciseVisibleTranslation(targetPage, locale) {
+      const styles = '[{"t":"bold","o":0,"l":3},{"t":"italic","o":4,"l":7}]';
+      const cases = [
+        {kind:'', info:'', entities:styles, label:'formatted ordinary text', selector:null},
+        {kind:'file', info:'{"kind":"file","doc_id":9007199254740993,"name":"DUMMY.pdf","size":1024}',
+          entities:styles, label:'formatted document caption', selector:'[data-document]'},
+        {kind:'photo', info:'{"kind":"photo","photo_id":9007199254740993,"w":640,"h":480,"size":1024}',
+          entities:'', label:'ordinary photo caption', selector:'.shot'},
+      ];
+      for (const candidate of cases) {
+        await targetPage.evaluate(({kind,info,entities}) => {
+          const m = state.messages.find(m => m.msg_id === 601);
+          appendMessage({...m, text:'the release is tagged and the installer is on the page',
+            edit_ts:m.edit_ts+1, media_kind:kind, media_json:info, entities, noforwards:'allowed'}, true);
+        }, candidate);
+        const initial = await targetPage.evaluate(selector => {
+          const row = document.querySelector('.msg[data-id="601"]');
+          const body = row.querySelector('.bubble .body');
+          window.savedTranslationFixture = {body, original:Array.from(body.childNodes),
+            html:body.innerHTML, attachment:selector ? row.querySelector(selector) : null};
+          return {html:body.innerHTML, attachment:!!window.savedTranslationFixture.attachment};
+        }, candidate.selector);
+        await openMenu(targetPage, 601);
+        check(locale + ' offers ' + candidate.label, (await menuActions(targetPage)).includes('translate'));
+        const before = state.asked.length;
+        await targetPage.click('#message-menu [data-message-menu-action="translate"]');
+        await sleep(450);
+        const asked = state.asked.at(-1)?.sources?.['601'];
+        const shown = await bar(targetPage, 601);
+        check(locale + ' exact request / ' + candidate.label,
+          state.asked.length === before + 1 && asked?.text === ORIGINAL &&
+          asked.entities === candidate.entities && asked.media_kind === candidate.kind &&
+          Object.keys(asked).sort().join(',') === 'edit_ts,entities,media_kind,text' &&
+          !!shown && (candidate.entities === '' || (locale === 'ar' ?
+            shown.note.startsWith('ترجمة نصية إلى') : shown.note.startsWith('Plain translation into'))));
+        await targetPage.focus('.msg[data-id="601"] .translate-back');
+        await targetPage.keyboard.press('Enter');
+        await sleep(150);
+        const restored = await targetPage.evaluate(selector => {
+          const row = document.querySelector('.msg[data-id="601"]');
+          const saved = window.savedTranslationFixture;
+          return saved.body.innerHTML === saved.html && saved.original.every((node,i) => saved.body.childNodes[i] === node) &&
+            saved.body.childNodes.length === saved.original.length &&
+            (!selector || (saved.attachment && row.querySelector(selector) === saved.attachment)) &&
+            document.activeElement.closest('.msg') === row;
+        }, candidate.selector);
+        check(locale + ' restores exact original / ' + candidate.label, restored &&
+          (!candidate.selector || initial.attachment) && (await bar(targetPage, 601)) === null &&
+          (candidate.entities === '' || /<b>the<\/b>/.test(initial.html)));
+      }
+      const denied = [
+        '[{"t":"spoiler","o":0,"l":3}]',
+        '[{"t":"quote","o":0,"l":3,"collapsed":true}]',
+        '[{"t":"unknown","o":0,"l":3}]',
+        '[{"t":"bold","o":0,"l":1000}]',
+      ];
+      for (const entities of denied) {
+        await targetPage.evaluate(entities => {
+          const m = state.messages.find(m => m.msg_id === 601);
+          appendMessage({...m, media_kind:'', media_json:'', entities, edit_ts:m.edit_ts+1}, true);
+        }, entities);
+        await openMenu(targetPage, 601);
+        check(locale + ' withholds ambiguous or concealed span ' + entities,
+          !(await menuActions(targetPage)).includes('translate'));
+        await targetPage.keyboard.press('Escape');
+      }
+      await targetPage.evaluate(() => openPeer('user:1', 0, null, {latest:true}));
+    }
+    await exerciseVisibleTranslation(page, 'en');
+
     // 8. The Arabic window translates and says so in Arabic.
     const ar = await open(browser, port, 'ar');
     await openMenu(ar.page, 601);
@@ -251,6 +521,34 @@ async function open(browser, port, lang) {
     const arBar = await bar(ar.page, 601);
     check('the Arabic bar is Arabic', arBar && arBar.note.startsWith('مترجمة إلى') && arBar.back === 'إظهار الأصل',
       arBar ? `${arBar.note} / ${arBar.back}` : 'no bar');
+    await ar.page.focus('.msg[data-id="601"] .translate-back');
+    await ar.page.keyboard.press('Enter');
+    await sleep(250);
+    check('Arabic Show original returns keyboard focus to the row',
+      (await bubbleText(ar.page, 601)) === ORIGINAL && (await bar(ar.page, 601)) === null &&
+      await ar.page.evaluate(() => document.activeElement.closest('.msg')?.dataset.id === '601'));
+    const arabicFailures = [
+      ['Telegram will not translate for this account right now.', 502, 'الترجمة غير متاحة لهذا الحساب على تيليغرام حاليًا.'],
+      ['Could not confirm the original message for translation.', 409, 'تعذّر التحقق من الرسالة الأصلية لترجمتها.'],
+      ['not connected to Telegram yet, try again in a moment', 503, 'لم يتم الاتصال بتيليغرام بعد. حاول مرة أخرى بعد قليل.'],
+      ['Telegram did not translate every message. Try again.', 502, 'لم يترجم تيليغرام جميع الرسائل. حاول مرة أخرى.'],
+      ['DUMMY-UNRECOGNIZED-TRANSPORT-DETAIL', 502, 'تعذّرت ترجمة هذه الرسالة.'],
+    ];
+    for (const [failure, status, expected] of arabicFailures) {
+      state.fail = failure;
+      state.status = status;
+      const before = state.asked.length;
+      await openMenu(ar.page, 601);
+      await ar.page.click('#message-menu [data-message-menu-action="translate"]');
+      await sleep(550);
+      const notice = await ar.page.evaluate(() => Array.from(document.querySelectorAll('#toasts .toast')).at(-1)?.textContent || '');
+      check('Arabic refusal: ' + status + ' / ' + expected,
+        state.asked.length === before + 1 && notice === expected &&
+        (await bubbleText(ar.page, 601)) === ORIGINAL && (await bar(ar.page, 601)) === null, notice);
+    }
+    state.fail = '';
+    state.status = 0;
+    await exerciseVisibleTranslation(ar.page, 'ar');
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0,
       [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();

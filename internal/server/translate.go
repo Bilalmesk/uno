@@ -18,7 +18,7 @@ import (
 // route's answer to an offline core or a refusal can be driven by a fake - both
 // are sentences a person reads, and neither is worth guessing at.
 type translateSource interface {
-	TranslateMessages(ctx context.Context, peerKey string, ids []int, toLang string) ([]string, error)
+	TranslateMessages(ctx context.Context, peerKey string, ids []int, toLang string, sources map[int]tg.TranslateRevision) ([]string, error)
 }
 
 // maxTranslateIDs is what one request may carry. The core enforces the same
@@ -27,9 +27,10 @@ type translateSource interface {
 const maxTranslateIDs = 10
 
 type translateBody struct {
-	Peer   string `json:"peer"`
-	IDs    []int  `json:"ids"`
-	ToLang string `json:"to_lang"`
+	Peer    string                       `json:"peer"`
+	IDs     []int                        `json:"ids"`
+	ToLang  string                       `json:"to_lang"`
+	Sources map[int]tg.TranslateRevision `json:"sources"`
 }
 
 // handleTranslate answers the translated text of the messages asked about, in
@@ -37,7 +38,7 @@ type translateBody struct {
 // shows, and asking again is one call to a service that costs nothing.
 func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	r.Body = http.MaxBytesReader(w, r.Body, 128*1024)
 	var body translateBody
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -61,16 +62,22 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 		seen[id] = true
 		ids = append(ids, id)
 	}
+	if err := tg.ValidateTranslateRevisions(ids, body.Sources); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
 	if s.translate == nil {
 		fail(w, http.StatusServiceUnavailable, tg.ErrTranslateOffline)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	texts, err := s.translate.TranslateMessages(ctx, strings.TrimSpace(body.Peer), ids, body.ToLang)
+	texts, err := s.translate.TranslateMessages(ctx, strings.TrimSpace(body.Peer), ids, body.ToLang, body.Sources)
 	if err != nil {
 		status := http.StatusBadGateway
 		switch {
+		case errors.Is(err, tg.ErrTranslateSource):
+			status = http.StatusConflict
 		case errors.Is(err, tg.ErrTranslateOffline):
 			status = http.StatusServiceUnavailable
 		case errors.Is(err, tg.ErrTranslateTarget), errors.Is(err, tg.ErrTranslateEmpty), errors.Is(err, tg.ErrTranslateCount):

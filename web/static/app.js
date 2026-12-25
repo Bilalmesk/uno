@@ -4702,7 +4702,7 @@ function messageMenuActions(row, message) {
   // Translation asks Telegram for this message's text in another language.
   // Telegram already holds the message, so nothing new is disclosed to it; the
   // service is the account's own and costs nothing per message.
-  if (typeof message.text === 'string' && message.text.trim()) actions.push('translate');
+  if (translationSourceEligible(message)) actions.push('translate');
   // Details are facts the core already holds about this message, so the action
   // is offered for every message, including one this device only kept.
   actions.push('details');
@@ -10909,6 +10909,7 @@ function renderMessages(forceFrom) {
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
     html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${esc(message)}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
+  translator?.retire?.();
   box.innerHTML = olderHistoryControls() + html;
   paintMessageListState();
   paintOlderHistoryControl();
@@ -10975,6 +10976,7 @@ function trimTop(box) {
     const next = node.nextElementSibling;
     if (node.id !== 'load-more' && node.id !== 'history-older') {
       if (node.classList.contains('msg')) left--;
+      translator?.retire?.(node);
       node.remove();
     }
     node = next;
@@ -10993,6 +10995,7 @@ function trimBottom(box) {
   while (node && left > 0) {
     const prev = node.previousElementSibling;
     if (node.classList.contains('msg')) left--;
+    translator?.retire?.(node);
     node.remove();
     node = prev;
   }
@@ -11043,7 +11046,7 @@ function prependWindow(from, to) {
   const marker = $('#history-older', box) || $('#load-more', box);
   const at = head || (marker ? marker.nextSibling : box.firstChild);
   box.insertBefore(nodesFromHTML(html), at);
-  if (head) head.remove();
+  if (head) { translator?.retire?.(head); head.remove(); }
   state.memFrom = from;
   if (!head) {
     // A placeholder-only page can leave no old DOM window to extend.
@@ -11076,6 +11079,7 @@ function replaceStableMessageRow(box, idx, msg, previous) {
     // bubble, whose attachment may have been replaced even at the same ID.
     const revised = $('.msg', nodesFromHTML(messageMarkup(msg, ctxBefore(idx))));
     if (!revised) { renderMessages(); return; }
+    translator?.retire?.(row);
     row.replaceWith(revised);
     if (wasFocused && !restoreInlineFocus(box, focusedInline)) {
       const check = focus.matches('.select-check') && $('.select-check', revised);
@@ -11128,6 +11132,7 @@ function replaceRowNodes(msg, previous) {
   const html = messageMarkup(msg, ctx);
   const above = last.previousElementSibling;
   if (above && above.classList.contains('divider')) above.remove();
+  translator?.retire?.(last);
   last.replaceWith(nodesFromHTML(html));
   state.msgCtx = ctx;
 }
@@ -11139,6 +11144,7 @@ function dropLastRow(id) {
   const last = box.lastElementChild;
   if (!last || !last.classList.contains('msg') || last.dataset.id !== String(id)) return false;
   const above = last.previousElementSibling;
+  translator?.retire?.(last);
   last.remove();
   // The divider above it is drawn again with whatever lands in its place.
   if (above && above.classList.contains('divider')) above.remove();
@@ -11461,6 +11467,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  translator?.retire?.();
   sharedMedia?.close(false);
   endOutgoingCall();
   cancelDraftSave();
@@ -11815,6 +11822,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   closeScheduled();
   if (videoIntent) stopVideoWait(videoIntent);
   endOutgoingCall();
+  translator?.retire?.();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
@@ -14555,11 +14563,21 @@ Object.assign(AR, {
 Object.assign(AR, {
   'Translate': 'ترجمة',
   'Translated into {language}': 'مترجمة إلى {language}',
+  'Plain translation into {language}': 'ترجمة نصية إلى {language}',
   'Show original': 'إظهار الأصل',
   'Translate into': 'الترجمة إلى',
   'Needs a key: {providers}': 'تحتاج مفتاحًا: {providers}',
   'There is no text in this message to translate.': 'لا يوجد نص في هذه الرسالة لترجمته.',
   'Could not translate this message.': 'تعذّرت ترجمة هذه الرسالة.',
+  'Could not confirm the original message for translation.': 'تعذّر التحقق من الرسالة الأصلية لترجمتها.',
+  'not connected to Telegram yet, try again in a moment': 'لم يتم الاتصال بتيليغرام بعد. حاول مرة أخرى بعد قليل.',
+  'there is nothing to translate': 'لا يوجد شيء لترجمته.',
+  'translation needs a two-letter language code': 'تتطلب الترجمة رمز لغة من حرفين.',
+  'translate up to 10 messages at a time': 'يمكن ترجمة ما يصل إلى 10 رسائل في المرة الواحدة.',
+  'Telegram did not translate every message. Try again.': 'لم يترجم تيليغرام جميع الرسائل. حاول مرة أخرى.',
+  'Telegram will not translate for this account right now.': 'الترجمة غير متاحة لهذا الحساب على تيليغرام حاليًا.',
+  'translation needs a chat, up to 10 messages and a language': 'تتطلب الترجمة محادثة ولغة وما يصل إلى 10 رسائل.',
+  'translation needs real message ids': 'تتطلب الترجمة معرّفات رسائل صالحة.',
   'Arabic': 'العربية',
   'English': 'الإنجليزية',
   'French': 'الفرنسية',
@@ -16453,6 +16471,7 @@ function handleEvent(name, payload) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
+      if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) translator?.retire?.();
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
         sharedMedia?.close(false);
@@ -19461,9 +19480,38 @@ function copyDataImage(src) {
 
 let translator = null;
 
+function translationSourceEligible(message) {
+  return translator?.eligible?.(message) === true;
+}
+
+function captureTranslationScope(message, row) {
+  // The request is for this exact rendered source, not a message number that
+  // may now refer to another peer, account, edit or replacement row.
+  if (!translationSourceEligible(message) || messageMenuMessage(row) !== message) return null;
+  const scope = chatMenuScope(), account = signedInAccount();
+  const peer = state.active, load = state.chatLoad;
+  const id = message.msg_id;
+  const source = { text: message.text, edit_ts: message.edit_ts,
+    entities: message.entities, media_kind: message.media_kind, media_json: message.media_json,
+    noforwards: message.noforwards };
+  return () => {
+    if (!scope || !account || accountView.changing || state.status?.state !== 'ready' ||
+        chatMenuScope() !== scope || signedInAccount() !== account || state.active !== peer ||
+        state.chatLoad !== load || !row.isConnected || !$('#messages').contains(row) ||
+        row.dataset.id !== String(id)) return false;
+    const current = state.messages.find(m => m.peer_key === peer && m.msg_id === id);
+    // A views-only replacement is harmless; exact source or policy changes
+    // are not. No bare-ID rebinding, and no scan on unrelated paints.
+    return translationSourceEligible(current) && current.text === source.text &&
+      current.edit_ts === source.edit_ts && current.entities === source.entities &&
+      current.media_kind === source.media_kind && current.media_json === source.media_json &&
+      current.noforwards === source.noforwards;
+  };
+}
+
 function bindTranslate() {
   if (!window.createTranslate) return;
-  translator = window.createTranslate({ t, toast, profileKey, api });
+  translator = window.createTranslate({ t, toast, profileKey, api, captureScope: captureTranslationScope });
 }
 
 // translateMessage paints the translation over the message and puts the original
@@ -21965,6 +22013,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    translator?.retire?.();
     hideCompactFolderTip();
     sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);

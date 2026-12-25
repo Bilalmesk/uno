@@ -32,8 +32,8 @@ const docs = [
           if(url.pathname==='/api/dialogs')return answer({dialogs:[{peer,dialog:{peer_key:peer.key}}]});
           if(url.pathname==='/api/messages')return answer({messages:docs.map((d,i)=>({
             peer_key:peer.key,sender_key:peer.key,msg_id:d.id,ts:1700000000+i*3600,
-            out:d.id===42,text:d.caption,media_kind:'file',media_json:JSON.stringify({
-              name:d.name,size:d.size,mime:'application/octet-stream',
+            out:d.id===42,text:d.caption,edit_ts:0,entities:'',noforwards:'allowed',media_kind:'file',media_json:JSON.stringify({
+              kind:'file',doc_id:d.id + 1000,name:d.name,size:d.size,mime:'application/octet-stream',
             }),
           })),read_inbox:70});
           if(url.pathname.startsWith('/api/media') || url.pathname.startsWith('/api/download') || url.pathname==='/api/play') {

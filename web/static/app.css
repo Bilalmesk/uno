@@ -1267,8 +1267,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .bubble .service-card svg { inline-size: 22px; block-size: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .bubble .service-label { font-size: 13px; }
 /* A card that only carries one line should not leave a half-empty bubble. */
-.msg:has(> .bubble > .service-card) > .bubble,
-.msg:has(> .bubble > .missing-media) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
+.msg > .bubble.has-card { inline-size: fit-content; max-inline-size: 100%; }
 /* An outgoing bubble's own text colour, not a fixed white: the light and
    parchment palettes draw outgoing bubbles pale, and white at 80% on a pale
    green bubble is 1.1:1, which is invisible rather than dim. */
@@ -1302,7 +1301,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .bubble .dice-face[data-rolling="true"] { opacity: .55; }
 .bubble .dice-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
 .bubble .dice-value:not([dir="ltr"]) { font-size: 13px; font-weight: 500; color: var(--muted); }
-.msg:has(> .bubble > .dice-surface) > .bubble { inline-size: fit-content; max-inline-size: 100%; }
+.msg > .bubble.has-dice { inline-size: fit-content; max-inline-size: 100%; }
 .msg.out .bubble .dice-value { color: #cde7ff; }
 .msg.out .bubble .dice-value:not([dir="ltr"]) { color: rgba(255, 255, 255, .75); }
 /* A poll: the question, then one bar per answer. The bar is a width on a track
@@ -1336,7 +1335,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 .msg.out .bubble .poll-answer.chosen .poll-bar { background: rgba(255, 255, 255, .3); }
 .msg.out .bubble .poll-pct, .msg.out .bubble .poll-voters, .msg.out .bubble .poll-meta { color: rgba(255, 255, 255, .75); }
 .msg.out .bubble .poll-mark { color: #cde7ff; }
-.msg:has(> .bubble > .poll-card) > .bubble { inline-size: fit-content; max-inline-size: min(420px, 100%); }
+.msg > .bubble.has-poll { inline-size: fit-content; max-inline-size: min(420px, 100%); }
 /* A link preview is a card: the page's picture over its site name, title and a
    line about it, under the message text so the address Telegram put there
    stays where it is. It is not a media message: the bubble keeps its own
@@ -1381,7 +1380,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .bubble .page-preview.page-pending { display: flex; flex-direction: column; gap: 1px; padding-inline-start: 8px; border: 0; border-inline-start: 2px solid var(--muted); border-radius: 0; background: none; }
 /* A card gives the bubble a width to be a card in; the text alone would make a
    column one word wide. */
-.msg:has(> .bubble > .page-preview:not(.page-pending, .page-sole)) > .bubble { min-inline-size: min(270px, 100%); }
+.msg > .bubble.has-preview { min-inline-size: min(270px, 100%); }
 /* Polls, shared contacts and pins. Same card vocabulary as the file card
    and the link preview: a quiet block under the text, never a new visual
    language. */
@@ -1434,15 +1433,15 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* A document's old intrinsic minimum clipped the bubble at compact widths.
    Let the file details wrap without narrowing the sender avatar or mixing a
    size with its unit in an RTL chat. */
-.msg:has(> .bubble > .file[data-document]) > .avatar { flex-shrink: 0; }
-.bubble:has(> .file[data-document]), .bubble .file[data-document] { min-inline-size: 0; }
+.msg.has-document > .avatar { flex-shrink: 0; }
+.bubble.has-document, .bubble .file[data-document] { min-inline-size: 0; }
 .file[data-document] .file-details { min-inline-size: 0; }
 .file[data-document] .file-name { overflow-wrap: anywhere; word-break: normal; }
 .file[data-document] .file-sub bdi { white-space: nowrap; }
 @media (max-width: 480px) {
   /* Keep the chat's own gutters, not the desktop text-bubble width cap.
      The avatar and message-actions button still get their own space. */
-  .msg:has(> .bubble > .file[data-document]) { max-inline-size: 100%; }
+  .msg.has-document { max-inline-size: 100%; }
   .bubble .file[data-document] { gap: 6px; }
   .file[data-document] .file-ico { inline-size: 28px; block-size: 28px; }
 }
@@ -1478,7 +1477,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   background: none; pointer-events: none;
 }
 .jump-row > .jump { pointer-events: auto; }
-.jump-row:has(> .jump[hidden]) { display: none; }
+.jump-row.empty { display: none; }
 .jump { display: inline-flex; align-items: center; gap: 6px;
   padding-block: 7px; padding-inline: 10px 14px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line);
   color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow); cursor: pointer;
@@ -2404,7 +2403,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .chat-pane.selection-mode > .composer,
 .chat-pane.selection-mode :is(.msg-actions, .msg-more) { display: none; }
 .chat-pane.selection-mode .bubble { pointer-events: none; }
-.chat-pane.selection-mode .msg:has(.select-check:not([hidden])) { cursor: pointer; }
+.chat-pane.selection-mode .msg.selectable { cursor: pointer; }
 .msg.selected .bubble {
   outline: 2px solid var(--control-focus, var(--accent));
   outline-offset: 2px;
@@ -3099,7 +3098,7 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 /* Media in a bubble. A picture runs to the edge and carries its own time, the way
    Telegram draws it, instead of sitting inset with a strip underneath. */
 .bubble.media { padding: 4px; }
-.msg .bubble.media:has(.shot) { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
+.bubble.media.has-photo { padding: 0; overflow: hidden; width: fit-content; max-inline-size: min(384px, 100%); min-inline-size: 0; }
 .shot { position: relative; display: block; line-height: 0; }
 /* The picture's footprint before it arrives, and after it is gone: the shape of
    the photo itself, taken from the message's own dimensions, never a card of
@@ -3108,7 +3107,7 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 /* A shaped photo takes the column, so the height its aspect asks for has a
    width to be derived from. Without this the box is fit-content with nothing
    inside it and collapses to a sliver. */
-.msg .bubble.media:has(.shot.shaped) { width: min(384px, 100%); }
+.bubble.media.has-photo { width: min(384px, 100%); }
 .shot.shaped { aspect-ratio: var(--shot-ratio, 4 / 3); inline-size: 100%; }
 .shot.shaped img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 /* A fallback ratio is not evidence that any part of the photo can be cropped. */
@@ -3206,15 +3205,15 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-preview-status { font-size: 12px; }
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }
 
-.bubble.media:has(.shot) > :is(.sender, .quote, .deleted-mark, .inline-keyboard, .album-count) { margin-inline: 10px; }
-.bubble.media:has(.shot) > :is(.sender, .quote, .deleted-mark) { margin-block-start: 6px; }
-.bubble.media:has(.shot) .body { display: block; padding: 6px 10px 8px; }
+.bubble.media.has-photo > :is(.sender, .quote, .deleted-mark, .inline-keyboard, .album-count) { margin-inline: 10px; }
+.bubble.media.has-photo > :is(.sender, .quote, .deleted-mark) { margin-block-start: 6px; }
+.bubble.media.has-photo .body { display: block; padding: 6px 10px 8px; }
 
 /* Cinema layout is scoped to one captioned still photo. The card, not the
    app or viewport, decides when there is room to put the caption beside it. */
 @supports (container-type: inline-size) {
-  .msg:has(> .bubble > .cinema-photo) { inline-size: min(800px, 100%); max-inline-size: 100%; }
-  .msg .bubble.media:has(> .cinema-photo .shot.shaped) {
+  .msg.has-cinema { inline-size: min(800px, 100%); max-inline-size: 100%; }
+  .bubble.media.has-cinema {
     inline-size: min(720px, 100%); max-inline-size: 100%; box-sizing: border-box;
   }
   .cinema-photo { container: cinema-photo / inline-size; }
@@ -3302,7 +3301,7 @@ html[dir="rtl"] .bubble .shot-time { inset-inline: 8px auto; }
 /* The optional download action rides the top edge of the video frame.
    Feedback remains below it, clear of the native player controls. */
 .bubble.video-message { padding: 0; inline-size: 360px; max-inline-size: 100%; min-inline-size: 0; }
-.bubble.video-message:has(> .video-surface.is-portrait) { inline-size: 246px; }
+.bubble.video-message.is-portrait { inline-size: 246px; }
 .video-message > :is(.sender, .deleted-mark, .quote, .superseded, .reactions, .inline-keyboard) { margin-inline: 10px; }
 .video-message > :is(.sender, .deleted-mark, .quote) { margin-block-start: 6px; }
 .video-message > :is(.reactions, .inline-keyboard) { margin-block-end: 8px; }
@@ -3485,7 +3484,7 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 /* has-cost: asks #messages, which holds every loaded row, for its direct
    children. Cheap because it looks no deeper than that, but it is still a
    container anchor: set a class where the empty state is rendered instead. */
-#messages:has(> .hit-empty):not(:has(.msg)) { display: flex; flex-direction: column; justify-content: center; }
+#messages.hit-empty-state { display: flex; flex-direction: column; justify-content: center; }
 .hit-empty-empty, .hit-empty-failed { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .hit-empty .btn-ghost { align-self: center; }
 /* The reason a chat could not load is body text under the sentence, at the
@@ -3712,8 +3711,8 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
   .messages .msg { max-inline-size: 92%; }
   .messages { padding-inline: 12px; }
   /* Keep space beside the bubble for its avatar and message menu. */
-  .msg:has(> .bubble > :is(.audio-surface, .quote, .poll-card)) { max-inline-size: 100%; }
-  .msg > .bubble:has(> :is(.audio-surface, .quote, .poll-card)),
+  .msg.has-wide { max-inline-size: 100%; }
+  .msg > .bubble.has-wide,
   .bubble .play.voice, .bubble .poll-card { min-inline-size: 0; }
   .msg > :is(.avatar, .msg-more) { flex-shrink: 0; }
   .bubble .play.voice { inline-size: 230px; max-inline-size: 100%; gap: 6px; }

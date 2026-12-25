@@ -217,7 +217,9 @@ const AR = {
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
-  'Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.': 'قد يرى الطرف الآخر عنوان IP الخاص بك في المكالمات المباشرة. المكالمات عبر خوادم الترحيل في تيليجرام غير متاحة.',
+  'Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. يستطيع خادم الترحيل أن يرى بمن تتصل ومتى.',
+  'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
+  'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -4516,7 +4518,7 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
-  copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate',
+  copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
@@ -4558,6 +4560,10 @@ function messageMenuActions(row, message) {
   // What this controls is what our menu offers. Content already rendered can be
   // captured another way, and none of this is a guarantee against that.
   if (message.noforwards !== 'protected') {
+    // A shot turns the conversation into a picture that leaves the app, so it
+    // sits behind the same answer as copying: offered unless the core has said
+    // this message is protected, and asked again when the picture is drawn.
+    actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
@@ -4939,6 +4945,7 @@ function bindMessageMenu() {
       if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     }
     if (action === 'translate') void translateMessage(message, target.row);
+    if (action === 'shot') void openMessageShot([message]);
     if (action === 'hide') void hideMessage(message, true);
     if (action === 'unhide') void hideMessage(message, false);
     if (action === 'delete') void deleteMessage(message.msg_id, true);
@@ -5684,7 +5691,15 @@ function callPhase(payload) {
     return;
   }
   endOutgoingCall(view, false);
-  if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
+  if (payload.phase === 'relay') {
+    // The counts are the point: the first real call then says whether Telegram
+    // offers turn entries at all, which is what decides if relay-only needs the
+    // reflector protocol.
+    const offered = payload.turn === undefined ? ''
+      : ` (${t('turn endpoints')}: ${payload.turn}, ${t('reflectors')}: ${payload.reflectors})`;
+    toast(t('The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.') + offered, true);
+  }
+  else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
   else toast(t('Call ended'));
 }
@@ -5696,7 +5711,7 @@ function showOutgoingCall(video) {
   outgoingCall = { peer: peer.key, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, video };
   $('#call-kind').textContent = t(video ? 'Video call' : 'Voice call');
   $('#call-person').textContent = peerTitle(peer, t('Unnamed'));
-  $('#call-status').textContent = t('Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.');
+  $('#call-status').textContent = t('Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.');
   $('#call-stage').hidden = $('#call-mute').hidden = $('#call-camera').hidden = true;
   $('#call-start').hidden = false;
   $('#call-end').textContent = t('Cancel');
@@ -12766,8 +12781,11 @@ async function sendMessage() {
   try {
     const data = await api('/api/send', {
       method: 'POST',
-      body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true, entities }),
+      body: JSON.stringify({ peer, text, reply_to: replyTo, silent: pending.silent === true, entities, effect: pendingEffect ? pendingEffect.id : 0 }),
     });
+    // The effect is spent with the message it was chosen for. Leaving the chip
+    // up would put the same effect on the next send, which nobody asked for.
+    if (pendingEffect) clearEffect();
     clearServerDraft(peer, sendDraft);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
@@ -14275,6 +14293,32 @@ Object.assign(AR, {
   'Turkish': 'التركية',
 });
 
+// The message shot's own words: the window, its options, and what it says when
+// there is nothing to draw or the picture is still being made. Arabic proposed
+// in the same voice as the rest of the table.
+Object.assign(AR, {
+  'Message shot': 'لقطة للرسالة',
+  'Shot preview': 'معاينة اللقطة',
+  'Shot options': 'خيارات اللقطة',
+  'There is nothing to draw.': 'لا يوجد ما يُرسم.',
+  'The shot is still being drawn.': 'ما زالت اللقطة قيد الرسم.',
+  'Shot saved.': 'حُفظت اللقطة.',
+  '{count} messages': '{count} رسالة',
+  'Background': 'الخلفية',
+  'Date': 'التاريخ',
+  'Reactions': 'التفاعلات',
+  'Chat header': 'ترويسة المحادثة',
+  'Colourful replies': 'أسماء ملوّنة',
+  'Reveal spoilers': 'إظهار المحتوى المخفي',
+  'Theme': 'السمة',
+  'App theme': 'سمة التطبيق',
+  'Light': 'فاتح',
+  'Dark': 'داكن',
+  'Custom accent': 'لون مخصّص',
+  'Accent colour': 'اللون المميّز',
+  'Animation': 'صورة متحركة',
+});
+
 function everywhereSnapshotCurrent(view) {
   // The same conditions the local and directory gates use: the scope, this
   // snapshot, this request, a palette still open, no forward running, and the
@@ -15285,6 +15329,8 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadGhost();
   loadKeep();
   loadPremium();
+  loadClientIdentity();
+  loadProxy();
 }
 
 const downloadPreferences = { value: null, busy: false };
@@ -15754,6 +15800,227 @@ async function savePremium() {
   }
 }
 
+/* ---------- what Telegram is told about the app ---------- */
+
+// The client string is sent once, when the client connects, so this switch
+// changes the next connection rather than the live one. The row below it says
+// which client the next connection will report, and that readout is the thing
+// the switch repaints: a tick with nothing beside it would look like it did
+// nothing at all.
+let clientIdentity = { as_android: false };
+
+function paintClientIdentity() {
+  const box = $('#client-spoof');
+  if (!box) return;
+  box.checked = !!clientIdentity.as_android;
+  const readout = $('#client-spoof-state');
+  if (readout) readout.textContent = clientIdentity.as_android ? t('Android client') : t('Uno');
+}
+
+async function loadClientIdentity() {
+  try {
+    const id = await api('/api/client-identity');
+    clientIdentity = { as_android: !!id?.as_android };
+  } catch (_) {
+    // An unreadable answer is Uno's own string, which is what a fresh install
+    // sends. Saying so is better than leaving the row on "…".
+    clientIdentity = { as_android: false };
+  }
+  paintClientIdentity();
+}
+
+async function saveClientIdentity() {
+  const box = $('#client-spoof');
+  if (!box) return;
+  const wanted = !!box.checked;
+  try {
+    const id = await api('/api/client-identity', { method: 'POST', body: JSON.stringify({ as_android: wanted }) });
+    clientIdentity = { as_android: !!id?.as_android };
+  } catch (err) {
+    toast(err.message, true);
+  }
+  paintClientIdentity();
+}
+
+/* ---------- the connection proxy ---------- */
+
+// A proxy is a draft of several fields and one switch. The switch and the kind
+// save at once, because they are what the page shows; the text fields save with
+// the button, because saving an address on every keystroke would post half of
+// one. A save that is refused puts the switch back to what is stored: a tick
+// that did not save would lie about the next connection.
+let proxySettings = { enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' };
+let proxyBusy = false;
+
+function proxyFromForm() {
+  return {
+    enabled: !!$('#proxy-enabled')?.checked,
+    kind: $('#proxy-kind')?.value || 'mtproxy',
+    address: ($('#proxy-address')?.value || '').trim(),
+    secret: ($('#proxy-secret')?.value || '').trim(),
+    username: ($('#proxy-username')?.value || '').trim(),
+    password: $('#proxy-password')?.value || '',
+  };
+}
+
+function fillProxyForm(p) {
+  if ($('#proxy-kind')) $('#proxy-kind').value = p.kind === 'socks5' ? 'socks5' : 'mtproxy';
+  if ($('#proxy-address')) $('#proxy-address').value = p.address || '';
+  if ($('#proxy-secret')) $('#proxy-secret').value = p.secret || '';
+  if ($('#proxy-username')) $('#proxy-username').value = p.username || '';
+  if ($('#proxy-password')) $('#proxy-password').value = p.password || '';
+  if ($('#proxy-enabled')) $('#proxy-enabled').checked = !!p.enabled;
+}
+
+function paintProxy() {
+  const socks = ($('#proxy-kind')?.value || 'mtproxy') === 'socks5';
+  if ($('#proxy-secret-row')) $('#proxy-secret-row').hidden = socks;
+  if ($('#proxy-username-row')) $('#proxy-username-row').hidden = !socks;
+  if ($('#proxy-password-row')) $('#proxy-password-row').hidden = !socks;
+  if ($('#proxy-enabled')) $('#proxy-enabled').checked = !!proxySettings.enabled;
+  const readout = $('#proxy-state');
+  if (!readout) return;
+  if (!proxySettings.enabled) {
+    readout.textContent = t('Direct');
+    return;
+  }
+  readout.textContent = (proxySettings.kind === 'socks5' ? t('SOCKS5 at {address}') : t('MTProxy at {address}'))
+    .replace('{address}', proxySettings.address);
+}
+
+async function loadProxy() {
+  try {
+    const p = await api('/api/proxy');
+    proxySettings = {
+      enabled: !!p?.enabled,
+      kind: p?.kind === 'socks5' ? 'socks5' : 'mtproxy',
+      address: p?.address || '',
+      secret: p?.secret || '',
+      username: p?.username || '',
+      password: p?.password || '',
+    };
+    fillProxyForm(proxySettings);
+  } catch (_) {
+    proxySettings = { enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' };
+  }
+  paintProxy();
+}
+
+async function saveProxy() {
+  if (proxyBusy) return;
+  proxyBusy = true;
+  const status = $('#proxy-status');
+  if (status) status.textContent = '';
+  const draft = proxyFromForm();
+  try {
+    const p = await api('/api/proxy', { method: 'POST', body: JSON.stringify(draft) });
+    proxySettings = {
+      enabled: !!p?.enabled,
+      kind: p?.kind === 'socks5' ? 'socks5' : 'mtproxy',
+      address: p?.address || '',
+      secret: p?.secret || '',
+      username: p?.username || '',
+      password: p?.password || '',
+    };
+    if (status) status.textContent = t('Saved. Applies the next time Uno connects.');
+  } catch (err) {
+    if (status) status.textContent = err.message || t('Uno could not save the proxy.');
+  } finally {
+    proxyBusy = false;
+  }
+  paintProxy();
+}
+
+async function testProxy() {
+  const status = $('#proxy-status');
+  if (status) status.textContent = t('Testing…');
+  try {
+    await api('/api/proxy/test', { method: 'POST', body: JSON.stringify({ ...proxyFromForm(), enabled: true }) });
+    if (status) status.textContent = t('The address answered. An MTProxy secret is only proven when Uno connects.');
+  } catch (err) {
+    if (status) status.textContent = err.message || t('Nothing answered at that address.');
+  }
+}
+
+/* ---------- message effects ---------- */
+
+// An effect is chosen before a send and travels with that message. The chip
+// beside the composer is the only thing on screen it changes, and it is what
+// says a send will carry one: a chosen effect with nothing showing would be
+// spent on a message nobody meant to decorate.
+let pendingEffect = null;
+let effectList = null;
+
+function paintEffect() {
+  const chip = $('#effect-chip');
+  const button = $('#btn-effect');
+  if (chip) {
+    chip.hidden = !pendingEffect;
+    const emoji = $('#effect-chip-emoji');
+    if (emoji) emoji.textContent = pendingEffect?.emoticon || '✦';
+  }
+  if (button) {
+    if (pendingEffect) button.dataset.on = '1';
+    else delete button.dataset.on;
+  }
+}
+
+function chooseEffect(effect) {
+  pendingEffect = effect;
+  paintEffect();
+}
+
+function clearEffect() {
+  pendingEffect = null;
+  paintEffect();
+}
+
+function closeEffect(restore = false) {
+  const pop = $('#effect-pop');
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  const trigger = $('#btn-effect');
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  if (restore) trigger?.focus({ preventScroll: true });
+}
+
+function paintEffectList() {
+  const body = $('#effect-body');
+  if (!body) return;
+  body.textContent = '';
+  const list = effectList || [];
+  for (const effect of list) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.effect = String(effect.id);
+    b.textContent = effect.emoticon || '✦';
+    if (effect.premium_required) {
+      b.title = t('Needs Premium on this account');
+      b.dataset.premium = '1';
+    }
+    body.appendChild(b);
+  }
+  const foot = $('#effect-foot');
+  if (foot) foot.textContent = list.length ? '' : t('Telegram is not offering any effects for this account.');
+}
+
+async function renderEffectList() {
+  const body = $('#effect-body');
+  if (!body) return;
+  if (effectList) {
+    paintEffectList();
+    return;
+  }
+  body.textContent = t('Loading…');
+  try {
+    const data = await api('/api/effects');
+    effectList = Array.isArray(data?.effects) ? data.effects : [];
+  } catch (_) {
+    effectList = [];
+  }
+  paintEffectList();
+}
+
 /* ---------- live events ---------- */
 
 // One place where a pushed update is applied, whether it arrived over the
@@ -15762,6 +16029,25 @@ function handleEvent(name, payload) {
   switch (name) {
     case 'outgoing_call':
       callPhase(payload);
+      break;
+    case 'client_identity':
+      // Another window changed it. The readout is what the switch repaints, so
+      // it is repainted from the pushed value rather than left stale.
+      clientIdentity = { as_android: !!payload?.as_android };
+      paintClientIdentity();
+      break;
+    case 'proxy':
+      if (payload) {
+        proxySettings = {
+          enabled: !!payload.enabled,
+          kind: payload.kind === 'socks5' ? 'socks5' : 'mtproxy',
+          address: payload.address || '',
+          secret: payload.secret || '',
+          username: payload.username || '',
+          password: proxySettings.password || '',
+        };
+        paintProxy();
+      }
       break;
     case 'sessions_connection': {
       invalidateAccountSessions();
@@ -18783,6 +19069,79 @@ async function translateMessage(message, row) {
   await translator.toggle(message, row);
 }
 
+/* ---------- message shot ---------- */
+
+let messageShot = null;
+
+function bindMessageShot() {
+  if (!window.createMessageShot) return;
+  messageShot = window.createMessageShot({ t, toast, profileKey, locale: dateLocale });
+  messageShot.bind();
+}
+
+// shotPhoto fetches the picture a shot draws, and only when the core has said
+// this message may leave the app. A refusal is not an error: the shot then
+// carries the message's own label instead of its picture, which is what the
+// menu promised by offering the action at all.
+async function shotPhoto(message, allowed) {
+  if (!allowed || message.media_kind !== 'photo') return null;
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return await createImageBitmap(new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' }));
+  } catch (err) {
+    return null;
+  }
+}
+
+// shotSpoilers reads the hidden offsets the core kept with the message. A
+// message with none is drawn as it reads.
+function shotSpoilers(message) {
+  if (typeof message.entities !== 'string' || !message.entities) return [];
+  let parsed = null;
+  try { parsed = JSON.parse(message.entities); } catch (err) { return []; }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((e) => e && e.t === 'spoiler' && Number.isInteger(e.o) && Number.isInteger(e.l))
+    .map((e) => ({ o: e.o, l: e.l }));
+}
+
+function shotReplyText(message) {
+  const quoted = state.messages.find((m) => m.msg_id === message.reply_to && m.peer_key === message.peer_key);
+  return quoted && typeof quoted.text === 'string' ? quoted.text.trim() : '';
+}
+
+// openMessageShot draws the chosen messages as one picture. The words are the
+// reader's own screen, so they are drawn; a picture is fetched only when the
+// core allows it, because that is the part that leaves the app as bytes.
+async function openMessageShot(chosen) {
+  if (!messageShot || !chosen || !chosen.length) return;
+  const peer = peerOf(state.active);
+  const states = await messageProtections(state.active, chosen);
+  const messages = [];
+  for (const m of chosen) {
+    const reply = shotReplyText(m);
+    messages.push({
+      id: m.msg_id,
+      out: m.out === true,
+      sender: m.out === true ? t('You') : (peerTitle(peerOf(m.sender_key)) || peerTitle(peer) || ''),
+      ts: m.ts,
+      text: m.text || '',
+      media: m.media_kind || '',
+      reactions: typeof m.reactions === 'string' ? m.reactions : '',
+      spoilers: shotSpoilers(m),
+      reply: reply ? { text: reply } : null,
+      photo: await shotPhoto(m, states.get(m.msg_id) === 'allowed'),
+    });
+  }
+  messageShot.open({ title: peerTitle(peer) || t('Saved Messages'), messages });
+}
+
 function bindSurfaceMenu() {
   const menu = $('#surface-menu');
   if (!menu) return;
@@ -19750,6 +20109,7 @@ function bindSharedMedia() {
 function bindApp() {
   bindSharedMedia();
   bindTranslate();
+  bindMessageShot();
   unoUpdates.bind();
   bindPeerProfile();
   bindStories();
@@ -20114,6 +20474,39 @@ function bindApp() {
   }
   document.addEventListener('focusin', dismissOutsideEmoji);
   document.addEventListener('click', dismissOutsideEmoji);
+  // The effect picker sits beside the emoji and sticker ones and closes them,
+  // for the same reason they close each other: two popovers over one field is
+  // one too many.
+  $('#btn-effect').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#effect-pop');
+    if (!pop) return;
+    if (!pop.hidden) return closeEffect();
+    if (!textSendView(state.active)) return;
+    closeEmoji();
+    closeStickers();
+    closeAttachMenu();
+    pop.hidden = false;
+    e.currentTarget.setAttribute('aria-expanded', 'true');
+    void renderEffectList();
+    pop.focus({ preventScroll: true });
+  });
+  $('#effect-pop').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-effect]');
+    if (!b) return;
+    const id = Number(b.dataset.effect);
+    const found = (effectList || []).find((x) => x.id === id);
+    chooseEffect(found || { id, emoticon: b.textContent || '' });
+    closeEffect(true);
+  });
+  function dismissOutsideEffect(e) {
+    const pop = $('#effect-pop');
+    if (!e.target.isConnected) return;
+    if (pop && !pop.hidden && !pop.contains(e.target) && !$('#btn-effect').contains(e.target)) closeEffect();
+  }
+  document.addEventListener('focusin', dismissOutsideEffect);
+  document.addEventListener('click', dismissOutsideEffect);
+  $('#effect-chip').addEventListener('click', () => clearEffect());
   // The sticker button opens the packs beside the emoji picker, and the two
   // close each other: two popovers over one field is one too many.
   $('#btn-sticker').addEventListener('click', (e) => {
@@ -20274,6 +20667,18 @@ function bindApp() {
     const ids = state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).map(m => m.msg_id);
     if (!ids.length || !scope) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
+    if (act === 'shot') {
+      const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
+      if (!chosen.length) { toast(t('Select a message first'), true); return; }
+      // One answer for the whole selection, for the same reason a copy asks
+      // once: the shot is one picture, and a member the core refuses cannot be
+      // quietly left out of it.
+      const verdict = await selectionExportVerdict(peer, chosen);
+      if (!current()) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      await openMessageShot(chosen);
+      return;
+    }
     if (act === 'copy') {
       const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
       const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');
@@ -20669,6 +21074,13 @@ function bindApp() {
     $(sel).addEventListener('change', saveKeep);
   });
   $('#premium-look').addEventListener('change', savePremium);
+  // The client string and the proxy each save the moment the control that
+  // decides them changes; the proxy's text fields save with the button.
+  $('#client-spoof').addEventListener('change', saveClientIdentity);
+  $('#proxy-enabled').addEventListener('change', saveProxy);
+  $('#proxy-kind').addEventListener('change', () => { paintProxy(); saveProxy(); });
+  $('#proxy-save').addEventListener('click', saveProxy);
+  $('#proxy-test').addEventListener('click', testProxy);
   $('#read-time-privacy').addEventListener('change', (e) => {
     const { saved, account } = readTimeSettings;
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
@@ -21239,3 +21651,44 @@ function renderAppearancePreview() {
     }, 700);
   }, { capture: true, passive: true });
 })();
+
+// Client identity, the connection proxy and message effects: the strings the
+// three settings ask for, in the same table as the rest of the page.
+Object.assign(AR, {
+	'Spoof client as Android': 'انتحال هوية عميل أندرويد',
+	'What Telegram is told about this app when it connects. Off, it is told Uno. On, the device list shows an Android client instead, and nothing else about the account changes. Takes effect the next time Uno connects.': 'ما يُخبَر به تيليجرام عن هذا التطبيق عند الاتصال. عند الإيقاف يُخبَر أنّه Uno، وعند التشغيل تظهر قائمة الأجهزة عميل أندرويد بدلاً منه، ولا يتغيّر شيء آخر في الحساب. يسري عند اتصال Uno في المرة القادمة.',
+	'In use': 'المستخدم الآن',
+	'What the next connection will report.': 'ما سيُبلَّغ عنه في الاتصال القادم.',
+	'Route the Telegram connection through a proxy. Downloads, link previews and updates keep their own route. Takes effect the next time Uno connects.': 'مرّر اتصال تيليجرام عبر وكيل. تبقى التنزيلات ومعاينات الروابط والتحديثات على مسارها الخاص. يسري عند اتصال Uno في المرة القادمة.',
+	'Use a proxy': 'استخدام وكيل',
+	'Off connects directly.': 'عند الإيقاف يتصل Uno مباشرة.',
+	'Kind': 'النوع',
+	'MTProxy is Telegram\'s own; SOCKS5 is the kind you usually already have.': 'MTProxy هو وكيل تيليجرام نفسه، وSOCKS5 هو النوع الذي تملكه عادةً.',
+	'Host and port, like proxy.example:443.': 'المضيف والمنفذ، مثل proxy.example:443.',
+	'The secret from the proxy link, in base64 or hex.': 'السر من رابط الوكيل، بصيغة base64 أو hex.',
+	'Only if the proxy asks for one.': 'فقط إذا طلب الوكيل ذلك.',
+	'Goes with the username.': 'تُستخدم مع اسم المستخدم.',
+	'Proxy state': 'حالة الوكيل',
+	'What the next connection will use.': 'ما سيستخدمه الاتصال القادم.',
+	'Save or test': 'الحفظ أو الاختبار',
+	'Saving keeps the fields; testing only checks that the address answers.': 'الحفظ يحتفظ بالحقول، والاختبار يتحقق فقط من أن العنوان يستجيب.',
+	'Save proxy': 'حفظ الوكيل',
+	'Test address': 'اختبار العنوان',
+	'Client identity': 'هوية العميل',
+	'Connection proxy': 'وكيل الاتصال',
+	'Message effect': 'تأثير الرسالة',
+	'Remove the effect': 'إزالة التأثير',
+	'Effect': 'تأثير',
+	'Android client': 'عميل أندرويد',
+	'Uno': 'Uno',
+	'Direct': 'مباشر',
+	'MTProxy at {address}': 'MTProxy على {address}',
+	'SOCKS5 at {address}': 'SOCKS5 على {address}',
+	'Saved. Applies the next time Uno connects.': 'تم الحفظ. يسري عند اتصال Uno في المرة القادمة.',
+	'The address answered. An MTProxy secret is only proven when Uno connects.': 'استجاب العنوان. لا يُثبَت سر MTProxy إلا عند اتصال Uno.',
+	'Testing…': 'جارٍ الاختبار…',
+	'Nothing answered at that address.': 'لم يستجب شيء على ذلك العنوان.',
+	'Uno could not save the proxy.': 'تعذّر على Uno حفظ الوكيل.',
+	'Telegram is not offering any effects for this account.': 'لا يعرض تيليجرام أي تأثيرات لهذا الحساب.',
+	'Needs Premium on this account': 'يتطلب Premium على هذا الحساب',
+});

@@ -1,0 +1,40 @@
+name: pre-push
+
+# The checks in test/ui/pre-push.sh, run by CI rather than by memory: a script
+# nobody runs is the same fault as a harness nothing names, one level up.
+#
+# Its own workflow, not a job added to build.yml, so nothing on the release path
+# is touched. It is deliberately not a required check until it has been green on
+# main for a while: a check that fails for a reason already on main blocks every
+# pull request instead of helping it.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pre-push-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Registration, tracked links and Arabic entries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The link check judges only what this branch adds, so it needs the
+          # base it is measured against.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The browser check is the interface shards' job, not this one's: it is
+      # slow, and a browser in every pull request is a cost with no extra
+      # coverage.
+      - name: The checks that cost nothing
+        env:
+          SKIP_SETTINGS_LAYOUT: '1'
+          BASE_REF: origin/${{ github.base_ref }}
+        run: bash test/ui/pre-push.sh

@@ -163,7 +163,7 @@ func TestSendTextRequestCarriesEntities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := sendTextRequest(peer, "hi there", 0, 99, false, list)
+	req := sendTextRequest(peer, "hi there", 0, 99, false, list, 0)
 	if len(req.Entities) != 1 {
 		t.Fatalf("request carries %d entities, want one", len(req.Entities))
 	}
@@ -171,7 +171,7 @@ func TestSendTextRequestCarriesEntities(t *testing.T) {
 	if !ok || bold.Offset != 0 || bold.Length != 2 {
 		t.Fatalf("request entity = %#v", req.Entities[0])
 	}
-	plain := sendTextRequest(peer, "hi there", 0, 99, false, nil)
+	plain := sendTextRequest(peer, "hi there", 0, 99, false, nil, 0)
 	if plain.Entities != nil {
 		t.Fatalf("a plain message carries entities: %v", plain.Entities)
 	}

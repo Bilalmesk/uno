@@ -212,8 +212,10 @@ func TestCallModePrivacyAndScopedEnd(t *testing.T) {
 		if _, err := api.PhoneRequestCall(ctx, &tg.PhoneRequestCallRequest{}); err != nil || f.video != video {
 			t.Fatalf("video=%v err=%v", f.video, err)
 		}
-		if _, err := api.PhoneConfirmCall(ctx, &tg.PhoneConfirmCallRequest{}); !errors.Is(err, errCallPrivate) {
-			t.Fatalf("ignored relay-only policy: %v", err)
+		if _, err := api.PhoneConfirmCall(ctx, &tg.PhoneConfirmCallRequest{}); err != nil {
+			// p2p_allowed=false is the relay case, not a refusal: relay-only
+			// calls continue over Telegram's relay.
+			t.Fatalf("relay-only call refused: %v", err)
 		}
 		f.p2p = true
 		if _, err := api.PhoneConfirmCall(ctx, &tg.PhoneConfirmCallRequest{}); err != nil {

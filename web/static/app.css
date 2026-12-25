@@ -803,7 +803,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
 .folder-tip { display: none; }
 
-.sidebar[data-width="compact"] .folder-list { align-items: center; }
+/* Give the 44px folder buttons the rail's full inner width, not the
+   47px padded column: a classic 10px vertical scrollbar would otherwise
+   leave 37px and clip start-side hit area, unread dots or focus outlines.
+   The 6px rail padding remains for the other controls. */
+.sidebar[data-width="compact"] .folder-list { align-items: center; inline-size: calc(100% + 12px); }
 .sidebar[data-width="compact"] .folder-list .chip { grid-template-columns: 1fr; place-items: center; inline-size: 44px; min-block-size: 44px; padding: 0; }
 .sidebar[data-width="compact"] .folder-list .chip svg { grid-column: 1; }
 .sidebar[data-width="compact"] .folder-list .chip .folder-label,
@@ -1735,6 +1739,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .alert-modal-body { display: flex; gap: 14px; align-items: flex-start; padding: 20px 20px 6px; }
 .alert-modal-icon { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgb(226 74 74 / 16%); color: #ef5b5b; }
 .alert-modal-body p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The same dialog carries the message details, which are information rather
+   than a warning: no red mark, and no mark at all where there is nothing to
+   warn about. */
+.alert-modal.info .alert-modal-icon { display: none; }
 .alert-modal-ok { display: block; margin: 8px 20px 18px auto; padding: 7px 22px; }
 .chat-invite::backdrop { background: rgb(0 0 0 / 58%); }
 .chat-invite-body { align-items: start; gap: 8px; padding: clamp(16px, 5vw, 26px); }
@@ -2502,6 +2510,10 @@ body { padding-top: 34px; }
 
 /* A message opened from a link, held for a moment so the eye finds it. */
 .msg.linked .bubble { box-shadow: 0 0 0 2px var(--accent); }
+/* A message this device hides, shown because something jumped to it by name: it
+   is readable, and it says why it is only here on purpose. */
+.msg.hidden-here .bubble { opacity: 0.75; }
+.msg.hidden-here .hidden-here-label { display: block; font-size: 11px; opacity: 0.8; margin-bottom: 2px; }
 
 /* Peer colours. Telegram picks one of seven gradients from the peer's id; the
    initials avatar uses the same seven, so a person keeps the same colour as in

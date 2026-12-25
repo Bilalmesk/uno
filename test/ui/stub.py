@@ -196,6 +196,20 @@ ANIM_MESSAGES = MESSAGES + [
 # Content protection, the way Telegram reports it on the message itself. Two
 # messages of each kind, one protected and one not, so a test can show that the
 # clipboard actions follow the flag rather than the message kind.
+# A message this device holds but does not return in the page, and a reply that
+# quotes it. The quote has to print its name and first line from the core's
+# answer, because the message itself is not in the window.
+HIDDEN_REPLY_TARGET = {"peer_key": "user:1", "msg_id": 900001, "sender_key": "user:2", "ts": now - 7200,
+                       "text": "the message the reply quotes", "media_kind": "", "media_json": "",
+                       "out": False, "reply_to": 0, "edit_ts": 0}
+REPLY_TO_HIDDEN = {"peer_key": "user:1", "msg_id": 900, "sender_key": "user:1", "ts": now - 5,
+                   "text": "a reply to something older", "media_kind": "", "media_json": "",
+                   "out": True, "reply_to": 900001, "edit_ts": 0}
+MESSAGES = [m for m in MESSAGES if m["msg_id"] != 900] + [REPLY_TO_HIDDEN]
+# Messages this device has hidden, the way the core keeps them: the row stays in
+# the cache and every page carries it flagged, so the choice survives a reload.
+HIDDEN_MESSAGES = set()
+
 PROTECTED_MESSAGES = MESSAGES[:3] + [
   msg(501, now-60, "an ordinary line anyone may copy"),
   {**msg(502, now-50, "this one must not be copied out"), "noforwards": "protected"},
@@ -723,6 +737,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         p = self.path.split('?')[0]
+        if p in ('/', '/index.html'):
+            # Loading the page is a new session for this fixture. What one
+            # harness hid must not be hidden in the next one that shares the
+            # port, and a page load is the only boundary they all cross.
+            HIDDEN_MESSAGES.clear()
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
@@ -922,7 +941,27 @@ class H(http.server.SimpleHTTPRequestHandler):
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             read_inbox = 600 if MODE == 'app-unread' else 404
-            return self._json({"messages": msgs, "peers": P, "read_outbox": 404, "read_inbox": read_inbox})
+            # The core answers every quote in the page from its own rows, so the
+            # stub does too: a reply to a message that is not in this page comes
+            # back with the name and first line, and the page never asks.
+            replies = {}
+            present = {m["msg_id"] for m in msgs}
+            for m in msgs:
+                target = m.get("reply_to") or 0
+                if target and target not in present:
+                    quoted = next((row for row in MESSAGES + [HIDDEN_REPLY_TARGET] if row["msg_id"] == target), None)
+                    if quoted:
+                        replies[target] = {"name": (P.get(quoted.get("sender_key"), {}) or {}).get("title", ""),
+                                           "text": quoted.get("text") or quoted.get("media_kind") or "",
+                                           "kind": quoted.get("media_kind") or "",
+                                           "out": bool(quoted.get("out"))}
+            # Hidden rows travel in the page flagged, and the count says how many
+            # this chat is holding back.
+            flagged = [{**m, "hidden": True} if (m["peer_key"], m["msg_id"]) in HIDDEN_MESSAGES else m
+                       for m in msgs]
+            return self._json({"messages": flagged, "peers": P, "replies": replies, "hidden_count":
+                               sum(1 for peer, _ in HIDDEN_MESSAGES if peer == asked),
+                               "read_outbox": 404, "read_inbox": read_inbox})
         if p == '/api/stickers':
             # The packs the account has installed. Two of them, in Telegram's
             # order, so the strip has something to switch between.
@@ -1207,6 +1246,19 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS.setdefault("full_reads", []).append(body)
             return self._json({"ok": True})
+        if route == '/api/message/hide':
+            # Nothing goes to Telegram: the core marks the row and answers with
+            # the new count, and the next page carries the mark.
+            body = json.loads(raw or b'{}')
+            peer, mid = body.get('peer'), int(body.get('id') or 0)
+            if not peer or mid <= 0:
+                return self._json({"error": "That hide request was not valid."}, 400)
+            STATS.setdefault("hides", []).append(body)
+            if body.get('hidden'):
+                HIDDEN_MESSAGES.add((peer, mid))
+            else:
+                HIDDEN_MESSAGES.discard((peer, mid))
+            return self._json({"ok": True, "hidden_count": sum(1 for p, _ in HIDDEN_MESSAGES if p == peer)})
         if route == '/api/pin':
             # The real core sends messages.updatePinnedMessage and lets
             # Telegram's own update carry the result back. Here the request is

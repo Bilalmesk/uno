@@ -26,7 +26,7 @@ getrandom = "0.2"
 # crate is already in the tree through wry, so this is a direct dependency on
 # the same version rather than a new one.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Notifications", "implement"] }
+windows = { version = "0.58", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Notifications", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "implement"] }
 # wry 0.47 has no permission hook, so the shell answers WebView2's permission
 # requests itself. This is the version wry already pulls in, so it adds no crate
 # to the build; it only names one that was already there.

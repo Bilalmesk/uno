@@ -15,6 +15,11 @@ function profileKey(key) {
 const state = {
   status: null,
   dialogs: [],
+  // Chats whose hidden messages the reader asked to see, and how many this chat
+  // holds out of sight. Both are views, not data: the messages stay in
+  // state.messages and only the drawing depends on them.
+  showHidden: {},
+  hiddenCount: 0,
   chatFolders: { filters: [] },
   folderAccount: null,
   peers: {},
@@ -714,6 +719,12 @@ const AR = {
   'Copy message link': 'نسخ رابط الرسالة',
   'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
+  // Message details. Proposed for the owner's review before it is written in
+  // Arabic; the words the app already says - Sent, Edited, views, comments - are
+  // reused rather than re-invented here.
+  'Message details': 'تفاصيل الرسالة', 'Original post': 'المنشور الأصلي',
+  'Forwards': 'إعادة التوجيه', 'Name': 'الاسم', 'Size': 'الحجم', 'Type': 'النوع',
+  'Resolution': 'الأبعاد', 'Duration': 'المدة', 'Data centre': 'مركز البيانات',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
   'Play audio': 'تشغيل الصوت', 'Play voice message': 'تشغيل الرسالة الصوتية', 'Voice message': 'رسالة صوتية',
   'Seek in the audio': 'التقديم داخل الصوت',
@@ -1282,6 +1293,9 @@ function drainHeldAlerts() {
 function showAlert(text) {
   const dialog = $('#alert-modal');
   if (!dialog) return;
+  // An alert is not the only thing this dialog says: the message details use it
+  // too, and they are not a warning.
+  dialog.classList.remove('info');
   // A prompt over the whole window is up: this waits for it. If the prompt ends
   // in a close the page goes away with the held alert, which is correct.
   if (shellPromptOpen) { heldAlerts.push(text); return; }
@@ -4501,8 +4515,9 @@ let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
-  forward: 'Forward', save_media: 'Save image',
-  copy_text: 'Copy text', copy_image: 'Copy image' };
+  forward: 'Forward', save_media: 'Save image', details: 'Message details',
+  copy_text: 'Copy text', copy_image: 'Copy image',
+  hide: 'Hide on this device', unhide: 'Show this message again' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
@@ -4558,6 +4573,13 @@ function messageMenuActions(row, message) {
   if (message.msg_id > 0 && message.msg_id <= 2147483647) {
     actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
   }
+  // Details are facts the core already holds about this message, so the action
+  // is offered for every message, including one this device only kept.
+  actions.push('details');
+  // Hiding is this device's own list, so it is offered on any real message and
+  // never asks Telegram anything. A message that is only on screen because the
+  // reader asked to see the hidden ones offers the way back instead.
+  if (message.msg_id > 0 && message.msg_id <= 2147483647) actions.push(message.hidden ? 'unhide' : 'hide');
   actions.push('select');
   // Deleting your own message deletes it for everyone; another person's
   // message can only be deleted for this account. In a channel or supergroup
@@ -4680,6 +4702,43 @@ function closeMessageMenu(restore = false) {
       history.focus({ preventScroll: true });
     }
   }
+}
+
+// messageDetailLines is what the details dialog says about one message: when it
+// went out, what has happened to it since, and what it carries. Every line is a
+// fact the core already holds - nothing is asked of Telegram when it opens - and
+// a fact Telegram has not reported is left out rather than shown as a zero.
+function messageDetailLines(message) {
+  const stamp = ts => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })
+    .format(new Date(ts * 1000));
+  const count = n => Number(n).toLocaleString(dateLocale());
+  const lines = [];
+  const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
+  add(t('Sent'), message.ts ? stamp(message.ts) : '');
+  add(t('Edited'), message.edit_ts ? stamp(message.edit_ts) : '');
+  // A forward's own header carries when the original was published, which is a
+  // different question from when this copy arrived.
+  add(t('Original post'), message.fwd_date ? stamp(message.fwd_date) : '');
+  add(t('views'), message.views ? count(message.views) : '');
+  add(t('Forwards'), message.forwards ? count(message.forwards) : '');
+  add(t('comments'), message.replies ? count(message.replies) : '');
+  let media = {};
+  try { media = JSON.parse(message.media_json || '{}') || {}; } catch { media = {}; }
+  add(t('Name'), media.name || '');
+  add(t('Size'), media.size ? bytes(media.size) : '');
+  add(t('Type'), media.mime || '');
+  // A resolution is two dimensions, not a quantity: no thousands separator.
+  add(t('Resolution'), media.w && media.h ? `${media.w}×${media.h}` : '');
+  add(t('Duration'), media.duration ? `${Math.floor(media.duration / 60)}:${String(media.duration % 60).padStart(2, '0')}` : '');
+  add(t('Data centre'), media.dc ? count(media.dc) : '');
+  return lines;
+}
+
+function showMessageDetails(message) {
+  const lines = messageDetailLines(message);
+  if (!lines.length) return;
+  showAlert(lines.join('\n'));
+  $('#alert-modal')?.classList.add('info');
 }
 
 function showMessageMenu(row, point, trigger = null, keyboard = false) {
@@ -4868,11 +4927,14 @@ function bindMessageMenu() {
       openReactionPicker(message.msg_id);
       target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
     }
+    if (action === 'details') showMessageDetails(message);
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);
       if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     }
+    if (action === 'hide') void hideMessage(message, true);
+    if (action === 'unhide') void hideMessage(message, false);
     if (action === 'delete') void deleteMessage(message.msg_id, true);
     if (action === 'delete_me') void deleteMessage(message.msg_id, false);
     if (action === 'delete_here') void deleteMessage(message.msg_id, false);
@@ -5155,6 +5217,7 @@ const chatHeaderMenuItems = {
   join_requests: ['Join requests', '<circle cx="10" cy="8" r="3"/><path d="M4 19a6 6 0 0 1 9-5.2"/><path d="M18 8v6M15 11h6"/>'],
   vault: ['Series in this channel', '<path d="M4 6h16v12H4z"/><path d="M9 6v12M15 6v12"/>'],
   reload: ['Reload history', '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'],
+  hidden: ['Show hidden messages', '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>'],
 };
 let chatHeaderMenuTarget = null;
 
@@ -5474,11 +5537,24 @@ function chatHeaderMenuModel() {
     if (chatMenuActions(entry).includes(action)) actions.push(action);
   }
   actions.push('reload');
+  // The way back to what this device is holding out of sight. It appears only
+  // when there is something to show, and its label says which way it goes.
+  if (state.hiddenCount > 0) actions.push('hidden');
   // Walking a chat all the way back to its first message only makes sense for
   // a full view of real history: not a search hit or linked post window, and
   // only when there may be more above what is loaded.
   if (!state.searchTarget && (state.hasMore || state.memFrom > 0) && !unreadJumpView) actions.push('jump_start');
   return { title, actions };
+}
+
+// toggleHiddenShown is a change of view over the same messages. The page is read
+// again because the filter runs as the page is applied, and a message the reader
+// hid is not in the list to be drawn back.
+function toggleHiddenShown() {
+  const key = state.active;
+  if (!key) return;
+  state.showHidden = { ...(state.showHidden || {}), [hiddenScope(key)]: !showHidden(key) };
+  reloadCurrentHistory();
 }
 
 function chatHeaderMenuCurrent(target) {
@@ -5518,7 +5594,12 @@ function showChatHeaderMenu(trigger, point) {
   $('#btn-chat-actions').setAttribute('aria-expanded', 'true');
   $('#chat-header-menu-actions').innerHTML = model.actions.map(action => {
     const [label, icon] = chatHeaderMenuItems[action];
-    return menuItemMarkup('data-chat-header-action', action, t(label), icon);
+    // One label carries the count of what it would show, so it is built here
+    // rather than kept in the table.
+    const text = action === 'hidden'
+      ? `${t(showHidden(state.active) ? 'Hide hidden messages again' : label)} (${state.hiddenCount})`
+      : t(label);
+    return menuItemMarkup('data-chat-header-action', action, text, icon);
   }).join('');
   menu.setAttribute('aria-label', `${t('Chat actions')}: ${model.title}`);
   menu.hidden = false;
@@ -5758,6 +5839,7 @@ function bindChatHeaderMenu() {
     if (action === 'vault') { void openVault(state.active); return; }
     if (action === 'archive' || action === 'unarchive') { void runArchive(target, action); return; }
     if (action === 'reload') reloadCurrentHistory();
+    if (action === 'hidden') toggleHiddenShown();
     if (action === 'jump_start') void jumpToBeginning(target);
   });
   bindPopupMenuKeys(menu, restore => closeChatHeaderMenu(restore));
@@ -9683,11 +9765,25 @@ function quoteText(m) {
 
 function quoteHTML(m) {
   if (!m.reply_to) return '';
-  const target = state.messages.find((x) => x.msg_id === m.reply_to);
+  const loaded = state.messages.find((x) => x.msg_id === m.reply_to);
+  // A row that is hidden here is not a source for the quote, however it got
+  // loaded: the deliberate jump shows the message itself, labelled, and that is
+  // the one place its line belongs. An ordinary reply prints the fallback.
+  const target = loaded && hiddenIdentity(loaded) ? null : loaded;
   // A quote is a way back to the message it quotes, so it is a button whether
   // or not that message is loaded yet: pressing it is what fetches it.
   const go = `type="button" class="quote" data-quote="${m.reply_to}" title="${esc(t('Go to the original message'))}"`;
   if (!target) {
+    // The message being quoted is usually outside the page that is loaded. The
+    // core sent its name and first line with the page, so the quote prints them
+    // now: pressing it is a way back to the message, never the thing that makes
+    // the quote readable.
+    const preview = state.replies?.[replyScope(m.peer_key)]?.[m.reply_to];
+    if (preview) {
+      const who = preview.out ? t('You') : (preview.name || t('Reply'));
+      const line = preview.text || preview.kind || '';
+      return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(clipText(line, 120))}</span></button>`;
+    }
     return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
   }
   const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
@@ -9996,6 +10092,52 @@ async function deleteMessage(msgID, forEveryone = true) {
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
     renderMessages();
     toast(t(local ? 'Removed from this device' : 'Deleted'));
+  } catch (err) {
+    if (current()) toast(err.message, true);
+  }
+}
+
+// hideMessage keeps one message out of sight on this device, or puts it back.
+// Nothing leaves the machine: the core marks the row, so the next page of the
+// same message carries the mark and the choice survives a refresh. The row
+// leaves the list here only because the list is what the reader sees; the
+// message itself is still in state.messages, which is what lets Show hidden
+// messages bring it back without another request to Telegram.
+async function hideMessage(message, hidden) {
+  const peer = message?.peer_key;
+  if (!peer || !message.msg_id) return;
+  const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
+  const current = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
+    signedInAccount() === account && !accountView.changing;
+  try {
+    const res = await api('/api/message/hide', {
+      method: 'POST', body: JSON.stringify({ peer, id: message.msg_id, hidden }),
+    });
+    if (!current()) return;
+    message.hidden = hidden;
+    // A quote prints the first line of the message it quotes, so the answer
+    // kept for this one goes when the message does, and a later answer for it
+    // is refused until it is shown again. Without both, the words stay on
+    // screen in every reply that quotes it.
+    const scopeKey = replyScope(peer);
+    const hiddenSet = new Set(state.hiddenIDs?.[scopeKey] || []);
+    if (hidden) hiddenSet.add(message.msg_id);
+    else hiddenSet.delete(message.msg_id);
+    state.hiddenIDs = { ...(state.hiddenIDs || {}), [scopeKey]: hiddenSet };
+    // The core's count, but never below what this view knows is hidden: a reply
+    // that arrives without a count must not make the menu forget the hide.
+    state.hiddenCount = Math.max(Number(res?.hidden_count) || 0, hiddenSet.size);
+    if (hidden) {
+      const bucket = state.replies?.[scopeKey];
+      if (bucket && bucket[message.msg_id]) {
+        const next = { ...bucket };
+        delete next[message.msg_id];
+        state.replies = { ...state.replies, [scopeKey]: next };
+      }
+    }
+    if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
+    renderMessages();
+    toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
   } catch (err) {
     if (current()) toast(err.message, true);
   }
@@ -10327,11 +10469,12 @@ function messageMarkup(m, ctx) {
     const sender = m.out ? null : peerOf(m.sender_key);
     const senderName = isGroup ? peerTitle(sender) : '';
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
-    html += `<div class="msg${selected ? ' selected' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}">
         ${senderName && !grouped ? `<span class="sender">${esc(senderName)}</span>` : ''}
+        ${m.hidden ? `<span class="hidden-here-label">${esc(t('Hidden on this device'))}</span>` : ''}
         ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
         ${bubbleContent(m)}
@@ -11102,12 +11245,180 @@ function hiddenTimedService(message) {
     state.hiddenTimedServices.has(`${message.peer_key}/${message.msg_id}`);
 }
 
+// A hidden message is one this device keeps and does not show. The list belongs
+// to this device alone - Telegram is never told - so showing it again is a
+// change of view, not a request, and the message is still in state.messages
+// either way.
+//
+// The view is keyed by account and chat together. Two accounts are two separate
+// Telegrams and can hold the same peer key, so showing the hidden ones in one
+// account must not show them in the other.
+function hiddenScope(peerKey) {
+  return `${signedInAccount()}|${peerKey}`;
+}
+
+function showHidden(peerKey) {
+  return !!state.showHidden?.[hiddenScope(peerKey)];
+}
+
+// Whether a row is hidden as far as this view is concerned: the core's flag, or
+// a hide this view confirmed and has not undone. The core's flag alone is not
+// enough, because a page, a change or a page fetched before the hide still
+// carries the row without it. Every path that accepts a row asks this one
+// question, so none of them can disagree about what is hidden.
+// Whether this message is hidden here, whoever is looking. Drawing a hidden row
+// is a separate permission - the show-hidden view - and it must not change the
+// answer to this question: a quote reads the row it quotes, so a display mode
+// that let the row back in would also let the line back out.
+function hiddenIdentity(message) {
+  if (!message) return false;
+  if (message.hidden === true) return true;
+  const set = state.hiddenIDs?.[replyScope(message.peer_key)];
+  return !!(set && set.has(message.msg_id));
+}
+
+function hiddenEffective(message) {
+  return hiddenIdentity(message) && !showHidden(message.peer_key);
+}
+
+// The same answer, carried on the row, so whatever draws it labels it instead
+// of presenting a hidden message as one that was never hidden.
+function withHiddenFlag(message) {
+  if (!message || message.hidden === true || !hiddenEffective(message)) return message;
+  return { ...message, hidden: true };
+}
+
 // Apply a history snapshot with the events that arrived while it was in flight.
+// A quoted message belongs to one account and one chat: message ids are only
+// unique inside a chat, and two accounts are two separate Telegrams. The scope
+// is both, so switching either one can never show the other's quote.
+function replyScope(key) {
+  return `${signedInAccount()}|${key}`;
+}
+
+// The ids a page's answers are about: the messages the page quotes and does not
+// carry itself. A current answer that covers one of these and does not include
+// it is saying there is nothing to print - which is how a hidden original, or
+// one the core no longer holds, arrives.
+function coveredReplyTargets(page) {
+  const ids = new Set();
+  const present = new Set();
+  for (const m of page || []) if (Number.isSafeInteger(m?.msg_id)) present.add(m.msg_id);
+  for (const m of page || []) {
+    if (Number.isSafeInteger(m?.reply_to) && m.reply_to > 0 && !present.has(m.reply_to)) ids.add(m.reply_to);
+  }
+  return ids;
+}
+
+function mergeReplyPreviews(key, replies, covered = null, hiddenOnPage = null) {
+  // A page whose preview lookup failed has no answers to merge, but it can
+  // still carry a row the core marks hidden. That mark is the page's own word,
+  // not a missing answer, so it is acted on either way.
+  const pageHidden = hiddenOnPage && hiddenOnPage.size ? hiddenOnPage : null;
+  if (!key || (!replies && !pageHidden)) return false;
+  const current = state.replies?.[key] || {};
+  const hidden = state.hiddenIDs?.[key];
+  let changed = false;
+  const next = { ...current };
+  for (const [id, preview] of Object.entries(replies || {})) {
+    // A page produced before a local hide still carries the line that was
+    // hidden. The hide is the newer fact, so the older answer is refused.
+    if (hidden && hidden.has(Number(id))) continue;
+    // The page itself can say a message is hidden - the core marks the row and
+    // may still send the line it used to print. A hidden message has no line to
+    // print, so the answer that came with the row is refused like any other.
+    if (pageHidden && pageHidden.has(Number(id))) continue;
+    if (JSON.stringify(current[id]) === JSON.stringify(preview)) continue;
+    next[id] = preview;
+    changed = true;
+  }
+  // An answer that covers an id and leaves it out says there is no preview for
+  // it now. Keeping the entry we already had is how a hidden line outlives the
+  // hide that removed it. Only a page that actually answered can say that: a
+  // failed lookup leaves every id out, and its silence is not a denial.
+  if (covered) {
+    for (const id of covered) {
+      if (Object.prototype.hasOwnProperty.call(replies, String(id))) continue;
+      if (Object.prototype.hasOwnProperty.call(next, String(id))) {
+        delete next[String(id)];
+        changed = true;
+      }
+    }
+  }
+  // The row the page marks hidden is present and hidden at once, so it is never
+  // in the covered set - which is how the answer we already had outlived it.
+  if (pageHidden) {
+    for (const id of pageHidden) {
+      if (!Object.prototype.hasOwnProperty.call(next, String(id))) continue;
+      delete next[String(id)];
+      changed = true;
+    }
+  }
+  if (changed) state.replies = { ...(state.replies || {}), [key]: next };
+  return changed;
+}
+
+// What one page says about the quotes on it, in the one place every loader can
+// ask. Three loaders read pages - the first, an older one, a newer one - and a
+// rule kept in one of them is a rule the other two break. The page's hidden
+// rows are read from the core's mark on the row, before any local hide is
+// folded in: a hide this view made is already refused by mergeReplyPreviews,
+// and folding it in again would be one question answered in two places.
+function applyPageReplies(key, data) {
+  if (!key || key !== state.active) return false;
+  const hiddenOnPage = new Set();
+  for (const m of data.messages || []) {
+    if (m?.peer_key === key && m.hidden === true) hiddenOnPage.add(m.msg_id);
+  }
+  // A lookup that failed is not an answer: absence from it must not clear a
+  // quote the reader can still see.
+  const replies = data.replies ?? null;
+  return mergeReplyPreviews(replyScope(key), replies, replies ? coveredReplyTargets(data.messages) : null, hiddenOnPage);
+}
+
+// The answers are only ever read for a quote on screen, so the map is held to
+// the messages the page still has rather than growing with every page read.
+function pruneReplyPreviews(key, messages) {
+  const current = state.replies?.[key];
+  if (!current) return;
+  const wanted = new Set(messages.filter((m) => m.reply_to).map((m) => m.reply_to));
+  const next = {};
+  for (const [id, preview] of Object.entries(current)) {
+    if (wanted.has(Number(id))) next[id] = preview;
+  }
+  if (Object.keys(next).length !== Object.keys(current).length) {
+    state.replies = { ...state.replies, [key]: next };
+  }
+}
+
 function applyHistory(key, data, changes) {
-  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m)).map((m) => [m.msg_id, m]));
+  // A page that lands after the reader has left its chat is stale. The answers
+  // and the messages are one page, so both are refused together: guarding the
+  // answers alone left the messages of a page for another chat drawn into the
+  // chat the reader is looking at.
+  if (key !== state.active) return;
+  // A deliberate jump - a linked post, a search hit - asks for one message by
+  // name, so that message is kept even when this device hides it, and the row
+  // says so. Everything else hidden stays out of the page.
+  const aimed = Number(state.searchTarget) || 0;
+  // Every row is normalised before anything accepts it, so a page produced
+  // before the hide carries the flag the hide gave it. A deliberate jump still
+  // names the one message it aimed at: that row is kept, and kept labelled.
+  const mayDraw = (m) => !hiddenEffective(m) || (aimed > 0 && m.msg_id === aimed);
+  const byID = new Map((data.messages || []).filter((m) => m.peer_key === key && !hiddenTimedService(m))
+    .map(withHiddenFlag).filter(mayDraw).map((m) => [m.msg_id, m]));
+  // How many messages this device holds out of sight here, so the header menu
+  // can offer them back without a second request. A page older than a hide
+  // still says zero, and a zero from before the hide is not news.
+  const hiddenLocal = state.hiddenIDs?.[replyScope(key)] || new Set();
+  state.hiddenCount = Math.max(Number(data.hidden_count) || 0, hiddenLocal.size);
   for (const change of changes) {
     if (change.message) {
       if (hiddenTimedService(change.message)) continue;
+      // A change that arrived while the page was in flight can carry the row of
+      // a message hidden since it was produced. It is the same question as the
+      // page, asked in the same place.
+      if (!mayDraw(change.message)) continue;
       const id = change.message.msg_id;
       const known = byID.get(id);
       if ((!change.edited || known) && (change.message.edit_ts || 0) >= (known?.edit_ts || 0) &&
@@ -11134,12 +11445,19 @@ function applyHistory(key, data, changes) {
   const outbox = state.readOutbox;
   updateReadOutbox(key, data.read_outbox);
   const peers = data.peers || {};
-  const changed = JSON.stringify(state.messages) !== JSON.stringify(messages) ||
+  // The core answers every quote in this page from what it already holds, so
+  // the quote never asks for a message the app has. A message id is only unique
+  // inside its chat, so the answers are kept under the chat they belong to:
+  // keyed by id alone, two chats' message 10 would be the same entry.
+  const scope = replyScope(key);
+  const repliesChanged = applyPageReplies(key, data);
+  const changed = repliesChanged || JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&
       JSON.stringify(state.peers[id]) !== JSON.stringify(peers[id]));
   const wasEmpty = state.messages.length === 0;
   state.messages = messages;
+  pruneReplyPreviews(scope, messages);
   state.readInbox = inbox;
   state.readInboxKnown = inboxKnown;
   for (const [key, peer] of Object.entries(peers)) {
@@ -11239,6 +11557,13 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.pendingOlderHistory = null;
   state.pendingNewerHistory = null;
   state.active = key;
+  // The messages go, so the answers about them go with them - for every chat,
+  // not just this one. The map is keyed by chat, and a bucket left behind by a
+  // chat the reader has left is answers to questions nobody can ask again.
+  state.replies = { [replyScope(key)]: {} };
+  // Which messages this device has hidden in this chat, so an answer produced
+  // before the hide cannot bring the line back when it lands afterwards.
+  state.hiddenIDs = { [replyScope(key)]: new Set() };
   state.loadingOlder = false;
   state.loadingNewer = false;
   state.readOutbox = state.readOutboxByPeer.get(key) || 0;
@@ -11538,7 +11863,8 @@ async function loadOlder() {
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
     const older = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && pending.deleted.get(m.msg_id) !== false)
+        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && !hiddenEffective(m) &&
+        pending.deleted.get(m.msg_id) !== false)
       .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
       .sort((a, b) => a.msg_id - b.msg_id);
     const peers = data.peers || {};
@@ -11546,6 +11872,10 @@ async function loadOlder() {
       if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
     }
     rememberPeers(peers);
+    // An older page brings quotes too, and the core answered them in the same
+    // shape as the first page: without this the previews only ever arrive with
+    // the initial history.
+    const repliesChanged = applyPageReplies(key, data);
     if (next !== null) {
       state.historyBefore = next;
       state.hasMore = next > 0;
@@ -11565,6 +11895,15 @@ async function loadOlder() {
       const box = $('#messages');
       const anchors = visibleMessageAnchors(box);
       paintOlderHistoryControl();
+      restoreMessageAnchor(box, anchors);
+    }
+    // A page that added no row can still have changed what the quotes on screen
+    // say, because the answers are part of the page and an answer that leaves a
+    // target out takes its line with it.
+    if (repliesChanged && !older.length && state.messages.length) {
+      const box = $('#messages');
+      const anchors = visibleMessageAnchors(box);
+      renderMessages();
       restoreMessageAnchor(box, anchors);
     }
   } catch (err) {
@@ -11685,13 +12024,21 @@ async function loadNewer() {
     const known = new Set(state.messages.map((m) => m.msg_id));
     const newer = snapshot
       .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > newest &&
-        !hiddenTimedService(m) && !known.has(m.msg_id))
+        !hiddenTimedService(m) && !hiddenEffective(m) && !known.has(m.msg_id))
       .sort((a, b) => a.msg_id - b.msg_id);
     state.loadingNewer = false;
+    // A newer page brings quotes too, in the same shape as every other page.
+    // This is where a fresh message lands, and the message it quotes is usually
+    // above the bounded window the reader walked down from, so without the
+    // merge the newest quote on screen is the one that reads "Press to load the
+    // original message".
+    const scope = replyScope(key);
+    applyPageReplies(key, data);
     if (newer.length) {
       const box = $('#messages');
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
       state.messages = state.messages.concat(newer);
+      pruneReplyPreviews(scope, state.messages);
       appendDOM(newer);
       // The reader was at the bottom of the window: keep them at the bottom so
       // the freshly loaded page is in view and the walk continues down to the
@@ -11714,6 +12061,9 @@ function appendMessage(msg, edited = false) {
   // (and lands on the badge) even while the reader is above it.
   const jumpingHistory = unreadJumpView && unreadJumpCurrent(unreadJumpView);
   if ((state.searchTarget && !jumpingHistory) || !state.active || msg.peer_key !== state.active) return;
+  // A live arrival is the same question as a page: a message this device hid
+  // does not come back because a copy of it was delivered.
+  if (hiddenEffective(msg)) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
   // An edit to an unloaded older message is not a new bubble at the bottom.
   if ((edited && known < 0) || (known >= 0 && (
@@ -13857,6 +14207,12 @@ Object.assign(AR, {
 // waits on a reader's eye; nothing else about them is new.
 Object.assign(AR, {
   'Hide': 'إخفاء',
+  'Hide on this device': 'إخفاء على هذا الجهاز',
+  'Show this message again': 'إظهار هذه الرسالة مجددًا',
+  'Hidden on this device': 'مخفية على هذا الجهاز',
+  'Shown again': 'أُظهرت مجددًا',
+  'Show hidden messages': 'إظهار الرسائل المخفية',
+  'Hide hidden messages again': 'إخفاء الرسائل المخفية مجددًا',
   'Premium': 'بريميوم',
   'Too many attempts. Telegram asks you to wait {wait}.': 'محاولات كثيرة جدًا. يطلب تيليجرام منك الانتظار {wait}.',
   'Reading the current Telegram setting…': 'جارٍ قراءة إعداد تيليجرام الحالي…',

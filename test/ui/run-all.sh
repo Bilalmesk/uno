@@ -194,6 +194,14 @@ run() {
 start_fixture 8901 || exit 1
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/window-close.js http://127.0.0.1:8901/
+# Message details: every fact the core holds, a counter Telegram never reported
+# left out rather than drawn as a zero, and both languages.
+run node test/ui/message-details.js http://127.0.0.1:8901/#peer=user:1
+# A quote draws the name and first line the core sent with the page, so it never
+# asks for a message the app already holds.
+run node test/ui/reply-preview.js http://127.0.0.1:8901/#peer=user:1
+# Hiding one message keeps it on this device and asks Telegram nothing.
+run node test/ui/hide-message.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1
@@ -631,6 +639,10 @@ run node test/ui/settings-shortcuts.js
 # Self-contained: it serves web/static itself. The About box names the build the
 # shell stamped into itself, not the core's "dev", and a page with no stamp, an
 # unknown stamp or a commit without a date each fall back the way they should.
+# Self-contained: it serves web/static itself. The tray menu is our own window,
+# so its order, keyboard, remembered state and both languages are asserted here
+# rather than left to a Windows runner that can only photograph a native popup.
+run node test/ui/tray-menu.js
 run node test/ui/build-stamp.js
 # Self-contained: it serves web/static itself. A voice note recorded in a chat
 # reaches the upload API addressed to that chat, a note is never posted into a

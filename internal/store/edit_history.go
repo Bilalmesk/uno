@@ -116,20 +116,40 @@ func (m Message) Versions() []EditVersion {
 // one of the paths that need it.
 const KeepKey = "keep.v1"
 
-// keepEditsOn reads the setting. Anything unreadable means off, because a switch
-// we cannot read is not permission.
+// keepEditsOn answers whether the edit switch is on. Anything unreadable means
+// off, because a switch we cannot read is not permission.
+//
+// The answer is kept until PutKV changes it. Every message written asks this
+// question, and asking the database every time was one statement per write on
+// the hottest path in the store - measured at about a fifth of the cost of an
+// upsert - for a value that changes when a person flips a switch.
 func (s *Store) keepEditsOn() bool {
+	s.keepMu.Lock()
+	defer s.keepMu.Unlock()
+	if s.keepLoaded {
+		return s.keepOn
+	}
+	s.keepReads++
 	raw, ok := s.GetKV(KeepKey)
-	if !ok || raw == "" {
-		return false
+	on := false
+	if ok && raw != "" {
+		var settings struct {
+			KeepEdits bool `json:"keep_edits"`
+		}
+		if err := json.Unmarshal([]byte(raw), &settings); err == nil {
+			on = settings.KeepEdits
+		}
 	}
-	var settings struct {
-		KeepEdits bool `json:"keep_edits"`
-	}
-	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
-		return false
-	}
-	return settings.KeepEdits
+	s.keepOn, s.keepLoaded = on, true
+	return on
+}
+
+// KeepSettingReads is how many times the setting has been read from the
+// database. It is the number the write path is held to.
+func (s *Store) KeepSettingReads() uint64 {
+	s.keepMu.Lock()
+	defer s.keepMu.Unlock()
+	return s.keepReads
 }
 
 // mayKeepVersion is the whole rule, in one place: may this message carry the

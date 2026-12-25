@@ -105,6 +105,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/messages/oldest", s.handleOldestHistory)
 	s.mux.HandleFunc("POST /api/message-protection", s.handleMessageProtection)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
@@ -126,6 +127,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/account/sessions/end", s.handleSessions)
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
 	s.mux.HandleFunc("POST /api/pin", s.handlePin)
+	s.mux.HandleFunc("POST /api/message/hide", s.handleHideMessage)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
 	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)
 	s.mux.HandleFunc("POST /api/edit", s.handleEdit)
@@ -679,12 +681,30 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	rawAround := r.URL.Query().Get("around")
+	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
+	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "oldest_bad_request"})
+		return
+	}
 	verifyLatest := rawAround == "" && r.URL.Query().Get("verify_access") == "1"
 	if verifyLatest && (r.URL.Query().Get("cached") == "1" || history == nil || history.Status().State != tg.StateReady) {
 		fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before previewing that channel."))
 		return
 	}
-	if rawAround != "" {
+	if oldestRefill {
+		id, parseErr := strconv.Atoi(rawAround)
+		if parseErr != nil || id <= 0 || id > 1<<31-1 {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "oldest_bad_request"})
+			return
+		}
+		var verified bool
+		msgs, verified = strictOldestRefill(w, r, history, peer, id)
+		if !verified {
+			return
+		}
+	} else if rawAround != "" {
 		id, parseErr := strconv.Atoi(rawAround)
 		if parseErr != nil || id <= 0 {
 			fail(w, http.StatusBadRequest, errors.New("around must be a positive message id"))
@@ -837,9 +857,27 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			msgs[i].EditHistory, msgs[i].PrevText, msgs[i].PrevTS = "", "", 0
 		}
 	}
+	// A quote prints who wrote the message it quotes and its first line from
+	// what this device already holds, so the answer travels with the page
+	// instead of being fetched when somebody looks at the quote. One page, one
+	// lookup; a failure here costs the quotes their text, never the page.
+	replies, replyErr := s.st.FillReplyPreviews(r.Context(), peer, msgs)
+	if replyErr != nil {
+		diag.LogError("uno: could not read quoted messages", replyErr)
+	}
+	// How many messages this device is holding out of sight in this chat, so the
+	// header menu can offer them back without a second request.
+	hiddenCount, err := s.st.HiddenCount(peer)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
 	body := map[string]any{
-		"messages": msgs, "peers": peers,
+		"messages": msgs, "peers": peers, "replies": replies, "hidden_count": hiddenCount,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,
+	}
+	if oldestRefill {
+		body["oldest_anchor_verified"] = true
 	}
 	if refreshReason != "" {
 		body["refresh_reason"] = refreshReason
@@ -989,6 +1027,44 @@ func (s *Server) handlePin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleHideMessage hides one message on this device, or puts it back.
+//
+// Nothing leaves the machine. Telegram has no per-device hide: the nearest call
+// is a delete for this account, which would take the message off every device
+// and tell the other side in a private chat. The core keeps the row and marks
+// it, and the interface decides what to draw.
+func (s *Server) handleHideMessage(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Peer string `json:"peer"`
+		ID   int    `json:"id"`
+		// Hidden false puts the message back. Explicit rather than inferred,
+		// because unhiding is the same call the other way.
+		Hidden *bool `json:"hidden"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || !validDialogActionPeer(req.Peer) ||
+		req.ID <= 0 || req.ID > 1<<31-1 || req.Hidden == nil || dec.Decode(new(any)) != io.EOF {
+		fail(w, http.StatusBadRequest, errors.New("That hide request was not valid."))
+		return
+	}
+	found, err := s.st.HideMessage(req.Peer, req.ID, *req.Hidden)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !found {
+		fail(w, http.StatusNotFound, errors.New("That message is not in this device's cache."))
+		return
+	}
+	count, err := s.st.HiddenCount(req.Peer)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hidden_count": count})
 }
 
 func (s *Server) handleBotButton(w http.ResponseWriter, r *http.Request) {

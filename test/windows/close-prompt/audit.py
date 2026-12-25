@@ -280,8 +280,7 @@ FREEZE_REPAIR = {
     # shipping binary assertion (normal-enabled, neither exceptional stamp),
     # not removal of the original no-tags or licence checks.
     "windows": ('# freeze-repair: release-build-carries-no-tags',
-                '# freeze-repair: calls-licence-windows-payload',
-                '# freeze-repair: reviewed-normal-calls-activation'),
+                '# freeze-repair: calls-licence-windows-payload'),
     # The portable folder carries the MIT notice for the vendored call package.
     # The shell job builds that folder, so the copy belongs in the job that makes
     # it rather than in a later step that could be reordered away. Keyed to a
@@ -296,6 +295,46 @@ FREEZE_REPAIR = {
     # receive the code without its licence.
     "linux": '# freeze-repair: calls-licence-in-linux-artifact',
 }
+
+# The normal calling transition is narrower than a generic fresh-repair
+# marker: replace exactly the previous tag/hold marker block, with no other
+# edit to this frozen Windows job. Neither marker check may be removed later.
+NORMAL_CALLS_ACTIVATION_MARKER = b"# freeze-repair: reviewed-normal-calls-activation"
+NORMAL_CALLS_OLD_BLOCK = b"""      # A release must be built with no build tags at all: -tags calls_on is the
+      # only thing that turns outgoing calls on, and a release that carries it is
+      # a release that can dial. The check runs here, in the job that makes the
+      # installer, so a tagged build fails instead of shipping.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # The guarantee, rather than the tripwire above: this reads the bytes that
+      # would ship and fails unless they carry the hold stamp and do not carry
+      # the calls one. A build that somehow carried the tag cannot pass, and a
+      # check looking for the wrong string fails instead of passing quietly.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The shipping binary is the held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=hold --absent uno-calls-build=calls_on
+"""
+NORMAL_CALLS_NEW_BLOCK = b"""      # A release must still be built with no build tags: neither the explicit
+      # emergency hold nor the manually tagged verification build is a shipping
+      # binary. Keep the original no-tags tripwire independent of its marker.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # Explicit activation transition after the real-path STUN and native
+      # camera safeguards passed. Do not remove the binary check: shipping
+      # must carry the normal stamp and neither exceptional build stamp.
+      # freeze-repair: release-build-carries-no-tags
+      # freeze-repair: reviewed-normal-calls-activation
+      - name: The shipping binary is the normal calling build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=calls_on
+      - name: The shipping binary is not the emergency held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=hold
+"""
 
 # One frozen job carries a reviewed change: the Linux job's test command now
 # names the tests it runs (-v), because a package line that says "ok" cannot be
@@ -650,6 +689,22 @@ for key in sorted(FROZEN_JOBS):
                 "is asserted present, so removing it again is red rather than quietly allowed.".format(
                     k=key, w=FROZEN_JOBS[key]))
             verbose_allowed.add(key)
+            continue
+        if (key == "windows" and
+                NORMAL_CALLS_ACTIVATION_MARKER not in base_jobs[key] and
+                NORMAL_CALLS_ACTIVATION_MARKER in draft_jobs[key]):
+            previous = normalised(base_jobs[key])
+            # Job parser removes trailing newlines. Match the exact block
+            # without its final newline, preserving all surrounding bytes.
+            old_marker_block = NORMAL_CALLS_OLD_BLOCK.rstrip(b"\n")
+            new_marker_block = NORMAL_CALLS_NEW_BLOCK.rstrip(b"\n")
+            assert previous.count(old_marker_block) == 1, (
+                "the normal call transition did not start from the exact held marker block")
+            expected = previous.replace(old_marker_block, new_marker_block, 1)
+            assert normalised(draft_jobs[key]) == expected, (
+                "the frozen Windows job changed more than the reviewed normal call marker transition")
+            print("The Windows job is frozen; only the reviewed normal call marker transition is allowed.")
+            repair_allowed.add(key)
             continue
         fresh = [
             marker for marker in repair_markers(FREEZE_REPAIR.get(key))

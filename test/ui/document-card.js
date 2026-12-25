@@ -116,8 +116,11 @@ const docs = [
         // The menu carries the chat's pin state for every message, so a chat
         // with nothing pinned offers Pin between react and select.
         // Copy text is offered on a document with a caption, the same as on any
-        // other message that carries text and is not protected.
-        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','copy_text','pin','select','delete_me']);
+        // other message that carries text and is not protected. Details are
+        // offered on every message, and hiding it on this device is offered
+        // beside Select, because it is this device's own list and asks Telegram
+        // nothing.
+        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','copy_text','pin','details','hide','select','delete_me']);
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(more,item=>item===document.activeElement),true);
       assert.deepEqual(await page.evaluate(()=>window.documentActions),[]);

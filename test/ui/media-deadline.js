@@ -30,6 +30,31 @@ function pipe(deadline, png, mode) {
   } };
 }
 
+// The card loads when it comes near the viewport, so the test has to put it
+// there - and has to start it away from the viewport first, or a list that
+// happens to keep the card in view would make this test pass without ever
+// exercising the approach. Scrolling to the top of a real list leaves the
+// media cards far below, which is the state this test is about.
+async function cardInView(page) {
+  await page.evaluate(() => {
+    const list = document.querySelector('#messages');
+    if (list) list.scrollTop = 0;
+  });
+  await new Promise((r) => setTimeout(r, 50));
+  const outOfView = await page.evaluate(() => {
+    const card = document.querySelector('.msg .inline-preview');
+    if (!card) return null;
+    const box = card.getBoundingClientRect();
+    return box.top >= innerHeight + 240 || box.bottom <= -240;
+  });
+  assert.equal(outOfView, true,
+    'the preview card starts out of view, so what follows measures loading on approach');
+  await page.evaluate(() => {
+    const card = document.querySelector('.msg .inline-preview');
+    if (card) card.scrollIntoView({ block: 'center' });
+  });
+}
+
 async function open(browser, url, mode) {
   const page = await browser.newPage();
   const warnings = [];
@@ -51,6 +76,7 @@ async function open(browser, url, mode) {
     // 1. A request that never answers fails at the deadline, by name.
     const hanging = await open(browser, url, 'hang');
     await hanging.page.waitForSelector('.msg .inline-preview');
+    await cardInView(hanging.page);
     await hanging.page.waitForFunction(
       () => document.querySelector('.msg .inline-preview[data-state="failed"]'),
       { timeout: DEADLINE_MS + 8000 });
@@ -64,6 +90,8 @@ async function open(browser, url, mode) {
 
     // 2. A request that answers late, but inside the deadline, still renders.
     const late = await open(browser, url, 'late');
+    await late.page.waitForSelector('.msg .inline-preview');
+    await cardInView(late.page);
     await late.page.waitForFunction(
       () => document.querySelector('.msg .inline-preview[data-state="ready"]'),
       { timeout: DEADLINE_MS + 8000 });

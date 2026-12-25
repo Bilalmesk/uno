@@ -225,6 +225,24 @@ class AuditNormalisation(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("the release-path job windows", result.stderr)
 
+        # Restoring the exact shipping hold is also a narrow transition:
+        # a change elsewhere or a weakened held check must remain red.
+        self.write(baseline)
+        restored = self.commit("restore only the held marker")
+        result = self.audit(activated, restored)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("only the exact call hold restoration", result.stdout)
+        self.write(baseline.replace("name: Windows core and installer", "name: Windows core and installer unsafe edit"))
+        unrelated = self.commit("unrelated Windows edit hidden in hold restoration")
+        result = self.audit(activated, unrelated)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("changed more than the reviewed call hold restoration", result.stderr)
+        self.write(baseline.replace("--present uno-calls-build=hold --absent uno-calls-build=calls_on", "--present uno-calls-build=hold --absent uno-calls-build=normal-enabled"))
+        weakened_hold = self.commit("weaken held marker assertion")
+        result = self.audit(activated, weakened_hold)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("changed more than the reviewed call hold restoration", result.stderr)
+
     def test_a_version_only_bump_passes_and_says_what_it_normalised(self):
         # A release bump moves the artifact filenames and nothing else.
         self.write(WORKFLOW.replace("0.1.65", "0.1.66"))

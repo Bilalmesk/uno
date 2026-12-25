@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Prove which build a binary is by looking inside it.
 
-The normal, emergency held and manual calls builds are distinguishable. The
+A release must not carry the calls build, and the manual calls build must. The
 proof is the bytes themselves, not the command line that produced them: the
-status carries an exact stamp ("uno-calls-build=normal-enabled",
-"uno-calls-build=hold" or "uno-calls-build=calls_on")
+status carries a stamp ("uno-calls-build=hold" or "uno-calls-build=calls_on")
 that is serialised to the page, so the compiler cannot drop it.
 
 Both halves are required. A run where the expected stamp is missing fails, so a

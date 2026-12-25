@@ -60,13 +60,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.1
       - name: Parse native call fixture
         run: python -m py_compile test/windows/call-probe/call_probe.py
-      - name: Normal, emergency-held and tagged core camera admission contracts
+      - name: Held and tagged core camera admission contracts
         shell: pwsh
         run: |
           go test -count=1 ./internal/tg ./internal/server -run "TestOutgoingCallCapabilityAndAdmission|TestCameraIntentRouteRejectsUnreadyAndNonVideo"
-          if ($LASTEXITCODE -ne 0) { throw 'normal core camera contract failed' }
-          go test -count=1 -tags calls_hold ./internal/tg ./internal/server -run "TestOutgoingCallCapabilityAndAdmission|TestCameraIntentRouteRejectsUnreadyAndNonVideo"
-          if ($LASTEXITCODE -ne 0) { throw 'emergency-held core camera contract failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'held core camera contract failed' }
           go test -count=1 -tags calls_on ./internal/tg ./internal/server -run "TestOutgoingCallCapabilityAndAdmission|TestCameraIntentRouteRejectsUnreadyAndNonVideo"
           if ($LASTEXITCODE -ne 0) { throw 'tagged core camera contract failed' }
       - name: Native consent ticket contracts

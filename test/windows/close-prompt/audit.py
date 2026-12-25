@@ -706,6 +706,20 @@ for key in sorted(FROZEN_JOBS):
             print("The Windows job is frozen; only the reviewed normal call marker transition is allowed.")
             repair_allowed.add(key)
             continue
+        if (key == "windows" and
+                NORMAL_CALLS_ACTIVATION_MARKER in base_jobs[key] and
+                NORMAL_CALLS_ACTIVATION_MARKER not in draft_jobs[key]):
+            previous = normalised(base_jobs[key])
+            old_marker_block = NORMAL_CALLS_OLD_BLOCK.rstrip(b"\n")
+            new_marker_block = NORMAL_CALLS_NEW_BLOCK.rstrip(b"\n")
+            assert previous.count(new_marker_block) == 1, (
+                "the call hold restoration did not start from the exact activation block")
+            expected = previous.replace(new_marker_block, old_marker_block, 1)
+            assert normalised(draft_jobs[key]) == expected, (
+                "the frozen Windows job changed more than the reviewed call hold restoration")
+            print("The Windows job is frozen; only the exact call hold restoration is allowed.")
+            repair_allowed.add(key)
+            continue
         fresh = [
             marker for marker in repair_markers(FREEZE_REPAIR.get(key))
             if marker.encode() not in base_jobs[key] and marker.encode() in draft_jobs[key]

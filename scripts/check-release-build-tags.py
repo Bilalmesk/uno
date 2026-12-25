@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """A tripwire for the obvious edit, not the guarantee.
 
-The untagged normal build is distinct from the manual calls_on and explicit
-calls_hold builds. The installer must carry neither tag. This catches the plain case: a tag written
+`-tags calls_on` is the only thing that turns outgoing calls on, and the installer
+everyone downloads must not have it. This catches the plain case: a tag written
 next to `go build` on one line. It does not catch a `run: |` block that puts the
 tag on its own line, or GOFLAGS, or a script that adds it - and it is not meant
 to. The guarantee is the artifact check in the same job, which reads the bytes
-that would ship and fails unless they carry the normal-enabled stamp and neither exceptional stamp.
+that would ship and fails unless they carry the hold stamp.
 
 The manual calls build is the one job allowed to carry a tag. It is named here,
 so allowing it is a decision written down rather than a hole in a pattern.

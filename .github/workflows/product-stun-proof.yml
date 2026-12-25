@@ -40,12 +40,11 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
-      - name: Verify normal, emergency-held and explicitly enabled local admission
+      - name: Verify held and explicitly enabled local admission
         run: |
-          go test -count=1 ./internal/tg ./internal/server -run 'TestOutgoingCallsEnabledInNormalBuild|TestOutgoingCallCapabilityAndAdmission|TestCanceledCallCannotEnterRemoteDial|TestCallRouteGuards'
-          go test -count=1 -tags calls_hold ./internal/tg ./internal/server -run 'TestOutgoingCallsHeldByTheHoldTag|TestOutgoingCallCapabilityAndAdmission|TestCanceledCallCannotEnterRemoteDial|TestCallRouteGuards'
+          go test -count=1 ./internal/tg ./internal/server -run 'TestOutgoingCallsHeldWithoutTheCallsTag|TestOutgoingCallCapabilityAndAdmission|TestCanceledCallCannotEnterRemoteDial|TestCallRouteGuards'
           go test -count=1 -tags calls_on ./internal/tg ./internal/server -run 'TestOutgoingCallsEnabledByTheCallsTag|TestOutgoingCallCapabilityAndAdmission|TestCanceledCallCannotEnterRemoteDial|TestCallRouteGuards'
-      - name: Verify real normal Uno remote path in private namespace (untagged)
+      - name: Verify real Uno remote path in private namespace (calls_on)
         env:
-          GOFLAGS: ''
+          GOFLAGS: -tags=calls_on
         run: bash test/calls/prove-product-stun.sh

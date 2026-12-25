@@ -2051,9 +2051,17 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
-/* Returning from a dialog leaves its link focused. Keep the toolbar in
-   the tab order without intercepting clicks on the previous message. */
-.msg:not(:hover):has(.body a:focus) .msg-actions { opacity: 0; pointer-events: none; }
+/* A message that holds the keyboard keeps its toolbar in the tab order but out
+   of the pointer. The toolbar is drawn on the bubble's top edge, so a drawn one
+   takes clicks meant for the message above it: a link, a reaction pill and a
+   spoiler inside a row all leave the neighbour's link unclickable while it looks
+   untouched.
+   The focus is asked about at the row rather than at one kind of control, so
+   every focusable thing inside a bubble is covered and not only a link. The one
+   exception is focus inside the toolbar itself: that is a keyboard user working
+   the actions, and hiding it from them would take the actions away at the moment
+   they are used. */
+.msg:not(:hover):focus-within:not(:has(.msg-actions :focus)) .msg-actions { opacity: 0; pointer-events: none; }
 /* The action pill sits on the bubble's top edge, and a divider's label sits on
    the line just above it: on the first unread message the two can land in the
    same place and the pill covers the label. The label is the thing that says

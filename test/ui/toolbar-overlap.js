@@ -38,41 +38,53 @@ const LINKED_TEXT = 'the notes are at example.com/notes';
 const LINK_SPAN = 'example.com/notes';
 const LINK_START = LINKED_TEXT.indexOf(LINK_SPAN);
 
-// 401 carries the link that must stay clickable. The rows under it each hold one
-// kind of focusable thing, so focusing them is what draws a toolbar over 401.
-const MESSAGES = [
-  {
-    peer_key: 'user:1', msg_id: 401, sender_key: 'user:1', ts: NOW - 500,
+// Messages come in pairs: a linked message with a row carrying one kind of
+// focusable thing directly under it. That adjacency is the whole subject - a
+// toolbar reaches only the message above it - so each kind gets its own pair
+// rather than sharing one and measuring geometry instead of the defect.
+function linked(id, ts) {
+  return {
+    peer_key: 'user:1', msg_id: id, sender_key: 'user:1', ts,
     text: LINKED_TEXT, media_kind: '', media_json: '',
     entities: JSON.stringify([{ t: 'texturl', u: LINKED, o: LINK_START, l: LINK_SPAN.length }]),
     out: false, reply_to: 0, edit_ts: 0, reactions: '',
-  },
+  };
+}
+function plain(id, ts, text, extra) {
+  return {
+    peer_key: 'user:1', msg_id: id, sender_key: 'user:1', ts,
+    text, media_kind: '', media_json: '', entities: '',
+    out: false, reply_to: 0, edit_ts: 0, reactions: '', ...extra,
+  };
+}
+
+const MESSAGES = [
+  linked(401, NOW - 800),
+  plain(402, NOW - 790, 'a line with a reaction on it',
+    { reactions: JSON.stringify([{ emoji: '👍', count: 2, chosen: false }]) }),
+  linked(403, NOW - 700),
+  plain(404, NOW - 690, 'the hidden part',
+    { entities: JSON.stringify([{ t: 'spoiler', o: 4, l: 6 }]) }),
+  linked(405, NOW - 600),
+  // A video's play control is a real button in the bubble, and the one
+  // focusable thing here that is not text at all.
   {
-    peer_key: 'user:1', msg_id: 402, sender_key: 'user:1', ts: NOW - 400,
-    text: 'a line with a reaction on it', media_kind: '', media_json: '', entities: '',
-    out: false, reply_to: 0, edit_ts: 0,
-    reactions: JSON.stringify([{ emoji: '👍', count: 2, chosen: false }]),
+    peer_key: 'user:1', msg_id: 406, sender_key: 'user:1', ts: NOW - 590,
+    text: '', media_kind: 'video', media_json: JSON.stringify({ duration: 12, w: 320, h: 180, size: 1024 }),
+    entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
   },
-  {
-    peer_key: 'user:1', msg_id: 403, sender_key: 'user:1', ts: NOW - 300,
-    text: 'the hidden part', media_kind: '', media_json: '',
-    entities: JSON.stringify([{ t: 'spoiler', o: 4, l: 6 }]),
-    out: false, reply_to: 0, edit_ts: 0, reactions: '',
-  },
-  {
-    peer_key: 'user:1', msg_id: 404, sender_key: 'user:1', ts: NOW - 200,
-    text: 'another line, also with a reaction', media_kind: '', media_json: '', entities: '',
-    out: false, reply_to: 0, edit_ts: 0,
-    reactions: JSON.stringify([{ emoji: '🔥', count: 1, chosen: false }]),
-  },
+  linked(407, NOW - 500),
+  plain(408, NOW - 490, 'another line, also with a reaction',
+    { reactions: JSON.stringify([{ emoji: '🔥', count: 1, chosen: false }]) }),
 ];
 
 // Each kind of thing a bubble can hold that takes keyboard focus, and the row
 // it lives in. The row below 401 is the one whose toolbar can reach 401.
 const KINDS = [
   { name: 'a reaction pill', row: 402, selector: '.bubble button.reaction' },
-  { name: 'a spoiler', row: 403, selector: '.bubble .spoiler' },
-  { name: 'a reaction pill in the next row down', row: 404, selector: '.bubble button.reaction' },
+  { name: 'a spoiler', row: 404, selector: '.bubble .spoiler' },
+  { name: 'a video control', row: 406, selector: '.bubble button.play.video' },
+  { name: 'a reaction pill two rows down', row: 408, selector: '.bubble button.reaction' },
 ];
 
 function serve() {
@@ -123,14 +135,22 @@ function serve() {
   return { server };
 }
 
+async function showRow(page, id) {
+  await page.evaluate((rowID) => {
+    const row = document.querySelector(`.msg[data-id="${rowID}"]`);
+    if (row) row.scrollIntoView({ block: 'center' });
+  }, id);
+  await sleep(150);
+}
+
 // reachability focuses the thing in the lower row and then asks, of every point
 // across the link's own box, which element is on top. A link that is half
 // covered is a link a person misses half the time, so the answer is a fraction
 // and not a yes.
 async function reachability(page, row, selector) {
   return page.evaluate((rowID, sel) => {
-    const link = document.querySelector('.msg[data-id="401"] .bubble a');
-    if (!link) return { error: 'the linked message has no link to aim at' };
+    const link = document.querySelector(`.msg[data-id="${rowID - 1}"] .bubble a`);
+    if (!link) return { error: `the message above ${rowID} has no link to aim at` };
     const holder = document.querySelector(`.msg[data-id="${rowID}"]`);
     const target = holder ? holder.querySelector(sel) : null;
     if (!target) return { error: `no ${sel} in row ${rowID}` };
@@ -200,6 +220,7 @@ async function reachability(page, row, selector) {
     // link above it when nothing is done to stop it. Measured by taking the
     // pointer away and letting the row keep the toolbar, which is the state a
     // focused control leaves behind.
+    await showRow(page, 401);
     const baseline = await page.evaluate(() => {
       const link = document.querySelector('.msg[data-id="401"] .bubble a');
       const box = link.getBoundingClientRect();
@@ -223,6 +244,7 @@ async function reachability(page, row, selector) {
 
     // 1. Nothing focused: the link answers the mouse.
     await page.evaluate(() => document.activeElement?.blur());
+    await showRow(page, 401);
     const idle = await page.evaluate(() => {
       const link = document.querySelector('.msg[data-id="401"] .bubble a');
       const box = link.getBoundingClientRect();
@@ -238,6 +260,7 @@ async function reachability(page, row, selector) {
         check(`${kind.name} is in the fixture`, false, `nothing matched ${kind.selector} in row ${kind.row}`);
         continue;
       }
+      await showRow(page, kind.row - 1);
       const state = await reachability(page, kind.row, kind.selector);
       check(`${kind.name} does not take the click from the message above`,
         state.toolbarCovered === 0,
@@ -262,6 +285,55 @@ async function reachability(page, row, selector) {
       linkFocus.focused && (linkFocus.pointer === 'none' || linkFocus.opacity === '0'),
       JSON.stringify(linkFocus));
     await page.evaluate(() => document.activeElement?.blur());
+
+    // 4. The other side of the same rule: a keyboard user who has tabbed into the
+    // toolbar is working the actions, so the toolbar must stay visible and
+    // clickable. This is the case a lazy `:focus-within` on the row would break,
+    // and the reason the rule names where the focus is rather than that there is
+    // some.
+    const toolbarFocus = await page.evaluate(() => {
+      const row = document.querySelector('.msg[data-id="402"]');
+      const pill = row.querySelector('.msg-actions');
+      const button = pill ? pill.querySelector('button') : null;
+      if (!button) return { error: 'the row has no toolbar button' };
+      // Hover is what draws the toolbar, and the pointer is then taken away, so
+      // the state measured is the keyboard's alone.
+      return { has: true };
+    });
+    if (toolbarFocus.error) {
+      check('a keyboard user can work the toolbar', false, toolbarFocus.error);
+    } else {
+      await showRow(page, 402);
+      const row = await page.$('.msg[data-id="402"]');
+      const box = await row.boundingBox();
+      await page.mouse.move(box.x + 20, box.y + 10);
+      await sleep(150);
+      const button = await page.$('.msg[data-id="402"] .msg-actions button');
+      await button.focus();
+      await page.mouse.move(2, 2);
+      await sleep(200);
+      const state = await page.evaluate(() => {
+        const row = document.querySelector('.msg[data-id="402"]');
+        const pill = row.querySelector('.msg-actions');
+        const style = getComputedStyle(pill);
+        const button = pill.querySelector('button');
+        const rect = button.getBoundingClientRect();
+        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+          focused: pill.contains(document.activeElement),
+          display: style.display, opacity: style.opacity, pointer: style.pointerEvents,
+          buttonHit: Boolean(top && (top === button || button.contains(top))),
+          buttonInView: rect.width > 0 && rect.height > 0,
+        };
+      });
+      check('a keyboard user can work the toolbar',
+        state.focused && state.display !== 'none' && state.opacity !== '0' &&
+          state.pointer !== 'none' && state.buttonHit && state.buttonInView,
+        JSON.stringify(state));
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.mouse.move(2, 2);
+      await sleep(150);
+    }
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

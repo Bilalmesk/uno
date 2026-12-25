@@ -82,7 +82,7 @@ func prepareAccountWithResolver(paths accountset.Paths, resolver dcs.Resolver) (
 	var mediaMu sync.Mutex
 	var mediaUsers sync.WaitGroup
 	mediaRetiring := false
-	media, err := stream.New(func(ctx context.Context, id string) (string, string, error) {
+	media, err := stream.NewWithLease(func(ctx context.Context, id string) (string, string, error) {
 		mediaMu.Lock()
 		if mediaRetiring {
 			mediaMu.Unlock()
@@ -99,7 +99,7 @@ func prepareAccountWithResolver(paths accountset.Paths, resolver dcs.Resolver) (
 			return "", "", errors.New("unknown media")
 		}
 		return mgr.MediaFile(ctx, peer, msgID, false)
-	})
+	}, mgr.AcquireMedia)
 	if err != nil {
 		log.Printf("uno: playback is unavailable: %v", err)
 	}

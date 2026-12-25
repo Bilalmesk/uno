@@ -460,7 +460,7 @@ async function open(browser, port, lang) {
       await openMenu(ar.page, 601);
       await ar.page.click('#message-menu [data-message-menu-action="translate"]');
       await sleep(550);
-      const notice = await ar.page.evaluate(() => document.querySelector('.toast, #toast')?.textContent || '');
+      const notice = await ar.page.evaluate(() => Array.from(document.querySelectorAll('#toasts .toast')).at(-1)?.textContent || '');
       check('Arabic refusal: ' + status + ' / ' + expected,
         state.asked.length === before + 1 && notice === expected &&
         (await bubbleText(ar.page, 601)) === ORIGINAL && (await bar(ar.page, 601)) === null, notice);

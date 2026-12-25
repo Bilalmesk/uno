@@ -7,8 +7,8 @@
 //     (phone.requestCall / acceptCall / confirmCall), reflector/STUN/TURN
 //     endpoint discovery and the encrypted control channel
 //     (phone.sendSignalingData / updatePhoneCallSignalingData).
-//   - Media, carried over a direct peer-to-peer ICE/DTLS/SRTP connection
-//     negotiated through the signaling channel.
+//   - Media, carried over an ICE/DTLS/SRTP connection negotiated through the
+//     signaling channel, relayed through Telegram's own TURN endpoint.
 //
 // This package owns all of the signaling half and drives a
 // [github.com/pion/webrtc/v4] transport for the media half. The media engine
@@ -19,12 +19,20 @@
 //
 // # Connectivity
 //
-// The transport connects over direct ICE candidates (host and STUN/server-
-// reflexive). Telegram also offers relay candidates served by its custom
-// "reflector" protocol (tgcalls ReflectorPort), which is not RFC TURN; those
-// are not implemented here and are skipped. Calls therefore require a usable
-// direct path between the peers — they will not fall back to relay when both
-// sides are behind restrictive NATs.
+// Calls are relay-only. The transport gathers relay candidates through the TURN
+// endpoints Telegram issues for the call and emits nothing else: no host
+// candidate and no server-reflexive candidate ever reaches the peer, so the
+// other participant never learns this machine's address. The peer's own direct
+// candidates are ignored for the same reason.
+//
+// A call with no usable relay endpoint is refused with [ErrNoRelay]. It is not
+// retried over a direct connection, because a direct path is exactly the
+// disclosure this package exists to prevent.
+//
+// Telegram also offers endpoints served by its custom "reflector" protocol
+// (tgcalls ReflectorPort), which is not RFC TURN. Those are counted and named in
+// the refusal but not used: an endpoint list with reflectors and no turn entry
+// has no path this package can take, and says so instead of dialling directly.
 //
 // # Signaling protocol
 //

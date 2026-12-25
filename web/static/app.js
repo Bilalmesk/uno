@@ -10871,6 +10871,7 @@ function renderMessages(forceFrom) {
     html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${esc(message)}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   box.innerHTML = olderHistoryControls() + html;
+  paintBotIntroState();
   paintOlderHistoryControl();
   hydrateAvatars(box);
   hydrateImages(box);
@@ -12316,6 +12317,7 @@ function appendMessage(msg, edited = false) {
   if (!state.messages.length) {
     if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
     $('#bot-intro')?.remove();
+    paintBotIntroState();
   }
   const box = $('#messages');
   const atBottom = nearHistoryEnd(box);
@@ -12421,6 +12423,19 @@ function loadBotIntro() {
     view.info = intro;
     renderMessages();
   }).catch(() => { /* A failed live check is not proof that the bot is new. */ });
+}
+
+// The composer hides by a sibling selector, so the state that rule reads is
+// written here, from what was actually rendered. It used to be a :has() on
+// .chat-pane, which asked the engine to search the whole message list on every
+// style invalidation; this costs one lookup per render instead.
+function paintBotIntroState() {
+  const box = $('#messages');
+  if (!box) return;
+  // The attribute has to be absent, not empty: the rule is an attribute
+  // presence test, and data-bot-intro="" would match it.
+  if (box.querySelector('#bot-intro')) box.dataset.botIntro = '1';
+  else delete box.dataset.botIntro;
 }
 
 function botIntroMarkup() {

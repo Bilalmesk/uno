@@ -31,6 +31,24 @@ type ClientIdentity struct {
 	AsAndroid bool `json:"as_android"`
 }
 
+// ClientIdentityState is two facts that are not the same until the next
+// connect: the choice as stored, and what the live connection opened with.
+// Collapsing them is what makes a switch look applied when it is only pending.
+type ClientIdentityState struct {
+	AsAndroid bool `json:"as_android"`
+	// InUseAsAndroid is what Telegram is being told now, by the connection that
+	// is open. It changes only when a connection is made with the new choice.
+	InUseAsAndroid bool `json:"in_use_as_android"`
+}
+
+// ClientIdentityState reports both, under the lock the connection start takes
+// when it records what it opened with.
+func (m *Manager) ClientIdentityState() ClientIdentityState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return ClientIdentityState{AsAndroid: m.ClientIdentity().AsAndroid, InUseAsAndroid: m.identityInUse.AsAndroid}
+}
+
 // ClientIdentity returns the current switch. An unreadable value is treated as
 // off, because the ordinary client is the safe default.
 func (m *Manager) ClientIdentity() ClientIdentity {

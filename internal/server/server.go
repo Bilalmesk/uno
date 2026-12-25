@@ -2176,7 +2176,7 @@ func (s *Server) handleGhostSet(w http.ResponseWriter, r *http.Request) {
 // handleClientIdentityGet reports what Telegram is told about the app that
 // connected. Off by default: the ordinary install says Uno.
 func (s *Server) handleClientIdentityGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.mgr.ClientIdentity())
+	writeJSON(w, http.StatusOK, s.mgr.ClientIdentityState())
 }
 
 func (s *Server) handleClientIdentitySet(w http.ResponseWriter, r *http.Request) {
@@ -2189,7 +2189,7 @@ func (s *Server) handleClientIdentitySet(w http.ResponseWriter, r *http.Request)
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.mgr.ClientIdentity())
+	writeJSON(w, http.StatusOK, s.mgr.ClientIdentityState())
 }
 
 // handleEffects lists the message effects Telegram offers this account. No

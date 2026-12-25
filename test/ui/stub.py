@@ -658,7 +658,7 @@ GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
 # The client string and the connection proxy, with the same shape the core
 # serves them in. A proxy save is refused exactly where the core refuses one, so
 # a harness can see the switch go back rather than only the happy path.
-CLIENT_IDENTITY = {"as_android": False}
+CLIENT_IDENTITY = {"as_android": False, "in_use_as_android": False}
 PROXY = {"enabled": False, "kind": "mtproxy", "address": "", "secret": "", "username": "", "password": ""}
 # The send route already keeps every body it was asked to send; the debug route
 # below serves the last one, so a harness can prove the effect reached the wire
@@ -1346,6 +1346,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json(KEEP)
         if route == '/api/client-identity':
             CLIENT_IDENTITY["as_android"] = bool(json.loads(raw or b'{}').get("as_android"))
+            return self._json(CLIENT_IDENTITY)
+        if route == '/api/debug/identity-in-use':
+            # Test-only: the connect that would apply a pending choice.
+            CLIENT_IDENTITY["in_use_as_android"] = bool(json.loads(raw or b'{}').get("as_android"))
             return self._json(CLIENT_IDENTITY)
         if route == '/api/proxy':
             body = json.loads(raw or b'{}')

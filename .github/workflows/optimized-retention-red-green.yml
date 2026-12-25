@@ -1,0 +1,41 @@
+name: Optimized edit retention exact red and green (proof only)
+on:
+  push:
+    branches: [dot/optimized-retention-red-green]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Reproduce first-copy privacy failure on merged main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" 0e1e68f520ae2e64b4c1318ec856d9f6cece455a
+          cp internal/store/edit_retention_regression_test.go "$RUNNER_TEMP/base/internal/store/"
+          cd "$RUNNER_TEMP/base"
+          set +e
+          go test -count=1 -v ./internal/store -run '^TestPerf(FirstInsertKeepsNoForbiddenHistory|SuppliedHistoryAlwaysBounded|LegacyPreviousWithoutListHonoursPermission)$' >red.log 2>&1
+          status=$?
+          set -e
+          cat red.log
+          test "$status" -ne 0
+          test "$(grep -c 'first insert retained forbidden synthetic version' red.log)" -eq 6
+          test "$(grep -c 'supplied history escaped bound' red.log)" -eq 2
+          grep -F 'previous-only permission or current text changed' red.log
+      - name: Green exact fix, original cost budget and race suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/store/store.go internal/store/edit_retention_regression_test.go)"
+          go test -count=1 -v ./internal/store -run '^Test(PerfFirstInsertKeepsNoForbiddenHistory|PerfSuppliedHistoryAlwaysBounded|PerfLegacyPreviousWithoutListHonoursPermission|KeepSettingIsReadOnceForManyWrites|UpsertCostStaysWithinItsBudget)$'
+          go test -race -count=1 -short ./internal/store

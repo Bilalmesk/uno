@@ -2995,30 +2995,105 @@ function reactionsHTML(m) {
 
 // docID stays a string all the way through: a document id is 64-bit and a
 // JS number would round it into a different document.
-async function toggleReaction(msgID, emoji, chosen, docID = '') {
+//
+// A reaction is a replacement on the server, not an append: the message ends up
+// with the one emoji last sent, or with none. Two requests in flight can land in
+// either order, so a burst of clicks used to leave the server holding the older
+// one while the screen showed the newer one. Each message gets one lane: one
+// request at a time, and a newer click replaces whatever waits behind it.
+const reactionLanes = new WeakMap();
+
+function reactionList(raw) {
   try {
-    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer: state.active, msg_id: msgID, emoji: chosen ? '' : emoji, doc_id: chosen ? '' : docID }) });
-    const m = state.messages.find((x) => x.msg_id === msgID);
-    if (m) {
-      let list = [];
-      try { list = JSON.parse(m.reactions || '[]'); } catch (e) { list = []; }
-      if (!Array.isArray(list)) list = [];
-      const row = list.find((r) => (docID ? r.doc_id === docID : r.emoji === emoji));
-      if (row && row.chosen) {
-        row.count -= 1;
-        row.chosen = false;
-        if (row.count <= 0) list = list.filter((r) => (docID ? r.doc_id !== docID : r.emoji !== emoji));
-      } else if (row) {
-        row.count += 1;
-        row.chosen = true;
-      } else {
-        list.push(docID ? { doc_id: docID, count: 1, chosen: true } : { emoji, count: 1, chosen: true });
-      }
-      m.reactions = list.length ? JSON.stringify(list) : '';
-      renderMessages();
+    const list = JSON.parse(raw || '[]');
+    return Array.isArray(list) ? list : null;
+  } catch { return null; }
+}
+
+// replaceReaction rewrites a list the way the server does: exactly the target
+// emoji is chosen afterwards, and nothing else is. Toggling one pill used to
+// leave the previous one chosen and counted, which is a state the server never
+// returns. A custom reaction carries its document and no emoji, so on is a
+// flag of its own and never "is the emoji empty".
+function replaceReaction(list, emoji, docID, on) {
+  const same = (row) => (docID ? row.doc_id === docID : row.emoji === emoji);
+  const kept = [];
+  for (const row of list) {
+    if (row.chosen && !same(row)) {
+      row.chosen = false;
+      row.count -= 1;
     }
-  } catch (err) {
-    toast(err.message, true);
+    if (row.count > 0) kept.push(row);
+  }
+  const picked = kept.find(same);
+  if (on) {
+    if (!picked) kept.push({ ...(docID ? { doc_id: docID } : { emoji }), count: 1, chosen: true });
+    else if (!picked.chosen) {
+      picked.chosen = true;
+      picked.count += 1;
+    }
+  } else if (picked) {
+    picked.chosen = false;
+    picked.count -= 1;
+  }
+  return kept.filter((row) => row.count > 0);
+}
+
+async function toggleReaction(msgID, emoji, chosen, docID = '') {
+  const peer = state.active;
+  const current = textSendView(peer);
+  const m = state.messages.find(x => x.msg_id === msgID && x.peer_key === peer);
+  if (!current || !m) return;
+  const key = docID || emoji;
+  const lane = reactionLanes.get(m) || { waiting: null, last: null, running: false };
+  reactionLanes.set(m, lane);
+  // A second click on the same emoji before the first one landed undoes it, so
+  // the intent is decided against what is still on its way, not against a
+  // screen that has not caught up yet.
+  const on = lane.last && lane.last.key === key ? !lane.last.on : !chosen;
+  lane.last = { key, emoji, docID, on };
+  lane.waiting = lane.last;
+  if (lane.running) return;
+  lane.running = true;
+  try {
+    while (lane.waiting) {
+      const intent = lane.waiting;
+      lane.waiting = null;
+      // A chat or account that has moved on never dispatches a waiting click.
+      if (!current() || !state.messages.includes(m)) return;
+      const before = m.reactions;
+      try {
+        await api('/api/react', {
+          method: 'POST',
+          body: JSON.stringify({ peer, msg_id: msgID, emoji: intent.on ? intent.emoji : '', doc_id: intent.on ? intent.docID : '' }),
+        });
+      } catch (err) {
+        if (current()) toast(err.message, true);
+        return;
+      }
+      // A newer click is already waiting: it decides what the person sees, and
+      // this response only moved the server.
+      if (lane.waiting) continue;
+      // A live update, a reload of the same chat or a replaced row wins.
+      if (!current() || !state.messages.includes(m) || m.reactions !== before) continue;
+      const list = reactionList(before);
+      if (!list) return;
+      const focus = document.activeElement;
+      const restore = focus?.matches('button.reaction') && focus.closest('.msg')?.dataset.id === String(msgID);
+      const previous = { ...m };
+      const next = replaceReaction(list, intent.emoji, intent.docID, intent.on);
+      m.reactions = next.length ? JSON.stringify(next) : '';
+      replaceRow(m, previous);
+      if (!restore) continue;
+      const node = $(`.msg[data-id="${msgID}"]`);
+      if (!node) return;
+      const pill = [...node.querySelectorAll('button.reaction')].find(b =>
+        b.dataset.react === focus.dataset.react && b.dataset.reactDoc === focus.dataset.reactDoc);
+      (pill || node).focus({ preventScroll: true });
+    }
+  } finally {
+    lane.running = false;
+    lane.last = null;
   }
 }
 
@@ -6299,7 +6374,20 @@ function moveShortcode(delta) {
 // it names a pack and a document by id, and the core holds what Telegram needs.
 let stickerCurrent = null;
 let stickerPacks = [];
-let stickerOpenSet = 0;
+let stickerOpenSet = '';
+let stickerLoad = null;
+
+function stickerID(id) {
+  return typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) &&
+    (id.length < 19 || id <= '9223372036854775807');
+}
+
+function beginStickerLoad() {
+  const picker = stickerCurrent;
+  const load = stickerLoad = Symbol();
+  return () => stickerLoad === load && stickerCurrent === picker && picker?.() && !$('#sticker-pop').hidden;
+}
+
 // Pictures are kept per document id, not per pack: switching back to a pack
 // that was already drawn costs no request, and a theme change repaints the same
 // bytes rather than asking again.
@@ -6307,12 +6395,22 @@ const stickerArt = new Map();
 
 function closeStickers(restore = false) {
   stickerCurrent = null;
+  stickerLoad = null;
+  stickerOpenSet = '';
+  stickerPacks = [];
   const pop = $('#sticker-pop');
   if (pop.hidden) return;
   pop.hidden = true;
+  $('#sticker-packs').replaceChildren();
+  $('#sticker-body').replaceChildren();
   const trigger = $('#btn-sticker');
   trigger.setAttribute('aria-expanded', 'false');
   if (restore) trigger.focus({ preventScroll: true });
+}
+
+function retireStickers() {
+  closeStickers();
+  stickerArt.clear();
 }
 
 function stickerStatus(text) {
@@ -6338,37 +6436,58 @@ function paintStickerGrid(docs) {
     return;
   }
   body.innerHTML = docs.map((doc) => {
-    const art = stickerArt.get(String(doc.doc));
     const name = doc.alt || t('Sticker');
-    const inner = art && art.data
-      ? `<img src="data:${esc(art.mime)};base64,${art.data}" alt="" draggable="false" />`
-      : `<span class="sticker-missing" aria-hidden="true"></span>`;
-    return `<button type="button" tabindex="-1" data-sticker-doc="${esc(String(doc.doc))}" aria-label="${esc(name)}" title="${esc(name)}">${inner}</button>`;
+    return `<button type="button" tabindex="-1" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
   }).join('');
+  for (const button of stickerButtons()) {
+    const art = stickerArt.get(button.dataset.stickerDoc);
+    if (art) paintStickerArt(button, art);
+  }
 }
 
-// One request for the pictures a pack needs, in the order they are drawn, and
-// what the core defers is asked for once more rather than left blank.
-async function loadStickerArt(docs) {
-  const wanted = docs.map((doc) => String(doc.doc)).filter((id) => !stickerArt.has(id));
+// Ask only for this pack. The server explicitly names pictures left out
+// of its byte budget. Give each of those one more chance on this opening.
+async function loadStickerArt(docs, current) {
+  const wanted = [...new Set(docs.map(doc => doc.doc).filter(id => !stickerArt.has(id)))];
+  const buttons = stickerButtons();
   for (let start = 0; start < wanted.length; start += 40) {
-    const batch = wanted.slice(start, start + 40);
-    if (!batch.length) break;
-    let reply;
-    try {
-      reply = await api(`/api/sticker?doc=${batch.map(encodeURIComponent).join(',')}`);
-    } catch {
-      return;
-    }
-    const found = reply?.stickers || {};
-    for (const id of batch) {
-      const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
-      stickerArt.set(id, one);
+    let batch = wanted.slice(start, start + 40);
+    for (let attempt = 0; attempt < 2 && batch.length && current(); attempt++) {
+      let reply;
+      try {
+        reply = await api(`/api/sticker?doc=${batch.join(',')}`);
+      } catch {
+        return;
+      }
+      if (!current()) return;
+      const found = reply?.stickers || {};
+      const deferred = new Set(Array.isArray(reply?.deferred) ? reply.deferred : []);
+      for (const id of batch) {
+        const art = found[id];
+        if (!art || art.error || !/^image\/(png|jpeg|webp)$/.test(art.mime) ||
+            typeof art.data !== 'string' || !art.data) continue;
+        stickerArt.set(id, art);
+        // Preserve focus and the send button's disabled state while loading.
+        for (const button of buttons) {
+          if (button.dataset.stickerDoc === id) paintStickerArt(button, art);
+        }
+      }
+      batch = batch.filter(id => deferred.has(id) && !Object.hasOwn(found, id));
     }
   }
 }
 
+function paintStickerArt(button, art) {
+  const img = document.createElement('img');
+  img.alt = '';
+  img.draggable = false;
+  img.src = `data:${art.mime};base64,${art.data}`;
+  button.replaceChildren(img);
+}
+
 async function openStickerSet(id) {
+  if (!stickerCurrent?.() || !stickerID(id)) return;
+  const current = beginStickerLoad();
   stickerOpenSet = id;
   paintStickerPacks();
   stickerStatus('');
@@ -6376,38 +6495,40 @@ async function openStickerSet(id) {
   body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
   let docs = [];
   try {
-    const reply = await api(`/api/sticker-set?set=${encodeURIComponent(String(id))}`);
-    docs = Array.isArray(reply?.stickers) ? reply.stickers : [];
+    const reply = await api(`/api/sticker-set?set=${id}`);
+    docs = Array.isArray(reply?.stickers) ? reply.stickers.filter(doc => stickerID(doc?.doc)) : [];
   } catch (err) {
+    if (!current()) return;
     body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
     return;
   }
-  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
+  if (!current()) return;
   paintStickerGrid(docs);
-  await loadStickerArt(docs);
-  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
-  paintStickerGrid(docs);
+  await loadStickerArt(docs, current);
 }
 
 async function openStickers() {
+  const current = beginStickerLoad();
+  stickerStatus('');
   const body = $('#sticker-body');
   body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
   try {
     const reply = await api('/api/stickers');
-    stickerPacks = Array.isArray(reply?.packs) ? reply.packs : [];
+    if (!current()) return;
+    stickerPacks = Array.isArray(reply?.packs) ? reply.packs.filter(pack => stickerID(pack?.id)) : [];
   } catch (err) {
+    if (!current()) return;
     stickerPacks = [];
     paintStickerPacks();
     body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
     return;
   }
-  if ($('#sticker-pop').hidden) return;
   if (!stickerPacks.length) {
     paintStickerPacks();
     body.innerHTML = `<p class="sticker-empty">${esc(t('No sticker packs yet. Add one from a sticker link and it appears here.'))}</p>`;
     return;
   }
-  const remembered = Number(localStorage.getItem(profileKey('sticker-pack')) || 0);
+  const remembered = localStorage.getItem(profileKey('sticker-pack'));
   const open = stickerPacks.some((pack) => pack.id === remembered) ? remembered : stickerPacks[0].id;
   await openStickerSet(open);
 }
@@ -6417,27 +6538,31 @@ async function openStickers() {
 // conversation, and the reason is said in the panel the person is looking at.
 async function sendSticker(docID) {
   const peer = state.active;
-  const current = textSendView(peer);
-  if (!current) return closeStickers();
+  const current = stickerCurrent;
+  const load = stickerLoad;
+  if (!current?.()) return closeStickers();
+  if (!stickerID(docID)) return;
   const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
-  if (button) button.disabled = true;
+  if (!button || button.disabled) return;
+  button.disabled = true;
   stickerStatus('');
   try {
     const data = await api('/api/send-sticker', {
       method: 'POST',
-      body: JSON.stringify({ peer, doc: Number(docID), silent: state.silent === true }),
+      body: JSON.stringify({ peer, doc: docID, silent: state.silent === true }),
     });
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
-    closeStickers(true);
-    if (message) {
+    if (load === stickerLoad) closeStickers(true);
+    if (message && !state.messages.some(m => m.msg_id === message.msg_id)) {
       state.messages.push(message);
       state.pinBottom = true;
       renderMessages();
       touchDialog(peer, message);
     }
   } catch (err) {
-    if (button) button.disabled = false;
+    if (!current() || load !== stickerLoad) return;
+    button.disabled = false;
     stickerStatus(err.message);
   }
 }
@@ -11270,6 +11395,7 @@ function resetConversation() {
   state.pendingHistory = null;
   state.historyBefore = null;
   state.pendingOlderHistory = null;
+  closeStickers();
   state.active = null;
   state.messages = [];
   renderPinnedBar();
@@ -11538,6 +11664,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  closeStickers();
   sharedMedia?.close(false);
   // The Vault is the index of the peer it was opened for.
   if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
@@ -16105,6 +16232,7 @@ function handleEvent(name, payload) {
         invalidateSupportView();
         closeFolderPreview();
         retireNotifications();
+        retireStickers();
         clearTypingPeers();
         // What a gif was paused at belongs to the account that paused it.
         animChoices.clear();
@@ -16321,6 +16449,7 @@ function handleEvent(name, payload) {
       clearStoriesView();
       cancelUnknownChatRefresh();
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       pendingDialogSnapshot = null;
       state.dialogs = [];
@@ -20562,9 +20691,10 @@ function bindApp() {
   $('#sticker-pop').addEventListener('click', (ev) => {
     const pack = ev.target.closest('[data-sticker-set]');
     if (pack) {
-      const id = Number(pack.dataset.stickerSet);
-      if (!id || id === stickerOpenSet) return;
-      localStorage.setItem(profileKey('sticker-pack'), String(id));
+      if (!stickerCurrent?.()) return closeStickers();
+      const id = pack.dataset.stickerSet;
+      if (!stickerID(id) || id === stickerOpenSet) return;
+      localStorage.setItem(profileKey('sticker-pack'), id);
       openStickerSet(id);
       return;
     }
@@ -21160,6 +21290,7 @@ function bindApp() {
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       state.status = status;
       closeOverlays();
@@ -21600,6 +21731,7 @@ async function chooseAccount(id) {
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       location.reload();
       return;

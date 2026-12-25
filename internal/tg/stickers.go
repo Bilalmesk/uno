@@ -44,7 +44,7 @@ const stickerCacheLimit = 4096
 
 // StickerPack is one installed set, as the picker's pack strip draws it.
 type StickerPack struct {
-	ID       int64  `json:"id"`
+	ID       int64  `json:"id,string"`
 	Title    string `json:"title"`
 	Count    int    `json:"count"`
 	Archived bool   `json:"archived,omitempty"`

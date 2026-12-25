@@ -1,0 +1,40 @@
+name: Shared media wire protection (proof only)
+on:
+  push:
+    branches: [dot/shared-media-wire-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Positive exact wire model and actual browser, then old predicate
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check web/static/shared-media.js
+          npm ci --prefix test/ui --no-audit --no-fund
+          node test/ui/shared-media-work.js
+          ready="$RUNNER_TEMP/drawer.ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8907 app >"$RUNNER_TEMP/stub.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          for ignored in {1..100}; do
+            kill -0 "$pid"
+            if test -f "$ready" && test "$(cat "$ready")" = "$pid 8907"; then break; fi
+            sleep .1
+          done
+          test "$(cat "$ready")" = "$pid 8907"
+          node test/ui/shared-media.js 'http://127.0.0.1:8907/#peer=user:1'
+          sed -i "s/m.noforwards === 'allowed'/!m.noforwards/" web/static/shared-media.js
+          if node test/ui/shared-media-work.js >"$RUNNER_TEMP/red.log" 2>&1; then
+            echo 'old boolean check passed'; exit 1
+          fi
+          cat "$RUNNER_TEMP/red.log"
+          grep -F 'AssertionError' "$RUNNER_TEMP/red.log"
+          grep -F '20006' "$RUNNER_TEMP/red.log"
+          grep -F '20001' "$RUNNER_TEMP/red.log"

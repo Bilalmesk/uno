@@ -22,6 +22,14 @@ tier. The reason is for the next person, and the self-test proves the check stil
 fails when the marker is missing, so a check that has stopped detecting anything
 cannot pass here either.
 
+It is a `:has()` check and not a cost check. "No `:has()`" is not the same as
+"cheap": a selector with three `:not()` and a `:focus-within` is a different
+thing for the engine to evaluate than two plain `:focus-within` rules, and a
+selector that is expensive for a reason this file does not model will pass. A
+green run here says the tree has no `:has()` in the shapes that have cost us
+before. It does not say a selector is cheap, and it is not a measurement of
+anything. The measurement is `test/ui/css-recalc-cost.js`.
+
 What it cannot do: it does not know what a container actually holds, so the
 anchor list below is curated rather than derived, and a rule that is expensive
 for some other reason will pass. It also cannot tell whether a `:has()` matches

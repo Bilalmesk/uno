@@ -55,9 +55,9 @@ const TRAY_MENU_CSS: &[u8] = include_bytes!("../../web/static/tray-menu.css");
 const TRAY_MENU_JS: &[u8] = include_bytes!("../../web/static/tray-menu.js");
 // The page fills the window, so the size is the shell's to choose. Wide enough
 // for the longest item in either language at the interface's own size, tall
-// enough for five items and two rules without a scrollbar.
+// enough for six items and three rules without a scrollbar.
 const TRAY_MENU_WIDTH: f64 = 264.0;
-const TRAY_MENU_HEIGHT: f64 = 300.0;
+const TRAY_MENU_HEIGHT: f64 = 336.0;
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const UPDATES_JS: &[u8] = include_bytes!("../../web/static/updates.js");
@@ -70,6 +70,17 @@ const SHARED_MEDIA_JS: &[u8] = include_bytes!("../../web/static/shared-media.js"
 const SHELL_LAYOUT_CSS: &[u8] = include_bytes!("../../web/static/shell-layout.css");
 const SHELL_LAYOUT_JS: &[u8] = include_bytes!("../../web/static/shell-layout.js");
 const WINDOW_CLOSE_JS: &[u8] = include_bytes!("../../web/static/window-close.js");
+// The translator paints a translation into the message itself, and its two
+// files are part of the interface the page asks for. A shell that does not serve
+// them ships a Translate action that draws nothing.
+const TRANSLATE_CSS: &[u8] = include_bytes!("../../web/static/translate.css");
+const TRANSLATE_JS: &[u8] = include_bytes!("../../web/static/translate.js");
+// The message shot: the picture is drawn in the page and shown in a window of
+// its own. Both files are part of the interface, so the shell serves them like
+// the rest of it - a stylesheet the page asks for and the shell does not know is
+// a feature that ships doing nothing.
+const MESSAGE_SHOT_CSS: &[u8] = include_bytes!("../../web/static/message-shot.css");
+const MESSAGE_SHOT_JS: &[u8] = include_bytes!("../../web/static/message-shot.js");
 const TMDB_SVG: &[u8] = include_bytes!("../../web/static/tmdb-logo.svg");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
 const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
@@ -129,6 +140,10 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/shared-media.js" => Some(("text/javascript", SHARED_MEDIA_JS)),
         "/shell-layout.css" => Some(("text/css", SHELL_LAYOUT_CSS)),
         "/shell-layout.js" => Some(("text/javascript", SHELL_LAYOUT_JS)),
+        "/translate.css" => Some(("text/css", TRANSLATE_CSS)),
+        "/translate.js" => Some(("text/javascript", TRANSLATE_JS)),
+        "/message-shot.css" => Some(("text/css", MESSAGE_SHOT_CSS)),
+        "/message-shot.js" => Some(("text/javascript", MESSAGE_SHOT_JS)),
         "/tray-menu.html" => Some(("text/html", TRAY_MENU_HTML)),
         "/tray-menu.css" => Some(("text/css", TRAY_MENU_CSS)),
         "/tray-menu.js" => Some(("text/javascript", TRAY_MENU_JS)),
@@ -1950,6 +1965,13 @@ fn main() {
                                 std::process::exit(code);
                             }
                             return;
+                        }
+                        "streamer" => {
+                            // The page owns this setting, so the tray asks the
+                            // page rather than keeping a copy of its state: a
+                            // menu that remembered a switch it cannot read is a
+                            // menu that goes stale the moment Settings is used.
+                            let _ = webview.evaluate_script("window.__unoToggleStreamer?.()");
                         }
                         "ask" | "tray" | "quit-on-close" => {
                             action = match id.as_str() {

@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"database/sql"
+	"testing"
+)
 
 func keepStore(t *testing.T) *Store {
 	t.Helper()
@@ -113,5 +116,115 @@ func TestPeersForMessageFindsTheChatAndReportsAmbiguity(t *testing.T) {
 	}
 	if got, _ := st.PeersForMessage(404); len(got) != 0 {
 		t.Fatalf("peers for an unknown id = %v, want none", got)
+	}
+}
+
+// A kept copy is written in one transaction: the row and its deletion land
+// together, or neither does. The stand-in keep path depends on that, because a
+// row that landed without its marker is a deleted message drawn as an ordinary
+// one, and a row that is timed is never kept at all.
+func TestUpsertWritesTheKeptCopyAndItsDeletionTogether(t *testing.T) {
+	path := t.TempDir() + "/uno.db"
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`CREATE TRIGGER keep_fault BEFORE INSERT ON messages
+WHEN NEW.msg_id = 9 BEGIN SELECT RAISE(ABORT, 'keep fault'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	kept := Message{PeerKey: "user:1", MsgID: 9, TS: 100, Text: "said then unsaid", Deleted: true, DeletedAt: 200}
+	if err := st.UpsertMessage(kept); err == nil {
+		t.Fatal("a write the store refused reported success")
+	}
+	if _, err := st.GetMessage("user:1", 9); err == nil {
+		t.Fatal("a refused keep left a row behind")
+	}
+	if _, err := db.Exec(`DROP TRIGGER keep_fault`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(kept); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage("user:1", 9)
+	if err != nil {
+		t.Fatalf("the kept copy is missing: %v", err)
+	}
+	if !got.Deleted || got.DeletedAt != 200 || got.Text != "said then unsaid" {
+		t.Fatalf("kept row = %+v", got)
+	}
+	// A timed copy is removed rather than marked, exactly as the delete path
+	// refuses to keep one.
+	removed, err := st.UpsertMessageWithRemoval(Message{PeerKey: "user:1", MsgID: 10, TS: 100, Text: "burns", TTL: 15, Deleted: true, DeletedAt: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !removed {
+		t.Fatal("a timed copy was stored instead of removed")
+	}
+	if _, err := st.GetMessage("user:1", 10); err == nil {
+		t.Fatal("a timed copy was kept")
+	}
+}
+
+// A copy that arrives again is not a second deletion: the row keeps the time it
+// was first marked, because that is the record of when the message went.
+func TestARetryDoesNotMoveTheKeptDeletionTime(t *testing.T) {
+	st := keepStore(t)
+	kept := Message{PeerKey: "user:1", MsgID: 21, TS: 100, Text: "said then unsaid", Deleted: true, DeletedAt: 500}
+	if err := st.UpsertMessage(kept); err != nil {
+		t.Fatal(err)
+	}
+	kept.DeletedAt = 900
+	if err := st.UpsertMessage(kept); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage("user:1", 21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Deleted || got.DeletedAt != 500 {
+		t.Fatalf("row = %+v, want the first deletion time kept", got)
+	}
+}
+
+// A timed copy is removed rather than kept, and a removed row cannot still be
+// the chat's pin: the delete path clears the same reference when it removes one.
+func TestARemovedTimedCopyDoesNotStayPinned(t *testing.T) {
+	st := keepStore(t)
+	const peer = "user:1"
+	const id = 22
+	put(t, st, Message{PeerKey: peer, MsgID: id, TS: 100, Text: "burns"})
+	if err := st.UpsertDialog(Dialog{PeerKey: peer, TopMessage: id, PinnedMessage: id}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := st.UpsertMessageWithRemoval(Message{PeerKey: peer, MsgID: id, TS: 100, Text: "burns", TTL: 15, Deleted: true, DeletedAt: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !removed {
+		t.Fatal("a timed copy was stored instead of removed")
+	}
+	if _, err := st.GetMessage(peer, id); err == nil {
+		t.Fatal("a timed copy was kept")
+	}
+	var pinned, indexed int
+	if err := st.db.QueryRow(`SELECT pinned_message FROM dialogs WHERE peer_key = ?`, peer).Scan(&pinned); err != nil {
+		t.Fatal(err)
+	}
+	if pinned != 0 {
+		t.Fatalf("the chat still pins a row that was removed: %d", pinned)
+	}
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peer, id).Scan(&indexed); err != nil {
+		t.Fatal(err)
+	}
+	if indexed != 0 {
+		t.Fatalf("the removed row is still searchable: %d entries", indexed)
 	}
 }

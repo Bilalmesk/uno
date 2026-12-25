@@ -183,8 +183,14 @@ const row = (id, key = GROUP, floor = 600) => ({
       composer.dispatchEvent(new Event('input'));
       await new Promise((r) => setTimeout(r, 300));
       const grown = { bottom: jump.getBoundingClientRect().bottom, composerTop: composer.getBoundingClientRect().top };
-      return { short, grown };
+      startReply(state.messages[0].msg_id);
+      const reply = document.querySelector('#reply-bar').getBoundingClientRect();
+      const jumpRect = jump.getBoundingClientRect();
+      const reachable = jumpRect.height > 0 && reply.height > 0 && jumpRect.bottom <= reply.top;
+      document.querySelector('#reply-cancel').click();
+      return { short, grown, reachable };
     });
+    assert.ok(geometry.reachable, 'a reply preview leaves Back to latest visible above it');
     assert.equal(geometry.short.hidden, false, 'the jump button is offered when the list is scrolled up');
     assert.ok(geometry.short.bottom <= geometry.short.composerTop + 1,
       `the jump button clears the composer: ${JSON.stringify(geometry.short)}`);

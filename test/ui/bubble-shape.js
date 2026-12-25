@@ -81,7 +81,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('the radius survives a reload', kept.radius === '4px' && kept.slider === '4', JSON.stringify(kept));
   check('both switches survive a reload', kept.tails === true && kept.faded === true, JSON.stringify(kept));
 
-  await page.screenshot({ path: '/tmp/bubble-shape.png' });
+  await page.screenshot({ path: require('node:path').join(require('node:os').tmpdir(), 'bubble-shape.png') });
   await browser.close();
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);

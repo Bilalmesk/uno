@@ -24,9 +24,11 @@ window.createSharedMedia = function createSharedMedia(deps) {
     return !!view && deps.current(view.token);
   }
 
+  // The core serializes Protection as allowed/protected/unknown, not a boolean.
+  // Unknown, missing and malformed values are not a positive permission.
   function allowed(m, peer) {
     return m?.peer_key === peer && Number.isSafeInteger(m.msg_id) &&
-      m.msg_id > 0 && m.msg_id <= 2147483647 && !m.deleted && !m.noforwards && !m.ttl;
+      m.msg_id > 0 && m.msg_id <= 2147483647 && !m.deleted && m.noforwards === 'allowed' && !m.ttl;
   }
 
   function links(m) {

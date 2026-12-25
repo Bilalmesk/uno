@@ -49,11 +49,11 @@ async function run(browser, lang) {
       const stamp = (month, day) => Math.floor(new Date(2026, month - 1, day, 12).getTime() / 1000);
       const msg = (id, text, type = '', info = {}, extra = {}) => ({
         msg_id: id, peer_key: state.active, sender_key: 'user:1', out: false, ts: stamp(12, 18),
-        text, media_kind: type, media_json: JSON.stringify(info), entities: '[]', ...extra,
+        text, media_kind: type, media_json: JSON.stringify(info), entities: '[]', noforwards: 'allowed', ...extra,
       });
       const loaded = [
         msg(7001, 'November photo', 'photo', { w: 640, h: 480 }, { ts: stamp(11, 12), photo_revision: '1' }),
-        msg(7002, 'Protected picture', 'photo', { w: 640, h: 480 }, { noforwards: true }),
+        msg(7002, 'Protected picture', 'photo', { w: 640, h: 480 }, { noforwards: 'protected' }),
         msg(7003, 'Expired picture', 'photo', { missing: true }),
         msg(7004, 'December photo', 'photo', { w: 640, h: 480 }, { photo_revision: '1' }),
         msg(7005, 'Paused footage', 'video', { duration: 42 }), // no thumbnail advertised
@@ -62,9 +62,18 @@ async function run(browser, lang) {
         msg(7008, 'https://example.invalid/secret', 'page', { url: 'https://example.invalid/secret' },
           { entities: '[{"t":"url","o":0,"l":30},{"t":"spoiler","o":0,"l":30}]' }),
         msg(7009, 'Different chat', 'photo', { w: 640, h: 480 }, { peer_key: 'user:999' }),
-        msg(7010, 'Protected footage', 'video', { duration: 6, thumb_type: 's' }, { noforwards: true }),
-        msg(7011, '', 'file', { name: 'Protected.pdf', size: 100 }, { noforwards: true }),
+        msg(7010, 'Protected footage', 'video', { duration: 6, thumb_type: 's' }, { noforwards: 'protected' }),
+        msg(7011, '', 'file', { name: 'Protected.pdf', size: 100 }, { noforwards: 'protected' }),
         msg(7020, 'Pending photo', 'photo', { w: 640, h: 480 }, { photo_revision: '1' }),
+        msg(7021, 'Unknown picture', 'photo', { w: 640, h: 480 }, { noforwards: 'unknown' }),
+        msg(7022, 'Legacy false photo', 'photo', { w: 640, h: 480 }, { noforwards: false }),
+        msg(7023, 'Missing protection photo', 'photo', { w: 640, h: 480 }, { noforwards: undefined }),
+        msg(7024, 'Unknown footage', 'video', { duration: 6, thumb_type: 's' }, { noforwards: 'unknown' }),
+        msg(7025, '', 'file', { name: 'Unknown.pdf', size: 100 }, { noforwards: 'unknown' }),
+        msg(7026, 'https://example.invalid/plain', '', {}, { noforwards: 'protected', entities: '[{"t":"url","o":0,"l":29}]' }),
+        msg(7027, 'https://example.invalid/plain', '', {}, { noforwards: 'unknown', entities: '[{"t":"url","o":0,"l":29}]' }),
+        msg(7028, 'Malformed protection picture', 'photo', { w: 640, h: 480 }, { noforwards: 'unexpected' }),
+        msg(7029, 'Legacy protected picture', 'photo', { w: 640, h: 480 }, { noforwards: true }),
       ];
       // The media above is loaded but outside the initially displayed history
       // window. Its thumbnail can only come from the drawer in this fixture.
@@ -100,7 +109,8 @@ async function run(browser, lang) {
     await page.waitForFunction(() => !document.querySelector('#shared-media-results [data-media-id="7004"] img').hidden);
     assert.ok((await trace()).includes('media:7004:1'));
     assert.ok(!(await trace()).some(x => x.startsWith('media:7002:') || x.startsWith('media:7003:') ||
-      x.startsWith('media:7005:') || x.startsWith('media:7009:') || x.startsWith('media:7010:')), 'protected, missing, unadvertised and foreign thumbnails stay out');
+      x.startsWith('media:7005:') || x.startsWith('media:7009:') || x.startsWith('media:7010:') ||
+      /^media:702[1-9]:/.test(x)), 'protected, unknown, malformed, legacy, missing, unadvertised and foreign thumbnails stay out');
     await page.click(tile(7004));
     await page.waitForSelector('#viewer[open]');
     await page.click('#viewer-close');

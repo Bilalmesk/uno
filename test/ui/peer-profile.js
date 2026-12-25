@@ -5,6 +5,7 @@ const puppeteer = require('puppeteer-core');
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'],
   });
+  const missingProfileCalls = [];
   try {
     for (const [width, lang] of [[1200, 'en'], [360, 'ar']]) {
       const context = await browser.createBrowserContext();
@@ -37,6 +38,13 @@ const puppeteer = require('puppeteer-core');
         };
         window.profileRequests = [];
         window.profilePosts = [];
+        // This fixture never opens a real camera or microphone, even if a
+        // regression tries to start capture before confirmation.
+        window.profileCaptureAttempts = 0;
+        navigator.mediaDevices.getUserMedia = async () => {
+          window.profileCaptureAttempts++;
+          throw new DOMException('synthetic profile-call capture refused', 'NotAllowedError');
+        };
         window.profileAnswers = [];
         window.giftRequests = [];
         window.giftAnswers = [];
@@ -187,6 +195,114 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval(trigger, el => el === document.activeElement), true, 'Escape restores header control focus');
       assert.deepEqual(await posts(),before,'opening and closing profiles must not mark read, type, or send');
 
+      // Profile call buttons must share the trusted header confirmation,
+      // but display the verified live profile name, not the saved dialog title.
+      const labels = lang === 'ar' ? ['مكالمة صوتية', 'مكالمة فيديو'] : ['Voice call', 'Video call'];
+      const liveName = 'Contact <em>name</em>';
+      const callRPCs = () => page.evaluate(() => window.profilePosts.filter(path =>
+        path.startsWith('/api/call') || path === '/__shell/camera-consent'));
+      const captureCount = () => page.evaluate(() => window.profileCaptureAttempts);
+      const setCalls = caps => page.evaluate(value => handleEvent('state', {...state.status, caps:value}), caps);
+      const buttonStates = () => page.$$eval(modal+' button', (buttons, labels) => labels.map(label => {
+        const matches = buttons.filter(b => (b.getAttribute('aria-label') || b.textContent.trim()) === label);
+        const visible = matches.filter(b => !b.hidden && b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden');
+        return {label, visible:visible.length, enabled:visible.filter(b => !b.disabled).length};
+      }), labels);
+      const openLiveCallProfile = async () => {
+        await open('user:1','keyboard');
+        await reply({peer:'user:1',kind:'user',name:liveName,username:'live_contact',contact:true,mutual:true,verified:true,live:true});
+        await expectName(liveName);
+      };
+
+      await setCalls({outgoing_calls:true});
+      await page.waitForSelector('#btn-video-call:not([hidden])');
+      await openLiveCallProfile();
+      const states = await buttonStates();
+      if (states.some(b => b.visible !== 1 || b.enabled !== 1)) {
+        // Collect both locales and both actions on the red baseline rather
+        // than stop at the first missing button.
+        missingProfileCalls.push(lang + ': ' + JSON.stringify(states));
+        await close();
+      } else {
+        await close();
+        for (const [mode, video] of [[labels[0],false],[labels[1],true]]) {
+          // Each action gets its own fresh profile session.
+          await openLiveCallProfile();
+          const beforeCall = await page.evaluate(() => ({
+            peer:state.active, account:signedInAccount(), scope:chatMenuScope(), load:state.chatLoad,
+          }));
+          const beforeRPCs = await callRPCs();
+          const beforeCapture = await captureCount();
+          const controls = (await page.$$(modal+' button'));
+          const matching = [];
+          for (const button of controls) {
+            if (await button.evaluate((b,label) => !b.disabled && b.getClientRects().length > 0 &&
+                  (b.getAttribute('aria-label') || b.textContent.trim()) === label,mode)) matching.push(button);
+          }
+          assert.equal(matching.length,1,lang+' '+mode+' has one visible enabled profile action');
+          const button = matching[0];
+          for (const narrow of [320,390,540,width]) {
+            await page.setViewport({width:narrow,height:760});
+            assert.equal(await button.evaluate(el => {
+              const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+              return r.width>=24 && r.height>=24 && r.left>=0 && r.right<=innerWidth &&
+                r.top>=0 && r.bottom<=innerHeight && (hit===el || el.contains(hit));
+            }),true,lang+' '+mode+' remains a visible hit target at '+narrow+'px');
+          }
+          await button.evaluate(b => b.click());
+          assert.equal(await page.$eval('#outgoing-call',el=>el.open),false,'untrusted profile activation cannot open the call');
+          await button.focus();
+          assert.equal(await button.evaluate(el=>el===document.activeElement),true,'profile control receives keyboard focus');
+          await page.keyboard.press('Enter');
+          await page.waitForSelector('#outgoing-call[open]');
+          assert.equal(await page.$eval(modal,el=>el.open),false,'profile closes before call confirmation');
+          assert.equal(await text('#call-kind'),mode,'confirmation names the correct mode');
+          assert.equal(await text('#call-person'),liveName,'confirmation uses the exact live profile name');
+          assert.equal(await page.$('#call-person em'),null,'the live name remains literal, not markup');
+          assert.deepEqual(await page.evaluate(()=>({
+            peer:outgoingCall.peer,account:outgoingCall.account,scope:outgoingCall.scope,load:outgoingCall.load,video:outgoingCall.video,
+          })),{...beforeCall,video},'display-only profile name cannot change routing identity');
+          const cdp = await page.createCDPSession();
+          try {
+            const {root} = await cdp.send('DOM.getDocument');
+            const {nodeId} = await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#outgoing-call'});
+            const {nodes} = await cdp.send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+            assert.equal(nodes[0].role.value,'dialog');
+            assert.equal(nodes[0].name.value,mode+' '+liveName,'computed accessible confirmation names mode and literal recipient');
+          } finally { await cdp.detach(); }
+          assert.deepEqual(await callRPCs(),beforeRPCs,'opening confirmation sends no call RPC');
+          assert.equal(await captureCount(),beforeCapture,'opening confirmation requests no devices');
+          await page.keyboard.press('Escape');
+          await page.waitForFunction(()=>!document.querySelector('#outgoing-call').open);
+          assert.deepEqual(await callRPCs(),beforeRPCs,'cancel before Start sends no call RPC');
+          assert.equal(await captureCount(),beforeCapture,'cancel before Start requests no devices');
+          // Either restore the same profile control (if the UI reopens the
+          // profile) or its visible chat-header entry; never leave focus hidden.
+          assert.equal(await page.evaluate(()=>{
+            const active=document.activeElement;
+            return active?.getClientRects().length>0 &&
+              (active===document.querySelector('#btn-peer-profile') ||
+                (document.querySelector('#peer-profile').open && document.querySelector('#peer-profile').contains(active)));
+          }),true,'cancel restores a visible logical profile focus destination');
+          if (await page.$eval(modal,el=>el.open)) await close();
+        }
+      }
+
+      // Missing, false, and malformed caps are not permission to show
+      // either entry. Check capability changes while this profile is open.
+      await openLiveCallProfile();
+      for (const caps of [{},{outgoing_calls:false},{outgoing_calls:'true'}]) {
+        await setCalls(caps);
+        const disabled = await buttonStates();
+        assert.ok(disabled.every(b=>b.visible===0),lang+' unverified call capability hides profile actions');
+        assert.equal(await page.$eval('#outgoing-call',el=>el.open),false);
+      }
+      await close();
+      assert.equal(await captureCount(),0,'profile coverage never requests real capture');
+      assert.deepEqual(await callRPCs(),[],'profile coverage never sends call RPCs');
+      await setCalls({});
+      await page.setViewport({width,height:760});
+
       // A private-chat response from an old peer must never paint on the new
       // dialog, even if the request returns after the next modal is open.
       await open('user:1');
@@ -324,6 +440,7 @@ const puppeteer = require('puppeteer-core');
       assert.deepEqual(pageErrors,[]);
       await context.close();
     }
+    assert.deepEqual(missingProfileCalls, [], 'missing visible profile Voice/Video buttons');
     console.log('Chat profiles: exact explicit read-only IPC target, EN/compact AR, native focus/drafts, typed facts, scoped gifts, deleted/offline, stale chat/account and private-field suppression passed.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode=1; });

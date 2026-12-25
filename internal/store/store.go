@@ -782,13 +782,17 @@ WHERE peers.is_deleted = 0`,
 // GetPeer looks up one peer by key.
 // SetPeerMembers records a count a live profile just reported. The header reads
 // it from the peer row, so a chat opened before Telegram said how many people
-// are in it picks the number up the next time it is drawn. Zero is Telegram not
-// saying, not a chat of nobody: it never clears a count already known.
-func (s *Store) SetPeerMembers(key string, count int) error {
-	if count <= 0 || key == "" {
+// are in it picks the number up the next time it is drawn.
+//
+// The count arrives as the pointer Telegram's own profile carries, because a nil
+// is Telegram not saying and not a chat of nobody: it must never clear a count
+// already known. Taking the pointer here rather than an int means the caller has
+// no dereference to get wrong, and no way to turn "did not say" into zero.
+func (s *Store) SetPeerMembers(key string, count *int) error {
+	if key == "" || count == nil || *count <= 0 {
 		return nil
 	}
-	_, err := s.db.Exec(`UPDATE peers SET members = ? WHERE key = ? AND is_deleted = 0`, count, key)
+	_, err := s.db.Exec(`UPDATE peers SET members = ? WHERE key = ? AND is_deleted = 0`, *count, key)
 	return err
 }
 

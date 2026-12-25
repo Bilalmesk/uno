@@ -127,9 +127,9 @@ func (m *Manager) ChatPeerProfile(ctx context.Context, key string) (PeerProfile,
 			// so the number survives the dialog closing. A cache write that
 			// fails costs the reader nothing but a stale hint, so it does not
 			// fail the profile they asked for.
-			if live.MemberCount > 0 {
-				_ = m.st.SetPeerMembers(key, live.MemberCount)
-			}
+			// MemberCount is nil when the chat carries no count at all, and
+			// the store takes it as it comes: nil must not become zero here.
+			_ = m.st.SetPeerMembers(key, live.MemberCount)
 		}
 		if peer.Kind == store.KindUser {
 			// Updates can confirm deletion while a full-profile lookup is in

@@ -47,19 +47,29 @@ func TestPeerMembersKeepsTheNewestCount(t *testing.T) {
 	}
 	assert(47, "an upsert without a count keeps the known one")
 
-	if err := st.SetPeerMembers(peer.Key, 52); err != nil {
+	fiftyTwo := 52
+	if err := st.SetPeerMembers(peer.Key, &fiftyTwo); err != nil {
 		t.Fatal(err)
 	}
 	assert(52, "a count a live profile reported is recorded")
 
-	if err := st.SetPeerMembers(peer.Key, 0); err != nil {
+	// Nil is the profile not saying, which is not the same as zero: it must
+	// leave the known count standing.
+	if err := st.SetPeerMembers(peer.Key, nil); err != nil {
 		t.Fatal(err)
 	}
 	assert(52, "a profile that did not say does not clear the count")
 
+	zero := 0
+	if err := st.SetPeerMembers(peer.Key, &zero); err != nil {
+		t.Fatal(err)
+	}
+	assert(52, "a zero count does not clear the count either")
+
 	// A profile can answer for a chat the store no longer holds; that is not an
 	// error, it just has nowhere to go.
-	if err := st.SetPeerMembers("channel:404", 10); err != nil {
+	ten := 10
+	if err := st.SetPeerMembers("channel:404", &ten); err != nil {
 		t.Fatalf("unknown peer: %v", err)
 	}
 }

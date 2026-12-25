@@ -1,0 +1,28 @@
+name: Voice synthetic fixture proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-voice-fixture-isolation']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Candidate and baseline with synthetic devices owned before boot
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/voice-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8902/ >/dev/null && break; sleep .2; done
+          for mode in candidate baseline; do
+            if [ "$mode" = baseline ]; then git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js; fi
+            echo "ISOLATED $mode"
+            node test/ui/voice-fixed-proof.js http://127.0.0.1:8902/#peer=user:1
+          done

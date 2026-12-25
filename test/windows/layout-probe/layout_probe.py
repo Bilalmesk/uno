@@ -84,15 +84,16 @@ def folder_bounds(cdp, compact):
           // The label's visible box must fit in its own row; text is allowed
           // to ellipsize at either reading end, not move the whole box.
           if(!visible(label)||!within(box(label),b)||!hit(label,row))errors.push(id+':label');
-          if(badge&&!badge.hidden){
+          if(row.dataset.unread==='1'){
+            if(!badge){errors.push(id+':badge-missing');continue;}
             badgeCount++;
             const range=document.createRange();range.selectNodeContents(badge);
-            if(!visible(badge)||!within(box(badge),b)||!hit(badge,row)||
+            if(!visible(badge)||!badge.textContent.trim()||!within(box(badge),b)||!hit(badge,row)||
               [...range.getClientRects()].some(r=>!within(r,box(badge))))errors.push(id+':badge');
-          }
+          } else if(badge&&visible(badge)){errors.push(id+':zero-badge-visible');}
         }
         measurements.push({id,button:b,icon:icon?box(icon):null,label:!%s&&label?box(label):null,
-          badge:!%s&&badge&&!badge.hidden?box(badge):null});
+          badge:!%s&&badge&&row.dataset.unread==='1'?box(badge):null});
       }
       list.scrollTop=old;
       return {errors,initiallyOffscreen,reachedOffscreen,badgeCount,measurements,

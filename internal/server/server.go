@@ -105,6 +105,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("GET /api/messages/oldest", s.handleOldestHistory)
 	s.mux.HandleFunc("POST /api/message-protection", s.handleMessageProtection)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)

@@ -516,6 +516,10 @@ const AR = {
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Reset appearance': 'إعادة ضبط المظهر',
+  'Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.': 'استعد السمة الافتراضية ونص الرسائل وشكل الفقاعات وعرض الشريط الجانبي لهذا الملف الشخصي. تبقى إعدادات الخصوصية والتعديلات المحفوظة والمحادثات كما هي.',
+  'Reset the appearance of this profile to its defaults?': 'هل تريد إعادة مظهر هذا الملف الشخصي إلى الإعدادات الافتراضية؟',
+  'Some appearance settings could not be reset. Try again.': 'تعذّرت إعادة ضبط بعض إعدادات المظهر. حاول مرة أخرى.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
   'Streamer mode': 'وضع البثّ',
   'Blur names, numbers and avatars on this device': 'تمويه الأسماء والأرقام والصور الرمزية على هذا الجهاز',
@@ -21094,6 +21098,27 @@ function bindApp() {
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
+  // Keep reset local and synchronous. Resetting retention through /api/keep
+  // could permanently erase saved edit history.
+  const resetSettings = $('#reset-settings');
+  resetSettings.addEventListener('click', () => {
+    if (accountView.changing || !signedInAccount()) return;
+    const scope = chatMenuScope();
+    const keys = [
+      'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
+      'uno-wide-messages', 'uno-sidebar-width', 'uno-bubble-radius', 'uno-no-tails',
+      'uno-translucent-deleted',
+    ].map(profileKey);
+    if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
+    if (accountView.changing || chatMenuScope() !== scope) return;
+    try {
+      for (const key of keys) localStorage.removeItem(key);
+    } catch {
+      $('#reset-settings-status').textContent = t('Some appearance settings could not be reset. Try again.');
+      return;
+    }
+    location.reload();
+  });
   $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;

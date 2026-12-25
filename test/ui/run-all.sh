@@ -684,6 +684,11 @@ run node test/ui/mixed-direction.js
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.
 run node test/ui/chat-row-legibility.js
+# Reset settings puts the preferences back and leaves the chats, files and sign-in alone.
+start_fixture 8960 || exit 1
+run node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Self-contained: the chat header shows live typing for a group or supergroup
 # that was already typing before it was opened, and Saved Messages never does.
 run node test/ui/typing-header.js

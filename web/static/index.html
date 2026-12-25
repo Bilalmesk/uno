@@ -695,6 +695,27 @@
         </div>
           <div class="setting-row">
             <div>
+              <label for="message-seconds"><strong>Show message seconds</strong></label>
+              <p id="message-seconds-note">Print the time on every message to the second, on this device only.</p>
+            </div>
+            <input type="checkbox" id="message-seconds" aria-describedby="message-seconds-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="filter-zalgo"><strong>Filter stacked marks</strong></label>
+              <p id="filter-zalgo-note">Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.</p>
+            </div>
+            <input type="checkbox" id="filter-zalgo" aria-describedby="filter-zalgo-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="no-stories"><strong>Disable stories</strong></label>
+              <p id="no-stories-note">Remove the story shelf and the viewer on this device. Nothing changes on Telegram.</p>
+            </div>
+            <input type="checkbox" id="no-stories" aria-describedby="no-stories-note" />
+          </div>
+          <div class="setting-row">
+            <div>
               <label for="show-peer-id"><strong>Show peer ID in profile</strong></label>
               <p id="show-peer-id-note">Show the chat's numeric Telegram ID at the bottom of its profile on this device. Useful when reporting a bug; off by default.</p>
             </div>
@@ -716,6 +737,27 @@
               <p id="message-size-note">Size of message text on this device only. <output id="message-size-value" for="message-size">15</output> px</p>
             </div>
             <input type="range" id="message-size" min="13" max="18" step="1" value="15" aria-describedby="message-size-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="bubble-radius"><strong>Message bubble radius</strong></label>
+              <p id="bubble-radius-note">How round a message bubble is on this device only. <output id="bubble-radius-value" for="bubble-radius">16</output> px</p>
+            </div>
+            <input type="range" id="bubble-radius" min="0" max="24" step="1" value="16" aria-describedby="bubble-radius-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="no-tails"><strong>No message tails</strong></label>
+              <p id="no-tails-note">Draw every bubble with the same corners, so a run of messages has no pointed corner on its first one. On this device only.</p>
+            </div>
+            <input type="checkbox" id="no-tails" aria-describedby="no-tails-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="translucent-deleted"><strong>Fade kept deleted messages</strong></label>
+              <p id="translucent-deleted-note">Draw a message the other person deleted, and Uno kept, faded on this device. Its text stays readable. Nothing changes on Telegram.</p>
+            </div>
+            <input type="checkbox" id="translucent-deleted" aria-describedby="translucent-deleted-note" />
           </div>
         </section>
         <!-- Storage shows what this device is holding, counted from what the
@@ -940,6 +982,11 @@
             </div>
           </div>
           <p class="settings-note" id="proxy-status" role="status"></p>
+          <div class="setting-row">
+            <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
+            <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
+          </div>
+          <p id="reset-settings-status" role="status"></p>
         </section>
 
         <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>

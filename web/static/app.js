@@ -6296,7 +6296,20 @@ function moveShortcode(delta) {
 // it names a pack and a document by id, and the core holds what Telegram needs.
 let stickerCurrent = null;
 let stickerPacks = [];
-let stickerOpenSet = 0;
+let stickerOpenSet = '';
+let stickerLoad = null;
+
+function stickerID(id) {
+  return typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) &&
+    (id.length < 19 || id <= '9223372036854775807');
+}
+
+function beginStickerLoad() {
+  const picker = stickerCurrent;
+  const load = stickerLoad = Symbol();
+  return () => stickerLoad === load && stickerCurrent === picker && picker?.() && !$('#sticker-pop').hidden;
+}
+
 // Pictures are kept per document id, not per pack: switching back to a pack
 // that was already drawn costs no request, and a theme change repaints the same
 // bytes rather than asking again.
@@ -6304,12 +6317,22 @@ const stickerArt = new Map();
 
 function closeStickers(restore = false) {
   stickerCurrent = null;
+  stickerLoad = null;
+  stickerOpenSet = '';
+  stickerPacks = [];
   const pop = $('#sticker-pop');
   if (pop.hidden) return;
   pop.hidden = true;
+  $('#sticker-packs').replaceChildren();
+  $('#sticker-body').replaceChildren();
   const trigger = $('#btn-sticker');
   trigger.setAttribute('aria-expanded', 'false');
   if (restore) trigger.focus({ preventScroll: true });
+}
+
+function retireStickers() {
+  closeStickers();
+  stickerArt.clear();
 }
 
 function stickerStatus(text) {
@@ -6335,37 +6358,58 @@ function paintStickerGrid(docs) {
     return;
   }
   body.innerHTML = docs.map((doc) => {
-    const art = stickerArt.get(String(doc.doc));
     const name = doc.alt || t('Sticker');
-    const inner = art && art.data
-      ? `<img src="data:${esc(art.mime)};base64,${art.data}" alt="" draggable="false" />`
-      : `<span class="sticker-missing" aria-hidden="true"></span>`;
-    return `<button type="button" tabindex="-1" data-sticker-doc="${esc(String(doc.doc))}" aria-label="${esc(name)}" title="${esc(name)}">${inner}</button>`;
+    return `<button type="button" tabindex="-1" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
   }).join('');
+  for (const button of stickerButtons()) {
+    const art = stickerArt.get(button.dataset.stickerDoc);
+    if (art) paintStickerArt(button, art);
+  }
 }
 
-// One request for the pictures a pack needs, in the order they are drawn, and
-// what the core defers is asked for once more rather than left blank.
-async function loadStickerArt(docs) {
-  const wanted = docs.map((doc) => String(doc.doc)).filter((id) => !stickerArt.has(id));
+// Ask only for this pack. The server explicitly names pictures left out
+// of its byte budget. Give each of those one more chance on this opening.
+async function loadStickerArt(docs, current) {
+  const wanted = [...new Set(docs.map(doc => doc.doc).filter(id => !stickerArt.has(id)))];
+  const buttons = stickerButtons();
   for (let start = 0; start < wanted.length; start += 40) {
-    const batch = wanted.slice(start, start + 40);
-    if (!batch.length) break;
-    let reply;
-    try {
-      reply = await api(`/api/sticker?doc=${batch.map(encodeURIComponent).join(',')}`);
-    } catch {
-      return;
-    }
-    const found = reply?.stickers || {};
-    for (const id of batch) {
-      const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
-      stickerArt.set(id, one);
+    let batch = wanted.slice(start, start + 40);
+    for (let attempt = 0; attempt < 2 && batch.length && current(); attempt++) {
+      let reply;
+      try {
+        reply = await api(`/api/sticker?doc=${batch.join(',')}`);
+      } catch {
+        return;
+      }
+      if (!current()) return;
+      const found = reply?.stickers || {};
+      const deferred = new Set(Array.isArray(reply?.deferred) ? reply.deferred : []);
+      for (const id of batch) {
+        const art = found[id];
+        if (!art || art.error || !/^image\/(png|jpeg|webp)$/.test(art.mime) ||
+            typeof art.data !== 'string' || !art.data) continue;
+        stickerArt.set(id, art);
+        // Preserve focus and the send button's disabled state while loading.
+        for (const button of buttons) {
+          if (button.dataset.stickerDoc === id) paintStickerArt(button, art);
+        }
+      }
+      batch = batch.filter(id => deferred.has(id) && !Object.hasOwn(found, id));
     }
   }
 }
 
+function paintStickerArt(button, art) {
+  const img = document.createElement('img');
+  img.alt = '';
+  img.draggable = false;
+  img.src = `data:${art.mime};base64,${art.data}`;
+  button.replaceChildren(img);
+}
+
 async function openStickerSet(id) {
+  if (!stickerCurrent?.() || !stickerID(id)) return;
+  const current = beginStickerLoad();
   stickerOpenSet = id;
   paintStickerPacks();
   stickerStatus('');
@@ -6373,38 +6417,40 @@ async function openStickerSet(id) {
   body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
   let docs = [];
   try {
-    const reply = await api(`/api/sticker-set?set=${encodeURIComponent(String(id))}`);
-    docs = Array.isArray(reply?.stickers) ? reply.stickers : [];
+    const reply = await api(`/api/sticker-set?set=${id}`);
+    docs = Array.isArray(reply?.stickers) ? reply.stickers.filter(doc => stickerID(doc?.doc)) : [];
   } catch (err) {
+    if (!current()) return;
     body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
     return;
   }
-  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
+  if (!current()) return;
   paintStickerGrid(docs);
-  await loadStickerArt(docs);
-  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
-  paintStickerGrid(docs);
+  await loadStickerArt(docs, current);
 }
 
 async function openStickers() {
+  const current = beginStickerLoad();
+  stickerStatus('');
   const body = $('#sticker-body');
   body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
   try {
     const reply = await api('/api/stickers');
-    stickerPacks = Array.isArray(reply?.packs) ? reply.packs : [];
+    if (!current()) return;
+    stickerPacks = Array.isArray(reply?.packs) ? reply.packs.filter(pack => stickerID(pack?.id)) : [];
   } catch (err) {
+    if (!current()) return;
     stickerPacks = [];
     paintStickerPacks();
     body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
     return;
   }
-  if ($('#sticker-pop').hidden) return;
   if (!stickerPacks.length) {
     paintStickerPacks();
     body.innerHTML = `<p class="sticker-empty">${esc(t('No sticker packs yet. Add one from a sticker link and it appears here.'))}</p>`;
     return;
   }
-  const remembered = Number(localStorage.getItem(profileKey('sticker-pack')) || 0);
+  const remembered = localStorage.getItem(profileKey('sticker-pack'));
   const open = stickerPacks.some((pack) => pack.id === remembered) ? remembered : stickerPacks[0].id;
   await openStickerSet(open);
 }
@@ -6414,27 +6460,31 @@ async function openStickers() {
 // conversation, and the reason is said in the panel the person is looking at.
 async function sendSticker(docID) {
   const peer = state.active;
-  const current = textSendView(peer);
-  if (!current) return closeStickers();
+  const current = stickerCurrent;
+  const load = stickerLoad;
+  if (!current?.()) return closeStickers();
+  if (!stickerID(docID)) return;
   const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
-  if (button) button.disabled = true;
+  if (!button || button.disabled) return;
+  button.disabled = true;
   stickerStatus('');
   try {
     const data = await api('/api/send-sticker', {
       method: 'POST',
-      body: JSON.stringify({ peer, doc: Number(docID), silent: state.silent === true }),
+      body: JSON.stringify({ peer, doc: docID, silent: state.silent === true }),
     });
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
-    closeStickers(true);
-    if (message) {
+    if (load === stickerLoad) closeStickers(true);
+    if (message && !state.messages.some(m => m.msg_id === message.msg_id)) {
       state.messages.push(message);
       state.pinBottom = true;
       renderMessages();
       touchDialog(peer, message);
     }
   } catch (err) {
-    if (button) button.disabled = false;
+    if (!current() || load !== stickerLoad) return;
+    button.disabled = false;
     stickerStatus(err.message);
   }
 }
@@ -11262,6 +11312,7 @@ function resetConversation() {
   state.pendingHistory = null;
   state.historyBefore = null;
   state.pendingOlderHistory = null;
+  closeStickers();
   state.active = null;
   state.messages = [];
   renderPinnedBar();
@@ -11530,6 +11581,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  closeStickers();
   sharedMedia?.close(false);
   // The Vault is the index of the peer it was opened for.
   if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
@@ -16097,6 +16149,7 @@ function handleEvent(name, payload) {
         invalidateSupportView();
         closeFolderPreview();
         retireNotifications();
+        retireStickers();
         clearTypingPeers();
         // What a gif was paused at belongs to the account that paused it.
         animChoices.clear();
@@ -16313,6 +16366,7 @@ function handleEvent(name, payload) {
       clearStoriesView();
       cancelUnknownChatRefresh();
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       pendingDialogSnapshot = null;
       state.dialogs = [];
@@ -20547,9 +20601,10 @@ function bindApp() {
   $('#sticker-pop').addEventListener('click', (ev) => {
     const pack = ev.target.closest('[data-sticker-set]');
     if (pack) {
-      const id = Number(pack.dataset.stickerSet);
-      if (!id || id === stickerOpenSet) return;
-      localStorage.setItem(profileKey('sticker-pack'), String(id));
+      if (!stickerCurrent?.()) return closeStickers();
+      const id = pack.dataset.stickerSet;
+      if (!stickerID(id) || id === stickerOpenSet) return;
+      localStorage.setItem(profileKey('sticker-pack'), id);
       openStickerSet(id);
       return;
     }
@@ -21124,6 +21179,7 @@ function bindApp() {
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       state.status = status;
       closeOverlays();
@@ -21489,6 +21545,7 @@ async function chooseAccount(id) {
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       location.reload();
       return;

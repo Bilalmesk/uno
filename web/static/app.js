@@ -7114,6 +7114,40 @@ function renderChatHead(peer) {
   $('#chat-sub').textContent = saved ? t('Your personal chat') : peerSubtitle(peer);
   hydrateAvatar($('#chat-avatar'), true);
   $('#btn-peer-profile').dataset.peer = peer.key;
+  applyCanPost(peer);
+}
+
+// A chat where this account cannot post draws no composer; the bar says why.
+//
+// Unknown draws the composer. Telegram sends a channel object with no rights at
+// all in a dialog list, and treating that as a no would take the field away
+// from a channel the account administers - a wrong "you cannot post" is worse
+// than a field that may fail once.
+//
+// The composer is hidden with style.display rather than the hidden attribute:
+// .composer is a flex box, and display wins over [hidden], so a hidden
+// attribute there would look right in the markup and change nothing on screen.
+function applyCanPost(peer) {
+  const composer = document.querySelector('.composer');
+  const bar = $('#channel-join');
+  if (!composer || !bar) return;
+  // The join flow owns this bar while it previews a channel it has not joined.
+  if (channelJoin) return;
+  const blocked = !!peer && peer.broadcast_post === false;
+  composer.style.display = blocked ? 'none' : '';
+  if (!blocked) {
+    bar.hidden = true;
+    $('#channel-join-btn').hidden = false;
+    return;
+  }
+  const group = !!peer.group;
+  $('#channel-join-label').textContent = group ? t('You cannot post in this group') : t('You cannot post in this channel');
+  $('#channel-join-status').textContent = group
+    ? t('Only admins and members with permission can send messages here.')
+    : t('Only admins can post here.');
+  // There is no join flow for a channel the account is already subscribed to.
+  $('#channel-join-btn').hidden = true;
+  bar.hidden = false;
 }
 
 /* ---------- read-only profile gifts ---------- */
@@ -17182,6 +17216,9 @@ function closeChannelJoin() {
   $('#channel-join-btn').disabled = false;
   $('#channel-join-btn').textContent = t('Join');
   if (view && view.status) view.status.textContent = '';
+  // The preview flow only ever hid this bar. Whether the open chat keeps it is
+  // the chat's own answer, so it is asked again rather than assumed.
+  applyCanPost(peerOf(state.active));
 }
 
 function showChannelJoin(view, title) {
@@ -22151,4 +22188,13 @@ Object.assign(AR, {
 	'Telegram is not offering any effects for this account.': 'لا يعرض تيليجرام أي تأثيرات لهذا الحساب.',
 	'Needs Premium on this account': 'يتطلب Premium على هذا الحساب',
 	'{client}, after the next connect': '{client}، بعد الاتصال القادم',
+});
+
+// A chat where this account cannot post: the bar's two sentences, in both
+// languages. Arabic review is Bilal's call, as with every other string here.
+Object.assign(AR, {
+	'You cannot post in this channel': 'لا يمكنك النشر في هذه القناة',
+	'Only admins can post here.': 'لا ينشر هنا إلا المشرفون.',
+	'You cannot post in this group': 'لا يمكنك إرسال رسائل في هذه المجموعة',
+	'Only admins and members with permission can send messages here.': 'لا يرسل هنا إلا المشرفون والأعضاء المسموح لهم.',
 });

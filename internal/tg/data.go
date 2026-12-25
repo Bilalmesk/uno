@@ -214,14 +214,12 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Group:       c.Megagroup,
 		Creator:     c.Creator,
 		JoinRequest: c.JoinRequest,
-	}
-	// A min channel does not carry authoritative account admin rights. A
-	// complete channel replaces the previous grant, including a missing
-	// admin_rights field (revocation). Only broadcast posting is modeled.
-	if !c.Min {
-		rights, hasRights := c.GetAdminRights()
-		canPost := c.Broadcast && !c.Left && (c.Creator || (hasRights && rights.PostMessages))
-		p.BroadcastPost = &canPost
+		// Whether this account may send here, from the rights this object
+		// carries. An object that carries none answers unknown, and unknown
+		// keeps the composer. A min object answers unknown; a complete one
+		// always answers, so a revoked grant is recorded rather than left
+		// standing.
+		BroadcastPost: canPostFrom(c, time.Now()),
 	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:

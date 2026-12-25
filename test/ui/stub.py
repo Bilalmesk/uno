@@ -76,6 +76,13 @@ P = {
   "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
   "user:4": peer("user", 4, "Youssef Bouziani", "youssefb"),
+  # Channels for the composer test. Telegram sends a channel object with no
+  # rights at all in a dialog list, so the fixture carries one of each answer:
+  # a broadcast channel this account cannot post in, a megagroup it can, and a
+  # channel that never said - which must keep its composer.
+  "channel:901": {**peer("channel", 901, "Uno Releases", "unoreleases"), "broadcast_post": False},
+  "channel:902": {**peer("channel", 902, "Uno Testers", "unotesters"), "group": True, "broadcast_post": True},
+  "channel:903": peer("channel", 903, "Telegram Tips", "telegramtips"),
 }
 import time
 now = int(time.time())
@@ -88,6 +95,12 @@ DIALOGS = [
    "last": {"peer_key": "user:2", "msg_id": 61, "sender_key": "user:2", "ts": now-1500, "text": "mihon-extensions: the source list loads again after the update", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["user:6"], "dialog": {"peer_key": "user:6", "pinned": False, "unread": 0, "top_message": 51, "folder": 0, "order_ts": now-3600},
    "last": {"peer_key": "user:6", "msg_id": 51, "sender_key": "user:6", "ts": now-3600, "text": "ffmpeg-batch-convert: hardware encoding is the default now", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:901"], "dialog": {"peer_key": "channel:901", "pinned": False, "unread": 0, "top_message": 12, "folder": 0, "order_ts": now-700},
+   "last": {"peer_key": "channel:901", "msg_id": 12, "sender_key": "channel:901", "ts": now-700, "text": "0.1.77 is on the releases page", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:902"], "dialog": {"peer_key": "channel:902", "pinned": False, "unread": 0, "top_message": 7, "folder": 0, "order_ts": now-800},
+   "last": {"peer_key": "channel:902", "msg_id": 7, "sender_key": "user:2", "ts": now-800, "text": "the microphone works on my laptop too", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:903"], "dialog": {"peer_key": "channel:903", "pinned": False, "unread": 0, "top_message": 5, "folder": 0, "order_ts": now-1000},
+   "last": {"peer_key": "channel:903", "msg_id": 5, "sender_key": "channel:903", "ts": now-1000, "text": "tip: hold the send button to schedule", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
    "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]

@@ -1,0 +1,49 @@
+name: Broadcast posting capability (proof only)
+on:
+  push:
+    branches: [dot/broadcast-post-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact constructor and store tests, then red controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -d internal/store/broadcast_post_test.go internal/tg/broadcast_post_test.go internal/store/store.go internal/tg/data.go
+          test -z "$(gofmt -l internal/store/broadcast_post_test.go internal/tg/broadcast_post_test.go internal/store/store.go internal/tg/data.go)"
+          go test -race -count=1 -v ./internal/tg ./internal/store -run '^TestBroadcastPost' | tee "$RUNNER_TEMP/positive.log"
+          grep -F 'BROADCAST_SNAPSHOT posting-admin allow' "$RUNNER_TEMP/positive.log"
+          grep -F 'BROADCAST_SNAPSHOT edit-only-admin deny' "$RUNNER_TEMP/positive.log"
+          grep -F 'BROADCAST_CACHE account isolation and wipe passed' "$RUNNER_TEMP/positive.log"
+          grep -F 'BROADCAST_CACHE legacy row unknown' "$RUNNER_TEMP/positive.log"
+          cp internal/tg/data.go "$RUNNER_TEMP/data.go"
+          sed -i 's/hasRights \&\& rights.PostMessages/hasRights \&\& rights.EditMessages/' internal/tg/data.go
+          if go test -count=1 -v ./internal/tg -run '^TestBroadcastPostFromFullChannel/posting-admin$' >"$RUNNER_TEMP/admin.log" 2>&1; then
+            echo 'wrong admin permission passed'; exit 1
+          fi
+          cat "$RUNNER_TEMP/admin.log"
+          grep -F 'broadcast snapshot = deny' "$RUNNER_TEMP/admin.log"
+          cp "$RUNNER_TEMP/data.go" internal/tg/data.go
+          sed -i 's/if !c.Min {/if true {/' internal/tg/data.go
+          if go test -count=1 -v ./internal/tg -run '^TestBroadcastPostFromFullChannel/min$' >"$RUNNER_TEMP/min.log" 2>&1; then
+            echo 'min constructor overwrote unknown'; exit 1
+          fi
+          cat "$RUNNER_TEMP/min.log"
+          grep -F 'broadcast snapshot = deny' "$RUNNER_TEMP/min.log"
+          cp "$RUNNER_TEMP/data.go" internal/tg/data.go
+          sed -i 's/COALESCE(excluded.broadcast_post, peers.broadcast_post)/excluded.broadcast_post/' internal/store/store.go
+          if go test -count=1 -v ./internal/store -run '^TestBroadcastPostPersistsKnownState$' >"$RUNNER_TEMP/cache.log" 2>&1; then
+            echo 'partial snapshot erased grant without failure'; exit 1
+          fi
+          cat "$RUNNER_TEMP/cache.log"
+          grep -F 'BROADCAST_CACHE got="" want="true"' "$RUNNER_TEMP/cache.log"

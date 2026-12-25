@@ -189,6 +189,7 @@ func peerFromChat(c *tg.Chat) store.Peer {
 		ID:      c.ID,
 		Title:   c.Title,
 		Creator: c.Creator,
+		Members: c.ParticipantsCount,
 	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:
@@ -220,6 +221,8 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		// always answers, so a revoked grant is recorded rather than left
 		// standing.
 		BroadcastPost: canPostFrom(c, time.Now()),
+		// A min object says nothing about its size; zero is "did not say".
+		Members: c.ParticipantsCount,
 	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:

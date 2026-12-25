@@ -296,6 +296,7 @@ run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/channel-composer.js http://127.0.0.1:8902/#peer=channel:901
+run node test/ui/header-count.js http://127.0.0.1:8902/#peer=channel:901
 # Send follows the composer on a build that cannot record voice, too.
 run node test/ui/send-without-voice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/stickers.js http://127.0.0.1:8902/#peer=user:1

@@ -7088,8 +7088,17 @@ function peerSubtitle(peer) {
     if (st) return st;
     return peer.username ? '@' + peer.username : (peer.phone || t('private chat'));
   }
-  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : t('channel');
-  return t('group');
+  // A count outranks the username, the way Telegram's own header does: how
+  // many people are here is the fact a person wants, and a channel that never
+  // said falls back to the word rather than drawing "0 subscribers".
+  const count = Number(peer.members) > 0 ? Number(peer.members).toLocaleString(dateLocale()) : 0;
+  if (peer.kind === 'channel') {
+    if (count) {
+      return (peer.group ? t('{n} members') : t('{n} subscribers')).replace('{n}', count);
+    }
+    return peer.username ? '@' + peer.username : t('channel');
+  }
+  return count ? t('{n} members').replace('{n}', count) : t('group');
 }
 
 function paintOutgoingCallControls(peer) {
@@ -22271,4 +22280,10 @@ Object.assign(AR, {
 	'Only admins can post here.': 'لا ينشر هنا إلا المشرفون.',
 	'You cannot post in this group': 'لا يمكنك إرسال رسائل في هذه المجموعة',
 	'Only admins and members with permission can send messages here.': 'لا يرسل هنا إلا المشرفون والأعضاء المسموح لهم.',
+});
+
+// The member and subscriber count in the chat header, in both languages.
+Object.assign(AR, {
+	'{n} members': '{n} عضو',
+	'{n} subscribers': '{n} مشترك',
 });

@@ -84,8 +84,8 @@ P = {
   # rights at all in a dialog list, so the fixture carries one of each answer:
   # a broadcast channel this account cannot post in, a megagroup it can, and a
   # channel that never said - which must keep its composer.
-  "channel:901": {**peer("channel", 901, "Uno Releases", "unoreleases"), "broadcast_post": False},
-  "channel:902": {**peer("channel", 902, "Uno Testers", "unotesters"), "group": True, "broadcast_post": True},
+  "channel:901": {**peer("channel", 901, "Uno Releases", "unoreleases"), "broadcast_post": False, "members": 128400},
+  "channel:902": {**peer("channel", 902, "Uno Testers", "unotesters"), "group": True, "broadcast_post": True, "members": 47},
   "channel:903": peer("channel", 903, "Telegram Tips", "telegramtips"),
 }
 import time

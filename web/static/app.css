@@ -803,7 +803,11 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
 .folder-tip { display: none; }
 
-.sidebar[data-width="compact"] .folder-list { align-items: center; }
+/* Give the 44px folder buttons the rail's full inner width, not the
+   47px padded column: a classic 10px vertical scrollbar would otherwise
+   leave 37px and clip start-side hit area, unread dots or focus outlines.
+   The 6px rail padding remains for the other controls. */
+.sidebar[data-width="compact"] .folder-list { align-items: center; inline-size: calc(100% + 12px); }
 .sidebar[data-width="compact"] .folder-list .chip { grid-template-columns: 1fr; place-items: center; inline-size: 44px; min-block-size: 44px; padding: 0; }
 .sidebar[data-width="compact"] .folder-list .chip svg { grid-column: 1; }
 .sidebar[data-width="compact"] .folder-list .chip .folder-label,

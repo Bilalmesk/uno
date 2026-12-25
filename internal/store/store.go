@@ -5,6 +5,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -950,6 +951,20 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 		default:
 			m.EditHistory, m.PrevText, m.PrevTS = prior.history, prior.prevText, prior.prevTS
 		}
+	} else if (m.EditHistory != "" || m.PrevText != "" || m.PrevTS != 0) && !s.MayKeepVersion(m) {
+		// A first copy can carry a supplied version list or legacy previous
+		// wording too. A missing prior row is not permission to retain it.
+		m.EditHistory, m.PrevText, m.PrevTS = "", "", 0
+	}
+	// Appending already holds the bound, but a supplied or previously
+	// imported list may be oversized on either the insert or update path.
+	// Only decode a nonempty list; ordinary writes keep their fast path.
+	if versions := decodeEditHistory(m.EditHistory); len(versions) > MaxEditHistory {
+		encoded, jerr := json.Marshal(versions[len(versions)-MaxEditHistory:])
+		if jerr != nil {
+			return false, jerr
+		}
+		m.EditHistory = string(encoded)
 	}
 	if m.ForwardKey != "" {
 		// A linked origin resolves from the peer cache, so a stored name beside a
@@ -1032,11 +1047,6 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 	if err != nil {
 		return false, err
 	}
-	// The write that tells us a message became protected, timed, deleted or a
-	// hidden edit is the write that drops what was kept for it. Doing it here
-	// rather than only where a version is appended is what keeps the sharp case
-	// clean: text recorded while the message was public, and noforwards set
-	// afterwards.
 	// Learning the timer after the keep decision landed is the other order of
 	// the same rule: a row that is already kept and now known to auto-delete
 	// must not survive as a kept, searchable timed message. Remove it and its

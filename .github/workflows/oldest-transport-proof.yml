@@ -1,0 +1,23 @@
+name: Oldest history transport feasibility (proof only)
+on:
+  push:
+    branches: [dot/oldest-history-transport-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Actual manager flood gate and pinned gotd API, offline synthetic invoker
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -w internal/tg/oldest_transport_probe_test.go
+          go test -count=1 -v ./internal/tg -run '^TestOldest(HistoryTransportFeasibility|DiscoveryUsesSharedFloodBudgetAndRetirement)$'

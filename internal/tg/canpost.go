@@ -17,7 +17,7 @@ import (
 // The rules, in the order they decide:
 //   - a min object carries no rights at all: unknown.
 //   - creator, or an admin with post_messages, may post in either kind.
-//   - a channel the account left that requires joining first: no.
+//   - a channel the account left: no, whatever rights the object still carries.
 //   - in a megagroup, banned_rights.send_messages means the opposite of its
 //     name - set means this account may not send - and until_date bounds it.
 //     With no personal rights, default_banned_rights decides the same way.
@@ -33,15 +33,19 @@ func canPostFrom(c *tg.Channel, now time.Time) *bool {
 	if c.Min {
 		return nil
 	}
+	// A channel the account has left takes no message from it, whatever rights
+	// the object still carries from before.
+	if c.Left {
+		return canPostAnswer(false)
+	}
 	if c.Creator {
 		return canPostAnswer(true)
 	}
-	// An anonymous admin still posts through post_messages; nothing extra.
-	if c.AdminRights.PostMessages {
+	// An anonymous admin still posts through post_messages; nothing extra. The
+	// rights count only when the object says it carries them: a zero-value
+	// admin_rights field is not a grant.
+	if rights, ok := c.GetAdminRights(); ok && rights.PostMessages {
 		return canPostAnswer(true)
-	}
-	if c.Left && c.JoinToSend {
-		return canPostAnswer(false)
 	}
 	if c.Megagroup {
 		// A personal denial that has run out does not cancel a default one, so

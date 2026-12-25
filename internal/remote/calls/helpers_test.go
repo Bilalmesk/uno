@@ -71,32 +71,39 @@ func TestParseCandidateTypes(t *testing.T) {
 	}
 }
 
-func TestICEServers(t *testing.T) {
+func TestRelayServers(t *testing.T) {
 	conns := []tg.PhoneConnectionClass{
 		&tg.PhoneConnectionWebrtc{
 			Turn: true, Stun: true,
 			IP: "1.2.3.4", Ipv6: "2001:db8::1", Port: 443,
 			Username: "u", Password: "p",
 		},
-		&tg.PhoneConnection{}, // non-webrtc, ignored
+		&tg.PhoneConnection{}, // reflector, not usable here
 	}
-	servers := iceServers(conns, false)
-	var turn, stun, google bool
+	servers := relayServers(conns)
+	if len(servers) != 2 {
+		t.Fatalf("servers = %#v; want one turn entry per address", servers)
+	}
 	for _, s := range servers {
-		for _, u := range s.URLs {
-			switch {
-			case len(u) > 5 && u[:5] == "turn:":
-				turn = true
-			case len(u) > 5 && u[:5] == "stun:" && s.Username == "":
-				stun = true
-			}
-			if u == "stun:stun.l.google.com:19302" {
-				google = true
-			}
+		if len(s.URLs) != 1 || len(s.URLs[0]) < 5 || s.URLs[0][:5] != "turn:" {
+			t.Fatalf("relay server %#v is not a turn URL", s)
+		}
+		if s.Username != "u" || s.Credential != "p" {
+			t.Fatalf("relay server %#v lost its credentials", s)
 		}
 	}
-	if !turn || !stun || !google {
-		t.Fatalf("missing servers: turn=%v stun=%v google=%v (%d total)", turn, stun, google, len(servers))
+}
+
+// A STUN endpoint reflects the caller's address to whoever asked; with relay-only
+// ICE there is no server-reflexive candidate to discover, so it must never become
+// an ICE server even when Telegram issues one.
+func TestSTUNEndpointsAreNeverICEServers(t *testing.T) {
+	servers := relayServers([]tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Stun: true, IP: "1.2.3.4", Port: 3478},
+		&tg.PhoneConnection{IP: "5.6.7.8", Port: 443, PeerTag: []byte{1, 2, 3, 4}},
+	})
+	if len(servers) != 0 {
+		t.Fatalf("servers = %#v; want none", servers)
 	}
 }
 

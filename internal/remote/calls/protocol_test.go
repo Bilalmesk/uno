@@ -9,8 +9,12 @@ import (
 
 func TestCallProtocol(t *testing.T) {
 	p := callProtocol()
-	if !p.UDPP2P || !p.UDPReflector {
-		t.Fatal("expected p2p and reflector enabled")
+	// Uno never takes a direct path, so it must not advertise one.
+	if p.UDPP2P {
+		t.Fatal("p2p advertised by a relay-only client")
+	}
+	if !p.UDPReflector {
+		t.Fatal("relay endpoints are requested with the reflector flag")
 	}
 	if p.MinLayer != minLayer || p.MaxLayer != maxLayer {
 		t.Fatalf("layers = %d/%d", p.MinLayer, p.MaxLayer)
@@ -41,6 +45,9 @@ func TestAcceptProtocolIntersectsVersions(t *testing.T) {
 	p = acceptProtocol(tg.PhoneCallProtocol{LibraryVersions: []string{"1.0.0"}})
 	if len(p.LibraryVersions) == 0 {
 		t.Fatal("expected fallback to our versions")
+	}
+	if p.UDPP2P || !p.UDPReflector {
+		t.Fatal("accepting a call advertised a direct path")
 	}
 }
 

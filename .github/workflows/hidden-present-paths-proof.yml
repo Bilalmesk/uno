@@ -1,0 +1,34 @@
+name: Authoritative hidden page paths (independent recheck)
+on:
+  push:
+    branches: [dot/hidden-present-paths-recheck]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Exercise actual older page and preview read failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          ready="$RUNNER_TEMP/quote.ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8901 app >"$RUNNER_TEMP/stub.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..50}; do
+            if [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]; then break; fi
+            sleep .2
+          done
+          [[ -f "$ready" ]] && [[ "$(cat "$ready")" = "$pid 8901" ]]
+          CHROME_PATH=/usr/bin/google-chrome node test/ui/hidden-present-paths-probe.js 'http://127.0.0.1:8901/#peer=user:1' | tee probe.log
+          grep -F 'AUTHORITATIVE_PATH_PROBE' probe.log
+          if grep -Fq 'AUTHORITATIVE_PATH_REGRESSION' probe.log; then exit 1; fi

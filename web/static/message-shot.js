@@ -31,6 +31,7 @@ window.createMessageShot = function createMessageShot(deps) {
   let lastFocus = null;
   let generation = 0;
   let busy = false;
+  let actionFocus = null;
 
   const byId = (id) => document.getElementById(id);
   const box = () => byId('message-shot');
@@ -415,9 +416,23 @@ window.createMessageShot = function createMessageShot(deps) {
   }
 
   function setActions() {
+    const disabled = !blob || busy;
     for (const id of ['message-shot-copy', 'message-shot-save']) {
       const button = byId(id);
-      if (button) button.disabled = !blob || busy;
+      if (!button) continue;
+      // Disabling a focused HTML button drops focus to the body. Keep Escape
+      // and keyboard navigation in the preview while the fresh proof runs.
+      if (disabled && !box()?.hidden && document.activeElement === button) {
+        actionFocus = button;
+        byId('message-shot-close')?.focus({ preventScroll: true });
+      }
+      button.disabled = disabled;
+    }
+    if (!disabled && actionFocus) {
+      if (!box()?.hidden && document.activeElement === byId('message-shot-close') && actionFocus.isConnected) {
+        actionFocus.focus({ preventScroll: true });
+      }
+      actionFocus = null;
     }
   }
 
@@ -530,6 +545,7 @@ window.createMessageShot = function createMessageShot(deps) {
     model = null;
     blob = null;
     busy = false;
+    actionFocus = null;
     // Clear the actual bitmap, not just the dialog's visibility.
     const target = canvas();
     if (target) { target.width = 1; target.height = 1; }
@@ -632,6 +648,14 @@ window.createMessageShot = function createMessageShot(deps) {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
+        close(true);
+      }
+    });
+    document.addEventListener('keydown', (event) => {
+      // A native permission prompt or browser focus transition can leave
+      // focus outside the non-modal preview. Escape still closes the shot.
+      if (!root.hidden && event.key === 'Escape') {
+        event.preventDefault();
         close(true);
       }
     });

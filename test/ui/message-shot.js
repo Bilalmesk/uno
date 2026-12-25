@@ -293,12 +293,21 @@ async function open(browser, port, lang) {
       } },
     });
     window.__downloads = [];
+    const objects = new Map();
+    const createURL = URL.createObjectURL.bind(URL), revokeURL = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = function patched(blob) {
+      const url = createURL(blob); objects.set(url, blob); return url;
+    };
+    URL.revokeObjectURL = function patched(url) { objects.delete(url); revokeURL(url); };
     const click = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function patched() {
       if (this.download) {
         const record = { name: this.download, href: this.href };
         window.__downloads.push(record);
-        fetch(this.href).then(r => r.arrayBuffer()).then(bytes => { record.bytes = Array.from(new Uint8Array(bytes)); });
+        // Read precisely the Blob passed to the real object-URL constructor.
+        // Do not fetch blob: through connect-src or weaken the shipped CSP.
+        const png = objects.get(this.href);
+        if (png) png.arrayBuffer().then(bytes => { record.bytes = Array.from(new Uint8Array(bytes)); });
         return;
       }
       return click.call(this);
@@ -464,7 +473,8 @@ async function open(browser, port, lang) {
     await page.keyboard.press('Escape');
     await sleep(250);
     const closed = await shotState(page);
-    check('escape closes and clears the shot canvas', closed.open === false && closed.width === 1 && closed.height === 1);
+    check('escape closes and clears the shot canvas', closed.open === false && closed.width === 1 && closed.height === 1,
+      `${closed.open} ${closed.width}x${closed.height} focus=${closed.focused}`);
 
     // Unknown and malformed material must never reach preview or output.
     for (const id of [906, 907]) {
@@ -541,6 +551,8 @@ async function open(browser, port, lang) {
     await page.click('#message-shot-save');
     for (let i = 0; i < 40 && !app.policy.held; i++) await sleep(20);
     check('save asks for a fresh proof', Boolean(app.policy.held));
+    check('pending output retains keyboard focus inside preview', await page.evaluate(() =>
+      document.querySelector('#message-shot').contains(document.activeElement)));
     await page.evaluate(() => { void openPeer('chat:1', 0, null, { latest: true }); });
     app.policy.held?.(); app.policy.held = null;
     await page.waitForSelector('.msg[data-id="901"]');

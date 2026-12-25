@@ -1692,7 +1692,8 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	thumb := r.URL.Query().Get("thumb") == "1"
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	auto := r.URL.Query().Get("auto") == "1"
+	path, mime, err := mediaFor(s.mgr, ctx, peer, id, thumb, "", auto)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
@@ -1700,6 +1701,18 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeFile(w, r, path)
+}
+
+// mediaFor asks for one attachment, and says whether the request was one nobody
+// made: the auto-download rules only ever refuse the automatic ones.
+func mediaFor(mgr *tg.Manager, ctx context.Context, peer string, id int, thumb bool, rev string, auto bool) (string, string, error) {
+	if auto {
+		return mgr.MediaFileAuto(ctx, peer, id, thumb, rev)
+	}
+	if rev != "" {
+		return mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
+	}
+	return mgr.MediaFile(ctx, peer, id, thumb)
 }
 
 func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
@@ -1729,7 +1742,8 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
+	auto := r.URL.Query().Get("auto") == "1"
+	path, mime, err := mediaFor(s.mgr, ctx, peer, id, thumb, rev, auto)
 	if err != nil {
 		diag.LogError(fmt.Sprintf("uno: media for %s/%d failed", peer, id), err)
 		fail(w, http.StatusNotFound, err)

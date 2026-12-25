@@ -122,3 +122,21 @@ func (r AutoDownloadRules) Allows(kind string, sizeBytes int64) bool {
 	}
 	return sizeBytes <= int64(r.LimitMB)*1_000_000
 }
+
+// autoDownloadKind maps a message's media kind to the rule that governs it. An
+// empty answer means no rule names this kind, and the gate leaves it alone
+// rather than refusing something the panel never offered to control.
+func autoDownloadKind(mediaKind string) string {
+	switch mediaKind {
+	case "photo":
+		return AutoDownloadPhoto
+	case "video":
+		return AutoDownloadVideo
+	case "voice":
+		return AutoDownloadVoice
+	case "file", "audio", "document":
+		return AutoDownloadFile
+	default:
+		return ""
+	}
+}

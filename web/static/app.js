@@ -8466,8 +8466,12 @@ function peaksFromAudioBuffer(buffer, bars) {
   return out.map((value) => Math.round(Math.min(1, value / loudest) * 100));
 }
 
+// A note's envelope is read by fetching the note itself, which nobody clicked
+// for: the request says so, and the auto-download rules decide whether it
+// happens. With voice notes off, the waveform is the flat one the message
+// carried rather than a file pulled unasked.
 async function decodeVoicePeaks(peerKey, msgID) {
-  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}`);
+  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}&auto=1`);
   if (!response.ok) throw new Error('the note could not be read');
   const body = await response.json();
   const binary = atob(body.data || '');
@@ -8623,7 +8627,9 @@ function inlineImage(m, kind) {
 // A gif or a video sticker plays. It is fetched when it is near the viewport,
 // not on render, so a chat full of them does not pull every file at once.
 function animationHTML(m, label) {
-  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
+  // Fetched when it is near the viewport, not on render, and nobody clicked for
+  // it: the request says so and the auto-download rules decide.
+  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&auto=1`;
   // A video sticker is decoration and keeps the behaviour it has always had.
   // A gif is something people watch, so it gets controls; the row is only ever
   // drawn for a gif.

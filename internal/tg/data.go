@@ -2429,14 +2429,36 @@ func (m *Manager) mediaDownloader() (func(tg.InputFileLocationClass) (*downloade
 
 // MediaFile makes sure one attachment is on disk and returns its path and mime.
 func (m *Manager) MediaFile(ctx context.Context, peerKey string, msgID int, thumb bool) (string, string, error) {
-	return m.MediaFileRevision(ctx, peerKey, msgID, thumb, "")
+	return m.mediaFileRevision(ctx, peerKey, msgID, thumb, "", false)
 }
+
+// MediaFileAuto is MediaFile for media the page fetches on its own while
+// drawing, rather than because somebody clicked. The auto-download rules are
+// asked inside the fetch, so a rule changed between the decision to draw and
+// the request is honoured.
+//
+// A request without this is never refused: a click is a person asking for that
+// file, and the rules govern what arrives unasked.
+func (m *Manager) MediaFileAuto(ctx context.Context, peerKey string, msgID int, thumb bool, expected string) (string, string, error) {
+	return m.mediaFileRevision(ctx, peerKey, msgID, thumb, expected, true)
+}
+
+// ErrAutoDownloadRefused means the rules say this media waits for a click. It
+// is answered before anything is fetched, so nothing is spent on a file the
+// person did not ask for.
+var ErrAutoDownloadRefused = errors.New("this media waits for a click: the auto-download rules do not fetch it")
 
 var errPhotoChanged = errors.New("This photo changed. Reopen the message to see the latest photo.")
 
 // MediaFileRevision requires the renderer's picture to still be that message's
 // photo. Callers without a revision get the current media as before.
 func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID int, thumb bool, expected string) (string, string, error) {
+	return m.mediaFileRevision(ctx, peerKey, msgID, thumb, expected, false)
+}
+
+// mediaFileRevision is the body of both: auto says whether this request is one
+// nobody asked for.
+func (m *Manager) mediaFileRevision(ctx context.Context, peerKey string, msgID int, thumb bool, expected string, auto bool) (string, string, error) {
 	if err := safePeerKey(peerKey); err != nil {
 		return "", "", err
 	}
@@ -2469,6 +2491,17 @@ func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID i
 	if path, ok := m.st.MediaPath(cacheID); ok {
 		if _, err := os.Stat(path); err == nil {
 			return path, mimeFor(info, path, thumb), nil
+		}
+	}
+
+	// The rules are asked here, after the cache and before anything is fetched:
+	// a file already on disk is handed back whatever the rules say, because no
+	// bytes are spent on it, and nothing is fetched for a file they refuse.
+	// Thumbnails are never refused: a chat with no pictures is not what these
+	// rules are for, and a card needs its preview to be a card.
+	if auto && !thumb {
+		if kind := autoDownloadKind(msg.MediaKind); kind != "" && !m.AutoDownload().Allows(kind, info.Size) {
+			return "", "", ErrAutoDownloadRefused
 		}
 	}
 

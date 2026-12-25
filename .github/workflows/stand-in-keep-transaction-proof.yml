@@ -1,0 +1,29 @@
+name: Stand-in keep transaction (proof only)
+on:
+  push:
+    branches: [dot/stand-in-keep-transaction-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Existing positives and fault-injection red on exact head
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 -v ./internal/tg -run 'TestStandInRemovedBeforeItsID|TestDeleteAfterTheIDArrivesKeepsTheRealRow'
+          if go test -count=1 -v ./internal/tg -run '^TestDroppedKeepMarkFailureRetry$' >"$RUNNER_TEMP/fault.log" 2>&1; then
+            echo 'invariant unexpectedly passed, inspect'; cat "$RUNNER_TEMP/fault.log"; exit 1
+          fi
+          cat "$RUNNER_TEMP/fault.log"
+          grep -F 'KEEP_FAULT_PARTIAL visible=true deleted=false marker=0' "$RUNNER_TEMP/fault.log"
+          grep -F 'KEEP_FAULT_RETRY exists=true deleted=false marker=0' "$RUNNER_TEMP/fault.log"
+          grep -F 'KEEP_FAULT atomic rollback and retry invariant violated' "$RUNNER_TEMP/fault.log"

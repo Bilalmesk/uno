@@ -122,6 +122,7 @@ func TestFilterValidationAndBoundedRegex(t *testing.T) {
 		{"unsupported lookahead", func(r *Rule) { r.Pattern = "DUMMY_SECRET(?=a)"; r.Mode = "regex" }},
 		{"empty matching", func(r *Rule) { r.Pattern = ".*"; r.Mode = "regex" }},
 		{"nested expansion", func(r *Rule) { r.Pattern = "DUMMY_SECRET(a{100}){100}"; r.Mode = "regex" }},
+		{"program budget", func(r *Rule) { r.Pattern = "([A-Za-z0-9]{60}){10}"; r.Mode = "regex" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := valid

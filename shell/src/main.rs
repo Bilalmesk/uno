@@ -55,9 +55,9 @@ const TRAY_MENU_CSS: &[u8] = include_bytes!("../../web/static/tray-menu.css");
 const TRAY_MENU_JS: &[u8] = include_bytes!("../../web/static/tray-menu.js");
 // The page fills the window, so the size is the shell's to choose. Wide enough
 // for the longest item in either language at the interface's own size, tall
-// enough for five items and two rules without a scrollbar.
+// enough for six items and three rules without a scrollbar.
 const TRAY_MENU_WIDTH: f64 = 264.0;
-const TRAY_MENU_HEIGHT: f64 = 300.0;
+const TRAY_MENU_HEIGHT: f64 = 336.0;
 const APP_CSS: &[u8] = include_bytes!("../../web/static/app.css");
 const APP_JS: &[u8] = include_bytes!("../../web/static/app.js");
 const UPDATES_JS: &[u8] = include_bytes!("../../web/static/updates.js");
@@ -1950,6 +1950,13 @@ fn main() {
                                 std::process::exit(code);
                             }
                             return;
+                        }
+                        "streamer" => {
+                            // The page owns this setting, so the tray asks the
+                            // page rather than keeping a copy of its state: a
+                            // menu that remembered a switch it cannot read is a
+                            // menu that goes stale the moment Settings is used.
+                            let _ = webview.evaluate_script("window.__unoToggleStreamer?.()");
                         }
                         "ask" | "tray" | "quit-on-close" => {
                             action = match id.as_str() {

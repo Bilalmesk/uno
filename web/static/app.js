@@ -515,6 +515,8 @@ const AR = {
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Streamer mode': 'وضع البثّ',
+  'Blur names, numbers and avatars on this device': 'تمويه الأسماء والأرقام والصور الرمزية على هذا الجهاز',
   'Active sessions': 'الجلسات النشطة',
   'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
   'Refresh': 'تحديث',
@@ -20674,18 +20676,41 @@ function bindApp() {
   const streamerMode = $('#streamer-mode');
   // A local look only: the blur is a CSS class on the root element, chosen
   // here and remembered per profile. Off until asked for.
+  //
+  // Three ways reach this one setting - the Appearance switch, the sidebar
+  // switch and the tray menu - so all three go through applyStreamerMode: the
+  // checkbox, the sidebar's own switch, the root attribute and the stored
+  // choice cannot then disagree about whether it is on.
   let streamer = false;
   try { streamer = localStorage.getItem(profileKey('uno-streamer-mode')) === '1'; } catch (e) { /* default off */ }
-  streamerMode.checked = streamer;
-  document.documentElement.toggleAttribute('data-streamer', streamer);
-  streamerMode.addEventListener('change', () => {
-    document.documentElement.toggleAttribute('data-streamer', streamerMode.checked);
+  function applyStreamerMode(on, fromUser) {
+    document.documentElement.toggleAttribute('data-streamer', on);
+    if (streamerMode) streamerMode.checked = on;
+    const side = $('#sidebar-streamer');
+    if (side) side.setAttribute('aria-checked', String(on));
+    if (!fromUser) return;
     hideChatHover();
     renderDialogs();
     try {
-      localStorage.setItem(profileKey('uno-streamer-mode'), streamerMode.checked ? '1' : '0');
+      localStorage.setItem(profileKey('uno-streamer-mode'), on ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
-  });
+  }
+  applyStreamerMode(streamer, false);
+  if (streamerMode) streamerMode.addEventListener('change', () => applyStreamerMode(streamerMode.checked, true));
+  const sidebarStreamer = $('#sidebar-streamer');
+  if (sidebarStreamer) {
+    sidebarStreamer.addEventListener('click', () => {
+      applyStreamerMode(!document.documentElement.hasAttribute('data-streamer'), true);
+    });
+  }
+  // The tray menu is a document of its own and cannot read this page's state. It
+  // asks the shell to run this, and this answers with the state it left behind,
+  // so the menu never has to claim a state it cannot see.
+  window.__unoToggleStreamer = () => {
+    const on = !document.documentElement.hasAttribute('data-streamer');
+    applyStreamerMode(on, true);
+    return on;
+  };
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.

@@ -16913,6 +16913,8 @@ function applyDialogMessage({ msg, edited, unread }) {
 
 function applyDialogs(data, changes = []) {
   const boundaryBefore = hasUnreadBoundary();
+  const postingPeer = state.active;
+  const postingDeniedBefore = state.peers[postingPeer]?.broadcast_post === false;
   // Overlapping pages must not give a peer two rows. Events and the
   // keyboard both address the first occurrence of a peer in the snapshot.
   const seen = new Set();
@@ -16943,6 +16945,14 @@ function applyDialogs(data, changes = []) {
   if (activityChanged) sortDialogActivity();
   if (state.status?.state === 'ready' && Object.hasOwn(data, 'chat_folders')) applyChatFolders(data.chat_folders);
   renderDialogs();
+  // This accepted snapshot can grant or revoke posting in the chat already
+  // open. Repaint only its composer/denial bar, never the draft or history.
+  // applyCanPost leaves any active Join preview in charge of those controls.
+  if (postingPeer === state.active && seen.has(postingPeer) && /^channel:/.test(postingPeer) &&
+      state.status?.state === 'ready' && !accountView.changing) {
+    const peer = state.peers[postingPeer];
+    if (peer && postingDeniedBefore !== (peer.broadcast_post === false)) applyCanPost(peer);
+  }
   if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
 }
 

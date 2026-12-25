@@ -80,11 +80,94 @@ const puppeteer = require('puppeteer-core');
     assert.equal(kept.draft, 'half written thought', 'the draft survives a visit to a channel that cannot post');
     assert.equal(kept.shown, true, 'and the composer is back with it');
 
+    // Drive the real scoped dialog-snapshot acceptance with a dummy rights
+    // transition, without reopening the group or sending a Telegram request.
+    const refreshRights = async (lang) => {
+      await page.click('#composer');
+      await page.evaluate(() => {
+        const field = document.querySelector('#composer');
+        if (!field.value) {
+          field.value = 'fixture draft';
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        field.setSelectionRange(2, 5);
+      });
+      const result = await page.evaluate(async () => {
+        const originalAPI = api;
+        const originalScope = accountView.snapshot;
+        const current = () => ({
+          visible: getComputedStyle(document.querySelector('.composer')).display !== 'none',
+          bar: !document.querySelector('#channel-join').hidden,
+          cached: state.peers[state.active]?.broadcast_post,
+          draft: document.querySelector('#composer').value,
+          selection: [document.querySelector('#composer').selectionStart, document.querySelector('#composer').selectionEnd],
+          peer: state.active,
+          load: state.chatLoad,
+          scroll: document.querySelector('#messages').scrollTop,
+        });
+        const snapshot = (peer, allowed) => ({
+          dialogs: state.dialogs.map(d => ({
+            ...d, peer: d.peer.key === peer ? {...d.peer, broadcast_post: allowed} : d.peer,
+          })),
+        });
+        const refresh = async (peer, allowed) => {
+          const data = snapshot(peer, allowed);
+          api = async (path, options) => path === '/api/dialogs' ? data : originalAPI(path, options);
+          return fetchDialogSnapshot();
+        };
+        try {
+          const before = current();
+          const denyAccepted = await refresh(before.peer, false);
+          const denied = current();
+          const grantAccepted = await refresh(before.peer, true);
+          const granted = current();
+          const otherAccepted = await refresh('channel:901', true);
+          const other = current();
+          // Hold a response across a synthetic account-scope change.
+          const stale = snapshot(before.peer, false);
+          let release;
+          api = async (path, options) => path === '/api/dialogs'
+            ? new Promise(resolve => { release = resolve; }) : originalAPI(path, options);
+          const pending = fetchDialogSnapshot();
+          accountView.snapshot = {...originalScope, scope:'dummy-retired-rights-scope'};
+          release(stale);
+          const staleAccepted = await pending;
+          accountView.snapshot = originalScope;
+          return {before, denied, granted, other, retired:current(), denyAccepted, grantAccepted, otherAccepted, staleAccepted};
+        } finally {
+          accountView.snapshot = originalScope;
+          api = originalAPI;
+        }
+      });
+      assert.ok(result.denyAccepted && result.grantAccepted && result.otherAccepted, lang + ' accepted scoped snapshots');
+      assert.equal(result.denied.cached, false);
+      assert.equal(result.denied.visible, false, lang + ' accepted revocation hides active composer');
+      assert.equal(result.denied.bar, true);
+      assert.equal(result.granted.cached, true);
+      assert.equal(result.granted.visible, true, lang + ' accepted grant restores active composer');
+      assert.equal(result.granted.bar, false);
+      assert.equal(result.other.visible, true, lang + ' unrelated peer does not hide active composer');
+      assert.equal(result.staleAccepted, false, lang + ' retired account snapshot refused');
+      assert.equal(result.retired.cached, true);
+      assert.equal(result.retired.visible, true);
+      for (const state of [result.denied, result.granted, result.other, result.retired]) {
+        assert.equal(state.peer, result.before.peer);
+        assert.equal(state.load, result.before.load, lang + ' no conversation reload');
+        assert.equal(state.draft, result.before.draft, lang + ' draft survives permission change');
+        assert.deepEqual(state.selection, result.before.selection, lang + ' selection retained');
+      }
+      assert.equal(result.granted.scroll, result.before.scroll, lang + ' fixture reading position retained');
+      console.log('ok same-chat posting permission refresh ' + lang);
+    };
+    await refreshRights('en');
+
     await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
     await open('channel:901');
     v = await read();
     assert.equal(v.composerShown, false, 'the Arabic page hides the composer too');
     assert.equal(v.label, 'لا يمكنك النشر في هذه القناة', 'the bar reads in Arabic');
+    await open('channel:902');
+    await refreshRights('ar');
     console.log('ok channel-composer');
   } finally {
     await browser.close();

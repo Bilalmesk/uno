@@ -3187,6 +3187,7 @@ function syncSelectionRow(row) {
   const check = $('.select-check', row);
   const id = Number(row.dataset.id);
   const selected = Boolean(check && state.selectMode && state.selection.has(id));
+  row.classList.toggle('selectable', Boolean(check && state.selectMode));
   row.classList.toggle('selected', selected);
   $('.bubble', row).inert = state.selectMode;
   if (!check) return;

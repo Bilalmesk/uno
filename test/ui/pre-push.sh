@@ -29,7 +29,7 @@ while IFS= read -r candidate; do
   [ -e "$candidate" ] || continue
   name=$(basename "$candidate")
   case "$name" in
-    shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|pre-push.sh) continue ;;
+    shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js|pre-push.sh) continue ;;
   esac
   if ! grep -q "test/ui/$name" test/ui/run-all.sh; then
     note "test/ui/$name has no line in test/ui/run-all.sh, so nothing runs it"

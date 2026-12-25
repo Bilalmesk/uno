@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/mtproxy"
+	"github.com/gotd/td/telegram/dcs"
 	"golang.org/x/net/proxy"
 )
 
@@ -54,19 +54,37 @@ type ProxySettings struct {
 // written for the person who typed the field, not for a log.
 var ErrProxyInvalid = errors.New("that proxy is not valid")
 
-// Proxy returns the stored settings. An unreadable value is treated as no
-// proxy, because a connection with no route is the ordinary client.
-func (m *Manager) Proxy() ProxySettings {
-	var p ProxySettings
+// ErrProxyUnavailable is deliberately free of storage paths and credentials.
+var ErrProxyUnavailable = errors.New("Uno could not read the saved proxy; repair the setting before connecting")
+
+// Proxy distinguishes an absent setting (ordinary client) from a failed read
+// or malformed record. Only an explicit, valid disabled record or confirmed
+// absent key can select the ordinary route.
+func (m *Manager) Proxy() (ProxySettings, error) {
 	if m.st == nil {
-		return p
+		return ProxySettings{}, ErrProxyUnavailable
 	}
-	if raw, ok := m.st.GetKV(proxyKey); ok && raw != "" {
-		if err := json.Unmarshal([]byte(raw), &p); err != nil {
-			return ProxySettings{}
-		}
+	raw, found, err := m.st.GetKVChecked(proxyKey)
+	if err != nil {
+		return ProxySettings{}, ErrProxyUnavailable
 	}
-	return p
+	if !found {
+		return ProxySettings{}, nil
+	}
+	// Detect null/missing enabled rather than silently decoding it as false.
+	var stored struct {
+		ProxySettings
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil || stored.Enabled == nil {
+		return ProxySettings{}, ErrProxyUnavailable
+	}
+	p := stored.ProxySettings
+	p.Enabled = *stored.Enabled
+	if err := p.validate(); err != nil {
+		return ProxySettings{}, ErrProxyUnavailable
+	}
+	return p, nil
 }
 
 // SetProxy validates and stores the settings. A proxy that is being enabled has
@@ -93,11 +111,18 @@ func (m *Manager) SetProxy(p ProxySettings) error {
 		return err
 	}
 	if m.hub != nil {
-		// The password never rides in the event: the page has it already, and a
-		// push is the wrong place for a secret.
-		event := p
-		event.Password = ""
-		m.hub.Publish(Event{Type: "proxy", Data: event})
+		// The hub fans out to every connected UI. Publish only allowlisted
+		// policy status, never raw fields: a half-typed address or kind
+		// may itself contain a pasted credential-bearing proxy link.
+		kind := ""
+		switch p.Kind {
+		case ProxyMTProxy, ProxySOCKS5:
+			kind = p.Kind
+		}
+		m.hub.Publish(Event{Type: "proxy", Data: struct {
+			Enabled bool   `json:"enabled"`
+			Kind    string `json:"kind"`
+		}{p.Enabled, kind}})
 	}
 	return nil
 }
@@ -253,7 +278,10 @@ func dialThrough(d proxy.Dialer) dcs.DialFunc {
 // person who asked for a proxy must not be routed around it because the config
 // went bad, so the connection is refused and the reason is shown.
 func (m *Manager) resolverFor() (dcs.Resolver, error) {
-	p := m.Proxy()
+	p, err := m.Proxy()
+	if err != nil {
+		return nil, err
+	}
 	if !p.Enabled {
 		return m.resolver, nil
 	}

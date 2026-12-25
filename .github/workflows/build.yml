@@ -1835,6 +1835,12 @@ jobs:
         run: |
           bash scripts/test-audit-gate.sh .github/workflows/build.yml
           bash scripts/test-audit-gate.sh .github/workflows/build.yml --self-test
+      # A :has() anchored on a container holding the message list costs an order of
+      # magnitude more than one anchored on a row. The check runs, then runs again
+      # against copies with a bad rule injected, so a check that has stopped
+      # detecting anything cannot pass here either.
+      - name: Test the CSS has-anchor check
+        run: python3 scripts/check-css-has-anchors.py --self-test
       - id: diff
         env:
           UNO_PR_BASE: ${{ github.event.pull_request.base.sha }}

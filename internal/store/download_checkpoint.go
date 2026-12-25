@@ -114,3 +114,23 @@ WHERE id = ? AND state = ? AND vault_generation = ? AND path = ?`, state, reason
 	}
 	return true, nil
 }
+
+// AbandonDownloadRun puts exactly one interrupted claim back in the queue. A
+// stop and restart of the same profile bumps the scan epoch without wiping the
+// rows, so a finishing callback is refused and the row would stay running with
+// no worker left to record it. The conditional update is the whole
+// authorization: it matches this claim's id, generation and path, so a Pause, a
+// removal, or a newer claim wins the row and this changes nothing.
+func (s *Store) AbandonDownloadRun(dl Download, reason string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE downloads SET state = ?, last_error = ?, retry_at = 0, updated_at = ?
+WHERE id = ? AND state = ? AND vault_generation = ? AND path = ?`, DownloadQueued, reason, time.Now().Unix(),
+		dl.ID, DownloadRunning, dl.VaultGeneration, dl.Path)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
+}

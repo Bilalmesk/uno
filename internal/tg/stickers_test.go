@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -81,6 +82,7 @@ func TestStickerPacksSkipsEmptySetsAndKeepsTelegramsOrder(t *testing.T) {
 }
 
 func TestStickersCachesDocumentsSoASendNeedsNoHash(t *testing.T) {
+	const first, second int64 = 5361600000000000001, 5361600000000000002
 	var sent *tg.InputMediaDocument
 	var uploads int
 	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
@@ -88,19 +90,19 @@ func TestStickersCachesDocumentsSoASendNeedsNoHash(t *testing.T) {
 			switch req := in.(type) {
 			case *tg.MessagesGetAllStickersRequest:
 				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
-					{ID: 7, AccessHash: 70, Title: "Cats", Count: 2},
+					{ID: second, AccessHash: 70, Title: "Cats", Count: 2},
 				}}
 				return nil
 			case *tg.MessagesGetStickerSetRequest:
 				set, ok := req.Stickerset.(*tg.InputStickerSetID)
-				if !ok || set.ID != 7 || set.AccessHash != 70 {
-					return fmt.Errorf("asked for %#v; want pack 7 with the hash the listing kept", req.Stickerset)
+				if !ok || set.ID != second || set.AccessHash != 70 {
+					return fmt.Errorf("asked for %#v; want the second pack with the hash the listing kept", req.Stickerset)
 				}
 				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
-					Set: tg.StickerSet{ID: 7, AccessHash: 70, Title: "Cats", Count: 2},
+					Set: tg.StickerSet{ID: second, AccessHash: 70, Title: "Cats", Count: 2},
 					Documents: []tg.DocumentClass{
-						stickerDocument(101, "image/webp", &tg.PhotoSize{Type: "m", W: 128, H: 128, Size: 300}),
-						stickerDocument(102, "application/x-tgsticker"),
+						stickerDocument(first, "image/webp", &tg.PhotoSize{Type: "m", W: 128, H: 128, Size: 300}),
+						stickerDocument(second, "application/x-tgsticker"),
 					},
 				}
 				return nil
@@ -127,10 +129,18 @@ func TestStickersCachesDocumentsSoASendNeedsNoHash(t *testing.T) {
 	if err := m.st.UpsertPeer(store.Peer{Key: "user:31", ID: 31, Kind: store.KindUser, AccessHash: 17}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.StickerPacks(t.Context()); err != nil {
+	packs, err := m.StickerPacks(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
-	stickers, err := m.Stickers(t.Context(), 7)
+	raw, err := json.Marshal(packs)
+	var listed []struct {
+		ID string `json:"id"`
+	}
+	if err != nil || json.Unmarshal(raw, &listed) != nil || len(listed) != 1 || listed[0].ID != "5361600000000000002" {
+		t.Fatalf("pack IDs: %s", raw)
+	}
+	stickers, err := m.Stickers(t.Context(), second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,18 +154,21 @@ func TestStickersCachesDocumentsSoASendNeedsNoHash(t *testing.T) {
 		t.Fatalf("animated sticker thumb = %q; want none, so the preview refuses instead of fetching 900 bytes of lottie", stickers[1].ThumbType)
 	}
 
-	if _, err := m.SendSticker(t.Context(), "user:31", 101, false); err != nil {
-		t.Fatal(err)
-	}
-	if sent == nil {
-		t.Fatal("no send was made")
-	}
-	doc, ok := sent.ID.(*tg.InputDocument)
-	if !ok || doc.ID != 101 || doc.AccessHash != 1010 {
-		t.Fatalf("sent %#v; want document 101 with its access hash", sent.ID)
-	}
-	if len(doc.FileReference) != 3 || doc.FileReference[0] != 101 {
-		t.Fatalf("file reference = %v; the send must carry the listed one", doc.FileReference)
+	for _, id := range []int64{first, second} {
+		sent = nil
+		if _, err := m.SendSticker(t.Context(), "user:31", id, false); err != nil {
+			t.Fatal(err)
+		}
+		if sent == nil {
+			t.Fatal("no send was made")
+		}
+		doc, ok := sent.ID.(*tg.InputDocument)
+		if !ok || doc.ID != id || doc.AccessHash != id*10 {
+			t.Fatalf("sent %#v; want document %d with its access hash", sent.ID, id)
+		}
+		if len(doc.FileReference) != 3 || doc.FileReference[0] != byte(id) {
+			t.Fatalf("file reference = %v; the send must carry the listed one", doc.FileReference)
+		}
 	}
 	if uploads != 0 {
 		t.Fatalf("uploads = %d; a sticker the account owns is never uploaded", uploads)

@@ -1065,20 +1065,21 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 	if err != nil {
 		return false, err
 	}
-	// Learning the timer after the keep decision landed is the other order of
-	// the same rule: a row that is already kept and now known to auto-delete
-	// must not survive as a kept, searchable timed message. Remove it and its
-	// search entry in the transaction that learned the timer.
-	if deletedFlag && autoDeleteFlag {
+	// Learning either timer after the keep decision landed is the other order
+	// of the same rule. Use the effective stored and incoming flags, not only
+	// an incoming copy already marked deleted. Remove the row, search entry and
+	// pin atomically, and fence any history reply that was already in flight.
+	ttl := m.TTL
+	if ttl <= 0 && hasPrior {
+		ttl = prior.ttl
+	}
+	if deletedFlag && (autoDeleteFlag || ttl > 0) {
 		if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
 		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
-		// A row that is gone cannot still be the chat's pin. The delete path
-		// clears the same reference when it removes one, and leaving it here
-		// leaves a chat pointing at a message it no longer has.
 		if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
@@ -1088,31 +1089,9 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 		s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
 		return true, nil
 	}
-	// A kept copy arrives already marked. The row and its deletion land in this
-	// one transaction, so a failure leaves no ordinary visible row behind and
-	// the caller can spend its removal marker only once this has committed.
-	// A timed or auto-deleting message is never kept: the store removes it
-	// instead of marking it, which is what the delete path does.
+	// An ordinary kept copy arrives already marked. Its deletion and payload
+	// must land together, so a failed write cannot leave an ordinary visible row.
 	if m.Deleted && m.DeletedAt > 0 {
-		ttl := m.TTL
-		if ttl == 0 && hasPrior {
-			ttl = prior.ttl
-		}
-		if ttl > 0 {
-			if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
-				return false, err
-			}
-			if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
-				return false, err
-			}
-			if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, m.PeerKey, m.MsgID); err != nil {
-				return false, err
-			}
-			if err := tx.Commit(); err != nil {
-				return false, err
-			}
-			return true, nil
-		}
 		// The first deletion time is the record of when the message was deleted.
 		// A copy that arrives again is not a second deletion, so an already kept
 		// row keeps the stamp it has and only a first mark writes one.

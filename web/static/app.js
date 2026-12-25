@@ -2973,30 +2973,49 @@ function reactionsHTML(m) {
 
 // docID stays a string all the way through: a document id is 64-bit and a
 // JS number would round it into a different document.
+const pendingReactions = new WeakMap();
+
 async function toggleReaction(msgID, emoji, chosen, docID = '') {
+  const peer = state.active;
+  const current = textSendView(peer);
+  const m = state.messages.find(x => x.msg_id === msgID && x.peer_key === peer);
+  if (!current || !m) return;
+  // A newer intent, a live update or even a reload of the same chat wins.
+  const before = m.reactions;
+  const intent = Symbol();
+  pendingReactions.set(m, intent);
+  const applies = () => current() && pendingReactions.get(m) === intent &&
+    state.messages.includes(m) && m.reactions === before;
   try {
-    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer: state.active, msg_id: msgID, emoji: chosen ? '' : emoji, doc_id: chosen ? '' : docID }) });
-    const m = state.messages.find((x) => x.msg_id === msgID);
-    if (m) {
-      let list = [];
-      try { list = JSON.parse(m.reactions || '[]'); } catch (e) { list = []; }
-      if (!Array.isArray(list)) list = [];
-      const row = list.find((r) => (docID ? r.doc_id === docID : r.emoji === emoji));
-      if (row && row.chosen) {
-        row.count -= 1;
-        row.chosen = false;
-        if (row.count <= 0) list = list.filter((r) => (docID ? r.doc_id !== docID : r.emoji !== emoji));
-      } else if (row) {
-        row.count += 1;
-        row.chosen = true;
-      } else {
-        list.push(docID ? { doc_id: docID, count: 1, chosen: true } : { emoji, count: 1, chosen: true });
-      }
-      m.reactions = list.length ? JSON.stringify(list) : '';
-      renderMessages();
-    }
+    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer, msg_id: msgID, emoji: chosen ? '' : emoji, doc_id: chosen ? '' : docID }) });
   } catch (err) {
-    toast(err.message, true);
+    if (applies()) toast(err.message, true);
+    return;
+  }
+  if (!applies()) return;
+  let list;
+  try { list = JSON.parse(before || '[]'); } catch { return; }
+  if (!Array.isArray(list)) return;
+  const row = list.find(r => docID ? r.doc_id === docID : r.emoji === emoji);
+  if (Boolean(row?.chosen) !== chosen) return;
+  if (row) {
+    row.chosen = !chosen;
+    row.count += chosen ? -1 : 1;
+    if (row.count <= 0) list.splice(list.indexOf(row), 1);
+  } else {
+    list.push({ ...(docID ? { doc_id: docID } : { emoji }), count: 1, chosen: true });
+  }
+  const focus = document.activeElement;
+  const restore = focus?.matches('button.reaction') && focus.closest('.msg')?.dataset.id === String(msgID);
+  const previous = { ...m };
+  m.reactions = list.length ? JSON.stringify(list) : '';
+  replaceRow(m, previous);
+  if (restore) {
+    const node = $(`.msg[data-id="${msgID}"]`);
+    if (!node) return;
+    const pill = [...node.querySelectorAll('button.reaction')].find(b =>
+      b.dataset.react === focus.dataset.react && b.dataset.reactDoc === focus.dataset.reactDoc);
+    (pill || node).focus({ preventScroll: true });
   }
 }
 

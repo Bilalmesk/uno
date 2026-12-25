@@ -150,6 +150,85 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('it is not a button that would send an emoji', Boolean(paid) && paid.tag === 'SPAN' && paid.react === '' && paid.doc === '',
     JSON.stringify(paid));
 
+  // Hold the transport while the actual page changes ownership of a message.
+  await page.setViewport({ width: 380, height: 740 });
+  for (const dir of ['ltr', 'rtl']) {
+    const kept = await page.evaluate(async (direction) => {
+      document.documentElement.dir = direction;
+      const pill = document.querySelector('button.reaction[data-react]');
+      const msg = pill.closest('.msg').dataset.id;
+      pill.focus();
+      await toggleReaction(Number(msg), pill.dataset.react, pill.classList.contains('mine'));
+      return document.activeElement?.dataset.react === pill.dataset.react &&
+        document.activeElement.closest('.msg')?.dataset.id === msg;
+    }, dir);
+    check('narrow reaction keeps focus / ' + dir, kept);
+  }
+  const races = await page.evaluate(async () => {
+    const original = { api, toast, peer: state.active, messages: state.messages, id: state.status.self.id, load: state.chatLoad };
+    const pending = [], errors = [], results = {};
+    api = (path, options) => path === '/api/react'
+      ? new Promise((resolve, reject) => pending.push({ resolve, reject }))
+      : original.api(path, options);
+    toast = (message) => errors.push(message);
+    const hold = (emoji) => {
+      const done = toggleReaction(17, emoji, false);
+      return { ...pending.shift(), done };
+    };
+    try {
+      const row = { ...state.messages[0], peer_key: 'channel:1', msg_id: 17, reactions: '' };
+      state.active = row.peer_key;
+      state.messages = [row];
+      const first = hold('👍');
+      state.active = 'channel:2';
+      const other = { ...row, peer_key: state.active };
+      state.messages = [other];
+      first.resolve();
+      await first.done;
+      results.peer = other.reactions === '';
+      other.reactions = '';
+      const account = hold('👍');
+      state.status.self.id++;
+      account.resolve();
+      await account.done;
+      results.account = other.reactions === '';
+      const error = hold('👍');
+      state.chatLoad++;
+      error.reject(new Error('retired'));
+      await error.done;
+      results.retired = !errors.length;
+      const live = hold('👍');
+      const snapshot = JSON.stringify([{ emoji: '👍', count: 7, chosen: true }]);
+      other.reactions = snapshot;
+      live.resolve();
+      await live.done;
+      results.live = other.reactions === snapshot;
+      other.reactions = '';
+      const early = hold('👍'), late = hold('💡');
+      late.resolve();
+      await late.done;
+      early.resolve();
+      await early.done;
+      const list = JSON.parse(other.reactions || '[]');
+      results.latest = list.length === 1 && list[0].emoji === '💡' && list[0].chosen;
+      const replaced = hold('👍');
+      state.messages = [{ ...other }];
+      replaced.resolve();
+      await replaced.done;
+      results.replaced = state.messages[0].reactions === other.reactions;
+    } finally {
+      api = original.api;
+      toast = original.toast;
+      state.active = original.peer;
+      state.messages = original.messages;
+      state.status.self.id = original.id;
+      state.chatLoad = original.load;
+      renderMessages();
+    }
+    return results;
+  });
+  for (const [name, ok] of Object.entries(races)) check('held reaction / ' + name, ok);
+
   await browser.close();
   let failed = 0;
   for (const r of results) { console.log((r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : '  -> ' + r.detail)); if (!r.ok) failed++; }

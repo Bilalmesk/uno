@@ -527,6 +527,14 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// HiddenCount is requested on every history page, including channels with
+	// no hidden rows. A sparse covering index keeps that count proportional
+	// to the hidden rows instead of walking the whole peer. Create it only
+	// after the column exists on older caches.
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS messages_hidden_by_peer ON messages(peer_key) WHERE hidden = 1`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("index hidden messages: %w", err)
+	}
 	for _, column := range []string{"views", "replies", "forwards", "fwd_date"} {
 		if err := ensureColumn(db, "messages", column, "INTEGER NOT NULL DEFAULT 0"); err != nil {
 			db.Close()

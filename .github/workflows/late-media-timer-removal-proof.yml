@@ -1,0 +1,37 @@
+name: Late media timer removal (proof only)
+on:
+  push:
+    branches: [dot/late-media-timer-removal-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact candidate and targeted Go race tests
+        run: |
+          test "$(git rev-parse HEAD^)" = "0c8e13c449ca2193cc03a88a310131ab826e418a"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/late-media-timer-removal-proof.yml"
+          gofmt -d internal/store/store.go internal/store/late_media_timer_test.go
+          test -z "$(gofmt -l internal/store/store.go internal/store/late_media_timer_test.go)"
+          go test -race -count=1 -v ./internal/store -run 'Test(LateMediaTimer|SameRefillLearnsMediaTimer|UpsertWritesTheKeptCopy|ARetryDoesNotMoveTheKeptDeletionTime|ARemovedTimedCopyDoesNotStayPinned|LearningTheTimerAfterTheKeep|MarkDeleted)'
+      - name: Removing the media timer condition and refill fence must fail independently
+        run: |
+          set -euo pipefail
+          sed -i 's/autoDeleteFlag || ttl > 0/autoDeleteFlag/' internal/store/store.go
+          if go test -count=1 -v ./internal/store -run '^TestLateMediaTimerRemovesKeptRowAndFencesStaleRefill$' > "$RUNNER_TEMP/ttl-red.log" 2>&1; then cat "$RUNNER_TEMP/ttl-red.log"; exit 1; fi
+          cat "$RUNNER_TEMP/ttl-red.log"
+          grep -F 'late media TTL removed=false err=<nil>' "$RUNNER_TEMP/ttl-red.log"
+          git restore internal/store/store.go
+          sed -i '/s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)/d' internal/store/store.go
+          if go test -count=1 -v ./internal/store -run '^TestSameRefillLearnsMediaTimerThenRejectsDuplicate$' > "$RUNNER_TEMP/refill-red.log" 2>&1; then cat "$RUNNER_TEMP/refill-red.log"; exit 1; fi
+          cat "$RUNNER_TEMP/refill-red.log"
+          grep -F 'duplicate restored the timed row: <nil>' "$RUNNER_TEMP/refill-red.log"
+          git restore internal/store/store.go

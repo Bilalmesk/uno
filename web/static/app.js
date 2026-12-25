@@ -7303,6 +7303,15 @@ function paintPeerProfile(profile, view, status = '') {
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
         add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));
+        // The header draws the same count from the peer, and the profile is the
+        // freshest word on it: a chat opened before Telegram said how many people
+        // are in it takes the number as soon as the reader looks at the profile.
+        // No request of its own - the profile answer is already in hand.
+        const shown = state.peers[view.peer];
+        if (profile.member_count > 0 && shown && shown.members !== profile.member_count) {
+          shown.members = profile.member_count;
+          if (state.active === view.peer) $('#chat-sub').textContent = peerSubtitle(shown);
+        }
       }
       if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
         add('Online now', fmt.format(profile.online_count));

@@ -122,6 +122,14 @@ func (m *Manager) ChatPeerProfile(ctx context.Context, key string) (PeerProfile,
 	if client != nil && !peer.Deleted {
 		if live, ok := fetchPeerProfile(ctx, client.API(), peer, self.ID); ok {
 			result = live
+			// A live profile is the freshest word on how many people are in the
+			// chat, and the header reads that count from the peer row. Record it
+			// so the number survives the dialog closing. A cache write that
+			// fails costs the reader nothing but a stale hint, so it does not
+			// fail the profile they asked for.
+			if live.MemberCount > 0 {
+				_ = m.st.SetPeerMembers(key, live.MemberCount)
+			}
 		}
 		if peer.Kind == store.KindUser {
 			// Updates can confirm deletion while a full-profile lookup is in

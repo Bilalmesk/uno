@@ -31,6 +31,14 @@ const puppeteer = require('puppeteer-core');
     await open('channel:903');
     assert.equal(await sub(), '@telegramtips', 'a channel that never said how many keeps its username');
 
+    // The profile is the freshest word on the count, and the header takes it
+    // without asking Telegram again: this channel said nothing in the dialog
+    // list, and its profile knows it has 50,000 subscribers.
+    await page.click('#btn-peer-profile');
+    await page.waitForFunction(() => /50,000/.test((document.querySelector('#chat-sub')?.textContent || '')), { timeout: 5000 });
+    assert.equal(await sub(), '50,000 subscribers', 'opening the profile fills in the count the header was missing');
+    await page.keyboard.press('Escape');
+
     await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
     await open('channel:901');
     assert.equal(await sub(), '128,400 مشترك', 'the count reads in Arabic');

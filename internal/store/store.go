@@ -464,7 +464,7 @@ func Open(path string) (*Store, error) {
 		{"peers", "is_deleted", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "join_request", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "broadcast_post", "INTEGER"},
-		{"peers", "members", "INTEGER"},
+		{"peers", "members", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "photo_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "read_inbox_known", "INTEGER NOT NULL DEFAULT 0"},
@@ -485,6 +485,12 @@ func Open(path string) (*Store, error) {
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// A peer row from a build that added the count without a default carries
+	// NULL there, and the reader scans it as a number: no count is zero.
+	if _, err := db.Exec(`UPDATE peers SET members = 0 WHERE members IS NULL`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate store: %w", err)
 	}
 	// Once the column is there, forget the denial that was never verified.
 	if err := clearLegacyGroupPostDenial(db); err != nil {
@@ -774,6 +780,18 @@ WHERE peers.is_deleted = 0`,
 }
 
 // GetPeer looks up one peer by key.
+// SetPeerMembers records a count a live profile just reported. The header reads
+// it from the peer row, so a chat opened before Telegram said how many people
+// are in it picks the number up the next time it is drawn. Zero is Telegram not
+// saying, not a chat of nobody: it never clears a count already known.
+func (s *Store) SetPeerMembers(key string, count int) error {
+	if count <= 0 || key == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE peers SET members = ? WHERE key = ? AND is_deleted = 0`, count, key)
+	return err
+}
+
 func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }

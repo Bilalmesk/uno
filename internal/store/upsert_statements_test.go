@@ -113,29 +113,42 @@ func (c *countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driv
 	return c.Conn.Begin()
 }
 
-// countStatements runs one call with the store on the counting connection and
-// reports how many statements it issued and which they were.
-func countStatements(t *testing.T, st *Store, dsn string, count *stmtCounter, work func()) (int64, []string) {
+// countingStore opens a store whose connection counts what it is asked to run.
+//
+// The swap happens before the store is used and nothing else ever holds it: the
+// store is this test's own, it starts no goroutines, and every call in the test
+// runs on the test's goroutine. A swap of a live store's connection would be a
+// race the detector would find later, which is the shape of failure this file
+// exists because of, so it is confined here rather than taken on trust.
+func countingStore(t *testing.T, path string, count *stmtCounter) *Store {
 	t.Helper()
-	db := sql.OpenDB(countingConnector{inner: st.db.Driver(), dsn: dsn, count: count})
-	defer db.Close()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	real := st.db
-	st.db = db
-	defer func() { st.db = real }()
+	st.db = sql.OpenDB(countingConnector{
+		inner: real.Driver(),
+		dsn:   "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)",
+		count: count,
+	})
+	t.Cleanup(func() {
+		_ = st.db.Close()
+		_ = real.Close()
+	})
+	return st
+}
+
+// countStatements reports how many statements one call issued, and which.
+func countStatements(count *stmtCounter, work func()) (int64, []string) {
 	count.take()
 	work()
 	return count.take()
 }
 
 func TestUpsertIssuesTheSameStatementsWhateverTheSwitchSays(t *testing.T) {
-	path := t.TempDir() + "/statements.db"
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	count := &stmtCounter{}
+	st := countingStore(t, t.TempDir()+"/statements.db", count)
 	m := Message{PeerKey: "user:8", MsgID: 1, SenderKey: "user:8", TS: 100, Text: "a line", Noforwards: ProtectionAllowed}
 	writes := 0
 	replace := func() {
@@ -161,13 +174,13 @@ func TestUpsertIssuesTheSameStatementsWhateverTheSwitchSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	replace()
-	off, offSeen := countStatements(t, st, dsn, count, replace)
+	off, offSeen := countStatements(count, replace)
 
 	if err := st.PutKV(KeepKey, `{"keep_deleted":true,"keep_edits":true}`); err != nil {
 		t.Fatal(err)
 	}
 	replace()
-	on, onSeen := countStatements(t, st, dsn, count, replace)
+	on, onSeen := countStatements(count, replace)
 	if kept := historyOf(t, st, m.PeerKey, m.MsgID); kept.EditHistory == "" {
 		t.Fatalf("the switch was on and the write kept nothing: %+v", kept)
 	}
@@ -175,11 +188,12 @@ func TestUpsertIssuesTheSameStatementsWhateverTheSwitchSays(t *testing.T) {
 	if on != off {
 		t.Fatalf("a steady write issued %d statements with the switch on (%v) and %d with it off (%v); the decision belongs outside the statement", on, onSeen, off, offSeen)
 	}
-	// The shape: one read of the prior row, one write of the row, and two writes
-	// of the search row (the delete and the insert). Five is the room a second
-	// index or a tombstone needs without the rule being broken; a setting read
-	// that came back per write, or the decision asked as its own query, would
-	// show as a sixth.
+	// The shape, and it is exactly four: one read of the prior row, one write of
+	// the row, and two writes of the search row (the delete and the insert). A
+	// fifth statement is the thing this holds against: a setting read that came
+	// back per write, or the decision about the write asked as its own query.
+	// A change that legitimately needs a fifth statement changes this number and
+	// says why here, rather than finding room in a bound that allows it.
 	if on != 4 {
 		t.Fatalf("a steady write issued %d statements (%v); the write path is one read of the prior row, one write of the row and two of the search row", on, onSeen)
 	}

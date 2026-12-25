@@ -1,0 +1,47 @@
+name: Selection cursor state (proof only)
+on:
+  push:
+    branches: [dot/selection-cursor-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Exact browser green and original renderer red
+        run: |
+          test "$(git rev-parse HEAD^)" = "8deaf80728307d05053bdc6162b89e9486d3d73a"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/selection-cursor-proof.yml"
+          node --check web/static/app.js
+          node --check test/ui/message-selection.js
+          run_fixture() {
+            local port="$1"
+            python3 test/ui/stub.py "$port" app >"/tmp/uno-selection-$port.log" 2>&1 &
+            local pid=$!
+            local ready=0
+            for i in $(seq 1 50); do
+              if curl -fsS "http://127.0.0.1:$port/api/state" >/dev/null; then ready=1; break; fi
+              sleep 0.2
+            done
+            if [ "$ready" != 1 ]; then cat "/tmp/uno-selection-$port.log"; kill "$pid" || true; return 1; fi
+            local result=0
+            timeout 120 node test/ui/message-selection.js "http://127.0.0.1:$port/#peer=user:1" || result=$?
+            kill "$pid" || true
+            wait "$pid" || true
+            return "$result"
+          }
+          run_fixture 19396
+          cp web/static/app.js /tmp/selection-green.js
+          git show HEAD^^:web/static/app.js > web/static/app.js
+          if run_fixture 19397 >/tmp/selection-red.log 2>&1; then cat /tmp/selection-red.log; exit 1; fi
+          cat /tmp/selection-red.log
+          grep 'existing rows gain the selection cursor without redraw' /tmp/selection-red.log
+          cp /tmp/selection-green.js web/static/app.js

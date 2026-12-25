@@ -23,8 +23,20 @@ const puppeteer = require('puppeteer-core');
       const text = m.text();
       if (m.type() === 'error' && !/avatar|404/.test(text)) errors.push(text);
     });
+    // The device list belongs to this synthetic fixture from document start.
+    // Otherwise a real boot enumeration can still be pending when the fake
+    // microphone appears below; its late result can revoke the fake device.
+    // No real capture is ever allowed in this row test.
+    await page.evaluateOnNewDocument(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [];
+      navigator.mediaDevices.getUserMedia = async () => {
+        throw new DOMException('fixture has no real capture', 'NotAllowedError');
+      };
+    });
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
-    await page.waitForSelector('#composer');
+    await page.waitForFunction(() => state.status?.state === 'ready' && state.active === 'user:1' &&
+      !!attachmentTarget() && !document.querySelector('#chat-pane').hidden &&
+      !document.querySelector('#composer').hidden);
 
     const row = () => page.evaluate(() => ({
       mic: !document.querySelector('#btn-mic').hidden,
@@ -74,6 +86,17 @@ const puppeteer = require('puppeteer-core');
       return probeVoiceInput();
     });
     assert.equal((await row()).mic, true, 'a capture device completes the gate');
+    // Real devicechange entry point, still against the fixture's synthetic list.
+    await page.evaluate(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [];
+      navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    });
+    await page.waitForFunction(() => document.querySelector('#btn-mic').hidden);
+    await page.evaluate(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'fake-mic' }];
+      navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    });
+    await page.waitForFunction(() => !document.querySelector('#btn-mic').hidden);
     await page.evaluate(() => {
       navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: 'fake-camera' }];
       return probeVoiceInput();

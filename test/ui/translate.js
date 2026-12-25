@@ -29,7 +29,7 @@ const MESSAGES = [
   {
     peer_key: 'user:1', msg_id: 601, sender_key: 'user:1', ts: NOW - 300,
     text: ORIGINAL, media_kind: '', media_json: '', entities: '', out: false,
-    reply_to: 0, edit_ts: 0, reactions: '',
+    reply_to: 0, edit_ts: 0, reactions: '', noforwards: 'allowed',
   },
   {
     peer_key: 'user:1', msg_id: 602, sender_key: 'user:1', ts: NOW - 200,
@@ -135,6 +135,135 @@ const bar = (page, id) => page.evaluate((row) => {
   };
 }, id);
 
+async function exerciseScopeModule() {
+  const checks = {}, calls = [], notices = [], fixtures = [];
+  let account = 'a', peer = 'channel:1', generation = 1;
+  const revision = (name, chat = peer) => ({
+    peer_key: chat, msg_id: 17, edit_ts: 0, text: name,
+    entities: '', media_kind: '', noforwards: 'allowed',
+  });
+  const makeRow = message => {
+    const row = document.createElement('div');
+    row.className = 'msg';
+    row.dataset.id = String(message.msg_id);
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    const body = document.createElement('div');
+    body.className = 'body';
+    const original = document.createTextNode(message.text);
+    body.append(original);
+    bubble.append(body);
+    row.append(bubble);
+    document.body.append(row);
+    fixtures.push(row);
+    return { row, body, original };
+  };
+  const api = (path, options) => new Promise((resolve, reject) =>
+    calls.push({ path, payload: JSON.parse(options.body), resolve, reject }));
+  const profileKey = key => 'fixture-translation-' + account + ':' + key;
+  const captureScope = (message, row) => {
+    const expected = { account, peer, generation, edit: message.edit_ts };
+    return () => account === expected.account && peer === expected.peer &&
+      peer === message.peer_key && generation === expected.generation &&
+      message.edit_ts === expected.edit && row.isConnected;
+  };
+  const deps = { t: value => value, toast: value => notices.push(value), profileKey, api, captureScope };
+  const translator = window.createTranslate(deps);
+  const respond = (call, text) => call.resolve({ texts: { 17: text } });
+  const bars = row => row.querySelectorAll('.translate-bar').length;
+  const choose = (row, value) => {
+    const picker = row.querySelector('.translate-target');
+    picker.value = value;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  try {
+    const a = revision('DUMMY-A');
+    const one = makeRow(a);
+    const first = translator.toggle(a, one.row);
+    const originalRequest = calls.at(-1);
+    checks.exactSource = originalRequest.payload.peer === a.peer_key &&
+      originalRequest.payload.ids[0] === 17 &&
+      originalRequest.payload.sources['17'].text === 'DUMMY-A' &&
+      originalRequest.payload.sources['17'].edit_ts === 0;
+    respond(originalRequest, 'FIRST');
+    await first;
+    choose(one.row, 'ar');
+    const earlier = calls.at(-1);
+    choose(one.row, 'en');
+    const later = calls.at(-1);
+    respond(later, 'LATEST');
+    await tick();
+    respond(earlier, 'STALE');
+    await tick();
+    checks.latestOnly = one.body.textContent === 'LATEST' && bars(one.row) === 1;
+    await translator.toggle(a, one.row);
+    checks.exactRestore = one.body.firstChild === one.original && bars(one.row) === 0;
+    // Same-number rows in two chats, with the earlier row still connected.
+    const pending = translator.toggle(a, one.row);
+    const old = calls.at(-1);
+    peer = 'channel:2';
+    generation++;
+    const b = revision('DUMMY-B');
+    const two = makeRow(b);
+    const second = translator.toggle(b, two.row);
+    respond(calls.at(-1), 'B-TRANSLATION');
+    await second;
+    respond(old, 'A-TRANSLATION');
+    await pending;
+    checks.crossPeer = two.body.textContent === 'B-TRANSLATION' &&
+      one.body.textContent === 'DUMMY-A' && bars(one.row) === 0;
+    await translator.toggle(b, two.row);
+    checks.crossPeerRestore = two.body.firstChild === two.original && bars(two.row) === 0;
+    // A prior account's held error cannot notify or repaint the current one.
+    const held = translator.toggle(b, two.row);
+    const oldError = calls.at(-1);
+    const noticeCount = notices.length;
+    account = 'b';
+    generation++;
+    translator.retire();
+    oldError.reject(new Error('DUMMY-OLD-FAILURE'));
+    await held;
+    checks.retiredError = notices.length === noticeCount && bars(two.row) === 0;
+    const newer = translator.toggle(b, two.row);
+    respond(calls.at(-1), 'NEW-ACCOUNT');
+    await newer;
+    // Renderer replacement, even in the same DOM body, wins over restore.
+    two.body.replaceChildren(document.createTextNode('NEW-REVISION'));
+    b.edit_ts++;
+    b.text = 'NEW-REVISION';
+    translator.retire(two.row);
+    checks.newRevision = two.body.textContent === 'NEW-REVISION' && bars(two.row) === 0;
+    const outstanding = translator.toggle(b, two.row);
+    const stale = calls.at(-1);
+    b.edit_ts++;
+    b.text = 'AFTER';
+    two.body.replaceChildren(document.createTextNode('AFTER'));
+    respond(stale, 'STALE-EDIT');
+    await outstanding;
+    checks.heldEdit = two.body.textContent === 'AFTER' && bars(two.row) === 0;
+    translator.retire();
+    const before = calls.length;
+    const denied = revision('DUMMY-SPOILER');
+    denied.entities = '[{"type":"spoiler"}]';
+    const three = makeRow(denied);
+    await translator.toggle(denied, three.row);
+    denied.entities = '';
+    denied.noforwards = 'protected';
+    await translator.toggle(denied, three.row);
+    const noScope = window.createTranslate({ ...deps, captureScope: undefined });
+    await noScope.toggle(b, two.row);
+    checks.deniedBeforeRequest = calls.length === before && bars(three.row) === 0;
+  } finally {
+    translator.retire();
+    for (const row of fixtures) row.remove();
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('fixture-translation-')) localStorage.removeItem(key);
+    }
+  }
+  return checks;
+}
+
 async function open(browser, port, lang) {
   const page = await browser.newPage();
   const errors = [];
@@ -168,6 +297,8 @@ async function open(browser, port, lang) {
   const port = app.server.address().port;
   try {
     const { page, errors } = await open(browser, port);
+    const scopeChecks = await page.evaluate(exerciseScopeModule);
+    for (const [name, ok] of Object.entries(scopeChecks)) check('direct module / ' + name, ok);
 
     // 1. The action is offered on a message with words, and not on one without.
     await openMenu(page, 601);
@@ -192,7 +323,8 @@ async function open(browser, port, lang) {
       await bubbleText(page, 601));
     check('the request names the chat, the message and the language',
       state.asked.length === 1 && state.asked[0].peer === 'user:1' &&
-        Array.isArray(state.asked[0].ids) && state.asked[0].ids[0] === 601 && state.asked[0].to_lang === 'fr',
+        Array.isArray(state.asked[0].ids) && state.asked[0].ids[0] === 601 && state.asked[0].to_lang === 'fr' &&
+        state.asked[0].sources?.['601']?.text === ORIGINAL && state.asked[0].sources?.['601']?.edit_ts === 0,
       JSON.stringify(state.asked[0] || {}));
 
     // 4. The bar says where it came from and offers the way back, and names the

@@ -2214,7 +2214,12 @@ func (s *Server) handleEffects(w http.ResponseWriter, r *http.Request) {
 // own pipe, not a port, so the password is returned to the one window that can
 // already read it; it is kept out of the event stream and out of every log.
 func (s *Server) handleProxyGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.mgr.Proxy())
+	p, err := s.mgr.Proxy()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
 }
 
 func (s *Server) handleProxySet(w http.ResponseWriter, r *http.Request) {
@@ -2231,7 +2236,12 @@ func (s *Server) handleProxySet(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.mgr.Proxy())
+	p, err := s.mgr.Proxy()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
 }
 
 // handleProxyTest dials what was typed, before it is saved: a person checking an

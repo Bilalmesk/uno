@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -21,16 +22,8 @@ func testSecret() string {
 // The untouched state: no proxy until one is chosen.
 func TestNoProxyUntilChosen(t *testing.T) {
 	m := ghostManager(t)
-	if p := m.Proxy(); p != (ProxySettings{}) {
-		t.Fatalf("a fresh account has proxy %+v, want none", p)
-	}
-	// An unreadable value must fall back to no proxy rather than to a
-	// half-parsed route.
-	if err := m.st.PutKV(proxyKey, "{not json"); err != nil {
-		t.Fatal(err)
-	}
-	if p := m.Proxy(); p != (ProxySettings{}) {
-		t.Fatalf("an unreadable value gave %+v, want none", p)
+	if p, err := m.Proxy(); err != nil || p != (ProxySettings{}) {
+		t.Fatalf("a fresh account has proxy %+v, err %v, want none", p, err)
 	}
 }
 
@@ -40,9 +33,9 @@ func TestAProxyIsStoredAndReadBack(t *testing.T) {
 	if err := m.SetProxy(want); err != nil {
 		t.Fatal(err)
 	}
-	got := m.Proxy()
-	if got != want {
-		t.Fatalf("read back %+v, want %+v", got, want)
+	got, err := m.Proxy()
+	if err != nil || got != want {
+		t.Fatalf("read back proxy did not match the saved fixture: %v", err)
 	}
 }
 
@@ -54,8 +47,8 @@ func TestAHalfTypedProxyCanBeSavedWhileItIsOff(t *testing.T) {
 	if err := m.SetProxy(partial); err != nil {
 		t.Fatalf("a switched-off half-typed proxy was refused: %v", err)
 	}
-	if got := m.Proxy(); got.Address != "" || got.Enabled {
-		t.Fatalf("read back %+v, want the partial entry as typed", got)
+	if got, err := m.Proxy(); err != nil || got.Address != "" || got.Enabled {
+		t.Fatalf("read back %+v, err %v, want the partial entry as typed", got, err)
 	}
 }
 
@@ -206,5 +199,71 @@ func TestTheProxyTestDialsTheAddress(t *testing.T) {
 	p.Address = addr
 	if err := ProxyReachable(context.Background(), p); err == nil {
 		t.Fatal("a closed port was reported reachable")
+	}
+}
+
+// A missing field, invalid JSON or unreadable store is not evidence that the
+// user selected the direct route. No resolver may be returned in these cases.
+func TestProxyUnreadableNeverFallsBackToDirect(t *testing.T) {
+	m := ghostManager(t)
+	fixtures := []string{"", "{not json", "null", "{}", `{"enabled":null}`, `{"enabled":"false"}`,
+		`{"enabled":true,"kind":"mtproxy","address":"dummy.invalid:443","secret":"DUMMY-NOT-A-SECRET"}`,
+		`{"enabled":true,"kind":"socks5","address":"bad-address"}`}
+	for i, raw := range fixtures {
+		if err := m.st.PutKV(proxyKey, raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Proxy(); !errors.Is(err, ErrProxyUnavailable) || strings.Contains(err.Error(), "DUMMY") {
+			t.Fatalf("fixture %d: expected sanitized proxy read failure", i)
+		}
+		if r, err := m.resolverFor(); r != nil || !errors.Is(err, ErrProxyUnavailable) {
+			t.Fatalf("fixture %d: direct or other resolver was allowed", i)
+		}
+	}
+	// Explicit user repair is possible and restores the chosen policy.
+	if err := m.SetProxy(ProxySettings{Enabled: false, Kind: ProxyMTProxy}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := m.resolverFor(); err != nil || r != nil {
+		t.Fatal("an explicitly disabled, repaired proxy did not restore the ordinary route")
+	}
+	if err := m.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := m.resolverFor(); r != nil || !errors.Is(err, ErrProxyUnavailable) {
+		t.Fatal("a closed database was treated as an absent proxy")
+	}
+	noStore := &Manager{}
+	if r, err := noStore.resolverFor(); r != nil || !errors.Is(err, ErrProxyUnavailable) {
+		t.Fatal("an unavailable store was treated as an absent proxy")
+	}
+}
+
+func TestProxyEventDoesNotBroadcastCredentials(t *testing.T) {
+	m := ghostManager(t)
+	events, stop := m.hub.Subscribe()
+	defer stop()
+	fixtures := []ProxySettings{
+		{Enabled: true, Kind: ProxyMTProxy, Address: "dummy.invalid:443", Secret: testSecret()},
+		{Enabled: true, Kind: ProxySOCKS5, Address: "dummy.invalid:1080", Username: "dummy-user", Password: "dummy-password"},
+	}
+	for _, p := range fixtures {
+		if err := m.SetProxy(p); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case event := <-events:
+			got, ok := event.Data.(ProxySettings)
+			if !ok || event.Type != "proxy" || got.Enabled != p.Enabled || got.Kind != p.Kind || got.Address != p.Address ||
+				got.Secret != "" || got.Username != "" || got.Password != "" {
+				t.Fatal("proxy event exposed credentials or lost its status")
+			}
+		default:
+			t.Fatal("missing status event")
+		}
+		got, err := m.Proxy()
+		if err != nil || got != p {
+			t.Fatal("event redaction modified stored settings")
+		}
 	}
 }

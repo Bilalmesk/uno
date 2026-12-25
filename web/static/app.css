@@ -2060,8 +2060,16 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
 /* Focus on a control in the bubble keeps its toolbar in the tab order.
    Leave the message above clickable unless the row itself or one of the
-   toolbar buttons has focus, or the pointer is over this message. */
-.msg:not(:hover):has(:focus):not(:has(.msg-actions :focus)) .msg-actions { opacity: 0; pointer-events: none; }
+   toolbar buttons has focus, or the pointer is over this message.
+
+   No :has() here: a per-row :has() makes the engine re-check every message row
+   when hover changes, which on a long chat is every scroll frame. Measured on
+   b4edbad over five interleaved reps of 60 scroll steps: p95 25.5-29.4 ms with
+   the :has() rule, 23.0-25.4 ms with this one, and the control head at
+   22.1-25.5 ms. "The focus is not inside the toolbar" is the pill's own
+   :not(:focus-within), which is the same question the nested :has() asked, and
+   the row's own focus is excluded because the old :has(:focus) never matched it. */
+.msg:not(:hover):focus-within:not(:focus) .msg-actions:not(:focus-within) { opacity: 0; pointer-events: none; }
 /* The action pill sits on the bubble's top edge, and a divider's label sits on
    the line just above it: on the first unread message the two can land in the
    same place and the pill covers the label. The label is the thing that says

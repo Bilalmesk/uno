@@ -323,22 +323,23 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
-      # A release must be built with no build tags at all: -tags calls_on is the
-      # only thing that turns outgoing calls on, and a release that carries it is
-      # a release that can dial. The check runs here, in the job that makes the
-      # installer, so a tagged build fails instead of shipping.
+      # A release must still be built with no build tags: neither the explicit
+      # emergency hold nor the manually tagged verification build is a shipping
+      # binary. Keep the original no-tags tripwire independent of its marker.
       # freeze-repair: release-build-carries-no-tags
       - name: The release build carries no build tags
         run: python scripts/check-release-build-tags.py
       - name: Build the core
         run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
-      # The guarantee, rather than the tripwire above: this reads the bytes that
-      # would ship and fails unless they carry the hold stamp and do not carry
-      # the calls one. A build that somehow carried the tag cannot pass, and a
-      # check looking for the wrong string fails instead of passing quietly.
+      # Explicit activation transition after the real-path STUN and native
+      # camera safeguards passed. Do not remove the binary check: shipping
+      # must carry the normal stamp and neither exceptional build stamp.
       # freeze-repair: release-build-carries-no-tags
-      - name: The shipping binary is the held build
-        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=hold --absent uno-calls-build=calls_on
+      # freeze-repair: reviewed-normal-calls-activation
+      - name: The shipping binary is the normal calling build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=calls_on
+      - name: The shipping binary is not the emergency held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=hold
       # The notice is copied and hashed here, in the job that has a checkout and
       # therefore a source to compare against; the installer job only downloads
       # artifacts and could not read the repository even if it wanted to.
@@ -2684,8 +2685,8 @@ jobs:
             dist/Uno-Setup-*.exe dist/uno-*-x64.msi dist/release-manifest.txt
 
   # Manual dispatch only, and only when the input asks for it. This job exists so
-  # the owner can try a real call from a binary of his own, because the installer
-  # everyone downloads is built with no tags and cannot dial at all. It must never
+  # the owner can try the separate verification build, distinguishable from the
+  # untagged normal build. It must never
   # be wired to a release, a tag or a push: nothing waits on it, it uploads an
   # artifact rather than a release asset, and the release job's own step fails if
   # a tag ever reaches a build that ships.
@@ -2698,16 +2699,20 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
-      # A tag other than calls_on still holds calling, and this runs the held
-      # test under one to prove it rather than asserting it in a comment.
-      - name: Another tag still holds calling
-        run: go test -tags somethingelse ./internal/tg -run TestOutgoingCallsHeldWithoutTheCallsTag
+      # An unrelated tag retains the normal policy; a deliberate emergency
+      # hold stays fail-closed and distinct from the manual calls_on build.
+      - name: Another tag retains normal calling policy
+        run: go test -tags somethingelse ./internal/tg -run TestOutgoingCallsEnabledInNormalBuild
+      - name: The hold tag disables calling
+        run: go test -tags calls_hold ./internal/tg -run TestOutgoingCallsHeldByTheHoldTag
       - name: The calls tag turns calling on
         run: go test -tags calls_on ./internal/tg -run TestOutgoingCallsEnabledByTheCallsTag
       - name: Build the core with calls on
         run: go build -tags calls_on -trimpath -ldflags "-s -w" -o dist/uno-calls.exe ./cmd/uno
       - name: The manual binary is the calls build
         run: python scripts/check-binary-marker.py --file dist/uno-calls.exe --present uno-calls-build=calls_on --absent uno-calls-build=hold
+      - name: The manual binary is not the normal calling build
+        run: python scripts/check-binary-marker.py --file dist/uno-calls.exe --present uno-calls-build=calls_on --absent uno-calls-build=normal-enabled
       - name: The manual artifact carries the call package's notice
         run: |
           Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt

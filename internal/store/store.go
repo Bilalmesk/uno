@@ -5,6 +5,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -527,6 +528,14 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// HiddenCount is requested on every history page, including channels with
+	// no hidden rows. A sparse covering index keeps that count proportional
+	// to the hidden rows instead of walking the whole peer. Create it only
+	// after the column exists on older caches.
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS messages_hidden_by_peer ON messages(peer_key) WHERE hidden = 1`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("index hidden messages: %w", err)
+	}
 	for _, column := range []string{"views", "replies", "forwards", "fwd_date"} {
 		if err := ensureColumn(db, "messages", column, "INTEGER NOT NULL DEFAULT 0"); err != nil {
 			db.Close()
@@ -902,6 +911,7 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 		replacing = prior.text
 	}
 	deletedFlag, autoDeleteFlag := m.Deleted, m.AutoDelete
+	appendedHistory := false
 	if hasPrior {
 		deletedFlag = deletedFlag || prior.deleted == 1
 		autoDeleteFlag = autoDeleteFlag || prior.autoDelete == 1
@@ -945,10 +955,27 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 				return false, jerr
 			}
 			m.EditHistory, m.PrevText, m.PrevTS = encoded, prior.text, prior.editTS
+			appendedHistory = true
 		case m.EditHistory != "":
 			// A copy that carries its own list replaces the stored one.
 		default:
 			m.EditHistory, m.PrevText, m.PrevTS = prior.history, prior.prevText, prior.prevTS
+		}
+	} else if (m.EditHistory != "" || m.PrevText != "" || m.PrevTS != 0) && !s.MayKeepVersion(m) {
+		// A first copy can carry a supplied version list or legacy previous
+		// wording too. A missing prior row is not permission to retain it.
+		m.EditHistory, m.PrevText, m.PrevTS = "", "", 0
+	}
+	// Appending already holds the bound, but a supplied or previously
+	// imported list may be oversized on either the insert or update path.
+	// Only decode a nonempty list; ordinary writes keep their fast path.
+	if !appendedHistory && m.EditHistory != "" {
+		if versions := decodeEditHistory(m.EditHistory); len(versions) > MaxEditHistory {
+			encoded, jerr := json.Marshal(versions[len(versions)-MaxEditHistory:])
+			if jerr != nil {
+				return false, jerr
+			}
+			m.EditHistory = string(encoded)
 		}
 	}
 	if m.ForwardKey != "" {
@@ -1032,11 +1059,6 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 	if err != nil {
 		return false, err
 	}
-	// The write that tells us a message became protected, timed, deleted or a
-	// hidden edit is the write that drops what was kept for it. Doing it here
-	// rather than only where a version is appended is what keeps the sharp case
-	// clean: text recorded while the message was public, and noforwards set
-	// afterwards.
 	// Learning the timer after the keep decision landed is the other order of
 	// the same rule: a row that is already kept and now known to auto-delete
 	// must not survive as a kept, searchable timed message. Remove it and its

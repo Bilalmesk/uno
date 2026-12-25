@@ -738,6 +738,27 @@
             </div>
             <input type="range" id="message-size" min="13" max="18" step="1" value="15" aria-describedby="message-size-note" />
           </div>
+          <div class="setting-row">
+            <div>
+              <label for="bubble-radius"><strong>Message bubble radius</strong></label>
+              <p id="bubble-radius-note">How round a message bubble is on this device only. <output id="bubble-radius-value" for="bubble-radius">16</output> px</p>
+            </div>
+            <input type="range" id="bubble-radius" min="0" max="24" step="1" value="16" aria-describedby="bubble-radius-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="no-tails"><strong>No message tails</strong></label>
+              <p id="no-tails-note">Draw every bubble with the same corners, so a run of messages has no pointed corner on its first one. On this device only.</p>
+            </div>
+            <input type="checkbox" id="no-tails" aria-describedby="no-tails-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="translucent-deleted"><strong>Fade kept deleted messages</strong></label>
+              <p id="translucent-deleted-note">Draw a message the other person deleted, and Uno kept, faded on this device. Its text stays readable. Nothing changes on Telegram.</p>
+            </div>
+            <input type="checkbox" id="translucent-deleted" aria-describedby="translucent-deleted-note" />
+          </div>
         </section>
         <!-- Storage shows what this device is holding, counted from what the
              page already has and from the download list. No switch here until

@@ -5,8 +5,10 @@ cd "$(dirname "$0")/../.."
 export GOWORK=off GOTOOLCHAIN=local
 tmp="$(mktemp -d)"
 file=internal/tg/outgoing_call.go
+relay=internal/remote/calls/relay.go
 cp "$file" "$tmp/original.go"
-trap 'cp "$tmp/original.go" "$file"; rm -rf "$tmp"' EXIT
+cp "$relay" "$tmp/original-relay.go"
+trap 'cp "$tmp/original.go" "$file"; cp "$tmp/original-relay.go" "$relay"; rm -rf "$tmp"' EXIT
 # Reconstruct only the copied subset directly from the checksum-pinned
 # upstream module; reject accidental drift or a silent dependency upgrade.
 test "$(go list -m -f '{{.Version}}' github.com/gotd/td)" = v0.180.0
@@ -14,7 +16,7 @@ module="$(go mod download -json github.com/gotd/td@v0.180.0 | python3 -c 'import
 mkdir "$tmp/upstream"
 for path in internal/remote/calls/*.go; do
   name="${path##*/}"
-  if [[ "$name" == public_stun_optout_test.go ]]; then continue; fi
+  if [[ "$name" == public_stun_optout_test.go || "$name" == relay.go || "$name" == relay_only_test.go ]]; then continue; fi
   cp "$module/telegram/calls/$name" "$tmp/upstream/$name"
 done
 chmod u+w "$tmp/upstream/"*.go
@@ -40,18 +42,20 @@ run_isolated() {
   ' -- "$tmp/resolv.conf" "$1"
 }
 run_isolated "$tmp/uno-tg.test"
-# Red check the exact Uno constructor. Even the mutant runs without egress.
-python3 - "$file" <<'PY'
+# Red check the relay boundary. Promoting a STUN endpoint to an ICE server is
+# the exact regression that would put the address back on the wire, and the
+# isolated test has to see the packet rather than trust a log line.
+python3 - "$relay" <<'PY'
 import pathlib, sys
 p=pathlib.Path(sys.argv[1])
 s=p.read_text()
-assert s.count("DisablePublicSTUN: true")==1
-p.write_text(s.replace("DisablePublicSTUN: true","DisablePublicSTUN: false"))
+assert s.count("if !ok || !w.Turn || w.Port <= 0 {")==1
+p.write_text(s.replace("if !ok || !w.Turn || w.Port <= 0 {","if !ok || w.Port <= 0 {"))
 PY
 go test -c -o "$tmp/mutant.test" ./internal/tg
-cp "$tmp/original.go" "$file"
+cp "$tmp/original-relay.go" "$relay"
 if run_isolated "$tmp/mutant.test" > "$tmp/mutant.log" 2>&1; then
-  echo "fallback mutant unexpectedly passed" >&2; exit 1
+  echo "direct-endpoint mutant unexpectedly passed" >&2; exit 1
 fi
-grep -q 'unexpected DNS queries after real outgoing call' "$tmp/mutant.log" || { cat "$tmp/mutant.log"; exit 1; }
-echo "PROOF: actual Uno constructor fallback mutation rejected by observed DNS"
+grep -q 'a refused call still sent a packet to a direct endpoint' "$tmp/mutant.log" || { cat "$tmp/mutant.log"; exit 1; }
+echo "PROOF: a STUN endpoint promoted to an ICE server is caught by observed egress"

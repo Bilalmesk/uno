@@ -6,7 +6,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"net"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -34,11 +33,9 @@ type Conn struct {
 	emit func(payload []byte)
 
 	// net, when set, routes ICE/DTLS over a custom transport instead of the
-	// host network and disables the public STUN fallback. Used by tests to run
-	// a full handshake over a pion virtual network; nil in production.
+	// host network. Used by tests to run a handshake over a pion virtual
+	// network; nil in production.
 	net transport.Net
-
-	disablePublicSTUN bool
 
 	api      *webrtc.API
 	gatherer *webrtc.ICEGatherer
@@ -67,10 +64,43 @@ type Conn struct {
 	onDisconnected func()
 	onStateChange  func(state string)
 	onTrack        func(*webrtc.TrackRemote, *webrtc.RTPReceiver)
+
+	// relayCandidates counts the candidates actually sent to the peer, and
+	// gathered is closed when ICE gathering finishes, whatever it produced.
+	relayCandidates    int
+	relayUnavailable   bool
+	gathered           chan struct{}
+	gatherOnce         sync.Once
+	onRelayUnavailable func()
 }
 
 func newConn(isOutgoing bool, logger log.Helper) *Conn {
-	return &Conn{isOutgoing: isOutgoing, log: logger}
+	return &Conn{isOutgoing: isOutgoing, log: logger, gathered: make(chan struct{})}
+}
+
+// Gathered is closed when ICE gathering finishes, whether or not it produced a
+// candidate. A caller waiting for a usable path reads RelayUnavailable after it.
+func (c *Conn) Gathered() <-chan struct{} { return c.gathered }
+
+// RelayUnavailable reports that gathering finished without a single relay
+// candidate, which means this call has no path: it is not retried over a direct
+// connection.
+func (c *Conn) RelayUnavailable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.relayUnavailable
+}
+
+// OnRelayUnavailable registers a callback for the no-relay case. If gathering
+// has already finished without a relay candidate, fn is called immediately.
+func (c *Conn) OnRelayUnavailable(fn func()) {
+	c.mu.Lock()
+	c.onRelayUnavailable = fn
+	unavailable := c.relayUnavailable
+	c.mu.Unlock()
+	if unavailable && fn != nil {
+		fn()
+	}
 }
 
 // LocalICEGatheringComplete reports completion of the real ICE gatherer.
@@ -130,9 +160,16 @@ func (c *Conn) State() string {
 	return c.state
 }
 
-// open builds the pion transport stack from the call's reflector endpoints and
+// open builds the pion transport stack from the call's relay endpoints and
 // starts ICE candidate gathering.
 func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
+	// Relay-only. Without a TURN endpoint from Telegram there is no path that
+	// keeps the local address private, so the call is refused here rather than
+	// gathering host and server-reflexive candidates and dialling directly.
+	servers := relayServers(conns)
+	if len(servers) == 0 {
+		return noRelayError(conns)
+	}
 	me, err := buildMediaEngine()
 	if err != nil {
 		return err
@@ -154,7 +191,7 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 		webrtc.WithSettingEngine(se),
 	)
 
-	c.gatherer, err = c.api.NewICEGatherer(c.iceGatherOptions(conns))
+	c.gatherer, err = c.api.NewICEGatherer(c.iceGatherOptions(servers))
 	if err != nil {
 		return errors.Wrap(err, "new ice gatherer")
 	}
@@ -175,7 +212,8 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 
 	c.gatherer.OnLocalCandidate(func(cand *webrtc.ICECandidate) {
 		if cand == nil {
-			return // Gathering complete.
+			c.gatheringComplete()
+			return
 		}
 		c.sendCandidate(cand)
 	})
@@ -478,14 +516,40 @@ func (c *Conn) sendMediaState() {
 }
 
 func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
+	if !relayCandidateOnly(cand) {
+		// Never emitted, whatever the gatherer produced. This is the line that
+		// keeps a host or server-reflexive address off the wire.
+		c.log.Debug(context.Background(), "Dropping non-relay ICE candidate")
+		return
+	}
 	line := cand.ToJSON().Candidate
 	if line == "" {
 		return
 	}
+	c.mu.Lock()
+	c.relayCandidates++
+	c.mu.Unlock()
 	c.emitJSON(candidatesMessage{
 		Type:       typeCandidates,
 		Candidates: []candidateDescription{{SdpString: line}},
 	})
+}
+
+// gatheringComplete records the outcome of gathering. No relay candidate means
+// no path: the call fails with a reason instead of waiting for a connection that
+// cannot happen, and nothing re-tries it directly.
+func (c *Conn) gatheringComplete() {
+	c.mu.Lock()
+	c.relayUnavailable = c.relayCandidates == 0
+	unavailable, fn := c.relayUnavailable, c.onRelayUnavailable
+	c.mu.Unlock()
+	c.gatherOnce.Do(func() { close(c.gathered) })
+	if unavailable {
+		c.log.Warn(context.Background(), "No relay candidate gathered; the call has no path")
+		if fn != nil {
+			fn()
+		}
+	}
 }
 
 func (c *Conn) emitJSON(v any) {
@@ -649,52 +713,15 @@ func candidateType(t pion.CandidateType) (webrtc.ICECandidateType, error) {
 	}
 }
 
-// iceGatherOptions is also exercised without the virtual-network override.
-func (c *Conn) iceGatherOptions(conns []tg.PhoneConnectionClass) webrtc.ICEGatherOptions {
-	if c.net != nil {
-		// The existing virtual-network tests gather host candidates only.
-		return webrtc.ICEGatherOptions{}
+// iceGatherOptions confines gathering to relay candidates. There is no mode that
+// gathers host or server-reflexive candidates: with relay-only ICE the local
+// address never reaches the peer, and the only cost is a call that refuses when
+// Telegram issues no relay.
+func (c *Conn) iceGatherOptions(servers []webrtc.ICEServer) webrtc.ICEGatherOptions {
+	return webrtc.ICEGatherOptions{
+		ICEServers:      servers,
+		ICEGatherPolicy: webrtc.ICETransportPolicyRelay,
 	}
-	return webrtc.ICEGatherOptions{ICEServers: iceServers(conns, c.disablePublicSTUN)}
-}
-
-// iceServers builds the STUN/TURN list from Telegram-issued endpoints and,
-// unless explicitly disabled, the existing public STUN fallbacks.
-func iceServers(conns []tg.PhoneConnectionClass, disablePublicSTUN bool) []webrtc.ICEServer {
-	var servers []webrtc.ICEServer
-	for _, conn := range conns {
-		w, ok := conn.(*tg.PhoneConnectionWebrtc)
-		if !ok {
-			continue
-		}
-		var hosts []string
-		if w.IP != "" {
-			hosts = append(hosts, w.IP)
-		}
-		if w.Ipv6 != "" {
-			hosts = append(hosts, "["+w.Ipv6+"]")
-		}
-		for _, host := range hosts {
-			addr := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(w.Port))
-			if w.Turn {
-				servers = append(servers, webrtc.ICEServer{
-					URLs:       []string{"turn:" + addr + "?transport=udp"},
-					Username:   w.Username,
-					Credential: w.Password,
-				})
-			}
-			if w.Stun {
-				servers = append(servers, webrtc.ICEServer{URLs: []string{"stun:" + addr}})
-			}
-		}
-	}
-	if !disablePublicSTUN {
-		servers = append(servers,
-			webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
-			webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}},
-		)
-	}
-	return servers
 }
 
 func randomSSRC() uint32 {

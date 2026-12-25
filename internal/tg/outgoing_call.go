@@ -17,10 +17,7 @@ import (
 	"uno/internal/store"
 )
 
-var (
-	ErrCallUnavailable = errors.New("call unavailable for this account or chat")
-	errCallPrivate     = errors.New("direct calling unavailable")
-)
+var ErrCallUnavailable = errors.New("call unavailable for this account or chat")
 
 // The capability and admission share this check, with m.mu held. A retired
 // connection, incomplete logout or missing account must never expose a dial.
@@ -56,10 +53,13 @@ func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
 }
 
 // newRemoteCallClient is the single remote transport constructor for outgoing
-// voice and video. Unlike the loopback bridge, this gathers real ICE candidates.
-// Never add the library's hardcoded public Google STUN servers.
+// voice and video. Unlike the loopback bridge, this talks to the peer, and it
+// does so only through Telegram's relay: no host or server-reflexive candidate
+// is ever offered, so the other participant never learns this machine's
+// address. A call Telegram gives no relay endpoint is refused, not dialled
+// directly.
 func newRemoteCallClient(c *outgoingCall) *calls.Client {
-	return calls.NewClient(tg.NewClient(c), calls.Options{DisablePublicSTUN: true})
+	return calls.NewClient(tg.NewClient(c), calls.Options{})
 }
 
 // authorizeOutgoingCallLocked is the same account/peer admission for the
@@ -176,9 +176,9 @@ func (c *outgoingCall) Invoke(ctx context.Context, in bin.Encoder, out bin.Decod
 		if input == nil || p.ID != input.ID || p.ParticipantID != c.user.UserID {
 			return ErrCallUnavailable
 		}
-		if !p.P2PAllowed {
-			return errCallPrivate
-		}
+		// p2p_allowed says whether the peer permits a direct path. Uno never
+		// takes one, so it changes nothing here: the call continues over the
+		// relay either way, and the relay is the only thing that can connect it.
 		c.report("connecting")
 	}
 	return c.ctx.Err()
@@ -225,9 +225,15 @@ func (c *outgoingCall) run() {
 	conn, err := c.client.Request(ctx, &c.user)
 	cancel()
 	if err != nil {
-		if errors.Is(err, errCallPrivate) || tgerr.Is(err, "USER_PRIVACY_RESTRICTED") {
+		switch {
+		case errors.Is(err, calls.ErrNoRelay):
+			// Telegram gave this call no relay endpoint, so there is no path
+			// that keeps the address private. Refuse it visibly; never dial
+			// directly.
+			phase = "relay"
+		case tgerr.Is(err, "USER_PRIVACY_RESTRICTED"):
 			phase = "private"
-		} else if c.ctx.Err() == nil {
+		case c.ctx.Err() == nil:
 			phase = "failed"
 		}
 		return
@@ -245,6 +251,7 @@ func (c *outgoingCall) run() {
 	})
 	timeout := time.NewTimer(16 * time.Second)
 	defer timeout.Stop()
+	gathered := conn.Gathered()
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -252,6 +259,14 @@ func (c *outgoingCall) run() {
 		case <-timeout.C:
 			phase = "failed"
 			return
+		case <-gathered:
+			// Gathering finished without a relay candidate: the call has no
+			// path, and it is not retried over a direct connection.
+			gathered = nil
+			if conn.RelayUnavailable() {
+				phase = "relay"
+				return
+			}
 		case <-connected:
 			if !started.IsZero() {
 				continue

@@ -1,41 +1,11 @@
 --- a/call.go
 +++ b/call.go
-@@ -18,9 +18,10 @@
- // Wire it to the update dispatcher with Register (or forward updates manually
- // via Handle and HandleSignalingData).
- type Client struct {
--	api  *tg.Client
--	log  log.Helper
--	rand io.Reader
-+	api               *tg.Client
-+	log               log.Helper
-+	rand              io.Reader
-+	disablePublicSTUN bool
- 
- 	onIncoming func(*IncomingCall)
- 
-@@ -47,9 +48,10 @@
- func NewClient(api *tg.Client, opts Options) *Client {
- 	opts.setDefaults()
- 	return &Client{
--		api:  api,
--		log:  log.For(opts.Logger),
--		rand: opts.Random,
-+		api:               api,
-+		log:               log.For(opts.Logger),
-+		rand:              opts.Random,
-+		disablePublicSTUN: opts.DisablePublicSTUN,
- 	}
- }
- 
-@@ -233,11 +235,17 @@
+@@ -233,11 +233,15 @@
  	return c.startCall(cl, key, obj.Connections)
  }
  
 +func (c *Client) newCallConn(isCaller bool) *Conn {
-+	conn := newConn(isCaller, c.log)
-+	conn.disablePublicSTUN = c.disablePublicSTUN
-+	return conn
++	return newConn(isCaller, c.log)
 +}
 +
  // startCall sets up the media connection and signaling, opens the transport and
@@ -49,29 +19,91 @@
  	conn.emit = func(payload []byte) {
 --- a/connection.go
 +++ b/connection.go
-@@ -37,6 +37,8 @@
- 	// host network and disables the public STUN fallback. Used by tests to run
- 	// a full handshake over a pion virtual network; nil in production.
+@@ -6,7 +6,6 @@
+ 	"crypto/elliptic"
+ 	"crypto/rand"
+ 	"net"
+-	"strconv"
+ 	"strings"
+ 	"sync"
+ 
+@@ -34,8 +33,8 @@
+ 	emit func(payload []byte)
+ 
+ 	// net, when set, routes ICE/DTLS over a custom transport instead of the
+-	// host network and disables the public STUN fallback. Used by tests to run
+-	// a full handshake over a pion virtual network; nil in production.
++	// host network. Used by tests to run a handshake over a pion virtual
++	// network; nil in production.
  	net transport.Net
-+
-+	disablePublicSTUN bool
  
  	api      *webrtc.API
- 	gatherer *webrtc.ICEGatherer
-@@ -71,6 +73,12 @@
- 	return &Conn{isOutgoing: isOutgoing, log: logger}
+@@ -65,10 +64,49 @@
+ 	onDisconnected func()
+ 	onStateChange  func(state string)
+ 	onTrack        func(*webrtc.TrackRemote, *webrtc.RTPReceiver)
++
++	// relayCandidates counts the candidates actually sent to the peer, and
++	// gathered is closed when ICE gathering finishes, whatever it produced.
++	relayCandidates    int
++	relayUnavailable   bool
++	gathered           chan struct{}
++	gatherOnce         sync.Once
++	onRelayUnavailable func()
  }
  
+ func newConn(isOutgoing bool, logger log.Helper) *Conn {
+-	return &Conn{isOutgoing: isOutgoing, log: logger}
++	return &Conn{isOutgoing: isOutgoing, log: logger, gathered: make(chan struct{})}
++}
++
++// Gathered is closed when ICE gathering finishes, whether or not it produced a
++// candidate. A caller waiting for a usable path reads RelayUnavailable after it.
++func (c *Conn) Gathered() <-chan struct{} { return c.gathered }
++
++// RelayUnavailable reports that gathering finished without a single relay
++// candidate, which means this call has no path: it is not retried over a direct
++// connection.
++func (c *Conn) RelayUnavailable() bool {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.relayUnavailable
++}
++
++// OnRelayUnavailable registers a callback for the no-relay case. If gathering
++// has already finished without a relay candidate, fn is called immediately.
++func (c *Conn) OnRelayUnavailable(fn func()) {
++	c.mu.Lock()
++	c.onRelayUnavailable = fn
++	unavailable := c.relayUnavailable
++	c.mu.Unlock()
++	if unavailable && fn != nil {
++		fn()
++	}
++}
++
 +// LocalICEGatheringComplete reports completion of the real ICE gatherer.
 +// It does not imply a usable remote media connection.
 +func (c *Conn) LocalICEGatheringComplete() bool {
 +	return c.gatherer != nil && c.gatherer.State() == webrtc.ICEGathererStateComplete
-+}
-+
- // AudioTrack returns the local audio track; write Opus RTP packets to it.
- func (c *Conn) AudioTrack() *webrtc.TrackLocalStaticRTP { return c.audioTrack }
+ }
  
-@@ -135,12 +143,9 @@
+ // AudioTrack returns the local audio track; write Opus RTP packets to it.
+@@ -125,6 +163,13 @@
+ // open builds the pion transport stack from the call's reflector endpoints and
+ // starts ICE candidate gathering.
+ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
++	// Relay-only. Without a TURN endpoint from Telegram there is no path that
++	// keeps the local address private, so the call is refused here rather than
++	// gathering host and server-reflexive candidates and dialling directly.
++	servers := relayServers(conns)
++	if len(servers) == 0 {
++		return noRelayError(conns)
++	}
+ 	me, err := buildMediaEngine()
+ 	if err != nil {
+ 		return err
+@@ -135,12 +180,9 @@
  	}
  
  	se := buildSettingEngine()
@@ -85,74 +117,275 @@
  	}
  
  	c.api = webrtc.NewAPI(
-@@ -149,7 +154,7 @@
+@@ -149,7 +191,7 @@
  		webrtc.WithSettingEngine(se),
  	)
  
 -	c.gatherer, err = c.api.NewICEGatherer(webrtc.ICEGatherOptions{ICEServers: servers})
-+	c.gatherer, err = c.api.NewICEGatherer(c.iceGatherOptions(conns))
++	c.gatherer, err = c.api.NewICEGatherer(c.iceGatherOptions(servers))
  	if err != nil {
  		return errors.Wrap(err, "new ice gatherer")
  	}
-@@ -644,9 +649,18 @@
+@@ -170,7 +212,8 @@
+ 
+ 	c.gatherer.OnLocalCandidate(func(cand *webrtc.ICECandidate) {
+ 		if cand == nil {
+-			return // Gathering complete.
++			c.gatheringComplete()
++			return
+ 		}
+ 		c.sendCandidate(cand)
+ 	})
+@@ -473,16 +516,42 @@
+ }
+ 
+ func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
++	if !relayCandidateOnly(cand) {
++		// Never emitted, whatever the gatherer produced. This is the line that
++		// keeps a host or server-reflexive address off the wire.
++		c.log.Debug(context.Background(), "Dropping non-relay ICE candidate")
++		return
++	}
+ 	line := cand.ToJSON().Candidate
+ 	if line == "" {
+ 		return
+ 	}
++	c.mu.Lock()
++	c.relayCandidates++
++	c.mu.Unlock()
+ 	c.emitJSON(candidatesMessage{
+ 		Type:       typeCandidates,
+ 		Candidates: []candidateDescription{{SdpString: line}},
+ 	})
+ }
+ 
++// gatheringComplete records the outcome of gathering. No relay candidate means
++// no path: the call fails with a reason instead of waiting for a connection that
++// cannot happen, and nothing re-tries it directly.
++func (c *Conn) gatheringComplete() {
++	c.mu.Lock()
++	c.relayUnavailable = c.relayCandidates == 0
++	unavailable, fn := c.relayUnavailable, c.onRelayUnavailable
++	c.mu.Unlock()
++	c.gatherOnce.Do(func() { close(c.gathered) })
++	if unavailable {
++		c.log.Warn(context.Background(), "No relay candidate gathered; the call has no path")
++		if fn != nil {
++			fn()
++		}
++	}
++}
++
+ func (c *Conn) emitJSON(v any) {
+ 	data, err := jsonMarshal(v)
+ 	if err != nil {
+@@ -644,41 +713,15 @@
  	}
  }
  
 -// iceServers builds the STUN/TURN server list from the call's reflector
 -// endpoints, plus public STUN fallbacks.
 -func iceServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
-+// iceGatherOptions is also exercised without the virtual-network override.
-+func (c *Conn) iceGatherOptions(conns []tg.PhoneConnectionClass) webrtc.ICEGatherOptions {
-+	if c.net != nil {
-+		// The existing virtual-network tests gather host candidates only.
-+		return webrtc.ICEGatherOptions{}
-+	}
-+	return webrtc.ICEGatherOptions{ICEServers: iceServers(conns, c.disablePublicSTUN)}
-+}
-+
-+// iceServers builds the STUN/TURN list from Telegram-issued endpoints and,
-+// unless explicitly disabled, the existing public STUN fallbacks.
-+func iceServers(conns []tg.PhoneConnectionClass, disablePublicSTUN bool) []webrtc.ICEServer {
- 	var servers []webrtc.ICEServer
- 	for _, conn := range conns {
- 		w, ok := conn.(*tg.PhoneConnectionWebrtc)
-@@ -674,10 +688,12 @@
- 			}
- 		}
- 	}
+-	var servers []webrtc.ICEServer
+-	for _, conn := range conns {
+-		w, ok := conn.(*tg.PhoneConnectionWebrtc)
+-		if !ok {
+-			continue
+-		}
+-		var hosts []string
+-		if w.IP != "" {
+-			hosts = append(hosts, w.IP)
+-		}
+-		if w.Ipv6 != "" {
+-			hosts = append(hosts, "["+w.Ipv6+"]")
+-		}
+-		for _, host := range hosts {
+-			addr := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(w.Port))
+-			if w.Turn {
+-				servers = append(servers, webrtc.ICEServer{
+-					URLs:       []string{"turn:" + addr + "?transport=udp"},
+-					Username:   w.Username,
+-					Credential: w.Password,
+-				})
+-			}
+-			if w.Stun {
+-				servers = append(servers, webrtc.ICEServer{URLs: []string{"stun:" + addr}})
+-			}
+-		}
+-	}
 -	servers = append(servers,
 -		webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
 -		webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}},
 -	)
-+	if !disablePublicSTUN {
-+		servers = append(servers,
-+			webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}},
-+			webrtc.ICEServer{URLs: []string{"stun:stun1.l.google.com:19302"}},
-+		)
+-	return servers
++// iceGatherOptions confines gathering to relay candidates. There is no mode that
++// gathers host or server-reflexive candidates: with relay-only ICE the local
++// address never reaches the peer, and the only cost is a call that refuses when
++// Telegram issues no relay.
++func (c *Conn) iceGatherOptions(servers []webrtc.ICEServer) webrtc.ICEGatherOptions {
++	return webrtc.ICEGatherOptions{
++		ICEServers:      servers,
++		ICEGatherPolicy: webrtc.ICETransportPolicyRelay,
 +	}
- 	return servers
  }
  
+ func randomSSRC() uint32 {
+--- a/doc.go
++++ b/doc.go
+@@ -7,8 +7,8 @@
+ //     (phone.requestCall / acceptCall / confirmCall), reflector/STUN/TURN
+ //     endpoint discovery and the encrypted control channel
+ //     (phone.sendSignalingData / updatePhoneCallSignalingData).
+-//   - Media, carried over a direct peer-to-peer ICE/DTLS/SRTP connection
+-//     negotiated through the signaling channel.
++//   - Media, carried over an ICE/DTLS/SRTP connection negotiated through the
++//     signaling channel, relayed through Telegram's own TURN endpoint.
+ //
+ // This package owns all of the signaling half and drives a
+ // [github.com/pion/webrtc/v4] transport for the media half. The media engine
+@@ -19,12 +19,20 @@
+ //
+ // # Connectivity
+ //
+-// The transport connects over direct ICE candidates (host and STUN/server-
+-// reflexive). Telegram also offers relay candidates served by its custom
+-// "reflector" protocol (tgcalls ReflectorPort), which is not RFC TURN; those
+-// are not implemented here and are skipped. Calls therefore require a usable
+-// direct path between the peers — they will not fall back to relay when both
+-// sides are behind restrictive NATs.
++// Calls are relay-only. The transport gathers relay candidates through the TURN
++// endpoints Telegram issues for the call and emits nothing else: no host
++// candidate and no server-reflexive candidate ever reaches the peer, so the
++// other participant never learns this machine's address. The peer's own direct
++// candidates are ignored for the same reason.
++//
++// A call with no usable relay endpoint is refused with [ErrNoRelay]. It is not
++// retried over a direct connection, because a direct path is exactly the
++// disclosure this package exists to prevent.
++//
++// Telegram also offers endpoints served by its custom "reflector" protocol
++// (tgcalls ReflectorPort), which is not RFC TURN. Those are counted and named in
++// the refusal but not used: an endpoint list with reflectors and no turn entry
++// has no path this package can take, and says so instead of dialling directly.
+ //
+ // # Signaling protocol
+ //
 --- a/helpers_test.go
 +++ b/helpers_test.go
-@@ -80,7 +80,7 @@
- 		},
- 		&tg.PhoneConnection{}, // non-webrtc, ignored
+@@ -71,32 +71,39 @@
  	}
--	servers := iceServers(conns)
-+	servers := iceServers(conns, false)
- 	var turn, stun, google bool
- 	for _, s := range servers {
- 		for _, u := range s.URLs {
---- a/options.go
-+++ b/options.go
-@@ -13,6 +13,9 @@
- 	Logger log.Logger
- 	// Random is the entropy source for DH exponents. Defaults to crypto/rand.
- 	Random io.Reader
-+	// DisablePublicSTUN omits the built-in public STUN fallback from 1:1
-+	// calls. Telegram-provided ICE endpoints are retained, even if empty.
-+	DisablePublicSTUN bool
  }
  
- func (o *Options) setDefaults() {
+-func TestICEServers(t *testing.T) {
++func TestRelayServers(t *testing.T) {
+ 	conns := []tg.PhoneConnectionClass{
+ 		&tg.PhoneConnectionWebrtc{
+ 			Turn: true, Stun: true,
+ 			IP: "1.2.3.4", Ipv6: "2001:db8::1", Port: 443,
+ 			Username: "u", Password: "p",
+ 		},
+-		&tg.PhoneConnection{}, // non-webrtc, ignored
++		&tg.PhoneConnection{}, // reflector, not usable here
++	}
++	servers := relayServers(conns)
++	if len(servers) != 2 {
++		t.Fatalf("servers = %#v; want one turn entry per address", servers)
+ 	}
+-	servers := iceServers(conns)
+-	var turn, stun, google bool
+ 	for _, s := range servers {
+-		for _, u := range s.URLs {
+-			switch {
+-			case len(u) > 5 && u[:5] == "turn:":
+-				turn = true
+-			case len(u) > 5 && u[:5] == "stun:" && s.Username == "":
+-				stun = true
+-			}
+-			if u == "stun:stun.l.google.com:19302" {
+-				google = true
+-			}
++		if len(s.URLs) != 1 || len(s.URLs[0]) < 5 || s.URLs[0][:5] != "turn:" {
++			t.Fatalf("relay server %#v is not a turn URL", s)
++		}
++		if s.Username != "u" || s.Credential != "p" {
++			t.Fatalf("relay server %#v lost its credentials", s)
+ 		}
+ 	}
+-	if !turn || !stun || !google {
+-		t.Fatalf("missing servers: turn=%v stun=%v google=%v (%d total)", turn, stun, google, len(servers))
++}
++
++// A STUN endpoint reflects the caller's address to whoever asked; with relay-only
++// ICE there is no server-reflexive candidate to discover, so it must never become
++// an ICE server even when Telegram issues one.
++func TestSTUNEndpointsAreNeverICEServers(t *testing.T) {
++	servers := relayServers([]tg.PhoneConnectionClass{
++		&tg.PhoneConnectionWebrtc{Stun: true, IP: "1.2.3.4", Port: 3478},
++		&tg.PhoneConnection{IP: "5.6.7.8", Port: 443, PeerTag: []byte{1, 2, 3, 4}},
++	})
++	if len(servers) != 0 {
++		t.Fatalf("servers = %#v; want none", servers)
+ 	}
+ }
+ 
+--- a/options.go
++++ b/options.go
+@@ -8,6 +8,11 @@
+ )
+ 
+ // Options configures a Client.
++//
++// There is no option that allows a direct media path. Relay-only is the only
++// policy this package implements: the local address is never offered to the
++// peer, and a call without a relay endpoint is refused instead of dialled
++// directly. See ErrNoRelay.
+ type Options struct {
+ 	// Logger is used for diagnostics. Defaults to a no-op logger.
+ 	Logger log.Logger
+--- a/protocol.go
++++ b/protocol.go
+@@ -24,9 +24,16 @@
+ )
+ 
+ // callProtocol builds the protocol descriptor advertised by the caller.
++//
++// udp_p2p is off and udp_reflector is on: Uno never takes a direct path, so it
++// does not claim it can, and it asks the server to hand it relay endpoints
++// instead. The reflector flag is a claim about Telegram's reflector protocol,
++// which this package does not implement - a call that comes back with reflector
++// endpoints and no turn endpoint is refused with ErrNoRelay rather than dialled
++// directly.
+ func callProtocol() tg.PhoneCallProtocol {
+ 	return tg.PhoneCallProtocol{
+-		UDPP2P:          true,
++		UDPP2P:          false,
+ 		UDPReflector:    true,
+ 		MinLayer:        minLayer,
+ 		MaxLayer:        maxLayer,
+--- a/protocol_test.go
++++ b/protocol_test.go
+@@ -9,8 +9,12 @@
+ 
+ func TestCallProtocol(t *testing.T) {
+ 	p := callProtocol()
+-	if !p.UDPP2P || !p.UDPReflector {
+-		t.Fatal("expected p2p and reflector enabled")
++	// Uno never takes a direct path, so it must not advertise one.
++	if p.UDPP2P {
++		t.Fatal("p2p advertised by a relay-only client")
++	}
++	if !p.UDPReflector {
++		t.Fatal("relay endpoints are requested with the reflector flag")
+ 	}
+ 	if p.MinLayer != minLayer || p.MaxLayer != maxLayer {
+ 		t.Fatalf("layers = %d/%d", p.MinLayer, p.MaxLayer)
+@@ -42,6 +46,9 @@
+ 	if len(p.LibraryVersions) == 0 {
+ 		t.Fatal("expected fallback to our versions")
+ 	}
++	if p.UDPP2P || !p.UDPReflector {
++		t.Fatal("accepting a call advertised a direct path")
++	}
+ }
+ 
+ func TestIntersect(t *testing.T) {

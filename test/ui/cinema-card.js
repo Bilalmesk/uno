@@ -6,7 +6,8 @@ const puppeteer = require('puppeteer-core');
 const preview = 'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAYCAIAAABBUIs9AAAAHUlEQVR4nGOQdNtCEDGMKhqUirZ4SxJEo4oGpSIAJe04QD3PIqIAAAAASUVORK5CYII=';
 const media = { kind: 'photo', w: 240, h: 480 };
 const cases = [
-  { id: 109, info: media },
+  { id: 109, info: media, flags: { out: true,
+    inline_buttons: JSON.stringify([[{ text: 'Details', url: 'https://example.org' }]]) } },
   { id: 108, info: media, flags: { noforwards: 'protected' } },
   { id: 107, info: media, flags: { ttl: true } },
   { id: 106, info: { ...media, grouped_id: '5001' } },
@@ -58,6 +59,7 @@ async function testPage(browser, lang, width) {
       'protected, expiring, grouped, missing, unknown-size, landscape and captionless photos must retain their old layout');
     assert.equal(await page.$eval(target + ' .body', el => el.textContent), caption);
     assert.equal(await page.$$eval(target + ' .meta', els => els.length), 1, 'preserve one timestamp');
+    assert.ok(await page.$(target + ' .inline-keyboard'), 'photo also carries a bot keyboard');
     await page.$eval(target, el => el.scrollIntoView({ block: 'center' }));
 
     async function geometry() {
@@ -70,6 +72,8 @@ async function testPage(browser, lang, width) {
         const layout = row.querySelector('.cinema-photo-layout');
         const image = row.querySelector('.shot img');
         const data = {
+          clock: box(row.querySelector('.shot-time')),
+          background: getComputedStyle(row.querySelector('.shot-time')).backgroundColor,
           card: box(card), shot: box(row.querySelector('.shot')), copy: box(row.querySelector('.cinema-photo-copy')),
           bubble: box(row.querySelector('.bubble')), reading: box(document.querySelector('#messages')),
           fit: getComputedStyle(image).objectFit, columns: getComputedStyle(layout).gridTemplateColumns,
@@ -78,12 +82,20 @@ async function testPage(browser, lang, width) {
         return data;
       });
     }
+    function checkClock(g) {
+      const end = lang === 'ar' ? g.clock.x - g.shot.x : g.shot.right - g.clock.right;
+      assert.ok(Math.abs(end - 8) < 1 && Math.abs(g.shot.bottom - g.clock.bottom - 6) < 1,
+        'one clock stays in the lower trailing corner of the photo');
+      assert.notEqual(g.background, 'rgba(0, 0, 0, 0)', 'outgoing clocks have a backing over the photo');
+    }
     function stacked(g) {
+      checkClock(g);
       assert.ok(g.copy.y >= g.shot.bottom - 1, 'caption stacks below the fully visible portrait');
       assert.ok(g.card.w < 640, 'stacked example really has under 640px of card space');
       assert.ok(Math.abs((g.shot.x + g.shot.w / 2) - (g.card.x + g.card.w / 2)) <= 1, 'stacked poster is centered');
     }
     function split(g) {
+      checkClock(g);
       assert.ok(g.card.w >= 640, 'split example really has at least 640px of card space');
       assert.ok(Math.abs(g.copy.y - g.shot.y) <= 1, 'caption sits beside the portrait');
       assert.ok(lang === 'ar' ? g.shot.x >= g.copy.right - 1 : g.copy.x >= g.shot.right - 1, 'poster follows inline-start');

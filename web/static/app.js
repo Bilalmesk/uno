@@ -517,6 +517,8 @@ const AR = {
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Streamer mode': 'وضع البثّ',
+  'Blur names, numbers and avatars on this device': 'تمويه الأسماء والأرقام والصور الرمزية على هذا الجهاز',
   'Active sessions': 'الجلسات النشطة',
   'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
   'Refresh': 'تحديث',
@@ -599,6 +601,7 @@ const AR = {
   'Any time': 'أي وقت', 'Last 7 days': 'آخر 7 أيام', 'Last 30 days': 'آخر 30 يومًا',
   'Unknown sender': 'مرسل غير معروف', 'No cached message matches those filters.': 'لا توجد رسالة مخزّنة تطابق هذه المرشّحات.',
   'From': 'من', 'User': 'مستخدم', 'Channel': 'قناة', 'Chat': 'محادثة',
+  'private chat': 'محادثة خاصة', 'channel': 'قناة', 'group': 'مجموعة',
   'Chat actions': 'إجراءات المحادثة',
   'Jump to the beginning': 'الانتقال إلى البداية',
   'Stopped at the oldest message loaded so far. Reload the chat to fetch older history.': 'توقّف عند أقدم رسالة محمّلة حتى الآن. أعد تحميل المحادثة لجلب السجل الأقدم.', 'Open chat': 'فتح المحادثة',
@@ -3634,10 +3637,14 @@ function renderDialogs() {
     changed.push({ item, html: `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1"${menuAttrs}>
       ${d.peer.key === savedMessagesKey() ? savedChatAvatarHTML() : avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
+        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}
+          <span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}</span>
+        </div>
+        <div class="row-bottom">
+          <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
+          ${badge}${archiveBtn}
+        </div>
       </div>
-      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>` });
   }
   if (!reuse) {
@@ -4518,7 +4525,7 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
-  copy_text: 'Copy text', copy_image: 'Copy image',
+  copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
@@ -4560,6 +4567,10 @@ function messageMenuActions(row, message) {
   // What this controls is what our menu offers. Content already rendered can be
   // captured another way, and none of this is a guarantee against that.
   if (message.noforwards !== 'protected') {
+    // A shot turns the conversation into a picture that leaves the app, so it
+    // sits behind the same answer as copying: offered unless the core has said
+    // this message is protected, and asked again when the picture is drawn.
+    actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
@@ -4575,6 +4586,10 @@ function messageMenuActions(row, message) {
   if (message.msg_id > 0 && message.msg_id <= 2147483647) {
     actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
   }
+  // Translation asks Telegram for this message's text in another language.
+  // Telegram already holds the message, so nothing new is disclosed to it; the
+  // service is the account's own and costs nothing per message.
+  if (typeof message.text === 'string' && message.text.trim()) actions.push('translate');
   // Details are facts the core already holds about this message, so the action
   // is offered for every message, including one this device only kept.
   actions.push('details');
@@ -4771,9 +4786,10 @@ function positionMessageMenu(menu, row, point, trigger) {
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
   const y = point?.y ?? bounds.bottom;
   const w = menu.offsetWidth, h = menu.offsetHeight;
+  const inset = popupTopInset();
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
 }
 
 // The action pill normally overlaps the top of its bubble. When that bubble
@@ -4935,6 +4951,8 @@ function bindMessageMenu() {
       const link = messageLinkFor(message);
       if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     }
+    if (action === 'translate') void translateMessage(message, target.row);
+    if (action === 'shot') void openMessageShot([message]);
     if (action === 'hide') void hideMessage(message, true);
     if (action === 'unhide') void hideMessage(message, false);
     if (action === 'delete') void deleteMessage(message.msg_id, true);
@@ -5046,6 +5064,21 @@ function bindVideoPreviewMenu(history) {
 
 // Place a popup menu at the pointer, or beside its trigger for keyboard
 // opens, inside the viewport. RTL menus align to the trigger's start edge.
+// Popups are drawn inside the window, and the window's title bar floats over the
+// top of the page: it is fixed, 34px tall, and above everything. A menu placed
+// at y=8 is behind it, so its first items cannot be clicked at all - which is
+// what a message menu tall enough to open upwards did as soon as it gained one
+// more entry. Both placers keep clear of the bar.
+function popupTopInset() {
+  const bar = document.getElementById('titlebar');
+  if (!bar || !bar.getClientRects().length) return 8;
+  const style = getComputedStyle(bar);
+  // Only a bar that overlays the page counts. One that takes part in the layout
+  // has already pushed the content below it.
+  if (style.position !== 'fixed' && style.position !== 'absolute') return 8;
+  return Math.max(8, Math.round(bar.getBoundingClientRect().bottom) + 4);
+}
+
 function placePopupMenu(menu, point, bounds) {
   menu.style.left = menu.style.top = '0px';
   const rtl = document.documentElement.dir === 'rtl';
@@ -5054,9 +5087,10 @@ function placePopupMenu(menu, point, bounds) {
   const y = point ? point.y : box.bottom;
   const w = menu.offsetWidth;
   const h = menu.offsetHeight;
+  const inset = popupTopInset();
   const top = y + h > window.innerHeight - 8 ? (point ? point.y : box.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
 }
 
 function focusMenuFirst(menu) {
@@ -6886,10 +6920,10 @@ function peerSubtitle(peer) {
   if (peer.kind === 'user') {
     const st = statusLabel(peer);
     if (st) return st;
-    return peer.username ? '@' + peer.username : (peer.phone || 'private chat');
+    return peer.username ? '@' + peer.username : (peer.phone || t('private chat'));
   }
-  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : 'channel';
-  return 'group';
+  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : t('channel');
+  return t('group');
 }
 
 function paintOutgoingCallControls(peer) {
@@ -8995,7 +9029,7 @@ function deletedMarkIcon() {
     + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
 }
 
-function bubbleContent(m) {
+function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   let html = '';
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
@@ -9148,7 +9182,7 @@ function bubbleContent(m) {
   }
   if (cinemaPhoto) html += '</div></div></div>';
   html += after;
-  if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
+  if (!timeOverlaid && !keyboard) html += bubbleTime(m);
   return html;
 }
 
@@ -10487,12 +10521,12 @@ function messageMarkup(m, ctx) {
         ${m.hidden ? `<span class="hidden-here-label">${esc(t('Hidden on this device'))}</span>` : ''}
         ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
-        ${bubbleContent(m)}
+        ${bubbleContent(m, keyboard)}
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
-        ${keyboard ? bubbleTime(m) : ''}
-        ${inlineKeyboardHTML(m)}
+        ${keyboard && m.media_kind !== 'photo' ? bubbleTime(m) : ''}
+        ${keyboard}
         ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
           ${msgActionButton('react', 'Add a reaction')}
           ${msgActionButton('reply', 'Reply')}
@@ -10675,7 +10709,7 @@ function appendDOM(msgs) {
   // reach the one just before them, or they belong to rows it has dropped.
   if (!msgs.length || state.memTo < state.messages.length - msgs.length) return false;
   const box = messageBox();
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const atBottom = nearHistoryEnd(box);
   const ctx = state.msgCtx || newMsgCtx();
   ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
@@ -10869,28 +10903,24 @@ function dropLastRow(id) {
   return true;
 }
 
-// The jump button belongs to the list, so it sits just above whatever is
-// actually below the list: a composer of any height, the join bar, the bot
-// Start card, or nothing at all. A fixed offset cannot know that, so a grown
-// composer covered the button and a hidden one let it float down over the bar
-// underneath - which is the button the reader saw near the profile bar.
-// Back to latest sits in the composer's own flow, so it no longer needs to be
-// positioned over the history. What it does need is the count of what is waiting
-// below it: the unread the chat row still carries for this conversation.
+// Mirror the conversation's unread count. A mention is a separate badge.
 function paintJumpCount() {
   const count = $('#jump-count');
   if (!count) return;
   const key = state.active;
   const row = key ? document.querySelector(`#chatlist .row[data-peer="${key.replace(/"/g, '')}"]`) : null;
-  const badge = row ? row.querySelector('.badge') : null;
+  const badge = row?.querySelector('.badge:not(.mention)');
   const text = badge ? badge.textContent.trim() : '';
   if (!text) { count.hidden = true; count.textContent = ''; return; }
   count.hidden = false;
   count.textContent = text;
 }
 
-function paintJumpOffset() {
-  paintJumpCount();
+// Use the same edge for paging and for the way back to the latest message.
+// The tighter 60px tolerance in renderMessages preserves the reader's anchor.
+const HISTORY_EDGE = 160;
+function nearHistoryEnd(box) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight < HISTORY_EDGE;
 }
 
 // The bubble says one thing: the newest message is not on screen. A landing
@@ -10903,14 +10933,14 @@ function jumpShouldShow() {
   if (!box) return false;
   if (box.querySelector('#chat-retry')) return true;
   if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) return true;
-  return box.scrollHeight - box.scrollTop - box.clientHeight >= 160;
+  return state.memTo < state.messages.length || !nearHistoryEnd(box);
 }
 
 function paintJumpVisibility() {
   const jump = $('#jump');
   if (!jump) return;
   jump.hidden = !jumpShouldShow();
-  if (!jump.hidden) paintJumpOffset();
+  if (!jump.hidden) paintJumpCount();
 }
 
 function scrollToLatest() {
@@ -10959,7 +10989,7 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   $('#search-latest').hidden = !!unreadJump || !!linkedPost;
   paintContextStrip();
   paintChannelFinalRead();
-  paintJumpOffset();
+  paintJumpCount();
 }
 
 function linkedPostCurrent(view) {
@@ -11811,7 +11841,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       // exactly where the bubble would otherwise stay hidden.
       if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) {
         $('#jump').hidden = false;
-        paintJumpOffset();
+        paintJumpCount();
       }
     }
     return false;
@@ -12046,7 +12076,7 @@ async function loadNewer() {
     applyPageReplies(key, data);
     if (newer.length) {
       const box = $('#messages');
-      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+      const atBottom = nearHistoryEnd(box);
       state.messages = state.messages.concat(newer);
       pruneReplyPreviews(scope, state.messages);
       appendDOM(newer);
@@ -12084,7 +12114,7 @@ function appendMessage(msg, edited = false) {
     $('#bot-intro')?.remove();
   }
   const box = $('#messages');
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const atBottom = nearHistoryEnd(box);
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
@@ -12104,10 +12134,10 @@ function appendMessage(msg, edited = false) {
       state.messages.push(msg);
       // The window is not at the newest message when the reader is up in the
       // history: the bubble is drawn when they come back down to it.
-      appendDOM([msg]);
+      if (appendDOM([msg]) && atBottom && !jumpingHistory) box.scrollTop = box.scrollHeight;
     }
   }
-  if (!atBottom) { $('#jump').hidden = false; paintJumpOffset(); }
+  if (!atBottom || state.memTo < state.messages.length) paintJumpVisibility();
 }
 
 /* ---------- first conversation with a bot ---------- */
@@ -14246,6 +14276,50 @@ Object.assign(AR, {
   'Waiting for the core… (try {n})': 'في انتظار النواة… (المحاولة {n})',
   'Change TMDB match': 'تغيير مطابقة TMDB',
   'Find on TMDB': 'ابحث في TMDB',
+});
+// The translator's own words. Arabic proposed in the same voice as the rest of
+// the table.
+Object.assign(AR, {
+  'Translate': 'ترجمة',
+  'Translated into {language}': 'مترجمة إلى {language}',
+  'Show original': 'إظهار الأصل',
+  'Translate into': 'الترجمة إلى',
+  'Needs a key: {providers}': 'تحتاج مفتاحًا: {providers}',
+  'There is no text in this message to translate.': 'لا يوجد نص في هذه الرسالة لترجمته.',
+  'Could not translate this message.': 'تعذّرت ترجمة هذه الرسالة.',
+  'Arabic': 'العربية',
+  'English': 'الإنجليزية',
+  'French': 'الفرنسية',
+  'German': 'الألمانية',
+  'Spanish': 'الإسبانية',
+  'Russian': 'الروسية',
+  'Turkish': 'التركية',
+});
+
+// The message shot's own words: the window, its options, and what it says when
+// there is nothing to draw or the picture is still being made. Arabic proposed
+// in the same voice as the rest of the table.
+Object.assign(AR, {
+  'Message shot': 'لقطة للرسالة',
+  'Shot preview': 'معاينة اللقطة',
+  'Shot options': 'خيارات اللقطة',
+  'There is nothing to draw.': 'لا يوجد ما يُرسم.',
+  'The shot is still being drawn.': 'ما زالت اللقطة قيد الرسم.',
+  'Shot saved.': 'حُفظت اللقطة.',
+  '{count} messages': '{count} رسالة',
+  'Background': 'الخلفية',
+  'Date': 'التاريخ',
+  'Reactions': 'التفاعلات',
+  'Chat header': 'ترويسة المحادثة',
+  'Colourful replies': 'أسماء ملوّنة',
+  'Reveal spoilers': 'إظهار المحتوى المخفي',
+  'Theme': 'السمة',
+  'App theme': 'سمة التطبيق',
+  'Light': 'فاتح',
+  'Dark': 'داكن',
+  'Custom accent': 'لون مخصّص',
+  'Accent colour': 'اللون المميّز',
+  'Animation': 'صورة متحركة',
 });
 
 function everywhereSnapshotCurrent(view) {
@@ -18982,6 +19056,95 @@ function copyDataImage(src) {
 }
 
 
+/* ---------- translation ---------- */
+
+let translator = null;
+
+function bindTranslate() {
+  if (!window.createTranslate) return;
+  translator = window.createTranslate({ t, toast, profileKey, api });
+}
+
+// translateMessage paints the translation over the message and puts the original
+// back on the next press; the message itself is never changed.
+async function translateMessage(message, row) {
+  if (!translator || !row) return;
+  await translator.toggle(message, row);
+}
+
+/* ---------- message shot ---------- */
+
+let messageShot = null;
+
+function bindMessageShot() {
+  if (!window.createMessageShot) return;
+  messageShot = window.createMessageShot({ t, toast, profileKey, locale: dateLocale });
+  messageShot.bind();
+}
+
+// shotPhoto fetches the picture a shot draws, and only when the core has said
+// this message may leave the app. A refusal is not an error: the shot then
+// carries the message's own label instead of its picture, which is what the
+// menu promised by offering the action at all.
+async function shotPhoto(message, allowed) {
+  if (!allowed || message.media_kind !== 'photo') return null;
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return await createImageBitmap(new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' }));
+  } catch (err) {
+    return null;
+  }
+}
+
+// shotSpoilers reads the hidden offsets the core kept with the message. A
+// message with none is drawn as it reads.
+function shotSpoilers(message) {
+  if (typeof message.entities !== 'string' || !message.entities) return [];
+  let parsed = null;
+  try { parsed = JSON.parse(message.entities); } catch (err) { return []; }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((e) => e && e.t === 'spoiler' && Number.isInteger(e.o) && Number.isInteger(e.l))
+    .map((e) => ({ o: e.o, l: e.l }));
+}
+
+function shotReplyText(message) {
+  const quoted = state.messages.find((m) => m.msg_id === message.reply_to && m.peer_key === message.peer_key);
+  return quoted && typeof quoted.text === 'string' ? quoted.text.trim() : '';
+}
+
+// openMessageShot draws the chosen messages as one picture. The words are the
+// reader's own screen, so they are drawn; a picture is fetched only when the
+// core allows it, because that is the part that leaves the app as bytes.
+async function openMessageShot(chosen) {
+  if (!messageShot || !chosen || !chosen.length) return;
+  const peer = peerOf(state.active);
+  const states = await messageProtections(state.active, chosen);
+  const messages = [];
+  for (const m of chosen) {
+    const reply = shotReplyText(m);
+    messages.push({
+      id: m.msg_id,
+      out: m.out === true,
+      sender: m.out === true ? t('You') : (peerTitle(peerOf(m.sender_key)) || peerTitle(peer) || ''),
+      ts: m.ts,
+      text: m.text || '',
+      media: m.media_kind || '',
+      reactions: typeof m.reactions === 'string' ? m.reactions : '',
+      spoilers: shotSpoilers(m),
+      reply: reply ? { text: reply } : null,
+      photo: await shotPhoto(m, states.get(m.msg_id) === 'allowed'),
+    });
+  }
+  messageShot.open({ title: peerTitle(peer) || t('Saved Messages'), messages });
+}
+
 function bindSurfaceMenu() {
   const menu = $('#surface-menu');
   if (!menu) return;
@@ -19948,6 +20111,8 @@ function bindSharedMedia() {
 
 function bindApp() {
   bindSharedMedia();
+  bindTranslate();
+  bindMessageShot();
   unoUpdates.bind();
   bindPeerProfile();
   bindStories();
@@ -20205,12 +20370,12 @@ function bindApp() {
       composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
     }
     renderComposerMirror();
-    paintJumpOffset();
+    paintJumpCount();
   });
   // The textarea also grows by itself when a line wraps or the draft gets a
   // line longer; watching its box covers that, the window and the pane alike.
   if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => { renderComposerMirror(); paintJumpOffset(); }).observe(composer);
+    new ResizeObserver(() => { renderComposerMirror(); paintJumpCount(); }).observe(composer);
   }
   // A click on the list must not take focus out of the composer first, or the
   // caret is gone by the time the click lands.
@@ -20505,6 +20670,18 @@ function bindApp() {
     const ids = state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).map(m => m.msg_id);
     if (!ids.length || !scope) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
+    if (act === 'shot') {
+      const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
+      if (!chosen.length) { toast(t('Select a message first'), true); return; }
+      // One answer for the whole selection, for the same reason a copy asks
+      // once: the shot is one picture, and a member the core refuses cannot be
+      // quietly left out of it.
+      const verdict = await selectionExportVerdict(peer, chosen);
+      if (!current()) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      await openMessageShot(chosen);
+      return;
+    }
     if (act === 'copy') {
       const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
       const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');
@@ -20659,13 +20836,12 @@ function bindApp() {
       $('#jump').hidden = true; scanVisibleUnread(); return;
     }
     const box = $('#messages');
-    if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
-    if (box.scrollTop < 120) loadOlder();
+    if (box.scrollTop < HISTORY_EDGE) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.
     // Explicit Latest uses its own bounded render below.
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
+    if (state.memTo < state.messages.length && nearHistoryEnd(box)) {
       const anchors = visibleMessageAnchors(box);
       appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
       restoreMessageAnchor(box, anchors);
@@ -20679,19 +20855,25 @@ function bindApp() {
     // paintJumpVisibility, which asks jumpShouldShow() rather than the scroll
     // position alone.
     const memoryEnd = state.memTo >= state.messages.length;
-    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
+    if (memoryEnd && nearHistoryEnd(box)) void loadNewer();
     paintJumpVisibility();
     scanVisibleUnread();
   });
-  // The list ends at the composer's top edge, so it is told how tall the
-  // composer is: its own bottom padding is that height plus the gap, and the
-  // padding is inside the scroller, so it paints nothing.
-  const composerEl = document.querySelector('.composer');
-  const messagesEl = $('#messages');
-  if (composerEl && messagesEl && typeof ResizeObserver === 'function') {
-    const setComposerSpace = () => messagesEl.style.setProperty('--composer-h', composerEl.offsetHeight + 'px');
-    new ResizeObserver(setComposerSpace).observe(composerEl);
-    setComposerSpace();
+  // Keep the last message visible when a draft grows or a reply opens. A
+  // reader scrolling history keeps their position, including an unread jump.
+  if (typeof ResizeObserver === 'function') {
+    let previousHeight = 0;
+    new ResizeObserver(() => {
+      const height = historyBox.clientHeight;
+      const shrink = previousHeight - height;
+      previousHeight = height;
+      if (!height || !state.active || state.searchTarget) return;
+      if (shrink > 0 && state.memTo >= state.messages.length &&
+          historyBox.scrollHeight - historyBox.scrollTop - height <= shrink + 1) {
+        historyBox.scrollTop = historyBox.scrollHeight;
+      }
+      paintJumpVisibility();
+    }).observe(historyBox);
   }
   $('#jump').addEventListener('click', () => {
     // Leaving an unread landing is an explicit exit to the newest messages, the
@@ -20969,18 +21151,41 @@ function bindApp() {
   const streamerMode = $('#streamer-mode');
   // A local look only: the blur is a CSS class on the root element, chosen
   // here and remembered per profile. Off until asked for.
+  //
+  // Three ways reach this one setting - the Appearance switch, the sidebar
+  // switch and the tray menu - so all three go through applyStreamerMode: the
+  // checkbox, the sidebar's own switch, the root attribute and the stored
+  // choice cannot then disagree about whether it is on.
   let streamer = false;
   try { streamer = localStorage.getItem(profileKey('uno-streamer-mode')) === '1'; } catch (e) { /* default off */ }
-  streamerMode.checked = streamer;
-  document.documentElement.toggleAttribute('data-streamer', streamer);
-  streamerMode.addEventListener('change', () => {
-    document.documentElement.toggleAttribute('data-streamer', streamerMode.checked);
+  function applyStreamerMode(on, fromUser) {
+    document.documentElement.toggleAttribute('data-streamer', on);
+    if (streamerMode) streamerMode.checked = on;
+    const side = $('#sidebar-streamer');
+    if (side) side.setAttribute('aria-checked', String(on));
+    if (!fromUser) return;
     hideChatHover();
     renderDialogs();
     try {
-      localStorage.setItem(profileKey('uno-streamer-mode'), streamerMode.checked ? '1' : '0');
+      localStorage.setItem(profileKey('uno-streamer-mode'), on ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
-  });
+  }
+  applyStreamerMode(streamer, false);
+  if (streamerMode) streamerMode.addEventListener('change', () => applyStreamerMode(streamerMode.checked, true));
+  const sidebarStreamer = $('#sidebar-streamer');
+  if (sidebarStreamer) {
+    sidebarStreamer.addEventListener('click', () => {
+      applyStreamerMode(!document.documentElement.hasAttribute('data-streamer'), true);
+    });
+  }
+  // The tray menu is a document of its own and cannot read this page's state. It
+  // asks the shell to run this, and this answers with the state it left behind,
+  // so the menu never has to claim a state it cannot see.
+  window.__unoToggleStreamer = () => {
+    const on = !document.documentElement.hasAttribute('data-streamer');
+    applyStreamerMode(on, true);
+    return on;
+  };
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.

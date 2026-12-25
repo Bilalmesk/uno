@@ -515,6 +515,12 @@ const AR = {
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Reset settings': 'إعادة ضبط الإعدادات',
+  'Put every preference on this device back to its default: the theme and the looks, the message sizes, the privacy switches and the keep switches. Your chats, files, drafts and sign-in are not touched.': 'أعد كل تفضيل على هذا الجهاز إلى وضعه الافتراضي: المظهر والسمات، وأحجام الرسائل، ومفاتيح الخصوصية، ومفاتيح الاحتفاظ. لا تُمسّ محادثاتك وملفاتك ومسوّداتك وتسجيل الدخول.',
+  'Reset every preference on this device back to its default? Your chats, files, drafts and sign-in are not touched.': 'هل تريد إعادة كل تفضيل على هذا الجهاز إلى وضعه الافتراضي؟ لا تُمسّ محادثاتك وملفاتك ومسوّداتك وتسجيل الدخول.',
+  'Resetting…': 'جارٍ إعادة الضبط…',
+  'Settings reset. Reloading…': 'أُعيد ضبط الإعدادات. جارٍ إعادة التحميل…',
+  'Uno could not reset every setting. The ones it reached are back to their defaults.': 'تعذّر على أونو إعادة ضبط كل الإعدادات. ما وصل إليه منها عاد إلى وضعه الافتراضي.',
   'Active sessions': 'الجلسات النشطة',
   'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
   'Refresh': 'تحديث',
@@ -20617,6 +20623,44 @@ function bindApp() {
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
+  // Reset settings: this profile's preferences, and nothing else. The list is
+  // written out rather than "everything under uno-" so a future key that holds
+  // something other than a preference cannot be swept up by a button nobody
+  // re-reads. The server-side switches are put back through their own routes,
+  // which is the same path their own switches use.
+  const resetSettings = $('#reset-settings');
+  if (resetSettings) {
+    resetSettings.addEventListener('click', async () => {
+      const status = $('#reset-settings-status');
+      if (!confirm(t('Reset every preference on this device back to its default? Your chats, files, drafts and sign-in are not touched.'))) return;
+      resetSettings.disabled = true;
+      status.textContent = t('Resetting…');
+      try {
+        for (const [path, body] of [
+          ['/api/keep', { keep_deleted: false, keep_edits: false }],
+          ['/api/ghost', { hide_online: false, hide_read: false, hide_typing: false }],
+          ['/api/premium', { enabled: false }],
+        ]) {
+          await api(path, { method: 'POST', body: JSON.stringify(body) });
+        }
+        const local = [
+          'uno-theme', 'uno-theme-followed-default', 'uno-lang', 'uno-message-font',
+          'uno-message-size', 'uno-show-peer-id', 'uno-streamer-mode', 'uno-wide-messages',
+          'uno-sidebar-width', 'uno-folder-position', 'uno-voice-waves',
+          'uno-message-seconds', 'uno-filter-zalgo', 'uno-no-stories',
+          'uno-bubble-radius', 'uno-no-tails', 'uno-translucent-deleted',
+        ];
+        for (const key of local) {
+          try { localStorage.removeItem(profileKey(key)); } catch (e) { /* nothing to remove */ }
+        }
+        status.textContent = t('Settings reset. Reloading…');
+        location.reload();
+      } catch (err) {
+        resetSettings.disabled = false;
+        status.textContent = t('Uno could not reset every setting. The ones it reached are back to their defaults.');
+      }
+    });
+  }
   $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;

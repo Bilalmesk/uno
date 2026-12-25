@@ -28,9 +28,9 @@ func TestCanPostFromTheChannelsRights(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name   string
+		name    string
 		channel tg.Channel
-		want   store.CanPost
+		want    store.CanPost
 	}{
 		{
 			name:    "the creator posts in a broadcast channel",

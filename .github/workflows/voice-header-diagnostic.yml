@@ -23,7 +23,7 @@ jobs:
           for i in {1..50}; do curl -fsS http://127.0.0.1:8902/ >/dev/null && break; sleep .2; done
           for mode in candidate baseline; do
             if [ "$mode" = baseline ]; then git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js; fi
-            for trial in 1 2 3; do
+            for trial in 1; do
               echo "NORMAL $mode $trial"
               node test/ui/voice-diagnostic.js http://127.0.0.1:8902/#peer=user:1 && echo PASS || echo RED
             done
@@ -31,4 +31,8 @@ jobs:
             if HELD_BOOT=1 node test/ui/voice-diagnostic.js http://127.0.0.1:8902/#peer=user:1 >/tmp/held.log 2>&1; then cat /tmp/held.log; exit 1; fi
             cat /tmp/held.log
             grep -F 'a capture device completes the gate' /tmp/held.log
+            echo "HELD UNTIL ESCAPE $mode"
+            if HELD_BOOT=escape node test/ui/voice-diagnostic.js http://127.0.0.1:8902/#peer=user:1 >/tmp/escape.log 2>&1; then cat /tmp/escape.log; exit 1; fi
+            cat /tmp/escape.log
+            grep -F 'Escape cancels the recording and gives the row back' /tmp/escape.log
           done

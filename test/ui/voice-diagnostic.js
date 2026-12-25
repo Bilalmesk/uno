@@ -37,7 +37,7 @@ const puppeteer = require('puppeteer-core');
         window.__deviceLog.push(['enumerate-resolve',id,performance.now(),value.map(d=>d.kind)]);
         return value;
       };
-    }, process.env.HELD_BOOT === '1');
+    }, Boolean(process.env.HELD_BOOT));
     await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
     await page.waitForSelector('#composer');
 
@@ -154,6 +154,10 @@ const puppeteer = require('puppeteer-core');
     await new Promise((r) => setTimeout(r, 1300));
     const ticked = (await row()).time;
     assert.match(ticked, /^0:0[1-9]$/, `the timer counts up (${ticked})`);
+    if (process.env.HELD_BOOT === 'escape') {
+      await page.evaluate(() => window.__releaseBootProbe());
+      await diagnose('old boot resolves during recording');
+    }
     await page.keyboard.press('Escape');
     const afterCancel = await row();
     await diagnose('after escape');

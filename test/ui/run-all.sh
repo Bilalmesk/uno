@@ -578,6 +578,10 @@ run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
+# Self-contained: the message shot. The action, the window, every option and
+# every theme, read back from the canvas the window is showing rather than
+# from a flag, because the canvas is the picture that gets sent.
+run node test/ui/message-shot.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/message-tools.js
 # Self-contained: emoji shortcodes in the composer, including the three colons

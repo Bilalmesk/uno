@@ -1,0 +1,198 @@
+/* The message shot window. Scoped to #message-shot: the page already uses
+   `.shot` for the picture a message row draws, and a shared name there would
+   reach into the conversation. */
+
+#message-shot {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, .55);
+}
+
+#message-shot[hidden] {
+  display: none;
+}
+
+#message-shot .mshot-card {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  max-height: min(88vh, 900px);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .45);
+  overflow: hidden;
+}
+
+#message-shot .mshot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line, rgba(127, 127, 127, .22));
+}
+
+#message-shot .mshot-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+#message-shot .mshot-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+#message-shot .mshot-close:hover {
+  background: var(--hover, rgba(127, 127, 127, .16));
+  color: var(--text);
+}
+
+#message-shot .mshot-close svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+}
+
+#message-shot .mshot-preview {
+  /* The picture is its own layout: centred in an Arabic window too, rather than
+     pinned to whichever edge the scroll origin happens to be on. */
+  direction: ltr;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background: var(--bg);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+#message-shot .mshot-preview canvas {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .28);
+}
+
+#message-shot .mshot-prefs {
+  border-top: 1px solid var(--line, rgba(127, 127, 127, .22));
+  padding: 0 16px;
+}
+
+#message-shot .mshot-prefs > summary {
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+#message-shot .mshot-prefs > summary::-webkit-details-marker {
+  display: none;
+}
+
+#message-shot .mshot-prefs > summary::after {
+  content: '▾';
+  float: inline-end;
+  transition: transform .15s ease;
+}
+
+#message-shot .mshot-prefs[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+#message-shot .mshot-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px 16px;
+  padding-bottom: 12px;
+}
+
+#message-shot .mshot-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+#message-shot .mshot-options input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+#message-shot .mshot-options select,
+#message-shot .mshot-options input[type="color"] {
+  border: 1px solid var(--line, rgba(127, 127, 127, .3));
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  padding: 4px 6px;
+}
+
+#message-shot .mshot-options input[type="color"] {
+  width: 44px;
+  height: 28px;
+  padding: 2px;
+}
+
+#message-shot .mshot-options input[type="color"]:disabled {
+  opacity: .45;
+}
+
+#message-shot .mshot-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line, rgba(127, 127, 127, .22));
+}
+
+#message-shot .mshot-actions button {
+  min-width: 96px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#message-shot .mshot-actions button.secondary {
+  background: transparent;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line, rgba(127, 127, 127, .3));
+}
+
+#message-shot .mshot-actions button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #message-shot .mshot-prefs > summary::after {
+    transition: none;
+  }
+}

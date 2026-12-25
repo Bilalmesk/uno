@@ -12,6 +12,8 @@
 <link rel="stylesheet" href="/app.css" />
 <link rel="stylesheet" href="/window-close.css" />
 <link rel="stylesheet" href="/shared-media.css" />
+<link rel="stylesheet" href="/translate.css" />
+<link rel="stylesheet" href="/message-shot.css" />
 <link rel="stylesheet" href="/shell-layout.css" />
   <!-- The scripts are deferred and in the head so the browser starts fetching
        them while it is still parsing the page, and runs them in this order once
@@ -19,6 +21,8 @@
        and the first painted chat list waited for the round trip. Order is the
        dependency order and does not change. -->
   <script src="/shared-media.js" defer></script>
+  <script src="/translate.js" defer></script>
+  <script src="/message-shot.js" defer></script>
   <script src="/window-close.js" defer></script>
   <script src="/updates.js" defer></script>
   <script src="/app.js" defer></script>
@@ -146,6 +150,12 @@
       </div>
       <div class="folder-list" id="folders" role="group" aria-label="Chat folders"></div>
       <div class="sidebar-spacer"></div>
+      <!-- The same setting Appearance has, reachable without opening Settings.
+           A switch, not a button that looks like one: it reports its state. -->
+      <button class="sidebar-row sidebar-streamer" id="sidebar-streamer" type="button" role="switch" aria-checked="false" title="Streamer mode" aria-label="Streamer mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
+        <span class="sidebar-label">Streamer mode</span>
+      </button>
       <button class="sidebar-row sidebar-settings" id="btn-settings" type="button" title="Settings" aria-haspopup="dialog" aria-controls="settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="sidebar-label">Settings</span>
@@ -400,6 +410,9 @@
             <button type="button" data-sel="forward" aria-label="Forward" title="Forward" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 6 6-6 6v-4c-4.5 0-7 1.5-10 5 1-5.5 4.5-9 10-9z"/></svg><span>Forward</span>
             </button>
+            <button type="button" data-sel="shot" aria-label="Message shot" title="Message shot" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4.4-4.4 3 3L16 12l3 3"/></svg><span>Message shot</span>
+            </button>
             <button type="button" data-sel="copy" aria-label="Copy" title="Copy" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>Copy</span>
             </button>
@@ -433,6 +446,47 @@
       </aside>
     </section>
   </main>
+
+  <!-- The message shot: the chosen messages drawn as one picture. The canvas is
+       the picture itself rather than a picture of it, so what is copied or saved
+       is exactly what the preview shows. -->
+  <div id="message-shot" role="dialog" aria-modal="true" aria-labelledby="message-shot-title" hidden>
+    <div class="mshot-card">
+      <header class="mshot-head">
+        <h2 id="message-shot-title">Message shot</h2>
+        <button type="button" class="mshot-close" id="message-shot-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="mshot-preview" id="message-shot-preview">
+        <canvas id="message-shot-canvas" role="img"></canvas>
+      </div>
+      <details class="mshot-prefs" id="message-shot-prefs">
+        <summary>Shot options</summary>
+        <div class="mshot-options">
+          <label><input type="checkbox" data-shot-option="background" /> Background</label>
+          <label><input type="checkbox" data-shot-option="date" /> Date</label>
+          <label><input type="checkbox" data-shot-option="reactions" /> Reactions</label>
+          <label><input type="checkbox" data-shot-option="header" /> Chat header</label>
+          <label><input type="checkbox" data-shot-option="colourful" /> Colourful replies</label>
+          <label><input type="checkbox" data-shot-option="spoilers" /> Reveal spoilers</label>
+          <label>Theme
+            <select data-shot-theme>
+              <option value="app">App theme</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+              <option value="custom">Custom accent</option>
+            </select>
+          </label>
+          <label>Accent colour <input type="color" data-shot-accent value="#8774e1" /></label>
+        </div>
+      </details>
+      <footer class="mshot-actions">
+        <button type="button" class="secondary" id="message-shot-copy">Copy</button>
+        <button type="button" id="message-shot-save">Save</button>
+      </footer>
+    </div>
+  </div>
 
   <div class="chat-row-menu" id="surface-menu" role="menu" aria-label="Actions" hidden></div>
   <div class="chat-row-menu" id="chat-row-menu" role="menu" aria-label="Chat actions" hidden>

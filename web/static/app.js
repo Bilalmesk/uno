@@ -223,7 +223,7 @@ const AR = {
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
-  'Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. يستطيع خادم الترحيل أن يرى بمن تتصل ومتى.',
+  'Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. ويمكن لتيليجرام أن ترى بمن تتصل ومتى.',
   'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
   'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
@@ -3187,10 +3187,8 @@ function syncSelectionRow(row) {
   const check = $('.select-check', row);
   const id = Number(row.dataset.id);
   const selected = Boolean(check && state.selectMode && state.selection.has(id));
-  row.classList.toggle('selected', selected);
-  // The row may have been drawn before entering selection, so keep the
-  // cursor marker in sync with the same check that owns selection semantics.
   row.classList.toggle('selectable', Boolean(check && state.selectMode));
+  row.classList.toggle('selected', selected);
   $('.bubble', row).inert = state.selectMode;
   if (!check) return;
   check.hidden = !state.selectMode;
@@ -5827,14 +5825,18 @@ function callPhase(payload) {
   else toast(t('Call ended'));
 }
 
-function showOutgoingCall(video) {
+function showOutgoingCall(video, options = {}) {
   const peer = peerOf(state.active);
   if (outgoingCall || !chatHeaderMenuModel() || !callablePeer(peer) ||
       $('#btn-peer-profile').dataset.peer !== peer.key) return;
   outgoingCall = { peer: peer.key, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, video };
   $('#call-kind').textContent = t(video ? 'Video call' : 'Voice call');
-  $('#call-person').textContent = peerTitle(peer, t('Unnamed'));
-  $('#call-status').textContent = t('Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.');
+  // The profile can hand over the live name it shows; the header hands nothing
+  // and keeps the dialog's title. Either way the confirmation names a person,
+  // and the routing identity stays the chat's own.
+  const name = typeof options.name === 'string' && options.name.trim() ? options.name : peerTitle(peer, t('Unnamed'));
+  $('#call-person').textContent = name;
+  $('#call-status').textContent = t('Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.');
   $('#call-stage').hidden = $('#call-mute').hidden = $('#call-camera').hidden = true;
   $('#call-start').hidden = false;
   $('#call-end').textContent = t('Cancel');
@@ -5935,6 +5937,21 @@ function bindOutgoingCalls() {
     });
   }
   $('#call-end').addEventListener('click', () => endOutgoingCall());
+  for (const [id, video] of [['#peer-profile-voice', false], ['#peer-profile-video', true]]) {
+    $(id).addEventListener('click', event => {
+      // Only a real press opens a call: a script that clicks this button is not
+      // a person asking to ring someone.
+      if (!event.isTrusted) return;
+      const view = peerProfileView;
+      const dialog = $('#peer-profile');
+      if (!view || !dialog.open || !peerProfileCurrent(view) || !callablePeer(peerOf(view.peer))) return;
+      const name = view.name;
+      // The confirmation replaces the profile, so the person sees one dialog
+      // and it is the one that asks before anything is sent.
+      closePeerProfile();
+      showOutgoingCall(video, { name });
+    });
+  }
   $('#call-start').addEventListener('click', e => { if (e.isTrusted) void startOutgoingCall(outgoingCall); });
   for (const camera of [false, true]) {
     const button = $(camera ? '#call-camera' : '#call-mute');
@@ -7091,14 +7108,42 @@ function peerSubtitle(peer) {
     if (st) return st;
     return peer.username ? '@' + peer.username : (peer.phone || t('private chat'));
   }
-  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : t('channel');
-  return t('group');
+  // A count outranks the username, the way Telegram's own header does: how
+  // many people are here is the fact a person wants, and a channel that never
+  // said falls back to the word rather than drawing "0 subscribers".
+  const count = Number(peer.members) > 0 ? Number(peer.members).toLocaleString(dateLocale()) : 0;
+  if (peer.kind === 'channel') {
+    if (count) {
+      return (peer.group ? t('{n} members') : t('{n} subscribers')).replace('{n}', count);
+    }
+    return peer.username ? '@' + peer.username : t('channel');
+  }
+  return count ? t('{n} members').replace('{n}', count) : t('group');
 }
 
 function paintOutgoingCallControls(peer) {
   const canCall = callablePeer(peer);
   $('#btn-voice-call').hidden = $('#btn-video-call').hidden = !canCall;
   if (outgoingCall && (!canCall || outgoingCall.peer !== peer.key)) endOutgoingCall();
+  // A profile can be open while the capability changes under it, so its call
+  // row is repainted here too rather than only when the profile is drawn.
+  paintPeerProfileCalls();
+}
+
+// The profile's two call actions. They share the header's confirmation and its
+// capability hold: a missing, false or malformed outgoing_calls hides both,
+// because the hold is a privacy decision rather than a permission prompt.
+function paintPeerProfileCalls() {
+  const box = $('#peer-profile-calls');
+  if (!box) return;
+  const view = peerProfileView;
+  const profile = view?.profile;
+  const live = profile?.live === true && profile.kind !== 'deleted';
+  const canCall = Boolean(view) && live && callablePeer(peerOf(view.peer));
+  box.hidden = !canCall;
+  if (!canCall) return;
+  $('#peer-profile-voice').textContent = t('Voice call');
+  $('#peer-profile-video').textContent = t('Video call');
 }
 
 function renderChatHead(peer) {
@@ -7256,6 +7301,8 @@ function paintPeerProfile(profile, view, status = '') {
   const placeholder = profile.live !== true && userKey && suppliedName === 'User ' + userKey[1];
   const name = deleted ? t(peerProfileTypes.deleted) : suppliedName && !placeholder ? suppliedName : t('Unnamed');
   $('#peer-profile-name').textContent = name;
+  view.profile = profile;
+  view.name = name;
   const relationship = kind === 'user' && profile.contact === true
     ? (profile.mutual === true ? 'Mutual contact' : 'Telegram contact') : peerProfileTypes[kind];
   $('#peer-profile-kind').textContent = (deleted ? '' : t(relationship)) +
@@ -7297,6 +7344,15 @@ function paintPeerProfile(profile, view, status = '') {
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
         add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));
+        // The header draws the same count from the peer, and the profile is the
+        // freshest word on it: a chat opened before Telegram said how many people
+        // are in it takes the number as soon as the reader looks at the profile.
+        // No request of its own - the profile answer is already in hand.
+        const shown = state.peers[view.peer];
+        if (profile.member_count > 0 && shown && shown.members !== profile.member_count) {
+          shown.members = profile.member_count;
+          if (state.active === view.peer) $('#chat-sub').textContent = peerSubtitle(shown);
+        }
       }
       if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
         add('Online now', fmt.format(profile.online_count));
@@ -7318,6 +7374,7 @@ function paintPeerProfile(profile, view, status = '') {
   rows.hidden = !rows.childElementCount;
   $('#peer-profile-status').textContent = status ? t(status) : '';
   paintPeerProfileActions(profile, view, kind, deleted);
+  paintPeerProfileCalls();
   const gifts = $('#peer-profile-gifts');
   const eligible = profile.live === true && (
     (kind === 'user' && view.peer.startsWith('user:')) ||
@@ -7407,6 +7464,7 @@ function closePeerProfile() {
   $('#peer-profile-status').replaceChildren();
   $('#peer-profile-blocked').hidden = true;
   $('#peer-profile-actions').hidden = true;
+  $('#peer-profile-calls').hidden = true;
   stopProfileForm('contact');
   stopProfileForm('report');
   resetProfileGiftPreview($('#peer-profile-gifts'));
@@ -22323,4 +22381,10 @@ Object.assign(AR, {
 	'Only admins can post here.': 'لا ينشر هنا إلا المشرفون.',
 	'You cannot post in this group': 'لا يمكنك إرسال رسائل في هذه المجموعة',
 	'Only admins and members with permission can send messages here.': 'لا يرسل هنا إلا المشرفون والأعضاء المسموح لهم.',
+});
+
+// The member and subscriber count in the chat header, in both languages.
+Object.assign(AR, {
+	'{n} members': '{n} عضو',
+	'{n} subscribers': '{n} مشترك',
 });

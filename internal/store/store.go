@@ -57,6 +57,10 @@ type Peer struct {
 	// BroadcastPost is the last full channel snapshot's posting capability.
 	// Nil means unknown, not denied. It is a UI hint, not authorization.
 	BroadcastPost *bool `json:"broadcast_post,omitempty"`
+	// Members is how many people are in a group or subscribed to a channel, as
+	// Telegram last said. Zero means it never said, which the header draws as
+	// the plain word rather than as "0 members".
+	Members int `json:"members,omitempty"`
 	// PhotoKnown says this row states the peer's photo state: it carries a
 	// photo, or it carries an explicit "no photo" (UserProfilePhotoEmpty).
 	// Without it a row that simply did not include the photo cannot be told
@@ -460,6 +464,7 @@ func Open(path string) (*Store, error) {
 		{"peers", "is_deleted", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "join_request", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "broadcast_post", "INTEGER"},
+		{"peers", "members", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "photo_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "read_inbox_known", "INTEGER NOT NULL DEFAULT 0"},
@@ -480,6 +485,12 @@ func Open(path string) (*Store, error) {
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// A peer row from a build that added the count without a default carries
+	// NULL there, and the reader scans it as a number: no count is zero.
+	if _, err := db.Exec(`UPDATE peers SET members = 0 WHERE members IS NULL`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate store: %w", err)
 	}
 	// Once the column is there, forget the denial that was never verified.
 	if err := clearLegacyGroupPostDenial(db); err != nil {
@@ -727,8 +738,8 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post, members)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -754,10 +765,13 @@ ON CONFLICT(key) DO UPDATE SET
   is_creator  = excluded.is_creator,
   join_request = excluded.join_request,
   broadcast_post = COALESCE(excluded.broadcast_post, peers.broadcast_post),
+  -- A count of zero is Telegram not saying, not a group of nobody: it must not
+  -- clear a count already known.
+  members     = CASE WHEN excluded.members > 0 THEN excluded.members ELSE peers.members END,
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest), p.BroadcastPost)
+		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest), p.BroadcastPost, p.Members)
 	if err != nil {
 		return false, err
 	}
@@ -766,17 +780,33 @@ WHERE peers.is_deleted = 0`,
 }
 
 // GetPeer looks up one peer by key.
+// SetPeerMembers records a count a live profile just reported. The header reads
+// it from the peer row, so a chat opened before Telegram said how many people
+// are in it picks the number up the next time it is drawn.
+//
+// The count arrives as the pointer Telegram's own profile carries, because a nil
+// is Telegram not saying and not a chat of nobody: it must never clear a count
+// already known. Taking the pointer here rather than an int means the caller has
+// no dereference to get wrong, and no way to turn "did not say" into zero.
+func (s *Store) SetPeerMembers(key string, count *int) error {
+	if key == "" || count == nil || *count <= 0 {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE peers SET members = ? WHERE key = ? AND is_deleted = 0`, *count, key)
+	return err
+}
+
 func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }
 
-const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post"
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post, members"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
 	var bot, self, verified, group, deleted, creator, joinRequest int
 	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
-		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest, &p.BroadcastPost); err != nil {
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest, &p.BroadcastPost, &p.Members); err != nil {
 		return Peer{}, err
 	}
 	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1

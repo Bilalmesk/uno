@@ -294,3 +294,53 @@ func TestPeerProfileRejectsResponseAfterAccountRetires(t *testing.T) {
 		t.Fatalf("retired profile information returned: %v", err)
 	}
 }
+
+// The chat header draws the count from the peer row, so the freshest word on it
+// has to land there: a channel whose dialog row never said how many people are
+// subscribed gets the number the profile reports. A profile that does not say
+// leaves the known count standing.
+func TestPeerProfileRecordsTheCountTheHeaderShows(t *testing.T) {
+	m := dialogPageManager(t)
+	m.state, m.self = StateReady, &Self{ID: 2}
+	peer := store.Peer{Key: "channel:7", Kind: store.KindChannel, ID: 7, AccessHash: 991, Title: "Community"}
+	if err := m.st.UpsertPeer(peer); err != nil {
+		t.Fatal(err)
+	}
+	channel := &tg.Channel{ID: 7, Title: "Community", Broadcast: true, Username: "community"}
+	meta := &tg.ChannelFull{ID: 7}
+	m.client = telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{
+		telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+			return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				if _, ok := in.(*tg.ChannelsGetFullChannelRequest); !ok {
+					t.Fatalf("profile issued a different RPC: %T", in)
+				}
+				*out.(*tg.MessagesChatFull) = tg.MessagesChatFull{FullChat: meta, Chats: []tg.ChatClass{channel}}
+				return nil
+			}
+		}),
+	}})
+
+	meta.SetParticipantsCount(50000)
+	out, err := m.ChatPeerProfile(t.Context(), peer.Key)
+	if err != nil || out.MemberCount == nil || *out.MemberCount != 50000 {
+		t.Fatalf("profile did not report the count: %+v, %v", out, err)
+	}
+	stored, err := m.st.GetPeer(peer.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Members != 50000 {
+		t.Fatalf("header row members=%d want 50000", stored.Members)
+	}
+
+	// Telegram omitting the count is not a chat of nobody: the number already
+	// known stays.
+	meta = &tg.ChannelFull{ID: 7}
+	out, err = m.ChatPeerProfile(t.Context(), peer.Key)
+	if err != nil || out.MemberCount != nil {
+		t.Fatalf("count invented from a silent profile: %+v, %v", out, err)
+	}
+	if stored, err = m.st.GetPeer(peer.Key); err != nil || stored.Members != 50000 {
+		t.Fatalf("a silent profile cleared the count: %+v, %v", stored, err)
+	}
+}

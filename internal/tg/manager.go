@@ -540,8 +540,14 @@ func (m *Manager) Start() {
 		// The first clause says which thing to fix. On its own the proxy's own
 		// words read like a login failure, and a person who set a proxy wrongly
 		// should not have to guess that the app is fine and the setting is not.
-		reason := strings.TrimPrefix(err.Error(), "that proxy is not valid: ")
-		m.setState(StateError, "Uno could not connect: the proxy is set but unusable. "+reason)
+		// The offline repair pane is keyed to this sanitized state in both
+		// Status and the state event. Do not turn it into a generic error.
+		if errors.Is(err, ErrProxyUnavailable) {
+			m.setState(StateError, ErrProxyUnavailable.Error())
+		} else {
+			reason := strings.TrimPrefix(err.Error(), "that proxy is not valid: ")
+			m.setState(StateError, "Uno could not connect: the proxy is set but unusable. "+reason)
+		}
 		return
 	}
 	// What this connection opens with, recorded so the page can tell a choice

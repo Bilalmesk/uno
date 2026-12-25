@@ -61,8 +61,9 @@ ROWS = (".msg", ".bubble", ".row")
 # The lexical correction counts two already-shipped row selector parts the
 # original parser missed: .msg:has(> .bubble > .cinema-photo) and
 # .msg .bubble.media:has(> .cinema-photo .shot.shaped). No new CSS is allowed
-# by this recalibration. Count per selector part, lower as rules are replaced.
-ROW_BUDGET = 23
+# by this recalibration. #750 removed one measured row rule; the current
+# shipped tree has 22. Count per selector part, lower as rules are replaced.
+ROW_BUDGET = 22
 
 MARKER = "has-cost:"
 
@@ -240,11 +241,11 @@ def anchor_of(compound, ranges):
         visible[i] = ch
     subj = "".join(visible)
     for token in CONTAINERS:
-        prefix = r"(?<![\w.#-])" if token in ("body", "html") else r"(?<![\w-])"
+        prefix = r"(?<![\w.#-])" if token in ("body", "html") else ""
         if re.search(prefix + re.escape(token) + r"(?![\w-])", subj):
             return "container"
     for token in ROWS:
-        if re.search(r"(?<![\w-])" + re.escape(token) + r"(?![\w-])", subj):
+        if re.search(re.escape(token) + r"(?![\w-])", subj):
             return "row"
     return "other"
 
@@ -308,6 +309,10 @@ def mutations(text):
         '\n#messages:has(> .empty):has(.deep) {color:red}\n')
     yield "a functional selector may select a container", text + (
         '\n:is(.chat-pane, .other):has(.probe) {color:red}\n')
+    yield "a container class after another class", text + (
+        '\n.foo.chat-pane:has(.probe) {color:red}\n')
+    yield "a container class before another class", text + (
+        '\n.chat-pane.foo:has(.probe) {color:red}\n')
     yield "a direct-child-only positive control", text + (
         '\n#messages:has(> .empty, > .other) {color:red}\n')
 
@@ -359,19 +364,23 @@ def main():
                     bad += 1
                 else:
                     print(f"ok   {name} -> {found[0]}")
-        # The row budget must bite when one more is added.
-        target.write_text(original + "\n" + "\n".join(
-            f".msg.probe-{i}:has(> .probe) {{ color: red; }}" for i in range(max(1, ROW_BUDGET - rows + 1))),
-            encoding="utf-8")
-        try:
-            found, _, rows = check(args.root)
-        finally:
-            target.write_text(original, encoding="utf-8")
-        if not any("budget" in problem for problem in found):
-            print("FAIL the row budget: adding rules past it was not reported")
-            bad += 1
-        else:
-            print(f"ok   the row budget -> {rows} rules against a budget of {ROW_BUDGET}")
+        # An extra row selector must count regardless of compound class order.
+        # Inject exactly one more than the current cap (one on this tree).
+        for label, shape in (("row class first", ".msg.probe-{}"),
+                             ("row class second", ".probe-{}.msg")):
+            additions = max(1, ROW_BUDGET - rows + 1)
+            target.write_text(original + "\n" + "\n".join(
+                shape.format(i) + ":has(> .probe) { color: red; }" for i in range(additions)),
+                encoding="utf-8")
+            try:
+                found, _, count = check(args.root)
+            finally:
+                target.write_text(original, encoding="utf-8")
+            if not any("budget" in problem for problem in found) or count != rows + additions:
+                print(f"FAIL {label}: adding {additions} row selectors produced {count}, expected {rows + additions}")
+                bad += 1
+            else:
+                print(f"ok   {label} -> {count} rules against a budget of {ROW_BUDGET}")
         return 1 if bad else 0
 
     failures, warnings, rows = check(args.root)

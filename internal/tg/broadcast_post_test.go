@@ -21,7 +21,11 @@ func TestBroadcastPostFromFullChannel(t *testing.T) {
 		{name: "left-admin", channel: tg.Channel{Broadcast: true, Left: true}, rights: &tg.ChatAdminRights{PostMessages: true}, want: "deny"},
 		{name: "min", channel: tg.Channel{Broadcast: true, Min: true}, want: "unknown"},
 		{name: "min-claim", channel: tg.Channel{Broadcast: true, Min: true, Creator: true}, rights: &tg.ChatAdminRights{PostMessages: true}, want: "unknown"},
-		{name: "group", channel: tg.Channel{Megagroup: true}, rights: &tg.ChatAdminRights{PostMessages: true}, want: "deny"},
+		// A megagroup the account administers may be posted in. The old rule
+		// asked whether the channel was a broadcast one, which is false for
+		// every megagroup, so it denied them all - which is why a group row's
+		// stored false was never a verified denial.
+		{name: "group", channel: tg.Channel{Megagroup: true}, rights: &tg.ChatAdminRights{PostMessages: true}, want: "allow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.channel.ID = 9

@@ -410,6 +410,39 @@ CREATE TABLE IF NOT EXISTS vault_duplicate_members (
 CREATE INDEX IF NOT EXISTS vault_duplicate_members_group ON vault_duplicate_members(group_id, peer_key, msg_id, quality, file_id, size, generation);
 `
 
+// legacyGroupPostKey records that the one-time group posting reset has run.
+const legacyGroupPostKey = "peers.broadcast_post.group_legacy"
+
+// clearLegacyGroupPostDenial forgets a denial that was never verified.
+//
+// The posting answer used to be computed as c.Broadcast && !c.Left && (...),
+// which is false for every megagroup, so a group row's false said nothing about
+// whether the account could post there. Reading it as a denial would take the
+// composer away from a group the account can write in, before any fresh channel
+// object arrives to answer for itself. Clearing it once leaves those rows
+// unknown, which draws the composer.
+func clearLegacyGroupPostDenial(db *sql.DB) error {
+	var done int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM kv WHERE k = ?`, legacyGroupPostKey).Scan(&done); err != nil {
+		return err
+	}
+	if done > 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE peers SET broadcast_post = NULL WHERE is_group = 1 AND broadcast_post = 0`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO kv (k, v) VALUES (?, '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v`, legacyGroupPostKey); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Open creates or opens the database at path.
 func Open(path string) (*Store, error) {
 	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
@@ -447,6 +480,11 @@ func Open(path string) (*Store, error) {
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// Once the column is there, forget the denial that was never verified.
+	if err := clearLegacyGroupPostDenial(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate store: %w", err)
 	}
 	if err := ensureColumn(db, "messages", "forwarded", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()

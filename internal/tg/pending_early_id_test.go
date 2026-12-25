@@ -305,7 +305,7 @@ func TestActualSendRPCReservesAndReleasesEarlyID(t *testing.T) {
 				if media {
 					msg, err = m.SendFile(t.Context(), "user:30", path, "fixture.txt", "text/plain", "hello", false)
 				} else {
-					msg, err = m.SendText(t.Context(), "user:30", "hello", 0, false, nil)
+					msg, err = m.SendText(t.Context(), "user:30", "hello", 0, false, nil, 0)
 				}
 				if sentID == 0 || len(m.earlyIDs) != 0 {
 					t.Fatalf("final RPC reservation not released: sent=%v active=%d", sentID != 0, len(m.earlyIDs))
@@ -429,7 +429,7 @@ func TestActualSendKindsCacheOnlyCorrelatedReply(t *testing.T) {
 				var msg store.Message
 				switch kind {
 				case "text":
-					msg, err = m.SendText(t.Context(), "user:30", "hello", 0, false, nil)
+					msg, err = m.SendText(t.Context(), "user:30", "hello", 0, false, nil, 0)
 				case "file":
 					msg, err = m.SendFile(t.Context(), "user:30", path, "fixture.txt", "text/plain", "hello", false)
 				case "sticker":

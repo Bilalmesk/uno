@@ -7004,6 +7004,9 @@ function rememberPeers(peers) {
   for (const [key, peer] of Object.entries(peers)) {
     if (peer?.key === key) rememberPeer(peer);
   }
+  // Accepted history pages carry the same peer metadata as dialogs. Its
+  // cache may already have changed before the next dialog snapshot arrives.
+  if (peers[state.active]?.key === state.active) reconcileActivePosting(state.peers[state.active]);
 }
 
 function showDeletedPeer(key, redrawDialogs = true) {
@@ -7127,6 +7130,15 @@ function renderChatHead(peer) {
 // The composer is hidden with style.display rather than the hidden attribute:
 // .composer is a flex box, and display wins over [hidden], so a hidden
 // attribute there would look right in the markup and change nothing on screen.
+function reconcileActivePosting(peer) {
+  if (!peer || peer.key !== state.active || !/^channel:/.test(peer.key) ||
+      state.status?.state !== 'ready' || accountView.changing || channelJoin) return;
+  const composer = document.querySelector('.composer');
+  // Compare against the inline state owned by applyCanPost, not another
+  // cache value or CSS visibility (e.g. selection mode or a bot's intro).
+  if (composer && (composer.style.display === 'none') !== (peer.broadcast_post === false)) applyCanPost(peer);
+}
+
 function applyCanPost(peer) {
   const composer = document.querySelector('.composer');
   const bar = $('#channel-join');
@@ -16914,7 +16926,6 @@ function applyDialogMessage({ msg, edited, unread }) {
 function applyDialogs(data, changes = []) {
   const boundaryBefore = hasUnreadBoundary();
   const postingPeer = state.active;
-  const postingDeniedBefore = state.peers[postingPeer]?.broadcast_post === false;
   // Overlapping pages must not give a peer two rows. Events and the
   // keyboard both address the first occurrence of a peer in the snapshot.
   const seen = new Set();
@@ -16948,11 +16959,7 @@ function applyDialogs(data, changes = []) {
   // This accepted snapshot can grant or revoke posting in the chat already
   // open. Repaint only its composer/denial bar, never the draft or history.
   // applyCanPost leaves any active Join preview in charge of those controls.
-  if (postingPeer === state.active && seen.has(postingPeer) && /^channel:/.test(postingPeer) &&
-      state.status?.state === 'ready' && !accountView.changing) {
-    const peer = state.peers[postingPeer];
-    if (peer && postingDeniedBefore !== (peer.broadcast_post === false)) applyCanPost(peer);
-  }
+  if (postingPeer === state.active && seen.has(postingPeer)) reconcileActivePosting(state.peers[postingPeer]);
   if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
 }
 

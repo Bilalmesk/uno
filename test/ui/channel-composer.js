@@ -123,6 +123,23 @@ const puppeteer = require('puppeteer-core');
           const granted = current();
           const otherAccepted = await refresh('channel:901', true);
           const other = current();
+          // History can carry cleared/revoked rights before the dialog list
+          // echoes the same metadata, so a cache-delta comparison is not enough.
+          api = originalAPI;
+          const history = await originalAPI('/api/messages?peer=' + encodeURIComponent(before.peer));
+          const ingest = (allowed, peer = before.peer) => applyHistory(peer, {
+            ...history, peers: {...history.peers, [before.peer]: {...state.peers[before.peer], broadcast_post: allowed}},
+          }, []);
+          ingest(false, 'channel:901');
+          const staleHistory = current();
+          ingest(false);
+          const historyDenied = current();
+          const echoDenyAccepted = await refresh(before.peer, false);
+          const echoDenied = current();
+          ingest(true);
+          const historyGranted = current();
+          const echoGrantAccepted = await refresh(before.peer, true);
+          const echoGranted = current();
           // Hold a response across a synthetic account-scope change.
           const stale = snapshot(before.peer, false);
           let release;
@@ -133,7 +150,7 @@ const puppeteer = require('puppeteer-core');
           release(stale);
           const staleAccepted = await pending;
           accountView.snapshot = originalScope;
-          return {before, denied, granted, other, retired:current(), denyAccepted, grantAccepted, otherAccepted, staleAccepted};
+          return {before, denied, granted, other, staleHistory, historyDenied, echoDenied, historyGranted, echoGranted, retired:current(), denyAccepted, grantAccepted, otherAccepted, echoDenyAccepted, echoGrantAccepted, staleAccepted};
         } finally {
           accountView.snapshot = originalScope;
           api = originalAPI;
@@ -147,10 +164,21 @@ const puppeteer = require('puppeteer-core');
       assert.equal(result.granted.visible, true, lang + ' accepted grant restores active composer');
       assert.equal(result.granted.bar, false);
       assert.equal(result.other.visible, true, lang + ' unrelated peer does not hide active composer');
+      assert.equal(result.staleHistory.visible, true, lang + ' stale peer history does not hide active composer');
+      assert.equal(result.historyDenied.cached, false);
+      assert.equal(result.historyDenied.visible, false, lang + ' history-first revocation hides active composer');
+      assert.equal(result.historyDenied.bar, true);
+      assert.equal(result.echoDenyAccepted, true);
+      assert.equal(result.echoDenied.visible, false, lang + ' matching denial snapshot keeps composer hidden');
+      assert.equal(result.historyGranted.cached, true);
+      assert.equal(result.historyGranted.visible, true, lang + ' history-first grant restores active composer');
+      assert.equal(result.historyGranted.bar, false);
+      assert.equal(result.echoGrantAccepted, true);
+      assert.equal(result.echoGranted.visible, true, lang + ' matching grant snapshot keeps composer visible');
       assert.equal(result.staleAccepted, false, lang + ' retired account snapshot refused');
       assert.equal(result.retired.cached, true);
       assert.equal(result.retired.visible, true);
-      for (const state of [result.denied, result.granted, result.other, result.retired]) {
+      for (const state of [result.denied, result.granted, result.other, result.staleHistory, result.historyDenied, result.echoDenied, result.historyGranted, result.echoGranted, result.retired]) {
         assert.equal(state.peer, result.before.peer);
         assert.equal(state.load, result.before.load, lang + ' no conversation reload');
         assert.equal(state.draft, result.before.draft, lang + ' draft survives permission change');

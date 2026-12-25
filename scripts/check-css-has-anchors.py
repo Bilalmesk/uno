@@ -58,10 +58,11 @@ CONTAINERS = (".chat-pane", ".messages", "#messages", ".chat-list", "#sidebar",
 # list). A :has() here costs per row in the DOM, on every invalidation.
 ROWS = (".msg", ".bubble", ".row")
 
-# The number of row-anchored :has() selector parts in the tree when this check
-# landed (21 across 19 rules, counted per part: a rule with two row selectors is
-# two). Lower it as rules are replaced; raising it needs a reason in the commit.
-ROW_BUDGET = 21
+# The lexical correction counts two already-shipped row selector parts the
+# original parser missed: .msg:has(> .bubble > .cinema-photo) and
+# .msg .bubble.media:has(> .cinema-photo .shot.shaped). No new CSS is allowed
+# by this recalibration. Count per selector part, lower as rules are replaced.
+ROW_BUDGET = 23
 
 MARKER = "has-cost:"
 
@@ -118,7 +119,7 @@ def rules(text):
                     break
             k += 1
         body = clean[brace + 1:k]
-        head = selector.strip()
+        head = clean[i:brace].strip()
         if head.startswith("@"):
             # A block at-rule: walk its body for rules. A statement at-rule has
             # no braces of its own and never reaches here.
@@ -147,101 +148,110 @@ def rules_in(text, start, end):
                 if depth == 0:
                     break
             k += 1
-        if selector.strip().startswith("@"):
+        if clean[i:brace].strip().startswith("@"):
             yield from rules_in(text, brace + 1, k)
         else:
             yield i, selector
         i = k + 1
 
 
-def marked(head):
-    """Whether the comment directly above the rule carries the marker.
+def marked(selector):
+    """Only the final comment immediately preceding this rule can opt it out."""
+    comments = re.match(r"\s*(?:(/\*.*?\*/)\s*)+", selector, re.S)
+    return bool(comments and MARKER in comments.group(1))
 
-    `head` is the text from the start of the file to the rule's opening brace, so
-    the last comment in it is the one that sits directly above the selector.
+
+def selector_tokens(text):
+    """Yield unescaped positions outside strings/attributes, with paren depth.
+
+    This is intentionally a limited lexical tripwire, not a CSS parser. Keep
+    functional selector arguments intact when splitting top-level compounds.
     """
-    close = head.rfind("*/")
-    if close == -1:
-        return False
-    open_ = head.rfind("/*", 0, close)
-    if open_ == -1:
-        return False
-    return MARKER in head[open_:close]
-
-
-def split_selector(selector):
-    """Split a selector list on its top-level commas only.
-
-    A comma inside :is(), :not() or an attribute belongs to that argument, not to
-    the list: counting `.bubble:has(.shot) > :is(.sender, .quote)` as two rules
-    would inflate the row budget and report the same rule twice.
-    """
-    parts, depth, start = [], 0, 0
-    for i, ch in enumerate(selector):
+    depth = brackets = 0
+    quote = None
+    escape = False
+    for i, ch in enumerate(text):
+        if escape:
+            escape = False
+            continue
+        if ch == "\\":
+            escape = True
+            continue
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "\"'":
+            quote = ch
+            continue
+        if ch == "[":
+            brackets += 1
+            continue
+        if ch == "]":
+            brackets -= 1
+            continue
+        if brackets:
+            continue
+        yield i, ch, depth
         if ch == "(":
             depth += 1
         elif ch == ")":
             depth -= 1
-        elif ch == "," and depth == 0:
-            parts.append(selector[start:i])
+
+
+def split_at_top(text, delimiter):
+    parts, start = [], 0
+    for i, ch, depth in selector_tokens(text):
+        if depth == 0 and delimiter(ch):
+            parts.append(text[start:i])
             start = i + 1
-    parts.append(selector[start:])
-    return [x for x in parts if x.strip()]
+    parts.append(text[start:])
+    return [x.strip() for x in parts if x.strip()]
 
 
-def bare(part):
-    """The selector without the comments that were written above it."""
-    trimmed = part
-    while True:
-        close = trimmed.find("*/")
-        if close == -1:
-            return trimmed.strip()
-        opened = trimmed.rfind("/*", 0, close)
-        if opened == -1 or trimmed[:opened].strip():
-            return trimmed.strip()
-        trimmed = trimmed[close + 2:]
-
-def subject(part):
-    """The compound selector that decides which element the rule styles.
-
-    For `.msg > .bubble:has(> .quote)` that is `.bubble`; for
-    `.chat-pane:has(> .messages > .bot-intro) > .composer` it is `.chat-pane`,
-    the element the :has() is asked about, not the one it styles.
-    """
-    pieces = [p for p in re.split(r"\s*[>+~]\s*|\s+", part.strip()) if p]
-    for piece in pieces:
-        if ":has(" in piece:
-            return piece
-    return part.strip()
+def split_selector(selector):
+    return split_at_top(selector, lambda ch: ch == ",")
 
 
-def has_argument(part):
-    """The text inside the outermost :has(), for reading the argument shape."""
-    start = part.find(":has(")
-    if start == -1:
-        return ""
-    depth = 0
-    i = start + 4
-    while i < len(part):
-        if part[i] == "(":
-            depth += 1
-        elif part[i] == ")":
-            depth -= 1
-            if depth == 0:
-                return part[start + 5:i]
-        i += 1
-    return part[start + 5:]
+def compounds(part):
+    return split_at_top(part, lambda ch: ch.isspace() or ch in ">+~")
 
 
-def anchor_of(part):
-    subj = subject(part)
+def has_ranges(part):
+    """Every actual :has() in a compound, including chained/nested ones."""
+    tokens = list(selector_tokens(part))
+    for i, ch, depth in tokens:
+        if ch != ":" or part[i:i + 5].lower() != ":has(":
+            continue
+        # A closing paren is yielded before its depth is decremented.
+        end = next((k for k, c, d in tokens if k > i + 4 and c == ")" and d == depth + 1), len(part))
+        yield i, min(end + 1, len(part)), part[i + 5:end]
+
+
+def anchor_of(compound, ranges):
+    # Do not classify the contents of a :has() argument as its anchor. Other
+    # functional selectors (e.g. :is(.chat-pane, .other)) may select a container.
+    anchor = list(compound)
+    for start, end, _ in ranges:
+        anchor[start:end] = " " * (end - start)
+    masked = "".join(anchor)
+    visible = [" "] * len(masked)
+    for i, ch, _ in selector_tokens(masked):
+        visible[i] = ch
+    subj = "".join(visible)
     for token in CONTAINERS:
-        if token in subj:
+        prefix = r"(?<![\w.#-])" if token in ("body", "html") else r"(?<![\w-])"
+        if re.search(prefix + re.escape(token) + r"(?![\w-])", subj):
             return "container"
     for token in ROWS:
-        if token in subj:
+        if re.search(r"(?<![\w-])" + re.escape(token) + r"(?![\w-])", subj):
             return "row"
     return "other"
+
+
+def direct_only(argument):
+    parts = split_selector(argument)
+    return bool(parts) and all(DIRECT_CHILD.fullmatch(p) and not list(has_ranges(p)) for p in parts)
 
 
 def check(root):
@@ -251,24 +261,29 @@ def check(root):
     for path in sorted(pathlib.Path(root).glob("web/static/" + CSS_FILES)):
         text = path.read_text(encoding="utf-8")
         for start, selector in rules(text):
-            if ":has(" not in strip_comments(selector):
+            clean = strip_comments(selector)
+            if ":has(" not in clean.lower():
                 continue
-            for part in split_selector(selector):
-                if ":has(" not in part:
-                    continue
-                anchor = anchor_of(part)
-                where = f"{path.name}:{line_of(text, start)}"
-                shown = " ".join(bare(part).split())[:120]
-                if anchor == "container":
-                    if marked(text[:text.find("{", start)]):
+            for part in split_selector(clean):
+                row = False
+                for compound in compounds(part):
+                    ranges = list(has_ranges(compound))
+                    if not ranges:
                         continue
-                    argument = has_argument(part)
-                    if DIRECT_CHILD.match(argument):
-                        warnings.append(f"{where} asks a container for its direct children: {shown}")
-                    else:
-                        failures.append(
-                            f"{where} asks a container to search its subtree on every invalidation: {shown}")
-                elif anchor == "row":
+                    anchor = anchor_of(compound, ranges)
+                    where = f"{path.name}:{line_of(text, start)}"
+                    shown = " ".join(part.split())[:120]
+                    if anchor == "container":
+                        if marked(selector):
+                            continue
+                        if all(direct_only(arg) for _, _, arg in ranges):
+                            warnings.append(f"{where} asks a container for its direct children: {shown}")
+                        else:
+                            failures.append(
+                                f"{where} asks a container to search its subtree on every invalidation: {shown}")
+                    elif anchor == "row":
+                        row = True
+                if row:
                     row_count += 1
     if row_count > ROW_BUDGET:
         failures.append(
@@ -285,6 +300,17 @@ def mutations(text):
         '\n#messages:has(.probe) { color: red; }\n')
     yield "the same rule with its marker", text + (
         '\n/* has-cost: probe */\n.chat-pane:has(> .messages > .probe) > .composer { display: none; }\n')
+    yield "a preceding marked rule must not exempt its neighbor", text + (
+        '\n/* has-cost: justified first */\n.chat-pane:has(.first) {color:red}\n.chat-pane:has(.second) {color:blue}\n')
+    yield "a commented at-rule still contains style rules", text + (
+        '\n/* regression */\n@media (min-width:400px) {.chat-pane:has(.probe) {color:red}}\n')
+    yield "a direct-child argument cannot hide a later subtree search", text + (
+        '\n#messages:has(> .empty):has(.deep) {color:red}\n')
+    yield "a functional selector may select a container", text + (
+        '\n:is(.chat-pane, .other):has(.probe) {color:red}\n')
+    yield "a direct-child-only positive control", text + (
+        '\n#messages:has(> .empty, > .other) {color:red}\n')
+
 
 
 def main():
@@ -318,15 +344,15 @@ def main():
                 continue
             target.write_text(mutated, encoding="utf-8")
             try:
-                found, _, _ = check(args.root)
+                found, noted, _ = check(args.root)
             finally:
                 target.write_text(original, encoding="utf-8")
-            if "with its marker" in name:
-                if found:
-                    print(f"FAIL {name}: a marked rule was still reported: {found[0]}")
+            if "with its marker" in name or "positive control" in name:
+                if found or ("positive control" in name and not noted):
+                    print(f"FAIL {name}: expected no failure and a direct-child warning, got {found}, {noted}")
                     bad += 1
                 else:
-                    print(f"ok   {name} -> passed, as a marked rule must")
+                    print(f"ok   {name} -> passed, as a permitted rule must")
             else:
                 if not found:
                     print(f"FAIL {name}: the check passed a tree with that fault")
@@ -335,7 +361,7 @@ def main():
                     print(f"ok   {name} -> {found[0]}")
         # The row budget must bite when one more is added.
         target.write_text(original + "\n" + "\n".join(
-            f".msg.probe-{i}:has(> .probe) {{ color: red; }}" for i in range(ROW_BUDGET + 1)),
+            f".msg.probe-{i}:has(> .probe) {{ color: red; }}" for i in range(max(1, ROW_BUDGET - rows + 1))),
             encoding="utf-8")
         try:
             found, _, rows = check(args.root)

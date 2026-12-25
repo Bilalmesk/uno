@@ -11935,10 +11935,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   if (!selectExistingChat(opts.sourceRow)) renderDialogs();
   const box = $('#messages');
   box.replaceChildren();
+  paintMessageListState();
   if (focusLatestHistory) box.focus({ preventScroll: true });
   const loading = setTimeout(() => {
     if (current() && !box.childElementCount) {
       box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Loading…'))}</div>`;
+      paintMessageListState();
     }
   }, 150);
 
@@ -12130,6 +12132,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       const failure = linkView && err.code === 'history_refill_stale'
         ? t('The chat changed while opening this post. Try again.') : chatHistoryFailure();
       box.innerHTML = `<div class="hit-empty hit-empty-failed" role="status"${detail}>${esc(failure)} <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button></div>`;
+      paintMessageListState();
       // A landing whose window would not open still needs its way out. The strip
       // above the history used to carry it; with the strip gone the button over
       // the composer does, and a retry screen with no messages to scroll is
@@ -12405,10 +12408,10 @@ function appendMessage(msg, edited = false) {
   if ((edited && known < 0) || (known >= 0 && (
     (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0) || staleCallUpdate(state.messages[known], msg)
   ))) return;
-  if (!state.messages.length) {
+  const firstMessage = !state.messages.length;
+  if (firstMessage) {
     if (botIntroView?.target.key === msg.peer_key) botIntroView = null;
     $('#bot-intro')?.remove();
-    paintMessageListState();
   }
   const box = $('#messages');
   const atBottom = nearHistoryEnd(box);
@@ -12434,6 +12437,7 @@ function appendMessage(msg, edited = false) {
       if (appendDOM([msg]) && atBottom && !jumpingHistory) box.scrollTop = box.scrollHeight;
     }
   }
+  if (firstMessage) paintMessageListState();
   if (!atBottom || state.memTo < state.messages.length) paintJumpVisibility();
 }
 

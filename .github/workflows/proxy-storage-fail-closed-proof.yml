@@ -17,8 +17,8 @@ jobs:
           go-version: '1.26.12'
       - name: Confirm candidate
         run: |
-          git merge-base --is-ancestor 72708a860d8860cdb528f8f2cb913bb895497119 HEAD
-          test "$(git diff --name-only 72708a860d8860cdb528f8f2cb913bb895497119 HEAD)" = ".github/workflows/proxy-storage-fail-closed-proof.yml"
+          git merge-base --is-ancestor 498cb86168b20c427928c25000b18e9280ec730d HEAD
+          test "$(git diff --name-only 498cb86168b20c427928c25000b18e9280ec730d HEAD)" = ".github/workflows/proxy-storage-fail-closed-proof.yml"
           gofmt -d internal/tg/proxy.go internal/tg/proxy_test.go internal/store/kv_checked.go internal/server/proxy_storage_test.go internal/server/server.go || true
           test -z "$(gofmt -l internal/tg/proxy.go internal/tg/proxy_test.go internal/store/kv_checked.go internal/server/proxy_storage_test.go internal/server/server.go)"
       - name: Verify storage, resolver, redacted events and routes

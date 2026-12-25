@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/mtproxy"
+	"github.com/gotd/td/telegram/dcs"
 	"golang.org/x/net/proxy"
 )
 

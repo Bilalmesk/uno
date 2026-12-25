@@ -150,6 +150,12 @@
       </div>
       <div class="folder-list" id="folders" role="group" aria-label="Chat folders"></div>
       <div class="sidebar-spacer"></div>
+      <!-- The same setting Appearance has, reachable without opening Settings.
+           A switch, not a button that looks like one: it reports its state. -->
+      <button class="sidebar-row sidebar-streamer" id="sidebar-streamer" type="button" role="switch" aria-checked="false" title="Streamer mode" aria-label="Streamer mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
+        <span class="sidebar-label">Streamer mode</span>
+      </button>
       <button class="sidebar-row sidebar-settings" id="btn-settings" type="button" title="Settings" aria-haspopup="dialog" aria-controls="settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="sidebar-label">Settings</span>

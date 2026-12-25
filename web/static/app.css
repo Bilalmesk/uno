@@ -1207,7 +1207,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 [data-streamer] :is(.avatar, .peer-profile-photo, .row-avatar) :is(img, svg) { filter: blur(6px); }
 [data-streamer] :is(.avatar, .peer-profile-photo) { filter: blur(5px); }
 
-.bubble { padding: 8px 11px; border-radius: 16px; max-width: 480px; background: var(--bubble-in); border: 1px solid var(--line-soft); font-size: 15px; line-height: 21px; word-break: break-word; white-space: pre-wrap; position: relative; }
+.bubble { padding: 8px 11px; border-radius: var(--bubble-radius, 16px); max-width: 480px; background: var(--bubble-in); border: 1px solid var(--line-soft); font-size: 15px; line-height: 21px; word-break: break-word; white-space: pre-wrap; position: relative; }
 /* Even at the default wide setting, leave a gutter and
    wrap text inside either a narrow window or a right-to-left conversation. */
 /* Local message typography: a reading size and an optional monospace face for
@@ -1219,8 +1219,15 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
 [data-wide-messages] .msg .bubble { max-inline-size: 720px; min-inline-size: 0; }
 [data-wide-messages] .msg .avatar { flex-shrink: 0; }
 .msg.out .bubble { background: var(--bubble-out); border-color: transparent; color: var(--bubble-out-text, #fff); }
-.msg.grouped .bubble { border-start-start-radius: 8px; }
-.msg.out.grouped .bubble { border-start-start-radius: 16px; border-start-end-radius: 8px; }
+.msg.grouped .bubble { border-start-start-radius: var(--bubble-tail-radius, 8px); }
+.msg.out.grouped .bubble { border-start-start-radius: var(--bubble-radius, 16px); border-start-end-radius: var(--bubble-tail-radius, 8px); }
+/* No tails: a run of messages keeps the same corners, so nothing points at the
+   one above it. The radius itself stays whatever the slider says. */
+[data-no-tails] .msg.grouped .bubble,
+[data-no-tails] .msg.out.grouped .bubble {
+  border-start-start-radius: var(--bubble-radius, 16px);
+  border-start-end-radius: var(--bubble-radius, 16px);
+}
 .bubble .sender { display: block; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 3px; }
 /* A quoted bubble must shrink beside its avatar instead of forcing history sideways. */
 .msg > .bubble:has(> .quote) { min-inline-size: 0; }
@@ -2051,9 +2058,18 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
-/* Returning from a dialog leaves its link focused. Keep the toolbar in
-   the tab order without intercepting clicks on the previous message. */
-.msg:not(:hover):has(.body a:focus) .msg-actions { opacity: 0; pointer-events: none; }
+/* Focus on a control in the bubble keeps its toolbar in the tab order.
+   Leave the message above clickable unless the row itself or one of the
+   toolbar buttons has focus, or the pointer is over this message.
+
+   No :has() here: a per-row :has() makes the engine re-check every message row
+   when hover changes, which on a long chat is every scroll frame. Measured on
+   b4edbad over five interleaved reps of 60 scroll steps: p95 25.5-29.4 ms with
+   the :has() rule, 23.0-25.4 ms with this one, and the control head at
+   22.1-25.5 ms. "The focus is not inside the toolbar" is the pill's own
+   :not(:focus-within), which is the same question the nested :has() asked, and
+   the row's own focus is excluded because the old :has(:focus) never matched it. */
+.msg:not(:hover):focus-within:not(:focus) .msg-actions:not(:focus-within) { opacity: 0; pointer-events: none; }
 /* The action pill sits on the bubble's top edge, and a divider's label sits on
    the line just above it: on the first unread message the two can land in the
    same place and the pill covers the label. The label is the thing that says
@@ -2797,6 +2813,10 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .deleted-mark { display: flex; inline-size: max-content; max-inline-size: 100%; align-items: center; margin: 0 0 4px; padding: 2px 5px; border-radius: 9px; color: var(--deleted-foreground); border: 1px solid var(--deleted-border); background: var(--deleted-background); }
 .deleted-mark-icon { display: block; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .msg:has(.deleted-mark) .body { opacity: .72; }
+/* Faded kept messages: the whole row, not just its text, so a kept deletion reads
+   as history at a glance. The text stays at the size it was, and nothing here
+   changes what is stored or what Telegram is told. */
+[data-translucent-deleted] .msg:has(.deleted-mark) { opacity: .55; }
 /* The wording an edit replaced, drawn as small metadata rather than as deleted
    text. The strike stays, because it is what says the quoted wording is not
    what the message says now. The colour is the one the bubble already uses for
@@ -3409,6 +3429,10 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 
 /* First contact with a Telegram bot. The regular composer automatically
    comes back as soon as history or a bot reply replaces the intro. */
+/* has-cost: asks .chat-pane, the ancestor of the whole message list, on every
+   invalidation: about 45 of the 66 ms of style recalc a scroll spends at 250
+   rows. Replace with #messages[data-bot-intro] ~ .composer and a data attribute
+   set where the intro is rendered. */
 .chat-pane:has(> .messages > .bot-intro) > .composer { display: none; }
 .bot-intro { margin: auto; flex: 0 0 auto; width: min(440px, 100%); padding: 24px 22px; display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
 .bot-intro > .avatar { width: 54px; height: 54px; font-size: 19px; }
@@ -3455,6 +3479,9 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 /* A chat with nothing in it is a state, not a stray line at the top of the pane:
    it sits in the middle. Loading stays where it lands, so the pane does not jump
    when the messages arrive. */
+/* has-cost: asks #messages, which holds every loaded row, for its direct
+   children. Cheap because it looks no deeper than that, but it is still a
+   container anchor: set a class where the empty state is rendered instead. */
 #messages:has(> .hit-empty):not(:has(.msg)) { display: flex; flex-direction: column; justify-content: center; }
 .hit-empty-empty, .hit-empty-failed { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .hit-empty .btn-ghost { align-self: center; }
@@ -4196,6 +4223,14 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .effect-chip #effect-chip-emoji { font-size: 15px; line-height: 1; }
 
 /* Two buttons that act on the proxy form rather than on a single value. */
+#proxy-fields { display: contents; }
+.login:has(#proxy-repair:not([hidden])) { overflow-y: auto; align-items: start; padding: 14px; }
+.login:has(#proxy-repair:not([hidden])) .login-card { min-width: 0; padding: 18px; }
+#proxy-repair .setting-row { flex-wrap: wrap; gap: 6px; }
+#proxy-repair input:not([type="checkbox"]), #proxy-repair select { width: 100%; min-width: 0; }
+#proxy-repair input[type="checkbox"] { width: 22px; min-height: 22px; margin: 0; padding: 0; }
+#proxy-repair label { margin: 0; }
+#proxy-repair .settings-readout { overflow-wrap: anywhere; }
 .proxy-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 
 /* A narrow pane still needs a way to remove an effect chosen before resizing. */

@@ -76,6 +76,13 @@ P = {
   "user:2": peer("user", 2, "Karim El Yaagoubi", "karimel"),
   "user:6": peer("user", 6, "Hamza Amrani", "hamzaamrani"),
   "user:4": peer("user", 4, "Youssef Bouziani", "youssefb"),
+  # Channels for the composer test. Telegram sends a channel object with no
+  # rights at all in a dialog list, so the fixture carries one of each answer:
+  # a broadcast channel this account cannot post in, a megagroup it can, and a
+  # channel that never said - which must keep its composer.
+  "channel:901": {**peer("channel", 901, "Uno Releases", "unoreleases"), "broadcast_post": False},
+  "channel:902": {**peer("channel", 902, "Uno Testers", "unotesters"), "group": True, "broadcast_post": True},
+  "channel:903": peer("channel", 903, "Telegram Tips", "telegramtips"),
 }
 import time
 now = int(time.time())
@@ -88,6 +95,12 @@ DIALOGS = [
    "last": {"peer_key": "user:2", "msg_id": 61, "sender_key": "user:2", "ts": now-1500, "text": "mihon-extensions: the source list loads again after the update", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["user:6"], "dialog": {"peer_key": "user:6", "pinned": False, "unread": 0, "top_message": 51, "folder": 0, "order_ts": now-3600},
    "last": {"peer_key": "user:6", "msg_id": 51, "sender_key": "user:6", "ts": now-3600, "text": "ffmpeg-batch-convert: hardware encoding is the default now", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:901"], "dialog": {"peer_key": "channel:901", "pinned": False, "unread": 0, "top_message": 12, "folder": 0, "order_ts": now-700},
+   "last": {"peer_key": "channel:901", "msg_id": 12, "sender_key": "channel:901", "ts": now-700, "text": "0.1.77 is on the releases page", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:902"], "dialog": {"peer_key": "channel:902", "pinned": False, "unread": 0, "top_message": 7, "folder": 0, "order_ts": now-800},
+   "last": {"peer_key": "channel:902", "msg_id": 7, "sender_key": "user:2", "ts": now-800, "text": "the microphone works on my laptop too", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
+  {"peer": P["channel:903"], "dialog": {"peer_key": "channel:903", "pinned": False, "unread": 0, "top_message": 5, "folder": 0, "order_ts": now-1000},
+   "last": {"peer_key": "channel:903", "msg_id": 5, "sender_key": "channel:903", "ts": now-1000, "text": "tip: hold the send button to schedule", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
   {"peer": P["user:4"], "dialog": {"peer_key": "user:4", "pinned": False, "unread": 0, "top_message": 41, "folder": 0, "order_ts": now-9000},
    "last": {"peer_key": "user:4", "msg_id": 41, "sender_key": "user:4", "ts": now-9000, "text": "opencode-usage-tracker: the daily total was an hour off, fixed", "media_kind": "", "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0}},
 ]
@@ -151,6 +164,9 @@ MESSAGES = [
   msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4", "thumb_type": "m"}'),
   # A voice note arrives with the envelope its sender measured, so this one
   # carries one: the shape on the bubble is these bytes, not a drawing.
+  # A message with a run of stacking marks: 30 of them on one letter, which is
+  # what the stacked-mark filter is for. The stored text keeps all 30.
+  msg(414, now-5, "zalgo" + "\u0301" * 30 + " end", sender="user:1"),
   msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2, "waveform": "AQYMEhYaHR8fHhwZFRAKBAIIDhMXGx0fHx4bGBQOCQMECg8UGRweHx8dGhcSDQcBBQsRFhodHh8eHBoVEQsF"}'),
 ]
 
@@ -658,7 +674,7 @@ GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
 # The client string and the connection proxy, with the same shape the core
 # serves them in. A proxy save is refused exactly where the core refuses one, so
 # a harness can see the switch go back rather than only the happy path.
-CLIENT_IDENTITY = {"as_android": False}
+CLIENT_IDENTITY = {"as_android": False, "in_use_as_android": False}
 PROXY = {"enabled": False, "kind": "mtproxy", "address": "", "secret": "", "username": "", "password": ""}
 # The send route already keeps every body it was asked to send; the debug route
 # below serves the last one, so a harness can prove the effect reached the wire
@@ -670,6 +686,9 @@ EFFECTS = [
 ]
 KEEP = {"keep_deleted": False, "keep_edits": False}
 PREMIUM = {"enabled": False}
+# The media the core fetched. Clearing it answers with what it freed and leaves
+# nothing behind, so a harness can prove the readout follows the real state.
+CACHED_MEDIA = {"bytes": 48234496, "files": 37}
 # What /api/bot-button answers. alert is Telegram's own flag, not a guess from
 # the text.
 BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
@@ -979,23 +998,24 @@ class H(http.server.SimpleHTTPRequestHandler):
             # The packs the account has installed. Two of them, in Telegram's
             # order, so the strip has something to switch between.
             return self._json({"packs": [
-                {"id": 7001, "title": "Course cats", "count": 3},
-                {"id": 7002, "title": "Long pack name for the strip", "count": 2},
+                {"id": "5361600000000000001", "title": "Course cats", "count": 4},
+                {"id": "5361600000000000002", "title": "Long pack name for the strip", "count": 2},
             ]})
         if p == '/api/sticker-set':
             query = parse_qs(urlparse(self.path).query)
             want = (query.get('set') or [''])[0]
             STATS.setdefault("sticker_sets", []).append(want)
-            if want == '7001':
+            if want == '5361600000000000001':
                 docs = [
-                    {"doc": 9001, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
-                    {"doc": 9002, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F44D"},
-                    {"doc": 9003, "w": 512, "h": 512, "mime": "application/x-tgsticker", "alt": "\U0001F525"},
+                    {"doc": "6361600000000000001", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": "6361600000000000002", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F44D"},
+                    {"doc": "6361600000000000004", "alt": "Missing"},
+                    {"doc": "6361600000000000003", "w": 512, "h": 512, "mime": "application/x-tgsticker", "alt": "\U0001F525"},
                 ]
-            elif want == '7002':
+            elif want == '5361600000000000002':
                 docs = [
-                    {"doc": 9101, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
-                    {"doc": 9102, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": "7361600000000000001", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": "7361600000000000002", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
                 ]
             else:
                 self.send_response(404); self.end_headers()
@@ -1009,15 +1029,21 @@ class H(http.server.SimpleHTTPRequestHandler):
             STATS.setdefault("sticker_requests", []).append(ids)
             png = base64.b64encode(_make_png(96, 96)).decode()
             out = {}
+            deferred = []
             for doc in ids:
-                if doc == '9003':
+                if doc == '6361600000000000002' and len(ids) > 1:
+                    deferred.append(doc)
+                    continue
+                if doc == '6361600000000000004':
+                    continue
+                if doc == '6361600000000000003':
                     # An animated sticker with no thumbnail: the core refuses
                     # it and the cell stays empty rather than drawing a lottie
                     # file as a picture.
                     out[doc] = {"error": "this sticker has no preview"}
                     continue
                 out[doc] = {"mime": "image/png", "size": 0, "data": png}
-            return self._json({"stickers": out, "deferred": []})
+            return self._json({"stickers": out, "deferred": deferred})
         if p == '/api/emoji':
             # The core answers by document id; two ids in one request is the
             # batch the page is supposed to make.
@@ -1061,6 +1087,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json(bodies[-1] if bodies else {})
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
+        if p == '/api/storage/media': return self._json(CACHED_MEDIA)
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
@@ -1341,11 +1368,19 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/premium':
             PREMIUM.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in PREMIUM})
             return self._json(PREMIUM)
+        if route == '/api/storage/media/clear':
+            freed = dict(CACHED_MEDIA)
+            CACHED_MEDIA.update({"bytes": 0, "files": 0})
+            return self._json(freed)
         if route == '/api/keep':
             KEEP.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in KEEP})
             return self._json(KEEP)
         if route == '/api/client-identity':
             CLIENT_IDENTITY["as_android"] = bool(json.loads(raw or b'{}').get("as_android"))
+            return self._json(CLIENT_IDENTITY)
+        if route == '/api/debug/identity-in-use':
+            # Test-only: the connect that would apply a pending choice.
+            CLIENT_IDENTITY["in_use_as_android"] = bool(json.loads(raw or b'{}').get("as_android"))
             return self._json(CLIENT_IDENTITY)
         if route == '/api/proxy':
             body = json.loads(raw or b'{}')
@@ -1403,7 +1438,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self.wfile.write(b'{"error":"Telegram refused the sticker."}')
                 return
             peer = body.get("peer") or ""
-            doc = body.get("doc") or 0
+            doc = int(body.get("doc") or 0)
             n = STATS.setdefault("sent", 0) + 1
             STATS["sent"] = n
             return self._json({"message": {

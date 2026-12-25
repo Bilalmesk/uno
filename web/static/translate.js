@@ -206,7 +206,7 @@ window.createTranslate = function createTranslate(deps) {
       });
     } catch (err) {
       if (applies()) {
-        failCurrent(state, err && err.message ? err.message : t('Could not translate this message.'));
+        failCurrent(state, err && err.message ? t(err.message) : t('Could not translate this message.'));
       }
       return;
     }

@@ -94,6 +94,7 @@ function serve(state) {
           const row = TRANSLATIONS[String(id)] || {};
           texts[String(id)] = row[asked.to_lang] || '';
         }
+        if (state.hold) { state.held.push(text => json(res, { texts: { 601: text } })); return; }
         return json(res, { texts });
       });
       return;
@@ -291,7 +292,7 @@ async function open(browser, port, lang) {
     args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1280,860'],
     defaultViewport: { width: 1280, height: 860 },
   });
-  const state = { asked: [], fail: '', status: 0 };
+  const state = { asked: [], fail: '', status: 0, hold: false, held: [] };
   const app = serve(state);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
@@ -373,6 +374,59 @@ async function open(browser, port, lang) {
     check('a refusal is said in the core\'s own words', /will not translate for this account/.test(toastText), toastText);
     state.fail = '';
     state.status = 0;
+
+    // A real held HTTP response through the page adapter must not repaint an
+    // edited, protected or retired row. Give each response distinguishable text.
+    async function holdTranslation() {
+      state.hold = true;
+      const before = state.held.length;
+      await openMenu(page, 601);
+      await page.click('#message-menu [data-message-menu-action="translate"]');
+      for (let i = 0; i < 50 && state.held.length === before; i++) await sleep(30);
+      if (state.held.length !== before + 1) throw new Error('held page request was not dispatched');
+      state.hold = false;
+      return state.held.pop();
+    }
+    const edited = await holdTranslation();
+    await page.evaluate(() => {
+      const m = state.messages.find(m => m.msg_id === 601);
+      appendMessage({ ...m, text: 'DUMMY-EDITED-ROW', edit_ts: m.edit_ts + 1 }, true);
+    });
+    edited('DUMMY-STALE-EDIT');
+    await sleep(300);
+    check('actual page retires a held edit', (await bubbleText(page, 601)) === 'DUMMY-EDITED-ROW' &&
+      (await bar(page, 601)) === null, await bubbleText(page, 601));
+
+    const protectedReply = await holdTranslation();
+    await page.evaluate(() => {
+      const m = state.messages.find(m => m.msg_id === 601);
+      appendMessage({ ...m, noforwards: 'protected' }, true);
+    });
+    protectedReply('DUMMY-STALE-POLICY');
+    await sleep(300);
+    check('actual page retires a held protection change', (await bubbleText(page, 601)) === 'DUMMY-EDITED-ROW' &&
+      (await bar(page, 601)) === null);
+    await openMenu(page, 601);
+    check('protected rows do not offer translation', !(await menuActions(page)).includes('translate'));
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(() => openPeer('user:1', 0, null, { latest: true }));
+    await page.waitForSelector('.msg[data-id="601"]');
+    const accountReply = await holdTranslation();
+    await page.evaluate(() => setAccountSwitchBusy(true));
+    await page.evaluate(() => setAccountSwitchBusy(false));
+    accountReply('DUMMY-STALE-ACCOUNT');
+    await sleep(300);
+    check('actual page retires a held account switch even if cancelled', (await bubbleText(page, 601)) === ORIGINAL &&
+      (await bar(page, 601)) === null);
+
+    const reopened = await holdTranslation();
+    await page.evaluate(() => openPeer('user:1', 0, null, { latest: true }));
+    await page.waitForSelector('.msg[data-id="601"]');
+    reopened('DUMMY-STALE-LOAD');
+    await sleep(300);
+    check('actual page retires a held previous load with the same message ID', (await bubbleText(page, 601)) === ORIGINAL &&
+      (await bar(page, 601)) === null);
 
     // 8. The Arabic window translates and says so in Arabic.
     const ar = await open(browser, port, 'ar');

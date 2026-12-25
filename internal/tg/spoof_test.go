@@ -93,6 +93,30 @@ func TestTurningTheSwitchOffRestoresUnoOwnStrings(t *testing.T) {
 	}
 }
 
+// The stored choice and the one the live connection opened with are separate
+// facts, and the page needs both: one is what the switch shows, the other is
+// what Telegram is being told right now.
+func TestTheStateSeparatesTheChoiceFromWhatIsInUse(t *testing.T) {
+	m := ghostManager(t)
+	if st := m.ClientIdentityState(); st != (ClientIdentityState{}) {
+		t.Fatalf("a fresh account reports %+v, want both off", st)
+	}
+	if err := m.SetClientIdentity(ClientIdentity{AsAndroid: true}); err != nil {
+		t.Fatal(err)
+	}
+	st := m.ClientIdentityState()
+	if !st.AsAndroid || st.InUseAsAndroid {
+		t.Fatalf("after choosing Android the state is %+v, want chosen but not in use", st)
+	}
+	// What a connect records.
+	m.mu.Lock()
+	m.identityInUse = ClientIdentity{AsAndroid: true}
+	m.mu.Unlock()
+	if st := m.ClientIdentityState(); !st.AsAndroid || !st.InUseAsAndroid {
+		t.Fatalf("after a connect the state is %+v, want both on", st)
+	}
+}
+
 // A manager with no store must refuse the write rather than panic: the page
 // posts here before a profile exists in some test fixtures.
 func TestSettingTheClientStringWithoutAStoreIsRefused(t *testing.T) {

@@ -96,19 +96,70 @@ func (q *Queue) run(ctx context.Context, dl store.Download) {
 type vaultDownloadFunc func(context.Context, store.Download, func(int64, int64)) (vaultDownloadResult, error)
 
 func (q *Queue) runDownload(ctx context.Context, dl store.Download, fetch vaultDownloadFunc) {
+	scope := q.m.vaultScope()
+	if ctx.Err() != nil || !q.m.st.DownloadRunCurrent(dl) {
+		return
+	}
 	started := time.Now()
 	result, err := fetch(ctx, dl, func(done, total int64) {
-		if ctx.Err() != nil || !q.m.st.DownloadRunCurrent(dl) {
-			return
-		}
-		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
-			"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
-			"state": store.DownloadRunning, "done": done, "total": total,
-		}})
+		_ = q.m.vaultScanCommit(scope, func() error {
+			if ctx.Err() == nil && q.m.st.DownloadRunCurrent(dl) {
+				q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
+					"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
+					"state": store.DownloadRunning, "done": done, "total": total,
+				}})
+			}
+			return nil
+		})
 	})
-	if ctx.Err() != nil {
-		return // startup requeues an interrupted run; Pause stays paused.
+	// A pause or removal still owes Telegram the same account's flood wait.
+	// A retired login must never charge its replacement for that wait.
+	commitErr := q.m.vaultScanCommit(scope, func() error {
+		if ctx.Err() == nil {
+			q.finishDownload(dl, started, result, err)
+		}
+		return nil
+	})
+	if commitErr != nil {
+		q.releaseInterruptedDownload(dl, scope)
 	}
+}
+
+// errDownloadInterrupted is what a person reads on a file that a restart put
+// back in the queue. It is a sentence, not a state name.
+const errDownloadInterrupted = "the connection restarted, so this file went back in the queue"
+
+// releaseInterruptedDownload hands back exactly the claim whose outcome could
+// not be recorded because the account boundary moved while it ran. A sign-out
+// wipes the rows and the wipe decides their fate; a stop and restart of the
+// same profile leaves them, and without this the row stays running for ever
+// with no worker and nothing that claims it. The store's conditional update is
+// the authorization, so a Pause, a removal, or a newer claim keeps the row.
+func (q *Queue) releaseInterruptedDownload(dl store.Download, scope vaultScanScope) {
+	m := q.m
+	m.mu.Lock()
+	// The reconnect builds a fresh Self for the same account, so identity is the
+	// account id, not the pointer. A different account is a different owner.
+	sameProfile := m.self != nil && scope.self != nil && m.self.ID == scope.self.ID && m.logoutCleanup == 0
+	m.mu.Unlock()
+	if !sameProfile {
+		return
+	}
+	changed, err := m.st.AbandonDownloadRun(dl, errDownloadInterrupted)
+	if err != nil {
+		diag.LogError("uno: could not put an interrupted download back in the queue", err)
+		return
+	}
+	if !changed {
+		return
+	}
+	m.hub.Publish(Event{Type: "download", Data: map[string]any{
+		"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
+		"state": store.DownloadQueued, "reason": errDownloadInterrupted,
+	}})
+}
+
+func (q *Queue) finishDownload(dl store.Download, started time.Time, result vaultDownloadResult, err error) {
 	if err == nil {
 		final := strings.TrimSuffix(dl.Path, ".part")
 		var changed bool

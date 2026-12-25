@@ -152,6 +152,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/keep", s.handleKeepSet)
 	s.mux.HandleFunc("GET /api/premium", s.handlePremiumGet)
 	s.mux.HandleFunc("POST /api/premium", s.handlePremiumSet)
+	s.mux.HandleFunc("GET /api/storage/media", s.handleCachedMedia)
+	s.mux.HandleFunc("POST /api/storage/media/clear", s.handleClearCachedMedia)
 	s.mux.HandleFunc("GET /api/client-identity", s.handleClientIdentityGet)
 	s.mux.HandleFunc("POST /api/client-identity", s.handleClientIdentitySet)
 	s.mux.HandleFunc("GET /api/effects", s.handleEffects)
@@ -1623,6 +1625,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFile(ctx, peer, msgID, false)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
@@ -1695,6 +1698,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	thumb := r.URL.Query().Get("thumb") == "1"
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
@@ -1732,6 +1736,7 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
 		diag.LogError(fmt.Sprintf("uno: media for %s/%d failed", peer, id), err)
@@ -1850,9 +1855,16 @@ func (s *Server) handleStickerPacks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"packs": packs})
 }
 
+// The picker transports Telegram IDs as canonical decimal strings. A JSON
+// number may have lost precision before the request reaches the server.
+func stickerID(raw string) (int64, bool) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
+}
+
 func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
-	set, err := strconv.ParseInt(r.URL.Query().Get("set"), 10, 64)
-	if err != nil || set <= 0 {
+	set, ok := stickerID(r.URL.Query().Get("set"))
+	if !ok {
 		fail(w, http.StatusBadRequest, errors.New("a sticker pack is required"))
 		return
 	}
@@ -1872,7 +1884,7 @@ func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, 0, len(stickers))
 	for _, info := range stickers {
 		out = append(out, map[string]any{
-			"doc":  info.DocID,
+			"doc":  strconv.FormatInt(info.DocID, 10),
 			"w":    info.W,
 			"h":    info.H,
 			"mime": info.Mime,
@@ -1888,23 +1900,13 @@ func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
 // rather than drawing a cell that never arrives.
 func (s *Server) handleSticker(w http.ResponseWriter, r *http.Request) {
 	var ids []int64
-	for _, part := range strings.Split(r.URL.Query().Get("doc"), ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		id, err := strconv.ParseInt(part, 10, 64)
-		if err != nil || id <= 0 {
-			continue
+	for _, part := range strings.SplitN(r.URL.Query().Get("doc"), ",", 61) {
+		id, ok := stickerID(part)
+		if !ok || len(ids) >= 60 {
+			fail(w, http.StatusBadRequest, errors.New("invalid sticker document list"))
+			return
 		}
 		ids = append(ids, id)
-		if len(ids) >= 60 {
-			break
-		}
-	}
-	if len(ids) == 0 {
-		fail(w, http.StatusBadRequest, errors.New("doc is required"))
-		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
@@ -1941,20 +1943,21 @@ func (s *Server) handleSticker(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSendSticker(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer   string `json:"peer"`
-		Doc    int64  `json:"doc"`
+		Doc    string `json:"doc"`
 		Silent bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	if req.Doc <= 0 {
+	doc, ok := stickerID(req.Doc)
+	if !ok {
 		fail(w, http.StatusBadRequest, errors.New("no sticker was chosen"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	msg, err := s.mgr.SendSticker(ctx, req.Peer, req.Doc, req.Silent)
+	msg, err := s.mgr.SendSticker(ctx, req.Peer, doc, req.Silent)
 	if err != nil {
 		status := http.StatusBadGateway
 		switch {
@@ -2181,7 +2184,7 @@ func (s *Server) handleGhostSet(w http.ResponseWriter, r *http.Request) {
 // handleClientIdentityGet reports what Telegram is told about the app that
 // connected. Off by default: the ordinary install says Uno.
 func (s *Server) handleClientIdentityGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.mgr.ClientIdentity())
+	writeJSON(w, http.StatusOK, s.mgr.ClientIdentityState())
 }
 
 func (s *Server) handleClientIdentitySet(w http.ResponseWriter, r *http.Request) {
@@ -2194,7 +2197,7 @@ func (s *Server) handleClientIdentitySet(w http.ResponseWriter, r *http.Request)
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.mgr.ClientIdentity())
+	writeJSON(w, http.StatusOK, s.mgr.ClientIdentityState())
 }
 
 // handleEffects lists the message effects Telegram offers this account. No
@@ -2219,7 +2222,12 @@ func (s *Server) handleEffects(w http.ResponseWriter, r *http.Request) {
 // own pipe, not a port, so the password is returned to the one window that can
 // already read it; it is kept out of the event stream and out of every log.
 func (s *Server) handleProxyGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.mgr.Proxy())
+	p, err := s.mgr.Proxy()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
 }
 
 func (s *Server) handleProxySet(w http.ResponseWriter, r *http.Request) {
@@ -2236,7 +2244,12 @@ func (s *Server) handleProxySet(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.mgr.Proxy())
+	p, err := s.mgr.Proxy()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
 }
 
 // handleProxyTest dials what was typed, before it is saved: a person checking an
@@ -2287,6 +2300,27 @@ func (s *Server) handleKeepSet(w http.ResponseWriter, r *http.Request) {
 // account and is off until it is turned on.
 func (s *Server) handlePremiumGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.mgr.Premium())
+}
+
+// The media this device fetched, and the one action that removes it. Both answer
+// with the same shape, so the panel can paint the result of a clear without a
+// second read.
+func (s *Server) handleCachedMedia(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.mgr.CachedMedia()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleClearCachedMedia(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.mgr.ClearCachedMedia()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) handlePremiumSet(w http.ResponseWriter, r *http.Request) {

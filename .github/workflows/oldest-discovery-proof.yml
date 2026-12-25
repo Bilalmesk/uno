@@ -1,0 +1,40 @@
+name: Bounded oldest discovery (proof only)
+on:
+  push:
+    branches: [dot/oldest-history-discovery-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Pinned RPC and server route, then mutation controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/tg/history_oldest{,_test}.go internal/server/oldest_history{,_test}.go internal/server/server.go)"
+          go test -race -count=1 -v ./internal/tg ./internal/server -run 'TestOldest' | tee "$RUNNER_TEMP/green.log"
+          grep -F 'OLDEST_SHAPE sparse-million candidate=8102 kind=candidate RPCs=2' "$RUNNER_TEMP/green.log"
+          grep -F 'OLDEST_BUDGET retire-in-rpc RPCs=1' "$RUNNER_TEMP/green.log"
+          cp internal/tg/history_oldest.go "$RUNNER_TEMP/oldest.go"
+          sed -i 's/OffsetID: 1, AddOffset/OffsetID: 2, AddOffset/' internal/tg/history_oldest.go
+          if go test -count=1 -v ./internal/tg -run '^TestOldestAnchorUsesRawExactHistory/id-one$' >"$RUNNER_TEMP/offset.log" 2>&1; then
+            echo 'wrong offset passed'; exit 1
+          fi
+          cat "$RUNNER_TEMP/offset.log"
+          grep -F 'wrong oldest request' "$RUNNER_TEMP/offset.log"
+          cp "$RUNNER_TEMP/oldest.go" internal/tg/history_oldest.go
+          sed -i 's/live() \&\& m.vaultScopeCurrent(scope)/live() \&\& (m.vaultScopeCurrent(scope) || true)/' internal/tg/history_oldest.go
+          if go test -count=1 -v ./internal/tg -run '^TestOldestAnchorSharesFloodBudgetAndRetirement/retire-in-rpc$' >"$RUNNER_TEMP/retire.log" 2>&1; then
+            echo 'retired account passed'; exit 1
+          fi
+          cat "$RUNNER_TEMP/retire.log"
+          grep -F 'invalid candidate id=1 err=<nil>' "$RUNNER_TEMP/retire.log"
+          cp "$RUNNER_TEMP/oldest.go" internal/tg/history_oldest.go

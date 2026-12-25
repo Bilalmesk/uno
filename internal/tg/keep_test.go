@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -428,5 +429,168 @@ func TestDeleteAfterTheIDArrivesKeepsTheRealRow(t *testing.T) {
 	}
 	if !got.Deleted || got.Text != "said then unsaid" {
 		t.Fatalf("row = %+v", got)
+	}
+}
+
+// keepManagerAt is keepManager with the database path kept, so a test can open a
+// second connection and make one write fail on purpose.
+func keepManagerAt(t *testing.T) (*Manager, *store.Store, string) {
+	t.Helper()
+	path := t.TempDir() + "/uno.db"
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return &Manager{st: st, hub: NewHub()}, st, path
+}
+
+// refuseTheCopy makes the store reject the row for one message id, the way a
+// failing disk or a constraint would. It returns the call that lifts the fault.
+func refuseTheCopy(t *testing.T, path string, msgID int) func() {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(fmt.Sprintf(`CREATE TRIGGER stand_in_keep_fault BEFORE INSERT ON messages
+WHEN NEW.msg_id = %d BEGIN SELECT RAISE(ABORT, 'keep fault'); END;`, msgID)); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if _, err := db.Exec(`DROP TRIGGER stand_in_keep_fault`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// removedBeforeItsID sets up the case the keep branch answers: a send the reader
+// removed here, whose exact id only arrives afterwards, and returns the copy
+// Telegram would deliver next.
+func removedBeforeItsID(t *testing.T, m *Manager, randomID int64, msgID int, text string) *tg.Message {
+	t.Helper()
+	const key = "user:8"
+	sm := m.standInMessage(key, randomID, text, "", "", 0)
+	if err := m.removeStandInHere(key, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: randomID, ID: msgID}); err != nil {
+		t.Fatal(err)
+	}
+	return &tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: msgID, Date: int(time.Now().Unix()), Out: true, Message: text}
+}
+
+// A keep that cannot be written leaves nothing on the screen and nothing spent:
+// the row never lands, and the removal is still there for the copy that comes
+// again. This is the case a green suite missed, because it only ever ran the
+// write that succeeds.
+func TestAFailedKeepLeavesNoRowAndKeepsTheRemoval(t *testing.T) {
+	m, st, path := keepManagerAt(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5151, 910, "said then unsaid")
+	lift := refuseTheCopy(t, path, 910)
+
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err == nil {
+		t.Fatal("a keep the store refused was reported as delivered")
+	}
+	if _, err := st.GetMessage(key, 910); err == nil {
+		t.Fatal("a failed keep left an ordinary visible row behind")
+	}
+	pending, err := st.HasStandInRemoval(key, 910)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pending {
+		t.Fatal("the removal was spent by a write that never committed")
+	}
+	lift()
+}
+
+// The copy that comes after a failed keep is kept, not stored as an ordinary
+// message: the removal survived the failure, so the branch is reached again.
+func TestARetryAfterAFailedKeepEndsWithTheKeptRow(t *testing.T) {
+	m, st, path := keepManagerAt(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5252, 911, "said then unsaid")
+	lift := refuseTheCopy(t, path, 911)
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err == nil {
+		t.Fatal("a keep the store refused was reported as delivered")
+	}
+	lift()
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 911)
+	if err != nil {
+		t.Fatalf("the retry did not keep the message: %v", err)
+	}
+	if !got.Deleted || got.DeletedAt == 0 {
+		t.Fatalf("the retried copy is not marked deleted: %+v", got)
+	}
+	if got.Text != "said then unsaid" {
+		t.Fatalf("text = %q", got.Text)
+	}
+}
+
+// The removal is spent after the keep commits, not before it: once the row is
+// kept, nothing is left for the next copy to match, and the kept row stays
+// marked when that copy arrives anyway.
+func TestTheRemovalIsSpentOnlyAfterTheKeepCommits(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5353, 912, "said then unsaid")
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.HasStandInRemoval(key, 912)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending {
+		t.Fatal("the removal is still there after the keep committed")
+	}
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage(key, 912)
+	if err != nil || !got.Deleted {
+		t.Fatalf("the second copy un-kept the row: %+v, %v", got, err)
+	}
+}
+
+// An expiring message is never kept, by this door as by the delete path: the
+// row is removed rather than marked, and nothing is drawn.
+func TestAnExpiringCopyIsNotKeptByTheStandInPath(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	copyMsg := removedBeforeItsID(t, m, 5454, 913, "burns")
+	copyMsg.TTLPeriod = 60
+	events, cancel := m.hub.Subscribe()
+	defer cancel()
+	if err := m.onAnyNewMessage(context.Background(), tg.Entities{}, copyMsg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetMessage(key, 913); err == nil {
+		t.Fatal("an expiring copy was kept")
+	}
+	select {
+	case ev := <-events:
+		if ev.Type == "message" {
+			t.Fatalf("an expiring copy was drawn: %+v", ev)
+		}
+	default:
 	}
 }

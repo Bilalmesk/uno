@@ -1076,6 +1076,37 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 		s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
 		return true, nil
 	}
+	// A kept copy arrives already marked. The row and its deletion land in this
+	// one transaction, so a failure leaves no ordinary visible row behind and
+	// the caller can spend its removal marker only once this has committed.
+	// A timed or auto-deleting message is never kept: the store removes it
+	// instead of marking it, which is what the delete path does.
+	if m.Deleted && m.DeletedAt > 0 {
+		ttl := m.TTL
+		if ttl == 0 && hasPrior {
+			ttl = prior.ttl
+		}
+		if ttl > 0 {
+			if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
+				return false, err
+			}
+			if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
+				return false, err
+			}
+			if err := tx.Commit(); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		if _, err := tx.Exec(`UPDATE messages SET deleted = 1, deleted_at = ? WHERE peer_key = ? AND msg_id = ?`, m.DeletedAt, m.PeerKey, m.MsgID); err != nil {
+			return false, err
+		}
+		// A kept message keeps its text, not the wording it had before it was
+		// deleted. The delete path drops that list for the same reason.
+		if err := dropEditHistory(txExec{tx: tx}, m.PeerKey, m.MsgID); err != nil {
+			return false, err
+		}
+	}
 	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 		return false, err
 	}

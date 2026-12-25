@@ -437,6 +437,29 @@ async function open(browser, port, lang) {
     const arBar = await bar(ar.page, 601);
     check('the Arabic bar is Arabic', arBar && arBar.note.startsWith('مترجمة إلى') && arBar.back === 'إظهار الأصل',
       arBar ? `${arBar.note} / ${arBar.back}` : 'no bar');
+    await ar.page.click('.msg[data-id="601"] .translate-back');
+    await sleep(250);
+    const arabicFailures = [
+      ['Telegram will not translate for this account right now.', 502, 'الترجمة غير متاحة لهذا الحساب على تيليغرام حاليًا.'],
+      ['Could not confirm the original message for translation.', 409, 'تعذّر التحقق من الرسالة الأصلية لترجمتها.'],
+      ['not connected to Telegram yet, try again in a moment', 503, 'لم يتم الاتصال بتيليغرام بعد. حاول مرة أخرى بعد قليل.'],
+      ['Telegram did not translate every message. Try again.', 502, 'لم يترجم تيليغرام جميع الرسائل. حاول مرة أخرى.'],
+      ['DUMMY-UNRECOGNIZED-TRANSPORT-DETAIL', 502, 'تعذّرت ترجمة هذه الرسالة.'],
+    ];
+    for (const [failure, status, expected] of arabicFailures) {
+      state.fail = failure;
+      state.status = status;
+      const before = state.asked.length;
+      await openMenu(ar.page, 601);
+      await ar.page.click('#message-menu [data-message-menu-action="translate"]');
+      await sleep(550);
+      const notice = await ar.page.evaluate(() => document.querySelector('.toast, #toast')?.textContent || '');
+      check('Arabic refusal: ' + status + ' / ' + expected,
+        state.asked.length === before + 1 && notice === expected &&
+        (await bubbleText(ar.page, 601)) === ORIGINAL && (await bar(ar.page, 601)) === null, notice);
+    }
+    state.fail = '';
+    state.status = 0;
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0,
       [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();

@@ -181,6 +181,23 @@ window.createTranslate = function createTranslate(deps) {
     else if (keepBackFocus) back.focus({ preventScroll: true });
   }
 
+  // Only known core sentences are user-facing. An unexpected transport or
+  // provider error is not a translated message and may contain private details.
+  function translationFailure(err) {
+    switch (err?.message) {
+      case 'not connected to Telegram yet, try again in a moment': return t('not connected to Telegram yet, try again in a moment');
+      case 'there is nothing to translate': return t('there is nothing to translate');
+      case 'translation needs a two-letter language code': return t('translation needs a two-letter language code');
+      case 'translate up to 10 messages at a time': return t('translate up to 10 messages at a time');
+      case 'Telegram did not translate every message. Try again.': return t('Telegram did not translate every message. Try again.');
+      case 'Telegram will not translate for this account right now.': return t('Telegram will not translate for this account right now.');
+      case 'Could not confirm the original message for translation.': return t('Could not confirm the original message for translation.');
+      case 'translation needs a chat, up to 10 messages and a language': return t('translation needs a chat, up to 10 messages and a language');
+      case 'translation needs real message ids': return t('translation needs real message ids');
+      default: return t('Could not translate this message.');
+    }
+  }
+
   function failCurrent(state, sentence) {
     toast(sentence, true);
     if (!state.painted) dispose(state);
@@ -206,7 +223,7 @@ window.createTranslate = function createTranslate(deps) {
       });
     } catch (err) {
       if (applies()) {
-        failCurrent(state, err && err.message ? t(err.message) : t('Could not translate this message.'));
+        failCurrent(state, translationFailure(err));
       }
       return;
     }

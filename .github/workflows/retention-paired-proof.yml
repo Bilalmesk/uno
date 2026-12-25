@@ -1,0 +1,56 @@
+name: Matched retention performance (proof only)
+on:
+  push:
+    branches: [dot/retention-paired-measure-proof]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Build identical real-store benchmarks across exact base and correction
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" 0e1e68f520ae2e64b4c1318ec856d9f6cece455a
+          cp internal/store/retention_paired_bench_test.go "$RUNNER_TEMP/base/internal/store/"
+          (cd "$RUNNER_TEMP/base" && go test -c -o "$RUNNER_TEMP/base.test" ./internal/store)
+          go test -c -o "$RUNNER_TEMP/fix.test" ./internal/store
+          go version
+          uname -sm
+          for i in {1..5}; do
+            if ((i % 2)); then order="base fix"; else order="fix base"; fi
+            for side in $order; do
+              "$RUNNER_TEMP/$side.test" -test.run '^$' -test.bench '^BenchmarkRetentionPaired/(insert|repeat|edit)$' -test.benchtime=250x -test.benchmem | tee -a "$RUNNER_TEMP/$side.log"
+              "$RUNNER_TEMP/$side.test" -test.run '^$' -test.bench '^BenchmarkRetentionPaired/page50$' -test.benchtime=20x -test.benchmem | tee -a "$RUNNER_TEMP/$side.log"
+            done
+          done
+          python3 - <<'PY'
+          import os, re, statistics
+          data = {}
+          for side in ('base', 'fix'):
+              with open(os.path.join(os.environ['RUNNER_TEMP'], side + '.log')) as f:
+                  for line in f:
+                      m = re.match(r'^BenchmarkRetentionPaired/(\w+)-\d+\s+\d+\s+([0-9.]+) ns/op', line)
+                      if m: data.setdefault((side, m[1]), []).append(float(m[2]))
+          for mode in ('insert','repeat','edit','page50'):
+              a, b = (data[side, mode] for side in ('base','fix'))
+              assert len(a) == len(b) == 5
+              am, bm = statistics.median(a), statistics.median(b)
+              print(f'PAIRED {mode} base={am:.0f}ns range={min(a):.0f}..{max(a):.0f} fix={bm:.0f}ns range={min(b):.0f}..{max(b):.0f} ratio={bm/am:.3f}')
+          PY
+      - name: Independent short race suite (timing test remains separate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -race -short -count=1 ./internal/store

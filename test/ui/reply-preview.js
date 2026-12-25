@@ -442,6 +442,44 @@ const puppeteer = require('puppeteer-core');
     assert.equal(liveLabel.aim.target.labeled, true, `and labels it hidden here: ${JSON.stringify(liveLabel.aim)}`);
     assert.doesNotMatch(liveLabel.aim.quoted, /SYNTHETIC-LABELLED-ORIGINAL/, `an ordinary quote does not print the hidden original's line: ${JSON.stringify(liveLabel.aim)}`);
 
+    // 16. The core can send the hidden flag on an original the page carries
+    //     itself, with no local hide behind it. The row is the later word on
+    //     the question, so it drops the answer kept from before; and a page
+    //     that sends the row and an answer for it together must not put the
+    //     line back, whether or not the reader jumped to it.
+    const presentHidden = await page.evaluate(() => {
+      const key = 'user:1', scope = replyScope(key);
+      state.active = key; state.searchTarget = 0; unreadJumpView = null;
+      state.hiddenIDs = { [scope]: new Set() }; state.showHidden = {};
+      const original = { peer_key: key, msg_id: 1101, sender_key: key, ts: 1765001100, out: false, text: 'SYNTHETIC-STALE-PRESENT', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
+      const reply = { peer_key: key, msg_id: 1102, sender_key: key, ts: 1765001110, out: false, text: 'ordinary reply', media_kind: '', media_json: '', reply_to: 1101, edit_ts: 0 };
+      const read = () => document.querySelector('.msg[data-id="1102"] .quote')?.textContent || '';
+      const prior = { 1101: { name: 'Fixture', text: 'SYNTHETIC-STALE-PRESENT', out: false } };
+      applyHistory(key, { messages: [reply], peers: {}, replies: prior, hidden_count: 0 }, []);
+      const before = read();
+      // (a) the row and no answer: the answer kept from before goes
+      applyHistory(key, { messages: [{ ...original, hidden: true }, reply], peers: {}, replies: {}, hidden_count: 1 }, []);
+      const evicted = { quote: read(), cached: state.replies[scope]?.[1101]?.text || '', drawn: !!document.querySelector('.msg[data-id="1101"]') };
+      // (b) the row and an answer for it together, read as an ordinary reply
+      applyHistory(key, { messages: [{ ...original, hidden: true }, reply], peers: {}, replies: prior, hidden_count: 1 }, []);
+      const both = { quote: read(), cached: state.replies[scope]?.[1101]?.text || '' };
+      // (c) the same page, jumped to by name: the row is drawn and labelled
+      state.searchTarget = 1101;
+      applyHistory(key, { messages: [{ ...original, hidden: true }, reply], peers: {}, replies: prior, hidden_count: 1 }, []);
+      const aimed = document.querySelector('.msg[data-id="1101"]');
+      const jump = { quote: read(), drawn: !!aimed, label: !!aimed?.classList.contains('hidden-here') };
+      state.searchTarget = 0;
+      return { before, evicted, both, jump };
+    });
+    assert.match(presentHidden.before, /SYNTHETIC-STALE-PRESENT/, `the answer was there before: ${JSON.stringify(presentHidden)}`);
+    assert.equal(presentHidden.evicted.drawn, false, `a row the core marks hidden is not drawn: ${JSON.stringify(presentHidden)}`);
+    assert.equal(presentHidden.evicted.cached, '', `a present hidden row drops the answer kept for it: ${JSON.stringify(presentHidden)}`);
+    assert.doesNotMatch(presentHidden.evicted.quote, /SYNTHETIC-STALE-PRESENT/, `and the quote stops printing it: ${JSON.stringify(presentHidden)}`);
+    assert.doesNotMatch(presentHidden.both.quote, /SYNTHETIC-STALE-PRESENT/, `a page that sends both the row and its answer does not put the line back: ${JSON.stringify(presentHidden)}`);
+    assert.equal(presentHidden.jump.drawn, true, `a deliberate jump still draws it: ${JSON.stringify(presentHidden)}`);
+    assert.equal(presentHidden.jump.label, true, `and labels it hidden: ${JSON.stringify(presentHidden)}`);
+    assert.doesNotMatch(presentHidden.jump.quote, /SYNTHETIC-STALE-PRESENT/, `and its quote does not fall back to the old answer: ${JSON.stringify(presentHidden)}`);
+
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {

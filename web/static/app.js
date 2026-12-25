@@ -11310,7 +11310,7 @@ function coveredReplyTargets(page) {
   return ids;
 }
 
-function mergeReplyPreviews(key, replies, covered = null) {
+function mergeReplyPreviews(key, replies, covered = null, hiddenOnPage = null) {
   if (!key || !replies) return false;
   const current = state.replies?.[key] || {};
   const hidden = state.hiddenIDs?.[key];
@@ -11320,6 +11320,10 @@ function mergeReplyPreviews(key, replies, covered = null) {
     // A page produced before a local hide still carries the line that was
     // hidden. The hide is the newer fact, so the older answer is refused.
     if (hidden && hidden.has(Number(id))) continue;
+    // The page itself can say a message is hidden - the core marks the row and
+    // may still send the line it used to print. A hidden message has no line to
+    // print, so the answer that came with the row is refused like any other.
+    if (hiddenOnPage && hiddenOnPage.has(Number(id))) continue;
     if (JSON.stringify(current[id]) === JSON.stringify(preview)) continue;
     next[id] = preview;
     changed = true;
@@ -11334,6 +11338,13 @@ function mergeReplyPreviews(key, replies, covered = null) {
         delete next[String(id)];
         changed = true;
       }
+    }
+  }
+  if (hiddenOnPage) {
+    for (const id of hiddenOnPage) {
+      if (!Object.prototype.hasOwnProperty.call(next, String(id))) continue;
+      delete next[String(id)];
+      changed = true;
     }
   }
   if (changed) state.replies = { ...(state.replies || {}), [key]: next };
@@ -11414,7 +11425,17 @@ function applyHistory(key, data, changes) {
   // inside its chat, so the answers are kept under the chat they belong to:
   // keyed by id alone, two chats' message 10 would be the same entry.
   const scope = replyScope(key);
-  const repliesChanged = mergeReplyPreviews(scope, data.replies, coveredReplyTargets(data.messages));
+  const covered = coveredReplyTargets(data.messages);
+  // A page that carries a row and says it is hidden is the core answering for
+  // it: there is nothing to print, whatever an earlier page told us. The row is
+  // present, so the covered set leaves it alone - which is how the answer we
+  // already had outlived the hide. Named here, it goes with the row, and so does
+  // an answer the same page sends for it. Only the core's mark is read: a hide
+  // this view made is already refused by mergeReplyPreviews, and folding it in
+  // again would be one question answered in two places.
+  const hiddenOnPage = new Set();
+  for (const m of data.messages || []) if (m?.peer_key === key && m.hidden === true) hiddenOnPage.add(m.msg_id);
+  const repliesChanged = mergeReplyPreviews(scope, data.replies, covered, hiddenOnPage);
   const changed = repliesChanged || JSON.stringify(state.messages) !== JSON.stringify(messages) ||
     state.readInbox !== inbox || state.readInboxKnown !== inboxKnown || state.readOutbox !== outbox ||
     Object.keys(peers).some((id) => !isDeletedPeer(state.peers[id]) &&

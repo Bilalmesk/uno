@@ -1,0 +1,52 @@
+name: Composer rights refresh (proof only)
+on:
+  push:
+    branches: [dot/composer-rights-refresh-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts --no-audit --no-fund
+      - name: Real browser accepted-snapshot proof with original-app red control
+        shell: bash
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "8039de6b7e504bb8ed020f168cc3a093cd35f703"
+          test "$(git rev-parse HEAD^^)" = "fd22614e0eac0011366f8a7cc9965e8e3e063c49"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/composer-rights-refresh-proof.yml"
+          run_fixture() {
+            local port="$1" rc=0
+            ORDER=desc SEND_MODE=settle python3 test/ui/stub.py "$port" app > "/tmp/composer-fixture-$port.log" 2>&1 &
+            local pid=$!
+            for n in $(seq 1 50); do
+              if curl -fsS "http://127.0.0.1:$port/api/state" >/dev/null 2>&1; then break; fi
+              sleep .2
+            done
+            node test/ui/channel-composer.js "http://127.0.0.1:$port/#peer=channel:901" || rc=$?
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            return "$rc"
+          }
+          run_fixture 18902 | tee /tmp/rights-green.log
+          grep 'ok same-chat posting permission refresh en' /tmp/rights-green.log
+          grep 'ok same-chat posting permission refresh ar' /tmp/rights-green.log
+          git show HEAD^^:web/static/app.js > web/static/app.js
+          set +e
+          run_fixture 18903 > /tmp/rights-red.log 2>&1
+          red=$?
+          set -e
+          cat /tmp/rights-red.log
+          test "$red" = 1
+          grep 'accepted revocation hides active composer' /tmp/rights-red.log

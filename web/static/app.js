@@ -14999,8 +14999,13 @@ function selectSettingsTab(id, focus = false) {
   if (id === 'settings-tab-advanced') {
     void renderAdvancedSettings();
     if ($('#settings').open && !proxyCurrent(proxyView)) void loadProxy();
-  } else if (proxyView && !proxyView.repair) clearProxy();
-  else clearAdvancedSettings();
+  } else {
+    // Leaving the panel clears the proxy draft and the advanced fields. The
+    // clear is what stops a late support report from drawing into a panel the
+    // reader has already left.
+    if (proxyView && !proxyView.repair) clearProxy();
+    clearAdvancedSettings();
+  }
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-appearance') renderAppearancePreview();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();

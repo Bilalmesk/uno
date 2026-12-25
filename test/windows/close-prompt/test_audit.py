@@ -166,6 +166,65 @@ class AuditNormalisation(unittest.TestCase):
             capture_output=True, text=True,
         )
 
+    def test_normal_calls_marker_transition_is_not_a_general_windows_exemption(self):
+        # The proposed activation can exchange only the exact previous marker
+        # block. An unrelated edit must remain red even with the fresh marker.
+        old = """      # A release must be built with no build tags at all: -tags calls_on is the
+      # only thing that turns outgoing calls on, and a release that carries it is
+      # a release that can dial. The check runs here, in the job that makes the
+      # installer, so a tagged build fails instead of shipping.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # The guarantee, rather than the tripwire above: this reads the bytes that
+      # would ship and fails unless they carry the hold stamp and do not carry
+      # the calls one. A build that somehow carried the tag cannot pass, and a
+      # check looking for the wrong string fails instead of passing quietly.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The shipping binary is the held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=hold --absent uno-calls-build=calls_on
+"""
+        new = """      # A release must still be built with no build tags: neither the explicit
+      # emergency hold nor the manually tagged verification build is a shipping
+      # binary. Keep the original no-tags tripwire independent of its marker.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # Explicit activation transition after the real-path STUN and native
+      # camera safeguards passed. Do not remove the binary check: shipping
+      # must carry the normal stamp and neither exceptional build stamp.
+      # freeze-repair: release-build-carries-no-tags
+      # freeze-repair: reviewed-normal-calls-activation
+      - name: The shipping binary is the normal calling build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=calls_on
+      - name: The shipping binary is not the emergency held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=hold
+"""
+        anchor = "  linux:\n"
+        baseline = WORKFLOW.replace(anchor, "    steps:\n" + old + anchor)
+        self.write(baseline)
+        held = self.commit("held Windows marker fixture")
+        changed = baseline.replace(old, new)
+        self.write(changed)
+        activated = self.commit("only normal-call marker transition")
+        result = self.audit(held, activated)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("only the reviewed normal call marker transition", result.stdout)
+        self.write(changed.replace("name: Windows core and installer", "name: Windows core and installer unsafe edit"))
+        broad = self.commit("unrelated Windows edit hidden inside activation")
+        result = self.audit(held, broad)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("changed more than the reviewed normal call marker transition", result.stderr)
+        self.write(changed.replace("--present uno-calls-build=normal-enabled --absent uno-calls-build=hold", "--present uno-calls-build=normal-enabled --absent uno-calls-build=calls_on"))
+        weakened = self.commit("drop independent held marker check")
+        result = self.audit(activated, weakened)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the release-path job windows", result.stderr)
+
     def test_a_version_only_bump_passes_and_says_what_it_normalised(self):
         # A release bump moves the artifact filenames and nothing else.
         self.write(WORKFLOW.replace("0.1.65", "0.1.66"))

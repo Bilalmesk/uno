@@ -100,3 +100,49 @@ VALUES ('fixture','legacy.part',512,512,4,X'01')`); err != nil {
 		t.Fatalf("legacy bitmap changed: %d %d %v %v", partSize, total, done, err)
 	}
 }
+
+// A same-profile stop and restart refuses the finishing callback, so the claim
+// has to be handed back by a conditional update. Only the exact claim may be
+// released, and only while it still owns the row.
+func TestAbandonDownloadRunReleasesOnlyItsOwnClaim(t *testing.T) {
+	st := openTest(t)
+	d := Download{MediaID: "channel:17:5", Path: "synthetic.part"}
+	id := enqueue(t, st, d)
+	claim, ok, err := st.ClaimNextDownload(1000)
+	if !ok || err != nil || claim.ID != id {
+		t.Fatalf("claim: %+v %v %v", claim, ok, err)
+	}
+	hash := sha256.Sum256([]byte("verified prefix"))
+	cp := DownloadCheckpoint{DocumentID: 7, Size: 16, PartSize: 16, Prefix: 16, Digest: hash[:]}
+	if err := st.SaveDownloadCheckpoint(claim, cp); err != nil {
+		t.Fatalf("checkpoint: %v", err)
+	}
+	changed, err := st.AbandonDownloadRun(claim, "restart")
+	if !changed || err != nil {
+		t.Fatalf("release of its own claim: %v %v", changed, err)
+	}
+	next, ok, err := st.ClaimNextDownload(1001)
+	if !ok || err != nil || next.VaultGeneration == claim.VaultGeneration {
+		t.Fatalf("released claim is not claimable with a new generation: %+v %+v %v", next, claim, err)
+	}
+	if got, found, err := st.DownloadCheckpoint(next); err != nil || !found || got.Prefix != cp.Prefix ||
+		string(got.Digest) != string(cp.Digest) {
+		t.Fatalf("verified prefix did not survive the release: %+v %v %v", got, found, err)
+	}
+	if changed, err := st.AbandonDownloadRun(claim, "restart"); changed || err != nil {
+		t.Fatalf("a superseded claim released the newer one: %v %v", changed, err)
+	}
+	if changed, err := st.FinishDownloadRun(claim, DownloadDone, "", 0, nil); changed || err != nil {
+		t.Fatalf("a superseded claim finished the newer one: %v %v", changed, err)
+	}
+	if err := st.PauseDownload(next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := st.AbandonDownloadRun(next, "restart"); changed || err != nil {
+		t.Fatalf("a pause was overwritten: %v %v", changed, err)
+	}
+	rows, err := st.Downloads()
+	if err != nil || len(rows) != 1 || rows[0].State != DownloadPaused {
+		t.Fatalf("paused row after a stale release: %+v %v", rows, err)
+	}
+}

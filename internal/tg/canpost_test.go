@@ -30,71 +30,72 @@ func TestCanPostFromTheChannelsRights(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		channel tg.Channel
-		want    store.CanPost
+		want    *bool
 	}{
 		{
 			name:    "the creator posts in a broadcast channel",
 			channel: tg.Channel{ID: 1, Creator: true},
-			want:    store.CanPostYes,
+			want:    canPostAnswer(true),
 		},
 		{
 			name:    "an admin with post_messages posts in a broadcast channel",
 			channel: tg.Channel{ID: 1, AdminRights: tg.ChatAdminRights{PostMessages: true}},
-			want:    store.CanPostYes,
+			want:    canPostAnswer(true),
 		},
 		{
 			name:    "an anonymous admin still needs post_messages, and has it",
 			channel: tg.Channel{ID: 1, AdminRights: tg.ChatAdminRights{PostMessages: true, Anonymous: true}},
-			want:    store.CanPostYes,
+			want:    canPostAnswer(true),
 		},
 		{
 			name:    "an admin without post_messages cannot post to a broadcast channel",
 			channel: tg.Channel{ID: 1, AdminRights: tg.ChatAdminRights{DeleteMessages: true}},
-			want:    store.CanPostNo,
+			want:    canPostAnswer(false),
 		},
 		{
 			name:    "a plain subscriber of a broadcast channel cannot post",
 			channel: tg.Channel{ID: 1},
-			want:    store.CanPostNo,
+			want:    canPostAnswer(false),
 		},
 		{
 			name:    "a megagroup with default_banned_rights.send_messages cannot post",
 			channel: withDefault(tg.Channel{ID: 1, Megagroup: true}, true, 0),
-			want:    store.CanPostNo,
+			want:    canPostAnswer(false),
 		},
 		{
 			name:    "a megagroup ban whose until_date has passed is not a ban",
 			channel: withBan(tg.Channel{ID: 1, Megagroup: true}, true, past),
-			want:    store.CanPostYes,
+			want:    canPostAnswer(true),
 		},
 		{
 			name:    "a megagroup ban with no end is still a ban",
 			channel: withBan(tg.Channel{ID: 1, Megagroup: true}, true, 0),
-			want:    store.CanPostNo,
+			want:    canPostAnswer(false),
 		},
 		{
 			name:    "a megagroup ban that has not expired is a ban",
 			channel: withBan(tg.Channel{ID: 1, Megagroup: true}, true, future),
-			want:    store.CanPostNo,
+			want:    canPostAnswer(false),
 		},
 		{
 			name:    "a channel left with join_to_send needs a join first",
 			channel: tg.Channel{ID: 1, Left: true, JoinToSend: true},
-			want:    store.CanPostNo,
+			want:    canPostAnswer(false),
 		},
 		{
 			name:    "a min channel carries no rights, so the answer is unknown",
 			channel: tg.Channel{ID: 1, Min: true},
-			want:    store.CanPostUnknown,
+			want:    nil,
 		},
 		{
 			name:    "an ordinary megagroup keeps the composer",
 			channel: tg.Channel{ID: 1, Megagroup: true},
-			want:    store.CanPostYes,
+			want:    canPostAnswer(true),
 		},
 	} {
-		if got := canPostFrom(&tc.channel, now); got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		got := canPostFrom(&tc.channel, now)
+		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -107,7 +108,7 @@ func TestAnObjectWithNoRightsDoesNotClearTheAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	known := store.Peer{Key: "channel:7", Kind: store.KindChannel, ID: 7, Title: "News", CanPost: store.CanPostNo}
+	known := store.Peer{Key: "channel:7", Kind: store.KindChannel, ID: 7, Title: "News", BroadcastPost: canPostAnswer(false)}
 	if err := st.UpsertPeer(known); err != nil {
 		t.Fatal(err)
 	}
@@ -119,17 +120,17 @@ func TestAnObjectWithNoRightsDoesNotClearTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CanPost != store.CanPostNo {
-		t.Fatalf("can_post is %q after a row with no rights, want the known no", got.CanPost)
+	if got.BroadcastPost == nil || *got.BroadcastPost {
+		t.Fatalf("the posting answer is %v after a row with no rights, want the known no", got.BroadcastPost)
 	}
 	// And a row that states a new answer replaces it.
-	if err := st.UpsertPeer(store.Peer{Key: "channel:7", Kind: store.KindChannel, ID: 7, Title: "News", CanPost: store.CanPostYes}); err != nil {
+	if err := st.UpsertPeer(store.Peer{Key: "channel:7", Kind: store.KindChannel, ID: 7, Title: "News", BroadcastPost: canPostAnswer(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err = st.GetPeer("channel:7"); err != nil {
 		t.Fatal(err)
 	}
-	if got.CanPost != store.CanPostYes {
-		t.Fatalf("can_post is %q after a row that states yes, want yes", got.CanPost)
+	if got.BroadcastPost == nil || !*got.BroadcastPost {
+		t.Fatalf("the posting answer is %v after a row that states yes, want yes", got.BroadcastPost)
 	}
 }

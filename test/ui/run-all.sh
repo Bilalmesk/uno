@@ -375,6 +375,11 @@ run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+# Self-contained: a message's action toolbar sits on the bubble's top edge, so
+# it can take the click from the message above it. Focus each kind of
+# focusable thing in a bubble and ask whether the link above is still
+# hit-testable - the class, not only the link case that was fixed.
+run node test/ui/toolbar-overlap.js
 run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
@@ -579,6 +584,10 @@ run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
+# Self-contained: the translator. Telegram's own service is the free one, so the
+# harness drives the action, the words replaced in place, the way back, the
+# language a chat keeps, and the refusal the core sends.
+run node test/ui/translate.js
 # Self-contained: the message shot. The action, the window, every option and
 # every theme, read back from the canvas the window is showing rather than
 # from a flag, because the canvas is the picture that gets sent.
@@ -681,6 +690,11 @@ run node test/ui/mixed-direction.js
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.
 run node test/ui/chat-row-legibility.js
+# Reset settings puts the preferences back and leaves the chats, files and sign-in alone.
+start_fixture 8960 || exit 1
+run node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Self-contained: the chat header shows live typing for a group or supergroup
 # that was already typing before it was opened, and Saved Messages never does.
 run node test/ui/typing-header.js
@@ -691,10 +705,30 @@ run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.
 run node test/ui/albums.js
+# Message seconds and the stacked-mark filter, both reaching the drawing.
+start_fixture 8960 || exit 1
+run node test/ui/general-switches.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Dice messages: a number wearing an animation. The stub serves real dice
 # values, and the card must show the game's face and the number it landed on.
 start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
+stop_fixture
+
+# Bubble radius, no tails and the faded kept message, each reaching the drawing.
+start_fixture 8960 || exit 1
+run node test/ui/bubble-shape.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
+# Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
+start_fixture 8960 || exit 1
+run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
+# The Storage panel names the cached media and clears it, and the confirm is the guard.
+start_fixture 8960 || exit 1
+run node test/ui/storage-clear.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

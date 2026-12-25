@@ -56,7 +56,7 @@ async function run() {
       .evaluate(() => window.trayRecords.splice(0))
       .then(rows => rows.filter(r => r.body?.kind !== 'shown' && r.body?.kind !== 'ready'));
     const ids = await page.evaluate(() => [...document.querySelectorAll('[data-action]')].map(el => el.dataset.action));
-    assert.deepEqual(ids, ['open', 'ask', 'tray', 'quit-on-close', 'quit'], 'the menu items are in the order the native one had');
+    assert.deepEqual(ids, ['open', 'ask', 'tray', 'quit-on-close', 'streamer', 'quit'], 'the menu items are in the order the native one had');
 
     // The shell owns the close behaviour and hands it in when it shows the menu.
     await page.evaluate(() => window.__unoTrayMenu.open({ action: 'tray' }));
@@ -86,6 +86,14 @@ async function run() {
     await page.click('#tray-open');
     assert.deepEqual((await read()).map(r => r.body), [{ kind: 'choose', id: 'open' }]);
 
+    // Streamer mode is an action, not a radio: the page owns the setting, so the
+    // menu asks for the switch and never claims a state it cannot read.
+    await page.evaluate(() => window.__unoTrayMenu.open({ action: 'ask' }));
+    await page.click('#tray-streamer');
+    assert.deepEqual((await read()).map(r => r.body), [{ kind: 'choose', id: 'streamer' }]);
+    assert.equal(await page.evaluate(() => document.getElementById('tray-streamer').getAttribute('aria-checked')), null,
+      'the streamer item claims no state of its own');
+
     // Arabic: labels, direction, and it fits the narrowest window the shell can
     // make, which is where a menu of Arabic labels breaks first.
     await page.evaluate(() => {
@@ -106,6 +114,8 @@ async function run() {
       };
     });
     assert.deepEqual(ar, { rtl: true, arabic: true, header: 'الخروج عند إغلاق النافذة', checked: ['quit-on-close'], fits: true });
+    assert.equal(await page.evaluate(() => document.getElementById('tray-streamer').textContent), 'وضع البثّ',
+      'the streamer item is labelled in Arabic');
 
     assert.deepEqual(issues, []);
     console.log('Tray menu: order, the shell-supplied state, arrows/Home/End/Enter, Escape, click, Arabic labels and a 320px fit');

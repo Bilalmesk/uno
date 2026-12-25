@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -127,6 +128,26 @@ func (s *Store) TakeStandInRemoval(peerKey string, realID int) (bool, error) {
 		return false, err
 	}
 	return n > 0, nil
+}
+
+// HasStandInRemoval reports whether the reader removed this exact message here,
+// without consuming the record. The caller that keeps a copy spends the record
+// only after its store write has committed, so the write it guards can be
+// retried instead of being spent before it happened.
+func (s *Store) HasStandInRemoval(peerKey string, realID int) (bool, error) {
+	if realID <= 0 {
+		return false, nil
+	}
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM stand_in_removals WHERE peer_key = ? AND real_id = ? LIMIT 1`, peerKey, realID).Scan(&one)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // PruneStandInRemovals drops records old enough that no copy is still coming,

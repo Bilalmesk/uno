@@ -24,12 +24,14 @@ const puppeteer = require('puppeteer-core');
     await page.click('#chatlist .row[data-peer="user:1"]');
     await page.waitForSelector('#messages .msg', { visible: true });
     // Walk the list so every lazy picture is asked for, then measure.
-    const ids = await page.$$eval('#messages .msg', (els) => els.map((e) => e.dataset.id));
+    const ids = await page.$$eval('#messages .msg:has(.shot:not(.missing))', els => els.map(e => e.dataset.id));
     for (const id of ids) {
-      await page.evaluate((i) => document.querySelector(`#messages .msg[data-id="${i}"]`)?.scrollIntoView({ block: 'center' }), id);
-      await new Promise((r) => setTimeout(r, 300));
+      const shot = `.msg[data-id="${id}"] .shot`;
+      await page.$eval(shot, el => el.scrollIntoView({ block: 'center' }));
+      // The stub generates full-size PNGs on demand. Keep the lazy preview
+      // in view until it is drawn, even on slower machines.
+      await page.waitForSelector(shot + '[data-state="ready"] img[data-media]', { visible: true });
     }
-    await new Promise((r) => setTimeout(r, 1200));
     const rows = await page.evaluate(() => Array.from(document.querySelectorAll('#messages .msg')).map((m) => {
       const img = m.querySelector('img[data-media]');
       const bubble = m.querySelector('.bubble');

@@ -24,38 +24,45 @@ import (
 //     name - set means this account may not send - and until_date bounds it.
 //     With no personal rights, default_banned_rights decides the same way.
 //   - a broadcast channel that reached this point has no post_messages, so: no.
-func canPostFrom(c *tg.Channel, now time.Time) store.CanPost {
+//
+// The answer is the store's own three-valued posting capability: nil is
+// unknown, false is a known no, true is a known yes. Unknown keeps the
+// composer, and a row that says nothing leaves an answer already known alone.
+func canPostFrom(c *tg.Channel, now time.Time) *bool {
 	if c == nil {
-		return store.CanPostUnknown
+		return nil
 	}
 	if c.Min {
-		return store.CanPostUnknown
+		return nil
 	}
 	if c.Creator {
-		return store.CanPostYes
+		return canPostAnswer(true)
 	}
 	// An anonymous admin still posts through post_messages; nothing extra.
 	if c.AdminRights.PostMessages {
-		return store.CanPostYes
+		return canPostAnswer(true)
 	}
 	if c.Left && c.JoinToSend {
-		return store.CanPostNo
+		return canPostAnswer(false)
 	}
 	if c.Megagroup {
 		banned, hasBanned := c.GetBannedRights()
 		if hasBanned && banned.SendMessages {
 			if !restrictionExpired(banned.UntilDate, now) {
-				return store.CanPostNo
+				return canPostAnswer(false)
 			}
 		} else if d, ok := c.GetDefaultBannedRights(); ok && d.SendMessages {
 			if !restrictionExpired(d.UntilDate, now) {
-				return store.CanPostNo
+				return canPostAnswer(false)
 			}
 		}
-		return store.CanPostYes
+		return canPostAnswer(true)
 	}
-	return store.CanPostNo
+	return canPostAnswer(false)
 }
+
+// canPostAnswer is the pointer the peer row stores: a value, not a nil.
+func canPostAnswer(v bool) *bool { return &v }
 
 // restrictionExpired reports whether a restriction's until_date has passed. A
 // zero means the restriction has no end, which is not the same as expired.

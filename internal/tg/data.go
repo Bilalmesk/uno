@@ -216,8 +216,10 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		JoinRequest: c.JoinRequest,
 		// Whether this account may send here, from the rights this object
 		// carries. An object that carries none answers unknown, and unknown
-		// keeps the composer.
-		CanPost: canPostFrom(c, time.Now()),
+		// keeps the composer. A min object answers unknown; a complete one
+		// always answers, so a revoked grant is recorded rather than left
+		// standing.
+		BroadcastPost: canPostFrom(c, time.Now()),
 	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:
@@ -232,12 +234,14 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 }
 
 func peerFromForbidden(c *tg.ChannelForbidden) store.Peer {
+	canPost := false
 	return store.Peer{
-		Key:        fmt.Sprintf("channel:%d", c.ID),
-		Kind:       store.KindChannel,
-		ID:         c.ID,
-		AccessHash: c.AccessHash,
-		Title:      c.Title,
+		Key:           fmt.Sprintf("channel:%d", c.ID),
+		Kind:          store.KindChannel,
+		ID:            c.ID,
+		AccessHash:    c.AccessHash,
+		Title:         c.Title,
+		BroadcastPost: &canPost,
 	}
 }
 
@@ -2441,6 +2445,10 @@ var errPhotoChanged = errors.New("This photo changed. Reopen the message to see 
 // MediaFileRevision requires the renderer's picture to still be that message's
 // photo. Callers without a revision get the current media as before.
 func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID int, thumb bool, expected string) (string, string, error) {
+	// Direct callers also hold a lease while writing. Clear uses TryLock,
+	// so a caller already holding a read lease can enter here safely.
+	defer m.AcquireMedia()()
+
 	if err := safePeerKey(peerKey); err != nil {
 		return "", "", err
 	}
@@ -2819,7 +2827,46 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 		if dropped {
 			// The reader removed this message here before Telegram's copy
 			// arrived. Storing the copy would put back what they deleted, so it
-			// is dropped and nothing is published.
+			// is dropped and nothing is published - unless keeping deleted
+			// messages is on. Then the copy is the only place this message's own
+			// id, text and media can still live: the stand-in row is gone. It is
+			// stored and marked deleted instead, which is the row the delete path
+			// keeps, arriving by the other door. The removal is spent only once
+			// that write has committed, so a failure here leaves nothing on screen
+			// and the copy that is delivered again reaches this branch rather than
+			// landing as an ordinary message.
+			if !m.Keep().KeepDeleted {
+				if err := m.finishStandInDrop(key, msg.ID); err != nil {
+					return err
+				}
+				return nil
+			}
+			sm := m.messageForCache(key, msg)
+			sm.Deleted = true
+			sm.DeletedAt = time.Now().Unix()
+			removed, err := m.st.UpsertMessageWithRemoval(sm)
+			if err != nil {
+				return err
+			}
+			if err := m.finishStandInDrop(key, msg.ID); err != nil {
+				return err
+			}
+			if removed {
+				// A timed or auto-deleting message is never kept, and the store
+				// removed the row rather than marking it. Nothing to draw.
+				return nil
+			}
+			row, err := m.st.GetMessage(key, msg.ID)
+			if err != nil {
+				return err
+			}
+			received := time.Now()
+			m.hub.Publish(Event{Type: "message", Data: map[string]any{
+				"peer_key":    key,
+				"message":     row,
+				"received_at": received.UnixMilli(),
+				"lag_ms":      received.UnixMilli() - int64(msg.Date)*1000,
+			}})
 			return nil
 		}
 	}

@@ -150,7 +150,7 @@ func TestScopedTranslationRefusesConcealedStaleOrRetiredSources(t *testing.T) {
 			f := &scopedTranslationFixture{
 				t: t, translateFixture: translateFixture{result: translation("translated dummy")},
 				remote: &tg.Message{ID: id, PeerID: &tg.PeerChannel{ChannelID: 5}, Message: source.Text, EditDate: 50},
-				chat: &tg.Channel{ID: 5},
+				chat:   &tg.Channel{ID: 5},
 			}
 			active := true
 			wantCalls, wantLookups := 0, 1

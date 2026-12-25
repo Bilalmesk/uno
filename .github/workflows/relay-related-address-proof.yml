@@ -1,0 +1,56 @@
+name: Disposable relay related-address privacy proof
+on:
+  push:
+    branches: ['dot/proof-relay-related-address-20261225']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Actual exact-main Go behavior (expected red, both families)
+        shell: bash
+        run: |
+          go version
+          set +e
+          go test -v -race -count=1 ./internal/remote/calls -run '^TestProofRelayRelatedAddressPrivacy$' 2>&1 | tee /tmp/relay-red.log
+          status=${PIPESTATUS[0]}
+          set -e
+          test "$status" -ne 0
+          grep 'UNREDACTED_RELATED_ADDRESS_IPv4: wire=.*raddr 198.51.100.71 rport 45678' /tmp/relay-red.log
+          grep 'UNREDACTED_RELATED_ADDRESS_IPv6: wire=.*raddr 2001:db8:2::71 rport 45678' /tmp/relay-red.log
+      - name: Apply candidate-only outgoing-copy patch (disposable checkout)
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('internal/remote/calls/connection.go')
+          s = p.read_text()
+          old = '\tline := cand.ToJSON().Candidate'
+          new = '''\twireCandidate := *cand
+          \tip := net.ParseIP(cand.Address)
+          \tif ip == nil {
+          \t\treturn
+          \t}
+          \twireCandidate.RelatedAddress = "::"
+          \tif ip.To4() != nil {
+          \t\twireCandidate.RelatedAddress = "0.0.0.0"
+          \t}
+          \twireCandidate.RelatedPort = 9
+          \tline := wireCandidate.ToJSON().Candidate'''
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY
+          gofmt -w internal/remote/calls/connection.go internal/remote/calls/relay_related_address_proof_test.go
+          git diff -- internal/remote/calls/connection.go
+      - name: Actual corrected serialization and existing TURN local connection proofs
+        run: |
+          go test -v -race -count=1 ./internal/remote/calls -run '^(TestProofRelayRelatedAddressPrivacy|TestDirectCandidatesNeverReachTheOffer|TestRelayOnlyCallCompletesThroughTURN|TestLosingTheRelayNeverProducesADirectCandidate|TestRelayOnlyRefusesWithoutTurnEndpoint|TestRelayOnlyGatherOptionsAreRelay)$'

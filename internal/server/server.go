@@ -1850,9 +1850,16 @@ func (s *Server) handleStickerPacks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"packs": packs})
 }
 
+// The picker transports Telegram IDs as canonical decimal strings. A JSON
+// number may have lost precision before the request reaches the server.
+func stickerID(raw string) (int64, bool) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
+}
+
 func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
-	set, err := strconv.ParseInt(r.URL.Query().Get("set"), 10, 64)
-	if err != nil || set <= 0 {
+	set, ok := stickerID(r.URL.Query().Get("set"))
+	if !ok {
 		fail(w, http.StatusBadRequest, errors.New("a sticker pack is required"))
 		return
 	}
@@ -1872,7 +1879,7 @@ func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, 0, len(stickers))
 	for _, info := range stickers {
 		out = append(out, map[string]any{
-			"doc":  info.DocID,
+			"doc":  strconv.FormatInt(info.DocID, 10),
 			"w":    info.W,
 			"h":    info.H,
 			"mime": info.Mime,
@@ -1888,23 +1895,13 @@ func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
 // rather than drawing a cell that never arrives.
 func (s *Server) handleSticker(w http.ResponseWriter, r *http.Request) {
 	var ids []int64
-	for _, part := range strings.Split(r.URL.Query().Get("doc"), ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		id, err := strconv.ParseInt(part, 10, 64)
-		if err != nil || id <= 0 {
-			continue
+	for _, part := range strings.SplitN(r.URL.Query().Get("doc"), ",", 61) {
+		id, ok := stickerID(part)
+		if !ok || len(ids) >= 60 {
+			fail(w, http.StatusBadRequest, errors.New("invalid sticker document list"))
+			return
 		}
 		ids = append(ids, id)
-		if len(ids) >= 60 {
-			break
-		}
-	}
-	if len(ids) == 0 {
-		fail(w, http.StatusBadRequest, errors.New("doc is required"))
-		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
@@ -1941,20 +1938,21 @@ func (s *Server) handleSticker(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSendSticker(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer   string `json:"peer"`
-		Doc    int64  `json:"doc"`
+		Doc    string `json:"doc"`
 		Silent bool   `json:"silent"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	if req.Doc <= 0 {
+	doc, ok := stickerID(req.Doc)
+	if !ok {
 		fail(w, http.StatusBadRequest, errors.New("no sticker was chosen"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	msg, err := s.mgr.SendSticker(ctx, req.Peer, req.Doc, req.Silent)
+	msg, err := s.mgr.SendSticker(ctx, req.Peer, doc, req.Silent)
 	if err != nil {
 		status := http.StatusBadGateway
 		switch {

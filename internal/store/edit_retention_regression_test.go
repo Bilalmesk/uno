@@ -78,7 +78,6 @@ func TestPerfSuppliedHistoryAlwaysBounded(t *testing.T) {
 	}
 }
 
-
 // Legacy prev_text can carry private older wording without a list. Keep it
 // only with explicit permission and preserve the incoming current message.
 func TestPerfLegacyPreviousWithoutListHonoursPermission(t *testing.T) {

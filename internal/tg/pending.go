@@ -303,12 +303,8 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64, realID int) (int,
 			continue
 		}
 		if s.Deleted {
-			// The removal is in the store as well, for the restart that empties
-			// this map; consuming it here keeps it from dropping a later copy.
-			if _, err := m.st.TakeStandInRemoval(s.PeerKey, realID); err != nil {
-				return 0, false, err
-			}
-			delete(m.synth, randomID)
+			// The removal is left for the caller to spend once it has committed
+			// what it did with this copy; see finishStandInDrop.
 			return 0, true, nil
 		}
 		if err := m.st.DeleteMessage(s.PeerKey, s.MsgID); err != nil {
@@ -320,11 +316,15 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64, realID int) (int,
 	// No entry with this id: either a restart emptied the map, or the send was
 	// one this run never registered. The store is the only record of a removal
 	// then, and it is keyed by the same exact id.
-	drop, err := m.st.TakeStandInRemoval(peerKey, realID)
+	drop, err := m.st.HasStandInRemoval(peerKey, realID)
 	if err != nil {
 		return 0, false, err
 	}
 	if drop {
+		// The record is read, not spent: the caller spends it with
+		// finishStandInDrop once it has committed what it did with the copy. A
+		// record spent here would be gone before the write it guards, so a
+		// failed write would leave the next copy to land as an ordinary message.
 		return 0, true, nil
 	}
 	// Nothing exact: fall back to the text-and-time match only to retire a
@@ -349,6 +349,22 @@ func (m *Manager) matchStandIn(peerKey, text string, ts int64, realID int) (int,
 		return s.MsgID, false, nil
 	}
 	return 0, false, nil
+}
+
+// finishStandInDrop spends the removal a dropped copy matched, after the caller
+// has committed what it did with that copy. Until this runs the removal
+// survives, so a copy whose store write failed matches again on the next
+// delivery and is kept, rather than arriving as an ordinary visible message.
+func (m *Manager) finishStandInDrop(peerKey string, realID int) error {
+	m.synthMu.Lock()
+	defer m.synthMu.Unlock()
+	for randomID, s := range m.synth {
+		if s.PeerKey == peerKey && s.Deleted && s.RealID == realID {
+			delete(m.synth, randomID)
+		}
+	}
+	_, err := m.st.TakeStandInRemoval(peerKey, realID)
+	return err
 }
 
 // withinStandInWindow reports whether Telegram's stamp and the stand-in's own

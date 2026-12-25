@@ -578,6 +578,14 @@ run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
+# Self-contained: the translator. Telegram's own service is the free one, so the
+# harness drives the action, the words replaced in place, the way back, the
+# language a chat keeps, and the refusal the core sends.
+run node test/ui/translate.js
+# Self-contained: the message shot. The action, the window, every option and
+# every theme, read back from the canvas the window is showing rather than
+# from a flag, because the canvas is the picture that gets sent.
+run node test/ui/message-shot.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/message-tools.js
 # Self-contained: emoji shortcodes in the composer, including the three colons
@@ -690,6 +698,11 @@ run node test/ui/albums.js
 # values, and the card must show the game's face and the number it landed on.
 start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
+stop_fixture
+
+# Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
+start_fixture 8960 || exit 1
+run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

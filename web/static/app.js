@@ -516,9 +516,25 @@ const AR = {
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Reset appearance': 'إعادة ضبط المظهر',
+  'Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.': 'استعد السمة الافتراضية ونص الرسائل وشكل الفقاعات وعرض الشريط الجانبي لهذا الملف الشخصي. تبقى إعدادات الخصوصية والتعديلات المحفوظة والمحادثات كما هي.',
+  'Reset the appearance of this profile to its defaults?': 'هل تريد إعادة مظهر هذا الملف الشخصي إلى الإعدادات الافتراضية؟',
+  'Some appearance settings could not be reset. Try again.': 'تعذّرت إعادة ضبط بعض إعدادات المظهر. حاول مرة أخرى.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Message bubble radius': 'نصف قطر فقاعة الرسالة',
+  'How round a message bubble is on this device only.': 'مقدار استدارة فقاعة الرسالة على هذا الجهاز فقط.',
+  'No message tails': 'بلا ذيول للرسائل',
+  'Draw every bubble with the same corners, so a run of messages has no pointed corner on its first one. On this device only.': 'ارسم كل الفقاعات بالزوايا نفسها، بحيث لا تكون لأول رسالة في مجموعة زاوية مدبّبة. على هذا الجهاز فقط.',
+  'Fade kept deleted messages': 'إخفاء الرسائل المحذوفة المحفوظة',
+  'Draw a message the other person deleted, and Uno kept, faded on this device. Its text stays readable. Nothing changes on Telegram.': 'اعرض الرسالة التي حذفها الطرف الآخر واحتفظ بها أونو باهتة على هذا الجهاز. يبقى نصّها مقروءًا. لا يتغيّر شيء في تيليجرام.',
   'Streamer mode': 'وضع البثّ',
   'Blur names, numbers and avatars on this device': 'تمويه الأسماء والأرقام والصور الرمزية على هذا الجهاز',
+  'Show message seconds': 'اعرض ثواني الرسائل',
+  'Print the time on every message to the second, on this device only.': 'اطبع وقت كل رسالة بالثواني، على هذا الجهاز فقط.',
+  'Filter stacked marks': 'رشّح العلامات المتراكمة',
+  'Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.': 'اجمع العلامات المتراكمة التي يضعها بعض المرسلين على الحرف، حتى لا تمدّد رسالة واحدة الشاشة كلها. لا يتغيّر النص المخزّن.',
+  'Disable stories': 'أوقف القصص',
+  'Remove the story shelf and the viewer on this device. Nothing changes on Telegram.': 'أزل رفّ القصص وعارضها على هذا الجهاز. لا يتغيّر شيء في تيليجرام.',
   'Active sessions': 'الجلسات النشطة',
   'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
   'Refresh': 'تحديث',
@@ -1192,6 +1208,12 @@ function timeOf(ts) {
   if (!ts) return '';
   const date = new Date(ts * 1000);
   if (!Number.isFinite(date.getTime())) return '';
+  // Seconds on every message is a local reading choice. The chat row and the
+  // bubble both ask here, so the two cannot disagree about the format.
+  if (document.documentElement.hasAttribute('data-message-seconds')) {
+    messageDates.clockSeconds ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return messageDates.clockSeconds.format(date);
+  }
   messageDates.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
   return messageDates.clock.format(date);
 }
@@ -9552,12 +9574,17 @@ function bindPollVotes() {
   });
 }
 
+// Apply filtering only to visible runs after slicing at entity boundaries.
+// The original offsets, link destinations and message data stay unchanged.
+const ZALGO_RUN = /([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])\1{3,}/gu;
 function renderText(m) {
+  const filter = document.documentElement.hasAttribute('data-filter-zalgo');
+  const visible = value => esc(filter ? value.replace(ZALGO_RUN, (_, mark) => mark.repeat(3)) : value);
   const text = m.text || '';
   let ents = [];
   try { ents = JSON.parse(m.entities || '[]') || []; } catch (e) { ents = []; }
   ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
-  if (!ents.length) return esc(text);
+  if (!ents.length) return visible(text);
 
   // Open the longer entity first when two start at the same offset, so nested
   // spans cannot cross, and close before opening at a shared point.
@@ -9582,14 +9609,14 @@ function renderText(m) {
   let out = '';
   let cursor = 0;
   for (const p of points) {
-    if (p > cursor) out += esc(text.slice(cursor, p));
+    if (p > cursor) out += visible(text.slice(cursor, p));
     const mk = marks.get(p);
     // Adjacent entities must close before the next spoiler or link starts.
     out += mk.close.reverse().join('');
     out += mk.open.join('');
     cursor = p;
   }
-  if (cursor < text.length) out += esc(text.slice(cursor));
+  if (cursor < text.length) out += visible(text.slice(cursor));
   return out;
 }
 
@@ -19448,7 +19475,7 @@ function syncStoryShelfFolder() {
   const shelf = $('#story-shelf');
   if (!shelf) return;
   const show = !!signedInAccount() && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
   shelf.hidden = !show;
 }
 
@@ -19457,7 +19484,7 @@ function renderStoryShelf() {
   if (!shelf || !rail) return;
   const account = signedInAccount();
   const show = !!account && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === account && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === account && storiesState.peers.length > 0;
   shelf.hidden = !show;
   if (!show) {
     if (rail.childElementCount) rail.replaceChildren();
@@ -19622,7 +19649,14 @@ function storyErrorMessage(err, fallback) {
   return fallback;
 }
 
+// Stories can be turned off on this device: the shelf is not drawn and nothing
+// opens the viewer, so the switch removes the feature rather than hiding it.
+function storiesDisabled() {
+  return document.documentElement.hasAttribute('data-no-stories');
+}
+
 function openStoryViewer(peerKey, storyID, { ghost = false, launcherKey = peerKey } = {}) {
+  if (storiesDisabled()) return;
   if (storyViewer || storyPrompt) return;
   const account = signedInAccount(), scope = chatMenuScope();
   if (!account || !scope || accountView.changing || state.status?.state !== 'ready') return;
@@ -21094,6 +21128,27 @@ function bindApp() {
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
+  // Keep reset local and synchronous. Resetting retention through /api/keep
+  // could permanently erase saved edit history.
+  const resetSettings = $('#reset-settings');
+  resetSettings.addEventListener('click', () => {
+    if (accountView.changing || !signedInAccount()) return;
+    const scope = chatMenuScope();
+    const keys = [
+      'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
+      'uno-wide-messages', 'uno-sidebar-width', 'uno-bubble-radius', 'uno-no-tails',
+      'uno-translucent-deleted',
+    ].map(profileKey);
+    if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
+    if (accountView.changing || chatMenuScope() !== scope) return;
+    try {
+      for (const key of keys) localStorage.removeItem(key);
+    } catch {
+      $('#reset-settings-status').textContent = t('Some appearance settings could not be reset. Try again.');
+      return;
+    }
+    location.reload();
+  });
   $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
@@ -21186,6 +21241,57 @@ function bindApp() {
     applyStreamerMode(on, true);
     return on;
   };
+  // Bubble shape and the fade on a kept message: local looks, remembered per
+  // profile. Each one is an attribute or a variable on the root element, so the
+  // stylesheet has one place to read it from and no drawing code has to know.
+  const bubbleRadius = $('#bubble-radius');
+  const bubbleRadiusValue = $('#bubble-radius-value');
+  const noTails = $('#no-tails');
+  const translucentDeleted = $('#translucent-deleted');
+  function applyBubbleRadius(px) {
+    const bubbleRoot = document.documentElement;
+    if (px === 16) {
+      bubbleRoot.style.removeProperty('--bubble-radius');
+      bubbleRoot.style.removeProperty('--bubble-tail-radius');
+    } else {
+      bubbleRoot.style.setProperty('--bubble-radius', px + 'px');
+      bubbleRoot.style.setProperty('--bubble-tail-radius', Math.round(px / 2) + 'px');
+    }
+    if (bubbleRadiusValue) bubbleRadiusValue.textContent = String(px);
+    if (bubbleRadius) bubbleRadius.value = String(px);
+  }
+  if (bubbleRadius) {
+    let radius = 16;
+    try {
+      // A stored zero is a real choice, and no stored value at all is not one:
+      // Number(null) is 0, which would read as "the reader wants square bubbles"
+      // for everyone who never touched the slider.
+      const raw = localStorage.getItem(profileKey('uno-bubble-radius'));
+      const saved = raw === null ? NaN : Number(raw);
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 24) radius = saved;
+    } catch (e) { /* the default stands */ }
+    applyBubbleRadius(radius);
+    bubbleRadius.addEventListener('input', () => applyBubbleRadius(Number(bubbleRadius.value)));
+    bubbleRadius.addEventListener('change', () => {
+      try { localStorage.setItem(profileKey('uno-bubble-radius'), bubbleRadius.value); } catch (e) { /* this window keeps it */ }
+    });
+  }
+  function localToggle(element, attribute, key) {
+    if (!element) return;
+    let on = false;
+    try { on = localStorage.getItem(profileKey(key)) === '1'; } catch (e) { /* off stands */ }
+    const apply = (value) => {
+      document.documentElement.toggleAttribute(attribute, value);
+      element.checked = value;
+    };
+    apply(on);
+    element.addEventListener('change', () => {
+      apply(element.checked);
+      try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
+    });
+  }
+  localToggle(noTails, 'data-no-tails', 'uno-no-tails');
+  localToggle(translucentDeleted, 'data-translucent-deleted', 'uno-translucent-deleted');
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.
@@ -21203,6 +21309,30 @@ function bindApp() {
   // message bubbles only, remembered per profile. Code keeps its own face.
   // Show peer ID in profile: a local developer aid, off by default. Only the
   // numeric id is shown, never a peer's access hash.
+  // Three more local looks, each one attribute on the root element so the
+  // drawing code reads a single place. Off until asked for, remembered per
+  // profile, and each one is proved by test/ui/general-switches.js.
+  // after() repaints what the switch changes. A switch that only sets an
+  // attribute leaves the chat on screen in the old shape until something else
+  // happens to redraw it, which reads as a switch that does nothing.
+  function localSwitch(element, attribute, key, after) {
+    if (!element) return;
+    let on = false;
+    try { on = localStorage.getItem(profileKey(key)) === '1'; } catch (e) { /* off stands */ }
+    const apply = (value) => {
+      document.documentElement.toggleAttribute(attribute, value);
+      element.checked = value;
+    };
+    apply(on);
+    element.addEventListener('change', () => {
+      apply(element.checked);
+      try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
+      if (after) after();
+    });
+  }
+  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => renderMessages());
+  localSwitch($('#filter-zalgo'), 'data-filter-zalgo', 'uno-filter-zalgo', () => renderMessages());
+  localSwitch($('#no-stories'), 'data-no-stories', 'uno-no-stories', () => renderStoryShelf());
   const showPeerId = $('#show-peer-id');
   let peerIdShown = false;
   try { peerIdShown = localStorage.getItem(profileKey('uno-show-peer-id')) === '1'; } catch (e) { /* default off */ }

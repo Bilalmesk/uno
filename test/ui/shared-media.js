@@ -85,6 +85,12 @@ async function run(browser, lang) {
         msg(7034, 'https://example.invalid/plain', '', {},
           { entities: '[{"t":"url","o":0,"l":29},{"t":"bold","o":-1,"l":29}]' }),
         msg(7035, 'Card without entities', 'page', { url: 'https://example.invalid/card' }),
+        msg(7036, 'https://example.invalid/plain', 'page', { url: 'https://example.invalid/plain' },
+          { entities: '[{"t":"SPOILER","o":-1,"l":29}]' }),
+        msg(7037, 'https://example.invalid/plain', '', {},
+          { entities: '[{"t":"url","o":0,"l":29},{"t":"unrecognized","o":0,"l":29}]' }),
+        msg(7038, 'https://example.invalid/plain', '', {},
+          { entities: '[{"t":"url","o":0,"l":29},{"t":"unknown","o":0,"l":29}]' }),
       ];
       // The media above is loaded but outside the initially displayed history
       // window. Its thumbnail can only come from the drawer in this fixture.
@@ -138,7 +144,7 @@ async function run(browser, lang) {
     assert.equal(await page.$eval(tile(7006) + ' .shared-media-item-label', e => e.textContent), 'Fixture.pdf');
     await page.keyboard.press(lang === 'ar' ? 'ArrowLeft' : 'ArrowRight');
     await page.waitForSelector(tile(7007));
-    assert.deepEqual(await page.$$eval(item, rows => rows.map(e => Number(e.dataset.mediaId))), [7035, 7034, 7007], 'valid visible links and ordinary styling remain; malformed concealment is withheld');
+    assert.deepEqual(await page.$$eval(item, rows => rows.map(e => Number(e.dataset.mediaId))), [7038, 7035, 7034, 7007], 'valid visible links and ordinary styling remain; malformed concealment is withheld');
     assert.deepEqual(outer, [], 'identifying links does not fetch them');
     await page.keyboard.press('Escape');
     assert.equal(await page.$eval('#shared-media', el => el.hidden), true);

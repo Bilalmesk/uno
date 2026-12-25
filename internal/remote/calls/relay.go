@@ -1,0 +1,123 @@
+package calls
+
+import (
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+
+	"github.com/go-faster/errors"
+	"github.com/pion/webrtc/v4"
+
+	"github.com/gotd/td/tg"
+)
+
+// ErrNoRelay reports that Telegram did not issue this call a relay endpoint Uno
+// can use, so the media path it needs does not exist.
+//
+// It is a refusal, not a failure to retry. The only other path is a direct one,
+// and a direct path puts the local address in front of the other participant,
+// which is the thing relay-only exists to prevent. Callers must not answer it by
+// allowing host or server-reflexive candidates.
+var ErrNoRelay = errors.New("no usable relay endpoint for this call")
+
+// relayServers returns the TURN endpoints Telegram issued for this call.
+//
+// Telegram hands a call a list of phoneConnection endpoints, and two kinds matter
+// here:
+//
+//   - phoneConnectionWebrtc entries flagged turn. These are RFC TURN servers with
+//     a username and password, and they are the only relay pion can allocate
+//     through, so they are what this returns.
+//   - phoneConnection entries carrying a peer_tag. These are served by Telegram's
+//     own "reflector" protocol (tgcalls ReflectorPort), which is not TURN and
+//     which this package does not implement. They are counted, not used, so a
+//     refusal can say which case it is.
+//
+// STUN entries are deliberately not returned. A STUN server only reflects the
+// address it sees back to the caller: with relay-only ICE there is no
+// server-reflexive candidate to discover, and contacting one would tell a third
+// party who is talking to whom for no benefit.
+func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
+	var servers []webrtc.ICEServer
+	for _, conn := range conns {
+		w, ok := conn.(*tg.PhoneConnectionWebrtc)
+		// A turn entry without credentials cannot be allocated through: pion
+		// rejects the whole gatherer with "turn server credentials required",
+		// which is not a refusal and would surface as a broken call instead of
+		// an honest one. An entry that cannot be used never reaches the
+		// gatherer, so the call refuses with ErrNoRelay and its counts.
+		if !ok || !w.Turn || w.Port <= 0 || w.Username == "" || w.Password == "" {
+			continue
+		}
+		var hosts []string
+		if w.IP != "" {
+			hosts = append(hosts, w.IP)
+		}
+		if w.Ipv6 != "" {
+			hosts = append(hosts, "["+w.Ipv6+"]")
+		}
+		for _, host := range hosts {
+			addr := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(w.Port))
+			servers = append(servers, webrtc.ICEServer{
+				URLs:       []string{"turn:" + addr + "?transport=udp"},
+				Username:   w.Username,
+				Credential: w.Password,
+			})
+		}
+	}
+	return servers
+}
+
+// relayEndpoints counts what Telegram actually issued for a call: turn entries,
+// which this package can allocate through, and reflector entries, which it
+// cannot. The counts are the whole answer to "do we need the reflector protocol
+// at all", so every refusal carries them and the first real call says which
+// world we are in.
+func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
+	for _, conn := range conns {
+		switch c := conn.(type) {
+		case *tg.PhoneConnectionWebrtc:
+			if c.Turn && c.Port > 0 {
+				turn++
+			}
+		case *tg.PhoneConnection:
+			reflectors++
+		}
+	}
+	return turn, reflectors
+}
+
+// NoRelayError is the refusal, with the endpoint counts that explain it. It is
+// still ErrNoRelay for errors.Is, so callers do not have to type-assert to know
+// a call was refused rather than broken.
+type NoRelayError struct {
+	Turn       int
+	Reflectors int
+}
+
+func (e *NoRelayError) Error() string {
+	return fmt.Sprintf("no usable relay endpoint: Telegram offered %d turn endpoint(s) and %d reflector endpoint(s)",
+		e.Turn, e.Reflectors)
+}
+
+// Is keeps errors.Is(err, ErrNoRelay) true for every refusal.
+func (e *NoRelayError) Is(target error) bool { return target == ErrNoRelay }
+
+// noRelayError reports a call with nothing to relay through.
+func noRelayError(conns []tg.PhoneConnectionClass) error {
+	turn, reflectors := relayEndpoints(conns)
+	return &NoRelayError{Turn: turn, Reflectors: reflectors}
+}
+
+// relayCandidateOnly reports whether a gathered candidate may be sent to the
+// peer. A host candidate is the machine's own address and a server-reflexive one
+// is the public address of its NAT, so both are dropped whatever the gatherer
+// produced.
+//
+// This is the second of the two halves that keep the address off the wire: the
+// gatherer is also restricted to relay candidates, and a test fails if either
+// half stops holding.
+func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
+	return cand != nil && cand.Typ == webrtc.ICECandidateTypeRelay
+}

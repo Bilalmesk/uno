@@ -18,10 +18,9 @@ import (
 // Wire it to the update dispatcher with Register (or forward updates manually
 // via Handle and HandleSignalingData).
 type Client struct {
-	api               *tg.Client
-	log               log.Helper
-	rand              io.Reader
-	disablePublicSTUN bool
+	api  *tg.Client
+	log  log.Helper
+	rand io.Reader
 
 	onIncoming func(*IncomingCall)
 
@@ -48,10 +47,9 @@ type call struct {
 func NewClient(api *tg.Client, opts Options) *Client {
 	opts.setDefaults()
 	return &Client{
-		api:               api,
-		log:               log.For(opts.Logger),
-		rand:              opts.Random,
-		disablePublicSTUN: opts.DisablePublicSTUN,
+		api:  api,
+		log:  log.For(opts.Logger),
+		rand: opts.Random,
 	}
 }
 
@@ -236,9 +234,7 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 }
 
 func (c *Client) newCallConn(isCaller bool) *Conn {
-	conn := newConn(isCaller, c.log)
-	conn.disablePublicSTUN = c.disablePublicSTUN
-	return conn
+	return newConn(isCaller, c.log)
 }
 
 // startCall sets up the media connection and signaling, opens the transport and

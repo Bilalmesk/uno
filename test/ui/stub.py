@@ -84,10 +84,15 @@ P = {
   # rights at all in a dialog list, so the fixture carries one of each answer:
   # a broadcast channel this account cannot post in, a megagroup it can, and a
   # channel that never said - which must keep its composer.
-  "channel:901": {**peer("channel", 901, "Uno Releases", "unoreleases"), "broadcast_post": False},
-  "channel:902": {**peer("channel", 902, "Uno Testers", "unotesters"), "group": True, "broadcast_post": True},
+  "channel:901": {**peer("channel", 901, "Uno Releases", "unoreleases"), "broadcast_post": False, "members": 128400},
+  "channel:902": {**peer("channel", 902, "Uno Testers", "unotesters"), "group": True, "broadcast_post": True, "members": 47},
+  # Telegram Tips has not said how many subscribers it has in the dialog list;
+  # its profile does. Opening the profile is what fills the header in.
   "channel:903": peer("channel", 903, "Telegram Tips", "telegramtips"),
 }
+
+# What a live profile answers that the dialog list did not, by peer.
+PROFILE_COUNTS = {"channel:903": 50000}
 import time
 now = int(time.time())
 DIALOGS = [
@@ -850,6 +855,19 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/__probe/asked':
             return self._json({'asked': len(STATS.get('protection_requests', [])),
                                'details': STATS.get('protection_requests', [])})
+        if p == '/api/peer-profile':
+            asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
+            row = P.get(asked)
+            if not row:
+                return self._json({"error": "no such peer"})
+            kind = 'channel' if row.get('kind') == 'channel' else ('supergroup' if row.get('group') else 'user')
+            profile = {"peer": asked, "kind": kind, "live": True,
+                       "name": row.get("title", ""), "username": row.get("username", "")}
+            if kind in ('channel', 'supergroup'):
+                count = PROFILE_COUNTS.get(asked, row.get("members", 0))
+                if count:
+                    profile["member_count"] = count
+            return self._json(profile)
         if p == '/api/dialogs':
             if MODE == 'app-long':
                 # One chat, its newest message on top, and the count the long

@@ -7107,8 +7107,17 @@ function peerSubtitle(peer) {
     if (st) return st;
     return peer.username ? '@' + peer.username : (peer.phone || t('private chat'));
   }
-  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : t('channel');
-  return t('group');
+  // A count outranks the username, the way Telegram's own header does: how
+  // many people are here is the fact a person wants, and a channel that never
+  // said falls back to the word rather than drawing "0 subscribers".
+  const count = Number(peer.members) > 0 ? Number(peer.members).toLocaleString(dateLocale()) : 0;
+  if (peer.kind === 'channel') {
+    if (count) {
+      return (peer.group ? t('{n} members') : t('{n} subscribers')).replace('{n}', count);
+    }
+    return peer.username ? '@' + peer.username : t('channel');
+  }
+  return count ? t('{n} members').replace('{n}', count) : t('group');
 }
 
 function paintOutgoingCallControls(peer) {
@@ -7334,6 +7343,15 @@ function paintPeerProfile(profile, view, status = '') {
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
         add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));
+        // The header draws the same count from the peer, and the profile is the
+        // freshest word on it: a chat opened before Telegram said how many people
+        // are in it takes the number as soon as the reader looks at the profile.
+        // No request of its own - the profile answer is already in hand.
+        const shown = state.peers[view.peer];
+        if (profile.member_count > 0 && shown && shown.members !== profile.member_count) {
+          shown.members = profile.member_count;
+          if (state.active === view.peer) $('#chat-sub').textContent = peerSubtitle(shown);
+        }
       }
       if (kind === 'supergroup' && Number.isSafeInteger(profile.online_count) && profile.online_count >= 0) {
         add('Online now', fmt.format(profile.online_count));
@@ -22362,4 +22380,10 @@ Object.assign(AR, {
 	'Only admins can post here.': 'لا ينشر هنا إلا المشرفون.',
 	'You cannot post in this group': 'لا يمكنك إرسال رسائل في هذه المجموعة',
 	'Only admins and members with permission can send messages here.': 'لا يرسل هنا إلا المشرفون والأعضاء المسموح لهم.',
+});
+
+// The member and subscriber count in the chat header, in both languages.
+Object.assign(AR, {
+	'{n} members': '{n} عضو',
+	'{n} subscribers': '{n} مشترك',
 });

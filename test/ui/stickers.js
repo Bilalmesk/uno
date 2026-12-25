@@ -60,7 +60,7 @@ const { overflow } = require('./overflow');
       await page.click('#btn-sticker');
       await page.waitForSelector('#sticker-pop:not([hidden])', { visible: true });
       await page.waitForSelector('#sticker-packs [data-sticker-set]', { visible: true });
-      await new Promise((r) => setTimeout(r, 400));
+      await page.waitForSelector('#sticker-body [data-sticker-doc="6361600000000000002"] img');
 
       const packs = await page.evaluate(() => [...document.querySelectorAll('#sticker-packs [data-sticker-set]')]
         .map((b) => ({ id: b.dataset.stickerSet, title: b.textContent.trim(), x: Math.round(b.getBoundingClientRect().x), selected: b.getAttribute('aria-selected') })));
@@ -93,7 +93,7 @@ const { overflow } = require('./overflow');
 
       // Switching packs.
       await page.click('#sticker-packs [data-sticker-set="5361600000000000002"]');
-      await new Promise((r) => setTimeout(r, 400));
+      await page.waitForSelector('#sticker-body [data-sticker-doc="7361600000000000001"] img');
       const switched = await page.evaluate(() => ({
         cells: [...document.querySelectorAll('#sticker-body button[data-sticker-doc]')].map((b) => b.dataset.stickerDoc),
         selected: document.querySelector('#sticker-packs [aria-selected="true"]')?.dataset.stickerSet,
@@ -112,7 +112,7 @@ const { overflow } = require('./overflow');
         }
       });
       await page.click('#sticker-body button[data-sticker-doc="7361600000000000001"]');
-      await new Promise((r) => setTimeout(r, 700));
+      await page.waitForSelector('#sticker-pop[hidden]');
       check(`${label}: the click sent exactly one sticker`, sends.length === 1, `${sends.length} requests`);
       check(`${label}: it sent the document the cell named`,
         sends.length === 1 && sends[0].doc === '7361600000000000001', JSON.stringify(sends[0] || null));
@@ -131,7 +131,7 @@ const { overflow } = require('./overflow');
       check(label + ' remembers the exact second pack', await page.evaluate(() =>
         localStorage.getItem(profileKey('sticker-pack')) === '5361600000000000002'));
       await page.keyboard.press('Escape');
-      await new Promise((r) => setTimeout(r, 150));
+      await page.waitForSelector('#sticker-pop[hidden]');
       check(`${label}: Escape closes the picker`, await page.$eval('#sticker-pop', (el) => el.hidden));
 
       // A late response for the very same set must lose to a newer opening.

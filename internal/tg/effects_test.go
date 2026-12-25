@@ -14,8 +14,11 @@ type fakeEffects struct {
 	calls int
 }
 
-func (f *fakeEffects) MessagesGetAvailableEffects(context.Context, int) (*tg.MessagesAvailableEffects, error) {
+func (f *fakeEffects) MessagesGetAvailableEffects(context.Context, int) (tg.MessagesAvailableEffectsClass, error) {
 	f.calls++
+	if f.res == nil {
+		return nil, f.err
+	}
 	return f.res, f.err
 }
 

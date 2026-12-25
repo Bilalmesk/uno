@@ -1,0 +1,39 @@
+name: Profile count retirement repair (proof only)
+on:
+  push:
+    branches: [dot/profile-count-retirement-repair-proof]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Real held profile replies and logout wipe admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "9cbfe412f8c0d31e9fa02f712b24460173ad8872"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/profile-count-retirement-repair-proof.yml"
+          go test -race -count=1 -v ./internal/tg -run 'Test(PeerProfile|CachedPeerProfile|Logout|RetryLogoutCleanup)'
+          gofmt -d internal/tg/peer_profile.go internal/tg/manager.go internal/tg/logout.go internal/tg/peer_profile_count_retirement_test.go internal/tg/peer_profile_count_barrier_test.go
+          test -z "$(gofmt -l internal/tg/peer_profile.go internal/tg/manager.go internal/tg/logout.go internal/tg/peer_profile_count_retirement_test.go internal/tg/peer_profile_count_barrier_test.go)"
+          git show HEAD^^:internal/tg/peer_profile.go > internal/tg/peer_profile.go
+          # The old implementation lacks the new barrier helper; keep the
+          # real retirement regression, omit only the helper-specific test.
+          rm internal/tg/peer_profile_count_barrier_test.go
+          set +e
+          go test -race -count=1 -v ./internal/tg -run '^TestPeerProfileCountRetiredReplyCannotWrite$' >/tmp/profile-retirement-red.log 2>&1
+          red=$?
+          set -e
+          cat /tmp/profile-retirement-red.log
+          test "$red" = 1
+          grep 'old response contaminated count after retirement: got 999 want 51' /tmp/profile-retirement-red.log
+          grep 'old response contaminated count after retirement: got 999 want 47' /tmp/profile-retirement-red.log

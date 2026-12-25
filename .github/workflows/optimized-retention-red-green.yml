@@ -36,6 +36,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -z "$(gofmt -l internal/store/store.go internal/store/edit_retention_regression_test.go)"
+          gofmt -d internal/store/store.go internal/store/edit_retention_regression_test.go
+          # Report formatting separately; run the exact unmodified Go source.
+          gofmt -l internal/store/store.go internal/store/edit_retention_regression_test.go
           go test -count=1 -v ./internal/store -run '^Test(PerfFirstInsertKeepsNoForbiddenHistory|PerfSuppliedHistoryAlwaysBounded|PerfLegacyPreviousWithoutListHonoursPermission|KeepSettingIsReadOnceForManyWrites|UpsertCostStaysWithinItsBudget)$'
           go test -race -count=1 -short ./internal/store

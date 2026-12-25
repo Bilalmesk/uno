@@ -61,8 +61,9 @@ type Self struct {
 
 // Status is the whole login state, served at /api/state.
 type Status struct {
-	State State  `json:"state"`
-	Error string `json:"error,omitempty"`
+	ProxyRepair bool   `json:"proxy_repair,omitempty"`
+	State       State  `json:"state"`
+	Error       string `json:"error,omitempty"`
 	// What this build can do, as a set rather than a field per feature: video
 	// calls will want the same seam. Voice means the send path can take a voice
 	// note; the microphone itself belongs to the page, which still refuses to
@@ -360,12 +361,13 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{
-		State:      m.state,
-		Error:      m.err,
-		Self:       m.self,
-		HasAPIID:   m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		Configured: m.cfg.APIID != 0 && m.cfg.APIHash != "",
-		DeviceName: m.cfg.DeviceName,
+		State:       m.state,
+		Error:       m.err,
+		ProxyRepair: m.state == StateError && m.err == ErrProxyUnavailable.Error(),
+		Self:        m.self,
+		HasAPIID:    m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		Configured:  m.cfg.APIID != 0 && m.cfg.APIHash != "",
+		DeviceName:  m.cfg.DeviceName,
 		// Voice is on: the destination is bound before the microphone opens, a
 		// note recorded in one chat is never posted into another, and a failed
 		// start releases the device. What that leaves unproven is Telegram's own
@@ -443,6 +445,7 @@ func (m *Manager) setState(s State, errMsg string) {
 	}
 	status := Status{
 		State: s, Error: errMsg, Self: m.self,
+		ProxyRepair:                 s == StateError && errMsg == ErrProxyUnavailable.Error(),
 		HasAPIID:                    m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		Configured:                  m.cfg.APIID != 0 && m.cfg.APIHash != "",
 		DeviceName:                  m.cfg.DeviceName,

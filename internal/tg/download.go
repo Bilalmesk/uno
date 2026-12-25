@@ -29,11 +29,15 @@ type vaultDownloadResult struct {
 	AlreadyPublished bool
 }
 
+type vaultWriteAt func([]byte, int64) (int, error)
+
+func (write vaultWriteAt) WriteAt(data []byte, offset int64) (int, error) { return write(data, offset) }
+
 // contiguousWriter observes actual WriteAt offsets, not gotd's aggregate
 // progress or the file extent. Parallel workers can complete out of order.
 type contiguousWriter struct {
 	ctx          context.Context
-	file         *os.File
+	file         io.WriterAt
 	size, prefix int64
 	written      map[int64]int64
 }
@@ -64,7 +68,7 @@ func (w *contiguousWriter) WriteAt(data []byte, off int64) (int, error) {
 
 // transfer writes the missing suffix without changing the established worker
 // policy. UI progress retains gotd's aggregate count; only w.prefix is saved.
-func transfer(ctx context.Context, newBuilder downloadBuilder, loc tg.InputFileLocationClass, file *os.File, size, start int64, threads int, progress func(done int64)) (int64, error) {
+func transfer(ctx context.Context, newBuilder downloadBuilder, loc tg.InputFileLocationClass, file io.WriterAt, size, start int64, threads int, progress func(done int64)) (int64, error) {
 	if size <= 0 || start < 0 || start >= size || start%download.PartSize != 0 {
 		return start, fmt.Errorf("invalid download range")
 	}
@@ -122,10 +126,19 @@ type vaultSource func(context.Context, store.Download) (MediaInfo, error)
 // account's Vault index. A scan does not put its posts in the chat cache.
 func (m *Manager) DownloadAttachment(ctx context.Context, dl store.Download, progress func(done, total int64)) (vaultDownloadResult, error) {
 	m.mu.Lock()
-	client, self, ready := m.client, m.self, m.state == StateReady
+	client, self, ready, run := m.client, m.self, m.state == StateReady, m.runContext
 	m.mu.Unlock()
 	if client == nil || self == nil || self.ID <= 0 || !ready {
 		return vaultDownloadResult{}, errVaultSourceOffline
+	}
+	// The queue can survive signing out of this profile. Stop its current
+	// network transfer with the Telegram run, without stopping the queue.
+	if run != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		stop := context.AfterFunc(run, cancel)
+		defer stop()
+		defer cancel()
 	}
 	current := func() error {
 		if err := ctx.Err(); err != nil {
@@ -162,8 +175,17 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 	if dl.PeerKey == "" || dl.MsgID <= 0 || !strings.HasSuffix(dl.Path, ".part") {
 		return vaultDownloadResult{}, fmt.Errorf("that download does not name a partial file and message")
 	}
+	scope := m.vaultScope()
 	if current == nil {
-		current = ctx.Err
+		current = func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !m.st.DownloadRunCurrent(dl) {
+				return store.ErrDownloadRunStale
+			}
+			return nil
+		}
 	}
 	if err := current(); err != nil {
 		return vaultDownloadResult{}, err
@@ -241,7 +263,12 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 	if err := current(); err != nil {
 		return vaultDownloadResult{}, err
 	}
-	file, err := openVaultPartial(dl.Path, cp.Size, cp.Prefix, found)
+	var file *os.File
+	err = m.vaultScanCommit(scope, func() error {
+		var openErr error
+		file, openErr = openVaultPartial(dl.Path, cp.Size, cp.Prefix, found)
+		return openErr
+	})
 	if err != nil {
 		return vaultDownloadResult{}, err
 	}
@@ -260,7 +287,7 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 			return err
 		}
 		cp.Prefix, cp.Digest = prefix, digest
-		return m.st.SaveDownloadCheckpoint(dl, cp)
+		return m.vaultScanCommit(scope, func() error { return m.st.SaveDownloadCheckpoint(dl, cp) })
 	}
 	if found {
 		digest, err := hashVaultPrefix(file, start)
@@ -288,7 +315,21 @@ func (m *Manager) downloadAttachment(ctx context.Context, dl store.Download, pro
 		return vaultDownloadResult{Bytes: start}, err
 	}
 	threads := download.Parallel(cp.Size-start, download.MaxParallel)
-	prefix, err := transfer(ctx, newBuilder, loc, file, cp.Size, start, threads, func(written int64) {
+	// A source may deliver a chunk after cancellation. Serialize only the
+	// local write with account cleanup, never the remote fetch or hashing.
+	writer := vaultWriteAt(func(data []byte, offset int64) (int, error) {
+		var n int
+		err := m.vaultScanCommit(scope, func() error {
+			if err := current(); err != nil {
+				return err
+			}
+			var writeErr error
+			n, writeErr = file.WriteAt(data, offset)
+			return writeErr
+		})
+		return n, err
+	})
+	prefix, err := transfer(ctx, newBuilder, loc, writer, cp.Size, start, threads, func(written int64) {
 		if progress != nil {
 			progress(written, cp.Size)
 		}

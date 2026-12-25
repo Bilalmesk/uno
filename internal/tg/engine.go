@@ -96,19 +96,33 @@ func (q *Queue) run(ctx context.Context, dl store.Download) {
 type vaultDownloadFunc func(context.Context, store.Download, func(int64, int64)) (vaultDownloadResult, error)
 
 func (q *Queue) runDownload(ctx context.Context, dl store.Download, fetch vaultDownloadFunc) {
+	scope := q.m.vaultScope()
+	if ctx.Err() != nil || !q.m.st.DownloadRunCurrent(dl) {
+		return
+	}
 	started := time.Now()
 	result, err := fetch(ctx, dl, func(done, total int64) {
-		if ctx.Err() != nil || !q.m.st.DownloadRunCurrent(dl) {
-			return
-		}
-		q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
-			"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
-			"state": store.DownloadRunning, "done": done, "total": total,
-		}})
+		_ = q.m.vaultScanCommit(scope, func() error {
+			if ctx.Err() == nil && q.m.st.DownloadRunCurrent(dl) {
+				q.m.hub.Publish(Event{Type: "download", Data: map[string]any{
+					"id": dl.ID, "media_id": dl.MediaID, "variant": dl.Variant,
+					"state": store.DownloadRunning, "done": done, "total": total,
+				}})
+			}
+			return nil
+		})
 	})
-	if ctx.Err() != nil {
-		return // startup requeues an interrupted run; Pause stays paused.
-	}
+	// A pause or removal still owes Telegram the same account's flood wait.
+	// A retired login must never charge its replacement for that wait.
+	_ = q.m.vaultScanCommit(scope, func() error {
+		if ctx.Err() == nil {
+			q.finishDownload(dl, started, result, err)
+		}
+		return nil
+	})
+}
+
+func (q *Queue) finishDownload(dl store.Download, started time.Time, result vaultDownloadResult, err error) {
 	if err == nil {
 		final := strings.TrimSuffix(dl.Path, ".part")
 		var changed bool

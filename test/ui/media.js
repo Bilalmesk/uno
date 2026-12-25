@@ -34,6 +34,26 @@ WATCHDOG.unref();
   await page.waitForSelector('.msg', { timeout: 10000 });
   await sleep(700);
 
+  // The card loads its picture when it comes near the viewport, and the list
+  // opens at the bottom: anything above the list's visible top is clipped and
+  // nothing loads there, however close to the viewport it sits. A quote block
+  // above the photo is enough to put it there, so the photo is brought into
+  // view before it is judged - and what state it started in is printed, because
+  // a photo that was already loaded would make the wait below prove nothing.
+  const started = await page.evaluate(() => {
+    const card = document.querySelector('.bubble .shot');
+    const list = document.querySelector('#messages');
+    if (!card || !list) return null;
+    const c = card.getBoundingClientRect(), l = list.getBoundingClientRect();
+    return { offscreen: c.bottom <= l.top || c.top >= l.bottom, top: Math.round(c.top), height: Math.round(c.height), listTop: Math.round(l.top) };
+  });
+  if (started) console.log(`photo card at load: top ${started.top}, height ${started.height}, list top ${started.listTop}, offscreen ${started.offscreen}`);
+  await page.evaluate(() => {
+    const card = document.querySelector('.bubble .shot');
+    if (card) card.scrollIntoView({ block: 'center' });
+  });
+  await sleep(200);
+
   // Pictures arrive encoded over the window's pipe, so the page turns them
   // into data URLs: what the image asked for is in data-media, and src is the
   // decoded picture. Both are checked, because a page that only sets src

@@ -838,6 +838,14 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			msgs[i].EditHistory, msgs[i].PrevText, msgs[i].PrevTS = "", "", 0
 		}
 	}
+	// A quote prints who wrote the message it quotes and its first line from
+	// what this device already holds, so the answer travels with the page
+	// instead of being fetched when somebody looks at the quote. One page, one
+	// lookup; a failure here costs the quotes their text, never the page.
+	replies, replyErr := s.st.FillReplyPreviews(r.Context(), peer, msgs)
+	if replyErr != nil {
+		diag.LogError("uno: could not read quoted messages", replyErr)
+	}
 	// How many messages this device is holding out of sight in this chat, so the
 	// header menu can offer them back without a second request.
 	hiddenCount, err := s.st.HiddenCount(peer)
@@ -846,7 +854,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		return
 	}
 	body := map[string]any{
-		"messages": msgs, "peers": peers, "hidden_count": hiddenCount,
+		"messages": msgs, "peers": peers, "replies": replies, "hidden_count": hiddenCount,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,
 	}
 	if refreshReason != "" {

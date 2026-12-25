@@ -2973,49 +2973,105 @@ function reactionsHTML(m) {
 
 // docID stays a string all the way through: a document id is 64-bit and a
 // JS number would round it into a different document.
-const pendingReactions = new WeakMap();
+//
+// A reaction is a replacement on the server, not an append: the message ends up
+// with the one emoji last sent, or with none. Two requests in flight can land in
+// either order, so a burst of clicks used to leave the server holding the older
+// one while the screen showed the newer one. Each message gets one lane: one
+// request at a time, and a newer click replaces whatever waits behind it.
+const reactionLanes = new WeakMap();
+
+function reactionList(raw) {
+  try {
+    const list = JSON.parse(raw || '[]');
+    return Array.isArray(list) ? list : null;
+  } catch { return null; }
+}
+
+// replaceReaction rewrites a list the way the server does: exactly the target
+// emoji is chosen afterwards, and nothing else is. Toggling one pill used to
+// leave the previous one chosen and counted, which is a state the server never
+// returns. A custom reaction carries its document and no emoji, so on is a
+// flag of its own and never "is the emoji empty".
+function replaceReaction(list, emoji, docID, on) {
+  const same = (row) => (docID ? row.doc_id === docID : row.emoji === emoji);
+  const kept = [];
+  for (const row of list) {
+    if (row.chosen && !same(row)) {
+      row.chosen = false;
+      row.count -= 1;
+    }
+    if (row.count > 0) kept.push(row);
+  }
+  const picked = kept.find(same);
+  if (on) {
+    if (!picked) kept.push({ ...(docID ? { doc_id: docID } : { emoji }), count: 1, chosen: true });
+    else if (!picked.chosen) {
+      picked.chosen = true;
+      picked.count += 1;
+    }
+  } else if (picked) {
+    picked.chosen = false;
+    picked.count -= 1;
+  }
+  return kept.filter((row) => row.count > 0);
+}
 
 async function toggleReaction(msgID, emoji, chosen, docID = '') {
   const peer = state.active;
   const current = textSendView(peer);
   const m = state.messages.find(x => x.msg_id === msgID && x.peer_key === peer);
   if (!current || !m) return;
-  // A newer intent, a live update or even a reload of the same chat wins.
-  const before = m.reactions;
-  const intent = Symbol();
-  pendingReactions.set(m, intent);
-  const applies = () => current() && pendingReactions.get(m) === intent &&
-    state.messages.includes(m) && m.reactions === before;
+  const key = docID || emoji;
+  const lane = reactionLanes.get(m) || { waiting: null, last: null, running: false };
+  reactionLanes.set(m, lane);
+  // A second click on the same emoji before the first one landed undoes it, so
+  // the intent is decided against what is still on its way, not against a
+  // screen that has not caught up yet.
+  const on = lane.last && lane.last.key === key ? !lane.last.on : !chosen;
+  lane.last = { key, emoji, docID, on };
+  lane.waiting = lane.last;
+  if (lane.running) return;
+  lane.running = true;
   try {
-    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer, msg_id: msgID, emoji: chosen ? '' : emoji, doc_id: chosen ? '' : docID }) });
-  } catch (err) {
-    if (applies()) toast(err.message, true);
-    return;
-  }
-  if (!applies()) return;
-  let list;
-  try { list = JSON.parse(before || '[]'); } catch { return; }
-  if (!Array.isArray(list)) return;
-  const row = list.find(r => docID ? r.doc_id === docID : r.emoji === emoji);
-  if (Boolean(row?.chosen) !== chosen) return;
-  if (row) {
-    row.chosen = !chosen;
-    row.count += chosen ? -1 : 1;
-    if (row.count <= 0) list.splice(list.indexOf(row), 1);
-  } else {
-    list.push({ ...(docID ? { doc_id: docID } : { emoji }), count: 1, chosen: true });
-  }
-  const focus = document.activeElement;
-  const restore = focus?.matches('button.reaction') && focus.closest('.msg')?.dataset.id === String(msgID);
-  const previous = { ...m };
-  m.reactions = list.length ? JSON.stringify(list) : '';
-  replaceRow(m, previous);
-  if (restore) {
-    const node = $(`.msg[data-id="${msgID}"]`);
-    if (!node) return;
-    const pill = [...node.querySelectorAll('button.reaction')].find(b =>
-      b.dataset.react === focus.dataset.react && b.dataset.reactDoc === focus.dataset.reactDoc);
-    (pill || node).focus({ preventScroll: true });
+    while (lane.waiting) {
+      const intent = lane.waiting;
+      lane.waiting = null;
+      // A chat or account that has moved on never dispatches a waiting click.
+      if (!current() || !state.messages.includes(m)) return;
+      const before = m.reactions;
+      try {
+        await api('/api/react', {
+          method: 'POST',
+          body: JSON.stringify({ peer, msg_id: msgID, emoji: intent.on ? intent.emoji : '', doc_id: intent.on ? intent.docID : '' }),
+        });
+      } catch (err) {
+        if (current()) toast(err.message, true);
+        return;
+      }
+      // A newer click is already waiting: it decides what the person sees, and
+      // this response only moved the server.
+      if (lane.waiting) continue;
+      // A live update, a reload of the same chat or a replaced row wins.
+      if (!current() || !state.messages.includes(m) || m.reactions !== before) continue;
+      const list = reactionList(before);
+      if (!list) return;
+      const focus = document.activeElement;
+      const restore = focus?.matches('button.reaction') && focus.closest('.msg')?.dataset.id === String(msgID);
+      const previous = { ...m };
+      const next = replaceReaction(list, intent.emoji, intent.docID, intent.on);
+      m.reactions = next.length ? JSON.stringify(next) : '';
+      replaceRow(m, previous);
+      if (!restore) continue;
+      const node = $(`.msg[data-id="${msgID}"]`);
+      if (!node) return;
+      const pill = [...node.querySelectorAll('button.reaction')].find(b =>
+        b.dataset.react === focus.dataset.react && b.dataset.reactDoc === focus.dataset.reactDoc);
+      (pill || node).focus({ preventScroll: true });
+    }
+  } finally {
+    lane.running = false;
+    lane.last = null;
   }
 }
 

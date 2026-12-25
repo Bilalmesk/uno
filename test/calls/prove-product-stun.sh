@@ -41,7 +41,23 @@ run_isolated() {
     UNO_ISOLATED_CALL_TEST=1 GODEBUG=netdns=go "$2" -test.v -test.run "^TestOutgoingRealPathSTUNNetwork$" -test.timeout=90s
   ' -- "$tmp/resolv.conf" "$1"
 }
-run_isolated "$tmp/uno-tg.test"
+# The real run has to prove it ran the cases. Exit status alone cannot tell a
+# passing proof from a renamed or skipped test: -test.run with a name that no
+# longer matches exits 0 having run nothing, and the script would report the
+# property as proven. One line per case is logged by the test itself, so count
+# them.
+if ! run_isolated "$tmp/uno-tg.test" > "$tmp/real.log" 2>&1; then
+  cat "$tmp/real.log"
+  exit 1
+fi
+cases="$(grep -c 'relay-only refusal: no packet and no DNS left the machine' "$tmp/real.log" || true)"
+cases="${cases:-0}"
+if [ "$cases" -ne 3 ]; then
+  cat "$tmp/real.log"
+  echo "the isolated proof ran $cases of 3 refusal cases" >&2
+  exit 1
+fi
+echo "PROOF: the real build refused all $cases endpoint lists with no egress"
 # Red check the relay boundary. The mutant has to be a genuine leak, not a
 # broken build: it keeps the turn filter off, hands the gatherer the STUN
 # endpoint as a stun: server and lifts the gather policy to all. That is the

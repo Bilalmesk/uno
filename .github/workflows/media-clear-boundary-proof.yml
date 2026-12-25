@@ -1,0 +1,29 @@
+name: Media cache clear boundary (proof only)
+on:
+  push:
+    branches: [dot/media-clear-boundary-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Actual owned temp directory boundary failures
+        shell: bash
+        run: |
+          set -euo pipefail
+          if go test -count=1 -v ./internal/mediacache -run '^TestClearRootSymlinkNeverTouchesSavedFixture$|^TestClearDuringOpenWriterKeepsOwnedBusyFixture$|^TestClearAfterPathLookupBreaksPendingOpen$' >"$RUNNER_TEMP/boundary.log" 2>&1; then
+            echo 'expected old boundaries to fail, inspect'; cat "$RUNNER_TEMP/boundary.log"; exit 1
+          fi
+          cat "$RUNNER_TEMP/boundary.log"
+          grep -F 'CACHE_ROOT_LINK measured=0 freed=0 saved_exists=false clear_err=<nil>' "$RUNNER_TEMP/boundary.log"
+          grep -F 'CACHE_ROOT_LINK clearing the alias deleted external saved fixture' "$RUNNER_TEMP/boundary.log"
+          grep -F 'CACHE_WRITER freed=1 clear_err=<nil> write_ok=true reopen=false' "$RUNNER_TEMP/boundary.log"
+          grep -F 'CACHE_PENDING_OPEN freed=1 clear_err=<nil> open_ok=false' "$RUNNER_TEMP/boundary.log"

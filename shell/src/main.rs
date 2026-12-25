@@ -70,6 +70,11 @@ const SHARED_MEDIA_JS: &[u8] = include_bytes!("../../web/static/shared-media.js"
 const SHELL_LAYOUT_CSS: &[u8] = include_bytes!("../../web/static/shell-layout.css");
 const SHELL_LAYOUT_JS: &[u8] = include_bytes!("../../web/static/shell-layout.js");
 const WINDOW_CLOSE_JS: &[u8] = include_bytes!("../../web/static/window-close.js");
+// The translator paints a translation into the message itself, and its two
+// files are part of the interface the page asks for. A shell that does not serve
+// them ships a Translate action that draws nothing.
+const TRANSLATE_CSS: &[u8] = include_bytes!("../../web/static/translate.css");
+const TRANSLATE_JS: &[u8] = include_bytes!("../../web/static/translate.js");
 const TMDB_SVG: &[u8] = include_bytes!("../../web/static/tmdb-logo.svg");
 const MARK_PNG: &[u8] = include_bytes!("../../web/static/mark.png");
 const MARK_32_PNG: &[u8] = include_bytes!("../../web/static/mark-32.png");
@@ -129,6 +134,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/shared-media.js" => Some(("text/javascript", SHARED_MEDIA_JS)),
         "/shell-layout.css" => Some(("text/css", SHELL_LAYOUT_CSS)),
         "/shell-layout.js" => Some(("text/javascript", SHELL_LAYOUT_JS)),
+        "/translate.css" => Some(("text/css", TRANSLATE_CSS)),
+        "/translate.js" => Some(("text/javascript", TRANSLATE_JS)),
         "/tray-menu.html" => Some(("text/html", TRAY_MENU_HTML)),
         "/tray-menu.css" => Some(("text/css", TRAY_MENU_CSS)),
         "/tray-menu.js" => Some(("text/javascript", TRAY_MENU_JS)),

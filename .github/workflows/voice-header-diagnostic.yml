@@ -1,0 +1,34 @@
+name: Voice row diagnostic (proof only)
+on:
+  push:
+    branches: ['dot/proof-voice-header-diagnostic']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Compare existing fixture on candidate and baseline; force delayed boot probe
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -eu
+          ORDER=desc python3 test/ui/stub.py 8902 app >/tmp/voice-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8902/ >/dev/null && break; sleep .2; done
+          for mode in candidate baseline; do
+            if [ "$mode" = baseline ]; then git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js; fi
+            for trial in 1 2 3; do
+              echo "NORMAL $mode $trial"
+              node test/ui/voice-diagnostic.js http://127.0.0.1:8902/#peer=user:1 && echo PASS || echo RED
+            done
+            echo "HELD $mode"
+            if HELD_BOOT=1 node test/ui/voice-diagnostic.js http://127.0.0.1:8902/#peer=user:1 >/tmp/held.log 2>&1; then cat /tmp/held.log; exit 1; fi
+            cat /tmp/held.log
+            grep -F 'a capture device completes the gate' /tmp/held.log
+          done

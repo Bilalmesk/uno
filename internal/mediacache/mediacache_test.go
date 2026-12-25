@@ -1,0 +1,75 @@
+package mediacache
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func write(t *testing.T, path string, size int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What the Storage panel shows is what the downloader left: every file under the
+// media directory, nested ones included.
+func TestMeasureCountsWhatTheDownloaderLeft(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "media")
+	write(t, filepath.Join(dir, "a.jpg"), 10)
+	write(t, filepath.Join(dir, "nested", "b.mp4"), 32)
+	got, err := Measure(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Files != 2 || got.Bytes != 42 {
+		t.Fatalf("measured %+v, want 2 files and 42 bytes", got)
+	}
+}
+
+// A profile that has fetched nothing is an empty cache, not a failure.
+func TestMeasureOfAMissingDirectoryIsEmpty(t *testing.T) {
+	got, err := Measure(filepath.Join(t.TempDir(), "media"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Files != 0 || got.Bytes != 0 {
+		t.Fatalf("measured %+v, want nothing", got)
+	}
+}
+
+// Clearing frees exactly what it reported, leaves the directory for the next
+// download, and touches nothing outside it.
+func TestClearFreesWhatItReportedAndKeepsTheDirectory(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "media")
+	write(t, filepath.Join(dir, "a.jpg"), 10)
+	write(t, filepath.Join(dir, "nested", "b.mp4"), 32)
+	saved := filepath.Join(root, "saved", "kept.pdf")
+	write(t, saved, 7)
+
+	freed, err := Clear(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed.Files != 2 || freed.Bytes != 42 {
+		t.Fatalf("freed %+v, want 2 files and 42 bytes", freed)
+	}
+	after, err := Measure(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Files != 0 || after.Bytes != 0 {
+		t.Fatalf("the cache still holds %+v", after)
+	}
+	if info, serr := os.Stat(dir); serr != nil || !info.IsDir() {
+		t.Fatalf("the media directory is gone: %v", serr)
+	}
+	if _, serr := os.Stat(saved); serr != nil {
+		t.Fatalf("a file the reader saved was removed: %v", serr)
+	}
+}

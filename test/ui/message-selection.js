@@ -49,6 +49,9 @@ const puppeteer = require('puppeteer-core');
       await page.click(menu + ' [data-message-menu-action="reply"]');
       const before = await stateOf();
       assert.equal(before[2].visible, true, 'reply strip is visible before selection');
+      const initialRow = await page.$(row);
+      assert.equal(await initialRow.evaluate(el => el.classList.contains('selectable')), false,
+        'ordinary rows do not display the selection cursor before selection');
       await messageMenu();
       await page.click(menu + ' [data-message-menu-action="select"]');
       const after = await stateOf();
@@ -56,6 +59,12 @@ const puppeteer = require('puppeteer-core');
       assert.ok(after[0].h >= before[0].h - 8, `selection footprint stays compact at ${width}/${lang}: ${before[0].h} → ${after[0].h}`);
       assert.equal(await page.$eval(check, el => el === document.activeElement), true);
       assert.equal(await page.$eval(check, el => el.getAttribute('aria-checked')), 'true');
+      assert.equal(await initialRow.evaluate(el => el.isConnected && el.classList.contains('selectable') &&
+        getComputedStyle(el).cursor === 'pointer'), true, 'existing rows gain the selection cursor without redraw');
+      assert.equal(await page.$$eval(history + ' .msg', rows => rows.every(el =>
+        el.classList.contains('selectable') === Boolean(el.querySelector('.select-check')))), true,
+        'only rows with an actual selection checkbox get the selection marker');
+      await initialRow.dispose();
       assert.equal(await page.evaluate(() => attachmentTarget()), null, 'selection never advertises paste or file drop');
       await page.hover(body);
       assert.equal(await page.$eval(row + ' .msg-actions', el => getComputedStyle(el).display), 'none',
@@ -100,6 +109,8 @@ const puppeteer = require('puppeteer-core');
       await page.evaluate(() => renderMessages());
       assert.equal(await page.$eval(check, el => el.getAttribute('aria-checked')), 'true', 'selection survives a history redraw');
       assert.equal(await page.$eval(check, el => document.activeElement === el), true, 'keyboard focus survives the redraw');
+      assert.equal(await page.$eval(row, el => el.classList.contains('selectable') &&
+        getComputedStyle(el).cursor === 'pointer'), true, 'redrawn rows retain the same selection cursor');
       assert.equal(await page.$eval(row + ' .bubble', el => el.inert), true, 'full redraw keeps the normal bubble controls inert');
       const incremental = await page.evaluate(() => {
         const sample = state.messages.find(m => m.msg_id === 412);
@@ -138,6 +149,8 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('#composer', el => el.value), 'Unsent draft');
       assert.equal(await page.evaluate(() => state.replyTo), 405);
       assert.equal(await page.$eval('.msg[data-id="8999"] .bubble', el => el.inert), false, 'leaving selection restores video controls');
+      assert.equal(await page.$$eval(history + ' .msg.selectable', rows => rows.length), 0,
+        'leaving selection clears cursor markers even on rows drawn during selection');
       assert.equal((await stateOf())[2].visible, true, 'the reply strip returns on cancel');
 
       await page.evaluate(() => startEdit(416));

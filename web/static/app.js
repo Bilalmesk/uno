@@ -3188,6 +3188,9 @@ function syncSelectionRow(row) {
   const id = Number(row.dataset.id);
   const selected = Boolean(check && state.selectMode && state.selection.has(id));
   row.classList.toggle('selected', selected);
+  // The row may have been drawn before entering selection, so keep the
+  // cursor marker in sync with the same check that owns selection semantics.
+  row.classList.toggle('selectable', Boolean(check && state.selectMode));
   $('.bubble', row).inert = state.selectMode;
   if (!check) return;
   check.hidden = !state.selectMode;

@@ -152,7 +152,8 @@ async function reachability(page, row, selector) {
     const link = document.querySelector(`.msg[data-id="${rowID - 1}"] .bubble a`);
     if (!link) return { error: `the message above ${rowID} has no link to aim at` };
     const holder = document.querySelector(`.msg[data-id="${rowID}"]`);
-    const target = holder ? holder.querySelector(sel) : null;
+    const target = holder ? (sel === ':row' ? holder : holder.querySelector(sel)) : null;
+    if (target && sel === ':row') target.tabIndex = -1;
     if (!target) return { error: `no ${sel} in row ${rowID}` };
     target.focus({ preventScroll: true });
     const box = link.getBoundingClientRect();
@@ -194,6 +195,7 @@ async function reachability(page, row, selector) {
       toolbarPointer: style ? style.pointerEvents : null,
       focused,
       rowFocused: holder.matches(':focus-within'),
+      rowSelfFocused: document.activeElement === holder,
     };
   }, row, selector);
 }
@@ -270,6 +272,17 @@ async function reachability(page, row, selector) {
       await page.evaluate(() => document.activeElement?.blur());
       await sleep(100);
     }
+
+    // 2b. A selection/menu restore can focus the message row itself, not
+    // a descendant. Match the app's row.tabIndex=-1 and row.focus sequence.
+    await showRow(page, 401);
+    await page.mouse.move(2, 2);
+    const rowFocus = await reachability(page, 402, ':row');
+    check('row-self focus does not take the click from the message above',
+      rowFocus.rowSelfFocused && rowFocus.rowFocused && rowFocus.toolbarCovered === 0 &&
+      rowFocus.toolbarPointer === 'none',
+      JSON.stringify(rowFocus));
+    await page.evaluate(() => document.activeElement?.blur());
 
     // 3. A link holding focus, which is the case that was fixed: kept as a guard
     // so the three lines that fixed it cannot be narrowed away silently.

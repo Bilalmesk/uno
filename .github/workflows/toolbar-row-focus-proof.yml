@@ -1,0 +1,48 @@
+name: Toolbar row focus (proof only)
+on:
+  push:
+    branches: [dot/toolbar-row-focus-proof]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts --no-audit --no-fund
+      - name: Prove actual row focus red and bounded CSS change green
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "a0ace7ef976a599e504f1954fb247e66efc45acc"
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = $'.github/workflows/toolbar-row-focus-proof.yml\ntest/ui/toolbar-overlap.js'
+          set +e
+          node test/ui/toolbar-overlap.js > /tmp/toolbar-red.log 2>&1
+          red=$?
+          set -e
+          cat /tmp/toolbar-red.log
+          test "$red" = 1
+          test "$(grep -c '^FAIL ' /tmp/toolbar-red.log)" = 1
+          grep '^FAIL  row-self focus does not take the click from the message above' /tmp/toolbar-red.log
+          grep -F '"rowSelfFocused":true' /tmp/toolbar-red.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('web/static/app.css')
+          css = p.read_text()
+          old = '.msg:not(:hover):has(:focus):not(:has(.msg-actions :focus)) .msg-actions'
+          new = '.msg:not(:hover):focus-within:not(:has(.msg-actions :focus)) .msg-actions'
+          assert css.count(old) == 1
+          p.write_text(css.replace(old,new))
+          PY
+          node test/ui/toolbar-overlap.js | tee /tmp/toolbar-green.log
+          grep '^PASS  row-self focus does not take the click from the message above' /tmp/toolbar-green.log
+          grep '^PASS  a keyboard user can work the toolbar' /tmp/toolbar-green.log

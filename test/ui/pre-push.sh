@@ -5,10 +5,12 @@
 #
 # 1. Every test/ui/*.js is named by run-all.sh. A harness nothing runs is worse
 #    than no harness: it reads as coverage.
-# 2. No tracked symlink points outside the repository. A link into /tmp reached
+# 2. No workflow expression opens with a doubled brace. YAML says yes to one;
+#    GitHub then refuses the file with no jobs and nothing to read.
+# 3. No tracked symlink points outside the repository. A link into /tmp reached
 #    main once and broke every clone without that directory.
-# 3. Every string the page translates has an Arabic entry.
-# 4. Settings still reads Arabic when the window does, at both widths, which is
+# 4. Every string the page translates has an Arabic entry.
+# 5. Settings still reads Arabic when the window does, at both widths, which is
 #    the check that refuses a new row with no translation.
 #
 # Run it from the repository root before a push. It exits non-zero on the first
@@ -71,6 +73,34 @@ else
   done <<< "$(git ls-tree -r HEAD)"
 fi
 
+# 2. Workflow expressions. YAML reads `${{{{ x }}}}` as an ordinary string and
+#    says yes; GitHub then refuses the whole file at workflow-parse time, with no
+#    jobs and no log to read. Six files went in that way once. A parse that
+#    cannot see what it parses is not a check, so the expression is read as text
+#    here, and actionlint is used instead wherever it exists.
+if [ -d .github/workflows ]; then
+  if command -v actionlint >/dev/null 2>&1; then
+    if ! actionlint -no-color .github/workflows/*.yml >/tmp/pre-push-actionlint.log 2>&1; then
+      note "actionlint refused a workflow file; see /tmp/pre-push-actionlint.log"
+      fail=1
+    fi
+  else
+    for wf in .github/workflows/*.yml; do
+      [ -e "$wf" ] || continue
+      while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        note "$wf:${row%%:*} opens an expression with a doubled brace: $(printf '%s' "${row#*:}" | sed 's/^[[:space:]]*//' | cut -c1-90)"
+        fail=1
+      done <<< "$(grep -n '\${{[[:space:]]*{' "$wf" || true)"
+      while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        note "$wf:${row%%:*} has an expression that never closes on its line"
+        fail=1
+      done <<< "$(grep -n '\${{' "$wf" | grep -v '}}' || true)"
+    done
+  fi
+fi
+
 # 3. Arabic entries.
 if [ -f web/static/app.js ]; then
   node test/ui/arabic-strings.js >/dev/null || {
@@ -79,7 +109,7 @@ if [ -f web/static/app.js ]; then
   }
 fi
 
-# 4. Settings under Arabic, at both widths.
+# 5. Settings under Arabic, at both widths.
 if [ "${SKIP_SETTINGS_LAYOUT-}" != "1" ]; then
   chrome=${CHROME_PATH:-/usr/bin/google-chrome}
   if [ -x "$chrome" ] && [ -f test/ui/stub.py ]; then
@@ -110,9 +140,9 @@ if [ "$fail" -eq 0 ]; then
   # Say what ran, not what the script can do: a line claiming the browser check
   # when it was skipped is the same lie as a green suite over a file nothing runs.
   if [ "${SKIP_SETTINGS_LAYOUT-}" = "1" ]; then
-    echo "pre-push: registration, tracked links and Arabic entries pass; the Settings-in-Arabic check was skipped"
+    echo "pre-push: registration, workflow expressions, tracked links and Arabic entries pass; the Settings-in-Arabic check was skipped"
   else
-    echo "pre-push: registration, tracked links, Arabic entries and Settings in Arabic pass"
+    echo "pre-push: registration, workflow expressions, tracked links, Arabic entries and Settings in Arabic pass"
   fi
 fi
 exit "$fail"

@@ -22,8 +22,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git worktree add --detach "$RUNNER_TEMP/base" 0e1e68f520ae2e64b4c1318ec856d9f6cece455a
+          git worktree add --detach "$RUNNER_TEMP/base" 8e625b0d50077b1a34c079e14987fff36628d552
           cp internal/store/retention_paired_bench_test.go "$RUNNER_TEMP/base/internal/store/"
+          cp internal/store/edit_retention_regression_test.go "$RUNNER_TEMP/base/internal/store/"
+          if (cd "$RUNNER_TEMP/base" && go test -count=1 -v ./internal/store -run '^TestPerf(FirstInsertKeepsNoForbiddenHistory|SuppliedHistoryAlwaysBounded|LegacyPreviousWithoutListHonoursPermission)$') >"$RUNNER_TEMP/red.log" 2>&1; then
+            echo 'base unexpectedly passed privacy controls'; exit 1
+          fi
+          cat "$RUNNER_TEMP/red.log"
+          test "$(grep -c 'first insert retained forbidden synthetic version' "$RUNNER_TEMP/red.log")" -eq 6
+          test "$(grep -c 'supplied history escaped bound' "$RUNNER_TEMP/red.log")" -eq 2
+          grep -F 'previous-only permission or current text changed' "$RUNNER_TEMP/red.log"
+          test -z "$(gofmt -l internal/store/store.go internal/store/edit_retention_regression_test.go)"
+          go test -count=1 -v ./internal/store -run '^Test(PerfFirstInsertKeepsNoForbiddenHistory|PerfSuppliedHistoryAlwaysBounded|PerfLegacyPreviousWithoutListHonoursPermission|KeepSettingIsReadOnceForManyWrites|UpsertIssuesTheSameStatementsWhateverTheSwitchSays)$'
           (cd "$RUNNER_TEMP/base" && go test -c -o "$RUNNER_TEMP/base.test" ./internal/store)
           go test -c -o "$RUNNER_TEMP/fix.test" ./internal/store
           go version

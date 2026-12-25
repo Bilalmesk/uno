@@ -54,6 +54,9 @@ type Peer struct {
 	Status    string `json:"status"`
 	StatusAt  int64  `json:"status_at"`
 	UpdatedAt int64  `json:"updated_at"`
+	// BroadcastPost is the last full channel snapshot's posting capability.
+	// Nil means unknown, not denied. It is a UI hint, not authorization.
+	BroadcastPost *bool `json:"broadcast_post,omitempty"`
 	// PhotoKnown says this row states the peer's photo state: it carries a
 	// photo, or it carries an explicit "no photo" (UserProfilePhotoEmpty).
 	// Without it a row that simply did not include the photo cannot be told
@@ -203,6 +206,7 @@ CREATE TABLE IF NOT EXISTS peers (
   verified    INTEGER NOT NULL DEFAULT 0,
   is_deleted  INTEGER NOT NULL DEFAULT 0,
   is_creator  INTEGER NOT NULL DEFAULT 0,
+  broadcast_post INTEGER,
   join_request INTEGER NOT NULL DEFAULT 0,
   status      TEXT NOT NULL DEFAULT '',
   status_at   INTEGER NOT NULL DEFAULT 0,
@@ -422,6 +426,7 @@ func Open(path string) (*Store, error) {
 		{"peers", "is_contact", "INTEGER"},
 		{"peers", "is_deleted", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "join_request", "INTEGER NOT NULL DEFAULT 0"},
+		{"peers", "broadcast_post", "INTEGER"},
 		{"peers", "photo_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "read_inbox_known", "INTEGER NOT NULL DEFAULT 0"},
@@ -684,8 +689,8 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -710,10 +715,11 @@ ON CONFLICT(key) DO UPDATE SET
   is_deleted  = excluded.is_deleted,
   is_creator  = excluded.is_creator,
   join_request = excluded.join_request,
+  broadcast_post = COALESCE(excluded.broadcast_post, peers.broadcast_post),
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
+		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest), p.BroadcastPost)
 	if err != nil {
 		return false, err
 	}
@@ -726,13 +732,13 @@ func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }
 
-const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request"
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
 	var bot, self, verified, group, deleted, creator, joinRequest int
 	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
-		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest); err != nil {
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest, &p.BroadcastPost); err != nil {
 		return Peer{}, err
 	}
 	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1

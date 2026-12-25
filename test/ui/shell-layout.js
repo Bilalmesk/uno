@@ -266,6 +266,61 @@ async function testSidebarWidthContract(browser, lang) {
   }
 }
 
+async function testBreakpointFocus(browser, lang) {
+  const { context, page, requests, errors } = await start(browser,lang,
+    {width:901,height:720,deviceScaleFactor:1.25},'400');
+  const results = [];
+  try {
+    const readFocus = () => page.evaluate(() => ({
+      active: document.activeElement.id || document.activeElement.tagName,
+      visible: document.activeElement.getClientRects().length > 0,
+      viewport: innerWidth, dpr: devicePixelRatio,
+      reading: document.querySelector('#app').classList.contains('reading'),
+    }));
+    for (const reading of [true,false]) {
+      if (!reading) {
+        await page.click('#chat-back');
+        await page.waitForFunction(() => !document.querySelector('#app').classList.contains('reading'));
+        await page.setViewport({width:901,height:720,deviceScaleFactor:1.25});
+        await page.waitForSelector(selector,{visible:true});
+      }
+      await settle(page);
+      const before = requests.length;
+      await page.focus(selector);
+      assert.equal((await readFocus()).active, 'chat-list-divider');
+      await page.setViewport({width:900,height:720,deviceScaleFactor:1.25});
+      await page.waitForSelector(selector,{hidden:true});
+      await settle(page);
+      const after = await readFocus();
+      results.push({lang,reading,after,expected:reading?'chat-back':'btn-notifications',
+        extraChatRequests:requests.length-before,stored:await readWidth(page)});
+    }
+    // A real focus move to another visible control wins. Deliberately
+    // leaving the divider while desktop is still visible also clears ownership.
+    await page.setViewport({width:901,height:720,deviceScaleFactor:1.25});
+    await page.waitForSelector(selector,{visible:true});
+    await page.focus(selector);
+    await page.focus('#btn-me');
+    await page.setViewport({width:900,height:720,deviceScaleFactor:1.25});
+    await page.waitForSelector(selector,{hidden:true});
+    await settle(page);
+    assert.equal((await readFocus()).active, 'btn-me', lang + ': resize does not steal unrelated focus');
+    await page.setViewport({width:901,height:720,deviceScaleFactor:1.25});
+    await page.waitForSelector(selector,{visible:true});
+    await page.focus(selector);
+    await page.$eval(selector, el=>el.blur());
+    assert.notEqual((await readFocus()).active,'chat-list-divider');
+    await page.setViewport({width:900,height:720,deviceScaleFactor:1.25});
+    await page.waitForSelector(selector,{hidden:true});
+    await settle(page);
+    assert.notEqual((await readFocus()).active,'btn-notifications', lang + ': deliberate blur does not trigger fallback');
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+  return results;
+}
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -277,6 +332,11 @@ async function testSidebarWidthContract(browser, lang) {
     await testArabic(browser);
     for (const lang of ['en', 'ar']) await testSidebarWidthContract(browser, lang);
     console.log('desktop chat divider: EN/AR pointer, keyboard, bounds, persistence, narrow layout and read isolation passed');
+    const results = [];
+    for (const lang of ['en','ar']) results.push(...await testBreakpointFocus(browser,lang));
+    console.log('breakpoint focus ' + JSON.stringify(results));
+    assert.ok(results.every(r=>r.after.active===r.expected && r.after.visible && r.extraChatRequests===0 && r.stored==='400'),
+      'divider focus handoff at narrow breakpoint');
   } finally {
     await browser.close();
   }

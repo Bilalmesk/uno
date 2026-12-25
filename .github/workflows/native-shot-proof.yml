@@ -20,8 +20,8 @@ jobs:
       - name: Verify exact product source and parse native fixture
         shell: pwsh
         run: |
-          if ((git rev-parse HEAD^) -ne '033fea82c17b95a8042480064323dcd950be82b0') { throw 'wrong candidate' }
-          $paths = @(git diff --name-only HEAD^ HEAD)
+          if ((git rev-parse HEAD^2) -ne '14421109642e6286dd4173492bc11729fe9dbd17') { throw 'wrong candidate' }
+          $paths = @(git diff --name-only HEAD^2 HEAD)
           if ($paths.Count -ne 3 -or ($paths | Where-Object { $_ -notin @('.github/workflows/native-shot-proof.yml','test/pipe/stub/main.go','test/windows/message-shot-native/verify.py') })) { throw 'unexpected proof-only delta' }
           python -m py_compile test/windows/message-shot-native/verify.py
           if ($LASTEXITCODE -ne 0) { throw 'fixture parse failed' }
@@ -30,7 +30,7 @@ jobs:
         run: |
           cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-shot-proof
           if ($LASTEXITCODE -ne 0) { throw 'native shell build failed' }
-          python test/windows/message-shot-native/verify.py --root $PWD --shell (Join-Path $PWD 'target-shot-proof/release/uno-shell.exe') --out out/native-shot --source '033fea82c17b95a8042480064323dcd950be82b0' --execute
+          python test/windows/message-shot-native/verify.py --root $PWD --shell (Join-Path $PWD 'target-shot-proof/release/uno-shell.exe') --out out/native-shot --source '14421109642e6286dd4173492bc11729fe9dbd17' --execute
           if ($LASTEXITCODE -ne 0) { throw 'native shot clipboard proof failed' }
           $result = Get-Content out/native-shot/shot-proof.json -Raw | ConvertFrom-Json
           if (-not $result.complete) { throw 'proof did not reach completion' }

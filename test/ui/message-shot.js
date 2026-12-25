@@ -93,7 +93,7 @@ const MESSAGES = [
 
 function serve() {
   const streams = [];
-  const policy = { blocked: new Set([904, 906]), requests: 0, held: null, holdNext: false };
+  const policy = { blocked: new Set([904, 906]), requests: 0, photoReads: 0, held: null, holdNext: false };
   const json = (res, obj) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -124,6 +124,7 @@ function serve() {
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
     if (p === '/api/media-b64' && Number(url.searchParams.get('id')) === 909) {
+      policy.photoReads++;
       return json(res, { mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM////ZwAAHu8E/KPItPcAAAAASUVORK5CYII=' });
     }
     // Exact-source proof fixture, never a live Telegram account.
@@ -160,10 +161,10 @@ function serve() {
         const id = Number(asked.msg_id);
         if (Array.isArray(asked.ids)) {
           const states = {};
-          for (const one of asked.ids) states[String(one)] = Number(one) === 904 ? 'protected' : 'allowed';
+          for (const one of asked.ids) states[String(one)] = policy.blocked.has(Number(one)) ? 'protected' : 'allowed';
           return json(res, { states });
         }
-        return json(res, { state: id === 904 ? 'protected' : 'allowed' });
+        return json(res, { state: policy.blocked.has(id) ? 'protected' : 'allowed' });
       });
       return;
     }
@@ -186,7 +187,23 @@ function serve() {
 
 // openMenu right-clicks a message the way a person does. The handlers check
 // event.isTrusted, so a dispatched event would prove nothing.
-async function openMenu(page, id) {
+async function openMenu(page, id, keyboard = false) {
+  if (keyboard) {
+    // Quote buttons and actual photo pixels own their own pointer context
+    // menus. Exercise the real, trusted row keyboard menu for these rows.
+    const message = await page.$(`.msg[data-id="${id}"]`);
+    if (!message) return false;
+    await message.evaluate(node => {
+      node.scrollIntoView({ block: 'center' });
+      node.tabIndex = -1; node.focus({ preventScroll: true });
+    });
+    await sleep(150);
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('F10');
+    await page.keyboard.up('Shift');
+    await sleep(250);
+    return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+  }
   const row = await page.$(`.msg[data-id="${id}"] .bubble`);
   if (!row) return false;
   await row.evaluate(node => node.scrollIntoView({ block: 'center' }));
@@ -263,10 +280,16 @@ async function setOption(page, name, on) {
   await sleep(250);
 }
 
-async function openShot(page, id) {
-  if (!await openMenu(page, id)) return false;
+async function openShot(page, id, keyboard = false) {
+  if (!await openMenu(page, id, keyboard)) {
+    console.log('Missing fixture message menu for row', id, keyboard ? 'keyboard' : 'pointer');
+    return false;
+  }
   const actions = await menuActions(page);
-  if (!actions.includes('shot')) return false;
+  if (!actions.includes('shot')) {
+    console.log('Missing fixture shot action for row', id, actions.join(','));
+    return false;
+  }
   await page.click('#message-menu [data-message-menu-action="shot"]');
   await page.waitForSelector('#message-shot:not([hidden])', { timeout: 8000 });
   await sleep(400);
@@ -302,6 +325,7 @@ async function open(browser, port, lang) {
     const click = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function patched() {
       if (this.download) {
+        if (window.__failShotSave) throw new Error('synthetic synchronous download refusal');
         const record = { name: this.download, href: this.href };
         window.__downloads.push(record);
         // Read precisely the Blob passed to the real object-URL constructor.
@@ -468,6 +492,18 @@ async function open(browser, port, lang) {
         a.length === b.length && a.every((v, i) => v === b[i]);
     });
     check('copy/save use the exact same verified PNG bytes', samePNG);
+    check('save reports only requested download, not completed disk write',
+      await page.evaluate(() => Array.from(document.querySelectorAll('#toasts .toast')).some(el =>
+        el.textContent === 'Shot download requested.')) &&
+      await page.evaluate(() => Array.from(document.querySelectorAll('#toasts .toast')).every(el =>
+        el.textContent !== 'Shot saved.')));
+    await page.evaluate(() => { window.__failShotSave = true; });
+    await page.click('#message-shot-save');
+    await sleep(350);
+    check('synchronous download error is save-specific and creates no new download',
+      await page.evaluate(() => window.__downloads.length === 1 &&
+        Array.from(document.querySelectorAll('#toasts .toast.bad')).some(el => el.textContent === 'Could not request the shot download.')));
+    await page.evaluate(() => { window.__failShotSave = false; });
 
     // 11. Escape closes it.
     await page.keyboard.press('Escape');
@@ -488,7 +524,7 @@ async function open(browser, port, lang) {
 
     // A protected quote cannot become plaintext in an otherwise allowed shot.
     await page.evaluate(() => { window.__shotInk = []; });
-    check('ordinary reply still opens a shot', await openShot(page, 905));
+    check('ordinary reply still opens a shot', await openShot(page, 905, true));
     const quoted = await page.evaluate(() => window.__shotInk.join('|'));
     check('unverified quote is a generic reply marker only', quoted.includes('Reply') && !quoted.includes('this one may not be copied'), quoted);
     await page.keyboard.press('Escape');
@@ -497,10 +533,39 @@ async function open(browser, port, lang) {
     check('verified formatted document caption is retained', await openShot(page, 908));
     await page.keyboard.press('Escape');
     await sleep(150);
-    check('verified photo caption is retained', await openShot(page, 909));
+    check('verified photo caption is retained', await openShot(page, 909, true));
     check('the exact verified dummy photo is painted', await page.evaluate(() => window.__shotPhotos > 0));
     await page.keyboard.press('Escape');
     await sleep(150);
+
+    // A held first proof must not even request real photo bytes. Refusal
+    // leaves the previous preview closed and no new bitmap decoded.
+    const photoReadsBefore = app.policy.photoReads;
+    await page.evaluate(() => { window.__shotPhotos = 0; });
+    await openMenu(page, 909, true);
+    app.policy.holdNext = true;
+    await page.click('#message-menu [data-message-menu-action="shot"]');
+    for (let i = 0; i < 40 && !app.policy.held; i++) await sleep(20);
+    check('held first photo proof has requested no image bytes', !!app.policy.held && app.policy.photoReads === photoReadsBefore);
+    app.policy.blocked.add(909);
+    app.policy.held?.(); app.policy.held = null;
+    await sleep(350);
+    check('refused photo proof never decodes or paints the image', app.policy.photoReads === photoReadsBefore &&
+      await page.evaluate(() => document.querySelector('#message-shot').hidden && window.__shotPhotos === 0));
+    app.policy.blocked.delete(909);
+
+    // An independently verified in-place protection update can change the
+    // cached row even without an edit/repaint. Clear an idle shot immediately.
+    check('idle ordinary preview opens before an in-place policy response', await openShot(page, 901));
+    app.policy.blocked.add(901);
+    await page.evaluate(async () => { await messageProtection(state.messages.find(m => m.msg_id === 901)); });
+    check('in-place policy update immediately scrubs idle preview',
+      await page.evaluate(() => document.querySelector('#message-shot').hidden &&
+        document.querySelector('#message-shot-canvas').width === 1));
+    app.policy.blocked.delete(901);
+    await page.evaluate(() => { void openPeer('chat:1', 0, null, { latest: true }); });
+    await page.waitForSelector('.msg[data-id="901"]');
+    await sleep(350);
 
     // The existing visual streamer mask must not be removed by a canvas.
     await page.evaluate(() => { window.__shotInk = []; window.__unoToggleStreamer(); });
@@ -656,9 +721,45 @@ async function open(browser, port, lang) {
       return ink;
     });
     check('the Arabic window draws the picture inside its frame', arLeftInk > 40, `${arLeftInk} lit pixels at the left edge`);
+    await ar.page.click('#message-shot-save');
+    await sleep(350);
+    check('Arabic Save reports a requested download',
+      await ar.page.evaluate(() => Array.from(document.querySelectorAll('#toasts .toast')).some(el =>
+        el.textContent === 'طُلب تنزيل اللقطة')));
     await ar.page.keyboard.press('Escape');
-    check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0,
-      [...errors, ...ar.errors].slice(0, 2).join(' | '));
+    // The core-exit event is fatal even when a valid proof reply was already
+    // in flight on the page's HTTP/IPC boundary. No old output may complete.
+    const exitErrors = [];
+    for (const action of ['copy', 'save']) {
+      const disposable = await open(browser, port);
+      const p = disposable.page;
+      exitErrors.push(disposable.errors);
+      check('core-exit ' + action + ' fixture opens a verified preview', await openShot(p, 901));
+      app.policy.holdNext = true;
+      await p.click('#message-shot-' + action);
+      for (let i = 0; i < 40 && !app.policy.held; i++) await sleep(20);
+      check('core-exit ' + action + ' has a held fresh proof', Boolean(app.policy.held));
+      await p.evaluate(() => window.__unoEvent('core_exit', { exit_code: 1, lines: ['synthetic core exit'] }));
+      const scrubbed = await p.evaluate(() => document.querySelector('#app').hidden &&
+        document.querySelector('#message-shot').hidden && document.querySelector('#message-shot-canvas').width === 1);
+      check('core-exit ' + action + ' immediately clears the independent overlay', scrubbed);
+      app.policy.held?.(); app.policy.held = null;
+      await sleep(350);
+      check('core-exit ' + action + ' late allowed proof passes no output',
+        await p.evaluate(() => (window.__writes || 0) === 0 && window.__downloads.length === 0 &&
+          document.querySelector('#message-shot').hidden && document.querySelector('#message-shot-canvas').width === 1));
+      await p.close();
+    }
+    const bootFailure = await open(browser, port);
+    check('boot-failure idle fixture opens verified preview', await openShot(bootFailure.page, 901));
+    await bootFailure.page.evaluate(() => bootFailed(new Error('synthetic startup failure')));
+    check('boot failure also scrubs an idle preview',
+      await bootFailure.page.evaluate(() => document.querySelector('#app').hidden &&
+        document.querySelector('#message-shot').hidden && document.querySelector('#message-shot-canvas').width === 1));
+    exitErrors.push(bootFailure.errors);
+    await bootFailure.page.close();
+    const pageErrors = [...errors, ...ar.errors, ...exitErrors.flat()];
+    check('no uncaught page errors', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
     await ar.page.close();
     await page.close();
   } catch (err) {

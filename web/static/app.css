@@ -3421,6 +3421,10 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 
 /* First contact with a Telegram bot. The regular composer automatically
    comes back as soon as history or a bot reply replaces the intro. */
+/* has-cost: asks .chat-pane, the ancestor of the whole message list, on every
+   invalidation: about 45 of the 66 ms of style recalc a scroll spends at 250
+   rows. Replace with #messages[data-bot-intro] ~ .composer and a data attribute
+   set where the intro is rendered. */
 .chat-pane:has(> .messages > .bot-intro) > .composer { display: none; }
 .bot-intro { margin: auto; flex: 0 0 auto; width: min(440px, 100%); padding: 24px 22px; display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
 .bot-intro > .avatar { width: 54px; height: 54px; font-size: 19px; }
@@ -3467,6 +3471,9 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 /* A chat with nothing in it is a state, not a stray line at the top of the pane:
    it sits in the middle. Loading stays where it lands, so the pane does not jump
    when the messages arrive. */
+/* has-cost: asks #messages, which holds every loaded row, for its direct
+   children. Cheap because it looks no deeper than that, but it is still a
+   container anchor: set a class where the empty state is rendered instead. */
 #messages:has(> .hit-empty):not(:has(.msg)) { display: flex; flex-direction: column; justify-content: center; }
 .hit-empty-empty, .hit-empty-failed { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .hit-empty .btn-ghost { align-self: center; }

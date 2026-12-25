@@ -19,7 +19,7 @@ if [ "$#" -eq 0 ]; then
     [ -e "$candidate" ] || continue
     name=$(basename "$candidate")
     case "$name" in
-      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js) continue ;;
+      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js) continue ;;
     esac
     if ! grep -q "test/ui/$name" "$0"; then
       echo "test/ui/$name is a harness this script never runs" >&2
@@ -374,6 +374,11 @@ run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+# Self-contained and sourceless: every factory the page builds through
+# window.createX(deps) must be given every dependency its module reads, or
+# the module is unsatisfiable at the only place it is built and its own
+# tests still pass because they build it themselves.
+run node test/ui/factory-deps.js
 # Self-contained: a message's action toolbar sits on the bubble's top edge, so
 # it can take the click from the message above it. Focus each kind of
 # focusable thing in a bubble and ask whether the link above is still

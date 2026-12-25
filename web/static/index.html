@@ -761,9 +761,10 @@
           </div>
         </section>
         <!-- Storage shows what this device is holding, counted from what the
-             page already has and from the download list. No switch here until
-             there is something real to switch: a clear-cache button that only
-             looked like one would be worse than no button. -->
+             page already has, from the download list, and from the media the
+             core fetched. The one action here removes those fetched copies and
+             nothing else: a clear button that did not free real room would be
+             worse than no button, so it names the count it measured first. -->
         <section class="settings-card" id="settings-panel-storage" role="tabpanel" aria-labelledby="settings-tab-storage" tabindex="0" hidden>
           <h4 class="settings-card-title" id="settings-storage">Storage</h4>
           <div class="setting-row">
@@ -774,6 +775,14 @@
             <div><label><strong>Files downloaded</strong></label><p id="storage-files-hint">Files Uno fetched for you, and how much room they take on this device.</p></div>
             <span id="storage-files" class="settings-readout">…</span>
           </div>
+          <div class="setting-row">
+            <div><label><strong>Cached media</strong></label><p id="storage-media-hint">Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.</p></div>
+            <div class="download-folder-actions">
+              <span id="storage-media" class="settings-readout">…</span>
+              <button type="button" class="ghost" id="storage-media-clear" disabled>Clear cached media</button>
+            </div>
+          </div>
+          <p id="storage-media-status" role="status"></p>
         </section>
         <section class="settings-card" id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0" hidden>
           <h4 class="settings-card-title" id="settings-account">Account and device</h4>

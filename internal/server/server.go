@@ -152,6 +152,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/keep", s.handleKeepSet)
 	s.mux.HandleFunc("GET /api/premium", s.handlePremiumGet)
 	s.mux.HandleFunc("POST /api/premium", s.handlePremiumSet)
+	s.mux.HandleFunc("GET /api/storage/media", s.handleCachedMedia)
+	s.mux.HandleFunc("POST /api/storage/media/clear", s.handleClearCachedMedia)
 	s.mux.HandleFunc("GET /api/client-identity", s.handleClientIdentityGet)
 	s.mux.HandleFunc("POST /api/client-identity", s.handleClientIdentitySet)
 	s.mux.HandleFunc("GET /api/effects", s.handleEffects)
@@ -1623,6 +1625,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFile(ctx, peer, msgID, false)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
@@ -1695,6 +1698,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	thumb := r.URL.Query().Get("thumb") == "1"
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
@@ -1732,6 +1736,7 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
 		diag.LogError(fmt.Sprintf("uno: media for %s/%d failed", peer, id), err)
@@ -2285,6 +2290,27 @@ func (s *Server) handleKeepSet(w http.ResponseWriter, r *http.Request) {
 // account and is off until it is turned on.
 func (s *Server) handlePremiumGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.mgr.Premium())
+}
+
+// The media this device fetched, and the one action that removes it. Both answer
+// with the same shape, so the panel can paint the result of a clear without a
+// second read.
+func (s *Server) handleCachedMedia(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.mgr.CachedMedia()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleClearCachedMedia(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.mgr.ClearCachedMedia()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) handlePremiumSet(w http.ResponseWriter, r *http.Request) {

@@ -2447,6 +2447,10 @@ var errPhotoChanged = errors.New("This photo changed. Reopen the message to see 
 // MediaFileRevision requires the renderer's picture to still be that message's
 // photo. Callers without a revision get the current media as before.
 func (m *Manager) MediaFileRevision(ctx context.Context, peerKey string, msgID int, thumb bool, expected string) (string, string, error) {
+	// Direct callers also hold a lease while writing. Clear uses TryLock,
+	// so a caller already holding a read lease can enter here safely.
+	defer m.AcquireMedia()()
+
 	if err := safePeerKey(peerKey); err != nil {
 		return "", "", err
 	}

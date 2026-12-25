@@ -725,6 +725,11 @@ start_fixture 8960 || exit 1
 run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
+# The Storage panel names the cached media and clears it, and the confirm is the guard.
+start_fixture 8960 || exit 1
+run node test/ui/storage-clear.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 if (( group != 0 || ${#groups[@]} == 0 )); then
   echo "incomplete or empty harness plan" >&2
   exit 1

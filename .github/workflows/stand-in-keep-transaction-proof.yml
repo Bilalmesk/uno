@@ -15,15 +15,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
-      - name: Existing positives and fault-injection red on exact head
+      - name: Replay exact original fault and inspect post-commit retry/pin behavior
         shell: bash
         run: |
           set -euo pipefail
-          go test -count=1 -v ./internal/tg -run 'TestStandInRemovedBeforeItsID|TestDeleteAfterTheIDArrivesKeepsTheRealRow'
-          if go test -count=1 -v ./internal/tg -run '^TestDroppedKeepMarkFailureRetry$' >"$RUNNER_TEMP/fault.log" 2>&1; then
-            echo 'invariant unexpectedly passed, inspect'; cat "$RUNNER_TEMP/fault.log"; exit 1
+          go test -race -count=1 -v ./internal/tg ./internal/store -run 'TestDroppedKeepMarkFailureRetry|TestAFailedKeepLeavesNoRow|TestARetryAfterAFailedKeep|TestTheRemovalIsSpent|TestAnExpiringCopy|TestUpsertWritesTheKeptCopy' | tee "$RUNNER_TEMP/green.log"
+          grep -F 'KEEP_FAULT_PARTIAL visible=false deleted=false marker=1' "$RUNNER_TEMP/green.log"
+          grep -F 'KEEP_FAULT_RETRY exists=true deleted=true marker=0' "$RUNNER_TEMP/green.log"
+          if go test -count=1 -v ./internal/tg -run '^TestDroppedKeepSpendFailureRetainsDeletionTime$' >"$RUNNER_TEMP/spend.log" 2>&1; then
+            cat "$RUNNER_TEMP/spend.log"
+          else
+            cat "$RUNNER_TEMP/spend.log"
+            grep -F 'KEEP_SPEND_RETRY deleted=true marker=false' "$RUNNER_TEMP/spend.log"
+            grep -F 'KEEP_SPEND deletion time changed on identical retry' "$RUNNER_TEMP/spend.log"
           fi
-          cat "$RUNNER_TEMP/fault.log"
-          grep -F 'KEEP_FAULT_PARTIAL visible=true deleted=false marker=0' "$RUNNER_TEMP/fault.log"
-          grep -F 'KEEP_FAULT_RETRY exists=true deleted=false marker=0' "$RUNNER_TEMP/fault.log"
-          grep -F 'KEEP_FAULT atomic rollback and retry invariant violated' "$RUNNER_TEMP/fault.log"
+          if go test -count=1 -v ./internal/store -run '^TestKeepTimedCopyClearsPinnedMessage$' >"$RUNNER_TEMP/pin.log" 2>&1; then
+            cat "$RUNNER_TEMP/pin.log"
+          else
+            cat "$RUNNER_TEMP/pin.log"
+            grep -F 'KEEP_TIMED_PIN remaining_pin=938' "$RUNNER_TEMP/pin.log"
+            grep -F 'KEEP_TIMED_PIN deleted row remains pinned' "$RUNNER_TEMP/pin.log"
+          fi

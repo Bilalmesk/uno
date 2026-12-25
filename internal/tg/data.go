@@ -2805,19 +2805,29 @@ func (m *Manager) onAnyNewMessage(ctx context.Context, e tg.Entities, mc tg.Mess
 			// arrived. Storing the copy would put back what they deleted, so it
 			// is dropped and nothing is published - unless keeping deleted
 			// messages is on. Then the copy is the only place this message's own
-			// id, text and media can still live: the stand-in row is gone, and
-			// the removal marker is consumed by the match above. It is stored and
-			// marked deleted instead, which is the row the delete path keeps,
-			// arriving by the other door.
+			// id, text and media can still live: the stand-in row is gone. It is
+			// stored and marked deleted instead, which is the row the delete path
+			// keeps, arriving by the other door. The removal is spent only once
+			// that write has committed, so a failure here leaves nothing on screen
+			// and the copy that is delivered again reaches this branch rather than
+			// landing as an ordinary message.
 			if !m.Keep().KeepDeleted {
+				if err := m.finishStandInDrop(key, msg.ID); err != nil {
+					return err
+				}
 				return nil
 			}
-			m.cacheMessage(key, msg)
-			kept, err := m.st.MarkDeleted(key, msg.ID, time.Now().Unix())
+			sm := m.messageForCache(key, msg)
+			sm.Deleted = true
+			sm.DeletedAt = time.Now().Unix()
+			removed, err := m.st.UpsertMessageWithRemoval(sm)
 			if err != nil {
 				return err
 			}
-			if !kept {
+			if err := m.finishStandInDrop(key, msg.ID); err != nil {
+				return err
+			}
+			if removed {
 				// A timed or auto-deleting message is never kept, and the store
 				// removed the row rather than marking it. Nothing to draw.
 				return nil

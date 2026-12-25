@@ -73,3 +73,52 @@ func TestDroppedKeepMarkFailureRetry(t *testing.T) {
 		t.Fatal("KEEP_FAULT atomic rollback and retry invariant violated")
 	}
 }
+
+func TestDroppedKeepSpendFailureRetainsDeletionTime(t *testing.T) {
+	ctx := context.Background()
+	m, st, path := keepManagerAt(t)
+	if err := m.SetKeep(ctx, KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	const key = "user:8"
+	const id = 930
+	msg := removedBeforeItsID(t, m, 4243, id, "DUMMY-SPEND")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TRIGGER fail_spend BEFORE DELETE ON stand_in_removals WHEN OLD.peer_key='user:8' AND OLD.real_id=930 BEGIN SELECT RAISE(ABORT,'DUMMY_SPEND_FAULT'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyNewMessage(ctx, tg.Entities{}, msg); err == nil {
+		t.Fatal("spend failure not observed")
+	}
+	before, err := st.GetMessage(key, id)
+	if err != nil || !before.Deleted || before.DeletedAt <= 0 {
+		t.Fatalf("first commit must be deleted: %+v %v", before, err)
+	}
+	pending, err := st.HasStandInRemoval(key, id)
+	if err != nil || !pending {
+		t.Fatalf("failed spend lost marker: %t %v", pending, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_spend"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if err := m.onAnyNewMessage(ctx, tg.Entities{}, msg); err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.GetMessage(key, id)
+	if err != nil || !after.Deleted {
+		t.Fatalf("retry reverted deletion: %+v %v", after, err)
+	}
+	pending, err = st.HasStandInRemoval(key, id)
+	if err != nil || pending {
+		t.Fatalf("retry did not finish marker: %t %v", pending, err)
+	}
+	t.Logf("KEEP_SPEND_RETRY deleted=%t marker=%t before=%d after=%d", after.Deleted, pending, before.DeletedAt, after.DeletedAt)
+	if before.DeletedAt != after.DeletedAt {
+		t.Fatal("KEEP_SPEND deletion time changed on identical retry")
+	}
+}

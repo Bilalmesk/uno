@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/app.css" />
 <link rel="stylesheet" href="/window-close.css" />
 <link rel="stylesheet" href="/shared-media.css" />
+<link rel="stylesheet" href="/translate.css" />
 <link rel="stylesheet" href="/message-shot.css" />
 <link rel="stylesheet" href="/shell-layout.css" />
   <!-- The scripts are deferred and in the head so the browser starts fetching
@@ -20,6 +21,7 @@
        and the first painted chat list waited for the round trip. Order is the
        dependency order and does not change. -->
   <script src="/shared-media.js" defer></script>
+  <script src="/translate.js" defer></script>
   <script src="/message-shot.js" defer></script>
   <script src="/window-close.js" defer></script>
   <script src="/updates.js" defer></script>
@@ -148,6 +150,12 @@
       </div>
       <div class="folder-list" id="folders" role="group" aria-label="Chat folders"></div>
       <div class="sidebar-spacer"></div>
+      <!-- The same setting Appearance has, reachable without opening Settings.
+           A switch, not a button that looks like one: it reports its state. -->
+      <button class="sidebar-row sidebar-streamer" id="sidebar-streamer" type="button" role="switch" aria-checked="false" title="Streamer mode" aria-label="Streamer mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
+        <span class="sidebar-label">Streamer mode</span>
+      </button>
       <button class="sidebar-row sidebar-settings" id="btn-settings" type="button" title="Settings" aria-haspopup="dialog" aria-controls="settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="sidebar-label">Settings</span>
@@ -313,6 +321,14 @@
             <bdi class="jump-count" id="jump-count" hidden></bdi>
           </button>
           </div>
+          <div class="reply-bar" id="edit-bar" hidden>
+            <span id="edit-text">Editing message</span>
+            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+          </div>
+          <div class="reply-bar" id="reply-bar" hidden>
+            <span id="reply-text"></span>
+            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+          </div>
           <div class="composer-pill">
           <button type="button" class="icon-btn composer-tool" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
@@ -359,14 +375,6 @@
           </div>
           <input type="file" id="file" hidden />
           <input type="file" id="audio-file" accept="audio/*" hidden />
-          <div class="reply-bar" id="edit-bar" hidden>
-            <span id="edit-text">Editing message</span>
-            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-          </div>
-          <div class="reply-bar" id="reply-bar" hidden>
-            <span id="reply-text"></span>
-            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-          </div>
           <div class="shortcode-pop" id="shortcode-pop" role="listbox" aria-label="Emoji" hidden></div>
           <div class="emoji-pop effect-pop" id="effect-pop" tabindex="-1" role="dialog" aria-label="Message effect" hidden>
             <div class="emoji-head">

@@ -16,9 +16,9 @@
 
   const LABELS = {
     en: { open: 'Open Uno', ask: 'Ask me each time', tray: 'Keep running in the tray',
-      quitOnClose: 'Quit when I close the window', quit: 'Quit Uno' },
+      quitOnClose: 'Quit when I close the window', streamer: 'Streamer mode', quit: 'Quit Uno' },
     ar: { open: 'فتح Uno', ask: 'اسألني في كل مرة', tray: 'الإبقاء قيد التشغيل في منطقة الإعلام',
-      quitOnClose: 'الخروج عند إغلاق النافذة', quit: 'الخروج من Uno' },
+      quitOnClose: 'الخروج عند إغلاق النافذة', streamer: 'وضع البثّ', quit: 'الخروج من Uno' },
   };
 
   let action = 'ask';
@@ -37,6 +37,7 @@
     document.getElementById('tray-ask').textContent = names.ask;
     document.getElementById('tray-tray').textContent = names.tray;
     document.getElementById('tray-quit-on-close').textContent = names.quitOnClose;
+    document.getElementById('tray-streamer').textContent = names.streamer;
     document.getElementById('tray-quit').textContent = names.quit;
     header.textContent = names[action === 'quit-on-close' ? 'quitOnClose' : action];
     radios.forEach(el => el.setAttribute('aria-checked', String(el.dataset.action === action)));

@@ -19,7 +19,7 @@ if [ "$#" -eq 0 ]; then
     [ -e "$candidate" ] || continue
     name=$(basename "$candidate")
     case "$name" in
-      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js) continue ;;
+      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js) continue ;;
     esac
     if ! grep -q "test/ui/$name" "$0"; then
       echo "test/ui/$name is a harness this script never runs" >&2
@@ -295,6 +295,7 @@ ORDER=desc start_fixture 8902 app || exit 1
 run node test/ui/order.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/chat-contrast.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
+run node test/ui/channel-composer.js http://127.0.0.1:8902/#peer=channel:901
 # Send follows the composer on a build that cannot record voice, too.
 run node test/ui/send-without-voice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/stickers.js http://127.0.0.1:8902/#peer=user:1
@@ -374,6 +375,16 @@ run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+# Self-contained and sourceless: every factory the page builds through
+# window.createX(deps) must be given every dependency its module reads, or
+# the module is unsatisfiable at the only place it is built and its own
+# tests still pass because they build it themselves.
+run node test/ui/factory-deps.js
+# Self-contained: a message's action toolbar sits on the bubble's top edge, so
+# it can take the click from the message above it. Focus each kind of
+# focusable thing in a bubble and ask whether the link above is still
+# hit-testable - the class, not only the link case that was fixed.
+run node test/ui/toolbar-overlap.js
 run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
@@ -684,6 +695,11 @@ run node test/ui/mixed-direction.js
 # what they sent, and whether the chat is muted, marked unread, mentions you, or
 # is holding a draft you never sent.
 run node test/ui/chat-row-legibility.js
+# Reset settings puts the preferences back and leaves the chats, files and sign-in alone.
+start_fixture 8960 || exit 1
+run node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Self-contained: the chat header shows live typing for a group or supergroup
 # that was already typing before it was opened, and Saved Messages never does.
 run node test/ui/typing-header.js
@@ -694,15 +710,30 @@ run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.
 run node test/ui/albums.js
+# Message seconds and the stacked-mark filter, both reaching the drawing.
+start_fixture 8960 || exit 1
+run node test/ui/general-switches.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Dice messages: a number wearing an animation. The stub serves real dice
 # values, and the card must show the game's face and the number it landed on.
 start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
 stop_fixture
 
+# Bubble radius, no tails and the faded kept message, each reaching the drawing.
+start_fixture 8960 || exit 1
+run node test/ui/bubble-shape.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
 start_fixture 8960 || exit 1
 run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
+# The Storage panel names the cached media and clears it, and the confirm is the guard.
+start_fixture 8960 || exit 1
+run node test/ui/storage-clear.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

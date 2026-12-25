@@ -122,13 +122,13 @@ func main() {
 	// Playback needs a real HTTP origin: the window will not play media over
 	// uno:// at all. This listener is loopback-only, on a port the system picks,
 	// and every request needs a token minted for one item in this session.
-	media, err := stream.New(func(ctx context.Context, id string) (string, string, error) {
+	media, err := stream.NewWithLease(func(ctx context.Context, id string) (string, string, error) {
 		peer, msgID, ok := server.ParseMediaID(id)
 		if !ok {
 			return "", "", fmt.Errorf("unknown media")
 		}
 		return mgr.MediaFile(ctx, peer, msgID, false)
-	})
+	}, mgr.AcquireMedia)
 	if err != nil {
 		log.Printf("uno: playback is unavailable: %v", err)
 	} else {

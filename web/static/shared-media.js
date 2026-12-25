@@ -31,15 +31,32 @@ window.createSharedMedia = function createSharedMedia(deps) {
       m.msg_id > 0 && m.msg_id <= 2147483647 && !m.deleted && m.noforwards === 'allowed' && !m.ttl;
   }
 
+  // Exact entityInfo.Type values emitted by internal/tg/data.go.
+  // The explicit "unknown" kind is plain text; arbitrary malformed kinds
+  // are not known to be plain and cannot authorize a card fallback.
+  const linkEntityTypes = new Set([
+    'bold', 'italic', 'underline', 'strike', 'code', 'pre', 'quote',
+    'spoiler', 'texturl', 'url', 'mention', 'hashtag', 'command', 'email',
+    'cashtag', 'bankcard', 'phone', 'tonaddress', 'date',
+    'diffadd', 'diffdel', 'diffreplace', 'unknown', 'custom',
+  ]);
+
   function links(m) {
     const text = typeof m.text === 'string' ? m.text : '';
     const raw = m.entities;
-    if (m.media_kind !== 'page' && (!raw || raw === '[]')) return [];
+    const empty = raw == null || raw === '' || raw === '[]';
+    if (!empty && typeof raw !== 'string') return [];
+    if (m.media_kind !== 'page' && empty) return [];
     let entities;
-    try { entities = raw && raw !== '[]' ? JSON.parse(raw) : []; } catch { return []; }
-    if (!Array.isArray(entities)) return [];
-    entities = entities.filter(e => e && Number.isInteger(e.o) && Number.isInteger(e.l) &&
-      e.o >= 0 && e.l > 0 && e.o + e.l <= text.length);
+    try { entities = empty ? [] : JSON.parse(raw); } catch { return []; }
+    const validRange = e => Number.isInteger(e.o) && Number.isInteger(e.l) &&
+      e.o >= 0 && e.l > 0 && e.o + e.l <= text.length;
+    // A malformed spoiler has no reliable visible range. Do not discard it
+    // and then reveal a link (including the web-card fallback). Known ordinary
+    // styling with an invalid range is still safe to discard.
+    if (!Array.isArray(entities) || entities.some(e => !e || !linkEntityTypes.has(e.t) ||
+      (e.t === 'spoiler' && !validRange(e)))) return [];
+    entities = entities.filter(validRange);
     const spoilers = entities.filter(e => e.t === 'spoiler');
     const found = new Set();
     const add = raw => {

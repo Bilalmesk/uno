@@ -358,6 +358,12 @@ func TestStandInRemovedBeforeItsIDIsKeptWhenKeeping(t *testing.T) {
 	if _, err := st.GetMessage(key, sm.MsgID); err == nil {
 		t.Fatal("the stand-in row survived its removal")
 	}
+	// The id arrives after the removal, which upgrades the id-less marker to the
+	// exact id: without that the copy could not be suppressed at all, and this
+	// branch is never reached. That upgrade is #601's work, not this change's.
+	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: 4242, ID: 900}); err != nil {
+		t.Fatal(err)
+	}
 	// Telegram's copy arrives afterwards, carrying the id the stand-in never had.
 	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
 		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 900, Date: int(time.Now().Unix()), Out: true, Message: "said then unsaid"}); err != nil {
@@ -382,6 +388,9 @@ func TestStandInRemovedBeforeItsIDIsDroppedWithoutKeeping(t *testing.T) {
 	const key = "user:8"
 	sm := m.standInMessage(key, 4343, "said then unsaid", "", "", 0)
 	if err := m.removeStandInHere(key, sm.MsgID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onMessageID(context.Background(), tg.Entities{}, &tg.UpdateMessageID{RandomID: 4343, ID: 901}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},

@@ -1,0 +1,35 @@
+name: Divider focus breakpoint (proof only)
+on:
+  push:
+    branches: [dot/divider-breakpoint-focus-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Existing divider harness plus actual breakpoint focus red
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "76555100d6bd477cabcf16acaac801e892cb6839"
+          python3 test/ui/stub.py 19414 app >/tmp/uno-divider-focus.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 50); do curl -fsS http://127.0.0.1:19414/api/state >/dev/null && break; sleep 0.2; done
+          set +e
+          timeout 180 node test/ui/shell-layout.js 'http://127.0.0.1:19414/#peer=user:1' >/tmp/divider-focus-red.log 2>&1
+          red=$?
+          set -e
+          cat /tmp/divider-focus-red.log
+          test "$red" = 1
+          grep 'divider focus handoff at narrow breakpoint' /tmp/divider-focus-red.log
+          grep '"active":"BODY"' /tmp/divider-focus-red.log

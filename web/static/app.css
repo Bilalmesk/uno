@@ -2058,9 +2058,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
-/* Returning from a dialog leaves its link focused. Keep the toolbar in
-   the tab order without intercepting clicks on the previous message. */
-.msg:not(:hover):has(.body a:focus) .msg-actions { opacity: 0; pointer-events: none; }
+/* Focus on a control in the bubble keeps its toolbar in the tab order.
+   Leave the message above clickable unless the row itself or one of the
+   toolbar buttons has focus, or the pointer is over this message. */
+.msg:not(:hover):has(:focus):not(:has(.msg-actions :focus)) .msg-actions { opacity: 0; pointer-events: none; }
 /* The action pill sits on the bubble's top edge, and a divider's label sits on
    the line just above it: on the first unread message the two can land in the
    same place and the pill covers the label. The label is the thing that says
@@ -4207,6 +4208,14 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .effect-chip #effect-chip-emoji { font-size: 15px; line-height: 1; }
 
 /* Two buttons that act on the proxy form rather than on a single value. */
+#proxy-fields { display: contents; }
+.login:has(#proxy-repair:not([hidden])) { overflow-y: auto; align-items: start; padding: 14px; }
+.login:has(#proxy-repair:not([hidden])) .login-card { min-width: 0; padding: 18px; }
+#proxy-repair .setting-row { flex-wrap: wrap; gap: 6px; }
+#proxy-repair input:not([type="checkbox"]), #proxy-repair select { width: 100%; min-width: 0; }
+#proxy-repair input[type="checkbox"] { width: 22px; min-height: 22px; margin: 0; padding: 0; }
+#proxy-repair label { margin: 0; }
+#proxy-repair .settings-readout { overflow-wrap: anywhere; }
 .proxy-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 
 /* A narrow pane still needs a way to remove an effect chosen before resizing. */

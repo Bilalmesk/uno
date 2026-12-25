@@ -105,6 +105,12 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Unavailable': 'غير متاح',
+  'Repair connection proxy': 'إصلاح وكيل الاتصال',
+  'The saved proxy is unreadable. Enter a replacement or explicitly turn it off.': 'تعذرت قراءة الوكيل المحفوظ. أدخل بديلاً أو أوقف استخدامه.',
+  'Could not read the saved proxy. Reopen this panel to retry.': 'تعذرت قراءة الوكيل المحفوظ. أعد فتح هذه اللوحة للمحاولة مجددًا.',
+  'Turn off the proxy and connect directly next time?': 'هل تريد إيقاف الوكيل والاتصال مباشرةً في المرة القادمة؟',
+  'Proxy saved. Restart Uno to reconnect.': 'حُفظ الوكيل. أعد تشغيل أونو لإعادة الاتصال.',
   'Stickers': 'الملصقات', 'Sticker packs': 'حزم الملصقات',
   'Loading stickers…': 'جارٍ تحميل الملصقات…',
   'This pack has no stickers.': 'لا توجد ملصقات في هذه الحزمة.',
@@ -514,6 +520,14 @@ const AR = {
   'Start Uno when you sign in to this computer.': 'تشغيل Uno عند تسجيل الدخول إلى هذا الحاسوب.',
   "Signs out on this device and clears this profile's cached chats and media. It does not delete Telegram messages or files you saved separately.": 'يسجّل خروجك من هذا الجهاز ويمسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب. لا يحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
+  'Cached media': 'الوسائط المخزّنة',
+  'Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.': 'الصور ومقاطع الفيديو والرسائل الصوتية التي جلبها أونو لك. مسحها يحرّر المساحة؛ لا يتغيّر شيء في تيليجرام، وأي رسالة تحتاج أحدها سيجلبها مرة أخرى.',
+  'Clear cached media': 'امسح الوسائط المخزّنة',
+  'Clear the media Uno fetched on this device? Telegram messages and the files you saved are not affected.': 'هل تريد مسح الوسائط التي جلبها أونو على هذا الجهاز؟ لا تتأثّر رسائل تيليجرام ولا الملفات التي حفظتها.',
+  'Cached media cleared.': 'مُسحت الوسائط المخزّنة.',
+  'Uno could not clear the cached media.': 'تعذّر على أونو مسح الوسائط المخزّنة.',
+  'Nothing cached yet': 'لا شيء مخزّن بعد',
+  'Could not count the cached media.': 'تعذّر عدّ الوسائط المخزّنة.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
   'Reset appearance': 'إعادة ضبط المظهر',
@@ -1806,6 +1820,8 @@ function renderLogin(status) {
   login.hidden = ready;
   app.hidden = !ready;
   renderLogoutCleanup(status);
+  const repair = status.state === 'error' && status.proxy_repair === true;
+  showProxyRepair(repair);
 
   if (ready) return;
 
@@ -1821,7 +1837,7 @@ function renderLogin(status) {
     return;
   }
 
-  const pane = PANES[status.state] || 'form-api';
+  const pane = repair ? 'proxy-repair' : PANES[status.state] || 'form-api';
   $$('#login .pane').forEach((p) => { p.hidden = p.id !== pane; });
   if (state.lastPane && state.lastPane !== pane) {
     $('#login-error').hidden = true;
@@ -1829,7 +1845,7 @@ function renderLogin(status) {
   }
   state.lastPane = pane;
   $('#login-error').hidden = !status.error;
-  $('#login-error').textContent = status.error || '';
+  $('#login-error').textContent = repair ? t('The saved proxy is unreadable. Enter a replacement or explicitly turn it off.') : status.error || '';
 
   if (pane === 'form-code') {
     $('#code-channel').textContent = codeChannelText(status);
@@ -15142,8 +15158,16 @@ function selectSettingsTab(id, focus = false) {
   if (selected && $('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
-  if (id === 'settings-tab-advanced') void renderAdvancedSettings();
-  else clearAdvancedSettings();
+  if (id === 'settings-tab-advanced') {
+    void renderAdvancedSettings();
+    if ($('#settings').open && !proxyCurrent(proxyView)) void loadProxy();
+  } else {
+    // Leaving the panel clears the proxy draft and the advanced fields. The
+    // clear is what stops a late support report from drawing into a panel the
+    // reader has already left.
+    if (proxyView && !proxyView.repair) clearProxy();
+    clearAdvancedSettings();
+  }
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-appearance') renderAppearancePreview();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
@@ -15356,7 +15380,11 @@ function ltrIsolate(text) {
   return '\u2066' + text + '\u2069';
 }
 
+let storageRequest;
 async function renderStorageSettings() {
+  const request = storageRequest = Symbol();
+  const scope = chatMenuScope();
+  const current = () => request === storageRequest && scope === chatMenuScope() && !accountView.changing;
   const chats = $('#storage-chats');
   const files = $('#storage-files');
   if (!chats || !files) return;
@@ -15370,8 +15398,37 @@ async function renderStorageSettings() {
   if (filesHint) filesHint.textContent = t('Files Uno fetched for you, and how much room they take on this device.');
   chats.textContent = String(Array.isArray(state.dialogs) ? state.dialogs.length : 0);
   files.textContent = t('Counting…');
+  // The media the core fetched, counted by the core itself: the page cannot see
+  // those files, and a number it guessed would be a promise the clear button
+  // could not keep.
+  const media = $('#storage-media');
+  const mediaClear = $('#storage-media-clear');
+  const mediaHint = $('#storage-media-hint');
+  if (mediaHint) mediaHint.textContent = t('Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.');
+  if (media) media.textContent = t('Counting…');
+  if (mediaClear) {
+    mediaClear.disabled = true;
+    mediaClear.dataset.count = '0';
+  }
+  if (media) {
+    try {
+      const data = await api('/api/storage/media');
+      if (!current()) return;
+      const count = Number(data && data.files) || 0;
+      const bytes = Number(data && data.bytes) || 0;
+      media.textContent = count ? settingsFileCountLabel(count, formatBytes(bytes)) : t('Nothing cached yet');
+      if (mediaClear) {
+        mediaClear.disabled = count === 0;
+        mediaClear.dataset.count = String(count);
+      }
+    } catch {
+      if (!current()) return;
+      media.textContent = t('Could not count the cached media.');
+    }
+  }
   try {
     const data = await api('/api/downloads');
+    if (!current()) return;
     const rows = Array.isArray(data && data.downloads) ? data.downloads : [];
     const done = rows.filter((row) => row && row.state === 'done');
     const bytes = done.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
@@ -15379,6 +15436,7 @@ async function renderStorageSettings() {
   } catch {
     // A download list that cannot be read is not a number, and saying so is
     // better than a zero that reads as "nothing downloaded".
+    if (!current()) return;
     files.textContent = t('Could not read the download list.');
   }
 }
@@ -15487,7 +15545,6 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadKeep();
   loadPremium();
   loadClientIdentity();
-  loadProxy();
 }
 
 const downloadPreferences = { value: null, busy: false };
@@ -15964,24 +16021,30 @@ async function savePremium() {
 // which client the next connection will report, and that readout is the thing
 // the switch repaints: a tick with nothing beside it would look like it did
 // nothing at all.
-let clientIdentity = { as_android: false };
+// The stored choice and what the live connection opened with are two facts, and
+// they differ until the next connect. Collapsing them is what makes a switch
+// look applied when it is only pending, so the readout says which one it is.
+let clientIdentity = { as_android: false, in_use_as_android: false };
 
 function paintClientIdentity() {
   const box = $('#client-spoof');
   if (!box) return;
   box.checked = !!clientIdentity.as_android;
   const readout = $('#client-spoof-state');
-  if (readout) readout.textContent = clientIdentity.as_android ? t('Android client') : t('Uno');
+  if (!readout) return;
+  const pending = !!clientIdentity.as_android !== !!clientIdentity.in_use_as_android;
+  const name = clientIdentity.as_android ? t('Android client') : t('Uno');
+  readout.textContent = pending ? t('{client}, after the next connect').replace('{client}', name) : name;
 }
 
 async function loadClientIdentity() {
   try {
     const id = await api('/api/client-identity');
-    clientIdentity = { as_android: !!id?.as_android };
+    clientIdentity = { as_android: !!id?.as_android, in_use_as_android: !!id?.in_use_as_android };
   } catch (_) {
     // An unreadable answer is Uno's own string, which is what a fresh install
     // sends. Saying so is better than leaving the row on "…".
-    clientIdentity = { as_android: false };
+    clientIdentity = { as_android: false, in_use_as_android: false };
   }
   paintClientIdentity();
 }
@@ -15992,7 +16055,7 @@ async function saveClientIdentity() {
   const wanted = !!box.checked;
   try {
     const id = await api('/api/client-identity', { method: 'POST', body: JSON.stringify({ as_android: wanted }) });
-    clientIdentity = { as_android: !!id?.as_android };
+    clientIdentity = { as_android: !!id?.as_android, in_use_as_android: !!id?.in_use_as_android };
   } catch (err) {
     toast(err.message, true);
   }
@@ -16001,13 +16064,57 @@ async function saveClientIdentity() {
 
 /* ---------- the connection proxy ---------- */
 
-// A proxy is a draft of several fields and one switch. The switch and the kind
-// save at once, because they are what the page shows; the text fields save with
-// the button, because saving an address on every keystroke would post half of
-// one. A save that is refused puts the switch back to what is stored: a tick
-// that did not save would lie about the next connection.
-let proxySettings = { enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' };
-let proxyBusy = false;
+const emptyProxy = () => ({ enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' });
+let proxySettings = null;
+let proxyView = null;
+
+function proxyCurrent(view) {
+  return view && view === proxyView && !accountView.changing && (view.repair
+    ? !$('#login').hidden && !$('#proxy-repair').hidden && view.scope === (accountView.snapshot?.scope || '')
+      && view.profile === accountView.snapshot?.active
+    : advancedCurrent(view));
+}
+
+function clearProxy() {
+  proxyView = null;
+  proxySettings = null;
+  fillProxyForm(emptyProxy());
+  $('#proxy-state').textContent = '…';
+  $('#proxy-status').textContent = '';
+}
+
+function proxyControls(disabled) {
+  for (const el of $$('#proxy-fields input, #proxy-fields select, #proxy-fields button')) el.disabled = disabled;
+}
+
+// The same labelled controls work before authentication. Never offer API
+// setup for a failed proxy read, or silently infer a direct connection.
+function showProxyRepair(repair) {
+  const pane = $('#proxy-repair');
+  $('#steps').hidden = repair;
+  if (!repair) {
+    if (proxyView && !proxyView.repair && !signedInAccount()) clearProxy();
+    if (!pane.hidden) {
+      pane.hidden = true;
+      $('#settings-proxy').after($('#proxy-fields'));
+      $('#proxy-test').hidden = false;
+      clearProxy();
+    }
+    return;
+  }
+  if (proxyView?.repair && proxyCurrent(proxyView)) return;
+  clearProxy();
+  pane.hidden = false;
+  pane.append($('#proxy-fields'));
+  $('#repair-title').textContent = t('Repair connection proxy');
+  $('#proxy-save').textContent = t('Save proxy');
+  translateSettingsCaptions(pane);
+  $('#proxy-test').hidden = true;
+  proxyView = { ...advancedToken(), repair: true, profile: accountView.snapshot?.active };
+  proxyControls(false);
+  $('#proxy-enabled').checked = true;
+  paintProxy();
+}
 
 function proxyFromForm() {
   return {
@@ -16034,9 +16141,10 @@ function paintProxy() {
   if ($('#proxy-secret-row')) $('#proxy-secret-row').hidden = socks;
   if ($('#proxy-username-row')) $('#proxy-username-row').hidden = !socks;
   if ($('#proxy-password-row')) $('#proxy-password-row').hidden = !socks;
-  if ($('#proxy-enabled')) $('#proxy-enabled').checked = !!proxySettings.enabled;
+  if (proxySettings) $('#proxy-enabled').checked = proxySettings.enabled;
   const readout = $('#proxy-state');
   if (!readout) return;
+  if (!proxySettings) { readout.textContent = t('Unavailable'); return; }
   if (!proxySettings.enabled) {
     readout.textContent = t('Direct');
     return;
@@ -16046,56 +16154,89 @@ function paintProxy() {
 }
 
 async function loadProxy() {
+  const view = advancedToken();
+  if (!advancedCurrent(view)) return;
+  clearProxy();
+  proxyView = view;
+  proxyControls(true);
   try {
     const p = await api('/api/proxy');
-    proxySettings = {
-      enabled: !!p?.enabled,
-      kind: p?.kind === 'socks5' ? 'socks5' : 'mtproxy',
-      address: p?.address || '',
-      secret: p?.secret || '',
-      username: p?.username || '',
-      password: p?.password || '',
-    };
-    fillProxyForm(proxySettings);
-  } catch (_) {
-    proxySettings = { enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' };
+    if (!proxyCurrent(view)) return;
+    if (typeof p?.enabled !== 'boolean') throw new Error();
+    proxySettings = p;
+    fillProxyForm(p);
+    proxyControls(false);
+    // A saved proxy that stopped the connection says so where it is edited,
+    // beside the fields that would fix it.
+    showProxyConnectionError();
+  } catch {
+    if (!proxyCurrent(view)) return;
+    $('#proxy-status').textContent = t('Could not read the saved proxy. Reopen this panel to retry.');
   }
   paintProxy();
 }
 
 async function saveProxy() {
-  if (proxyBusy) return;
-  proxyBusy = true;
-  const status = $('#proxy-status');
-  if (status) status.textContent = '';
+  const view = proxyView;
+  if (!proxyCurrent(view) || view.busy || view.saved) return;
   const draft = proxyFromForm();
+  if (!draft.enabled && (view.repair || proxySettings?.enabled)) {
+    if (!confirm(t('Turn off the proxy and connect directly next time?'))) {
+      $('#proxy-enabled').checked = true;
+      return;
+    }
+    if (!proxyCurrent(view)) return;
+  }
+  view.busy = true;
+  proxyControls(true);
+  const status = $('#proxy-status');
+  status.textContent = '';
   try {
     const p = await api('/api/proxy', { method: 'POST', body: JSON.stringify(draft) });
-    proxySettings = {
-      enabled: !!p?.enabled,
-      kind: p?.kind === 'socks5' ? 'socks5' : 'mtproxy',
-      address: p?.address || '',
-      secret: p?.secret || '',
-      username: p?.username || '',
-      password: p?.password || '',
-    };
-    if (status) status.textContent = t('Saved. Applies the next time Uno connects.');
+    if (!proxyCurrent(view)) return;
+    if (typeof p?.enabled !== 'boolean') throw new Error();
+    proxySettings = p;
+    view.dirty = false;
+    if (view.repair) {
+      proxySettings = { enabled: p.enabled, kind: p.kind, address: p.address };
+      fillProxyForm(emptyProxy());
+      view.saved = true;
+      status.textContent = t('Proxy saved. Restart Uno to reconnect.');
+      $('#login-error').hidden = true;
+    } else {
+      status.textContent = t('Saved. Applies the next time Uno connects.');
+    }
   } catch (err) {
-    if (status) status.textContent = err.message || t('Uno could not save the proxy.');
+    if (!proxyCurrent(view)) return;
+    status.textContent = err.status === 400 ? err.message : t('Uno could not save the proxy.');
   } finally {
-    proxyBusy = false;
+    if (proxyCurrent(view)) {
+      view.busy = false;
+      proxyControls(!!view.saved);
+      paintProxy();
+    }
   }
-  paintProxy();
+}
+
+// A proxy that stopped the connection says so where the proxy is set, not only
+// in the login banner: the fix is in these fields.
+function showProxyConnectionError() {
+  const status = $('#proxy-status');
+  if (!status || !proxySettings.enabled) return;
+  const err = state.status?.state === 'error' ? (state.status.error || '') : '';
+  if (err && /proxy/i.test(err)) status.textContent = err;
 }
 
 async function testProxy() {
+  const view = proxyView;
+  if (!proxyCurrent(view) || view.repair) return;
   const status = $('#proxy-status');
   if (status) status.textContent = t('Testing…');
   try {
     await api('/api/proxy/test', { method: 'POST', body: JSON.stringify({ ...proxyFromForm(), enabled: true }) });
-    if (status) status.textContent = t('The address answered. An MTProxy secret is only proven when Uno connects.');
+    if (proxyCurrent(view) && status) status.textContent = t('The address answered. An MTProxy secret is only proven when Uno connects.');
   } catch (err) {
-    if (status) status.textContent = err.message || t('Nothing answered at that address.');
+    if (proxyCurrent(view) && status) status.textContent = err.message || t('Nothing answered at that address.');
   }
 }
 
@@ -16189,22 +16330,15 @@ function handleEvent(name, payload) {
       break;
     case 'client_identity':
       // Another window changed it. The readout is what the switch repaints, so
-      // it is repainted from the pushed value rather than left stale.
-      clientIdentity = { as_android: !!payload?.as_android };
+      // it is repainted from the pushed value rather than left stale; the value
+      // in use is left alone, because this connection has not changed.
+      clientIdentity = { as_android: !!payload?.as_android, in_use_as_android: !!clientIdentity.in_use_as_android };
       paintClientIdentity();
       break;
     case 'proxy':
-      if (payload) {
-        proxySettings = {
-          enabled: !!payload.enabled,
-          kind: payload.kind === 'socks5' ? 'socks5' : 'mtproxy',
-          address: payload.address || '',
-          secret: payload.secret || '',
-          username: payload.username || '',
-          password: proxySettings.password || '',
-        };
-        paintProxy();
-      }
+      // Events are status-only. Never turn a partial event into saved
+      // credentials or overwrite a draft the user is editing.
+      if (proxyCurrent(proxyView) && !proxyView.repair && !proxyView.busy && !proxyView.dirty) void loadProxy();
       break;
     case 'sessions_connection': {
       invalidateAccountSessions();
@@ -21249,8 +21383,14 @@ function bindApp() {
   // The client string and the proxy each save the moment the control that
   // decides them changes; the proxy's text fields save with the button.
   $('#client-spoof').addEventListener('change', saveClientIdentity);
-  $('#proxy-enabled').addEventListener('change', saveProxy);
-  $('#proxy-kind').addEventListener('change', () => { paintProxy(); saveProxy(); });
+  $('#settings').addEventListener('close', () => {
+    if (!$('#settings').open && !proxyView?.repair) clearProxy();
+  });
+  $('#proxy-fields').addEventListener('input', () => {
+    if (proxyView) proxyView.dirty = true;
+  });
+  $('#proxy-enabled').addEventListener('change', () => { if (!proxyView?.repair) void saveProxy(); });
+  $('#proxy-kind').addEventListener('change', () => { paintProxy(); if (!proxyView?.repair) void saveProxy(); });
   $('#proxy-save').addEventListener('click', saveProxy);
   $('#proxy-test').addEventListener('click', testProxy);
   $('#read-time-privacy').addEventListener('change', (e) => {
@@ -21280,6 +21420,32 @@ function bindApp() {
     location.reload();
   });
   $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
+  $('#storage-media-clear').addEventListener('click', async () => {
+    const button = $('#storage-media-clear');
+    const status = $('#storage-media-status');
+    const scope = chatMenuScope();
+    const current = () => scope && scope === chatMenuScope() && !accountView.changing;
+    if (!current() || button.disabled) return;
+    if (!confirm(t('Clear the media Uno fetched on this device? Telegram messages and the files you saved are not affected.'))) return;
+    if (!current()) return;
+    storageRequest = null;
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      await api('/api/storage/media/clear', { method: 'POST', body: JSON.stringify({}) });
+      if (!current()) return;
+      await renderStorageSettings();
+      if (!current()) return;
+      // The repaint clears nothing here, but it does rewrite the readout, so the
+      // sentence that says what happened is set after it.
+      status.textContent = t('Cached media cleared.');
+    } catch {
+      if (!current()) return;
+      await renderStorageSettings();
+      if (!current()) return;
+      status.textContent = t('Uno could not clear the cached media.');
+    }
+  });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     draftSignOutPending = true;
@@ -21984,4 +22150,5 @@ Object.assign(AR, {
 	'Uno could not save the proxy.': 'تعذّر على Uno حفظ الوكيل.',
 	'Telegram is not offering any effects for this account.': 'لا يعرض تيليجرام أي تأثيرات لهذا الحساب.',
 	'Needs Premium on this account': 'يتطلب Premium على هذا الحساب',
+	'{client}, after the next connect': '{client}، بعد الاتصال القادم',
 });

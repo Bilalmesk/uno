@@ -374,6 +374,11 @@ run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+# Self-contained: a message's action toolbar sits on the bubble's top edge, so
+# it can take the click from the message above it. Focus each kind of
+# focusable thing in a bubble and ask whether the link above is still
+# hit-testable - the class, not only the link case that was fixed.
+run node test/ui/toolbar-overlap.js
 run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
@@ -718,6 +723,11 @@ stop_fixture
 # Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
 start_fixture 8960 || exit 1
 run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
+# The Storage panel names the cached media and clears it, and the confirm is the guard.
+start_fixture 8960 || exit 1
+run node test/ui/storage-clear.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

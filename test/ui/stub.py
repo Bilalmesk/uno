@@ -661,7 +661,7 @@ GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
 # The client string and the connection proxy, with the same shape the core
 # serves them in. A proxy save is refused exactly where the core refuses one, so
 # a harness can see the switch go back rather than only the happy path.
-CLIENT_IDENTITY = {"as_android": False}
+CLIENT_IDENTITY = {"as_android": False, "in_use_as_android": False}
 PROXY = {"enabled": False, "kind": "mtproxy", "address": "", "secret": "", "username": "", "password": ""}
 # The send route already keeps every body it was asked to send; the debug route
 # below serves the last one, so a harness can prove the effect reached the wire
@@ -673,6 +673,9 @@ EFFECTS = [
 ]
 KEEP = {"keep_deleted": False, "keep_edits": False}
 PREMIUM = {"enabled": False}
+# The media the core fetched. Clearing it answers with what it freed and leaves
+# nothing behind, so a harness can prove the readout follows the real state.
+CACHED_MEDIA = {"bytes": 48234496, "files": 37}
 # What /api/bot-button answers. alert is Telegram's own flag, not a guess from
 # the text.
 BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
@@ -1071,6 +1074,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json(bodies[-1] if bodies else {})
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
+        if p == '/api/storage/media': return self._json(CACHED_MEDIA)
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
@@ -1351,11 +1355,19 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/premium':
             PREMIUM.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in PREMIUM})
             return self._json(PREMIUM)
+        if route == '/api/storage/media/clear':
+            freed = dict(CACHED_MEDIA)
+            CACHED_MEDIA.update({"bytes": 0, "files": 0})
+            return self._json(freed)
         if route == '/api/keep':
             KEEP.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in KEEP})
             return self._json(KEEP)
         if route == '/api/client-identity':
             CLIENT_IDENTITY["as_android"] = bool(json.loads(raw or b'{}').get("as_android"))
+            return self._json(CLIENT_IDENTITY)
+        if route == '/api/debug/identity-in-use':
+            # Test-only: the connect that would apply a pending choice.
+            CLIENT_IDENTITY["in_use_as_android"] = bool(json.loads(raw or b'{}').get("as_android"))
             return self._json(CLIENT_IDENTITY)
         if route == '/api/proxy':
             body = json.loads(raw or b'{}')

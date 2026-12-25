@@ -1,0 +1,58 @@
+name: upsert-cost-measure
+
+# The number this produces is the repository's, not one agent's: what a message
+# write costs against one raw statement on the same row, in the same process, so
+# the machine's speed cancels out of the ratio.
+#
+# It is a measurement and not a unit test on purpose. The same code has read
+# 13.5x, 17.2x, 17.7x and 18.7x on four machines while the shape it was meant to
+# catch read 19x, so a bound in the suite would decide which machine is running.
+# The suite holds the shape to a statement count instead
+# (internal/store/upsert_statements_test.go). This job records the ratio with the
+# machine named, and fails only on a number wide enough to mean a doubling.
+#
+# The measurement lives behind the `measure` build tag, so no ordinary suite runs
+# it and it costs nothing until this job asks for it.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'internal/store/store.go'
+      - 'internal/store/edit_history.go'
+      - 'internal/store/upsert_measure_test.go'
+      - 'internal/store/upsert_statements_test.go'
+      - '.github/workflows/upsert-cost-measure.yml'
+
+jobs:
+  measure:
+    name: A message write, measured
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run the measurement
+        run: |
+          go test -tags measure ./internal/store -run TestMeasureUpsertCost -v -timeout 10m | tee /tmp/measure.log
+      - name: Say the number, and catch a doubling
+        if: always()
+        run: |
+          if [ ! -s /tmp/measure.log ]; then echo "the measurement produced no output"; exit 1; fi
+          if ! grep -q 'UPSERT_COST' /tmp/measure.log; then
+            echo "the measurement did not state the ratio"
+            exit 1
+          fi
+          grep -oE 'UPSERT_COST .*' /tmp/measure.log | tail -1
+          # 40 is not a quality bar, it is the point at which the number stops
+          # being machine noise: today's code reads 13-19, so twice that is a
+          # change in the write path rather than a faster or slower runner.
+          ratio=$(grep -oE 'UPSERT_COST ratio=[0-9.]+' /tmp/measure.log | tail -1 | cut -d= -f2)
+          if [ -z "$ratio" ]; then echo "the ratio could not be read"; exit 1; fi
+          if awk -v r="$ratio" 'BEGIN { exit !(r > 40) }'; then
+            echo "a message write costs ${ratio}x one raw statement; that is a doubling, not runner noise"
+            exit 1
+          fi

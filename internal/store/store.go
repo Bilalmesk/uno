@@ -903,6 +903,7 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 		replacing = prior.text
 	}
 	deletedFlag, autoDeleteFlag := m.Deleted, m.AutoDelete
+	appendedHistory := false
 	if hasPrior {
 		deletedFlag = deletedFlag || prior.deleted == 1
 		autoDeleteFlag = autoDeleteFlag || prior.autoDelete == 1
@@ -946,6 +947,7 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 				return false, jerr
 			}
 			m.EditHistory, m.PrevText, m.PrevTS = encoded, prior.text, prior.editTS
+			appendedHistory = true
 		case m.EditHistory != "":
 			// A copy that carries its own list replaces the stored one.
 		default:
@@ -959,12 +961,14 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 	// Appending already holds the bound, but a supplied or previously
 	// imported list may be oversized on either the insert or update path.
 	// Only decode a nonempty list; ordinary writes keep their fast path.
-	if versions := decodeEditHistory(m.EditHistory); len(versions) > MaxEditHistory {
-		encoded, jerr := json.Marshal(versions[len(versions)-MaxEditHistory:])
-		if jerr != nil {
-			return false, jerr
+	if !appendedHistory && m.EditHistory != "" {
+		if versions := decodeEditHistory(m.EditHistory); len(versions) > MaxEditHistory {
+			encoded, jerr := json.Marshal(versions[len(versions)-MaxEditHistory:])
+			if jerr != nil {
+				return false, jerr
+			}
+			m.EditHistory = string(encoded)
 		}
-		m.EditHistory = string(encoded)
 	}
 	if m.ForwardKey != "" {
 		// A linked origin resolves from the peer cache, so a stored name beside a

@@ -635,8 +635,9 @@
              was filed. -->
         <div class="settings-nav-search">
           <input dir="auto" id="settings-search" type="search" autocomplete="off"
-                 placeholder="Search settings" aria-label="Search settings" aria-controls="settings-nav-list" />
+                 placeholder="Search settings" aria-label="Search settings" aria-controls="settings-nav-list settings-control-results" />
           <p class="settings-search-count" id="settings-search-count" role="status" aria-atomic="true"></p>
+          <div id="settings-control-results" class="settings-control-results" role="group" aria-label="Matching controls" hidden></div>
         </div>
         <div class="settings-nav-list" id="settings-nav-list" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>

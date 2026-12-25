@@ -12,7 +12,8 @@ const puppeteer = require('puppeteer-core');
   });
   const page = await browser.newPage();
   await page.setViewport({ width: 1100, height: 820 });
-  const errors = [];
+  const errors = [], posts = [];
+  page.on('request', req => { if (req.method() === 'POST') posts.push(new URL(req.url()).pathname); });
   page.on('pageerror', (e) => errors.push(String(e)));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // Storage counts what the core's download list holds, so the harness serves
@@ -120,6 +121,41 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await focusedTab(), matches[2], 'End reaches the last matching tab');
     await page.keyboard.press('Home');
     assert.equal(await focusedTab(), matches[0]);
+
+
+    // Direct control search retains section navigation for broad queries but
+    // reveals and focuses an unambiguous real control without changing it.
+    const results = () => page.$$eval('#settings-control-results button', buttons =>
+      buttons.map(button => ({ id: button.dataset.settingControl, text: button.textContent.trim() })));
+    const radiusBefore = await page.$eval('#bubble-radius', n => n.value);
+    const beforePosts = posts.length;
+    await search('Message bubble radius');
+    assert.deepEqual((await results()).map(r => r.id), ['bubble-radius'], 'exact labeled radius result');
+    assert.equal(await selected(), 'Appearance');
+    await page.keyboard.press('Enter');
+    assert.equal(await focusedTab(), 'bubble-radius', 'Enter focuses the exact unambiguous control');
+    assert.equal(await page.$eval('#bubble-radius', n => n.value), radiusBefore);
+    assert.equal(await page.$eval('#bubble-radius', n => n.closest('.setting-row').dataset.settingsSearchTarget), '1');
+
+    const ghostBefore = await page.$eval('#ghost-read', n => n.checked);
+    await search('Hide that I read messages');
+    assert.deepEqual((await results()).map(r => r.id), ['ghost-read']);
+    await page.click('#settings-control-results [data-setting-control="ghost-read"]');
+    assert.equal(await focusedTab(), 'ghost-read', 'result click focuses the real switch');
+    assert.equal(await page.$eval('#ghost-read', n => n.checked), ghostBefore, 'finding a switch never toggles it');
+    assert.equal(posts.length, beforePosts, 'finding a control sends no setting mutation');
+
+    // A conditional control cannot be exposed just because its label is in
+    // the panel markup. The bridge-only pane remains absent as before.
+    await page.evaluate(() => { $('#proxy-username-row').hidden = true; });
+    await search('proxy username');
+    assert.ok(!(await results()).some(r => r.id === 'proxy-username'), 'hidden proxy field not offered');
+    await search('download folder');
+    assert.ok(!(await results()).some(r => r.id.startsWith('download-')), 'unavailable bridge controls not offered');
+    await page.focus('#settings-search');
+    await page.keyboard.press('Escape');
+    assert.equal((await results()).length, 0);
+    assert.equal(await page.$$eval('[data-settings-search-target]', nodes => nodes.length), 0);
 
     // 4. Nothing matching is said in words, and the page does not pretend to
     // have a section selected.
@@ -267,6 +303,23 @@ const puppeteer = require('puppeteer-core');
     await page.focus('#settings-search');
     await page.keyboard.press('Escape');
     assert.equal((await visibleTabIds()).length, all.length);
+
+
+    const arRadius = await page.$eval('label[for="bubble-radius"] strong', el => el.textContent);
+    assert.match(arRadius, /[\u0600-\u06FF]/, 'radius label uses actual Arabic locale');
+    await search(arRadius);
+    assert.deepEqual((await results()).map(r => r.id), ['bubble-radius']);
+    assert.ok(await page.$eval('#settings-control-results [data-setting-control="bubble-radius"]', el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.width > 24;
+    }), 'direct Arabic result fits the compact viewport');
+    assert.equal(await page.$eval('#settings-control-results', el => el.getAttribute('aria-label')), 'عناصر التحكم المطابقة');
+    await page.click('#settings-control-results [data-setting-control="bubble-radius"]');
+    assert.equal(await focusedTab(), 'bubble-radius', 'RTL direct result focuses real control');
+    assert.equal(await page.$eval('#bubble-radius', el => el.value), radiusBefore);
+    await page.focus('#settings-search');
+    await page.keyboard.press('Escape');
+    assert.equal((await results()).length, 0);
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

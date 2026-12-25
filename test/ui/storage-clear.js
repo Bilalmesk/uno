@@ -54,7 +54,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('the button goes away once there is nothing to clear', (await disabled()) === true);
   check('the panel says the media was cleared', (await status()) === 'Cached media cleared.', await status());
 
-  await page.screenshot({ path: '/tmp/storage-clear.png' });
+  await page.screenshot({ path: require('node:path').join(require('node:os').tmpdir(), 'storage-clear.png') });
   await browser.close();
 
   const failed = results.filter((r) => !r.ok);

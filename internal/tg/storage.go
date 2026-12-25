@@ -17,6 +17,13 @@ func (m *Manager) mediaDir() (string, error) {
 	return filepath.Join(m.dir, "media"), nil
 }
 
+// AcquireMedia holds the cache across both the download and the caller's
+// use of the returned path. Clear never waits behind an active player.
+func (m *Manager) AcquireMedia() func() {
+	m.mediaUse.RLock()
+	return m.mediaUse.RUnlock
+}
+
 // CachedMedia is what this device holds of the media it fetched: the copies that
 // let a photo or a voice note open without asking Telegram again.
 func (m *Manager) CachedMedia() (mediacache.Stats, error) {
@@ -31,6 +38,10 @@ func (m *Manager) CachedMedia() (mediacache.Stats, error) {
 // in Telegram changes: a message that needs one fetches it again. A file the
 // reader saved from a message is outside this directory and is not touched.
 func (m *Manager) ClearCachedMedia() (mediacache.Stats, error) {
+	if !m.mediaUse.TryLock() {
+		return mediacache.Stats{}, errors.New("cached media is in use")
+	}
+	defer m.mediaUse.Unlock()
 	dir, err := m.mediaDir()
 	if err != nil {
 		return mediacache.Stats{}, err

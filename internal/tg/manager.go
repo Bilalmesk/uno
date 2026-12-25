@@ -155,7 +155,8 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
-	support diag.ProfileSupport
+	mediaUse sync.RWMutex
+	support  diag.ProfileSupport
 
 	mu    sync.Mutex
 	cfg   config.Config

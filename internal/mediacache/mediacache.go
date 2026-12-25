@@ -6,6 +6,7 @@
 package mediacache
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,64 +18,68 @@ type Stats struct {
 	Files int   `json:"files"`
 }
 
-// Measure counts the regular files under dir and the room they take. A missing
-// directory is an empty cache, not an error: nothing was fetched yet.
-func Measure(dir string) (Stats, error) {
+// Measure and Clear use the same traversal. Never follow a substituted
+// media directory or unlink an entry outside the directory we inspected.
+func Measure(dir string) (Stats, error) { return visit(dir, false) }
+
+func Clear(dir string) (Stats, error) { return visit(dir, true) }
+
+func visit(dir string, clear bool) (Stats, error) {
 	var stats Stats
 	if dir == "" {
 		return stats, nil
 	}
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if os.IsNotExist(walkErr) {
-				return nil
-			}
-			return walkErr
+	before, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return stats, nil
+	}
+	if err != nil {
+		return stats, err
+	}
+	if !before.IsDir() || before.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return stats, errors.New("invalid media directory")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return stats, err
+	}
+	defer root.Close()
+	current, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, current) {
+		return stats, errors.New("media directory changed")
+	}
+	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		if d.IsDir() {
+		if entry.IsDir() || !entry.Type().IsRegular() {
 			return nil
 		}
-		info, ierr := d.Info()
-		if ierr != nil {
-			if os.IsNotExist(ierr) {
-				return nil
-			}
-			return ierr
+		local, err := filepath.Localize(name)
+		if err != nil {
+			return err
+		}
+		info, err := root.Lstat(local)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 		if !info.Mode().IsRegular() {
 			return nil
+		}
+		if clear {
+			if err := root.Remove(local); err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
 		}
 		stats.Files++
 		stats.Bytes += info.Size()
 		return nil
 	})
-	if os.IsNotExist(err) {
-		return Stats{}, nil
-	}
 	return stats, err
-}
-
-// Clear removes what Measure counts and reports what it freed. The directory
-// itself stays, empty, because the downloader writes into it.
-func Clear(dir string) (Stats, error) {
-	if dir == "" {
-		return Stats{}, nil
-	}
-	freed, err := Measure(dir)
-	if err != nil {
-		return Stats{}, err
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return Stats{}, nil
-		}
-		return Stats{}, err
-	}
-	for _, entry := range entries {
-		if rerr := os.RemoveAll(filepath.Join(dir, entry.Name())); rerr != nil {
-			return Stats{}, rerr
-		}
-	}
-	return freed, nil
 }

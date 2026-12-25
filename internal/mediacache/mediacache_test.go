@@ -73,3 +73,29 @@ func TestClearFreesWhatItReportedAndKeepsTheDirectory(t *testing.T) {
 		t.Fatalf("a file the reader saved was removed: %v", serr)
 	}
 }
+
+func TestClearRefusesLinkedRootAndSkipsLinkedChildren(t *testing.T) {
+	base := t.TempDir()
+	saved := filepath.Join(base, "saved")
+	file := filepath.Join(saved, "message.pdf")
+	write(t, file, 42)
+	link := filepath.Join(base, "media")
+	if err := os.Symlink(saved, link); err != nil {
+		t.Skipf("directory links unavailable: %v", err)
+	}
+	if _, err := Clear(link); err == nil {
+		t.Fatal("accepted linked cache directory")
+	}
+	dir := filepath.Join(base, "real")
+	write(t, filepath.Join(dir, "photo.jpg"), 7)
+	if err := os.Symlink(saved, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Clear(dir)
+	if err != nil || got.Files != 1 || got.Bytes != 7 {
+		t.Fatalf("cleared %+v: %v", got, err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Size() != 42 {
+		t.Fatal("saved file was changed")
+	}
+}

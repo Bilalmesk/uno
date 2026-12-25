@@ -700,13 +700,14 @@ start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
 stop_fixture
 
+# Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
+start_fixture 8960 || exit 1
+run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # The Storage panel names the cached media and clears it, and the confirm is the guard.
 start_fixture 8960 || exit 1
 run node test/ui/storage-clear.js http://127.0.0.1:8960/#peer=user:1
-# Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
-# The port is shared with the fixture above: fixtures run one at a time.
-start_fixture 8960 || exit 1
-run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

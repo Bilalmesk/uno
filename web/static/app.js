@@ -514,9 +514,6 @@ const AR = {
   'Start Uno when you sign in to this computer.': 'تشغيل Uno عند تسجيل الدخول إلى هذا الحاسوب.',
   "Signs out on this device and clears this profile's cached chats and media. It does not delete Telegram messages or files you saved separately.": 'يسجّل خروجك من هذا الجهاز ويمسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب. لا يحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
-  'Exact read time': 'وقت القراءة الدقيق',
-  'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
-  'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
   'Cached media': 'الوسائط المخزّنة',
   'Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.': 'الصور ومقاطع الفيديو والرسائل الصوتية التي جلبها أونو لك. مسحها يحرّر المساحة؛ لا يتغيّر شيء في تيليجرام، وأي رسالة تحتاج أحدها سيجلبها مرة أخرى.',
   'Clear cached media': 'امسح الوسائط المخزّنة',
@@ -525,6 +522,9 @@ const AR = {
   'Uno could not clear the cached media.': 'تعذّر على أونو مسح الوسائط المخزّنة.',
   'Nothing cached yet': 'لا شيء مخزّن بعد',
   'Could not count the cached media.': 'تعذّر عدّ الوسائط المخزّنة.',
+  'Exact read time': 'وقت القراءة الدقيق',
+  'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
   'Streamer mode': 'وضع البثّ',
   'Blur names, numbers and avatars on this device': 'تمويه الأسماء والأرقام والصور الرمزية على هذا الجهاز',
   'Active sessions': 'الجلسات النشطة',
@@ -15210,7 +15210,11 @@ function ltrIsolate(text) {
   return '\u2066' + text + '\u2069';
 }
 
+let storageRequest;
 async function renderStorageSettings() {
+  const request = storageRequest = Symbol();
+  const scope = chatMenuScope();
+  const current = () => request === storageRequest && scope === chatMenuScope() && !accountView.changing;
   const chats = $('#storage-chats');
   const files = $('#storage-files');
   if (!chats || !files) return;
@@ -15239,6 +15243,7 @@ async function renderStorageSettings() {
   if (media) {
     try {
       const data = await api('/api/storage/media');
+      if (!current()) return;
       const count = Number(data && data.files) || 0;
       const bytes = Number(data && data.bytes) || 0;
       media.textContent = count ? settingsFileCountLabel(count, formatBytes(bytes)) : t('Nothing cached yet');
@@ -15247,11 +15252,13 @@ async function renderStorageSettings() {
         mediaClear.dataset.count = String(count);
       }
     } catch {
+      if (!current()) return;
       media.textContent = t('Could not count the cached media.');
     }
   }
   try {
     const data = await api('/api/downloads');
+    if (!current()) return;
     const rows = Array.isArray(data && data.downloads) ? data.downloads : [];
     const done = rows.filter((row) => row && row.state === 'done');
     const bytes = done.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
@@ -15259,6 +15266,7 @@ async function renderStorageSettings() {
   } catch {
     // A download list that cannot be read is not a number, and saying so is
     // better than a zero that reads as "nothing downloaded".
+    if (!current()) return;
     files.textContent = t('Could not read the download list.');
   }
 }
@@ -21132,19 +21140,27 @@ function bindApp() {
   $('#storage-media-clear').addEventListener('click', async () => {
     const button = $('#storage-media-clear');
     const status = $('#storage-media-status');
-    if (!button || button.disabled) return;
+    const scope = chatMenuScope();
+    const current = () => scope && scope === chatMenuScope() && !accountView.changing;
+    if (!current() || button.disabled) return;
     if (!confirm(t('Clear the media Uno fetched on this device? Telegram messages and the files you saved are not affected.'))) return;
+    if (!current()) return;
+    storageRequest = null;
     button.disabled = true;
     status.textContent = '';
     try {
       await api('/api/storage/media/clear', { method: 'POST', body: JSON.stringify({}) });
+      if (!current()) return;
       await renderStorageSettings();
+      if (!current()) return;
       // The repaint clears nothing here, but it does rewrite the readout, so the
       // sentence that says what happened is set after it.
       status.textContent = t('Cached media cleared.');
     } catch {
+      if (!current()) return;
+      await renderStorageSettings();
+      if (!current()) return;
       status.textContent = t('Uno could not clear the cached media.');
-      button.disabled = Number(button.dataset.count || 0) === 0;
     }
   });
   $('#btn-logout').addEventListener('click', async () => {

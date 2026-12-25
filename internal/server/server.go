@@ -1625,6 +1625,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFile(ctx, peer, msgID, false)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
@@ -1697,6 +1698,7 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	thumb := r.URL.Query().Get("thumb") == "1"
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
@@ -1734,6 +1736,7 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	rev := r.URL.Query().Get("rev")
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
+	defer s.mgr.AcquireMedia()()
 	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
 	if err != nil {
 		diag.LogError(fmt.Sprintf("uno: media for %s/%d failed", peer, id), err)

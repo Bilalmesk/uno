@@ -70,6 +70,11 @@ const SHARED_MEDIA_JS: &[u8] = include_bytes!("../../web/static/shared-media.js"
 const SHELL_LAYOUT_CSS: &[u8] = include_bytes!("../../web/static/shell-layout.css");
 const SHELL_LAYOUT_JS: &[u8] = include_bytes!("../../web/static/shell-layout.js");
 const WINDOW_CLOSE_JS: &[u8] = include_bytes!("../../web/static/window-close.js");
+// The translator paints a translation into the message itself, and its two
+// files are part of the interface the page asks for. A shell that does not serve
+// them ships a Translate action that draws nothing.
+const TRANSLATE_CSS: &[u8] = include_bytes!("../../web/static/translate.css");
+const TRANSLATE_JS: &[u8] = include_bytes!("../../web/static/translate.js");
 // The message shot: the picture is drawn in the page and shown in a window of
 // its own. Both files are part of the interface, so the shell serves them like
 // the rest of it - a stylesheet the page asks for and the shell does not know is
@@ -135,6 +140,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/shared-media.js" => Some(("text/javascript", SHARED_MEDIA_JS)),
         "/shell-layout.css" => Some(("text/css", SHELL_LAYOUT_CSS)),
         "/shell-layout.js" => Some(("text/javascript", SHELL_LAYOUT_JS)),
+        "/translate.css" => Some(("text/css", TRANSLATE_CSS)),
+        "/translate.js" => Some(("text/javascript", TRANSLATE_JS)),
         "/message-shot.css" => Some(("text/css", MESSAGE_SHOT_CSS)),
         "/message-shot.js" => Some(("text/javascript", MESSAGE_SHOT_JS)),
         "/tray-menu.html" => Some(("text/html", TRAY_MENU_HTML)),

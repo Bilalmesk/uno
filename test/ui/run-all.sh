@@ -578,6 +578,10 @@ run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
+# Self-contained: the translator. Telegram's own service is the free one, so the
+# harness drives the action, the words replaced in place, the way back, the
+# language a chat keeps, and the refusal the core sends.
+run node test/ui/translate.js
 # Self-contained: the message shot. The action, the window, every option and
 # every theme, read back from the canvas the window is showing rather than
 # from a flag, because the canvas is the picture that gets sent.

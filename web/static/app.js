@@ -4518,7 +4518,7 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
-  copy_text: 'Copy text', copy_image: 'Copy image', shot: 'Message shot',
+  copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
@@ -4579,6 +4579,10 @@ function messageMenuActions(row, message) {
   if (message.msg_id > 0 && message.msg_id <= 2147483647) {
     actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
   }
+  // Translation asks Telegram for this message's text in another language.
+  // Telegram already holds the message, so nothing new is disclosed to it; the
+  // service is the account's own and costs nothing per message.
+  if (typeof message.text === 'string' && message.text.trim()) actions.push('translate');
   // Details are facts the core already holds about this message, so the action
   // is offered for every message, including one this device only kept.
   actions.push('details');
@@ -4940,6 +4944,7 @@ function bindMessageMenu() {
       const link = messageLinkFor(message);
       if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     }
+    if (action === 'translate') void translateMessage(message, target.row);
     if (action === 'shot') void openMessageShot([message]);
     if (action === 'hide') void hideMessage(message, true);
     if (action === 'unhide') void hideMessage(message, false);
@@ -14269,6 +14274,25 @@ Object.assign(AR, {
   'Change TMDB match': 'تغيير مطابقة TMDB',
   'Find on TMDB': 'ابحث في TMDB',
 });
+// The translator's own words. Arabic proposed in the same voice as the rest of
+// the table.
+Object.assign(AR, {
+  'Translate': 'ترجمة',
+  'Translated into {language}': 'مترجمة إلى {language}',
+  'Show original': 'إظهار الأصل',
+  'Translate into': 'الترجمة إلى',
+  'Needs a key: {providers}': 'تحتاج مفتاحًا: {providers}',
+  'There is no text in this message to translate.': 'لا يوجد نص في هذه الرسالة لترجمته.',
+  'Could not translate this message.': 'تعذّرت ترجمة هذه الرسالة.',
+  'Arabic': 'العربية',
+  'English': 'الإنجليزية',
+  'French': 'الفرنسية',
+  'German': 'الألمانية',
+  'Spanish': 'الإسبانية',
+  'Russian': 'الروسية',
+  'Turkish': 'التركية',
+});
+
 // The message shot's own words: the window, its options, and what it says when
 // there is nothing to draw or the picture is still being made. Arabic proposed
 // in the same voice as the rest of the table.
@@ -19029,6 +19053,22 @@ function copyDataImage(src) {
 }
 
 
+/* ---------- translation ---------- */
+
+let translator = null;
+
+function bindTranslate() {
+  if (!window.createTranslate) return;
+  translator = window.createTranslate({ t, toast, profileKey, api });
+}
+
+// translateMessage paints the translation over the message and puts the original
+// back on the next press; the message itself is never changed.
+async function translateMessage(message, row) {
+  if (!translator || !row) return;
+  await translator.toggle(message, row);
+}
+
 /* ---------- message shot ---------- */
 
 let messageShot = null;
@@ -20068,6 +20108,7 @@ function bindSharedMedia() {
 
 function bindApp() {
   bindSharedMedia();
+  bindTranslate();
   bindMessageShot();
   unoUpdates.bind();
   bindPeerProfile();

@@ -1,0 +1,48 @@
+/* The bar under a translated message. Scoped to .translate-bar: it lives inside
+   the bubble, so it borrows the bubble's colours rather than inventing its own. */
+
+.bubble .translate-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line, rgba(127, 127, 127, .22));
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bubble .translate-bar .translate-note {
+  font-weight: 600;
+}
+
+.bubble .translate-bar button.translate-back {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bubble .translate-bar button.translate-back:hover {
+  background: var(--hover, rgba(127, 127, 127, .16));
+}
+
+.bubble .translate-bar select.translate-target {
+  border: 1px solid var(--line, rgba(127, 127, 127, .3));
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  padding: 1px 4px;
+}
+
+.bubble .translate-bar .translate-providers {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: .85;
+}

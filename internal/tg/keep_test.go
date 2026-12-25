@@ -153,6 +153,43 @@ func TestUnattributableDeleteIsStillPublishedAsARemoval(t *testing.T) {
 	}
 }
 
+// With keeping on, an id two chats both hold is not a delete this device
+// performs: removing it from the screen would take away a message nobody
+// deleted, and the switch promises the opposite.
+func TestUnattributableDeleteIsLeftAloneWhenKeeping(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	events, cancel := m.hub.Subscribe()
+	defer cancel()
+	for _, peer := range []string{"user:8", "user:9"} {
+		if err := st.UpsertMessage(store.Message{PeerKey: peer, MsgID: 41, TS: 1, Text: "kept either way"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{41}); err != nil {
+		t.Fatal(err)
+	}
+	for _, peer := range []string{"user:8", "user:9"} {
+		got, err := st.GetMessage(peer, 41)
+		if err != nil {
+			t.Fatalf("%s lost a message the device could not attribute: %v", peer, err)
+		}
+		if got.Text != "kept either way" {
+			t.Fatalf("%s text = %q", peer, got.Text)
+		}
+		if got.Deleted {
+			t.Fatalf("%s was marked deleted on a guess", peer)
+		}
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("an unattributable delete was published while keeping: %+v", ev)
+	default:
+	}
+}
+
 func TestCommonDeleteWithoutKeepRemovesOnlyTheAffectedCachedMessage(t *testing.T) {
 	m, st := keepManager(t)
 	for _, peer := range []string{"user:8", "channel:9"} {

@@ -3045,8 +3045,13 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 	for key, list := range gone {
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": key, "ids": list}})
 	}
-	if len(unresolved) > 0 {
-		// Without a named peer, the UI only considers common-sequence chats.
+	if len(unresolved) > 0 && !keep {
+		// Without a named peer the UI removes the id from whichever
+		// common-sequence chat is open. With keeping off that is the delete the
+		// reader asked Telegram for. With it on it would be a message taken off
+		// the screen and left unmarked, and where two chats hold the same id the
+		// one removed may not be the one deleted - so with keeping on, a delete
+		// this device cannot attribute is not one it performs.
 		m.hub.Publish(Event{Type: "delete", Data: map[string]any{"peer_key": "", "ids": unresolved}})
 	}
 	return nil

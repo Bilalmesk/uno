@@ -42,6 +42,9 @@ func main() {
 	}
 	send := func(id int64, body any) { reply(id, 200, body) }
 	callProbe := os.Getenv("UNO_STUB_CALL_PROBE") == "1"
+	shotProbe := os.Getenv("UNO_STUB_SHOT_PROBE") == "1"
+	denyShot := false
+	shotProofs := 0
 	dials := 0
 	const fixtureScope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	fixtureAccount, fixtureCalls := int64(99), true
@@ -147,7 +150,64 @@ func main() {
 			send(r.ID, map[string]any{"dialogs": dialogs(now)})
 		case "/api/messages":
 			mark(dir, "messages")
-			send(r.ID, map[string]any{"messages": messages(now), "peers": peers(), "read_outbox": 0, "read_inbox": 0})
+			rows := messages(now)
+			if shotProbe {
+				rows = []any{map[string]any{
+					"peer_key": "user:1", "msg_id": 10, "sender_key": "user:1", "ts": now - 600,
+					"text": "UNO native shot dummy", "media_kind": "", "media_json": "", "entities": "",
+					"edit_ts": 0, "reply_to": 0, "out": false, "reactions": "", "noforwards": "allowed",
+				}}
+			}
+			send(r.ID, map[string]any{"messages": rows, "peers": peers(), "read_outbox": 0, "read_inbox": 0})
+		case "/api/shot-probe/state":
+			if !shotProbe {
+				reply(r.ID, 404, map[string]any{"error": "not a shot fixture"})
+				continue
+			}
+			var state struct { Deny bool `json:"deny"` }
+			if json.Unmarshal(r.Body, &state) != nil {
+				reply(r.ID, 400, map[string]any{"error": "invalid fixture state"})
+				continue
+			}
+			denyShot = state.Deny
+			send(r.ID, map[string]any{"ok": true})
+		case "/api/message-shot/verify":
+			if !shotProbe {
+				reply(r.ID, 404, map[string]any{"error": "not a shot fixture"})
+				continue
+			}
+			shotProofs++
+			_ = os.WriteFile(filepath.Join(dir, "shot-proof-count.txt"), []byte(fmt.Sprint(shotProofs)), 0o600)
+			var body struct {
+				Peer string `json:"peer"`
+				IDs []int `json:"ids"`
+				Sources map[string]struct {
+					Text string `json:"text"`
+					TS int64 `json:"ts"`
+					Sender string `json:"sender_key"`
+					Entities string `json:"entities"`
+					Media string `json:"media_kind"`
+					Edit int64 `json:"edit_ts"`
+					Reply int `json:"reply_to"`
+					Out bool `json:"out"`
+					Reactions string `json:"reactions"`
+					Revision string `json:"photo_revision"`
+				} `json:"sources"`
+			}
+			err := json.Unmarshal(r.Body, &body)
+			source := body.Sources["10"]
+			// Actual pipe delay distinguishes async clipboard data from an
+			// immediate gesture-only write. No live account, no real data.
+			time.Sleep(350 * time.Millisecond)
+			if err != nil || r.Scope != fixtureScope || body.Peer != "user:1" || len(body.IDs) != 1 ||
+				body.IDs[0] != 10 || len(body.Sources) != 1 || source.Text != "UNO native shot dummy" ||
+				source.TS != now-600 || source.Sender != "user:1" || source.Entities != "" ||
+				source.Media != "" || source.Edit != 0 || source.Reply != 0 || source.Out ||
+				source.Reactions != "" || source.Revision != "" || denyShot {
+				reply(r.ID, 409, map[string]any{"error": "synthetic proof refusal"})
+				continue
+			}
+			send(r.ID, map[string]any{"proof": strings.Repeat("a", 64)})
 		case "/api/avatar-b64":
 			mark(dir, "avatar")
 			send(r.ID, map[string]any{"mime": "image/png", "data": picture()})

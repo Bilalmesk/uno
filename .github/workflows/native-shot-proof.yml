@@ -1,0 +1,43 @@
+name: Native Message Shot clipboard (proof only)
+on:
+  push:
+    branches: [dot33/native-shot-proof-76555100]
+permissions:
+  contents: read
+jobs:
+  native-shot:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Verify exact product source and parse native fixture
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD^) -ne '70733c50db05dcbc5e3d3890c46b393eb5e3b517') { throw 'wrong candidate' }
+          $paths = @(git diff --name-only HEAD^ HEAD)
+          if ($paths.Count -ne 3 -or ($paths | Where-Object { $_ -notin @('.github/workflows/native-shot-proof.yml','test/pipe/stub/main.go','test/windows/message-shot-native/verify.py') })) { throw 'unexpected proof-only delta' }
+          python -m py_compile test/windows/message-shot-native/verify.py
+          if ($LASTEXITCODE -ne 0) { throw 'fixture parse failed' }
+      - name: Compile exact instrumented shell and test actual OS clipboard
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-shot-proof
+          if ($LASTEXITCODE -ne 0) { throw 'native shell build failed' }
+          python test/windows/message-shot-native/verify.py --root $PWD --shell (Join-Path $PWD 'target-shot-proof/release/uno-shell.exe') --out out/native-shot --source '70733c50db05dcbc5e3d3890c46b393eb5e3b517' --execute
+          if ($LASTEXITCODE -ne 0) { throw 'native shot clipboard proof failed' }
+          $result = Get-Content out/native-shot/shot-proof.json -Raw | ConvertFrom-Json
+          if (-not $result.complete) { throw 'proof did not reach completion' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-shot-proof
+          path: out/native-shot/shot-proof.json
+          if-no-files-found: warn
+          retention-days: 7

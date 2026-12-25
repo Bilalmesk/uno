@@ -194,6 +194,14 @@ run() {
 start_fixture 8901 || exit 1
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/window-close.js http://127.0.0.1:8901/
+# Message details: every fact the core holds, a counter Telegram never reported
+# left out rather than drawn as a zero, and both languages.
+run node test/ui/message-details.js http://127.0.0.1:8901/#peer=user:1
+# A quote draws the name and first line the core sent with the page, so it never
+# asks for a message the app already holds.
+run node test/ui/reply-preview.js http://127.0.0.1:8901/#peer=user:1
+# Hiding one message keeps it on this device and asks Telegram nothing.
+run node test/ui/hide-message.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/logout-cleanup.js http://127.0.0.1:8901/
 run node test/ui/logout-offline.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/login-blocked.js http://127.0.0.1:8901/#peer=user:1

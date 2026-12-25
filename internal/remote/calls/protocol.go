@@ -24,9 +24,16 @@ const (
 )
 
 // callProtocol builds the protocol descriptor advertised by the caller.
+//
+// udp_p2p is off and udp_reflector is on: Uno never takes a direct path, so it
+// does not claim it can, and it asks the server to hand it relay endpoints
+// instead. The reflector flag is a claim about Telegram's reflector protocol,
+// which this package does not implement - a call that comes back with reflector
+// endpoints and no turn endpoint is refused with ErrNoRelay rather than dialled
+// directly.
 func callProtocol() tg.PhoneCallProtocol {
 	return tg.PhoneCallProtocol{
-		UDPP2P:          true,
+		UDPP2P:          false,
 		UDPReflector:    true,
 		MinLayer:        minLayer,
 		MaxLayer:        maxLayer,

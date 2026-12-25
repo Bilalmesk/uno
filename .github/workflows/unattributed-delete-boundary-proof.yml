@@ -1,0 +1,23 @@
+name: Unattributed delete boundary fixed (proof only)
+on:
+  push:
+    branches: [dot/unattributed-delete-final-proof]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Replay unchanged mixed-boundary fixture on fixed head
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -v ./internal/tg -run '^TestUnattributedDeleteMissingAndAmbiguousAreDifferent$' | tee "$RUNNER_TEMP/mixed.log"
+          grep -F 'DELETE_BOUNDARY ordinary=true timed=true ambiguous=false missing=true' "$RUNNER_TEMP/mixed.log"

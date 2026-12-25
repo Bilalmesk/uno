@@ -1,0 +1,55 @@
+name: Profile call relationship (proof only)
+on:
+  push:
+    branches: [dot/profile-call-eligibility-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Real profile UI trusted Block/Unblock and guard red
+        run: |
+          test "$(git rev-parse HEAD^)" = "d5c1e73f7f24af9bec5eab614e49e847d1f4f22e"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/profile-call-eligibility-proof.yml"
+          node --check web/static/app.js
+          node --check test/ui/peer-profile.js
+          run_fixture() {
+            local port="$1"
+            python3 test/ui/stub.py "$port" app >"/tmp/uno-profile-$port.log" 2>&1 &
+            local pid=$!
+            local ready=0
+            for i in $(seq 1 50); do
+              if curl -fsS "http://127.0.0.1:$port/api/state" >/dev/null; then ready=1; break; fi
+              sleep 0.2
+            done
+            if [ "$ready" != 1 ]; then cat "/tmp/uno-profile-$port.log"; kill "$pid" || true; return 1; fi
+            local result=0
+            timeout 160 node test/ui/peer-profile.js "http://127.0.0.1:$port/" || result=$?
+            kill "$pid" || true
+            wait "$pid" || true
+            return "$result"
+          }
+          run_fixture 19408
+          cp web/static/app.js /tmp/profile-call-green.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('web/static/app.js')
+          s = p.read_text()
+          old = "(profile.blocked === undefined || profile.blocked === false)"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, "(profile.blocked === undefined || typeof profile.blocked === 'boolean')"))
+          PY
+          if run_fixture 19409 >/tmp/profile-call-red.log 2>&1; then cat /tmp/profile-call-red.log; exit 1; fi
+          cat /tmp/profile-call-red.log
+          grep 'blocked controls' /tmp/profile-call-red.log
+          grep 'activation allowed after confirmed block state changed since paint' /tmp/profile-call-red.log
+          cp /tmp/profile-call-green.js web/static/app.js

@@ -523,6 +523,12 @@ const AR = {
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
   'Streamer mode': 'وضع البثّ',
   'Blur names, numbers and avatars on this device': 'تمويه الأسماء والأرقام والصور الرمزية على هذا الجهاز',
+  'Show message seconds': 'اعرض ثواني الرسائل',
+  'Print the time on every message to the second, on this device only.': 'اطبع وقت كل رسالة بالثواني، على هذا الجهاز فقط.',
+  'Filter stacked marks': 'رشّح العلامات المتراكمة',
+  'Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.': 'اجمع العلامات المتراكمة التي يضعها بعض المرسلين على الحرف، حتى لا تمدّد رسالة واحدة الشاشة كلها. لا يتغيّر النص المخزّن.',
+  'Disable stories': 'أوقف القصص',
+  'Remove the story shelf and the viewer on this device. Nothing changes on Telegram.': 'أزل رفّ القصص وعارضها على هذا الجهاز. لا يتغيّر شيء في تيليجرام.',
   'Active sessions': 'الجلسات النشطة',
   'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
   'Refresh': 'تحديث',
@@ -1196,6 +1202,12 @@ function timeOf(ts) {
   if (!ts) return '';
   const date = new Date(ts * 1000);
   if (!Number.isFinite(date.getTime())) return '';
+  // Seconds on every message is a local reading choice. The chat row and the
+  // bubble both ask here, so the two cannot disagree about the format.
+  if (document.documentElement.hasAttribute('data-message-seconds')) {
+    messageDates.clockSeconds ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return messageDates.clockSeconds.format(date);
+  }
   messageDates.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
   return messageDates.clock.format(date);
 }
@@ -9556,12 +9568,17 @@ function bindPollVotes() {
   });
 }
 
+// Apply filtering only to visible runs after slicing at entity boundaries.
+// The original offsets, link destinations and message data stay unchanged.
+const ZALGO_RUN = /([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])\1{3,}/gu;
 function renderText(m) {
+  const filter = document.documentElement.hasAttribute('data-filter-zalgo');
+  const visible = value => esc(filter ? value.replace(ZALGO_RUN, (_, mark) => mark.repeat(3)) : value);
   const text = m.text || '';
   let ents = [];
   try { ents = JSON.parse(m.entities || '[]') || []; } catch (e) { ents = []; }
   ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
-  if (!ents.length) return esc(text);
+  if (!ents.length) return visible(text);
 
   // Open the longer entity first when two start at the same offset, so nested
   // spans cannot cross, and close before opening at a shared point.
@@ -9586,14 +9603,14 @@ function renderText(m) {
   let out = '';
   let cursor = 0;
   for (const p of points) {
-    if (p > cursor) out += esc(text.slice(cursor, p));
+    if (p > cursor) out += visible(text.slice(cursor, p));
     const mk = marks.get(p);
     // Adjacent entities must close before the next spoiler or link starts.
     out += mk.close.reverse().join('');
     out += mk.open.join('');
     cursor = p;
   }
-  if (cursor < text.length) out += esc(text.slice(cursor));
+  if (cursor < text.length) out += visible(text.slice(cursor));
   return out;
 }
 
@@ -19452,7 +19469,7 @@ function syncStoryShelfFolder() {
   const shelf = $('#story-shelf');
   if (!shelf) return;
   const show = !!signedInAccount() && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
   shelf.hidden = !show;
 }
 
@@ -19461,7 +19478,7 @@ function renderStoryShelf() {
   if (!shelf || !rail) return;
   const account = signedInAccount();
   const show = !!account && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === account && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === account && storiesState.peers.length > 0;
   shelf.hidden = !show;
   if (!show) {
     if (rail.childElementCount) rail.replaceChildren();
@@ -19626,7 +19643,14 @@ function storyErrorMessage(err, fallback) {
   return fallback;
 }
 
+// Stories can be turned off on this device: the shelf is not drawn and nothing
+// opens the viewer, so the switch removes the feature rather than hiding it.
+function storiesDisabled() {
+  return document.documentElement.hasAttribute('data-no-stories');
+}
+
 function openStoryViewer(peerKey, storyID, { ghost = false, launcherKey = peerKey } = {}) {
+  if (storiesDisabled()) return;
   if (storyViewer || storyPrompt) return;
   const account = signedInAccount(), scope = chatMenuScope();
   if (!account || !scope || accountView.changing || state.status?.state !== 'ready') return;
@@ -21228,6 +21252,30 @@ function bindApp() {
   // message bubbles only, remembered per profile. Code keeps its own face.
   // Show peer ID in profile: a local developer aid, off by default. Only the
   // numeric id is shown, never a peer's access hash.
+  // Three more local looks, each one attribute on the root element so the
+  // drawing code reads a single place. Off until asked for, remembered per
+  // profile, and each one is proved by test/ui/general-switches.js.
+  // after() repaints what the switch changes. A switch that only sets an
+  // attribute leaves the chat on screen in the old shape until something else
+  // happens to redraw it, which reads as a switch that does nothing.
+  function localSwitch(element, attribute, key, after) {
+    if (!element) return;
+    let on = false;
+    try { on = localStorage.getItem(profileKey(key)) === '1'; } catch (e) { /* off stands */ }
+    const apply = (value) => {
+      document.documentElement.toggleAttribute(attribute, value);
+      element.checked = value;
+    };
+    apply(on);
+    element.addEventListener('change', () => {
+      apply(element.checked);
+      try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
+      if (after) after();
+    });
+  }
+  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => renderMessages());
+  localSwitch($('#filter-zalgo'), 'data-filter-zalgo', 'uno-filter-zalgo', () => renderMessages());
+  localSwitch($('#no-stories'), 'data-no-stories', 'uno-no-stories', () => renderStoryShelf());
   const showPeerId = $('#show-peer-id');
   let peerIdShown = false;
   try { peerIdShown = localStorage.getItem(profileKey('uno-show-peer-id')) === '1'; } catch (e) { /* default off */ }

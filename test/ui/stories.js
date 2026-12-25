@@ -491,6 +491,31 @@ function serve() {
       check(`no page errors (${lang})`, errors.length === 0, JSON.stringify(errors));
       await context.close();
     }
+    // The switch that removes stories: the same fixture that shows a shelf for
+    // this peer must show none once the switch is on, and there must be nothing
+    // to click, so the viewer has no door left.
+    {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      await page.setViewport({ width: 1200, height: 780 });
+      await page.evaluateOnNewDocument(() => localStorage.setItem('uno-no-stories', '1'));
+      fx.state.mode = 'full'; fx.state.account = 1;
+      const errors = [];
+      page.on('pageerror', (err) => errors.push(err.message));
+      await page.goto(base + '/#peer=user:17', { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#chatlist .row[data-peer="user:17"]');
+      await sleep(400);
+      const off = await page.evaluate(() => ({
+        attr: document.documentElement.hasAttribute('data-no-stories'),
+        hidden: document.querySelector('#story-shelf') ? document.querySelector('#story-shelf').hidden : null,
+        peers: document.querySelectorAll('#story-shelf [data-story-peer]').length,
+        viewer: !!document.querySelector('#story-viewer') && document.querySelector('#story-viewer').open,
+      }));
+      check('disabling stories leaves the shelf hidden for a peer that has them', off.attr === true && off.hidden === true && off.peers === 0 && off.viewer === false, JSON.stringify(off));
+      check('no page errors with stories disabled', errors.length === 0, JSON.stringify(errors));
+      await context.close();
+    }
   } catch (err) {
     check('the run reached its end', false, String(err && err.stack ? err.stack : err));
   } finally {

@@ -699,6 +699,11 @@ run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.
 run node test/ui/albums.js
+# Message seconds and the stacked-mark filter, both reaching the drawing.
+start_fixture 8960 || exit 1
+run node test/ui/general-switches.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Dice messages: a number wearing an animation. The stub serves real dice
 # values, and the card must show the game's face and the number it landed on.
 start_fixture 8943 app-dice || exit 1

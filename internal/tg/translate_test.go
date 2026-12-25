@@ -88,7 +88,7 @@ func TestTranslateMessagesRefusesWhatItCannotAsk(t *testing.T) {
 }
 
 func TestTranslateMessagesRepeatsAnIdOnce(t *testing.T) {
-	fixture := &translateFixture{result: translation("once")}
+	fixture := &translateFixture{result: translation("once", "twice")}
 	clean, err := translateIDs([]int{5, 5, 6})
 	if err != nil {
 		t.Fatal(err)

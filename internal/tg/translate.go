@@ -107,10 +107,24 @@ func translateIDs(ids []int) ([]int, error) {
 	return clean, nil
 }
 
+// translateMessages is the call itself, and it validates on its own rather than
+// trusting the caller: a zero id or eleven of them reaching Telegram comes back
+// as a generic service failure, which is exactly the sentence the checks above
+// exist to replace. The exported method checks first so an impossible request
+// never reaches the store or the network; this checks again so no other caller
+// can send one either.
 func translateMessages(ctx context.Context, api translateRPC, peer tg.InputPeerClass, ids []int, toLang string) ([]string, error) {
-	req := &tg.MessagesTranslateTextRequest{ToLang: toLang}
+	lang, err := normalizeTranslateLang(toLang)
+	if err != nil {
+		return nil, err
+	}
+	clean, err := translateIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	req := &tg.MessagesTranslateTextRequest{ToLang: lang}
 	req.SetPeer(peer)
-	req.SetID(ids)
+	req.SetID(clean)
 	result, err := api.MessagesTranslateText(ctx, req)
 	if err != nil {
 		switch {
@@ -119,7 +133,7 @@ func translateMessages(ctx context.Context, api translateRPC, peer tg.InputPeerC
 		}
 		return nil, humanError(err)
 	}
-	if result == nil || len(result.Result) != len(ids) {
+	if result == nil || len(result.Result) != len(clean) {
 		return nil, ErrTranslatePartial
 	}
 	out := make([]string, len(result.Result))

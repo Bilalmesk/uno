@@ -43,8 +43,10 @@ def parse(text):
                 raise ValueError("duplicate job: " + current)
             jobs[current] = set()
             continue
-        if current is None:
+        if current is None or re.match(r"^  \S", line):
             raise ValueError("unsupported jobs syntax")
+        if re.match(r"^    \S", line) and not re.match(r"^    " + IDENT + r":", line):
+            raise ValueError("unsupported job-level key: " + current)
         if line.startswith("    needs:"):
             if current in slots:
                 raise ValueError("duplicate needs: " + current)
@@ -77,6 +79,8 @@ def validate(text):
     except ValueError as error:
         return [str(error)]
     errors = []
+    if "shell" not in jobs["windows"]:
+        errors.append("windows does not require shell")
     for job, needs in REQUIRED.items():
         for need in needs:
             if need not in jobs[job]:
@@ -121,8 +125,13 @@ if failures:
     sys.exit(1)
 
 if options.self_test:
-    jobs, _ = parse(workflow)
+    jobs, slots = parse(workflow)
+    quoted = workflow.splitlines()
+    quoted[slots["windows"]] = '    "needs": [shell, audit]'
     mutations = [
+        ("quoted windows needs key", "\n".join(quoted), "unsupported job-level key: windows"),
+        ("windows missing shell", replace_needs(workflow, "windows", jobs["windows"] - {"shell"}),
+         "windows does not require shell"),
         ("windows direct audit", replace_needs(workflow, "windows", jobs["windows"] | {"audit"}),
          "windows waits for audit"),
         ("windows indirect audit", replace_needs(workflow, "shell", jobs["shell"] | {"audit"}),

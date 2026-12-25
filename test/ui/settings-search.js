@@ -137,6 +137,37 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#bubble-radius', n => n.value), radiusBefore);
     assert.equal(await page.$eval('#bubble-radius', n => n.closest('.setting-row').dataset.settingsSearchTarget), '1');
 
+
+    // An option can disappear while the query is still open. The result
+    // retires in place; focus on a removed result returns to search.
+    await page.focus('#settings-control-results [data-setting-control="bubble-radius"]');
+    await page.evaluate(() => { $('#bubble-radius').closest('.setting-row').hidden = true; });
+    await page.waitForFunction(() => !document.querySelector('#settings-control-results [data-setting-control="bubble-radius"]'));
+    assert.equal(await focusedTab(), 'settings-search', 'hidden result retires and restores search focus');
+    await page.evaluate(() => { $('#bubble-radius').closest('.setting-row').hidden = false; });
+    await page.waitForFunction(() => !!document.querySelector('#settings-control-results [data-setting-control="bubble-radius"]'));
+
+    // Dummy private session labels/actions and an input's value must not
+    // become direct search results, even if present in the local DOM.
+    const privateMatches = await page.evaluate(() => {
+      const list = $('#sessions-list'), li = document.createElement('li');
+      const label = document.createElement('label'), input = document.createElement('input'), button = document.createElement('button');
+      label.htmlFor = input.id = 'fixture-private-session';
+      label.textContent = 'DUMMY PRIVATE SESSION';
+      button.id = 'fixture-private-action';
+      button.textContent = 'DUMMY PRIVATE SESSION ACTION';
+      li.append(label, input, button);
+      list.append(li);
+      const privateRows = findSettingsControls($('#settings-tab-account'), $('#settings-panel-account'), 'dummy private session').length;
+      li.remove();
+      const secret = $('#proxy-secret'), saved = secret.value;
+      secret.value = 'DUMMY-FIELD-VALUE-ONLY';
+      const privateValue = findSettingsControls($('#settings-tab-advanced'), $('#settings-panel-advanced'), 'dummy-field-value-only').length;
+      secret.value = saved;
+      return [privateRows, privateValue];
+    });
+    assert.deepEqual(privateMatches, [0,0], 'private device/session rows and input values never become direct results');
+
     const ghostBefore = await page.$eval('#ghost-read', n => n.checked);
     await search('Hide that I read messages');
     assert.deepEqual((await results()).map(r => r.id), ['ghost-read']);

@@ -15448,6 +15448,8 @@ function findSettingsControls(tab, panel, q) {
   const section = tab.querySelector('span:last-child')?.textContent.trim() || tab.textContent.trim();
   const add = (control, label, anchor, context = '') => {
     if (!control?.id || seen.has(control.id) || !label ||
+        control.closest('#sessions-list, #account') ||
+        (control.closest('#about') && !['review-support-report', 'copy-support-report'].includes(control.id)) ||
         !settingsControlAvailable(control, panel) || !settingsControlAvailable(anchor, panel)) return;
     seen.add(control.id);
     const title = label.trim().replace(/\s+/g, ' ');
@@ -15462,10 +15464,6 @@ function findSettingsControls(tab, panel, q) {
     add(control, title, label.closest('.setting-row, .extra-row') || label);
   }
   for (const button of $$('button[id]', panel)) {
-    // Session/device lists and account details may contain private names. The
-    // support report's two static action buttons are safe to identify.
-    if (button.closest('#sessions-list, #account') ||
-        (button.closest('#about') && !['review-support-report', 'copy-support-report'].includes(button.id))) continue;
     const row = button.closest('.setting-row');
     const context = row?.querySelector('label strong, strong')?.textContent.trim() || '';
     add(button, button.getAttribute('aria-label') || button.textContent, row || button, context);
@@ -15491,9 +15489,16 @@ function revealSettingsControl(match) {
 }
 
 function paintSettingsControlMatches(matches) {
+  const same = matches.length === settingsControlMatches.length &&
+    matches.every((match, i) => {
+      const old = settingsControlMatches[i];
+      return match.control === old.control && match.title === old.title &&
+        match.section === old.section && match.context === old.context;
+    });
   settingsControlMatches = matches;
   const list = $('#settings-control-results');
-  if (!list) return;
+  if (!list || (same && list.children.length === matches.length && list.hidden === !matches.length)) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.settingControl : '';
   list.replaceChildren();
   list.hidden = matches.length === 0;
   for (const match of matches) {
@@ -15509,6 +15514,22 @@ function paintSettingsControlMatches(matches) {
     button.addEventListener('click', () => revealSettingsControl(match));
     list.append(button);
   }
+  if (focused) {
+    const target = $$('.settings-control-result', list).find(button => button.dataset.settingControl === focused);
+    (target || $('#settings-search')).focus({ preventScroll: true });
+  }
+}
+
+// Conditional fields (for example a proxy's credential rows) can change
+// without a new query. Refresh only the direct results in the already shown
+// sections, never select a new section or request anything.
+function refreshSettingsControlMatches() {
+  const root = $('#settings');
+  const q = settingsSearchText($('#settings-search')?.value);
+  if (!root.open || !q) return;
+  const matches = $$('.settings-tab:not([hidden])', root).flatMap(tab =>
+    findSettingsControls(tab, document.getElementById(tab.getAttribute('aria-controls')), q));
+  paintSettingsControlMatches(matches);
 }
 
 // Keep the section search/count and tab navigation. Direct control matches
@@ -15559,6 +15580,9 @@ function bindSettingsTabs() {
   const search = $('#settings-search');
   if (search && !search.dataset.bound) {
     search.dataset.bound = '1';
+    new MutationObserver(records => {
+      if (records.some(record => !record.target.matches('[role="tabpanel"]'))) refreshSettingsControlMatches();
+    }).observe($('#settings .settings-body'), { subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden'] });
     search.addEventListener('input', () => filterSettingsTabs(search.value));
     search.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && search.value) {

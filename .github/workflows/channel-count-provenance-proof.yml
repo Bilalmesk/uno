@@ -1,0 +1,36 @@
+name: Channel count optional provenance (proof only)
+on:
+  push:
+    branches: [dot/channel-count-provenance-proof]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Real entity ingestion and original projection red
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "8460aa70336cb18f20e6052c6c06e476f4fda977"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/channel-count-provenance-proof.yml"
+          go test -race -count=1 -v ./internal/tg -run 'Test(ChannelMemberCountOnlyFromCompletePresentPositive|CanPostFromTheChannelsRights|BroadcastPostFromFullChannel|AnObjectWithNoRightsDoesNotClearTheAnswer|PeerProfileRecordsTheCountTheHeaderShows)'
+          gofmt -d internal/tg/data.go internal/tg/channel_count_test.go
+          test -z "$(gofmt -l internal/tg/data.go internal/tg/channel_count_test.go)"
+          git show HEAD^^:internal/tg/data.go > internal/tg/data.go
+          set +e
+          go test -race -count=1 -v ./internal/tg -run '^TestChannelMemberCountOnlyFromCompletePresentPositive$' >/tmp/channel-count-red.log 2>&1
+          red=$?
+          set -e
+          cat /tmp/channel-count-red.log
+          test "$red" = 1
+          grep 'stored member count 999, want 47' /tmp/channel-count-red.log
+          grep 'stored member count 888, want 47' /tmp/channel-count-red.log

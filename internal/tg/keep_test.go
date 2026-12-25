@@ -190,6 +190,135 @@ func TestUnattributableDeleteIsLeftAloneWhenKeeping(t *testing.T) {
 	}
 }
 
+// An id no cached row holds is not an ambiguity: nothing was kept, so the
+// removal is the truth and the screen must get it.
+func TestCommonDeleteWithNoCachedRowIsStillPublished(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	events, cancel := m.hub.Subscribe()
+	defer cancel()
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:8", MsgID: 7, TS: 1, Text: "here"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{404}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		data, _ := ev.Data.(map[string]any)
+		ids, _ := data["ids"].([]int)
+		if ev.Type != "delete" || len(ids) != 1 || ids[0] != 404 {
+			t.Fatalf("event = %+v, want a removal naming 404", ev)
+		}
+		if _, kept := data["kept"]; kept {
+			t.Fatalf("a removal with nothing kept says it was kept: %+v", data)
+		}
+	default:
+		t.Fatal("a delete for an id no cached row holds was not published")
+	}
+}
+
+// One batch can hold both shapes: the id this device can attribute is kept and
+// reported kept, the ambiguous one is left alone, and the id nothing holds is
+// reported gone.
+func TestMixedCommonDeleteSeparatesTheThreeAnswers(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	events, cancel := m.hub.Subscribe()
+	defer cancel()
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:8", MsgID: 51, TS: 1, Text: "one chat holds this"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, peer := range []string{"user:8", "user:9"} {
+		if err := st.UpsertMessage(store.Message{PeerKey: peer, MsgID: 52, TS: 1, Text: "two chats hold this"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{51, 52, 53}); err != nil {
+		t.Fatal(err)
+	}
+	keptEvents := map[int]bool{}
+	goneIDs := map[int]bool{}
+	for {
+		var ev Event
+		var ok bool
+		select {
+		case ev, ok = <-events:
+		default:
+			ok = false
+		}
+		if !ok {
+			break
+		}
+		data, _ := ev.Data.(map[string]any)
+		ids, _ := data["ids"].([]int)
+		if _, kept := data["kept"]; kept {
+			for _, id := range ids {
+				keptEvents[id] = true
+			}
+			continue
+		}
+		for _, id := range ids {
+			goneIDs[id] = true
+		}
+	}
+	if !keptEvents[51] {
+		t.Fatalf("the attributable id was not reported kept: kept=%v gone=%v", keptEvents, goneIDs)
+	}
+	if keptEvents[52] || goneIDs[52] {
+		t.Fatalf("the ambiguous id was decided anyway: kept=%v gone=%v", keptEvents, goneIDs)
+	}
+	if !goneIDs[53] {
+		t.Fatalf("the id nothing holds was not reported gone: gone=%v", goneIDs)
+	}
+	if got, err := st.GetMessage("user:8", 51); err != nil || !got.Deleted || got.Text != "one chat holds this" {
+		t.Fatalf("the kept row = %+v, %v", got, err)
+	}
+	for _, peer := range []string{"user:8", "user:9"} {
+		got, err := st.GetMessage(peer, 52)
+		if err != nil || got.Deleted {
+			t.Fatalf("%s ambiguous row = %+v, %v; it must stay unmarked", peer, got, err)
+		}
+	}
+}
+
+// A timed message is never kept, and the removal that follows is not an
+// ambiguity: it is the truth about a row the switch deliberately let go.
+func TestTimedCommonDeleteIsPublishedNotKept(t *testing.T) {
+	m, st := keepManager(t)
+	if err := m.SetKeep(context.Background(), KeepSettings{KeepDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	events, cancel := m.hub.Subscribe()
+	defer cancel()
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:8", MsgID: 61, TS: 1, Text: "ten seconds", TTL: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.onAnyDeleteMessages(context.Background(), tg.Entities{}, 0, []int{61}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		data, _ := ev.Data.(map[string]any)
+		ids, _ := data["ids"].([]int)
+		if ev.Type != "delete" || len(ids) != 1 || ids[0] != 61 {
+			t.Fatalf("event = %+v, want a removal naming 61", ev)
+		}
+		if _, kept := data["kept"]; kept {
+			t.Fatalf("a timed message was reported kept: %+v", data)
+		}
+	default:
+		t.Fatal("a timed message's delete was not published")
+	}
+	if _, err := st.GetMessage("user:8", 61); err == nil {
+		t.Fatal("a timed message survived its delete")
+	}
+}
+
 func TestCommonDeleteWithoutKeepRemovesOnlyTheAffectedCachedMessage(t *testing.T) {
 	m, st := keepManager(t)
 	for _, peer := range []string{"user:8", "channel:9"} {

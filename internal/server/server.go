@@ -147,6 +147,12 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/keep", s.handleKeepSet)
 	s.mux.HandleFunc("GET /api/premium", s.handlePremiumGet)
 	s.mux.HandleFunc("POST /api/premium", s.handlePremiumSet)
+	s.mux.HandleFunc("GET /api/client-identity", s.handleClientIdentityGet)
+	s.mux.HandleFunc("POST /api/client-identity", s.handleClientIdentitySet)
+	s.mux.HandleFunc("GET /api/effects", s.handleEffects)
+	s.mux.HandleFunc("GET /api/proxy", s.handleProxyGet)
+	s.mux.HandleFunc("POST /api/proxy", s.handleProxySet)
+	s.mux.HandleFunc("POST /api/proxy/test", s.handleProxyTest)
 	s.mux.HandleFunc("POST /api/upload", s.handleUpload)
 	s.mux.HandleFunc("POST /api/upload-b64", s.handleUploadBase64)
 	s.mux.HandleFunc("POST /api/large-upload/begin", s.handleLargeUploadBegin)
@@ -895,6 +901,8 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		ReplyTo  int             `json:"reply_to"`
 		Silent   bool            `json:"silent"`
 		Entities []tg.TextEntity `json:"entities"`
+		// Effect is the message effect to play on the receiving side, or 0.
+		Effect int64 `json:"effect"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -910,9 +918,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent, req.Entities)
+	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent, req.Entities, req.Effect)
 	if err != nil {
-		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) || errors.Is(err, tg.ErrEntityInvalid) {
+		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) || errors.Is(err, tg.ErrEntityInvalid) || errors.Is(err, tg.ErrEffectInvalid) {
 			fail(w, http.StatusBadRequest, err)
 			return
 		}
@@ -2163,6 +2171,90 @@ func (s *Server) handleGhostSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Ghost())
+}
+
+// handleClientIdentityGet reports what Telegram is told about the app that
+// connected. Off by default: the ordinary install says Uno.
+func (s *Server) handleClientIdentityGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.ClientIdentity())
+}
+
+func (s *Server) handleClientIdentitySet(w http.ResponseWriter, r *http.Request) {
+	var req tg.ClientIdentity
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.mgr.SetClientIdentity(req); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.ClientIdentity())
+}
+
+// handleEffects lists the message effects Telegram offers this account. No
+// effects is an empty list rather than an error: the page draws the picker
+// closed and says so, which is a state, not a failure.
+func (s *Server) handleEffects(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	effects, err := s.mgr.Effects(ctx)
+	if err != nil {
+		if errors.Is(err, tg.ErrNoEffects) {
+			writeJSON(w, http.StatusOK, map[string]any{"effects": []tg.MessageEffect{}})
+			return
+		}
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"effects": effects})
+}
+
+// handleProxyGet reports the stored proxy. The page is served over the core's
+// own pipe, not a port, so the password is returned to the one window that can
+// already read it; it is kept out of the event stream and out of every log.
+func (s *Server) handleProxyGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.Proxy())
+}
+
+func (s *Server) handleProxySet(w http.ResponseWriter, r *http.Request) {
+	var req tg.ProxySettings
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.mgr.SetProxy(req); err != nil {
+		if errors.Is(err, tg.ErrProxyInvalid) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.Proxy())
+}
+
+// handleProxyTest dials what was typed, before it is saved: a person checking an
+// address should not have to commit to it first. It reports that the address
+// answered and nothing more.
+func (s *Server) handleProxyTest(w http.ResponseWriter, r *http.Request) {
+	var req tg.ProxySettings
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	req.Enabled = true
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	if err := tg.ProxyReachable(ctx, req); err != nil {
+		if errors.Is(err, tg.ErrProxyInvalid) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // handleKeepGet reports the two keep switches: keeping deleted messages and

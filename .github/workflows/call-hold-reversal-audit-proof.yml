@@ -14,10 +14,10 @@ jobs:
           fetch-depth: 0
       - name: Confirm exact candidate and proof-only workflow
         run: |
-          test "$(git rev-parse HEAD^)" = "9b3f382086a44c91b4322c22cce8d3f8660957c8"
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/call-hold-reversal-audit-proof.yml"
-          test "$(git rev-parse HEAD^^)" = "112b23f3c64dcf915795cc4058de033392fa33d9"
+          test "$(git rev-parse HEAD^2)" = "8288bb2dfa4ab3f89b3ebd8af2eb9a10e56f52e4"
+          test "$(git diff --name-only HEAD^2 HEAD)" = ".github/workflows/call-hold-reversal-audit-proof.yml"
+          test "$(git rev-parse HEAD^2^2)" = "bc16d6056229a2a3e3b3dad96b7db90fafcfa695"
       - name: Exercise positive and negative frozen-audit cases
         run: python -m unittest discover -s test/windows/close-prompt -p test_audit.py -v
       - name: Compare actual shipping workflow with exact parent
-        run: python test/windows/close-prompt/audit.py . 112b23f3c64dcf915795cc4058de033392fa33d9 9b3f382086a44c91b4322c22cce8d3f8660957c8 --workflow-only
+        run: python test/windows/close-prompt/audit.py . bc16d6056229a2a3e3b3dad96b7db90fafcfa695 8288bb2dfa4ab3f89b3ebd8af2eb9a10e56f52e4 --workflow-only

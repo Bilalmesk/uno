@@ -69,7 +69,7 @@ client, not a live account.
 | Location and contact sharing | done | A shared contact shows the name and number. A location shows its coordinates including a zero, says when it is a live location being shared for a while, and links to a map only when the coordinates are complete. A venue shows its title and address. A dice message shows the game and the number it landed on. A chat row draws the detail; the notification preview keeps it out and says "Attachment". See `test/ui/media-cards.js`. |
 | Scheduled messages | part | Right-click a chat header (or press Shift+F10 there) → **Scheduled messages**. Refresh to see the latest queue in local time, including reminders in Saved Messages. This [read-only snapshot](https://core.telegram.org/method/messages.getScheduledHistory) shows up to 200 entries; no scheduling, editing or sending. See `test/ui/scheduled.js`. |
 | Silent messages | done | The composer carries a send-without-sound mode: it shows when it is on, stays on until it is turned off, and every send while it is on asks the core for a silent message, retries included. A message sent with the mode off carries no flag. Telegram's notification behaviour for the other side is not captured here, so this is the request, not the delivered quiet. See `test/ui/silent-send.js` |
-| Message effects | missing | `setEffect` |
+| Message effects | done | `messages.sendMessage` carries an effect id chosen from `messages.getAvailableEffects`. The picker sits beside the composer, the chip says what the next send will carry, and the effect is spent with that message rather than riding along on the next one. Text sends only: a media send does not carry one yet. `test/ui/message-effect.js` |
 | Reactions | done | Counts shown in the bubble, a picker on the message, your own reaction marked, and custom emoji reactions gated on a premium account (`test/ui/custom-reaction-gate.js`) |
 | Pinned message banner | done | The chat's pinned message shows as a bar above the history, read from `dialog.pinned_message`, with the message's text or, for media, what kind of media is pinned. Jumping to it pages back to the pin even when it sits outside the loaded window. `internal/tg/pinned.go` and `test/ui/pinned-banner.js`. Unpinning the newest pin clears the banner even when older pins remain |
 | Jump to message / message links | part | Search results and quoted replies jump to the message. Supported public and private `t.me` post links open in Uno when the account has access. See `test/ui/quote-jump.js` and `test/ui/link-navigation.js`. |
@@ -120,7 +120,8 @@ client, not a live account.
 | Language selection | part | English and Arabic in Settings, with the window mirroring for right to left. Static screens, chat list, composer, settings and the common messages are translated; the series view, the login explanations and error text from the core are still English. The Arabic was written without a native review. Telegram langpacks are not used |
 | Notification settings | part | Per-chat mute is available. The in-app alert list does not configure Windows notifications. |
 | Keyboard shortcut editor | part | Settings has a **Keyboard shortcuts** page listing the keys the app answers to today - search, close, send, list navigation, type-ahead and the row menu - with what each one does. It is a reference, not an editor: the keys are not rebindable. See `test/ui/settings-shortcuts.js` |
-| Proxy / MTProxy | missing | gotd supports it; no UI |
+| Proxy / MTProxy | done | Advanced holds one entry: MTProxy or SOCKS5, with an address, an MTProxy secret in base64 or hex, and SOCKS5 credentials. A proxy being switched on has to be usable when it is saved, and a stored proxy that cannot be built stops the connection instead of being routed around. Applies on the next connect. The test button dials the address and proves only that something answers; an MTProxy secret is proven when Uno connects. `test/ui/proxy-settings.js` |
+| Client identity | done | Advanced: report to Telegram as Uno (the default) or as an Android client. It changes the initConnection device strings and nothing else about the account, and applies on the next connect. `test/ui/client-identity.js` |
 | Data and storage | missing | |
 | About screen with author and licence | done | Settings → About |
 
@@ -226,6 +227,8 @@ for a while after you send something.
 | Force-click media preview (macOS) | Peek at a photo without opening | planned, platform-gated |
 | AyuSync | Syncs your local history across your own devices | planned, needs a server of our own |
 | Custom edited/deleted marks | Your own labels for edits and deletions | planned |
+| Spoof Client as Android | Reports an Android device in the initConnection strings | done, off by default |
+| Reduce Network Activity | Stops fetching supporter badges, music covers, language packs and registration dates | not applicable: Uno makes none of those four calls, so there is nothing to stop |
 
 ### 9.3 What this means for switching from AyuGram
 

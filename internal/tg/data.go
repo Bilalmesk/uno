@@ -215,6 +215,14 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Creator:     c.Creator,
 		JoinRequest: c.JoinRequest,
 	}
+	// A min channel does not carry authoritative account admin rights. A
+	// complete channel replaces the previous grant, including a missing
+	// admin_rights field (revocation). Only broadcast posting is modeled.
+	if !c.Min {
+		rights, hasRights := c.GetAdminRights()
+		canPost := c.Broadcast && !c.Left && (c.Creator || (hasRights && rights.PostMessages))
+		p.BroadcastPost = &canPost
+	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:
 		if ph != nil {
@@ -228,12 +236,14 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 }
 
 func peerFromForbidden(c *tg.ChannelForbidden) store.Peer {
+	canPost := false
 	return store.Peer{
-		Key:        fmt.Sprintf("channel:%d", c.ID),
-		Kind:       store.KindChannel,
-		ID:         c.ID,
-		AccessHash: c.AccessHash,
-		Title:      c.Title,
+		Key:           fmt.Sprintf("channel:%d", c.ID),
+		Kind:          store.KindChannel,
+		ID:            c.ID,
+		AccessHash:    c.AccessHash,
+		Title:         c.Title,
+		BroadcastPost: &canPost,
 	}
 }
 

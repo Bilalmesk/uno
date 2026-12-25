@@ -17,10 +17,7 @@ import (
 	"uno/internal/store"
 )
 
-var (
-	ErrCallUnavailable = errors.New("call unavailable for this account or chat")
-	errCallPrivate     = errors.New("direct calling unavailable")
-)
+var ErrCallUnavailable = errors.New("call unavailable for this account or chat")
 
 // The capability and admission share this check, with m.mu held. A retired
 // connection, incomplete logout or missing account must never expose a dial.
@@ -45,6 +42,9 @@ type outgoingCall struct {
 	input       atomic.Pointer[tg.InputPhoneCall]
 	remoteEnded atomic.Bool
 	signals     chan *tg.UpdatePhoneCallSignalingData
+	// relayDetail carries the endpoint counts of a relay refusal to the window,
+	// so the first real call says what Telegram actually offered.
+	relayDetail map[string]string
 }
 
 func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
@@ -56,10 +56,13 @@ func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
 }
 
 // newRemoteCallClient is the single remote transport constructor for outgoing
-// voice and video. Unlike the loopback bridge, this gathers real ICE candidates.
-// Never add the library's hardcoded public Google STUN servers.
+// voice and video. Unlike the loopback bridge, this talks to the peer, and it
+// does so only through Telegram's relay: no host or server-reflexive candidate
+// is ever offered, so the other participant never learns this machine's
+// address. A call Telegram gives no relay endpoint is refused, not dialled
+// directly.
 func newRemoteCallClient(c *outgoingCall) *calls.Client {
-	return calls.NewClient(tg.NewClient(c), calls.Options{DisablePublicSTUN: true})
+	return calls.NewClient(tg.NewClient(c), calls.Options{})
 }
 
 // authorizeOutgoingCallLocked is the same account/peer admission for the
@@ -176,16 +179,28 @@ func (c *outgoingCall) Invoke(ctx context.Context, in bin.Encoder, out bin.Decod
 		if input == nil || p.ID != input.ID || p.ParticipantID != c.user.UserID {
 			return ErrCallUnavailable
 		}
-		if !p.P2PAllowed {
-			return errCallPrivate
-		}
+		// p2p_allowed says whether the peer permits a direct path. Uno never
+		// takes one, so it changes nothing here: the call continues over the
+		// relay either way, and the relay is the only thing that can connect it.
 		c.report("connecting")
 	}
 	return c.ctx.Err()
 }
 
 func (c *outgoingCall) report(phase string) {
-	c.hub.Publish(Event{Type: "outgoing_call", Data: map[string]string{"id": c.id, "phase": phase}})
+	data := map[string]string{"id": c.id, "phase": phase}
+	for key, value := range c.relayDetail {
+		data[key] = value
+	}
+	c.hub.Publish(Event{Type: "outgoing_call", Data: data})
+}
+
+// relayRefused records what Telegram offered, for a refusal the window can read.
+func (c *outgoingCall) relayRefused(turn, reflectors int) {
+	c.relayDetail = map[string]string{
+		"turn":       fmt.Sprint(turn),
+		"reflectors": fmt.Sprint(reflectors),
+	}
 }
 
 func (c *outgoingCall) run() {
@@ -225,9 +240,17 @@ func (c *outgoingCall) run() {
 	conn, err := c.client.Request(ctx, &c.user)
 	cancel()
 	if err != nil {
-		if errors.Is(err, errCallPrivate) || tgerr.Is(err, "USER_PRIVACY_RESTRICTED") {
+		var noRelay *calls.NoRelayError
+		switch {
+		case errors.As(err, &noRelay):
+			// Telegram gave this call no relay endpoint, so there is no path
+			// that keeps the address private. Refuse it visibly, with the counts
+			// that say which world we are in; never dial directly.
+			c.relayRefused(noRelay.Turn, noRelay.Reflectors)
+			phase = "relay"
+		case tgerr.Is(err, "USER_PRIVACY_RESTRICTED"):
 			phase = "private"
-		} else if c.ctx.Err() == nil {
+		case c.ctx.Err() == nil:
 			phase = "failed"
 		}
 		return
@@ -245,6 +268,7 @@ func (c *outgoingCall) run() {
 	})
 	timeout := time.NewTimer(16 * time.Second)
 	defer timeout.Stop()
+	gathered := conn.Gathered()
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -252,6 +276,16 @@ func (c *outgoingCall) run() {
 		case <-timeout.C:
 			phase = "failed"
 			return
+		case <-gathered:
+			// Gathering finished without a relay candidate: the call has no
+			// path, and it is not retried over a direct connection.
+			gathered = nil
+			if conn.RelayUnavailable() {
+				turn, reflectors := conn.RelayEndpoints()
+				c.relayRefused(turn, reflectors)
+				phase = "relay"
+				return
+			}
 		case <-connected:
 			if !started.IsZero() {
 				continue

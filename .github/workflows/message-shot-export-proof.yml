@@ -1,0 +1,22 @@
+name: Message shot export policy (proof only)
+on:
+  push:
+    branches: [dot/message-shot-export-proof]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual page functions denied text/quote negative
+        shell: bash
+        run: |
+          set -euo pipefail
+          if node test/proof/message-shot-policy.js >"$RUNNER_TEMP/shot.log" 2>&1; then echo 'old policy defect not reproduced'; exit 1; fi
+          cat "$RUNNER_TEMP/shot.log"
+          grep -F 'SHOT_POLICY unknown_text=true quote=true preview_count=2' "$RUNNER_TEMP/shot.log"
+          grep -F 'SHOT_POLICY unverified/protected text reached export renderer' "$RUNNER_TEMP/shot.log"

@@ -47,6 +47,8 @@ jobs:
           log="$RUNNER_TEMP/measure-control.log"
           gate=test/vault-measure-gate.sh
           bash "$gate" "$log" printf '%s\n' "$fixture"
+          bash "$gate" "$log" printf '%s\n' "${fixture/dominant_cost=pacing/dominant_cost=store rows}"
+          bash "$gate" "$log" printf '%s\n' "${fixture/dominant_cost=pacing/dominant_cost=network (stubbed)}"
           if bash "$gate" "$log" bash -c 'printf "%s\n" "$1"; exit 17' _ "$fixture"; then
             echo 'positive-looking output masked a failed command'; exit 1
           fi

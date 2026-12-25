@@ -44,7 +44,7 @@ func main() {
 	callProbe := os.Getenv("UNO_STUB_CALL_PROBE") == "1"
 	dials := 0
 	const fixtureScope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	fixtureAccount, fixtureCalls := int64(99), true
+	fixtureAccount, fixtureCalls := int64(99), os.Getenv("UNO_STUB_LAYOUT_PROBE") != "1"
 	fixtureState := func() map[string]any {
 		return map[string]any{"state": "ready", "configured": true, "has_api_id": true,
 			"device_name": "Uno Desktop", "self": map[string]any{"id": fixtureAccount, "first_name": "Fixture"},
@@ -144,6 +144,32 @@ func main() {
 			}
 			reply(r.ID, 403, map[string]any{"error": "synthetic call refusal"})
 		case "/api/dialogs":
+			if os.Getenv("UNO_STUB_LAYOUT_PROBE") == "1" {
+				send(r.ID, map[string]any{"dialogs": dialogs(now), "chat_folders": map[string]any{"filters": []any{
+					map[string]any{"id": 0},
+					map[string]any{"id": 21, "title": "مجلد Uno 123 طويل", "emoticon": "📚", "include": []string{"user:1"}},
+					map[string]any{"id": 22, "title": "Synthetic English Folder", "include": []string{"user:2"}},
+					map[string]any{"id": 23, "title": "Fixture 3 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 24, "title": "Fixture 4 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 25, "title": "Fixture 5 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 26, "title": "Fixture 6 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 27, "title": "Fixture 7 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 28, "title": "Fixture 8 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 29, "title": "Fixture 9 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 30, "title": "Fixture 10 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 31, "title": "Fixture 11 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 32, "title": "Fixture 12 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 33, "title": "Fixture 13 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 34, "title": "Fixture 14 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 35, "title": "Fixture 15 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 36, "title": "Fixture 16 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 37, "title": "Fixture 17 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 38, "title": "Fixture 18 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 39, "title": "Fixture 19 مجلد", "include": []string{"user:2"}},
+					map[string]any{"id": 40, "title": "Fixture 20 مجلد", "include": []string{"user:2"}},
+				}}})
+				continue
+			}
 			send(r.ID, map[string]any{"dialogs": dialogs(now)})
 		case "/api/messages":
 			mark(dir, "messages")

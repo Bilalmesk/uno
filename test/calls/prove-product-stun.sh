@@ -68,26 +68,42 @@ echo "PROOF: the real build refused all $cases endpoint lists with no egress"
 # the property, and the proof said so at the top of the log instead of at the
 # assertion that matters.
 python3 - "$relay" "$conn" <<'PY'
-import pathlib, sys
+import pathlib, re, sys
+
 relay, conn = (pathlib.Path(p) for p in sys.argv[1:3])
-s = relay.read_text()
-old_filter = 'if !ok || !w.Turn || w.Port <= 0 || w.Username == "" || w.Password == "" {'
-assert s.count(old_filter) == 1
-s = s.replace(old_filter, 'if !ok || w.Port <= 0 {')
-old_append = """			servers = append(servers, webrtc.ICEServer{
-				URLs:       []string{"turn:" + addr + transport},
-				Username:   w.Username,
-				Credential: w.Password,
-			})"""
-assert s.count(old_append) == 1
-s = s.replace(old_append, """			servers = append(servers, webrtc.ICEServer{
-				URLs: []string{"stun:" + addr},
-			})""")
-relay.write_text(s)
-c = conn.read_text()
-old_policy = "ICEGatherPolicy: webrtc.ICETransportPolicyRelay,"
-assert c.count(old_policy) == 1
-conn.write_text(c.replace(old_policy, "ICEGatherPolicy: webrtc.ICETransportPolicyAll,"))
+
+def mutate(text, pattern, replacement, what):
+    """Replace exactly one match, or say plainly that the mutation no longer applies.
+
+    A mutation written as an exact literal breaks every time the code it mutates
+    is improved, and each break costs a full build cycle. A mutation that cannot
+    be applied must still fail loudly, silently passing would be worse, but it
+    has to fail with a sentence a reader can act on rather than a traceback.
+    """
+    found = re.findall(pattern, text, flags=re.M)
+    if len(found) != 1:
+        sys.exit("the mutation could not be applied: expected exactly one %s, found %d" % (what, len(found)))
+    return re.sub(pattern, replacement, text, count=1, flags=re.M)
+
+text = mutate(
+    relay.read_text(),
+    r'if !ok \|\| !w\.Turn \|\| w\.Port <= 0[^\n{]*\{',
+    'if !ok || w.Port <= 0 {',
+    'turn filter condition in relay.go',
+)
+text = mutate(
+    text,
+    r'URLs:\s*\[\]string\{"turn:" \+ addr \+ [^\n]*\},',
+    'URLs: []string{"stun:" + addr},',
+    'turn URL line in relay.go',
+)
+relay.write_text(text)
+conn.write_text(mutate(
+    conn.read_text(),
+    r'ICEGatherPolicy:\s*webrtc\.ICETransportPolicyRelay,',
+    'ICEGatherPolicy: webrtc.ICETransportPolicyAll,',
+    'relay gather policy in connection.go',
+))
 PY
 go test -c -o "$tmp/mutant.test" ./internal/tg
 cp "$tmp/original-relay.go" "$relay"

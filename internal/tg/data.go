@@ -221,8 +221,14 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		// always answers, so a revoked grant is recorded rather than left
 		// standing.
 		BroadcastPost: canPostFrom(c, time.Now()),
-		// A min object says nothing about its size; zero is "did not say".
-		Members: c.ParticipantsCount,
+	}
+	// Telegram's min merge contract excludes participant count. A complete
+	// channel may omit this optional field; a raw unflagged value is not
+	// evidence. The store retains the last positive count when omitted.
+	if !c.Min {
+		if count, present := c.GetParticipantsCount(); present && count > 0 {
+			p.Members = count
+		}
 	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:

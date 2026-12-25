@@ -4773,9 +4773,10 @@ function positionMessageMenu(menu, row, point, trigger) {
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
   const y = point?.y ?? bounds.bottom;
   const w = menu.offsetWidth, h = menu.offsetHeight;
+  const inset = popupTopInset();
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
 }
 
 // The action pill normally overlaps the top of its bubble. When that bubble
@@ -5049,6 +5050,21 @@ function bindVideoPreviewMenu(history) {
 
 // Place a popup menu at the pointer, or beside its trigger for keyboard
 // opens, inside the viewport. RTL menus align to the trigger's start edge.
+// Popups are drawn inside the window, and the window's title bar floats over the
+// top of the page: it is fixed, 34px tall, and above everything. A menu placed
+// at y=8 is behind it, so its first items cannot be clicked at all - which is
+// what a message menu tall enough to open upwards did as soon as it gained one
+// more entry. Both placers keep clear of the bar.
+function popupTopInset() {
+  const bar = document.getElementById('titlebar');
+  if (!bar || !bar.getClientRects().length) return 8;
+  const style = getComputedStyle(bar);
+  // Only a bar that overlays the page counts. One that takes part in the layout
+  // has already pushed the content below it.
+  if (style.position !== 'fixed' && style.position !== 'absolute') return 8;
+  return Math.max(8, Math.round(bar.getBoundingClientRect().bottom) + 4);
+}
+
 function placePopupMenu(menu, point, bounds) {
   menu.style.left = menu.style.top = '0px';
   const rtl = document.documentElement.dir === 'rtl';
@@ -5057,9 +5073,10 @@ function placePopupMenu(menu, point, bounds) {
   const y = point ? point.y : box.bottom;
   const w = menu.offsetWidth;
   const h = menu.offsetHeight;
+  const inset = popupTopInset();
   const top = y + h > window.innerHeight - 8 ? (point ? point.y : box.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
 }
 
 function focusMenuFirst(menu) {

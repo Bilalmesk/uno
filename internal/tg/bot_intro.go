@@ -212,6 +212,13 @@ func (m *Manager) startPlainBot(ctx context.Context, api botIntroRPC, key, token
 	}
 	// Plain Start is a normal /start command. Telegram Desktop uses
 	// messages.startBot only to supply a deep-link token.
+	// Keep the attempt's retry-stable ID reserved while the RPC and its
+	// update envelope can arrive. A different same-chat message is not proof
+	// that this /start was accepted.
+	if !m.reserveSendID(attempt.randomID) {
+		return BotStartResult{}, ErrBotStarting
+	}
+	defer m.endStandInSend(attempt.randomID)
 	result, err := api.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{
 		Peer: bot, Message: "/start", RandomID: attempt.randomID,
 	})
@@ -223,7 +230,7 @@ func (m *Manager) startPlainBot(ctx context.Context, api botIntroRPC, key, token
 	set.mu.Lock()
 	attempt.sent = true
 	set.mu.Unlock()
-	if msg := messageFromUpdates(result); msg != nil {
+	if msg := m.messageForSendReply(result, attempt.randomID, key); msg != nil {
 		if peer, ok := PeerKey(msg.PeerID); ok && peer == key && msg.Out {
 			cached := m.cacheMessage(key, msg)
 			m.touchStartedBot(key, cached)
@@ -334,6 +341,13 @@ func (m *Manager) startLinkedBot(ctx context.Context, api linkedBotRPC, key, tok
 	if err := ctx.Err(); err != nil {
 		return BotStartResult{}, err
 	}
+	// Keep the attempt's retry-stable ID reserved while the RPC and its
+	// update envelope can arrive. A different same-chat message is not proof
+	// that this /start was accepted.
+	if !m.reserveSendID(attempt.randomID) {
+		return BotStartResult{}, ErrBotStarting
+	}
+	defer m.endStandInSend(attempt.randomID)
 	result, err := api.MessagesStartBot(ctx, &tg.MessagesStartBotRequest{
 		Bot:  &tg.InputUser{UserID: bot.UserID, AccessHash: bot.AccessHash},
 		Peer: bot, RandomID: attempt.randomID, StartParam: attempt.param,
@@ -344,7 +358,7 @@ func (m *Manager) startLinkedBot(ctx context.Context, api linkedBotRPC, key, tok
 	set.mu.Lock()
 	attempt.sent = true
 	set.mu.Unlock()
-	if msg := messageFromUpdates(result); msg != nil {
+	if msg := m.messageForSendReply(result, attempt.randomID, key); msg != nil {
 		if peer, ok := PeerKey(msg.PeerID); ok && peer == key && msg.Out {
 			cached := m.cacheMessage(key, msg)
 			m.touchStartedBot(key, cached)

@@ -1,0 +1,114 @@
+package tg
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
+)
+
+// A manager holding one video message, with a downloader that counts what it is
+// asked to do and never fetches anything.
+func gateManager(t *testing.T, kind string, size int64) (*Manager, *int) {
+	t.Helper()
+	m := ghostManager(t)
+	m.dir = t.TempDir()
+	info := MediaInfo{Kind: kind, DocID: 333, AccessHash: 444, DC: 2, Size: size, Mime: "video/mp4", Name: "clip.mp4"}
+	raw, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.UpsertMessage(store.Message{
+		PeerKey: "channel:901", MsgID: 5, MediaKind: kind, MediaJSON: string(raw),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	m.downloadMedia = func(tg.InputFileLocationClass) (*downloader.Builder, error) {
+		calls++
+		return nil, errors.New("the test downloader was asked to fetch")
+	}
+	return m, &calls
+}
+
+// The rules are asked before anything is fetched: a refused automatic request
+// must not reach the downloader at all. This is the case that fails if the gate
+// is skipped or placed after the fetch, because the counter would move.
+func TestAutoDownloadRefusesBeforeFetching(t *testing.T) {
+	m, calls := gateManager(t, "video", 12_000_000) // 12 MB against a 10 MB limit
+	rules := DefaultAutoDownload()
+	if err := m.SetAutoDownload(rules); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, false, ""); !errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatalf("an automatic request past the limit gave %v, want ErrAutoDownloadRefused", err)
+	}
+	if *calls != 0 {
+		t.Fatalf("the downloader was asked %d times, want 0: a refused request must not fetch", *calls)
+	}
+}
+
+// A request nobody made automatically is never refused: a click is a person
+// asking for that file, whatever the rules say about unasked media.
+func TestAClickIsNotRefusedByTheRules(t *testing.T) {
+	m, calls := gateManager(t, "video", 12_000_000)
+	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFile(context.Background(), "channel:901", 5, false); errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatal("a click was refused by the auto-download rules")
+	}
+	if *calls != 1 {
+		t.Fatalf("the downloader was asked %d times, want 1: a click reaches the fetch", *calls)
+	}
+}
+
+// A thumbnail is never refused: a chat with no pictures is not what these rules
+// are for, and a card needs its preview to be a card.
+func TestAThumbnailIsNeverRefused(t *testing.T) {
+	m, calls := gateManager(t, "video", 12_000_000)
+	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, true, ""); errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatal("a thumbnail was refused by the auto-download rules")
+	}
+	if *calls != 1 {
+		t.Fatalf("the downloader was asked %d times, want 1: a thumbnail is fetched", *calls)
+	}
+}
+
+// And a request inside the rules fetches, so the gate is not simply refusing
+// everything.
+func TestAnAutomaticRequestInsideTheRulesFetches(t *testing.T) {
+	m, calls := gateManager(t, "video", 4_000_000)
+	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, false, ""); errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatal("a 4 MB video was refused against a 10 MB limit")
+	}
+	if *calls != 1 {
+		t.Fatalf("the downloader was asked %d times, want 1", *calls)
+	}
+}
+
+// Files are off by default, so an automatic document fetch waits for a click
+// even when it is tiny.
+func TestFilesWaitForAClickByDefault(t *testing.T) {
+	m, calls := gateManager(t, "file", 1_000)
+	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, false, ""); !errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatalf("a file was fetched automatically: %v", err)
+	}
+	if *calls != 0 {
+		t.Fatalf("the downloader was asked %d times, want 0", *calls)
+	}
+}

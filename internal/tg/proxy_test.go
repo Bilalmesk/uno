@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net"
 	"strings"
@@ -246,6 +247,7 @@ func TestProxyEventDoesNotBroadcastCredentials(t *testing.T) {
 	fixtures := []ProxySettings{
 		{Enabled: true, Kind: ProxyMTProxy, Address: "dummy.invalid:443", Secret: testSecret()},
 		{Enabled: true, Kind: ProxySOCKS5, Address: "dummy.invalid:1080", Username: "dummy-user", Password: "dummy-password"},
+		{Enabled: false, Kind: "DUMMY-kind", Address: "DUMMY-address", Secret: "DUMMY-secret", Username: "DUMMY-user", Password: "DUMMY-password"},
 	}
 	for _, p := range fixtures {
 		if err := m.SetProxy(p); err != nil {
@@ -253,15 +255,27 @@ func TestProxyEventDoesNotBroadcastCredentials(t *testing.T) {
 		}
 		select {
 		case event := <-events:
-			got, ok := event.Data.(ProxySettings)
-			if !ok || event.Type != "proxy" || got.Enabled != p.Enabled || got.Kind != p.Kind || got.Address != p.Address ||
-				got.Secret != "" || got.Username != "" || got.Password != "" {
+			wire, err := json.Marshal(event.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(wire, &got); err != nil {
+				t.Fatal(err)
+			}
+			kind := ""
+			if p.Kind == ProxyMTProxy || p.Kind == ProxySOCKS5 {
+				kind = p.Kind
+			}
+			if event.Type != "proxy" || len(got) != 2 || got["enabled"] != p.Enabled || got["kind"] != kind ||
+				strings.Contains(strings.ToLower(string(wire)), "dummy") {
 				t.Fatal("proxy event exposed credentials or lost its status")
 			}
 		default:
 			t.Fatal("missing status event")
 		}
 		got, err := m.Proxy()
+		p.Kind = strings.ToLower(p.Kind)
 		if err != nil || got != p {
 			t.Fatal("event redaction modified stored settings")
 		}

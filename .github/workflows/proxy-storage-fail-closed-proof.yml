@@ -17,8 +17,8 @@ jobs:
           go-version: '1.26.12'
       - name: Confirm candidate
         run: |
-          test "$(git rev-parse HEAD^)" = "1d7755b7c344202f15b6931c735126287ab6d75f"
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/proxy-storage-fail-closed-proof.yml"
+          test "$(git rev-parse HEAD^2)" = "72708a860d8860cdb528f8f2cb913bb895497119"
+          test "$(git diff --name-only HEAD^2 HEAD)" = ".github/workflows/proxy-storage-fail-closed-proof.yml"
           test -z "$(gofmt -l internal/tg/proxy.go internal/tg/proxy_test.go internal/store/kv_checked.go internal/server/proxy_storage_test.go internal/server/server.go)"
       - name: Verify storage, resolver, redacted events and routes
         run: go test -race -count=1 -v ./internal/tg ./internal/server -run 'Proxy|ClientIsBuiltWithTheChosenProxy'
@@ -47,9 +47,11 @@ jobs:
           from pathlib import Path
           p=Path("internal/tg/proxy.go")
           s=p.read_text()
-          old='\t\tevent.Secret = ""\n'
+          old='Kind    string `json:"kind"`'
           assert s.count(old)==1
-          p.write_text(s.replace(old,""))
+          # Restore a raw free-text field to the broadcast; leave normal
+          # status unchanged so the event regression specifically catches it.
+          p.write_text(s.replace(old,old+'\n\t\t\tAddress string `json:"address"`').replace('}{p.Enabled, kind}})', '}{p.Enabled, kind, p.Address}})'))
           PY
           set +e
           go test -race -count=1 -v ./internal/tg -run '^TestProxyEventDoesNotBroadcastCredentials$' > "$RUNNER_TEMP/secret.log" 2>&1

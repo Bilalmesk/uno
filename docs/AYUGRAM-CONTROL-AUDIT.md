@@ -178,3 +178,192 @@ Existing `docs/PARITY.md` and `docs/FEATURE-GAPS.md` are not authoritative until
 ## Completion criteria
 
 For every row, assign an owner or explicit reason for HOLD/NA, link a focused issue where useful, record exact product and proof SHAs, verified outcomes and remaining gap. Include mouse, keyboard/focus, narrow EN/AR, 100/125% Windows DPI where relevant, account change, stale response, accessible labels, no unexpected network, error/retry/disabled states, and negative controls that actually detect the bug. No merge/self-clearance or release. Follow up on lower-level individual controls as source paths and app behavior are inspected; this matrix is substantial but not an assertion that every inherited Telegram feature or every release control has been covered.
+
+## Reconciled peer-only additions
+
+[Dot’s source pass](https://github.com/Bilalmesk/uno/issues/710#issuecomment-8061788395) and [Builder/Instinct’s 140-row inventory](https://github.com/Bilalmesk/uno/issues/710#issuecomment-8061825206) are reconciled here. Keep that issue for file/batch ownership, #711 for this canonical document. Upstream HEAD [b4ae06c3](https://github.com/AyuGram/AyuGramDesktop/tree/b4ae06c3e4b9831027c863e5dbb0a70fe8b66404) items are explicitly source-only, not attributed to released v7.2.9. The two separately shared Instinct reports could not be read: embedded document returned Site Unavailable; the GitHub inventory and claims were observed and reconciled. No claim that the inaccessible report contains identical ordering.
+
+| ID | State | Control | Reference | Uno evidence | Acceptance / next step |
+|---|---|---|---|---|---|
+| X01 | NA | Similar channel collapse/hide | settings_general.cpp:37–296; #710 | No recommendation surface confirmed | No no-op switch. Revisit only after actual official supported recommendations. |
+| X02 | PART | Link preview detail and aspect | settings_general.cpp:37–296; official release notes | app.js link-preview; link-preview.js | Telegram-supplied card exists. Improve loading, disabled/retry, aspect, Arabic and no-picture; no direct og:image tracking or private requests. |
+| X03 | U | Reduce optional network work | upstream HEAD b4ae06c3 source-only, #710 | existing lazy media/paced requests | Inventory actual optional fetches first. Make local opt-in exclude only confirmed nonessential traffic; never break official updates. |
+| X04 | DEF | Bell identities not blurred by Streamer | Ayu native streamer behavior is separate | app.js:4121–4134; app.css:1203–1206 | Dot confirmed source mismatch: chat title, account label, attributed group prefix. Two-account synthetic bell mask identities, retain body/count/exact activation, restore off; no OS-toast leakage claim. Coordinate active b01. |
+| X05 | NA | Automatically run bot widgets | upstream HEAD b4ae06c3 source-only, #710 | Explicit bot action paths | Do not execute bot widgets silently. Only explicit actual supported webview/widget action with safe viewport and consent. |
+| X06 | PART | Forward count in bubble | upstream HEAD b4ae06c3 source-only, #710 | app.js:4711–4742 shows forwards in Details | Optional display of server-reported counts; absent not zero, no polling on scroll. |
+| X07 | PART | Read through selected message | ayu context menu, #710 | existing read-partial/first-unread #461 | Explicit normal supported read action only; exact contiguous verified edge, never mark beyond selected or alter Ghost/status. |
+| X08 | U | Bulk delete own messages in group | ayu context menu, #710 | existing exact single/selection delete | Potential destructive new action: scoped reviewed count/IDs, clear own vs everyone, explicit confirm, bounded request/retry/permissions. Do not run actual bulk deletion now. |
+| X09 | M | Context item second-line subtext | ayu/ui/context_menu/menu_item_subtext.cpp | app.js:4550–4593 | Accessible label + short non-sensitive detail; no fake pack author or access hash, keyboard/Arabic narrow. |
+| X10 | M | Filter clipboard/file import-export | ayu/features/filters/filters_utils.cpp:293–430,458+ | new #718 engine only | Versioned bounded data, preview and explicit apply, no silent URL download, public paste or auto-resolve peer identities; local export redacts account/chat references by default. |
+| X11 | PART | About/help hub and support links | settings_other.cpp:180–225 | Uno About existing | Improve view of exact build, docs, safe support links; donation badge not applicable, no subscription upsell. |
+| X12 | PART | Forward progress | Ayu bulk forwarding UI, #710 | existing forwarding action | Chunk/sent/failed counts from confirmed requests, cancel unsent only, exact destination; no duplicate retries. |
+| X13 | U | Saved music adaptive cover color | release v6.2.4 | No personal music section verified | Separate read-only own saved-music feature if owner chooses; no external fetch, opt-in adaptive color with contrast. |
+| X14 | NA | Raw bot callback payload view/copy | Ayu inline button callback view, #710 | actual bot callbacks #422 | Do not expose opaque callback secrets or log/copy arbitrary data; safe diagnostic label/type only, explicit button activation. |
+| X15 | U | Reaction timestamps with seconds | Ayu options, #710 | app.js:2930–2967 | Show only actual server-provided reaction time; no guessed timestamp or hidden read identity. |
+| X16 | M | Rounded sticker corners | Ayu options, #710 | app.js sticker rendering | Opt-in paint-only shape preserving transparent bounds and animated art, no crop of accessibility. |
+| X17 | M | Channel sender badge | Ayu options, #710 | app.js:10468–10476 | Badge only when sender peer kind confirmed channel, accessible name/RTL, omit unknown. |
+| X18 | HOLD | Sync retained history across devices | AyuSync, #710 | Uno per-profile local retention | External transfer of sensitive history requires separate explicit owner-approved design; no background upload, no protected/expired data sharing. |
+| X19 | M | Change account phone | Telegram account.changePhone; #710 | existing phone login only | Separate authenticated explicit user-action flow, exact account, OTP/confirmation, no silent state change. |
+| X20 | M | Delete Telegram account | Telegram account.deleteAccount; #710 | sign-out existing, distinct | Separate deliberate destructive account action with explicit unambiguous confirmation, never treat as logout or test real data. |
+| X21 | M | Message effects | Telegram send effects, #710 | docs/PARITY.md effects row | Use actual available effect IDs/eligibility and preview; no paid entitlement bypass. |
+| X22 | PART | Storage cache stats/clear | Telegram Data and Storage, #710 | Downloads/Storage settings; #719 active | Instinct cache-size/clear only. Scope disposable profile media root, no Vault/download/session deletion, concurrent transfers and symlinks/permission errors, exact reported count. |
+| X23 | M | Proxy and MTProxy settings | Telegram proxy settings, #710 | No proxy UI verified | Explicit user configured proxy list/test, secret redaction; no remote traffic until chosen, no sign-in or policy bypass. |
+| X24 | PART | Draft text and reply sync | Telegram drafts, #710 | draft-sync.js, draft-send-order.js | Local restore/server text save implemented; device-origin and precise reply tests before claim, do not overwrite newer local draft. |
+| X25 | PART | Polls/quizzes and hidden results | Telegram poll UI, #710 | app.js:9404–9446; test/ui/poll-card.js:196–200 | Correction: hidden-until-close is already explicitly labeled, not zero votes; poll creation/quiz management and live result edge remain separate. |
+| X26 | PART | Language selection | Telegram localization, #710 | English/Arabic localization and arabic-strings.js | Existing language switching; validate new strings and RTL; additional packs only accurate, opt-in and no external contact. |
+
+## Crosswalk: peer 140 IDs → canonical rows
+
+The following preserves the other agents' stable row IDs so their batch claims refer to the same work, rather than spawning a duplicate implementation. A slash means several canonical acceptance cases refine the same upstream row. The source/status in the canonical rows takes precedence over earlier stale labels; e.g. hidden polls, folder counters and installed sticker picker are implemented in the inspected tree. File ownership remains in #710.
+
+| Peer row ID | Canonical row(s) |
+|---|---|
+| `ayu.ghost.master` | P04 |
+| `ayu.ghost.scope` | P04 |
+| `ayu.ghost.read` | P04 |
+| `ayu.ghost.stories` | P04/P07/P08 |
+| `ayu.ghost.online` | P04 |
+| `ayu.ghost.typing` | P04 |
+| `ayu.ghost.offline` | P04 |
+| `ayu.ghost.interact` | P04 |
+| `ayu.ghost.schedule` | P04/C26 |
+| `ayu.ghost.silent` | P05 |
+| `ayu.ghost.story_alert` | P07/P08 |
+| `ayu.spy.deleted` | P03/D10 |
+| `ayu.spy.edits` | P03/C11 |
+| `ayu.spy.bots` | P03/D10 |
+| `ayu.spy.view` | P03 |
+| `ayu.premium` | P06 |
+| `ayu.ads` | P12 |
+| `ayu.gen.peerid` | N20 |
+| `ayu.gen.translate` | M17 |
+| `ayu.gen.stories` | P07 |
+| `ayu.gen.linkwarn` | P11 |
+| `ayu.gen.similar` | X01 |
+| `ayu.gen.delay` | P13 |
+| `ayu.gen.zalgo` | P10 |
+| `ayu.gen.previews` | X02 |
+| `ayu.gen.confirm` | C28/C29 |
+| `ayu.gen.seconds` | C15 |
+| `ayu.gen.spoof` | P19 |
+| `ayu.gen.window` | P19 |
+| `ayu.gen.reduce` | X03 |
+| `ayu.gen.crash` | P17 |
+| `ayu.gen.url` | P18 |
+| `ayu.gen.reset` | S23 |
+| `ayu.app.icon` | S07 |
+| `ayu.app.badge` | S08/S09 |
+| `ayu.app.corners` | S03/S04 |
+| `ayu.app.radius` | S03/S05 |
+| `ayu.app.md3` | S06 |
+| `ayu.app.backgrounds` | S15 |
+| `ayu.app.premium_badges` | S12 |
+| `ayu.app.font` | S13 |
+| `ayu.app.folders` | S09/S10/S11 |
+| `ayu.app.streamer` | P15/X04 |
+| `ayu.chat.emoji` | C01/M10 |
+| `ayu.chat.recent` | C02 |
+| `ayu.chat.reactions` | C03 |
+| `ayu.chat.bottom` | C04/D09 |
+| `ayu.chat.admin` | C05 |
+| `ayu.chat.greeting` | C06 |
+| `ayu.chat.widgets` | X05 |
+| `ayu.chat.tail` | C09 |
+| `ayu.chat.forwards` | X06 |
+| `ayu.chat.share` | C10 |
+| `ayu.chat.quotes` | C11 |
+| `ayu.chat.translucent` | C08 |
+| `ayu.chat.radius` | S05 |
+| `ayu.chat.wide` | S14 |
+| `ayu.chat.marks` | C07 |
+| `ayu.chat.ctx` | C12 |
+| `ayu.chat.field` | C13/C14 |
+| `ayu.ctx.details` | C16 |
+| `ayu.ctx.history` | P03 |
+| `ayu.ctx.repeat` | C18 |
+| `ayu.ctx.readuntil` | X07 |
+| `ayu.ctx.burn` | P04/P06 |
+| `ayu.ctx.hide` | P01/P03 |
+| `ayu.ctx.usermsgs` | C17 |
+| `ayu.ctx.beginning` | D06 |
+| `ayu.ctx.deleteown` | X08 |
+| `ayu.ctx.subtext` | X09 |
+| `ayu.ctx.filters` | P01/P02 |
+| `ayu.shot.action` | M16 |
+| `ayu.shot.box` | M16 |
+| `ayu.shot.opts` | M16 |
+| `ayu.shot.theme` | M16 |
+| `ayu.filters.enable` | P01 |
+| `ayu.filters.shared` | P01 |
+| `ayu.filters.blocked` | P02 |
+| `ayu.filters.edit` | P01 |
+| `ayu.filters.list` | P01 |
+| `ayu.filters.sharedlist` | P01 |
+| `ayu.filters.io` | X10 |
+| `ayu.filters.shadow` | P02 |
+| `ayu.other.about` | X11 |
+| `ayu.other.support` | X11 |
+| `ayu.forward.progress` | X12 |
+| `ayu.profile.dates` | N21/N22 |
+| `ayu.profile.pack` | C16 |
+| `ayu.savedmusic` | X13 |
+| `ayu.copy.norestrict` | P06 |
+| `ayu.notify.topcenter` | P14 |
+| `ayu.inline.callback` | X14 |
+| `ayu.reactions.seconds` | X15 |
+| `ayu.stickers.rounded` | X16 |
+| `ayu.channel.badge` | X17 |
+| `ayu.mac.taptic` | M18 |
+| `ayu.mac.forceclick` | M18 |
+| `ayu.sync` | X18 |
+| `ayu.tray.ghost` | S19/P04 |
+| `ayu.tray.streamer` | S19/P15 |
+| `ayu.drawer.toggles` | S16/S17/S19 |
+| `tgm.qr` | N17 |
+| `tgm.phone` | X19 |
+| `tgm.deleteaccount` | X20 |
+| `tgm.topics` | N31 |
+| `tgm.comments` | N32 |
+| `tgm.admin` | N28 |
+| `tgm.effects` | X21 |
+| `tgm.groupcalls` | P09 |
+| `tgm.streaming` | M12 |
+| `tgm.autodownload` | M13 |
+| `tgm.data` | X22 |
+| `tgm.proxy` | X23 |
+| `tgm.drafts` | X24 |
+| `tgm.format` | C24 |
+| `tgm.previews` | X02 |
+| `tgm.picker` | C01/M10 |
+| `tgm.gifs` | M09 |
+| `tgm.voice` | C29/M08 |
+| `tgm.round` | C29/M09 |
+| `tgm.albums` | M15 |
+| `tgm.polls` | X25 |
+| `tgm.scheduled` | C26 |
+| `tgm.invite` | N30 |
+| `tgm.joinleave` | N29/D09 |
+| `tgm.calls` | P09 |
+| `tgm.stories` | P07/P08 |
+| `tgm.language` | X26 |
+| `tgm.notifications` | P13/P14/X04 |
+| `tgm.shortcuts` | S21 |
+| `tgm.gsearch` | N12 |
+| `tgm.searchfilters` | N14/N15 |
+| `tgm.jump` | D06/D07 |
+| `tgm.saveas` | M05/M11 |
+| `tgm.service` | C30 |
+| `tgm.readall` | N05/X07 |
+| `tgm.gifspeed` | M09 |
+| `tgm.tails` | C09 |
+| `doc.parity.stale` | Documentation correction queue |
+| `doc.parity.counts` | Documentation correction queue |
+
+## Verified progress since the initial pass (2026-12-25)
+
+- D02 #714: actual English/Arabic Chromium and 20k sparse model passed on 0380754f + proof-only 2709fe7d ([job 160008764872](https://github.com/Bilalmesk/uno/actions/runs/51758770836/job/160008764872)); original predicate red lost real allowed rows. Product build 51758668235 25/5. Independent review/merge pending.
+- P01 #718: evaluator only a9e46dd9 + proof-only 18e0d613 ([job 160013519171](https://github.com/Bilalmesk/uno/actions/runs/51760244210/job/160013519171)), race/vet/format and wrong-peer/incomplete/program-bound red controls passed. 250-row × 32 literal rules bench 0.152–0.166 ms/window, no measured allocations on runner, not general regex/UI throughput. No visible filter control until authorized local storage/scoped projection/renderer integration.
+- D10 #707 original transaction fault fixed at 27f983d9, proof-only 941761af ([job 160011820672](https://github.com/Bilalmesk/uno/actions/runs/51759718726/job/160011820672)); new timestamp and timed pin secondary cases intentionally red and sent to current writer. Do not clear until independently fixed.
+- D09 #708 current base a04c20ac 25/5 and actual tri-state red/green job159999302393, awaiting independent review; metadata-only, no ordered capability/composer integration.
+- X22 b21 #719 claimed by Instinct, b01 streamer half likewise. Keep file claims current before any edit. No activation/release clearance implied.
+

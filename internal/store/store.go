@@ -59,6 +59,9 @@ type Peer struct {
 	// Without it a row that simply did not include the photo cannot be told
 	// from a person who removed theirs, and the old avatar stays drawn.
 	PhotoKnown bool `json:"-"`
+	// CanPost says whether this account may send here. Unknown draws the
+	// composer; only a known "no" takes it away.
+	CanPost CanPost `json:"can_post,omitempty"`
 }
 
 // Dialog is one row in the chat list.
@@ -439,6 +442,9 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "peers", "can_post", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -684,8 +690,8 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request, can_post)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -710,10 +716,13 @@ ON CONFLICT(key) DO UPDATE SET
   is_deleted  = excluded.is_deleted,
   is_creator  = excluded.is_creator,
   join_request = excluded.join_request,
+  -- A later object without rights must not clear an answer already known: the
+  -- dialog list sends channels with no rights, and it arrives after the open.
+  can_post    = CASE WHEN excluded.can_post != '' THEN excluded.can_post ELSE peers.can_post END,
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
+		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest), string(p.CanPost))
 	if err != nil {
 		return false, err
 	}
@@ -726,17 +735,19 @@ func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }
 
-const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request"
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request, can_post"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
 	var bot, self, verified, group, deleted, creator, joinRequest int
+	var canPost string
 	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
-		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest); err != nil {
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest, &canPost); err != nil {
 		return Peer{}, err
 	}
 	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1
 	p.Creator, p.JoinRequest = creator == 1, joinRequest == 1
+	p.CanPost = CanPost(canPost)
 	return p, nil
 }
 

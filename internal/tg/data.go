@@ -214,6 +214,10 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Group:       c.Megagroup,
 		Creator:     c.Creator,
 		JoinRequest: c.JoinRequest,
+		// Whether this account may send here, from the rights this object
+		// carries. An object that carries none answers unknown, and unknown
+		// keeps the composer.
+		CanPost: canPostFrom(c, time.Now()),
 	}
 	switch ph := c.Photo.(type) {
 	case *tg.ChatPhoto:

@@ -1,0 +1,62 @@
+name: Proxy policy restoration proof (proof only)
+on:
+  push:
+    branches: [dot/proxy-storage-fail-closed-proof]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proxy-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Confirm candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = "1d7755b7c344202f15b6931c735126287ab6d75f"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/proxy-storage-fail-closed-proof.yml"
+          test -z "$(gofmt -l internal/tg/proxy.go internal/tg/proxy_test.go internal/store/kv_checked.go internal/server/proxy_storage_test.go internal/server/server.go)"
+      - name: Verify storage, resolver, redacted events and routes
+        run: go test -race -count=1 -v ./internal/tg ./internal/server -run 'Proxy|ClientIsBuiltWithTheChosenProxy'
+      - name: Negative direct fallback and event credential controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp internal/tg/proxy.go "$RUNNER_TEMP/proxy.go"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("internal/tg/proxy.go")
+          s=p.read_text()
+          old="p, err := m.Proxy()\n\tif err != nil {\n\t\treturn nil, err"
+          assert s.count(old)==1
+          p.write_text(s.replace(old, old.replace("return nil, err", "return m.resolver, nil")))
+          PY
+          set +e
+          go test -race -count=1 -v ./internal/tg -run '^TestProxyUnreadableNeverFallsBackToDirect$' > "$RUNNER_TEMP/fallback.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/fallback.log"
+          test "$status" -ne 0
+          grep -F 'direct or other resolver was allowed' "$RUNNER_TEMP/fallback.log"
+          cp "$RUNNER_TEMP/proxy.go" internal/tg/proxy.go
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("internal/tg/proxy.go")
+          s=p.read_text()
+          old='\t\tevent.Secret = ""\n'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,""))
+          PY
+          set +e
+          go test -race -count=1 -v ./internal/tg -run '^TestProxyEventDoesNotBroadcastCredentials$' > "$RUNNER_TEMP/secret.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/secret.log"
+          test "$status" -ne 0
+          grep -F 'proxy event exposed credentials or lost its status' "$RUNNER_TEMP/secret.log"
+          cp "$RUNNER_TEMP/proxy.go" internal/tg/proxy.go
+          git diff --exit-code

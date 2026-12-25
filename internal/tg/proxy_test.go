@@ -281,3 +281,25 @@ func TestProxyEventDoesNotBroadcastCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyRepairStatusIsSpecificToAnUnreadableRecord(t *testing.T) {
+	m := &Manager{hub: NewHub()}
+	events, unsubscribe := m.hub.Subscribe()
+	defer unsubscribe()
+	for _, msg := range []string{"offline", ErrProxyUnavailable.Error()} {
+		m.setState(StateError, msg)
+		want := msg == ErrProxyUnavailable.Error()
+		if m.Status().ProxyRepair != want {
+			t.Fatal("wrong initial recovery pane")
+		}
+		select {
+		case ev := <-events:
+			status, ok := ev.Data.(Status)
+			if !ok || ev.Type != "state" || status.ProxyRepair != want {
+				t.Fatal("wrong recovery event")
+			}
+		default:
+			t.Fatal("missing state event")
+		}
+	}
+}

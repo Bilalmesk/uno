@@ -4196,6 +4196,14 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .effect-chip #effect-chip-emoji { font-size: 15px; line-height: 1; }
 
 /* Two buttons that act on the proxy form rather than on a single value. */
+#proxy-fields { display: contents; }
+.login:has(#proxy-repair:not([hidden])) { overflow-y: auto; align-items: start; padding: 14px; }
+.login:has(#proxy-repair:not([hidden])) .login-card { min-width: 0; padding: 18px; }
+#proxy-repair .setting-row { flex-wrap: wrap; gap: 6px; }
+#proxy-repair input:not([type="checkbox"]), #proxy-repair select { width: 100%; min-width: 0; }
+#proxy-repair input[type="checkbox"] { width: 22px; min-height: 22px; margin: 0; padding: 0; }
+#proxy-repair label { margin: 0; }
+#proxy-repair .settings-readout { overflow-wrap: anywhere; }
 .proxy-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 
 /* A narrow pane still needs a way to remove an effect chosen before resizing. */

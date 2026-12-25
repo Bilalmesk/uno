@@ -71,6 +71,10 @@
         <span class="step" data-step="ready">4</span>
       </div>
 
+      <section class="pane" id="proxy-repair" aria-labelledby="repair-title" hidden>
+        <h2 id="repair-title">Repair connection proxy</h2>
+      </section>
+
       <form id="form-api" class="pane" hidden>
         <h2>Connect your developer key</h2>
         <p class="hint">Telegram gives every third-party client its own API credentials. Create them once and
@@ -900,10 +904,11 @@
             <span id="client-spoof-state" class="settings-readout">…</span>
           </div>
           <h4 class="settings-card-title" id="settings-proxy">Connection proxy</h4>
+          <div id="proxy-fields">
           <p class="settings-note" id="proxy-intro">Route the Telegram connection through a proxy. Downloads, link previews and updates keep their own route. Takes effect the next time Uno connects.</p>
           <div class="setting-row">
             <div><label for="proxy-enabled"><strong>Use a proxy</strong></label><p id="proxy-enabled-note">Off connects directly.</p></div>
-            <input type="checkbox" id="proxy-enabled" aria-describedby="proxy-enabled-note" />
+            <input type="checkbox" id="proxy-enabled" aria-describedby="proxy-enabled-note" aria-describedby="proxy-enabled-note" />
           </div>
           <div class="setting-row">
             <div><label for="proxy-kind"><strong>Kind</strong></label><p id="proxy-kind-note">MTProxy is Telegram's own; SOCKS5 is the kind you usually already have.</p></div>
@@ -940,6 +945,7 @@
             </div>
           </div>
           <p class="settings-note" id="proxy-status" role="status"></p>
+          </div>
         </section>
 
         <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>

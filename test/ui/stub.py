@@ -655,6 +655,19 @@ STATS = {"typing": 0, "emoji_asked": {}}
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
 # two qualities of one episode, and one film.
 GHOST = {"hide_online": False, "hide_read": False, "hide_typing": False}
+# The client string and the connection proxy, with the same shape the core
+# serves them in. A proxy save is refused exactly where the core refuses one, so
+# a harness can see the switch go back rather than only the happy path.
+CLIENT_IDENTITY = {"as_android": False}
+PROXY = {"enabled": False, "kind": "mtproxy", "address": "", "secret": "", "username": "", "password": ""}
+# The send route already keeps every body it was asked to send; the debug route
+# below serves the last one, so a harness can prove the effect reached the wire
+# instead of only that a chip disappeared.
+EFFECTS = [
+    {"id": 5104841245755180586, "emoticon": "🔥", "premium_required": False},
+    {"id": 5107584321108051014, "emoticon": "🎉", "premium_required": False},
+    {"id": 5046509860389126442, "emoticon": "🎉", "premium_required": True},
+]
 KEEP = {"keep_deleted": False, "keep_edits": False}
 PREMIUM = {"enabled": False}
 # The media the core fetched. Clearing it answers with what it freed and leaves
@@ -1043,6 +1056,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                     out[doc] = {"error": "that custom emoji is not available"}
             return self._json({"emoji": out})
         if p == '/api/ghost': return self._json(GHOST)
+        if p == '/api/client-identity': return self._json(CLIENT_IDENTITY)
+        if p == '/api/proxy': return self._json(PROXY)
+        if p == '/api/effects': return self._json({"effects": EFFECTS})
+        if p == '/api/debug/last-send':
+            bodies = STATS.get("sent_bodies") or []
+            return self._json(bodies[-1] if bodies else {})
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
         if p == '/api/storage/media': return self._json(CACHED_MEDIA)
@@ -1333,6 +1352,24 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/keep':
             KEEP.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in KEEP})
             return self._json(KEEP)
+        if route == '/api/client-identity':
+            CLIENT_IDENTITY["as_android"] = bool(json.loads(raw or b'{}').get("as_android"))
+            return self._json(CLIENT_IDENTITY)
+        if route == '/api/proxy':
+            body = json.loads(raw or b'{}')
+            if body.get("enabled"):
+                addr = str(body.get("address") or "")
+                if ":" not in addr or not addr.rsplit(":", 1)[-1].isdigit():
+                    return self._json_error(400, "that proxy is not valid: write the address as host:port")
+                if body.get("kind", "mtproxy") == "mtproxy" and not str(body.get("secret") or ""):
+                    return self._json_error(400, "that proxy is not valid: an MTProxy needs its secret")
+            for k in PROXY:
+                if k in body:
+                    PROXY[k] = body[k]
+            PROXY["enabled"] = bool(body.get("enabled"))
+            return self._json(PROXY)
+        if route == '/api/proxy/test':
+            return self._json({"ok": True})
         if route == '/api/ghost':
             GHOST.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in GHOST})
             return self._json(GHOST)

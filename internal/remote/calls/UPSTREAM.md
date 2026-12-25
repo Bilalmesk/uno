@@ -25,8 +25,14 @@ Changes from that tag:
 - Existing virtual test transport remains host-only.
 - LocalICEGatheringComplete exposes only gathering completion for
   isolated product-path validation; it does not expose any addresses.
-- relay.go is Uno's own file, not an upstream one: the CI compare copies upstream
-  files and applies this patch, and it skips relay.go for that reason.
+- relay.go, relay_call_test.go and relay_only_test.go are Uno's own files, not
+  upstream ones: the CI compare copies upstream files and applies this patch, and
+  it skips them for that reason.
+- relay_call_test.go runs a real TURN server on loopback and connects two
+  relay-only Conn instances through it. Every other proof in this package is a
+  refusal or a negative, and a transport that refused every call would pass all
+  of them. pion/turn/v5 was already in the module graph through pion/webrtc; it
+  is a direct requirement because of this fixture.
 
 Do not update this copy silently when updating gotd. Review upstream changes,
 rerun the isolated product-path proof and migrate back to upstream when the

@@ -2051,6 +2051,9 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    touches the mouse. .msg-more already used the focus-within pattern for
    media messages; text messages now use the same one. */
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
+/* Returning from a dialog leaves its link focused. Keep the toolbar in
+   the tab order without intercepting clicks on the previous message. */
+.msg:not(:hover):has(.body a:focus) .msg-actions { opacity: 0; pointer-events: none; }
 /* The action pill sits on the bubble's top edge, and a divider's label sits on
    the line just above it: on the first unread message the two can land in the
    same place and the pill covers the label. The label is the thing that says

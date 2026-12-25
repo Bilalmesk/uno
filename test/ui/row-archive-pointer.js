@@ -2,15 +2,8 @@
 // It is out of the way until the row is hovered or focused, and it stays out for
 // good on a touch screen, where a finger cannot hover.
 //
-// The distinction that matters is the pointer, and a browser cannot be asked to
-// pretend here: Chrome ignores an emulated `hover` or `pointer` media feature
-// (Emulation.setEmulatedMedia leaves both at the launched value, measured), and a
-// headless browser always reports no hover because no mouse is attached. So the
-// mouse case is checked in the CSS itself - the rule that keeps the button out
-// on touch must require a coarse pointer as well as no hover, which is what a
-// window with a mouse and no hover fails - and the two states this browser can
-// actually be put in are measured: launched (no hover, no pointer) and emulated
-// touch (no hover, coarse pointer).
+// Headless Chrome can report a mouse on Windows and no pointer on Linux.
+// Both must leave the preview room at rest. Exercise touch separately.
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -27,9 +20,7 @@ const BUTTON = '.row [data-row-archive]';
   });
   const results = [];
   try {
-    // 1. A window with no hover at all and no finger either: a headless browser,
-    //    a webview launched without a mouse. This is where the button used to
-    //    sit beside every chat.
+    // 1. Desktop with or without hover support.
     {
       const page = await browser.newPage();
       page.setDefaultTimeout(7000);
@@ -37,30 +28,37 @@ const BUTTON = '.row [data-row-archive]';
       page.on('pageerror', err => errors.push(err.message));
       await page.goto(URL, { waitUntil: 'networkidle2' });
       await page.waitForSelector(BUTTON);
-      const seen = await page.evaluate(() => ({
-        hover: matchMedia('(hover: none)').matches,
-        coarse: matchMedia('(pointer: coarse)').matches,
-      }));
-      assert.equal(seen.hover, true, 'this browser no longer reports no hover, so case 1 is not the case it was written for');
-      assert.equal(seen.coarse, false, 'this browser now reports a coarse pointer, so case 1 is not the case it was written for');
+      assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), false,
+        'the desktop case needs a non-touch pointer');
+      const preview = () => page.$eval(BUTTON, button => {
+        const row = button.closest('.row');
+        const rect = selector => row.querySelector(selector).getBoundingClientRect();
+        return { width: rect('.row-preview').width, dateBottom: rect('.row-time').bottom,
+          previewTop: rect('.row-preview').top, height: row.offsetHeight };
+      });
+      const idle = await preview();
+      assert.ok(idle.dateBottom <= idle.previewTop, 'the date leaves the second line for the preview');
       const rest = await page.evaluate((sel) => getComputedStyle(document.querySelector(sel)).opacity, BUTTON);
-      assert.equal(Number(rest), 0, `no hover and no finger: the button sits at opacity ${rest} before the row is touched`);
+      assert.equal(Number(rest), 0, `desktop: the button sits at opacity ${rest} before the row is touched`);
 
       const row = await page.$('.row');
       const box = await row.boundingBox();
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await new Promise(r => setTimeout(r, 250));
       const hovered = await page.evaluate((sel) => getComputedStyle(document.querySelector(sel)).opacity, BUTTON);
-      assert.equal(Number(hovered), 1, `no hover and no finger: the button sits at opacity ${hovered} on a hovered row`);
+      assert.equal(Number(hovered), 1, `desktop: the button sits at opacity ${hovered} on a hovered row`);
 
       await page.mouse.move(0, 0);
       await page.evaluate((sel) => document.querySelector(sel).focus(), BUTTON);
       await new Promise(r => setTimeout(r, 250));
       const focused = await page.evaluate((sel) => getComputedStyle(document.querySelector(sel)).opacity, BUTTON);
-      assert.equal(Number(focused), 1, 'no hover and no finger: the button is invisible when it has keyboard focus');
+      assert.equal(Number(focused), 1, 'desktop: the button is invisible when it has keyboard focus');
 
-      assert.deepEqual(errors, [], 'no hover and no finger: page errors');
-      results.push('a window with no hover keeps it out of the way');
+      assert.deepEqual(errors, [], 'desktop: page errors');
+      const active = await preview();
+      assert.ok(active.width < idle.width, 'a hidden archive button reserves no preview space');
+      assert.equal(active.height, idle.height, 'showing the archive button does not move other rows');
+      results.push('desktop hover and focus expose the action without shifting the list');
       await page.close();
     }
 

@@ -12,6 +12,8 @@
 <link rel="stylesheet" href="/app.css" />
 <link rel="stylesheet" href="/window-close.css" />
 <link rel="stylesheet" href="/shared-media.css" />
+<link rel="stylesheet" href="/translate.css" />
+<link rel="stylesheet" href="/message-shot.css" />
 <link rel="stylesheet" href="/shell-layout.css" />
   <!-- The scripts are deferred and in the head so the browser starts fetching
        them while it is still parsing the page, and runs them in this order once
@@ -19,6 +21,8 @@
        and the first painted chat list waited for the round trip. Order is the
        dependency order and does not change. -->
   <script src="/shared-media.js" defer></script>
+  <script src="/translate.js" defer></script>
+  <script src="/message-shot.js" defer></script>
   <script src="/window-close.js" defer></script>
   <script src="/updates.js" defer></script>
   <script src="/app.js" defer></script>
@@ -146,6 +150,12 @@
       </div>
       <div class="folder-list" id="folders" role="group" aria-label="Chat folders"></div>
       <div class="sidebar-spacer"></div>
+      <!-- The same setting Appearance has, reachable without opening Settings.
+           A switch, not a button that looks like one: it reports its state. -->
+      <button class="sidebar-row sidebar-streamer" id="sidebar-streamer" type="button" role="switch" aria-checked="false" title="Streamer mode" aria-label="Streamer mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
+        <span class="sidebar-label">Streamer mode</span>
+      </button>
       <button class="sidebar-row sidebar-settings" id="btn-settings" type="button" title="Settings" aria-haspopup="dialog" aria-controls="settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 3-.6 2.3-1.7 1-2.3-.6-2 3.5 1.7 1.7v2.2l-1.7 1.7 2 3.5 2.3-.6 1.7 1 .6 2.3h4.2l.6-2.3 1.7-1 2.3.6 2-3.5-1.7-1.7v-2.2l1.7-1.7-2-3.5-2.3.6-1.7-1-.6-2.3z"/><circle cx="11.5" cy="12" r="3.2"/></svg>
         <span class="sidebar-label">Settings</span>
@@ -311,6 +321,14 @@
             <bdi class="jump-count" id="jump-count" hidden></bdi>
           </button>
           </div>
+          <div class="reply-bar" id="edit-bar" hidden>
+            <span id="edit-text">Editing message</span>
+            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+          </div>
+          <div class="reply-bar" id="reply-bar" hidden>
+            <span id="reply-text"></span>
+            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+          </div>
           <div class="composer-pill">
           <button type="button" class="icon-btn composer-tool" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
@@ -331,6 +349,10 @@
           <button type="button" class="icon-btn composer-tool" id="btn-sticker" aria-controls="sticker-pop" aria-expanded="false" title="Stickers" aria-label="Stickers">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7.6L14.6 20H6a2 2 0 0 1-2-2z"/><path d="M20 13.6h-3.9A1.5 1.5 0 0 0 14.6 15v5"/></svg>
           </button>
+          <button type="button" class="icon-btn composer-tool" id="btn-effect" aria-controls="effect-pop" aria-expanded="false" title="Message effect" aria-label="Message effect">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M6 6l2.4 2.4M15.6 15.6 18 18M18 6l-2.4 2.4M8.4 15.6 6 18"/></svg>
+          </button>
+          <button type="button" class="effect-chip" id="effect-chip" hidden title="Remove the effect" aria-label="Remove the effect"><span id="effect-chip-emoji" aria-hidden="true"></span><span id="effect-chip-label">Effect</span></button>
           </div>
           <div class="attach-menu" id="attach-menu" role="menu" aria-label="Attach" hidden>
             <button type="button" role="menuitem" id="btn-attach" data-attach="media">
@@ -353,15 +375,14 @@
           </div>
           <input type="file" id="file" hidden />
           <input type="file" id="audio-file" accept="audio/*" hidden />
-          <div class="reply-bar" id="edit-bar" hidden>
-            <span id="edit-text">Editing message</span>
-            <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-          </div>
-          <div class="reply-bar" id="reply-bar" hidden>
-            <span id="reply-text"></span>
-            <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
-          </div>
           <div class="shortcode-pop" id="shortcode-pop" role="listbox" aria-label="Emoji" hidden></div>
+          <div class="emoji-pop effect-pop" id="effect-pop" tabindex="-1" role="dialog" aria-label="Message effect" hidden>
+            <div class="emoji-head">
+              <strong id="effect-pop-title">Message effect</strong>
+            </div>
+            <div class="emoji-body" id="effect-body" role="tabpanel" tabindex="-1"></div>
+            <div class="emoji-foot" id="effect-foot"></div>
+          </div>
           <div class="emoji-pop" id="emoji-pop" tabindex="-1" role="dialog" aria-label="Emoji" hidden>
             <div class="emoji-head">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
@@ -388,6 +409,9 @@
           <div class="sel-actions">
             <button type="button" data-sel="forward" aria-label="Forward" title="Forward" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 6 6-6 6v-4c-4.5 0-7 1.5-10 5 1-5.5 4.5-9 10-9z"/></svg><span>Forward</span>
+            </button>
+            <button type="button" data-sel="shot" aria-label="Message shot" title="Message shot" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4.4-4.4 3 3L16 12l3 3"/></svg><span>Message shot</span>
             </button>
             <button type="button" data-sel="copy" aria-label="Copy" title="Copy" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><span>Copy</span>
@@ -422,6 +446,47 @@
       </aside>
     </section>
   </main>
+
+  <!-- The message shot: the chosen messages drawn as one picture. The canvas is
+       the picture itself rather than a picture of it, so what is copied or saved
+       is exactly what the preview shows. -->
+  <div id="message-shot" role="dialog" aria-modal="true" aria-labelledby="message-shot-title" hidden>
+    <div class="mshot-card">
+      <header class="mshot-head">
+        <h2 id="message-shot-title">Message shot</h2>
+        <button type="button" class="mshot-close" id="message-shot-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="mshot-preview" id="message-shot-preview">
+        <canvas id="message-shot-canvas" role="img"></canvas>
+      </div>
+      <details class="mshot-prefs" id="message-shot-prefs">
+        <summary>Shot options</summary>
+        <div class="mshot-options">
+          <label><input type="checkbox" data-shot-option="background" /> Background</label>
+          <label><input type="checkbox" data-shot-option="date" /> Date</label>
+          <label><input type="checkbox" data-shot-option="reactions" /> Reactions</label>
+          <label><input type="checkbox" data-shot-option="header" /> Chat header</label>
+          <label><input type="checkbox" data-shot-option="colourful" /> Colourful replies</label>
+          <label><input type="checkbox" data-shot-option="spoilers" /> Reveal spoilers</label>
+          <label>Theme
+            <select data-shot-theme>
+              <option value="app">App theme</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+              <option value="custom">Custom accent</option>
+            </select>
+          </label>
+          <label>Accent colour <input type="color" data-shot-accent value="#8774e1" /></label>
+        </div>
+      </details>
+      <footer class="mshot-actions">
+        <button type="button" class="secondary" id="message-shot-copy">Copy</button>
+        <button type="button" id="message-shot-save">Save</button>
+      </footer>
+    </div>
+  </div>
 
   <div class="chat-row-menu" id="surface-menu" role="menu" aria-label="Actions" hidden></div>
   <div class="chat-row-menu" id="chat-row-menu" role="menu" aria-label="Chat actions" hidden>
@@ -630,6 +695,27 @@
         </div>
           <div class="setting-row">
             <div>
+              <label for="message-seconds"><strong>Show message seconds</strong></label>
+              <p id="message-seconds-note">Print the time on every message to the second, on this device only.</p>
+            </div>
+            <input type="checkbox" id="message-seconds" aria-describedby="message-seconds-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="filter-zalgo"><strong>Filter stacked marks</strong></label>
+              <p id="filter-zalgo-note">Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.</p>
+            </div>
+            <input type="checkbox" id="filter-zalgo" aria-describedby="filter-zalgo-note" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <label for="no-stories"><strong>Disable stories</strong></label>
+              <p id="no-stories-note">Remove the story shelf and the viewer on this device. Nothing changes on Telegram.</p>
+            </div>
+            <input type="checkbox" id="no-stories" aria-describedby="no-stories-note" />
+          </div>
+          <div class="setting-row">
+            <div>
               <label for="show-peer-id"><strong>Show peer ID in profile</strong></label>
               <p id="show-peer-id-note">Show the chat's numeric Telegram ID at the bottom of its profile on this device. Useful when reporting a bug; off by default.</p>
             </div>
@@ -651,27 +737,6 @@
               <p id="message-size-note">Size of message text on this device only. <output id="message-size-value" for="message-size">15</output> px</p>
             </div>
             <input type="range" id="message-size" min="13" max="18" step="1" value="15" aria-describedby="message-size-note" />
-          </div>
-          <div class="setting-row">
-            <div>
-              <label for="message-seconds"><strong>Show message seconds</strong></label>
-              <p id="message-seconds-note">Print the time on every message to the second, on this device only.</p>
-            </div>
-            <input type="checkbox" id="message-seconds" aria-describedby="message-seconds-note" />
-          </div>
-          <div class="setting-row">
-            <div>
-              <label for="filter-zalgo"><strong>Filter stacked marks</strong></label>
-              <p id="filter-zalgo-note">Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.</p>
-            </div>
-            <input type="checkbox" id="filter-zalgo" aria-describedby="filter-zalgo-note" />
-          </div>
-          <div class="setting-row">
-            <div>
-              <label for="no-stories"><strong>Disable stories</strong></label>
-              <p id="no-stories-note">Remove the story shelf and the viewer on this device. Nothing changes on Telegram.</p>
-            </div>
-            <input type="checkbox" id="no-stories" aria-describedby="no-stories-note" />
           </div>
         </section>
         <!-- Storage shows what this device is holding, counted from what the
@@ -843,6 +908,59 @@
           <div class="setting-row">
             <div><label><strong>Diagnostics</strong></label><p id="advanced-copy-hint">A support report is on the Updates and about page, where you read it before copying it.</p></div>
           </div>
+          <h4 class="settings-card-title" id="settings-identity">Client identity</h4>
+          <div class="setting-row">
+            <div>
+              <label for="client-spoof"><strong>Spoof client as Android</strong></label>
+              <p id="client-spoof-note">What Telegram is told about this app when it connects. Off, it is told Uno. On, the device list shows an Android client instead, and nothing else about the account changes. Takes effect the next time Uno connects.</p>
+            </div>
+            <input type="checkbox" id="client-spoof" aria-describedby="client-spoof-note" />
+          </div>
+          <div class="setting-row">
+            <div><label><strong>In use</strong></label><p id="client-spoof-state-note">What the next connection will report.</p></div>
+            <span id="client-spoof-state" class="settings-readout">…</span>
+          </div>
+          <h4 class="settings-card-title" id="settings-proxy">Connection proxy</h4>
+          <p class="settings-note" id="proxy-intro">Route the Telegram connection through a proxy. Downloads, link previews and updates keep their own route. Takes effect the next time Uno connects.</p>
+          <div class="setting-row">
+            <div><label for="proxy-enabled"><strong>Use a proxy</strong></label><p id="proxy-enabled-note">Off connects directly.</p></div>
+            <input type="checkbox" id="proxy-enabled" aria-describedby="proxy-enabled-note" />
+          </div>
+          <div class="setting-row">
+            <div><label for="proxy-kind"><strong>Kind</strong></label><p id="proxy-kind-note">MTProxy is Telegram's own; SOCKS5 is the kind you usually already have.</p></div>
+            <select id="proxy-kind">
+              <option value="mtproxy">MTProxy</option>
+              <option value="socks5">SOCKS5</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div><label for="proxy-address"><strong>Address</strong></label><p id="proxy-address-note">Host and port, like proxy.example:443.</p></div>
+            <input type="text" id="proxy-address" autocomplete="off" spellcheck="false" aria-describedby="proxy-address-note" />
+          </div>
+          <div class="setting-row" id="proxy-secret-row">
+            <div><label for="proxy-secret"><strong>Secret</strong></label><p id="proxy-secret-note">The secret from the proxy link, in base64 or hex.</p></div>
+            <input type="password" id="proxy-secret" autocomplete="off" aria-describedby="proxy-secret-note" />
+          </div>
+          <div class="setting-row" id="proxy-username-row" hidden>
+            <div><label for="proxy-username"><strong>Username</strong></label><p id="proxy-username-note">Only if the proxy asks for one.</p></div>
+            <input type="text" id="proxy-username" autocomplete="off" aria-describedby="proxy-username-note" />
+          </div>
+          <div class="setting-row" id="proxy-password-row" hidden>
+            <div><label for="proxy-password"><strong>Password</strong></label><p id="proxy-password-note">Goes with the username.</p></div>
+            <input type="password" id="proxy-password" autocomplete="off" aria-describedby="proxy-password-note" />
+          </div>
+          <div class="setting-row">
+            <div><label><strong>Proxy state</strong></label><p id="proxy-state-note">What the next connection will use.</p></div>
+            <span id="proxy-state" class="settings-readout">…</span>
+          </div>
+          <div class="setting-row">
+            <div><label><strong>Save or test</strong></label><p id="proxy-actions-note">Saving keeps the fields; testing only checks that the address answers.</p></div>
+            <div class="proxy-actions">
+              <button type="button" id="proxy-save">Save proxy</button>
+              <button type="button" id="proxy-test">Test address</button>
+            </div>
+          </div>
+          <p class="settings-note" id="proxy-status" role="status"></p>
         </section>
 
         <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>

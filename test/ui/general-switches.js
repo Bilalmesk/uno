@@ -51,6 +51,16 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   // Both survive a reload, and so does the drawing.
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg');
+  const safe = await page.evaluate(() => {
+    const marks = '\u0301'.repeat(8);
+    const text = 'A' + marks + 'link';
+    const url = 'https://example.org/' + marks;
+    const m = { text, entities: JSON.stringify([{ t: 'texturl', o: 9, l: 4, u: url }]) };
+    const html = renderText(m);
+    const link = new DOMParser().parseFromString(html, 'text/html').querySelector('a');
+    return m.text === text && link?.textContent === 'link' && decodeURI(link.href).endsWith(marks);
+  });
+  check('filter preserves entity offsets and the entire link destination', safe);
   const kept = await page.evaluate(() => ({
     seconds: document.documentElement.hasAttribute('data-message-seconds'),
     zalgo: document.documentElement.hasAttribute('data-filter-zalgo'),

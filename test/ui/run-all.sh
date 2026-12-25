@@ -427,6 +427,9 @@ run node test/ui/scrollbars.js http://127.0.0.1:8909/#peer=user:1
 # Streamer mode: a local Appearance toggle that blurs names, avatars and times
 # on this device only, remembered per profile, nothing sent to Telegram.
 run node test/ui/streamer-mode.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/client-identity.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/proxy-settings.js http://127.0.0.1:8909/#peer=user:1
+run node test/ui/message-effect.js http://127.0.0.1:8909/#peer=user:1
 run node test/ui/message-width.js http://127.0.0.1:8909/#peer=user:1
 # Message typography: a local bubble typeface and text size (13-18 px), code
 # keeps its monospace face, the composer and chat list are untouched.
@@ -575,6 +578,14 @@ run node test/ui/theme-migration.js
 # Self-contained: spoilers and the "edited" marker, checked across a real
 # re-render caused by a live arrival.
 run node test/ui/message-appearance.js
+# Self-contained: the translator. Telegram's own service is the free one, so the
+# harness drives the action, the words replaced in place, the way back, the
+# language a chat keeps, and the refusal the core sends.
+run node test/ui/translate.js
+# Self-contained: the message shot. The action, the window, every option and
+# every theme, read back from the canvas the window is showing rather than
+# from a flag, because the canvas is the picture that gets sent.
+run node test/ui/message-shot.js
 run node test/ui/message-actions-keyboard.js
 run node test/ui/message-tools.js
 # Self-contained: emoji shortcodes in the composer, including the three colons
@@ -683,15 +694,20 @@ run node test/ui/tab-unread-counts.js
 # Self-contained: an album read as one post, timed once, sized, and a mixed
 # album labelled as what it actually contains.
 run node test/ui/albums.js
+# Message seconds and the stacked-mark filter, both reaching the drawing.
+start_fixture 8960 || exit 1
+run node test/ui/general-switches.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
 # Dice messages: a number wearing an animation. The stub serves real dice
 # values, and the card must show the game's face and the number it landed on.
 start_fixture 8943 app-dice || exit 1
 run node test/ui/dice-values.js http://127.0.0.1:8943/#peer=user:1
 stop_fixture
 
-# Message seconds and the stacked-mark filter, both reaching the drawing.
+# Streamer mode is one setting with three doors, and the sidebar switch reports its own state.
 start_fixture 8960 || exit 1
-run node test/ui/general-switches.js http://127.0.0.1:8960/#peer=user:1
+run node test/ui/sidebar-streamer.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

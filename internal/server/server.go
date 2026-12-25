@@ -150,6 +150,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/client-identity", s.handleClientIdentityGet)
 	s.mux.HandleFunc("POST /api/client-identity", s.handleClientIdentitySet)
 	s.mux.HandleFunc("GET /api/effects", s.handleEffects)
+	s.mux.HandleFunc("GET /api/auto-download", s.handleAutoDownloadGet)
+	s.mux.HandleFunc("POST /api/auto-download", s.handleAutoDownloadSet)
 	s.mux.HandleFunc("GET /api/proxy", s.handleProxyGet)
 	s.mux.HandleFunc("POST /api/proxy", s.handleProxySet)
 	s.mux.HandleFunc("POST /api/proxy/test", s.handleProxyTest)
@@ -2208,6 +2210,28 @@ func (s *Server) handleEffects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"effects": effects})
+}
+
+// handleAutoDownloadGet reports what Uno fetches without being asked.
+func (s *Server) handleAutoDownloadGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.AutoDownload())
+}
+
+func (s *Server) handleAutoDownloadSet(w http.ResponseWriter, r *http.Request) {
+	var req tg.AutoDownloadRules
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.mgr.SetAutoDownload(req); err != nil {
+		if errors.Is(err, tg.ErrAutoDownloadInvalid) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.AutoDownload())
 }
 
 // handleProxyGet reports the stored proxy. The page is served over the core's

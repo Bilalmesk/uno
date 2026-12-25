@@ -599,6 +599,7 @@ const AR = {
   'Any time': 'أي وقت', 'Last 7 days': 'آخر 7 أيام', 'Last 30 days': 'آخر 30 يومًا',
   'Unknown sender': 'مرسل غير معروف', 'No cached message matches those filters.': 'لا توجد رسالة مخزّنة تطابق هذه المرشّحات.',
   'From': 'من', 'User': 'مستخدم', 'Channel': 'قناة', 'Chat': 'محادثة',
+  'private chat': 'محادثة خاصة', 'channel': 'قناة', 'group': 'مجموعة',
   'Chat actions': 'إجراءات المحادثة',
   'Jump to the beginning': 'الانتقال إلى البداية',
   'Stopped at the oldest message loaded so far. Reload the chat to fetch older history.': 'توقّف عند أقدم رسالة محمّلة حتى الآن. أعد تحميل المحادثة لجلب السجل الأقدم.', 'Open chat': 'فتح المحادثة',
@@ -3634,10 +3635,14 @@ function renderDialogs() {
     changed.push({ item, html: `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1"${menuAttrs}>
       ${d.peer.key === savedMessagesKey() ? savedChatAvatarHTML() : avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
+        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}
+          <span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}</span>
+        </div>
+        <div class="row-bottom">
+          <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
+          ${badge}${archiveBtn}
+        </div>
       </div>
-      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>` });
   }
   if (!reuse) {
@@ -6886,10 +6891,10 @@ function peerSubtitle(peer) {
   if (peer.kind === 'user') {
     const st = statusLabel(peer);
     if (st) return st;
-    return peer.username ? '@' + peer.username : (peer.phone || 'private chat');
+    return peer.username ? '@' + peer.username : (peer.phone || t('private chat'));
   }
-  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : 'channel';
-  return 'group';
+  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : t('channel');
+  return t('group');
 }
 
 function paintOutgoingCallControls(peer) {
@@ -8995,7 +9000,7 @@ function deletedMarkIcon() {
     + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
 }
 
-function bubbleContent(m) {
+function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   let html = '';
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
@@ -9148,7 +9153,7 @@ function bubbleContent(m) {
   }
   if (cinemaPhoto) html += '</div></div></div>';
   html += after;
-  if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
+  if (!timeOverlaid && !keyboard) html += bubbleTime(m);
   return html;
 }
 
@@ -10487,12 +10492,12 @@ function messageMarkup(m, ctx) {
         ${m.hidden ? `<span class="hidden-here-label">${esc(t('Hidden on this device'))}</span>` : ''}
         ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
-        ${bubbleContent(m)}
+        ${bubbleContent(m, keyboard)}
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
-        ${keyboard ? bubbleTime(m) : ''}
-        ${inlineKeyboardHTML(m)}
+        ${keyboard && m.media_kind !== 'photo' ? bubbleTime(m) : ''}
+        ${keyboard}
         ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
           ${msgActionButton('react', 'Add a reaction')}
           ${msgActionButton('reply', 'Reply')}
@@ -10675,7 +10680,7 @@ function appendDOM(msgs) {
   // reach the one just before them, or they belong to rows it has dropped.
   if (!msgs.length || state.memTo < state.messages.length - msgs.length) return false;
   const box = messageBox();
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const atBottom = nearHistoryEnd(box);
   const ctx = state.msgCtx || newMsgCtx();
   ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
@@ -10869,28 +10874,24 @@ function dropLastRow(id) {
   return true;
 }
 
-// The jump button belongs to the list, so it sits just above whatever is
-// actually below the list: a composer of any height, the join bar, the bot
-// Start card, or nothing at all. A fixed offset cannot know that, so a grown
-// composer covered the button and a hidden one let it float down over the bar
-// underneath - which is the button the reader saw near the profile bar.
-// Back to latest sits in the composer's own flow, so it no longer needs to be
-// positioned over the history. What it does need is the count of what is waiting
-// below it: the unread the chat row still carries for this conversation.
+// Mirror the conversation's unread count. A mention is a separate badge.
 function paintJumpCount() {
   const count = $('#jump-count');
   if (!count) return;
   const key = state.active;
   const row = key ? document.querySelector(`#chatlist .row[data-peer="${key.replace(/"/g, '')}"]`) : null;
-  const badge = row ? row.querySelector('.badge') : null;
+  const badge = row?.querySelector('.badge:not(.mention)');
   const text = badge ? badge.textContent.trim() : '';
   if (!text) { count.hidden = true; count.textContent = ''; return; }
   count.hidden = false;
   count.textContent = text;
 }
 
-function paintJumpOffset() {
-  paintJumpCount();
+// Use the same edge for paging and for the way back to the latest message.
+// The tighter 60px tolerance in renderMessages preserves the reader's anchor.
+const HISTORY_EDGE = 160;
+function nearHistoryEnd(box) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight < HISTORY_EDGE;
 }
 
 // The bubble says one thing: the newest message is not on screen. A landing
@@ -10903,14 +10904,14 @@ function jumpShouldShow() {
   if (!box) return false;
   if (box.querySelector('#chat-retry')) return true;
   if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) return true;
-  return box.scrollHeight - box.scrollTop - box.clientHeight >= 160;
+  return state.memTo < state.messages.length || !nearHistoryEnd(box);
 }
 
 function paintJumpVisibility() {
   const jump = $('#jump');
   if (!jump) return;
   jump.hidden = !jumpShouldShow();
-  if (!jump.hidden) paintJumpOffset();
+  if (!jump.hidden) paintJumpCount();
 }
 
 function scrollToLatest() {
@@ -10959,7 +10960,7 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   $('#search-latest').hidden = !!unreadJump || !!linkedPost;
   paintContextStrip();
   paintChannelFinalRead();
-  paintJumpOffset();
+  paintJumpCount();
 }
 
 function linkedPostCurrent(view) {
@@ -11811,7 +11812,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       // exactly where the bubble would otherwise stay hidden.
       if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) {
         $('#jump').hidden = false;
-        paintJumpOffset();
+        paintJumpCount();
       }
     }
     return false;
@@ -12046,7 +12047,7 @@ async function loadNewer() {
     applyPageReplies(key, data);
     if (newer.length) {
       const box = $('#messages');
-      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+      const atBottom = nearHistoryEnd(box);
       state.messages = state.messages.concat(newer);
       pruneReplyPreviews(scope, state.messages);
       appendDOM(newer);
@@ -12084,7 +12085,7 @@ function appendMessage(msg, edited = false) {
     $('#bot-intro')?.remove();
   }
   const box = $('#messages');
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const atBottom = nearHistoryEnd(box);
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
@@ -12104,10 +12105,10 @@ function appendMessage(msg, edited = false) {
       state.messages.push(msg);
       // The window is not at the newest message when the reader is up in the
       // history: the bubble is drawn when they come back down to it.
-      appendDOM([msg]);
+      if (appendDOM([msg]) && atBottom && !jumpingHistory) box.scrollTop = box.scrollHeight;
     }
   }
-  if (!atBottom) { $('#jump').hidden = false; paintJumpOffset(); }
+  if (!atBottom || state.memTo < state.messages.length) paintJumpVisibility();
 }
 
 /* ---------- first conversation with a bot ---------- */
@@ -20205,12 +20206,12 @@ function bindApp() {
       composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
     }
     renderComposerMirror();
-    paintJumpOffset();
+    paintJumpCount();
   });
   // The textarea also grows by itself when a line wraps or the draft gets a
   // line longer; watching its box covers that, the window and the pane alike.
   if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => { renderComposerMirror(); paintJumpOffset(); }).observe(composer);
+    new ResizeObserver(() => { renderComposerMirror(); paintJumpCount(); }).observe(composer);
   }
   // A click on the list must not take focus out of the composer first, or the
   // caret is gone by the time the click lands.
@@ -20659,13 +20660,12 @@ function bindApp() {
       $('#jump').hidden = true; scanVisibleUnread(); return;
     }
     const box = $('#messages');
-    if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
-    if (box.scrollTop < 120) loadOlder();
+    if (box.scrollTop < HISTORY_EDGE) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.
     // Explicit Latest uses its own bounded render below.
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
+    if (state.memTo < state.messages.length && nearHistoryEnd(box)) {
       const anchors = visibleMessageAnchors(box);
       appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
       restoreMessageAnchor(box, anchors);
@@ -20679,19 +20679,25 @@ function bindApp() {
     // paintJumpVisibility, which asks jumpShouldShow() rather than the scroll
     // position alone.
     const memoryEnd = state.memTo >= state.messages.length;
-    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
+    if (memoryEnd && nearHistoryEnd(box)) void loadNewer();
     paintJumpVisibility();
     scanVisibleUnread();
   });
-  // The list ends at the composer's top edge, so it is told how tall the
-  // composer is: its own bottom padding is that height plus the gap, and the
-  // padding is inside the scroller, so it paints nothing.
-  const composerEl = document.querySelector('.composer');
-  const messagesEl = $('#messages');
-  if (composerEl && messagesEl && typeof ResizeObserver === 'function') {
-    const setComposerSpace = () => messagesEl.style.setProperty('--composer-h', composerEl.offsetHeight + 'px');
-    new ResizeObserver(setComposerSpace).observe(composerEl);
-    setComposerSpace();
+  // Keep the last message visible when a draft grows or a reply opens. A
+  // reader scrolling history keeps their position, including an unread jump.
+  if (typeof ResizeObserver === 'function') {
+    let previousHeight = 0;
+    new ResizeObserver(() => {
+      const height = historyBox.clientHeight;
+      const shrink = previousHeight - height;
+      previousHeight = height;
+      if (!height || !state.active || state.searchTarget) return;
+      if (shrink > 0 && state.memTo >= state.messages.length &&
+          historyBox.scrollHeight - historyBox.scrollTop - height <= shrink + 1) {
+        historyBox.scrollTop = historyBox.scrollHeight;
+      }
+      paintJumpVisibility();
+    }).observe(historyBox);
   }
   $('#jump').addEventListener('click', () => {
     // Leaving an unread landing is an explicit exit to the newest messages, the

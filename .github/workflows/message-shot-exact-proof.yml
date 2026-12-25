@@ -1,0 +1,78 @@
+name: Message Shot exact source (proof only)
+on:
+  push:
+    branches: [dot33/message-shot-proof-76555100]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Exact real Chromium fixture, then missing-proof negative
+        run: |
+          test "$(git rev-parse HEAD^)" = "70733c50db05dcbc5e3d3890c46b393eb5e3b517"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/message-shot-exact-proof.yml"
+          node --check web/static/app.js
+          node --check web/static/message-shot.js
+          node --check test/ui/message-shot.js
+          timeout 180 node test/ui/message-shot.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("web/static/app.js")
+          s=p.read_text()
+          old="return intent.current() && /^[0-9a-f]{64}$/.test(body?.proof || '') ? body.proof : '';"
+          assert s.count(old)==1
+          p.write_text(s.replace(old, "return 'a'.repeat(64);"))
+          PY
+          if timeout 180 node test/ui/message-shot.js >/tmp/uno-shot-negative.log 2>&1; then cat /tmp/uno-shot-negative.log; exit 1; fi
+          cat /tmp/uno-shot-negative.log
+          grep 'FAIL  refused row 906 never reaches canvas' /tmp/uno-shot-negative.log
+          git checkout -- web/static/app.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("web/static/app.js")
+          s=p.read_text()
+          old="  retireMessageShot();\n  $('#boot').hidden = false;"
+          assert s.count(old)==1
+          s=s.replace(old, "  $('#boot').hidden = false;")
+          old="!accountView.changing && !state.coreExit &&\n    $('#app')?.hidden === false && state.status"
+          assert s.count(old)==1
+          p.write_text(s.replace(old, "!accountView.changing && state.status"))
+          PY
+          if timeout 180 node test/ui/message-shot.js >/tmp/uno-shot-exit-negative.log 2>&1; then cat /tmp/uno-shot-exit-negative.log; exit 1; fi
+          cat /tmp/uno-shot-exit-negative.log
+          grep 'FAIL  core-exit save late allowed proof passes no output' /tmp/uno-shot-exit-negative.log
+          grep 'FAIL  core-exit copy late allowed proof passes no output' /tmp/uno-shot-exit-negative.log
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact proof and route race tests, then identity negative
+        run: |
+          test "$(git rev-parse HEAD^)" = "70733c50db05dcbc5e3d3890c46b393eb5e3b517"
+          go test -race ./internal/tg ./internal/server -run 'TestShot' -count=1 -v
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("internal/tg/message_shot.go")
+          s=p.read_text()
+          old="|| identity != expected[msg.ID]"
+          assert s.count(old)==1
+          p.write_text(s.replace(old, "|| identity.kind != expected[msg.ID].kind"))
+          PY
+          if go test -race ./internal/tg -run 'TestShotExactProofRefusesStaleOrProtectedSources/replaced-file$' -count=1 -v >/tmp/uno-shot-core-negative.log 2>&1; then cat /tmp/uno-shot-core-negative.log; exit 1; fi
+          cat /tmp/uno-shot-core-negative.log
+          grep 'refused proof=' /tmp/uno-shot-core-negative.log

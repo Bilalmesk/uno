@@ -41,9 +41,10 @@ type token struct {
 
 // Server is the loopback media server.
 type Server struct {
-	ln    net.Listener
-	host  string
-	fetch Fetcher
+	ln      net.Listener
+	host    string
+	fetch   Fetcher
+	acquire func() func()
 
 	mu       sync.Mutex
 	epoch    uint64
@@ -61,6 +62,12 @@ type fixture struct {
 
 // New starts the server on a loopback port chosen by the system.
 func New(fetch Fetcher) (*Server, error) {
+	return NewWithLease(fetch, nil)
+}
+
+// NewWithLease holds the cache across a fetch, opening the returned file,
+// and serving its last byte. The callback releases it on every exit path.
+func NewWithLease(fetch Fetcher, acquire func() func()) (*Server, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -69,6 +76,7 @@ func New(fetch Fetcher) (*Server, error) {
 		ln:       ln,
 		host:     ln.Addr().String(),
 		fetch:    fetch,
+		acquire:  acquire,
 		tokens:   map[string]token{},
 		byID:     map[string]string{},
 		fixtures: map[string]fixture{},
@@ -169,6 +177,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var err error
+		if s.acquire != nil {
+			defer s.acquire()()
+		}
 		path, mime, err = s.fetch(r.Context(), t.id)
 		if err != nil {
 			// The reason names a chat or a file, so it stays in the core's log

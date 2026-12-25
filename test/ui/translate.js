@@ -1,0 +1,271 @@
+// The translator: the menu action, the translation painted in place, the way
+// back, the language a chat remembers, and what happens when the core refuses.
+//
+// The provider list is part of the row: Telegram's own service is the free one
+// and the only one wired, so the harness checks that the others are named and
+// disabled rather than quietly missing.
+//
+//   node test/ui/translate.js
+//
+// Self-contained: it serves web/static itself and answers /api/translate.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NOW = Math.floor(Date.now() / 1000);
+
+const PEER = {
+  key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Karim El Yaagoubi', username: 'karim',
+  photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: NOW,
+};
+
+const ORIGINAL = 'the release is tagged and the installer is on the page';
+const MESSAGES = [
+  {
+    peer_key: 'user:1', msg_id: 601, sender_key: 'user:1', ts: NOW - 300,
+    text: ORIGINAL, media_kind: '', media_json: '', entities: '', out: false,
+    reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 602, sender_key: 'user:1', ts: NOW - 200,
+    text: '', media_kind: 'photo', media_json: '', entities: '',
+    out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+];
+
+const TRANSLATIONS = { 601: { fr: 'la version est étiquetée', ar: 'تم وسم الإصدار' }, 602: { fr: 'photo' } };
+
+function serve(state) {
+  const streams = [];
+  const json = (res, obj) => {
+    const body = Buffer.from(JSON.stringify(obj));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    res.end(body);
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, {
+        state: 'ready', has_api_id: true, configured: true,
+        self: { id: 5012345678, first_name: 'Bilal', last_name: '', username: 'bilalmesk', phone: '', photo_id: 0 },
+      });
+    }
+    if (p === '/api/dialogs') {
+      return json(res, {
+        dialogs: [{
+          peer: PEER,
+          dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 601, read_outbox: 601, read_inbox: 601, folder: 0, order_ts: NOW },
+          last: MESSAGES[0],
+        }],
+        chat_folders: { filters: [] },
+      });
+    }
+    if (p === '/api/messages') {
+      return json(res, { messages: MESSAGES, peers: { 'user:1': PEER }, read_outbox: 601, read_inbox: 601 });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      streams.push(res);
+      return;
+    }
+    if (p === '/api/translate') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        let asked = {};
+        try { asked = JSON.parse(body || '{}'); } catch (err) { asked = {}; }
+        state.asked.push(asked);
+        if (state.fail) {
+          const answer = Buffer.from(JSON.stringify({ error: state.fail }));
+          res.writeHead(state.status || 502, { 'Content-Type': 'application/json', 'Content-Length': answer.length });
+          return res.end(answer);
+        }
+        const texts = {};
+        for (const id of asked.ids || []) {
+          const row = TRANSLATIONS[String(id)] || {};
+          texts[String(id)] = row[asked.to_lang] || '';
+        }
+        return json(res, { texts });
+      });
+      return;
+    }
+    if (req.method === 'POST') { req.on('data', () => {}); req.on('end', () => json(res, { ok: true })); return; }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  server.on('close', () => streams.forEach((s) => s.end()));
+  return { server };
+}
+
+async function openMenu(page, id) {
+  const row = await page.$(`.msg[data-id="${id}"] .bubble`);
+  const box = row ? await row.boundingBox() : null;
+  if (!box) return false;
+  await page.mouse.click(box.x + Math.min(24, box.width / 2), box.y + Math.min(16, box.height / 2), { button: 'right' });
+  await sleep(250);
+  return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+}
+
+const menuActions = (page) => page.$$eval('#message-menu [data-message-menu-action]',
+  (items) => items.map((item) => item.dataset.messageMenuAction));
+
+// bubbleText is what the message actually shows: the translated words live in
+// the same body element the original did, which is what "in place" means.
+const bubbleText = (page, id) => page.$eval(`.msg[data-id="${id}"] .bubble .body`, (el) => el.textContent.trim());
+const bar = (page, id) => page.evaluate((row) => {
+  const found = document.querySelector(`.msg[data-id="${row}"] .translate-bar`);
+  if (!found) return null;
+  return {
+    note: found.querySelector('.translate-note')?.textContent || '',
+    back: found.querySelector('.translate-back')?.textContent || '',
+    target: found.querySelector('.translate-target')?.value || '',
+    providers: found.querySelector('.translate-providers')?.textContent || '',
+  };
+}, id);
+
+async function open(browser, port, lang) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error' && !/avatar|404|502/.test(m.text())) errors.push(m.text()); });
+  await page.evaluateOnNewDocument((value) => {
+    if (value) localStorage.setItem('uno-lang', value);
+    // The window's own language decides the default target, so the harness sets
+    // it rather than inheriting the browser's: French in the English window and
+    // Arabic in the Arabic one.
+    Object.defineProperty(Navigator.prototype, 'language', {
+      configurable: true, get: () => (value === 'ar' ? 'ar-SA' : 'fr-FR'),
+    });
+  }, lang || '');
+  await page.goto(`http://127.0.0.1:${port}/#peer=user:1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await page.waitForSelector('.msg[data-id="601"]', { timeout: 15000 });
+  await sleep(500);
+  return { page, errors };
+}
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1280,860'],
+    defaultViewport: { width: 1280, height: 860 },
+  });
+  const state = { asked: [], fail: '', status: 0 };
+  const app = serve(state);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  try {
+    const { page, errors } = await open(browser, port);
+
+    // 1. The action is offered on a message with words, and not on one without.
+    await openMenu(page, 601);
+    check('the menu offers a translation', (await menuActions(page)).includes('translate'), (await menuActions(page)).join(','));
+    await page.keyboard.press('Escape');
+    await sleep(150);
+    await openMenu(page, 602);
+    check('a message with no words is not offered a translation', !(await menuActions(page)).includes('translate'),
+      (await menuActions(page)).join(','));
+    await page.keyboard.press('Escape');
+    await sleep(150);
+
+    // 2. A chat that has never been translated uses the window's own language.
+    const storedBefore = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('uno-translate')));
+    check('nothing is remembered for a chat nobody has translated', storedBefore.length === 0, storedBefore.join(','));
+
+    // 3. The action replaces the words in place.
+    await openMenu(page, 601);
+    await page.click('#message-menu [data-message-menu-action="translate"]');
+    await sleep(600);
+    check('the translation replaces the message in place', (await bubbleText(page, 601)) === TRANSLATIONS[601].fr,
+      await bubbleText(page, 601));
+    check('the request names the chat, the message and the language',
+      state.asked.length === 1 && state.asked[0].peer === 'user:1' &&
+        Array.isArray(state.asked[0].ids) && state.asked[0].ids[0] === 601 && state.asked[0].to_lang === 'fr',
+      JSON.stringify(state.asked[0] || {}));
+
+    // 4. The bar says where it came from and offers the way back, and names the
+    // providers that are not wired instead of hiding them.
+    const shown = await bar(page, 601);
+    check('the bar says what language it translated into', shown && shown.note === 'Translated into French', shown && shown.note);
+    check('the bar offers the original', shown && shown.back === 'Show original', shown && shown.back);
+    check('the bar names the providers that need a key',
+      shown && /Google/.test(shown.providers) && /Yandex/.test(shown.providers) && /Microsoft/.test(shown.providers),
+      shown && shown.providers);
+    // A picture of the bar in the bubble for a person to look at; the CI job
+    // uploads these, and a run by hand can point SHOT_DIR somewhere.
+    if (process.env.SHOT_DIR) {
+      await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'translate-in-place.png') });
+    }
+    check('an untouched chat translates into the window\'s own language', shown && shown.target === 'fr', shown && shown.target);
+
+    // 5. Pressing the action again restores the original exactly.
+    await openMenu(page, 601);
+    await page.click('#message-menu [data-message-menu-action="translate"]');
+    await sleep(400);
+    check('pressing it again restores the original words', (await bubbleText(page, 601)) === ORIGINAL, await bubbleText(page, 601));
+    check('the bar goes with it', (await bar(page, 601)) === null);
+
+    // 6. Choosing a language translates again and the chat remembers it.
+    await openMenu(page, 601);
+    await page.click('#message-menu [data-message-menu-action="translate"]');
+    await sleep(500);
+    await page.select('.msg[data-id="601"] .translate-target', 'ar');
+    await sleep(600);
+    check('choosing a language translates into it', (await bubbleText(page, 601)) === TRANSLATIONS[601].ar, await bubbleText(page, 601));
+    const remembered = await page.evaluate(() => Object.entries(localStorage)
+      .filter(([key]) => key.includes('uno-translate')).map(([key, value]) => `${key}=${value}`));
+    check('the chat remembers the language', remembered.length === 1 && /user:1=ar$/.test(remembered[0]), remembered.join(','));
+
+    // 7. A refusal from the core is its own sentence and leaves the words alone.
+    await page.click('.msg[data-id="601"] .translate-back');
+    await sleep(300);
+    state.fail = 'Telegram will not translate for this account right now.';
+    state.status = 502;
+    await openMenu(page, 601);
+    await page.click('#message-menu [data-message-menu-action="translate"]');
+    await sleep(600);
+    check('a refusal leaves the message as it was', (await bubbleText(page, 601)) === ORIGINAL, await bubbleText(page, 601));
+    const toastText = await page.evaluate(() => document.querySelector('.toast, #toast')?.textContent || '');
+    check('a refusal is said in the core\'s own words', /will not translate for this account/.test(toastText), toastText);
+    state.fail = '';
+    state.status = 0;
+
+    // 8. The Arabic window translates and says so in Arabic.
+    const ar = await open(browser, port, 'ar');
+    await openMenu(ar.page, 601);
+    check('the Arabic window offers a translation', (await menuActions(ar.page)).includes('translate'));
+    await ar.page.click('#message-menu [data-message-menu-action="translate"]');
+    await sleep(700);
+    const arBar = await bar(ar.page, 601);
+    check('the Arabic bar is Arabic', arBar && arBar.note.startsWith('مترجمة إلى') && arBar.back === 'إظهار الأصل',
+      arBar ? `${arBar.note} / ${arBar.back}` : 'no bar');
+    check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0,
+      [...errors, ...ar.errors].slice(0, 2).join(' | '));
+    await ar.page.close();
+    await page.close();
+  } catch (err) {
+    check('the harness itself completed', false, String(err && err.message || err).slice(0, 300));
+  } finally {
+    await browser.close();
+    app.server.close();
+  }
+
+  let bad = 0;
+  for (const r of results) {
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`);
+    if (!r.ok) bad++;
+  }
+  process.exit(bad ? 1 : 0);
+})().catch((err) => { console.error(err); process.exitCode = 1; });

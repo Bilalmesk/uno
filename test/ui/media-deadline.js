@@ -25,34 +25,28 @@ function pipe(deadline, png, mode) {
       return;
     }
     fetch(path, { method: req.method || 'GET' })
-      .then((r) => r.json().catch(() => ({})).then((body) => window.__unoReply(req.id, r.status, body, req.account_scope)))
+      .then((r) => r.json().catch(() => ({})).then((body) => {
+        // Open at the end of history with the photo outside the preload
+        // margin, independent of fonts and the spacing between bubbles.
+        if (path.startsWith('/api/messages?') && body.messages?.length) {
+          const latest = body.messages.reduce((a, b) => a.ts > b.ts ? a : b);
+          body.messages.unshift({
+            peer_key: latest.peer_key, sender_key: latest.sender_key, msg_id: 1000,
+            ts: latest.ts + 1, text: 'Later message\n'.repeat(64),
+          });
+        }
+        window.__unoReply(req.id, r.status, body, req.account_scope);
+      }))
       .catch(() => window.__unoReply(req.id, 500, {}, req.account_scope));
   } };
 }
 
-// The card loads when it comes near the viewport, so the test has to put it
-// there - and has to start it away from the viewport first, or a list that
-// happens to keep the card in view would make this test pass without ever
-// exercising the approach. Scrolling to the top of a real list leaves the
-// media cards far below, which is the state this test is about.
 async function cardInView(page) {
-  await page.evaluate(() => {
-    const list = document.querySelector('#messages');
-    if (list) list.scrollTop = 0;
-  });
-  await new Promise((r) => setTimeout(r, 50));
-  const outOfView = await page.evaluate(() => {
-    const card = document.querySelector('.msg .inline-preview');
-    if (!card) return null;
-    const box = card.getBoundingClientRect();
-    return box.top >= innerHeight + 240 || box.bottom <= -240;
-  });
-  assert.equal(outOfView, true,
-    'the preview card starts out of view, so what follows measures loading on approach');
-  await page.evaluate(() => {
-    const card = document.querySelector('.msg .inline-preview');
-    if (card) card.scrollIntoView({ block: 'center' });
-  });
+  const card = await page.waitForSelector('.msg .inline-preview');
+  const untouched = await card.evaluate(el =>
+    el.dataset.state === 'new' && el.getBoundingClientRect().bottom <= -240);
+  assert.ok(untouched, 'the photo is outside the preload margin and has not been requested');
+  await card.evaluate(el => el.scrollIntoView({ block: 'center' }));
 }
 
 async function open(browser, url, mode) {
@@ -75,7 +69,6 @@ async function open(browser, url, mode) {
 
     // 1. A request that never answers fails at the deadline, by name.
     const hanging = await open(browser, url, 'hang');
-    await hanging.page.waitForSelector('.msg .inline-preview');
     await cardInView(hanging.page);
     await hanging.page.waitForFunction(
       () => document.querySelector('.msg .inline-preview[data-state="failed"]'),
@@ -90,7 +83,6 @@ async function open(browser, url, mode) {
 
     // 2. A request that answers late, but inside the deadline, still renders.
     const late = await open(browser, url, 'late');
-    await late.page.waitForSelector('.msg .inline-preview');
     await cardInView(late.page);
     await late.page.waitForFunction(
       () => document.querySelector('.msg .inline-preview[data-state="ready"]'),

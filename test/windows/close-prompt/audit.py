@@ -243,7 +243,13 @@ FREEZE_REPAIR = {
     "installer": '# freeze-repair: uninstall-precondition',
     # Reviewed in #540, which added the microphone probe, and here, which makes
     # the release wait for it: a probe that cannot stop a release is a report.
-    "manifest": '# freeze-repair: manifest-needs-mic-probe',
+    # Reviewed: main's call on Bilal's "do what best" (2026-12-25), carried by
+    # main; #738 lands it. The manifest now
+    # waits for the installed app's protection-call check, so a red one stops a
+    # release instead of being a report nobody can act on. It costs no wall time:
+    # the job takes 18-21 s and the setup-window photograph beside it takes 142-148.
+    "manifest": ('# freeze-repair: manifest-needs-mic-probe',
+                 '# freeze-repair: protection-bridge-gates-the-release'),
     # The pipe job's photographs. It drives the packaged shell, and the four
     # files that job finally serves change the layout it renders, so the job has
     # to photograph two explicit window sizes with the pointer moved away. Keyed
@@ -274,14 +280,24 @@ FREEZE_REPAIR = {
     # them is what happens when it is missing - a fallback to generated notes
     # before, a stop here after.
     "publish": 'if [ ! -f "$notes" ]; then',
-    # The release build's refusal to carry build tags. `-tags calls_on` is the
-    # only thing that turns outgoing calls on, and a release that carries it is a
-    # release that can dial and open the microphone. The check reads the workflow
-    # it is running in, so a tag that reaches a shipping build fails the job that
-    # makes the installer instead of shipping it. Keyed to a marker for the same
-    # reason as the entries above: prose is not a key.
+    # The no-tags tripwire remains frozen. The owner requested a separate
+    # intentional normal-calls activation after actual remote and native
+    # safeguard proof. The new marker is a one-time named review of the
+    # shipping binary assertion (normal-enabled, neither exceptional stamp),
+    # not removal of the original no-tags or licence checks.
+    # Reviewed: Bilal's word on 2026-12-25 ("1-yes"), carried by main; the pull
+    # request that lands this names its number. The advisory gate moved from this
+    # job to the release: manifest and publish both need `audit`, so nothing can
+    # publish unaudited, and the Windows build no longer waits 275 s for a job
+    # that compiles cargo-audit.
     "windows": ('# freeze-repair: release-build-carries-no-tags',
-                '# freeze-repair: calls-licence-windows-payload'),
+                '# freeze-repair: calls-licence-windows-payload',
+                '# freeze-repair: advisory-gate-on-the-release-not-the-build'),
+    # Reviewed: Bilal's word on 2026-12-25 ("1-yes"), carried by main; the pull
+    # request that lands this names its number. The pinned cargo-audit binary is
+    # cached so the job stops spending 138 s compiling it every run. What is
+    # audited and which versions are pinned are unchanged.
+    "audit": '# freeze-repair: cache-pinned-cargo-audit',
     # The portable folder carries the MIT notice for the vendored call package.
     # The shell job builds that folder, so the copy belongs in the job that makes
     # it rather than in a later step that could be reordered away. Keyed to a
@@ -296,6 +312,46 @@ FREEZE_REPAIR = {
     # receive the code without its licence.
     "linux": '# freeze-repair: calls-licence-in-linux-artifact',
 }
+
+# The normal calling transition is narrower than a generic fresh-repair
+# marker: replace exactly the previous tag/hold marker block, with no other
+# edit to this frozen Windows job. Neither marker check may be removed later.
+NORMAL_CALLS_ACTIVATION_MARKER = b"# freeze-repair: reviewed-normal-calls-activation"
+NORMAL_CALLS_OLD_BLOCK = b"""      # A release must be built with no build tags at all: -tags calls_on is the
+      # only thing that turns outgoing calls on, and a release that carries it is
+      # a release that can dial. The check runs here, in the job that makes the
+      # installer, so a tagged build fails instead of shipping.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # The guarantee, rather than the tripwire above: this reads the bytes that
+      # would ship and fails unless they carry the hold stamp and do not carry
+      # the calls one. A build that somehow carried the tag cannot pass, and a
+      # check looking for the wrong string fails instead of passing quietly.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The shipping binary is the held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=hold --absent uno-calls-build=calls_on
+"""
+NORMAL_CALLS_NEW_BLOCK = b"""      # A release must still be built with no build tags: neither the explicit
+      # emergency hold nor the manually tagged verification build is a shipping
+      # binary. Keep the original no-tags tripwire independent of its marker.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=${{ github.sha }}" -o dist/uno.exe ./cmd/uno
+      # Explicit activation transition after the real-path STUN and native
+      # camera safeguards passed. Do not remove the binary check: shipping
+      # must carry the normal stamp and neither exceptional build stamp.
+      # freeze-repair: release-build-carries-no-tags
+      # freeze-repair: reviewed-normal-calls-activation
+      - name: The shipping binary is the normal calling build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=calls_on
+      - name: The shipping binary is not the emergency held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=hold
+"""
 
 # One frozen job carries a reviewed change: the Linux job's test command now
 # names the tests it runs (-v), because a package line that says "ok" cannot be
@@ -650,6 +706,22 @@ for key in sorted(FROZEN_JOBS):
                 "is asserted present, so removing it again is red rather than quietly allowed.".format(
                     k=key, w=FROZEN_JOBS[key]))
             verbose_allowed.add(key)
+            continue
+        if (key == "windows" and
+                NORMAL_CALLS_ACTIVATION_MARKER not in base_jobs[key] and
+                NORMAL_CALLS_ACTIVATION_MARKER in draft_jobs[key]):
+            previous = normalised(base_jobs[key])
+            # Job parser removes trailing newlines. Match the exact block
+            # without its final newline, preserving all surrounding bytes.
+            old_marker_block = NORMAL_CALLS_OLD_BLOCK.rstrip(b"\n")
+            new_marker_block = NORMAL_CALLS_NEW_BLOCK.rstrip(b"\n")
+            assert previous.count(old_marker_block) == 1, (
+                "the normal call transition did not start from the exact held marker block")
+            expected = previous.replace(old_marker_block, new_marker_block, 1)
+            assert normalised(draft_jobs[key]) == expected, (
+                "the frozen Windows job changed more than the reviewed normal call marker transition")
+            print("The Windows job is frozen; only the reviewed normal call marker transition is allowed.")
+            repair_allowed.add(key)
             continue
         fresh = [
             marker for marker in repair_markers(FREEZE_REPAIR.get(key))

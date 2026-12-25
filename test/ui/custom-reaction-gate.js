@@ -150,6 +150,146 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('it is not a button that would send an emoji', Boolean(paid) && paid.tag === 'SPAN' && paid.react === '' && paid.doc === '',
     JSON.stringify(paid));
 
+  // Hold the transport while the actual page changes ownership of a message.
+  await page.setViewport({ width: 380, height: 740 });
+  for (const dir of ['ltr', 'rtl']) {
+    const kept = await page.evaluate(async (direction) => {
+      document.documentElement.dir = direction;
+      const pill = document.querySelector('button.reaction[data-react]');
+      const msg = pill.closest('.msg').dataset.id;
+      pill.focus();
+      await toggleReaction(Number(msg), pill.dataset.react, pill.classList.contains('mine'));
+      return document.activeElement?.dataset.react === pill.dataset.react &&
+        document.activeElement.closest('.msg')?.dataset.id === msg;
+    }, dir);
+    check('narrow reaction keeps focus / ' + dir, kept);
+  }
+  const races = await page.evaluate(async () => {
+    const original = { api, toast, peer: state.active, messages: state.messages, id: state.status.self.id, load: state.chatLoad };
+    const pending = [], errors = [], results = {};
+    // The mocked server keeps what the real handler sends: a one-element
+    // replacement, so the message holds exactly the emoji of the last request
+    // that landed, or nothing at all.
+    let remote = [], lastBody = null;
+    api = (path, options) => path === '/api/react'
+      ? new Promise((resolve, reject) => {
+        const body = JSON.parse(options.body);
+        pending.push({
+          body,
+          land: () => {
+            lastBody = body;
+            // Only the user's own reaction is replaced here: the aggregate the
+            // server keeps for the message is exactly what was last sent.
+            remote = body.emoji || body.doc_id ? [{ ...(body.doc_id ? { doc_id: body.doc_id } : { emoji: body.emoji }), count: 1, chosen: true }] : [];
+            resolve();
+          },
+          fail: reject,
+        });
+      })
+      : original.api(path, options);
+    toast = (message) => errors.push(message);
+    const row = { ...state.messages[0], peer_key: 'channel:1', msg_id: 17, reactions: '' };
+    const list = (target) => JSON.parse(target.reactions || '[]');
+    const chosen = (target) => list(target).filter((r) => r.chosen);
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    try {
+      state.active = row.peer_key;
+      state.messages = [row];
+
+      // Two clicks in one burst: one request at a time, and the last click is
+      // what both the server and the screen end with.
+      const first = toggleReaction(17, '👍', false);
+      const second = toggleReaction(17, '💡', false);
+      results.serialized = pending.length === 1;
+      pending.shift().land();
+      await settle();
+      results.coalesced = pending.length === 1 && pending[0].body.emoji === '💡';
+      pending.shift().land();
+      await first;
+      await second;
+      results.remote = remote.length === 1 && remote[0].emoji === '💡';
+      results.shown = chosen(row).length === 1 && chosen(row)[0].emoji === '💡';
+      results.matches = JSON.stringify(list(row)) === JSON.stringify(remote);
+
+      // Switching: the previous choice goes away instead of staying chosen
+      // beside the new one, which is a state the server never returns.
+      row.reactions = JSON.stringify([{ emoji: '👍', count: 2, chosen: true }, { emoji: '💡', count: 1 }]);
+      const swap = toggleReaction(17, '💡', false);
+      pending.shift().land();
+      await swap;
+      const swapped = list(row);
+      results.switched = chosen(row).length === 1 && chosen(row)[0].emoji === '💡' &&
+        swapped.find((r) => r.emoji === '👍').count === 1 && !swapped.find((r) => r.emoji === '👍').chosen;
+      results.switchRemote = remote.length === 1 && remote[0].emoji === '💡';
+
+      // A rapid switch and take-off: 👍 was chosen, then 💡 twice in one burst,
+      // which is a switch and a removal.
+      row.reactions = JSON.stringify([{ emoji: '👍', count: 2, chosen: true }]);
+      remote = [{ emoji: '👍', count: 1, chosen: true }];
+      const on = toggleReaction(17, '💡', false);
+      const off = toggleReaction(17, '💡', true);
+      pending.shift().land();
+      await settle();
+      results.burstQueued = pending.length === 1 && pending[0].body.emoji === '';
+      pending.shift().land();
+      await on;
+      await off;
+      results.burstRemote = lastBody.emoji === '' && lastBody.doc_id === '';
+      const burst = list(row);
+      results.burstShown = chosen(row).length === 0 && burst.length === 1 &&
+        burst[0].emoji === '👍' && burst[0].count === 1 && !burst[0].chosen;
+
+      // A waiting click is never dispatched once the chat or the account moved.
+      row.reactions = '';
+      remote = [];
+      const moving = toggleReaction(17, '👍', false);
+      const waiting = toggleReaction(17, '💡', false);
+      state.active = 'channel:2';
+      const other = { ...row, peer_key: state.active };
+      state.messages = [other];
+      pending.shift().land();
+      await moving;
+      await waiting;
+      results.retiredQueued = pending.length === 0;
+      results.peer = other.reactions === '' && row.reactions === '';
+
+      const account = toggleReaction(17, '👍', false);
+      state.status.self.id++;
+      pending.shift().land();
+      await account;
+      results.account = other.reactions === '';
+
+      const retired = toggleReaction(17, '👍', false);
+      state.chatLoad++;
+      pending.shift().fail(new Error('retired'));
+      await retired;
+      results.retired = !errors.length;
+
+      const live = toggleReaction(17, '👍', false);
+      const snapshot = JSON.stringify([{ emoji: '👍', count: 7, chosen: true }]);
+      other.reactions = snapshot;
+      pending.shift().land();
+      await live;
+      results.live = other.reactions === snapshot;
+
+      const replaced = toggleReaction(17, '👍', false);
+      state.messages = [{ ...other }];
+      pending.shift().land();
+      await replaced;
+      results.replaced = state.messages[0].reactions === other.reactions;
+    } finally {
+      api = original.api;
+      toast = original.toast;
+      state.active = original.peer;
+      state.messages = original.messages;
+      state.status.self.id = original.id;
+      state.chatLoad = original.load;
+      renderMessages();
+    }
+    return results;
+  });
+  for (const [name, ok] of Object.entries(races)) check('held reaction / ' + name, ok);
+
   await browser.close();
   let failed = 0;
   for (const r of results) { console.log((r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : '  -> ' + r.detail)); if (!r.ok) failed++; }

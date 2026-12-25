@@ -151,6 +151,9 @@ MESSAGES = [
   msg(412, now-8, "", kind="video", mj='{"mime": "video/mp4", "size": 18754, "duration": 2, "name": "clip.mp4", "thumb_type": "m"}'),
   # A voice note arrives with the envelope its sender measured, so this one
   # carries one: the shape on the bubble is these bytes, not a drawing.
+  # A message with a run of stacking marks: 30 of them on one letter, which is
+  # what the stacked-mark filter is for. The stored text keeps all 30.
+  msg(414, now-5, "zalgo" + "\u0301" * 30 + " end", sender="user:1"),
   msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2, "waveform": "AQYMEhYaHR8fHhwZFRAKBAIIDhMXGx0fHx4bGBQOCQMECg8UGRweHx8dGhcSDQcBBQsRFhodHh8eHBoVEQsF"}'),
 ]
 
@@ -670,6 +673,9 @@ EFFECTS = [
 ]
 KEEP = {"keep_deleted": False, "keep_edits": False}
 PREMIUM = {"enabled": False}
+# The media the core fetched. Clearing it answers with what it freed and leaves
+# nothing behind, so a harness can prove the readout follows the real state.
+CACHED_MEDIA = {"bytes": 48234496, "files": 37}
 # What /api/bot-button answers. alert is Telegram's own flag, not a guess from
 # the text.
 BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
@@ -979,23 +985,24 @@ class H(http.server.SimpleHTTPRequestHandler):
             # The packs the account has installed. Two of them, in Telegram's
             # order, so the strip has something to switch between.
             return self._json({"packs": [
-                {"id": 7001, "title": "Course cats", "count": 3},
-                {"id": 7002, "title": "Long pack name for the strip", "count": 2},
+                {"id": "5361600000000000001", "title": "Course cats", "count": 4},
+                {"id": "5361600000000000002", "title": "Long pack name for the strip", "count": 2},
             ]})
         if p == '/api/sticker-set':
             query = parse_qs(urlparse(self.path).query)
             want = (query.get('set') or [''])[0]
             STATS.setdefault("sticker_sets", []).append(want)
-            if want == '7001':
+            if want == '5361600000000000001':
                 docs = [
-                    {"doc": 9001, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
-                    {"doc": 9002, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F44D"},
-                    {"doc": 9003, "w": 512, "h": 512, "mime": "application/x-tgsticker", "alt": "\U0001F525"},
+                    {"doc": "6361600000000000001", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": "6361600000000000002", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F44D"},
+                    {"doc": "6361600000000000004", "alt": "Missing"},
+                    {"doc": "6361600000000000003", "w": 512, "h": 512, "mime": "application/x-tgsticker", "alt": "\U0001F525"},
                 ]
-            elif want == '7002':
+            elif want == '5361600000000000002':
                 docs = [
-                    {"doc": 9101, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
-                    {"doc": 9102, "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": "7361600000000000001", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
+                    {"doc": "7361600000000000002", "w": 512, "h": 512, "mime": "image/webp", "alt": "\U0001F600"},
                 ]
             else:
                 self.send_response(404); self.end_headers()
@@ -1009,15 +1016,21 @@ class H(http.server.SimpleHTTPRequestHandler):
             STATS.setdefault("sticker_requests", []).append(ids)
             png = base64.b64encode(_make_png(96, 96)).decode()
             out = {}
+            deferred = []
             for doc in ids:
-                if doc == '9003':
+                if doc == '6361600000000000002' and len(ids) > 1:
+                    deferred.append(doc)
+                    continue
+                if doc == '6361600000000000004':
+                    continue
+                if doc == '6361600000000000003':
                     # An animated sticker with no thumbnail: the core refuses
                     # it and the cell stays empty rather than drawing a lottie
                     # file as a picture.
                     out[doc] = {"error": "this sticker has no preview"}
                     continue
                 out[doc] = {"mime": "image/png", "size": 0, "data": png}
-            return self._json({"stickers": out, "deferred": []})
+            return self._json({"stickers": out, "deferred": deferred})
         if p == '/api/emoji':
             # The core answers by document id; two ids in one request is the
             # batch the page is supposed to make.
@@ -1061,6 +1074,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json(bodies[-1] if bodies else {})
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
+        if p == '/api/storage/media': return self._json(CACHED_MEDIA)
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
@@ -1341,6 +1355,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/premium':
             PREMIUM.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in PREMIUM})
             return self._json(PREMIUM)
+        if route == '/api/storage/media/clear':
+            freed = dict(CACHED_MEDIA)
+            CACHED_MEDIA.update({"bytes": 0, "files": 0})
+            return self._json(freed)
         if route == '/api/keep':
             KEEP.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in KEEP})
             return self._json(KEEP)
@@ -1407,7 +1425,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self.wfile.write(b'{"error":"Telegram refused the sticker."}')
                 return
             peer = body.get("peer") or ""
-            doc = body.get("doc") or 0
+            doc = int(body.get("doc") or 0)
             n = STATS.setdefault("sent", 0) + 1
             STATS["sent"] = n
             return self._json({"message": {

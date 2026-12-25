@@ -105,6 +105,12 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Unavailable': 'غير متاح',
+  'Repair connection proxy': 'إصلاح وكيل الاتصال',
+  'The saved proxy is unreadable. Enter a replacement or explicitly turn it off.': 'تعذرت قراءة الوكيل المحفوظ. أدخل بديلاً أو أوقف استخدامه.',
+  'Could not read the saved proxy. Reopen this panel to retry.': 'تعذرت قراءة الوكيل المحفوظ. أعد فتح هذه اللوحة للمحاولة مجددًا.',
+  'Turn off the proxy and connect directly next time?': 'هل تريد إيقاف الوكيل والاتصال مباشرةً في المرة القادمة؟',
+  'Proxy saved. Restart Uno to reconnect.': 'حُفظ الوكيل. أعد تشغيل أونو لإعادة الاتصال.',
   'Stickers': 'الملصقات', 'Sticker packs': 'حزم الملصقات',
   'Loading stickers…': 'جارٍ تحميل الملصقات…',
   'This pack has no stickers.': 'لا توجد ملصقات في هذه الحزمة.',
@@ -217,7 +223,9 @@ const AR = {
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
-  'Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.': 'قد يرى الطرف الآخر عنوان IP الخاص بك في المكالمات المباشرة. المكالمات عبر خوادم الترحيل في تيليجرام غير متاحة.',
+  'Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. يستطيع خادم الترحيل أن يرى بمن تتصل ومتى.',
+  'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
+  'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -512,9 +520,35 @@ const AR = {
   'Start Uno when you sign in to this computer.': 'تشغيل Uno عند تسجيل الدخول إلى هذا الحاسوب.',
   "Signs out on this device and clears this profile's cached chats and media. It does not delete Telegram messages or files you saved separately.": 'يسجّل خروجك من هذا الجهاز ويمسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب. لا يحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
   "Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted.": 'هل تريد تسجيل الخروج ومسح المحادثات والوسائط المخزّنة محليًا لهذا الحساب على هذا الجهاز؟ لن تُحذف رسائل تيليجرام أو الملفات التي حفظتها بشكل منفصل.',
+  'Cached media': 'الوسائط المخزّنة',
+  'Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.': 'الصور ومقاطع الفيديو والرسائل الصوتية التي جلبها أونو لك. مسحها يحرّر المساحة؛ لا يتغيّر شيء في تيليجرام، وأي رسالة تحتاج أحدها سيجلبها مرة أخرى.',
+  'Clear cached media': 'امسح الوسائط المخزّنة',
+  'Clear the media Uno fetched on this device? Telegram messages and the files you saved are not affected.': 'هل تريد مسح الوسائط التي جلبها أونو على هذا الجهاز؟ لا تتأثّر رسائل تيليجرام ولا الملفات التي حفظتها.',
+  'Cached media cleared.': 'مُسحت الوسائط المخزّنة.',
+  'Uno could not clear the cached media.': 'تعذّر على أونو مسح الوسائط المخزّنة.',
+  'Nothing cached yet': 'لا شيء مخزّن بعد',
+  'Could not count the cached media.': 'تعذّر عدّ الوسائط المخزّنة.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Reset appearance': 'إعادة ضبط المظهر',
+  'Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.': 'استعد السمة الافتراضية ونص الرسائل وشكل الفقاعات وعرض الشريط الجانبي لهذا الملف الشخصي. تبقى إعدادات الخصوصية والتعديلات المحفوظة والمحادثات كما هي.',
+  'Reset the appearance of this profile to its defaults?': 'هل تريد إعادة مظهر هذا الملف الشخصي إلى الإعدادات الافتراضية؟',
+  'Some appearance settings could not be reset. Try again.': 'تعذّرت إعادة ضبط بعض إعدادات المظهر. حاول مرة أخرى.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
+  'Message bubble radius': 'نصف قطر فقاعة الرسالة',
+  'How round a message bubble is on this device only.': 'مقدار استدارة فقاعة الرسالة على هذا الجهاز فقط.',
+  'No message tails': 'بلا ذيول للرسائل',
+  'Draw every bubble with the same corners, so a run of messages has no pointed corner on its first one. On this device only.': 'ارسم كل الفقاعات بالزوايا نفسها، بحيث لا تكون لأول رسالة في مجموعة زاوية مدبّبة. على هذا الجهاز فقط.',
+  'Fade kept deleted messages': 'إخفاء الرسائل المحذوفة المحفوظة',
+  'Draw a message the other person deleted, and Uno kept, faded on this device. Its text stays readable. Nothing changes on Telegram.': 'اعرض الرسالة التي حذفها الطرف الآخر واحتفظ بها أونو باهتة على هذا الجهاز. يبقى نصّها مقروءًا. لا يتغيّر شيء في تيليجرام.',
+  'Streamer mode': 'وضع البثّ',
+  'Blur names, numbers and avatars on this device': 'تمويه الأسماء والأرقام والصور الرمزية على هذا الجهاز',
+  'Show message seconds': 'اعرض ثواني الرسائل',
+  'Print the time on every message to the second, on this device only.': 'اطبع وقت كل رسالة بالثواني، على هذا الجهاز فقط.',
+  'Filter stacked marks': 'رشّح العلامات المتراكمة',
+  'Collapse the stacked marks some senders pile onto a letter, so one message cannot stretch the whole screen. The stored text is not changed.': 'اجمع العلامات المتراكمة التي يضعها بعض المرسلين على الحرف، حتى لا تمدّد رسالة واحدة الشاشة كلها. لا يتغيّر النص المخزّن.',
+  'Disable stories': 'أوقف القصص',
+  'Remove the story shelf and the viewer on this device. Nothing changes on Telegram.': 'أزل رفّ القصص وعارضها على هذا الجهاز. لا يتغيّر شيء في تيليجرام.',
   'Active sessions': 'الجلسات النشطة',
   'Signed-in devices on this Telegram account. Ending a session signs that device out; the device you are using is marked and ends through Sign out instead.': 'الأجهزة المسجّلة الدخول في حساب تيليجرام هذا. إنهاء الجلسة يسجّل خروج ذلك الجهاز؛ الجهاز الذي تستخدمه مُعلَّم وتُنهى جلسته من «تسجيل الخروج».',
   'Refresh': 'تحديث',
@@ -597,6 +631,7 @@ const AR = {
   'Any time': 'أي وقت', 'Last 7 days': 'آخر 7 أيام', 'Last 30 days': 'آخر 30 يومًا',
   'Unknown sender': 'مرسل غير معروف', 'No cached message matches those filters.': 'لا توجد رسالة مخزّنة تطابق هذه المرشّحات.',
   'From': 'من', 'User': 'مستخدم', 'Channel': 'قناة', 'Chat': 'محادثة',
+  'private chat': 'محادثة خاصة', 'channel': 'قناة', 'group': 'مجموعة',
   'Chat actions': 'إجراءات المحادثة',
   'Jump to the beginning': 'الانتقال إلى البداية',
   'Stopped at the oldest message loaded so far. Reload the chat to fetch older history.': 'توقّف عند أقدم رسالة محمّلة حتى الآن. أعد تحميل المحادثة لجلب السجل الأقدم.', 'Open chat': 'فتح المحادثة',
@@ -1187,6 +1222,12 @@ function timeOf(ts) {
   if (!ts) return '';
   const date = new Date(ts * 1000);
   if (!Number.isFinite(date.getTime())) return '';
+  // Seconds on every message is a local reading choice. The chat row and the
+  // bubble both ask here, so the two cannot disagree about the format.
+  if (document.documentElement.hasAttribute('data-message-seconds')) {
+    messageDates.clockSeconds ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return messageDates.clockSeconds.format(date);
+  }
   messageDates.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
   return messageDates.clock.format(date);
 }
@@ -1779,6 +1820,8 @@ function renderLogin(status) {
   login.hidden = ready;
   app.hidden = !ready;
   renderLogoutCleanup(status);
+  const repair = status.state === 'error' && status.proxy_repair === true;
+  showProxyRepair(repair);
 
   if (ready) return;
 
@@ -1794,7 +1837,7 @@ function renderLogin(status) {
     return;
   }
 
-  const pane = PANES[status.state] || 'form-api';
+  const pane = repair ? 'proxy-repair' : PANES[status.state] || 'form-api';
   $$('#login .pane').forEach((p) => { p.hidden = p.id !== pane; });
   if (state.lastPane && state.lastPane !== pane) {
     $('#login-error').hidden = true;
@@ -1802,7 +1845,7 @@ function renderLogin(status) {
   }
   state.lastPane = pane;
   $('#login-error').hidden = !status.error;
-  $('#login-error').textContent = status.error || '';
+  $('#login-error').textContent = repair ? t('The saved proxy is unreadable. Enter a replacement or explicitly turn it off.') : status.error || '';
 
   if (pane === 'form-code') {
     $('#code-channel').textContent = codeChannelText(status);
@@ -2968,30 +3011,105 @@ function reactionsHTML(m) {
 
 // docID stays a string all the way through: a document id is 64-bit and a
 // JS number would round it into a different document.
-async function toggleReaction(msgID, emoji, chosen, docID = '') {
+//
+// A reaction is a replacement on the server, not an append: the message ends up
+// with the one emoji last sent, or with none. Two requests in flight can land in
+// either order, so a burst of clicks used to leave the server holding the older
+// one while the screen showed the newer one. Each message gets one lane: one
+// request at a time, and a newer click replaces whatever waits behind it.
+const reactionLanes = new WeakMap();
+
+function reactionList(raw) {
   try {
-    await api('/api/react', { method: 'POST', body: JSON.stringify({ peer: state.active, msg_id: msgID, emoji: chosen ? '' : emoji, doc_id: chosen ? '' : docID }) });
-    const m = state.messages.find((x) => x.msg_id === msgID);
-    if (m) {
-      let list = [];
-      try { list = JSON.parse(m.reactions || '[]'); } catch (e) { list = []; }
-      if (!Array.isArray(list)) list = [];
-      const row = list.find((r) => (docID ? r.doc_id === docID : r.emoji === emoji));
-      if (row && row.chosen) {
-        row.count -= 1;
-        row.chosen = false;
-        if (row.count <= 0) list = list.filter((r) => (docID ? r.doc_id !== docID : r.emoji !== emoji));
-      } else if (row) {
-        row.count += 1;
-        row.chosen = true;
-      } else {
-        list.push(docID ? { doc_id: docID, count: 1, chosen: true } : { emoji, count: 1, chosen: true });
-      }
-      m.reactions = list.length ? JSON.stringify(list) : '';
-      renderMessages();
+    const list = JSON.parse(raw || '[]');
+    return Array.isArray(list) ? list : null;
+  } catch { return null; }
+}
+
+// replaceReaction rewrites a list the way the server does: exactly the target
+// emoji is chosen afterwards, and nothing else is. Toggling one pill used to
+// leave the previous one chosen and counted, which is a state the server never
+// returns. A custom reaction carries its document and no emoji, so on is a
+// flag of its own and never "is the emoji empty".
+function replaceReaction(list, emoji, docID, on) {
+  const same = (row) => (docID ? row.doc_id === docID : row.emoji === emoji);
+  const kept = [];
+  for (const row of list) {
+    if (row.chosen && !same(row)) {
+      row.chosen = false;
+      row.count -= 1;
     }
-  } catch (err) {
-    toast(err.message, true);
+    if (row.count > 0) kept.push(row);
+  }
+  const picked = kept.find(same);
+  if (on) {
+    if (!picked) kept.push({ ...(docID ? { doc_id: docID } : { emoji }), count: 1, chosen: true });
+    else if (!picked.chosen) {
+      picked.chosen = true;
+      picked.count += 1;
+    }
+  } else if (picked) {
+    picked.chosen = false;
+    picked.count -= 1;
+  }
+  return kept.filter((row) => row.count > 0);
+}
+
+async function toggleReaction(msgID, emoji, chosen, docID = '') {
+  const peer = state.active;
+  const current = textSendView(peer);
+  const m = state.messages.find(x => x.msg_id === msgID && x.peer_key === peer);
+  if (!current || !m) return;
+  const key = docID || emoji;
+  const lane = reactionLanes.get(m) || { waiting: null, last: null, running: false };
+  reactionLanes.set(m, lane);
+  // A second click on the same emoji before the first one landed undoes it, so
+  // the intent is decided against what is still on its way, not against a
+  // screen that has not caught up yet.
+  const on = lane.last && lane.last.key === key ? !lane.last.on : !chosen;
+  lane.last = { key, emoji, docID, on };
+  lane.waiting = lane.last;
+  if (lane.running) return;
+  lane.running = true;
+  try {
+    while (lane.waiting) {
+      const intent = lane.waiting;
+      lane.waiting = null;
+      // A chat or account that has moved on never dispatches a waiting click.
+      if (!current() || !state.messages.includes(m)) return;
+      const before = m.reactions;
+      try {
+        await api('/api/react', {
+          method: 'POST',
+          body: JSON.stringify({ peer, msg_id: msgID, emoji: intent.on ? intent.emoji : '', doc_id: intent.on ? intent.docID : '' }),
+        });
+      } catch (err) {
+        if (current()) toast(err.message, true);
+        return;
+      }
+      // A newer click is already waiting: it decides what the person sees, and
+      // this response only moved the server.
+      if (lane.waiting) continue;
+      // A live update, a reload of the same chat or a replaced row wins.
+      if (!current() || !state.messages.includes(m) || m.reactions !== before) continue;
+      const list = reactionList(before);
+      if (!list) return;
+      const focus = document.activeElement;
+      const restore = focus?.matches('button.reaction') && focus.closest('.msg')?.dataset.id === String(msgID);
+      const previous = { ...m };
+      const next = replaceReaction(list, intent.emoji, intent.docID, intent.on);
+      m.reactions = next.length ? JSON.stringify(next) : '';
+      replaceRow(m, previous);
+      if (!restore) continue;
+      const node = $(`.msg[data-id="${msgID}"]`);
+      if (!node) return;
+      const pill = [...node.querySelectorAll('button.reaction')].find(b =>
+        b.dataset.react === focus.dataset.react && b.dataset.reactDoc === focus.dataset.reactDoc);
+      (pill || node).focus({ preventScroll: true });
+    }
+  } finally {
+    lane.running = false;
+    lane.last = null;
   }
 }
 
@@ -3632,10 +3750,14 @@ function renderDialogs() {
     changed.push({ item, html: `<div class="row${isMuted ? ' muted' : ''}" data-peer="${esc(d.peer.key)}" role="button" tabindex="-1"${menuAttrs}>
       ${d.peer.key === savedMessagesKey() ? savedChatAvatarHTML() : avatarHTML(d.peer.key, peerTitle(d.peer))}
       <div class="row-main">
-        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}</div>
-        <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
+        <div class="row-top"><span class="row-name">${esc(peerTitle(d.peer, t('Unnamed')))}</span>${verified}${pin}${muted}
+          <span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}</span>
+        </div>
+        <div class="row-bottom">
+          <div class="row-preview${typing ? ' typing' : ''}${draft ? ' draft' : ''}">${esc(preview)}</div>
+          ${badge}${archiveBtn}
+        </div>
       </div>
-      <div class="row-meta"><span class="row-time">${d.last ? rowTime(d.last.ts, formats) : ''}${archiveBtn}</span>${badge}</div>
     </div>` });
   }
   if (!reuse) {
@@ -4516,7 +4638,7 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
   forward: 'Forward', save_media: 'Save image', details: 'Message details',
-  copy_text: 'Copy text', copy_image: 'Copy image',
+  copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
 // A stand-in is this machine's own row for a message it sent before Telegram
@@ -4558,6 +4680,10 @@ function messageMenuActions(row, message) {
   // What this controls is what our menu offers. Content already rendered can be
   // captured another way, and none of this is a guarantee against that.
   if (message.noforwards !== 'protected') {
+    // A shot turns the conversation into a picture that leaves the app, so it
+    // sits behind the same answer as copying: offered unless the core has said
+    // this message is protected, and asked again when the picture is drawn.
+    actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
@@ -4573,6 +4699,10 @@ function messageMenuActions(row, message) {
   if (message.msg_id > 0 && message.msg_id <= 2147483647) {
     actions.push(activePinnedMessage() === message.msg_id ? 'unpin' : 'pin');
   }
+  // Translation asks Telegram for this message's text in another language.
+  // Telegram already holds the message, so nothing new is disclosed to it; the
+  // service is the account's own and costs nothing per message.
+  if (typeof message.text === 'string' && message.text.trim()) actions.push('translate');
   // Details are facts the core already holds about this message, so the action
   // is offered for every message, including one this device only kept.
   actions.push('details');
@@ -4769,9 +4899,10 @@ function positionMessageMenu(menu, row, point, trigger) {
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
   const y = point?.y ?? bounds.bottom;
   const w = menu.offsetWidth, h = menu.offsetHeight;
+  const inset = popupTopInset();
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
 }
 
 // The action pill normally overlaps the top of its bubble. When that bubble
@@ -4933,6 +5064,8 @@ function bindMessageMenu() {
       const link = messageLinkFor(message);
       if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     }
+    if (action === 'translate') void translateMessage(message, target.row);
+    if (action === 'shot') void openMessageShot([message]);
     if (action === 'hide') void hideMessage(message, true);
     if (action === 'unhide') void hideMessage(message, false);
     if (action === 'delete') void deleteMessage(message.msg_id, true);
@@ -5044,6 +5177,21 @@ function bindVideoPreviewMenu(history) {
 
 // Place a popup menu at the pointer, or beside its trigger for keyboard
 // opens, inside the viewport. RTL menus align to the trigger's start edge.
+// Popups are drawn inside the window, and the window's title bar floats over the
+// top of the page: it is fixed, 34px tall, and above everything. A menu placed
+// at y=8 is behind it, so its first items cannot be clicked at all - which is
+// what a message menu tall enough to open upwards did as soon as it gained one
+// more entry. Both placers keep clear of the bar.
+function popupTopInset() {
+  const bar = document.getElementById('titlebar');
+  if (!bar || !bar.getClientRects().length) return 8;
+  const style = getComputedStyle(bar);
+  // Only a bar that overlays the page counts. One that takes part in the layout
+  // has already pushed the content below it.
+  if (style.position !== 'fixed' && style.position !== 'absolute') return 8;
+  return Math.max(8, Math.round(bar.getBoundingClientRect().bottom) + 4);
+}
+
 function placePopupMenu(menu, point, bounds) {
   menu.style.left = menu.style.top = '0px';
   const rtl = document.documentElement.dir === 'rtl';
@@ -5052,9 +5200,10 @@ function placePopupMenu(menu, point, bounds) {
   const y = point ? point.y : box.bottom;
   const w = menu.offsetWidth;
   const h = menu.offsetHeight;
+  const inset = popupTopInset();
   const top = y + h > window.innerHeight - 8 ? (point ? point.y : box.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
-  menu.style.top = Math.max(8, Math.min(top, window.innerHeight - h - 8)) + 'px';
+  menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
 }
 
 function focusMenuFirst(menu) {
@@ -5662,7 +5811,15 @@ function callPhase(payload) {
     return;
   }
   endOutgoingCall(view, false);
-  if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
+  if (payload.phase === 'relay') {
+    // The counts are the point: the first real call then says whether Telegram
+    // offers turn entries at all, which is what decides if relay-only needs the
+    // reflector protocol.
+    const offered = payload.turn === undefined ? ''
+      : ` (${t('turn endpoints')}: ${payload.turn}, ${t('reflectors')}: ${payload.reflectors})`;
+    toast(t('The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.') + offered, true);
+  }
+  else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
   else toast(t('Call ended'));
 }
@@ -5674,7 +5831,7 @@ function showOutgoingCall(video) {
   outgoingCall = { peer: peer.key, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, video };
   $('#call-kind').textContent = t(video ? 'Video call' : 'Voice call');
   $('#call-person').textContent = peerTitle(peer, t('Unnamed'));
-  $('#call-status').textContent = t('Direct calls can reveal your IP address to the other person. Telegram relay calls are unavailable.');
+  $('#call-status').textContent = t('Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.');
   $('#call-stage').hidden = $('#call-mute').hidden = $('#call-camera').hidden = true;
   $('#call-start').hidden = false;
   $('#call-end').textContent = t('Cancel');
@@ -6233,7 +6390,20 @@ function moveShortcode(delta) {
 // it names a pack and a document by id, and the core holds what Telegram needs.
 let stickerCurrent = null;
 let stickerPacks = [];
-let stickerOpenSet = 0;
+let stickerOpenSet = '';
+let stickerLoad = null;
+
+function stickerID(id) {
+  return typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) &&
+    (id.length < 19 || id <= '9223372036854775807');
+}
+
+function beginStickerLoad() {
+  const picker = stickerCurrent;
+  const load = stickerLoad = Symbol();
+  return () => stickerLoad === load && stickerCurrent === picker && picker?.() && !$('#sticker-pop').hidden;
+}
+
 // Pictures are kept per document id, not per pack: switching back to a pack
 // that was already drawn costs no request, and a theme change repaints the same
 // bytes rather than asking again.
@@ -6241,12 +6411,22 @@ const stickerArt = new Map();
 
 function closeStickers(restore = false) {
   stickerCurrent = null;
+  stickerLoad = null;
+  stickerOpenSet = '';
+  stickerPacks = [];
   const pop = $('#sticker-pop');
   if (pop.hidden) return;
   pop.hidden = true;
+  $('#sticker-packs').replaceChildren();
+  $('#sticker-body').replaceChildren();
   const trigger = $('#btn-sticker');
   trigger.setAttribute('aria-expanded', 'false');
   if (restore) trigger.focus({ preventScroll: true });
+}
+
+function retireStickers() {
+  closeStickers();
+  stickerArt.clear();
 }
 
 function stickerStatus(text) {
@@ -6272,37 +6452,58 @@ function paintStickerGrid(docs) {
     return;
   }
   body.innerHTML = docs.map((doc) => {
-    const art = stickerArt.get(String(doc.doc));
     const name = doc.alt || t('Sticker');
-    const inner = art && art.data
-      ? `<img src="data:${esc(art.mime)};base64,${art.data}" alt="" draggable="false" />`
-      : `<span class="sticker-missing" aria-hidden="true"></span>`;
-    return `<button type="button" tabindex="-1" data-sticker-doc="${esc(String(doc.doc))}" aria-label="${esc(name)}" title="${esc(name)}">${inner}</button>`;
+    return `<button type="button" tabindex="-1" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
   }).join('');
+  for (const button of stickerButtons()) {
+    const art = stickerArt.get(button.dataset.stickerDoc);
+    if (art) paintStickerArt(button, art);
+  }
 }
 
-// One request for the pictures a pack needs, in the order they are drawn, and
-// what the core defers is asked for once more rather than left blank.
-async function loadStickerArt(docs) {
-  const wanted = docs.map((doc) => String(doc.doc)).filter((id) => !stickerArt.has(id));
+// Ask only for this pack. The server explicitly names pictures left out
+// of its byte budget. Give each of those one more chance on this opening.
+async function loadStickerArt(docs, current) {
+  const wanted = [...new Set(docs.map(doc => doc.doc).filter(id => !stickerArt.has(id)))];
+  const buttons = stickerButtons();
   for (let start = 0; start < wanted.length; start += 40) {
-    const batch = wanted.slice(start, start + 40);
-    if (!batch.length) break;
-    let reply;
-    try {
-      reply = await api(`/api/sticker?doc=${batch.map(encodeURIComponent).join(',')}`);
-    } catch {
-      return;
-    }
-    const found = reply?.stickers || {};
-    for (const id of batch) {
-      const one = Object.hasOwn(found, id) ? found[id] : { error: 'not available' };
-      stickerArt.set(id, one);
+    let batch = wanted.slice(start, start + 40);
+    for (let attempt = 0; attempt < 2 && batch.length && current(); attempt++) {
+      let reply;
+      try {
+        reply = await api(`/api/sticker?doc=${batch.join(',')}`);
+      } catch {
+        return;
+      }
+      if (!current()) return;
+      const found = reply?.stickers || {};
+      const deferred = new Set(Array.isArray(reply?.deferred) ? reply.deferred : []);
+      for (const id of batch) {
+        const art = found[id];
+        if (!art || art.error || !/^image\/(png|jpeg|webp)$/.test(art.mime) ||
+            typeof art.data !== 'string' || !art.data) continue;
+        stickerArt.set(id, art);
+        // Preserve focus and the send button's disabled state while loading.
+        for (const button of buttons) {
+          if (button.dataset.stickerDoc === id) paintStickerArt(button, art);
+        }
+      }
+      batch = batch.filter(id => deferred.has(id) && !Object.hasOwn(found, id));
     }
   }
 }
 
+function paintStickerArt(button, art) {
+  const img = document.createElement('img');
+  img.alt = '';
+  img.draggable = false;
+  img.src = `data:${art.mime};base64,${art.data}`;
+  button.replaceChildren(img);
+}
+
 async function openStickerSet(id) {
+  if (!stickerCurrent?.() || !stickerID(id)) return;
+  const current = beginStickerLoad();
   stickerOpenSet = id;
   paintStickerPacks();
   stickerStatus('');
@@ -6310,38 +6511,40 @@ async function openStickerSet(id) {
   body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
   let docs = [];
   try {
-    const reply = await api(`/api/sticker-set?set=${encodeURIComponent(String(id))}`);
-    docs = Array.isArray(reply?.stickers) ? reply.stickers : [];
+    const reply = await api(`/api/sticker-set?set=${id}`);
+    docs = Array.isArray(reply?.stickers) ? reply.stickers.filter(doc => stickerID(doc?.doc)) : [];
   } catch (err) {
+    if (!current()) return;
     body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
     return;
   }
-  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
+  if (!current()) return;
   paintStickerGrid(docs);
-  await loadStickerArt(docs);
-  if ($('#sticker-pop').hidden || stickerOpenSet !== id) return;
-  paintStickerGrid(docs);
+  await loadStickerArt(docs, current);
 }
 
 async function openStickers() {
+  const current = beginStickerLoad();
+  stickerStatus('');
   const body = $('#sticker-body');
   body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
   try {
     const reply = await api('/api/stickers');
-    stickerPacks = Array.isArray(reply?.packs) ? reply.packs : [];
+    if (!current()) return;
+    stickerPacks = Array.isArray(reply?.packs) ? reply.packs.filter(pack => stickerID(pack?.id)) : [];
   } catch (err) {
+    if (!current()) return;
     stickerPacks = [];
     paintStickerPacks();
     body.innerHTML = `<p class="sticker-empty">${esc(err.message)}</p>`;
     return;
   }
-  if ($('#sticker-pop').hidden) return;
   if (!stickerPacks.length) {
     paintStickerPacks();
     body.innerHTML = `<p class="sticker-empty">${esc(t('No sticker packs yet. Add one from a sticker link and it appears here.'))}</p>`;
     return;
   }
-  const remembered = Number(localStorage.getItem(profileKey('sticker-pack')) || 0);
+  const remembered = localStorage.getItem(profileKey('sticker-pack'));
   const open = stickerPacks.some((pack) => pack.id === remembered) ? remembered : stickerPacks[0].id;
   await openStickerSet(open);
 }
@@ -6351,27 +6554,31 @@ async function openStickers() {
 // conversation, and the reason is said in the panel the person is looking at.
 async function sendSticker(docID) {
   const peer = state.active;
-  const current = textSendView(peer);
-  if (!current) return closeStickers();
+  const current = stickerCurrent;
+  const load = stickerLoad;
+  if (!current?.()) return closeStickers();
+  if (!stickerID(docID)) return;
   const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
-  if (button) button.disabled = true;
+  if (!button || button.disabled) return;
+  button.disabled = true;
   stickerStatus('');
   try {
     const data = await api('/api/send-sticker', {
       method: 'POST',
-      body: JSON.stringify({ peer, doc: Number(docID), silent: state.silent === true }),
+      body: JSON.stringify({ peer, doc: docID, silent: state.silent === true }),
     });
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
-    closeStickers(true);
-    if (message) {
+    if (load === stickerLoad) closeStickers(true);
+    if (message && !state.messages.some(m => m.msg_id === message.msg_id)) {
       state.messages.push(message);
       state.pinBottom = true;
       renderMessages();
       touchDialog(peer, message);
     }
   } catch (err) {
-    if (button) button.disabled = false;
+    if (!current() || load !== stickerLoad) return;
+    button.disabled = false;
     stickerStatus(err.message);
   }
 }
@@ -6876,10 +7083,10 @@ function peerSubtitle(peer) {
   if (peer.kind === 'user') {
     const st = statusLabel(peer);
     if (st) return st;
-    return peer.username ? '@' + peer.username : (peer.phone || 'private chat');
+    return peer.username ? '@' + peer.username : (peer.phone || t('private chat'));
   }
-  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : 'channel';
-  return 'group';
+  if (peer.kind === 'channel') return peer.username ? '@' + peer.username : t('channel');
+  return t('group');
 }
 
 function paintOutgoingCallControls(peer) {
@@ -8985,7 +9192,7 @@ function deletedMarkIcon() {
     + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
 }
 
-function bubbleContent(m) {
+function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   let html = '';
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
@@ -9138,7 +9345,7 @@ function bubbleContent(m) {
   }
   if (cinemaPhoto) html += '</div></div></div>';
   html += after;
-  if (!timeOverlaid && !inlineKeyboardHTML(m)) html += bubbleTime(m);
+  if (!timeOverlaid && !keyboard) html += bubbleTime(m);
   return html;
 }
 
@@ -9508,12 +9715,17 @@ function bindPollVotes() {
   });
 }
 
+// Apply filtering only to visible runs after slicing at entity boundaries.
+// The original offsets, link destinations and message data stay unchanged.
+const ZALGO_RUN = /([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])\1{3,}/gu;
 function renderText(m) {
+  const filter = document.documentElement.hasAttribute('data-filter-zalgo');
+  const visible = value => esc(filter ? value.replace(ZALGO_RUN, (_, mark) => mark.repeat(3)) : value);
   const text = m.text || '';
   let ents = [];
   try { ents = JSON.parse(m.entities || '[]') || []; } catch (e) { ents = []; }
   ents = ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length);
-  if (!ents.length) return esc(text);
+  if (!ents.length) return visible(text);
 
   // Open the longer entity first when two start at the same offset, so nested
   // spans cannot cross, and close before opening at a shared point.
@@ -9538,14 +9750,14 @@ function renderText(m) {
   let out = '';
   let cursor = 0;
   for (const p of points) {
-    if (p > cursor) out += esc(text.slice(cursor, p));
+    if (p > cursor) out += visible(text.slice(cursor, p));
     const mk = marks.get(p);
     // Adjacent entities must close before the next spoiler or link starts.
     out += mk.close.reverse().join('');
     out += mk.open.join('');
     cursor = p;
   }
-  if (cursor < text.length) out += esc(text.slice(cursor));
+  if (cursor < text.length) out += visible(text.slice(cursor));
   return out;
 }
 
@@ -10477,12 +10689,12 @@ function messageMarkup(m, ctx) {
         ${m.hidden ? `<span class="hidden-here-label">${esc(t('Hidden on this device'))}</span>` : ''}
         ${forwardOriginHTML(m)}
         ${quoteHTML(m)}
-        ${bubbleContent(m)}
+        ${bubbleContent(m, keyboard)}
         ${album && album.last && album.count > 1 ? `<span class="album-count">${esc(t(album.allPhotos ? '{count} photos' : '{count} in this album').replace('{count}', album.count))}</span>` : ''}
         ${m.failed ? `<button class="retry" data-act="retry">${esc(t('Not sent. Retry'))}</button>` : ''}
         ${reactionsHTML(m)}
-        ${keyboard ? bubbleTime(m) : ''}
-        ${inlineKeyboardHTML(m)}
+        ${keyboard && m.media_kind !== 'photo' ? bubbleTime(m) : ''}
+        ${keyboard}
         ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
           ${msgActionButton('react', 'Add a reaction')}
           ${msgActionButton('reply', 'Reply')}
@@ -10665,7 +10877,7 @@ function appendDOM(msgs) {
   // reach the one just before them, or they belong to rows it has dropped.
   if (!msgs.length || state.memTo < state.messages.length - msgs.length) return false;
   const box = messageBox();
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const atBottom = nearHistoryEnd(box);
   const ctx = state.msgCtx || newMsgCtx();
   ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
@@ -10859,28 +11071,24 @@ function dropLastRow(id) {
   return true;
 }
 
-// The jump button belongs to the list, so it sits just above whatever is
-// actually below the list: a composer of any height, the join bar, the bot
-// Start card, or nothing at all. A fixed offset cannot know that, so a grown
-// composer covered the button and a hidden one let it float down over the bar
-// underneath - which is the button the reader saw near the profile bar.
-// Back to latest sits in the composer's own flow, so it no longer needs to be
-// positioned over the history. What it does need is the count of what is waiting
-// below it: the unread the chat row still carries for this conversation.
+// Mirror the conversation's unread count. A mention is a separate badge.
 function paintJumpCount() {
   const count = $('#jump-count');
   if (!count) return;
   const key = state.active;
   const row = key ? document.querySelector(`#chatlist .row[data-peer="${key.replace(/"/g, '')}"]`) : null;
-  const badge = row ? row.querySelector('.badge') : null;
+  const badge = row?.querySelector('.badge:not(.mention)');
   const text = badge ? badge.textContent.trim() : '';
   if (!text) { count.hidden = true; count.textContent = ''; return; }
   count.hidden = false;
   count.textContent = text;
 }
 
-function paintJumpOffset() {
-  paintJumpCount();
+// Use the same edge for paging and for the way back to the latest message.
+// The tighter 60px tolerance in renderMessages preserves the reader's anchor.
+const HISTORY_EDGE = 160;
+function nearHistoryEnd(box) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight < HISTORY_EDGE;
 }
 
 // The bubble says one thing: the newest message is not on screen. A landing
@@ -10893,14 +11101,14 @@ function jumpShouldShow() {
   if (!box) return false;
   if (box.querySelector('#chat-retry')) return true;
   if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) return true;
-  return box.scrollHeight - box.scrollTop - box.clientHeight >= 160;
+  return state.memTo < state.messages.length || !nearHistoryEnd(box);
 }
 
 function paintJumpVisibility() {
   const jump = $('#jump');
   if (!jump) return;
   jump.hidden = !jumpShouldShow();
-  if (!jump.hidden) paintJumpOffset();
+  if (!jump.hidden) paintJumpCount();
 }
 
 function scrollToLatest() {
@@ -10949,7 +11157,7 @@ function setSearchContext(id, linkedPost = null, unreadJump = null) {
   $('#search-latest').hidden = !!unreadJump || !!linkedPost;
   paintContextStrip();
   paintChannelFinalRead();
-  paintJumpOffset();
+  paintJumpCount();
 }
 
 function linkedPostCurrent(view) {
@@ -11203,6 +11411,7 @@ function resetConversation() {
   state.pendingHistory = null;
   state.historyBefore = null;
   state.pendingOlderHistory = null;
+  closeStickers();
   state.active = null;
   state.messages = [];
   renderPinnedBar();
@@ -11471,6 +11680,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  closeStickers();
   sharedMedia?.close(false);
   // The Vault is the index of the peer it was opened for.
   if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
@@ -11801,7 +12011,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       // exactly where the bubble would otherwise stay hidden.
       if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) {
         $('#jump').hidden = false;
-        paintJumpOffset();
+        paintJumpCount();
       }
     }
     return false;
@@ -12036,7 +12246,7 @@ async function loadNewer() {
     applyPageReplies(key, data);
     if (newer.length) {
       const box = $('#messages');
-      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+      const atBottom = nearHistoryEnd(box);
       state.messages = state.messages.concat(newer);
       pruneReplyPreviews(scope, state.messages);
       appendDOM(newer);
@@ -12074,7 +12284,7 @@ function appendMessage(msg, edited = false) {
     $('#bot-intro')?.remove();
   }
   const box = $('#messages');
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const atBottom = nearHistoryEnd(box);
   if (known >= 0) {
     // The same message again: an edit, a receipt, a reaction.
     const previous = state.messages[known];
@@ -12094,10 +12304,10 @@ function appendMessage(msg, edited = false) {
       state.messages.push(msg);
       // The window is not at the newest message when the reader is up in the
       // history: the bubble is drawn when they come back down to it.
-      appendDOM([msg]);
+      if (appendDOM([msg]) && atBottom && !jumpingHistory) box.scrollTop = box.scrollHeight;
     }
   }
-  if (!atBottom) { $('#jump').hidden = false; paintJumpOffset(); }
+  if (!atBottom || state.memTo < state.messages.length) paintJumpVisibility();
 }
 
 /* ---------- first conversation with a bot ---------- */
@@ -14237,6 +14447,50 @@ Object.assign(AR, {
   'Change TMDB match': 'تغيير مطابقة TMDB',
   'Find on TMDB': 'ابحث في TMDB',
 });
+// The translator's own words. Arabic proposed in the same voice as the rest of
+// the table.
+Object.assign(AR, {
+  'Translate': 'ترجمة',
+  'Translated into {language}': 'مترجمة إلى {language}',
+  'Show original': 'إظهار الأصل',
+  'Translate into': 'الترجمة إلى',
+  'Needs a key: {providers}': 'تحتاج مفتاحًا: {providers}',
+  'There is no text in this message to translate.': 'لا يوجد نص في هذه الرسالة لترجمته.',
+  'Could not translate this message.': 'تعذّرت ترجمة هذه الرسالة.',
+  'Arabic': 'العربية',
+  'English': 'الإنجليزية',
+  'French': 'الفرنسية',
+  'German': 'الألمانية',
+  'Spanish': 'الإسبانية',
+  'Russian': 'الروسية',
+  'Turkish': 'التركية',
+});
+
+// The message shot's own words: the window, its options, and what it says when
+// there is nothing to draw or the picture is still being made. Arabic proposed
+// in the same voice as the rest of the table.
+Object.assign(AR, {
+  'Message shot': 'لقطة للرسالة',
+  'Shot preview': 'معاينة اللقطة',
+  'Shot options': 'خيارات اللقطة',
+  'There is nothing to draw.': 'لا يوجد ما يُرسم.',
+  'The shot is still being drawn.': 'ما زالت اللقطة قيد الرسم.',
+  'Shot saved.': 'حُفظت اللقطة.',
+  '{count} messages': '{count} رسالة',
+  'Background': 'الخلفية',
+  'Date': 'التاريخ',
+  'Reactions': 'التفاعلات',
+  'Chat header': 'ترويسة المحادثة',
+  'Colourful replies': 'أسماء ملوّنة',
+  'Reveal spoilers': 'إظهار المحتوى المخفي',
+  'Theme': 'السمة',
+  'App theme': 'سمة التطبيق',
+  'Light': 'فاتح',
+  'Dark': 'داكن',
+  'Custom accent': 'لون مخصّص',
+  'Accent colour': 'اللون المميّز',
+  'Animation': 'صورة متحركة',
+});
 
 function everywhereSnapshotCurrent(view) {
   // The same conditions the local and directory gates use: the scope, this
@@ -14904,8 +15158,16 @@ function selectSettingsTab(id, focus = false) {
   if (selected && $('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
-  if (id === 'settings-tab-advanced') void renderAdvancedSettings();
-  else clearAdvancedSettings();
+  if (id === 'settings-tab-advanced') {
+    void renderAdvancedSettings();
+    if ($('#settings').open && !proxyCurrent(proxyView)) void loadProxy();
+  } else {
+    // Leaving the panel clears the proxy draft and the advanced fields. The
+    // clear is what stops a late support report from drawing into a panel the
+    // reader has already left.
+    if (proxyView && !proxyView.repair) clearProxy();
+    clearAdvancedSettings();
+  }
   if (id === 'settings-tab-shortcuts') updateShortcutOverflow();
   if (id === 'settings-tab-appearance') renderAppearancePreview();
   if (id === 'settings-tab-account' && $('#settings').open) void loadAccountSessions();
@@ -15118,7 +15380,11 @@ function ltrIsolate(text) {
   return '\u2066' + text + '\u2069';
 }
 
+let storageRequest;
 async function renderStorageSettings() {
+  const request = storageRequest = Symbol();
+  const scope = chatMenuScope();
+  const current = () => request === storageRequest && scope === chatMenuScope() && !accountView.changing;
   const chats = $('#storage-chats');
   const files = $('#storage-files');
   if (!chats || !files) return;
@@ -15132,8 +15398,37 @@ async function renderStorageSettings() {
   if (filesHint) filesHint.textContent = t('Files Uno fetched for you, and how much room they take on this device.');
   chats.textContent = String(Array.isArray(state.dialogs) ? state.dialogs.length : 0);
   files.textContent = t('Counting…');
+  // The media the core fetched, counted by the core itself: the page cannot see
+  // those files, and a number it guessed would be a promise the clear button
+  // could not keep.
+  const media = $('#storage-media');
+  const mediaClear = $('#storage-media-clear');
+  const mediaHint = $('#storage-media-hint');
+  if (mediaHint) mediaHint.textContent = t('Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.');
+  if (media) media.textContent = t('Counting…');
+  if (mediaClear) {
+    mediaClear.disabled = true;
+    mediaClear.dataset.count = '0';
+  }
+  if (media) {
+    try {
+      const data = await api('/api/storage/media');
+      if (!current()) return;
+      const count = Number(data && data.files) || 0;
+      const bytes = Number(data && data.bytes) || 0;
+      media.textContent = count ? settingsFileCountLabel(count, formatBytes(bytes)) : t('Nothing cached yet');
+      if (mediaClear) {
+        mediaClear.disabled = count === 0;
+        mediaClear.dataset.count = String(count);
+      }
+    } catch {
+      if (!current()) return;
+      media.textContent = t('Could not count the cached media.');
+    }
+  }
   try {
     const data = await api('/api/downloads');
+    if (!current()) return;
     const rows = Array.isArray(data && data.downloads) ? data.downloads : [];
     const done = rows.filter((row) => row && row.state === 'done');
     const bytes = done.reduce((sum, row) => sum + (Number(row.size) || 0), 0);
@@ -15141,6 +15436,7 @@ async function renderStorageSettings() {
   } catch {
     // A download list that cannot be read is not a number, and saying so is
     // better than a zero that reads as "nothing downloaded".
+    if (!current()) return;
     files.textContent = t('Could not read the download list.');
   }
 }
@@ -15249,7 +15545,6 @@ function openSettingsAndExtras(tab = 'settings-tab-appearance') {
   loadKeep();
   loadPremium();
   loadClientIdentity();
-  loadProxy();
 }
 
 const downloadPreferences = { value: null, busy: false };
@@ -15769,13 +16064,57 @@ async function saveClientIdentity() {
 
 /* ---------- the connection proxy ---------- */
 
-// A proxy is a draft of several fields and one switch. The switch and the kind
-// save at once, because they are what the page shows; the text fields save with
-// the button, because saving an address on every keystroke would post half of
-// one. A save that is refused puts the switch back to what is stored: a tick
-// that did not save would lie about the next connection.
-let proxySettings = { enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' };
-let proxyBusy = false;
+const emptyProxy = () => ({ enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' });
+let proxySettings = null;
+let proxyView = null;
+
+function proxyCurrent(view) {
+  return view && view === proxyView && !accountView.changing && (view.repair
+    ? !$('#login').hidden && !$('#proxy-repair').hidden && view.scope === (accountView.snapshot?.scope || '')
+      && view.profile === accountView.snapshot?.active
+    : advancedCurrent(view));
+}
+
+function clearProxy() {
+  proxyView = null;
+  proxySettings = null;
+  fillProxyForm(emptyProxy());
+  $('#proxy-state').textContent = '…';
+  $('#proxy-status').textContent = '';
+}
+
+function proxyControls(disabled) {
+  for (const el of $$('#proxy-fields input, #proxy-fields select, #proxy-fields button')) el.disabled = disabled;
+}
+
+// The same labelled controls work before authentication. Never offer API
+// setup for a failed proxy read, or silently infer a direct connection.
+function showProxyRepair(repair) {
+  const pane = $('#proxy-repair');
+  $('#steps').hidden = repair;
+  if (!repair) {
+    if (proxyView && !proxyView.repair && !signedInAccount()) clearProxy();
+    if (!pane.hidden) {
+      pane.hidden = true;
+      $('#settings-proxy').after($('#proxy-fields'));
+      $('#proxy-test').hidden = false;
+      clearProxy();
+    }
+    return;
+  }
+  if (proxyView?.repair && proxyCurrent(proxyView)) return;
+  clearProxy();
+  pane.hidden = false;
+  pane.append($('#proxy-fields'));
+  $('#repair-title').textContent = t('Repair connection proxy');
+  $('#proxy-save').textContent = t('Save proxy');
+  translateSettingsCaptions(pane);
+  $('#proxy-test').hidden = true;
+  proxyView = { ...advancedToken(), repair: true, profile: accountView.snapshot?.active };
+  proxyControls(false);
+  $('#proxy-enabled').checked = true;
+  paintProxy();
+}
 
 function proxyFromForm() {
   return {
@@ -15802,9 +16141,10 @@ function paintProxy() {
   if ($('#proxy-secret-row')) $('#proxy-secret-row').hidden = socks;
   if ($('#proxy-username-row')) $('#proxy-username-row').hidden = !socks;
   if ($('#proxy-password-row')) $('#proxy-password-row').hidden = !socks;
-  if ($('#proxy-enabled')) $('#proxy-enabled').checked = !!proxySettings.enabled;
+  if (proxySettings) $('#proxy-enabled').checked = proxySettings.enabled;
   const readout = $('#proxy-state');
   if (!readout) return;
+  if (!proxySettings) { readout.textContent = t('Unavailable'); return; }
   if (!proxySettings.enabled) {
     readout.textContent = t('Direct');
     return;
@@ -15814,47 +16154,68 @@ function paintProxy() {
 }
 
 async function loadProxy() {
+  const view = advancedToken();
+  if (!advancedCurrent(view)) return;
+  clearProxy();
+  proxyView = view;
+  proxyControls(true);
   try {
     const p = await api('/api/proxy');
-    proxySettings = {
-      enabled: !!p?.enabled,
-      kind: p?.kind === 'socks5' ? 'socks5' : 'mtproxy',
-      address: p?.address || '',
-      secret: p?.secret || '',
-      username: p?.username || '',
-      password: p?.password || '',
-    };
-    fillProxyForm(proxySettings);
+    if (!proxyCurrent(view)) return;
+    if (typeof p?.enabled !== 'boolean') throw new Error();
+    proxySettings = p;
+    fillProxyForm(p);
+    proxyControls(false);
+    // A saved proxy that stopped the connection says so where it is edited,
+    // beside the fields that would fix it.
     showProxyConnectionError();
-  } catch (_) {
-    proxySettings = { enabled: false, kind: 'mtproxy', address: '', secret: '', username: '', password: '' };
+  } catch {
+    if (!proxyCurrent(view)) return;
+    $('#proxy-status').textContent = t('Could not read the saved proxy. Reopen this panel to retry.');
   }
   paintProxy();
 }
 
 async function saveProxy() {
-  if (proxyBusy) return;
-  proxyBusy = true;
-  const status = $('#proxy-status');
-  if (status) status.textContent = '';
+  const view = proxyView;
+  if (!proxyCurrent(view) || view.busy || view.saved) return;
   const draft = proxyFromForm();
+  if (!draft.enabled && (view.repair || proxySettings?.enabled)) {
+    if (!confirm(t('Turn off the proxy and connect directly next time?'))) {
+      $('#proxy-enabled').checked = true;
+      return;
+    }
+    if (!proxyCurrent(view)) return;
+  }
+  view.busy = true;
+  proxyControls(true);
+  const status = $('#proxy-status');
+  status.textContent = '';
   try {
     const p = await api('/api/proxy', { method: 'POST', body: JSON.stringify(draft) });
-    proxySettings = {
-      enabled: !!p?.enabled,
-      kind: p?.kind === 'socks5' ? 'socks5' : 'mtproxy',
-      address: p?.address || '',
-      secret: p?.secret || '',
-      username: p?.username || '',
-      password: p?.password || '',
-    };
-    if (status) status.textContent = t('Saved. Applies the next time Uno connects.');
+    if (!proxyCurrent(view)) return;
+    if (typeof p?.enabled !== 'boolean') throw new Error();
+    proxySettings = p;
+    view.dirty = false;
+    if (view.repair) {
+      proxySettings = { enabled: p.enabled, kind: p.kind, address: p.address };
+      fillProxyForm(emptyProxy());
+      view.saved = true;
+      status.textContent = t('Proxy saved. Restart Uno to reconnect.');
+      $('#login-error').hidden = true;
+    } else {
+      status.textContent = t('Saved. Applies the next time Uno connects.');
+    }
   } catch (err) {
-    if (status) status.textContent = err.message || t('Uno could not save the proxy.');
+    if (!proxyCurrent(view)) return;
+    status.textContent = err.status === 400 ? err.message : t('Uno could not save the proxy.');
   } finally {
-    proxyBusy = false;
+    if (proxyCurrent(view)) {
+      view.busy = false;
+      proxyControls(!!view.saved);
+      paintProxy();
+    }
   }
-  paintProxy();
 }
 
 // A proxy that stopped the connection says so where the proxy is set, not only
@@ -15867,13 +16228,15 @@ function showProxyConnectionError() {
 }
 
 async function testProxy() {
+  const view = proxyView;
+  if (!proxyCurrent(view) || view.repair) return;
   const status = $('#proxy-status');
   if (status) status.textContent = t('Testing…');
   try {
     await api('/api/proxy/test', { method: 'POST', body: JSON.stringify({ ...proxyFromForm(), enabled: true }) });
-    if (status) status.textContent = t('The address answered. An MTProxy secret is only proven when Uno connects.');
+    if (proxyCurrent(view) && status) status.textContent = t('The address answered. An MTProxy secret is only proven when Uno connects.');
   } catch (err) {
-    if (status) status.textContent = err.message || t('Nothing answered at that address.');
+    if (proxyCurrent(view) && status) status.textContent = err.message || t('Nothing answered at that address.');
   }
 }
 
@@ -15973,17 +16336,9 @@ function handleEvent(name, payload) {
       paintClientIdentity();
       break;
     case 'proxy':
-      if (payload) {
-        proxySettings = {
-          enabled: !!payload.enabled,
-          kind: payload.kind === 'socks5' ? 'socks5' : 'mtproxy',
-          address: payload.address || '',
-          secret: payload.secret || '',
-          username: payload.username || '',
-          password: proxySettings.password || '',
-        };
-        paintProxy();
-      }
+      // Events are status-only. Never turn a partial event into saved
+      // credentials or overwrite a draft the user is editing.
+      if (proxyCurrent(proxyView) && !proxyView.repair && !proxyView.busy && !proxyView.dirty) void loadProxy();
       break;
     case 'sessions_connection': {
       invalidateAccountSessions();
@@ -16011,6 +16366,7 @@ function handleEvent(name, payload) {
         invalidateSupportView();
         closeFolderPreview();
         retireNotifications();
+        retireStickers();
         clearTypingPeers();
         // What a gif was paused at belongs to the account that paused it.
         animChoices.clear();
@@ -16227,6 +16583,7 @@ function handleEvent(name, payload) {
       clearStoriesView();
       cancelUnknownChatRefresh();
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       pendingDialogSnapshot = null;
       state.dialogs = [];
@@ -18989,6 +19346,95 @@ function copyDataImage(src) {
 }
 
 
+/* ---------- translation ---------- */
+
+let translator = null;
+
+function bindTranslate() {
+  if (!window.createTranslate) return;
+  translator = window.createTranslate({ t, toast, profileKey, api });
+}
+
+// translateMessage paints the translation over the message and puts the original
+// back on the next press; the message itself is never changed.
+async function translateMessage(message, row) {
+  if (!translator || !row) return;
+  await translator.toggle(message, row);
+}
+
+/* ---------- message shot ---------- */
+
+let messageShot = null;
+
+function bindMessageShot() {
+  if (!window.createMessageShot) return;
+  messageShot = window.createMessageShot({ t, toast, profileKey, locale: dateLocale });
+  messageShot.bind();
+}
+
+// shotPhoto fetches the picture a shot draws, and only when the core has said
+// this message may leave the app. A refusal is not an error: the shot then
+// carries the message's own label instead of its picture, which is what the
+// menu promised by offering the action at all.
+async function shotPhoto(message, allowed) {
+  if (!allowed || message.media_kind !== 'photo') return null;
+  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
+    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+  try {
+    const body = await api(path);
+    const binary = atob((body && body.data) || '');
+    if (!binary.length) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return await createImageBitmap(new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' }));
+  } catch (err) {
+    return null;
+  }
+}
+
+// shotSpoilers reads the hidden offsets the core kept with the message. A
+// message with none is drawn as it reads.
+function shotSpoilers(message) {
+  if (typeof message.entities !== 'string' || !message.entities) return [];
+  let parsed = null;
+  try { parsed = JSON.parse(message.entities); } catch (err) { return []; }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((e) => e && e.t === 'spoiler' && Number.isInteger(e.o) && Number.isInteger(e.l))
+    .map((e) => ({ o: e.o, l: e.l }));
+}
+
+function shotReplyText(message) {
+  const quoted = state.messages.find((m) => m.msg_id === message.reply_to && m.peer_key === message.peer_key);
+  return quoted && typeof quoted.text === 'string' ? quoted.text.trim() : '';
+}
+
+// openMessageShot draws the chosen messages as one picture. The words are the
+// reader's own screen, so they are drawn; a picture is fetched only when the
+// core allows it, because that is the part that leaves the app as bytes.
+async function openMessageShot(chosen) {
+  if (!messageShot || !chosen || !chosen.length) return;
+  const peer = peerOf(state.active);
+  const states = await messageProtections(state.active, chosen);
+  const messages = [];
+  for (const m of chosen) {
+    const reply = shotReplyText(m);
+    messages.push({
+      id: m.msg_id,
+      out: m.out === true,
+      sender: m.out === true ? t('You') : (peerTitle(peerOf(m.sender_key)) || peerTitle(peer) || ''),
+      ts: m.ts,
+      text: m.text || '',
+      media: m.media_kind || '',
+      reactions: typeof m.reactions === 'string' ? m.reactions : '',
+      spoilers: shotSpoilers(m),
+      reply: reply ? { text: reply } : null,
+      photo: await shotPhoto(m, states.get(m.msg_id) === 'allowed'),
+    });
+  }
+  messageShot.open({ title: peerTitle(peer) || t('Saved Messages'), messages });
+}
+
 function bindSurfaceMenu() {
   const menu = $('#surface-menu');
   if (!menu) return;
@@ -19292,7 +19738,7 @@ function syncStoryShelfFolder() {
   const shelf = $('#story-shelf');
   if (!shelf) return;
   const show = !!signedInAccount() && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === signedInAccount() && storiesState.peers.length > 0;
   shelf.hidden = !show;
 }
 
@@ -19301,7 +19747,7 @@ function renderStoryShelf() {
   if (!shelf || !rail) return;
   const account = signedInAccount();
   const show = !!account && !accountView.changing && state.status?.state === 'ready' &&
-    state.folder !== 'archive' && storiesState.account === account && storiesState.peers.length > 0;
+    state.folder !== 'archive' && !storiesDisabled() && storiesState.account === account && storiesState.peers.length > 0;
   shelf.hidden = !show;
   if (!show) {
     if (rail.childElementCount) rail.replaceChildren();
@@ -19466,7 +19912,14 @@ function storyErrorMessage(err, fallback) {
   return fallback;
 }
 
+// Stories can be turned off on this device: the shelf is not drawn and nothing
+// opens the viewer, so the switch removes the feature rather than hiding it.
+function storiesDisabled() {
+  return document.documentElement.hasAttribute('data-no-stories');
+}
+
 function openStoryViewer(peerKey, storyID, { ghost = false, launcherKey = peerKey } = {}) {
+  if (storiesDisabled()) return;
   if (storyViewer || storyPrompt) return;
   const account = signedInAccount(), scope = chatMenuScope();
   if (!account || !scope || accountView.changing || state.status?.state !== 'ready') return;
@@ -19955,6 +20408,8 @@ function bindSharedMedia() {
 
 function bindApp() {
   bindSharedMedia();
+  bindTranslate();
+  bindMessageShot();
   unoUpdates.bind();
   bindPeerProfile();
   bindStories();
@@ -20212,12 +20667,12 @@ function bindApp() {
       composer.style.height = Math.min(composer.scrollHeight, 160) + 'px';
     }
     renderComposerMirror();
-    paintJumpOffset();
+    paintJumpCount();
   });
   // The textarea also grows by itself when a line wraps or the draft gets a
   // line longer; watching its box covers that, the window and the pane alike.
   if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => { renderComposerMirror(); paintJumpOffset(); }).observe(composer);
+    new ResizeObserver(() => { renderComposerMirror(); paintJumpCount(); }).observe(composer);
   }
   // A click on the list must not take focus out of the composer first, or the
   // caret is gone by the time the click lands.
@@ -20370,9 +20825,10 @@ function bindApp() {
   $('#sticker-pop').addEventListener('click', (ev) => {
     const pack = ev.target.closest('[data-sticker-set]');
     if (pack) {
-      const id = Number(pack.dataset.stickerSet);
-      if (!id || id === stickerOpenSet) return;
-      localStorage.setItem(profileKey('sticker-pack'), String(id));
+      if (!stickerCurrent?.()) return closeStickers();
+      const id = pack.dataset.stickerSet;
+      if (!stickerID(id) || id === stickerOpenSet) return;
+      localStorage.setItem(profileKey('sticker-pack'), id);
       openStickerSet(id);
       return;
     }
@@ -20512,6 +20968,18 @@ function bindApp() {
     const ids = state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).map(m => m.msg_id);
     if (!ids.length || !scope) { toast(t('Select a message first'), true); return; }
     if (act === 'forward') { startForward(ids); return; }
+    if (act === 'shot') {
+      const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
+      if (!chosen.length) { toast(t('Select a message first'), true); return; }
+      // One answer for the whole selection, for the same reason a copy asks
+      // once: the shot is one picture, and a member the core refuses cannot be
+      // quietly left out of it.
+      const verdict = await selectionExportVerdict(peer, chosen);
+      if (!current()) return;
+      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      await openMessageShot(chosen);
+      return;
+    }
     if (act === 'copy') {
       const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
       const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');
@@ -20666,13 +21134,12 @@ function bindApp() {
       $('#jump').hidden = true; scanVisibleUnread(); return;
     }
     const box = $('#messages');
-    if (state.searchTarget) { $('#jump').hidden = true; scanVisibleUnread(); }
-    if (box.scrollTop < 120) loadOlder();
+    if (box.scrollTop < HISTORY_EDGE) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.
     // Explicit Latest uses its own bounded render below.
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 200 && state.memTo < state.messages.length) {
+    if (state.memTo < state.messages.length && nearHistoryEnd(box)) {
       const anchors = visibleMessageAnchors(box);
       appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
       restoreMessageAnchor(box, anchors);
@@ -20686,19 +21153,25 @@ function bindApp() {
     // paintJumpVisibility, which asks jumpShouldShow() rather than the scroll
     // position alone.
     const memoryEnd = state.memTo >= state.messages.length;
-    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < 160) void loadNewer();
+    if (memoryEnd && nearHistoryEnd(box)) void loadNewer();
     paintJumpVisibility();
     scanVisibleUnread();
   });
-  // The list ends at the composer's top edge, so it is told how tall the
-  // composer is: its own bottom padding is that height plus the gap, and the
-  // padding is inside the scroller, so it paints nothing.
-  const composerEl = document.querySelector('.composer');
-  const messagesEl = $('#messages');
-  if (composerEl && messagesEl && typeof ResizeObserver === 'function') {
-    const setComposerSpace = () => messagesEl.style.setProperty('--composer-h', composerEl.offsetHeight + 'px');
-    new ResizeObserver(setComposerSpace).observe(composerEl);
-    setComposerSpace();
+  // Keep the last message visible when a draft grows or a reply opens. A
+  // reader scrolling history keeps their position, including an unread jump.
+  if (typeof ResizeObserver === 'function') {
+    let previousHeight = 0;
+    new ResizeObserver(() => {
+      const height = historyBox.clientHeight;
+      const shrink = previousHeight - height;
+      previousHeight = height;
+      if (!height || !state.active || state.searchTarget) return;
+      if (shrink > 0 && state.memTo >= state.messages.length &&
+          historyBox.scrollHeight - historyBox.scrollTop - height <= shrink + 1) {
+        historyBox.scrollTop = historyBox.scrollHeight;
+      }
+      paintJumpVisibility();
+    }).observe(historyBox);
   }
   $('#jump').addEventListener('click', () => {
     // Leaving an unread landing is an explicit exit to the newest messages, the
@@ -20910,8 +21383,14 @@ function bindApp() {
   // The client string and the proxy each save the moment the control that
   // decides them changes; the proxy's text fields save with the button.
   $('#client-spoof').addEventListener('change', saveClientIdentity);
-  $('#proxy-enabled').addEventListener('change', saveProxy);
-  $('#proxy-kind').addEventListener('change', () => { paintProxy(); saveProxy(); });
+  $('#settings').addEventListener('close', () => {
+    if (!$('#settings').open && !proxyView?.repair) clearProxy();
+  });
+  $('#proxy-fields').addEventListener('input', () => {
+    if (proxyView) proxyView.dirty = true;
+  });
+  $('#proxy-enabled').addEventListener('change', () => { if (!proxyView?.repair) void saveProxy(); });
+  $('#proxy-kind').addEventListener('change', () => { paintProxy(); if (!proxyView?.repair) void saveProxy(); });
   $('#proxy-save').addEventListener('click', saveProxy);
   $('#proxy-test').addEventListener('click', testProxy);
   $('#read-time-privacy').addEventListener('change', (e) => {
@@ -20919,7 +21398,54 @@ function bindApp() {
     $('#read-time-save').disabled = saved === null || account !== signedInAccount() || (e.target.value === 'hide') === saved;
   });
   $('#read-time-save').addEventListener('click', saveReadTimePrivacy);
+  // Keep reset local and synchronous. Resetting retention through /api/keep
+  // could permanently erase saved edit history.
+  const resetSettings = $('#reset-settings');
+  resetSettings.addEventListener('click', () => {
+    if (accountView.changing || !signedInAccount()) return;
+    const scope = chatMenuScope();
+    const keys = [
+      'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
+      'uno-wide-messages', 'uno-sidebar-width', 'uno-bubble-radius', 'uno-no-tails',
+      'uno-translucent-deleted',
+    ].map(profileKey);
+    if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
+    if (accountView.changing || chatMenuScope() !== scope) return;
+    try {
+      for (const key of keys) localStorage.removeItem(key);
+    } catch {
+      $('#reset-settings-status').textContent = t('Some appearance settings could not be reset. Try again.');
+      return;
+    }
+    location.reload();
+  });
   $('#sessions-refresh').addEventListener('click', () => { if (!sessionsView.busy) loadAccountSessions(); });
+  $('#storage-media-clear').addEventListener('click', async () => {
+    const button = $('#storage-media-clear');
+    const status = $('#storage-media-status');
+    const scope = chatMenuScope();
+    const current = () => scope && scope === chatMenuScope() && !accountView.changing;
+    if (!current() || button.disabled) return;
+    if (!confirm(t('Clear the media Uno fetched on this device? Telegram messages and the files you saved are not affected.'))) return;
+    if (!current()) return;
+    storageRequest = null;
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      await api('/api/storage/media/clear', { method: 'POST', body: JSON.stringify({}) });
+      if (!current()) return;
+      await renderStorageSettings();
+      if (!current()) return;
+      // The repaint clears nothing here, but it does rewrite the readout, so the
+      // sentence that says what happened is set after it.
+      status.textContent = t('Cached media cleared.');
+    } catch {
+      if (!current()) return;
+      await renderStorageSettings();
+      if (!current()) return;
+      status.textContent = t('Uno could not clear the cached media.');
+    }
+  });
   $('#btn-logout').addEventListener('click', async () => {
     if (draftSignOutPending || !confirm(t("Sign out and clear this profile's cached chats and media on this device? Telegram messages and files you saved separately will not be deleted."))) return;
     draftSignOutPending = true;
@@ -20930,6 +21456,7 @@ function bindApp() {
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       state.status = status;
       closeOverlays();
@@ -20976,18 +21503,92 @@ function bindApp() {
   const streamerMode = $('#streamer-mode');
   // A local look only: the blur is a CSS class on the root element, chosen
   // here and remembered per profile. Off until asked for.
+  //
+  // Three ways reach this one setting - the Appearance switch, the sidebar
+  // switch and the tray menu - so all three go through applyStreamerMode: the
+  // checkbox, the sidebar's own switch, the root attribute and the stored
+  // choice cannot then disagree about whether it is on.
   let streamer = false;
   try { streamer = localStorage.getItem(profileKey('uno-streamer-mode')) === '1'; } catch (e) { /* default off */ }
-  streamerMode.checked = streamer;
-  document.documentElement.toggleAttribute('data-streamer', streamer);
-  streamerMode.addEventListener('change', () => {
-    document.documentElement.toggleAttribute('data-streamer', streamerMode.checked);
+  function applyStreamerMode(on, fromUser) {
+    document.documentElement.toggleAttribute('data-streamer', on);
+    if (streamerMode) streamerMode.checked = on;
+    const side = $('#sidebar-streamer');
+    if (side) side.setAttribute('aria-checked', String(on));
+    if (!fromUser) return;
     hideChatHover();
     renderDialogs();
     try {
-      localStorage.setItem(profileKey('uno-streamer-mode'), streamerMode.checked ? '1' : '0');
+      localStorage.setItem(profileKey('uno-streamer-mode'), on ? '1' : '0');
     } catch (e) { /* keep the choice for this window if storage is unavailable */ }
-  });
+  }
+  applyStreamerMode(streamer, false);
+  if (streamerMode) streamerMode.addEventListener('change', () => applyStreamerMode(streamerMode.checked, true));
+  const sidebarStreamer = $('#sidebar-streamer');
+  if (sidebarStreamer) {
+    sidebarStreamer.addEventListener('click', () => {
+      applyStreamerMode(!document.documentElement.hasAttribute('data-streamer'), true);
+    });
+  }
+  // The tray menu is a document of its own and cannot read this page's state. It
+  // asks the shell to run this, and this answers with the state it left behind,
+  // so the menu never has to claim a state it cannot see.
+  window.__unoToggleStreamer = () => {
+    const on = !document.documentElement.hasAttribute('data-streamer');
+    applyStreamerMode(on, true);
+    return on;
+  };
+  // Bubble shape and the fade on a kept message: local looks, remembered per
+  // profile. Each one is an attribute or a variable on the root element, so the
+  // stylesheet has one place to read it from and no drawing code has to know.
+  const bubbleRadius = $('#bubble-radius');
+  const bubbleRadiusValue = $('#bubble-radius-value');
+  const noTails = $('#no-tails');
+  const translucentDeleted = $('#translucent-deleted');
+  function applyBubbleRadius(px) {
+    const bubbleRoot = document.documentElement;
+    if (px === 16) {
+      bubbleRoot.style.removeProperty('--bubble-radius');
+      bubbleRoot.style.removeProperty('--bubble-tail-radius');
+    } else {
+      bubbleRoot.style.setProperty('--bubble-radius', px + 'px');
+      bubbleRoot.style.setProperty('--bubble-tail-radius', Math.round(px / 2) + 'px');
+    }
+    if (bubbleRadiusValue) bubbleRadiusValue.textContent = String(px);
+    if (bubbleRadius) bubbleRadius.value = String(px);
+  }
+  if (bubbleRadius) {
+    let radius = 16;
+    try {
+      // A stored zero is a real choice, and no stored value at all is not one:
+      // Number(null) is 0, which would read as "the reader wants square bubbles"
+      // for everyone who never touched the slider.
+      const raw = localStorage.getItem(profileKey('uno-bubble-radius'));
+      const saved = raw === null ? NaN : Number(raw);
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 24) radius = saved;
+    } catch (e) { /* the default stands */ }
+    applyBubbleRadius(radius);
+    bubbleRadius.addEventListener('input', () => applyBubbleRadius(Number(bubbleRadius.value)));
+    bubbleRadius.addEventListener('change', () => {
+      try { localStorage.setItem(profileKey('uno-bubble-radius'), bubbleRadius.value); } catch (e) { /* this window keeps it */ }
+    });
+  }
+  function localToggle(element, attribute, key) {
+    if (!element) return;
+    let on = false;
+    try { on = localStorage.getItem(profileKey(key)) === '1'; } catch (e) { /* off stands */ }
+    const apply = (value) => {
+      document.documentElement.toggleAttribute(attribute, value);
+      element.checked = value;
+    };
+    apply(on);
+    element.addEventListener('change', () => {
+      apply(element.checked);
+      try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
+    });
+  }
+  localToggle(noTails, 'data-no-tails', 'uno-no-tails');
+  localToggle(translucentDeleted, 'data-translucent-deleted', 'uno-translucent-deleted');
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.
@@ -21005,6 +21606,30 @@ function bindApp() {
   // message bubbles only, remembered per profile. Code keeps its own face.
   // Show peer ID in profile: a local developer aid, off by default. Only the
   // numeric id is shown, never a peer's access hash.
+  // Three more local looks, each one attribute on the root element so the
+  // drawing code reads a single place. Off until asked for, remembered per
+  // profile, and each one is proved by test/ui/general-switches.js.
+  // after() repaints what the switch changes. A switch that only sets an
+  // attribute leaves the chat on screen in the old shape until something else
+  // happens to redraw it, which reads as a switch that does nothing.
+  function localSwitch(element, attribute, key, after) {
+    if (!element) return;
+    let on = false;
+    try { on = localStorage.getItem(profileKey(key)) === '1'; } catch (e) { /* off stands */ }
+    const apply = (value) => {
+      document.documentElement.toggleAttribute(attribute, value);
+      element.checked = value;
+    };
+    apply(on);
+    element.addEventListener('change', () => {
+      apply(element.checked);
+      try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
+      if (after) after();
+    });
+  }
+  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => renderMessages());
+  localSwitch($('#filter-zalgo'), 'data-filter-zalgo', 'uno-filter-zalgo', () => renderMessages());
+  localSwitch($('#no-stories'), 'data-no-stories', 'uno-no-stories', () => renderStoryShelf());
   const showPeerId = $('#show-peer-id');
   let peerIdShown = false;
   try { peerIdShown = localStorage.getItem(profileKey('uno-show-peer-id')) === '1'; } catch (e) { /* default off */ }
@@ -21272,6 +21897,7 @@ async function chooseAccount(id) {
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
       retireNotifications();
+      retireStickers();
       clearTypingPeers();
       location.reload();
       return;

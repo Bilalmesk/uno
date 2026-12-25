@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // newTestServer writes a file of recognisable bytes and returns a server whose
@@ -220,5 +222,39 @@ func TestServingWritesNothingSensitiveToTheLog(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Fatalf("the log carries %q: %s", secret, out)
 		}
+	}
+}
+
+// A fetch returns a path. Releasing it before ServeHTTP opens the file
+// would allow cache cleanup to remove it in between.
+func TestLeaseSpansFetchAndServe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clip.mp4")
+	if err := os.WriteFile(path, []byte("clip"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var active atomic.Bool
+	released := make(chan struct{})
+	s, err := NewWithLease(func(context.Context, string) (string, string, error) {
+		if !active.Load() {
+			return "", "", fmt.Errorf("missing media lease")
+		}
+		return path, "video/mp4", nil
+	}, func() func() {
+		active.Store(true)
+		return func() { active.Store(false); _ = os.Remove(path); close(released) }
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	resp := get(t, s.Mint("clip"), nil)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "clip" {
+		t.Fatalf("read %q: %v", body, err)
+	}
+	select {
+	case <-released:
+	case <-time.After(3 * time.Second):
+		t.Fatal("lease not released")
 	}
 }

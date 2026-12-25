@@ -60,7 +60,7 @@ const caption = JSON.stringify([{ t: 'url', o: 0, l: link.length }]);
 const spoiler = JSON.stringify([{ t: 'url', o: 0, l: link.length }, { t: 'spoiler', o: 0, l: link.length }]);
 const msg = (id, kind = '', extra = {}) => ({
   msg_id: id, peer_key: context.peer, ts: 1797595200, media_kind: kind,
-  media_json: '{}', text: link, entities: '[]', ...extra,
+  media_json: '{}', text: link, entities: '[]', noforwards: 'allowed', ...extra,
 });
 const rows = Array.from({ length: 20000 }, (_, i) => msg(i + 1));
 rows.push(
@@ -70,8 +70,13 @@ rows.push(
   msg(20004, 'page', { entities: spoiler, media_json: JSON.stringify({ url: link }) }),
   msg(20005, 'file', { entities: spoiler }),
   msg(20006, 'video', { media_json: '{"duration":42}' }),
-  msg(20007, 'page', { noforwards: true, entities: caption }),
+  msg(20007, 'page', { noforwards: 'protected', entities: caption }),
   msg(20008, 'audio', { media_json: '{"missing":true}' }),
+  msg(20009, 'photo', { noforwards: 'unknown', entities: caption }),
+  msg(20010, 'video', { noforwards: false, entities: caption }),
+  msg(20011, 'file', { noforwards: undefined, entities: caption }),
+  msg(20012, 'page', { noforwards: 'unexpected', entities: caption }),
+  msg(20013, 'photo', { noforwards: true, entities: caption }),
 );
 const metadata = [];
 env.window.createSharedMedia({

@@ -1,14 +1,12 @@
-//go:build calls_on
+//go:build calls_on && !calls_hold
 
 package tg
 
 import "testing"
 
-// The tag is the only thing that turns calling on, so a build that carries it
-// must say so: a flag that stays false under its own tag is a build nobody can
-// try a call from.
+// Explicit manual build remains enabled and separately identifiable.
 func TestOutgoingCallsEnabledByTheCallsTag(t *testing.T) {
-	if !outgoingCallsEnabled {
+	if !outgoingCallsEnabled || outgoingCallsBuild != "uno-calls-build=calls_on" {
 		t.Fatal("a build with -tags calls_on still held outgoing calls")
 	}
 }

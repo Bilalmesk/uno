@@ -217,7 +217,7 @@ const AR = {
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
-  'Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. يستطيع خادم الترحيل أن يرى بمن تتصل ومتى.',
+  'Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. ويمكن لتيليجرام أن ترى بمن تتصل ومتى.',
   'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
   'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
@@ -5684,7 +5684,7 @@ function showOutgoingCall(video) {
   outgoingCall = { peer: peer.key, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, video };
   $('#call-kind').textContent = t(video ? 'Video call' : 'Voice call');
   $('#call-person').textContent = peerTitle(peer, t('Unnamed'));
-  $('#call-status').textContent = t('Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.');
+  $('#call-status').textContent = t('Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.');
   $('#call-stage').hidden = $('#call-mute').hidden = $('#call-camera').hidden = true;
   $('#call-start').hidden = false;
   $('#call-end').textContent = t('Cancel');

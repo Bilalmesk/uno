@@ -30,6 +30,15 @@ func TestCanPostFromTheChannelsRights(t *testing.T) {
 		c.SetDefaultBannedRights(tg.ChatBannedRights{SendMessages: send, UntilDate: until})
 		return c
 	}
+	// admin_rights is a conditional field on channel: the wire carries it, and
+	// sets its flag, only when Telegram means to send rights. A struct with the
+	// field filled and the flag clear is not a shape the server can produce, and
+	// reading it as a grant is what made a channel the account had left look
+	// postable. So build the admin cases the way the decoder does.
+	adminWith := func(c tg.Channel, rights tg.ChatAdminRights) tg.Channel {
+		c.SetAdminRights(rights)
+		return c
+	}
 
 	for _, tc := range []struct {
 		name    string
@@ -43,17 +52,22 @@ func TestCanPostFromTheChannelsRights(t *testing.T) {
 		},
 		{
 			name:    "an admin with post_messages posts in a broadcast channel",
-			channel: tg.Channel{ID: 1, AdminRights: tg.ChatAdminRights{PostMessages: true}},
+			channel: adminWith(tg.Channel{ID: 1}, tg.ChatAdminRights{PostMessages: true}),
 			want:    canPostAnswer(true),
 		},
 		{
 			name:    "an anonymous admin still needs post_messages, and has it",
-			channel: tg.Channel{ID: 1, AdminRights: tg.ChatAdminRights{PostMessages: true, Anonymous: true}},
+			channel: adminWith(tg.Channel{ID: 1}, tg.ChatAdminRights{PostMessages: true, Anonymous: true}),
 			want:    canPostAnswer(true),
 		},
 		{
 			name:    "an admin without post_messages cannot post to a broadcast channel",
-			channel: tg.Channel{ID: 1, AdminRights: tg.ChatAdminRights{DeleteMessages: true}},
+			channel: adminWith(tg.Channel{ID: 1}, tg.ChatAdminRights{DeleteMessages: true}),
+			want:    canPostAnswer(false),
+		},
+		{
+			name:    "rights sitting on the struct without the field flag are not a grant",
+			channel: tg.Channel{ID: 1, AdminRights: tg.ChatAdminRights{PostMessages: true}},
 			want:    canPostAnswer(false),
 		},
 		{

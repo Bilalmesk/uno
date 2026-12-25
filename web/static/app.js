@@ -16021,24 +16021,30 @@ async function savePremium() {
 // which client the next connection will report, and that readout is the thing
 // the switch repaints: a tick with nothing beside it would look like it did
 // nothing at all.
-let clientIdentity = { as_android: false };
+// The stored choice and what the live connection opened with are two facts, and
+// they differ until the next connect. Collapsing them is what makes a switch
+// look applied when it is only pending, so the readout says which one it is.
+let clientIdentity = { as_android: false, in_use_as_android: false };
 
 function paintClientIdentity() {
   const box = $('#client-spoof');
   if (!box) return;
   box.checked = !!clientIdentity.as_android;
   const readout = $('#client-spoof-state');
-  if (readout) readout.textContent = clientIdentity.as_android ? t('Android client') : t('Uno');
+  if (!readout) return;
+  const pending = !!clientIdentity.as_android !== !!clientIdentity.in_use_as_android;
+  const name = clientIdentity.as_android ? t('Android client') : t('Uno');
+  readout.textContent = pending ? t('{client}, after the next connect').replace('{client}', name) : name;
 }
 
 async function loadClientIdentity() {
   try {
     const id = await api('/api/client-identity');
-    clientIdentity = { as_android: !!id?.as_android };
+    clientIdentity = { as_android: !!id?.as_android, in_use_as_android: !!id?.in_use_as_android };
   } catch (_) {
     // An unreadable answer is Uno's own string, which is what a fresh install
     // sends. Saying so is better than leaving the row on "…".
-    clientIdentity = { as_android: false };
+    clientIdentity = { as_android: false, in_use_as_android: false };
   }
   paintClientIdentity();
 }
@@ -16049,7 +16055,7 @@ async function saveClientIdentity() {
   const wanted = !!box.checked;
   try {
     const id = await api('/api/client-identity', { method: 'POST', body: JSON.stringify({ as_android: wanted }) });
-    clientIdentity = { as_android: !!id?.as_android };
+    clientIdentity = { as_android: !!id?.as_android, in_use_as_android: !!id?.in_use_as_android };
   } catch (err) {
     toast(err.message, true);
   }
@@ -16160,6 +16166,9 @@ async function loadProxy() {
     proxySettings = p;
     fillProxyForm(p);
     proxyControls(false);
+    // A saved proxy that stopped the connection says so where it is edited,
+    // beside the fields that would fix it.
+    showProxyConnectionError();
   } catch {
     if (!proxyCurrent(view)) return;
     $('#proxy-status').textContent = t('Could not read the saved proxy. Reopen this panel to retry.');
@@ -16207,6 +16216,15 @@ async function saveProxy() {
       paintProxy();
     }
   }
+}
+
+// A proxy that stopped the connection says so where the proxy is set, not only
+// in the login banner: the fix is in these fields.
+function showProxyConnectionError() {
+  const status = $('#proxy-status');
+  if (!status || !proxySettings.enabled) return;
+  const err = state.status?.state === 'error' ? (state.status.error || '') : '';
+  if (err && /proxy/i.test(err)) status.textContent = err;
 }
 
 async function testProxy() {
@@ -16312,8 +16330,9 @@ function handleEvent(name, payload) {
       break;
     case 'client_identity':
       // Another window changed it. The readout is what the switch repaints, so
-      // it is repainted from the pushed value rather than left stale.
-      clientIdentity = { as_android: !!payload?.as_android };
+      // it is repainted from the pushed value rather than left stale; the value
+      // in use is left alone, because this connection has not changed.
+      clientIdentity = { as_android: !!payload?.as_android, in_use_as_android: !!clientIdentity.in_use_as_android };
       paintClientIdentity();
       break;
     case 'proxy':
@@ -22131,4 +22150,5 @@ Object.assign(AR, {
 	'Uno could not save the proxy.': 'تعذّر على Uno حفظ الوكيل.',
 	'Telegram is not offering any effects for this account.': 'لا يعرض تيليجرام أي تأثيرات لهذا الحساب.',
 	'Needs Premium on this account': 'يتطلب Premium على هذا الحساب',
+	'{client}, after the next connect': '{client}، بعد الاتصال القادم',
 });

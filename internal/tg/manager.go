@@ -210,8 +210,10 @@ type Manager struct {
 	dialogSyncSlot  chan struct{}
 	credentialsRoot string // account set root; empty for local-only setup
 	resolver        dcs.Resolver
-	logoutCleanup   logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
-	uploadWait      uploadWaitState    // guarded by mu; only for the client Telegram throttled
+	// identityInUse is the client string the live connection opened with.
+	identityInUse ClientIdentity
+	logoutCleanup logoutCleanupTasks // guarded by mu; intentionally tied to this running profile
+	uploadWait    uploadWaitState    // guarded by mu; only for the client Telegram throttled
 
 	// emojiMu guards emoji, which holds custom emoji documents resolved by
 	// document id. emojiFlight serialises the requests, so two renders asking
@@ -535,9 +537,19 @@ func (m *Manager) Start() {
 		m.mu.Lock()
 		m.cancel = nil
 		m.mu.Unlock()
-		m.setState(StateError, err.Error())
+		// The first clause says which thing to fix. On its own the proxy's own
+		// words read like a login failure, and a person who set a proxy wrongly
+		// should not have to guess that the app is fine and the setting is not.
+		reason := strings.TrimPrefix(err.Error(), "that proxy is not valid: ")
+		m.setState(StateError, "Uno could not connect: the proxy is set but unusable. "+reason)
 		return
 	}
+	// What this connection opens with, recorded so the page can tell a choice
+	// that is in force from one that is waiting for the next connect.
+	identity := m.ClientIdentity()
+	m.mu.Lock()
+	m.identityInUse = identity
+	m.mu.Unlock()
 	client := telegram.NewClient(cfg.APIID, cfg.APIHash, telegram.Options{
 		Resolver:       resolver,
 		SessionStorage: m.sessionStorage(ctx),
@@ -549,7 +561,7 @@ func (m *Manager) Start() {
 			AppVersion:     "0.1.80",
 			LangCode:       "en",
 			SystemLangCode: "en",
-		}, m.ClientIdentity()),
+		}, identity),
 		OnConnectionState: func(state telegram.ConnectionState) {
 			sessionsConn.update(state)
 			select {

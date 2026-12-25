@@ -111,13 +111,18 @@ func (m *Manager) SetProxy(p ProxySettings) error {
 		return err
 	}
 	if m.hub != nil {
-		// The hub fans out to every connected UI. Credentials belong only to
-		// the explicit settings response, never to a broadcast event.
-		event := p
-		event.Secret = ""
-		event.Username = ""
-		event.Password = ""
-		m.hub.Publish(Event{Type: "proxy", Data: event})
+		// The hub fans out to every connected UI. Publish only allowlisted
+		// policy status, never raw fields: a half-typed address or kind
+		// may itself contain a pasted credential-bearing proxy link.
+		kind := ""
+		switch p.Kind {
+		case ProxyMTProxy, ProxySOCKS5:
+			kind = p.Kind
+		}
+		m.hub.Publish(Event{Type: "proxy", Data: struct {
+			Enabled bool   `json:"enabled"`
+			Kind    string `json:"kind"`
+		}{p.Enabled, kind}})
 	}
 	return nil
 }

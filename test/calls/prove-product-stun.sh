@@ -16,7 +16,7 @@ module="$(go mod download -json github.com/gotd/td@v0.180.0 | python3 -c 'import
 mkdir "$tmp/upstream"
 for path in internal/remote/calls/*.go; do
   name="${path##*/}"
-  if [[ "$name" == public_stun_optout_test.go || "$name" == relay.go || "$name" == relay_only_test.go ]]; then continue; fi
+  if [[ "$name" == public_stun_optout_test.go || "$name" == relay.go || "$name" == relay_only_test.go || "$name" == relay_call_test.go ]]; then continue; fi
   cp "$module/telegram/calls/$name" "$tmp/upstream/$name"
 done
 chmod u+w "$tmp/upstream/"*.go

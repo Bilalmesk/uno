@@ -1,0 +1,48 @@
+name: Divider focus repair (proof only)
+on:
+  push:
+    branches: [dot/divider-focus-repair-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Real breakpoint focus handoff and old source red
+        run: |
+          test "$(git rev-parse HEAD^)" = "3a45fe1edc7545d6b360751d0e001ea88941f363"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/divider-focus-repair-proof.yml"
+          node --check web/static/shell-layout.js
+          node --check test/ui/shell-layout.js
+          run_fixture() {
+            local port="$1"
+            python3 test/ui/stub.py "$port" app >"/tmp/uno-divider-$port.log" 2>&1 &
+            local pid=$!
+            local ready=0
+            for i in $(seq 1 50); do
+              if curl -fsS "http://127.0.0.1:$port/api/state" >/dev/null; then ready=1; break; fi
+              sleep 0.2
+            done
+            if [ "$ready" != 1 ]; then cat "/tmp/uno-divider-$port.log"; kill "$pid" || true; return 1; fi
+            local result=0
+            timeout 180 node test/ui/shell-layout.js "http://127.0.0.1:$port/#peer=user:1" || result=$?
+            kill "$pid" || true
+            wait "$pid" || true
+            return "$result"
+          }
+          run_fixture 19415
+          cp web/static/shell-layout.js /tmp/divider-green.js
+          git show HEAD^^:web/static/shell-layout.js > web/static/shell-layout.js
+          if run_fixture 19416 >/tmp/divider-red.log 2>&1; then cat /tmp/divider-red.log; exit 1; fi
+          cat /tmp/divider-red.log
+          grep 'divider focus handoff at narrow breakpoint' /tmp/divider-red.log
+          grep '"active":"BODY"' /tmp/divider-red.log
+          cp /tmp/divider-green.js web/static/shell-layout.js

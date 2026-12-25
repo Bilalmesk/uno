@@ -43,8 +43,8 @@ concurrency:
   # One run per pull request: a head that moves again cancels the run it
   # superseded instead of queueing a second matrix behind it. A manual dispatch
   # is keyed on its ref and sha, so two dispatches never cancel each other.
-  group: ${{{{ github.workflow }}}}-${{{{ github.event.pull_request.number || format('{{0}}-{{1}}', github.ref, github.sha) }}}}
-  cancel-in-progress: ${{{{ github.event_name == 'pull_request' }}}}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   native-call:

@@ -1827,11 +1827,14 @@ jobs:
       - name: Test the shipped-debugger scope decision
         run: bash scripts/test-debugger-proof-scope.sh
       # Proves where the advisory gate sits: the Windows job must not wait for
-      # it, and the manifest and the publish must. Its self-test puts the edge
-      # back in a copy and requires the check to fail, so a check that has
-      # stopped detecting anything cannot pass.
+      # it, and the manifest and the publish must. Both forms run, because they
+      # prove different things: the first reads this workflow, and the second
+      # puts the edge back in a copy and requires the check to fail - so a check
+      # that has stopped detecting anything cannot pass here either.
       - name: Test the advisory gate's position
-        run: bash scripts/test-audit-gate.sh
+        run: |
+          bash scripts/test-audit-gate.sh .github/workflows/build.yml
+          bash scripts/test-audit-gate.sh .github/workflows/build.yml --self-test
       - id: diff
         env:
           UNO_PR_BASE: ${{ github.event.pull_request.base.sha }}

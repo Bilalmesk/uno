@@ -1,0 +1,26 @@
+name: Header count proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-header-count-reconcile']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Positive and negative
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          ORDER=desc python3 test/ui/stub.py 8902 app > /tmp/header-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8902/ >/dev/null && break; sleep .2; done
+          node test/ui/header-count.js http://127.0.0.1:8902/#peer=channel:901
+          git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js
+          if node test/ui/header-count.js http://127.0.0.1:8902/#peer=channel:901 > /tmp/header-red.log 2>&1; then cat /tmp/header-red.log; exit 1; fi
+          cat /tmp/header-red.log
+          grep -F 'en dialog subtitle' /tmp/header-red.log

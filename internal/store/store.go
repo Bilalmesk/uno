@@ -54,6 +54,9 @@ type Peer struct {
 	Status    string `json:"status"`
 	StatusAt  int64  `json:"status_at"`
 	UpdatedAt int64  `json:"updated_at"`
+	// BroadcastPost is the last full channel snapshot's posting capability.
+	// Nil means unknown, not denied. It is a UI hint, not authorization.
+	BroadcastPost *bool `json:"broadcast_post,omitempty"`
 	// PhotoKnown says this row states the peer's photo state: it carries a
 	// photo, or it carries an explicit "no photo" (UserProfilePhotoEmpty).
 	// Without it a row that simply did not include the photo cannot be told
@@ -203,6 +206,7 @@ CREATE TABLE IF NOT EXISTS peers (
   verified    INTEGER NOT NULL DEFAULT 0,
   is_deleted  INTEGER NOT NULL DEFAULT 0,
   is_creator  INTEGER NOT NULL DEFAULT 0,
+  broadcast_post INTEGER,
   join_request INTEGER NOT NULL DEFAULT 0,
   status      TEXT NOT NULL DEFAULT '',
   status_at   INTEGER NOT NULL DEFAULT 0,
@@ -422,6 +426,7 @@ func Open(path string) (*Store, error) {
 		{"peers", "is_contact", "INTEGER"},
 		{"peers", "is_deleted", "INTEGER NOT NULL DEFAULT 0"},
 		{"peers", "join_request", "INTEGER NOT NULL DEFAULT 0"},
+		{"peers", "broadcast_post", "INTEGER"},
 		{"peers", "photo_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "unread_mark", "INTEGER NOT NULL DEFAULT 0"},
 		{"dialogs", "read_inbox_known", "INTEGER NOT NULL DEFAULT 0"},
@@ -684,8 +689,8 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -710,10 +715,11 @@ ON CONFLICT(key) DO UPDATE SET
   is_deleted  = excluded.is_deleted,
   is_creator  = excluded.is_creator,
   join_request = excluded.join_request,
+  broadcast_post = COALESCE(excluded.broadcast_post, peers.broadcast_post),
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest))
+		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest), p.BroadcastPost)
 	if err != nil {
 		return false, err
 	}
@@ -726,13 +732,13 @@ func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }
 
-const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request"
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
 	var bot, self, verified, group, deleted, creator, joinRequest int
 	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
-		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest); err != nil {
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest, &p.BroadcastPost); err != nil {
 		return Peer{}, err
 	}
 	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1
@@ -1059,20 +1065,21 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 	if err != nil {
 		return false, err
 	}
-	// Learning the timer after the keep decision landed is the other order of
-	// the same rule: a row that is already kept and now known to auto-delete
-	// must not survive as a kept, searchable timed message. Remove it and its
-	// search entry in the transaction that learned the timer.
-	if deletedFlag && autoDeleteFlag {
+	// Learning either timer after the keep decision landed is the other order
+	// of the same rule. Use the effective stored and incoming flags, not only
+	// an incoming copy already marked deleted. Remove the row, search entry and
+	// pin atomically, and fence any history reply that was already in flight.
+	ttl := m.TTL
+	if ttl <= 0 && hasPrior {
+		ttl = prior.ttl
+	}
+	if deletedFlag && (autoDeleteFlag || ttl > 0) {
 		if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
 		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
-		// A row that is gone cannot still be the chat's pin. The delete path
-		// clears the same reference when it removes one, and leaving it here
-		// leaves a chat pointing at a message it no longer has.
 		if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
@@ -1082,31 +1089,9 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 		s.recordAutoDeleteRemovalLocked(m.PeerKey, m.MsgID)
 		return true, nil
 	}
-	// A kept copy arrives already marked. The row and its deletion land in this
-	// one transaction, so a failure leaves no ordinary visible row behind and
-	// the caller can spend its removal marker only once this has committed.
-	// A timed or auto-deleting message is never kept: the store removes it
-	// instead of marking it, which is what the delete path does.
+	// An ordinary kept copy arrives already marked. Its deletion and payload
+	// must land together, so a failed write cannot leave an ordinary visible row.
 	if m.Deleted && m.DeletedAt > 0 {
-		ttl := m.TTL
-		if ttl == 0 && hasPrior {
-			ttl = prior.ttl
-		}
-		if ttl > 0 {
-			if _, err := tx.Exec(`DELETE FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
-				return false, err
-			}
-			if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
-				return false, err
-			}
-			if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, m.PeerKey, m.MsgID); err != nil {
-				return false, err
-			}
-			if err := tx.Commit(); err != nil {
-				return false, err
-			}
-			return true, nil
-		}
 		// The first deletion time is the record of when the message was deleted.
 		// A copy that arrives again is not a second deletion, so an already kept
 		// row keeps the stamp it has and only a first mark writes one.

@@ -244,7 +244,7 @@ FREEZE_REPAIR = {
     # Reviewed in #540, which added the microphone probe, and here, which makes
     # the release wait for it: a probe that cannot stop a release is a report.
     # Reviewed: main's call on Bilal's "do what best" (2026-12-25), carried by
-    # main; the pull request that lands this names its number. The manifest now
+    # main; #738 lands it. The manifest now
     # waits for the installed app's protection-call check, so a red one stops a
     # release instead of being a report nobody can act on. It costs no wall time:
     # the job takes 18-21 s and the setup-window photograph beside it takes 142-148.

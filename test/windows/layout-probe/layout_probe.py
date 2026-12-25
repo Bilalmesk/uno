@@ -58,11 +58,18 @@ def snapshot(cdp):
         drawer:g('#shared-media')};
     })()""")
 
-def folder_bounds(cdp, compact):
+def folder_bounds(cdp, compact, mutation=None):
     # Deliberately measure both physical sides: root scrollWidth does not
     # detect content clipped at the RTL start edge inside a scrolling list.
     return cdp.js("""(() => {
       const list=document.querySelector('#folders'), rail=document.querySelector('#sidebar');
+      const mutation=%s, target=mutation&&document.querySelector(mutation.selector);
+      const oldStyle=target?.getAttribute('style'), beforeWidth=document.documentElement.scrollWidth;
+      const beforeTarget=target?.getBoundingClientRect().toJSON();
+      if(target){for(const [name,value] of mutation.styles)target.style.setProperty(name,value,'important');}
+      const afterTarget=target?.getBoundingClientRect().toJSON();
+      const computed=target?{position:getComputedStyle(target).position,left:getComputedStyle(target).left,display:getComputedStyle(target).display}:null;
+      try {
       const rows=[...list.querySelectorAll('[data-folder]')], errors=[], measurements=[];
       const box=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,w:r.width,h:r.height}};
       const within=(a,b,t=2)=>a.left>=b.left-t&&a.right<=b.right+t&&a.top>=b.top-t&&a.bottom<=b.bottom+t;
@@ -92,25 +99,29 @@ def folder_bounds(cdp, compact):
               [...range.getClientRects()].some(r=>!within(r,box(badge))))errors.push(id+':badge');
           } else if(badge&&visible(badge)){errors.push(id+':zero-badge-visible');}
         }
-        measurements.push({id,button:b,icon:icon?box(icon):null,label:!%s&&label?box(label):null,
+        measurements.push({id,button:b,list:viewport,rail:railBox,client:[list.clientWidth,list.clientHeight,list.clientLeft,list.clientTop],icon:icon?box(icon):null,label:!%s&&label?box(label):null,
           badge:!%s&&badge&&row.dataset.unread==='1'?box(badge):null});
       }
       list.scrollTop=old;
       return {errors,initiallyOffscreen,reachedOffscreen,badgeCount,measurements,
-        rootWidth:document.documentElement.scrollWidth,listHeight:list.clientHeight,listScrollHeight:list.scrollHeight};
-    })()""" % tuple(json.dumps(compact) for _ in range(3)))
+        rootWidth:document.documentElement.scrollWidth,beforeWidth,beforeTarget,afterTarget,computed,listHeight:list.clientHeight,listScrollHeight:list.scrollHeight};
+      } finally {if(target){if(oldStyle===null)target.removeAttribute('style');else target.setAttribute('style',oldStyle);}}
+    })()""" % (json.dumps(mutation), *[json.dumps(compact) for _ in range(3)]))
 
-def negative_geometry(cdp, compact, selector, change, wanted):
-    before=cdp.js("document.documentElement.scrollWidth")
-    cdp.js("document.querySelector("+json.dumps(selector)+").style.setProperty("+json.dumps(change[0])+","+json.dumps(change[1])+",'important')")
-    try:
-        result=folder_bounds(cdp,compact)
-        v.require(wanted in result["errors"],"mutation escaped detector: "+wanted)
-        v.require(result["rootWidth"]==before,"mutation changed root width; negative not discriminating")
-        print("W11 Geometry negative detected",wanted,"root unchanged",before,flush=True)
-        return {"caught":wanted,"root_width_unchanged":True}
-    finally:
-        cdp.js("document.querySelector("+json.dumps(selector)+").style.removeProperty("+json.dumps(change[0])+")")
+def negative_geometry(cdp, compact, selector, styles, wanted):
+    result=folder_bounds(cdp,compact,{"selector":selector,"styles":styles})
+    print("W11 Geometry mutation",wanted,"observed",result["beforeTarget"],result["afterTarget"],result["computed"],"errors",result["errors"],flush=True)
+    v.require(wanted in result["errors"],"mutation escaped detector: "+wanted)
+    v.require(result["rootWidth"]==result["beforeWidth"],"mutation changed root width; negative not discriminating")
+    print("W11 Geometry negative detected",wanted,"root unchanged",result["beforeWidth"],flush=True)
+    return {"caught":wanted,"root_width_unchanged":True}
+
+def log_bounds(out,lang,width,theme,mode,bounds):
+    (out/f"{lang}-{width}-{theme}-{mode}-bounds.json").write_text(json.dumps(bounds,indent=2),encoding="utf-8")
+    if bounds["errors"]:
+        bad={e.rsplit(':',1)[0] for e in bounds["errors"]}
+        print("W11 Geometry errors",lang,width,theme,mode,bounds["errors"],"examples",
+              json.dumps([m for m in bounds["measurements"] if m["id"] in bad][:2]),flush=True)
 
 def screenshot(cdp,dest):
     raw=cdp.call("Page.captureScreenshot", format="png", captureBeyondViewport=False, timeout=20)["data"]
@@ -159,11 +170,11 @@ def run(app, out, lang, results):
             ids=[f["id"] for f in expanded["folders"]]
             v.require(len(ids)==len(set(ids)) and "telegram:21" in ids and "telegram:22" in ids,"duplicate or missing folder")
             expanded_bounds=folder_bounds(cdp,False)
-            v.require(not expanded_bounds["errors"],"expanded geometry "+str(expanded_bounds["errors"]))
+            log_bounds(out,lang,width,theme,"expanded",expanded_bounds)
             v.require(expanded_bounds["badgeCount"]>0,"numeric badge fixture absent")
             mutations=[]
             if lang=="ar" and width==1366 and theme=="uno-mint":
-                mutations.append(negative_geometry(cdp,False,row+" .folder-label",("transform","translateX(300px)"),"telegram:21:label"))
+                mutations.append(negative_geometry(cdp,False,row+" .folder-label",[("position","relative"),("left","300px")],"telegram:21:label"))
                 v.require(not folder_bounds(cdp,False)["errors"],"expanded geometry after mutation")
             screenshot(cdp,out/f"{lang}-{width}-{theme}-expanded.png")
             click(cdp,"#btn-sidebar-collapse")
@@ -172,13 +183,14 @@ def run(app, out, lang, results):
             v.require([f["pressed"] for f in compact["folders"]]==[f["pressed"] for f in expanded["folders"]],"selected folder changed across collapse")
             v.require(all(f["icon"] for f in compact["folders"]),"folder icon missing")
             compact_bounds=folder_bounds(cdp,True)
-            v.require(not compact_bounds["errors"],"compact geometry "+str(compact_bounds["errors"]))
+            log_bounds(out,lang,width,theme,"compact",compact_bounds)
+            if lang=="ar" and width==1366 and theme=="uno-mint":
+                mutations.append(negative_geometry(cdp,True,row+" .folder-icon",[("display","none")],"telegram:21:icon"))
+                v.require(folder_bounds(cdp,True)["errors"]==compact_bounds["errors"],"compact geometry changed after mutation")
+            screenshot(cdp,out/f"{lang}-{width}-{theme}-compact.png")
+            v.require(not expanded_bounds["errors"] and not compact_bounds["errors"],"visible geometry failed; inspect saved bounds")
             if width==1366:
                 v.require(compact_bounds["initiallyOffscreen"] and compact_bounds["reachedOffscreen"],"offscreen compact fixture not reached")
-            if lang=="ar" and width==1366 and theme=="uno-mint":
-                mutations.append(negative_geometry(cdp,True,row+" .folder-icon",("display","none"),"telegram:21:icon"))
-                v.require(not folder_bounds(cdp,True)["errors"],"compact geometry after mutation")
-            screenshot(cdp,out/f"{lang}-{width}-{theme}-compact.png")
             # Trusted CDP keyboard events, app context-menu focus and Escape.
             cdp.js("document.querySelector("+json.dumps(row)+").focus()")
             for event in ("keyDown","keyUp"):

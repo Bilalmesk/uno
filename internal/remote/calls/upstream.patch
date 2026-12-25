@@ -38,7 +38,7 @@
  	net transport.Net
  
  	api      *webrtc.API
-@@ -65,10 +64,49 @@
+@@ -65,10 +64,61 @@
  	onDisconnected func()
  	onStateChange  func(state string)
  	onTrack        func(*webrtc.TrackRemote, *webrtc.RTPReceiver)
@@ -47,6 +47,8 @@
 +	// gathered is closed when ICE gathering finishes, whatever it produced.
 +	relayCandidates    int
 +	relayUnavailable   bool
++	turnEndpoints      int
++	reflectorEndpoints int
 +	gathered           chan struct{}
 +	gatherOnce         sync.Once
 +	onRelayUnavailable func()
@@ -60,6 +62,16 @@
 +// Gathered is closed when ICE gathering finishes, whether or not it produced a
 +// candidate. A caller waiting for a usable path reads RelayUnavailable after it.
 +func (c *Conn) Gathered() <-chan struct{} { return c.gathered }
++
++// RelayEndpoints reports how many turn and reflector endpoints Telegram issued
++// for this call. It is what makes a refusal diagnosable from the screen: the
++// first real call then says whether relay-only needs the reflector protocol at
++// all.
++func (c *Conn) RelayEndpoints() (turn, reflectors int) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.turnEndpoints, c.reflectorEndpoints
++}
 +
 +// RelayUnavailable reports that gathering finished without a single relay
 +// candidate, which means this call has no path: it is not retried over a direct
@@ -89,21 +101,29 @@
  }
  
  // AudioTrack returns the local audio track; write Opus RTP packets to it.
-@@ -125,6 +163,13 @@
- // open builds the pion transport stack from the call's reflector endpoints and
+@@ -122,9 +172,20 @@
+ 	return c.state
+ }
+ 
+-// open builds the pion transport stack from the call's reflector endpoints and
++// open builds the pion transport stack from the call's relay endpoints and
  // starts ICE candidate gathering.
  func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 +	// Relay-only. Without a TURN endpoint from Telegram there is no path that
 +	// keeps the local address private, so the call is refused here rather than
 +	// gathering host and server-reflexive candidates and dialling directly.
 +	servers := relayServers(conns)
++	turn, reflectors := relayEndpoints(conns)
++	c.mu.Lock()
++	c.turnEndpoints, c.reflectorEndpoints = turn, reflectors
++	c.mu.Unlock()
 +	if len(servers) == 0 {
 +		return noRelayError(conns)
 +	}
  	me, err := buildMediaEngine()
  	if err != nil {
  		return err
-@@ -135,12 +180,9 @@
+@@ -135,12 +196,9 @@
  	}
  
  	se := buildSettingEngine()
@@ -117,7 +137,7 @@
  	}
  
  	c.api = webrtc.NewAPI(
-@@ -149,7 +191,7 @@
+@@ -149,7 +207,7 @@
  		webrtc.WithSettingEngine(se),
  	)
  
@@ -126,7 +146,7 @@
  	if err != nil {
  		return errors.Wrap(err, "new ice gatherer")
  	}
-@@ -170,7 +212,8 @@
+@@ -170,7 +228,8 @@
  
  	c.gatherer.OnLocalCandidate(func(cand *webrtc.ICECandidate) {
  		if cand == nil {
@@ -136,7 +156,7 @@
  		}
  		c.sendCandidate(cand)
  	})
-@@ -473,16 +516,42 @@
+@@ -473,16 +532,42 @@
  }
  
  func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
@@ -179,7 +199,7 @@
  func (c *Conn) emitJSON(v any) {
  	data, err := jsonMarshal(v)
  	if err != nil {
-@@ -644,41 +713,15 @@
+@@ -644,41 +729,15 @@
  	}
  }
  

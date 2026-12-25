@@ -42,6 +42,9 @@ type outgoingCall struct {
 	input       atomic.Pointer[tg.InputPhoneCall]
 	remoteEnded atomic.Bool
 	signals     chan *tg.UpdatePhoneCallSignalingData
+	// relayDetail carries the endpoint counts of a relay refusal to the window,
+	// so the first real call says what Telegram actually offered.
+	relayDetail map[string]string
 }
 
 func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
@@ -185,7 +188,19 @@ func (c *outgoingCall) Invoke(ctx context.Context, in bin.Encoder, out bin.Decod
 }
 
 func (c *outgoingCall) report(phase string) {
-	c.hub.Publish(Event{Type: "outgoing_call", Data: map[string]string{"id": c.id, "phase": phase}})
+	data := map[string]string{"id": c.id, "phase": phase}
+	for key, value := range c.relayDetail {
+		data[key] = value
+	}
+	c.hub.Publish(Event{Type: "outgoing_call", Data: data})
+}
+
+// relayRefused records what Telegram offered, for a refusal the window can read.
+func (c *outgoingCall) relayRefused(turn, reflectors int) {
+	c.relayDetail = map[string]string{
+		"turn":       fmt.Sprint(turn),
+		"reflectors": fmt.Sprint(reflectors),
+	}
 }
 
 func (c *outgoingCall) run() {
@@ -225,11 +240,13 @@ func (c *outgoingCall) run() {
 	conn, err := c.client.Request(ctx, &c.user)
 	cancel()
 	if err != nil {
+		var noRelay *calls.NoRelayError
 		switch {
-		case errors.Is(err, calls.ErrNoRelay):
+		case errors.As(err, &noRelay):
 			// Telegram gave this call no relay endpoint, so there is no path
-			// that keeps the address private. Refuse it visibly; never dial
-			// directly.
+			// that keeps the address private. Refuse it visibly, with the counts
+			// that say which world we are in; never dial directly.
+			c.relayRefused(noRelay.Turn, noRelay.Reflectors)
 			phase = "relay"
 		case tgerr.Is(err, "USER_PRIVACY_RESTRICTED"):
 			phase = "private"
@@ -264,6 +281,8 @@ func (c *outgoingCall) run() {
 			// path, and it is not retried over a direct connection.
 			gathered = nil
 			if conn.RelayUnavailable() {
+				turn, reflectors := conn.RelayEndpoints()
+				c.relayRefused(turn, reflectors)
 				phase = "relay"
 				return
 			}

@@ -219,6 +219,7 @@ const AR = {
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
   'Calls go through the Telegram relay, so the other person does not see your IP address. The relay can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. يستطيع خادم الترحيل أن يرى بمن تتصل ومتى.',
   'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
+  'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -5663,7 +5664,14 @@ function callPhase(payload) {
     return;
   }
   endOutgoingCall(view, false);
-  if (payload.phase === 'relay') toast(t('The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.'), true);
+  if (payload.phase === 'relay') {
+    // The counts are the point: the first real call then says whether Telegram
+    // offers turn entries at all, which is what decides if relay-only needs the
+    // reflector protocol.
+    const offered = payload.turn === undefined ? ''
+      : ` (${t('turn endpoints')}: ${payload.turn}, ${t('reflectors')}: ${payload.reflectors})`;
+    toast(t('The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.') + offered, true);
+  }
   else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
   else toast(t('Call ended'));

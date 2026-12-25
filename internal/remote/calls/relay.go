@@ -1,6 +1,7 @@
 package calls
 
 import (
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -63,28 +64,45 @@ func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
 	return servers
 }
 
-// reflectorEndpoints counts the entries served by Telegram's reflector protocol.
-// "Telegram offered only reflector endpoints" and "Telegram offered no relay at
-// all" are different answers, and only the first one has a known fix, so the
-// refusal keeps them apart.
-func reflectorEndpoints(conns []tg.PhoneConnectionClass) int {
-	n := 0
+// relayEndpoints counts what Telegram actually issued for a call: turn entries,
+// which this package can allocate through, and reflector entries, which it
+// cannot. The counts are the whole answer to "do we need the reflector protocol
+// at all", so every refusal carries them and the first real call says which
+// world we are in.
+func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	for _, conn := range conns {
-		if _, ok := conn.(*tg.PhoneConnection); ok {
-			n++
+		switch c := conn.(type) {
+		case *tg.PhoneConnectionWebrtc:
+			if c.Turn && c.Port > 0 {
+				turn++
+			}
+		case *tg.PhoneConnection:
+			reflectors++
 		}
 	}
-	return n
+	return turn, reflectors
 }
 
-// noRelayError explains a refusal without changing what it is: errors.Is still
-// answers ErrNoRelay.
+// NoRelayError is the refusal, with the endpoint counts that explain it. It is
+// still ErrNoRelay for errors.Is, so callers do not have to type-assert to know
+// a call was refused rather than broken.
+type NoRelayError struct {
+	Turn       int
+	Reflectors int
+}
+
+func (e *NoRelayError) Error() string {
+	return fmt.Sprintf("no usable relay endpoint: Telegram offered %d turn endpoint(s) and %d reflector endpoint(s)",
+		e.Turn, e.Reflectors)
+}
+
+// Is keeps errors.Is(err, ErrNoRelay) true for every refusal.
+func (e *NoRelayError) Is(target error) bool { return target == ErrNoRelay }
+
+// noRelayError reports a call with nothing to relay through.
 func noRelayError(conns []tg.PhoneConnectionClass) error {
-	if n := reflectorEndpoints(conns); n > 0 {
-		return errors.Wrapf(ErrNoRelay,
-			"Telegram offered %d reflector endpoint(s) and no turn endpoint", n)
-	}
-	return errors.Wrapf(ErrNoRelay, "Telegram offered no turn endpoint")
+	turn, reflectors := relayEndpoints(conns)
+	return &NoRelayError{Turn: turn, Reflectors: reflectors}
 }
 
 // relayCandidateOnly reports whether a gathered candidate may be sent to the

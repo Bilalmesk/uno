@@ -69,6 +69,8 @@ type Conn struct {
 	// gathered is closed when ICE gathering finishes, whatever it produced.
 	relayCandidates    int
 	relayUnavailable   bool
+	turnEndpoints      int
+	reflectorEndpoints int
 	gathered           chan struct{}
 	gatherOnce         sync.Once
 	onRelayUnavailable func()
@@ -81,6 +83,16 @@ func newConn(isOutgoing bool, logger log.Helper) *Conn {
 // Gathered is closed when ICE gathering finishes, whether or not it produced a
 // candidate. A caller waiting for a usable path reads RelayUnavailable after it.
 func (c *Conn) Gathered() <-chan struct{} { return c.gathered }
+
+// RelayEndpoints reports how many turn and reflector endpoints Telegram issued
+// for this call. It is what makes a refusal diagnosable from the screen: the
+// first real call then says whether relay-only needs the reflector protocol at
+// all.
+func (c *Conn) RelayEndpoints() (turn, reflectors int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.turnEndpoints, c.reflectorEndpoints
+}
 
 // RelayUnavailable reports that gathering finished without a single relay
 // candidate, which means this call has no path: it is not retried over a direct
@@ -167,6 +179,10 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 	// keeps the local address private, so the call is refused here rather than
 	// gathering host and server-reflexive candidates and dialling directly.
 	servers := relayServers(conns)
+	turn, reflectors := relayEndpoints(conns)
+	c.mu.Lock()
+	c.turnEndpoints, c.reflectorEndpoints = turn, reflectors
+	c.mu.Unlock()
 	if len(servers) == 0 {
 		return noRelayError(conns)
 	}

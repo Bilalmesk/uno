@@ -50,6 +50,20 @@ func TestNoRelayErrorNamesReflectorEndpoints(t *testing.T) {
 	if !errors.Is(bare, ErrNoRelay) || withReflector.Error() == bare.Error() {
 		t.Fatalf("refusals do not differ: %q vs %q", withReflector, bare)
 	}
+	// The counts are what makes the first real call decisive, so they must
+	// survive as data, not only as prose.
+	var nre *NoRelayError
+	if !errors.As(withReflector, &nre) || nre.Reflectors != 1 || nre.Turn != 0 {
+		t.Fatalf("refusal counts = %#v", nre)
+	}
+	turn, reflectors := relayEndpoints([]tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 3478},
+		&tg.PhoneConnectionWebrtc{Stun: true, IP: "192.0.2.11", Port: 3478},
+		&tg.PhoneConnection{IP: "192.0.2.12", Port: 443, PeerTag: []byte{1}},
+	})
+	if turn != 1 || reflectors != 1 {
+		t.Fatalf("endpoint counts = %d turn, %d reflector", turn, reflectors)
+	}
 }
 
 // Gathering is pinned to relay candidates: no host candidate and no

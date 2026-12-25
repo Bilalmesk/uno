@@ -77,6 +77,13 @@ rows.push(
   msg(20011, 'file', { noforwards: undefined, entities: caption }),
   msg(20012, 'page', { noforwards: 'unexpected', entities: caption }),
   msg(20013, 'photo', { noforwards: true, entities: caption }),
+  // A damaged concealment descriptor must not become a visible URL or card.
+  msg(20014, 'page', { entities: JSON.stringify([{ t: 'spoiler', o: 0, l: link.length + 1 }]), media_json: JSON.stringify({ url: link }) }),
+  msg(20015, '', { entities: JSON.stringify([{ t: 'url', o: 0, l: link.length }, { t: 'spoiler', o: -1, l: link.length }]) }),
+  msg(20016, 'page', { entities: JSON.stringify([null]), media_json: JSON.stringify({ url: link }) }),
+  msg(20017, 'page', { entities: false, media_json: JSON.stringify({ url: link }) }),
+  // A known ordinary formatting entity cannot conceal an otherwise valid link.
+  msg(20018, '', { entities: JSON.stringify([{ t: 'url', o: 0, l: link.length }, { t: 'bold', o: -1, l: link.length }]) }),
 );
 const metadata = [];
 env.window.createSharedMedia({
@@ -96,9 +103,9 @@ assert.deepEqual(tileIDs(output), [20005, 20002]);
 assert.deepEqual(metadata.splice(0), [20008, 20005, 20002], 'Files only parse eligible audio/file metadata');
 
 click(tabs[2]);
-assert.deepEqual(tileIDs(output), [20003, 20002, 20001], 'keep caption links and safe card fallback, never spoiler links');
+assert.deepEqual(tileIDs(output), [20018, 20003, 20002, 20001], 'keep visible caption/card links and ordinary style, never uncertain spoilers');
 assert.deepEqual(metadata, [20003], 'Links read metadata only for eligible card fallback');
-assert.equal(parses, 4, 'Links should parse only nonempty entity lists, not 20,000 empty arrays');
+assert.equal(parses, 8, 'Links should parse only nonempty entity lists, not 20,000 empty arrays');
 console.log('Shared Media: sparse history bounded metadata parsing; caption/spoiler eligibility preserved.');
 
 // Resize the model at the exact drawer breakpoint, with real focus bookkeeping

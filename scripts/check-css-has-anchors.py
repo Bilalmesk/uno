@@ -58,12 +58,9 @@ CONTAINERS = (".chat-pane", ".messages", "#messages", ".chat-list", "#sidebar",
 # list). A :has() here costs per row in the DOM, on every invalidation.
 ROWS = (".msg", ".bubble", ".row")
 
-# The lexical correction counts two already-shipped row selector parts the
-# original parser missed: .msg:has(> .bubble > .cinema-photo) and
-# .msg .bubble.media:has(> .cinema-photo .shot.shaped). No new CSS is allowed
-# by this recalibration. #750 removed one measured row rule; the current
-# shipped tree has 22. Count per selector part, lower as rules are replaced.
-ROW_BUDGET = 22
+# #756 replaced the remaining 22 measured row-anchored rules with markup
+# classes. The exact shipped tree now counts zero; preserve that result.
+ROW_BUDGET = 0
 
 MARKER = "has-cost:"
 

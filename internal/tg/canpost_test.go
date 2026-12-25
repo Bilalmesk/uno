@@ -22,6 +22,10 @@ func TestCanPostFromTheChannelsRights(t *testing.T) {
 		c.SetBannedRights(tg.ChatBannedRights{SendMessages: send, UntilDate: until})
 		return c
 	}
+	plainOnly := func(c tg.Channel, plain bool, until int) tg.Channel {
+		c.SetBannedRights(tg.ChatBannedRights{SendPlain: plain, UntilDate: until})
+		return c
+	}
 	withDefault := func(c tg.Channel, send bool, until int) tg.Channel {
 		c.SetDefaultBannedRights(tg.ChatBannedRights{SendMessages: send, UntilDate: until})
 		return c
@@ -91,6 +95,34 @@ func TestCanPostFromTheChannelsRights(t *testing.T) {
 			name:    "an ordinary megagroup keeps the composer",
 			channel: tg.Channel{ID: 1, Megagroup: true},
 			want:    canPostAnswer(true),
+		},
+		{
+			name:    "a megagroup that bans only plain text keeps the composer",
+			channel: plainOnly(tg.Channel{ID: 1, Megagroup: true}, true, future),
+			want:    canPostAnswer(true),
+		},
+		{
+			name:    "a megagroup that bans sending outright hides it",
+			channel: withBan(tg.Channel{ID: 1, Megagroup: true}, true, future),
+			want:    canPostAnswer(false),
+		},
+		{
+			name: "an expired personal denial does not cancel a default one",
+			channel: func() tg.Channel {
+				c := withBan(tg.Channel{ID: 1, Megagroup: true}, true, past)
+				c.SetDefaultBannedRights(tg.ChatBannedRights{SendMessages: true, UntilDate: 0})
+				return c
+			}(),
+			want: canPostAnswer(false),
+		},
+		{
+			name: "a default plain-text ban alone keeps the composer",
+			channel: func() tg.Channel {
+				c := tg.Channel{ID: 1, Megagroup: true}
+				c.SetDefaultBannedRights(tg.ChatBannedRights{SendPlain: true, UntilDate: 0})
+				return c
+			}(),
+			want: canPostAnswer(true),
 		},
 	} {
 		got := canPostFrom(&tc.channel, now)

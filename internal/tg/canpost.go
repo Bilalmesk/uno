@@ -4,8 +4,6 @@ import (
 	"time"
 
 	"github.com/gotd/td/tg"
-
-	"uno/internal/store"
 )
 
 // canPostFrom answers whether this account may send a message in a channel,
@@ -46,14 +44,24 @@ func canPostFrom(c *tg.Channel, now time.Time) *bool {
 		return canPostAnswer(false)
 	}
 	if c.Megagroup {
-		banned, hasBanned := c.GetBannedRights()
-		if hasBanned && banned.SendMessages {
-			if !restrictionExpired(banned.UntilDate, now) {
+		// A personal denial that has run out does not cancel a default one, so
+		// both are read rather than chained.
+		if banned, ok := c.GetBannedRights(); ok && !restrictionExpired(banned.UntilDate, now) {
+			if banned.SendMessages {
 				return canPostAnswer(false)
 			}
-		} else if d, ok := c.GetDefaultBannedRights(); ok && d.SendMessages {
-			if !restrictionExpired(d.UntilDate, now) {
+			if banned.SendPlain {
+				// Text is refused here, media is not. The composer stays: a
+				// field that may fail once beats a wrong "you cannot post".
+				return canPostAnswer(true)
+			}
+		}
+		if d, ok := c.GetDefaultBannedRights(); ok && !restrictionExpired(d.UntilDate, now) {
+			if d.SendMessages {
 				return canPostAnswer(false)
+			}
+			if d.SendPlain {
+				return canPostAnswer(true)
 			}
 		}
 		return canPostAnswer(true)

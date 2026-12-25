@@ -60,6 +60,26 @@ const puppeteer = require('puppeteer-core');
     assert.equal(v.composerShown, true, 'a channel whose rights never arrived keeps its composer');
     assert.equal(v.barShown, false, 'and shows no bar');
 
+    // A hidden composer must not eat a draft. Type into the group that can
+    // post, switch to the channel that cannot, and come back: the text is
+    // still there, and so is the composer.
+    await page.evaluate(() => localStorage.setItem('uno-lang', 'en'));
+    await open('channel:902');
+    await page.click('#composer');
+    await page.type('#composer', 'half written thought');
+    await page.evaluate(async () => { await openPeer('channel:901'); });
+    await page.waitForFunction(() => (document.querySelector('#chat-title')?.textContent || '').trim() !== '');
+    const hidden = await read();
+    assert.equal(hidden.composerShown, false, 'the draft does not bring the composer back');
+    await page.evaluate(async () => { await openPeer('channel:902'); });
+    await page.waitForFunction(() => (document.querySelector('#chat-title')?.textContent || '').trim() !== '');
+    const kept = await page.evaluate(() => ({
+      draft: document.querySelector('#composer')?.value || '',
+      shown: getComputedStyle(document.querySelector('.composer')).display !== 'none',
+    }));
+    assert.equal(kept.draft, 'half written thought', 'the draft survives a visit to a channel that cannot post');
+    assert.equal(kept.shown, true, 'and the composer is back with it');
+
     await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
     await open('channel:901');
     v = await read();

@@ -1,0 +1,23 @@
+name: Exact call hold reversal audit (proof only)
+on:
+  push:
+    branches: [dot/call-hold-reversal-audit-proof]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Confirm exact candidate and proof-only workflow
+        run: |
+          test "$(git rev-parse HEAD^)" = "9b3f382086a44c91b4322c22cce8d3f8660957c8"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/call-hold-reversal-audit-proof.yml"
+          test "$(git rev-parse HEAD^^)" = "112b23f3c64dcf915795cc4058de033392fa33d9"
+      - name: Exercise positive and negative frozen-audit cases
+        run: python -m unittest discover -s test/windows/close-prompt -p test_audit.py -v
+      - name: Compare actual shipping workflow with exact parent
+        run: python test/windows/close-prompt/audit.py . 112b23f3c64dcf915795cc4058de033392fa33d9 9b3f382086a44c91b4322c22cce8d3f8660957c8 --workflow-only

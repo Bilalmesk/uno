@@ -1,0 +1,42 @@
+name: Hidden count index regression (proof only)
+on:
+  push:
+    branches: [dot/hidden-count-index-regression-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Exact old schema and query plan must fail the new controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/hidden-base" f22fde9a442be06ba0aec9d871454731e4006c6e
+          cp internal/store/hide_index_test.go "$RUNNER_TEMP/hidden-base/internal/store/"
+          cd "$RUNNER_TEMP/hidden-base"
+          set +e
+          go test -count=1 -v ./internal/store -run 'TestHiddenCount(UsesSparsePeerIndex|IndexAfterLegacyMigration)$' >red.log 2>&1
+          status=$?
+          set -e
+          cat red.log
+          test "$status" -ne 0
+          grep -F 'hidden count does not use sparse covering index' red.log
+          grep -F 'legacy migration did not install sparse index' red.log
+      - name: Exact candidate passes both controls and store suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "7340d05e6af682f86357283b830e6052345d23bc"
+          test -z "$(gofmt -l internal/store/hide_index_test.go internal/store/store.go)"
+          go test -count=1 -v ./internal/store -run 'TestHiddenCount(UsesSparsePeerIndex|IndexAfterLegacyMigration)$'
+          go test -count=1 -race ./internal/store

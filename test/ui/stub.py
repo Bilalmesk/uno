@@ -1,6 +1,6 @@
 import base64
 import json
-import os, re, sys, threading as _threading, time as _t, http.server, socketserver
+import os, random, re, sys, threading as _threading, time as _t, http.server, socketserver
 from functools import partial
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,6 +22,10 @@ def core_version():
 
 VERSION = core_version()
 MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
+# The long chat is a size fixture, not a behaviour one: how many messages to
+# generate, and the seed that makes the run repeatable. See long_chat().
+LONG_CHAT_N = int(os.environ.get("LONG_CHAT", "10000"))
+LONG_CHAT_SEED = int(os.environ.get("LONG_CHAT_SEED", "1"))
 
 # premium is the account's own Telegram Premium flag, not Uno's local look.
 # /test/self-premium flips it so a harness can watch the same page both ways.
@@ -169,6 +173,54 @@ MESSAGES = [
   msg(414, now-5, "zalgo" + "\u0301" * 30 + " end", sender="user:1"),
   msg(413, now-6, "", kind="voice", mj='{"mime": "audio/ogg", "size": 18754, "duration": 2, "waveform": "AQYMEhYaHR8fHhwZFRAKBAIIDhMXGx0fHx4bGBQOCQMECg8UGRweHx8dGhcSDQcBBQsRFhodHh8eHBoVEQsF"}'),
 ]
+
+# A long chat for measurement, and the reason it is a mode rather than a fixture
+# written out: every other chat here is about behaviour and the longest is 405
+# messages, which puts 17 rows in the DOM. Anything that costs per row - a
+# selector the engine checks against every loaded row, a layout pass over the
+# window - needs hundreds of rows before it shows up at all, and a number quoted
+# from a chat of that size is only useful to the next person if they can rebuild
+# the same chat. Same seed, same rows, same order, same timestamps, every run.
+#
+# What it is not: these messages are plain text. A rule that only matters when a
+# row holds a photo, a quote, a document, a poll or a kept deletion matches
+# nothing here, so a measurement taken on this chat is the floor of such a
+# rule's cost and never its ceiling. It is also not a throughput fixture: the
+# point is rows in the DOM, not bytes on the wire.
+LONG_CHAT_LINES = (
+    "did the login flow finally work with the two-step password?",
+    "yes. code came through the app, then it asked for the password, then straight in",
+    "nice. and the history? loads 50 at a time when I scroll up, cached after that",
+    "send me the build when it finishes, I'll test it tonight",
+    "the queue skips files it has already converted, which is why the count looked off",
+    "Deploy is green and the build link is in the run summary, ship it when ready",
+    "ok",
+    "one more thing: the window keeps its size between launches now",
+)
+
+
+def long_chat(n, seed=1, peer_key="user:1"):
+    """n plain-text messages, newest last, the same on every run.
+
+    The text is drawn from a fixed corpus with a seeded generator, and the
+    timestamps come from a fixed epoch rather than from the clock, so two
+    machines produce the same list and a comparison between two trees is not
+    also a comparison between two fixtures.
+    """
+    rnd = random.Random(seed)
+    t0 = 1735000000
+    rows = []
+    for i in range(1, n + 1):
+        text = LONG_CHAT_LINES[rnd.randrange(len(LONG_CHAT_LINES))]
+        # Every ninth message is a longer one, so the window holds a mix of row
+        # heights rather than one uniform bubble.
+        if i % 9 == 0:
+            text = text + " " + LONG_CHAT_LINES[(i // 9) % len(LONG_CHAT_LINES)]
+        rows.append(msg(i, t0 + i * 60, text, out=(i % 3 == 0), sender=peer_key))
+    return rows
+
+
+LONG = long_chat(LONG_CHAT_N, LONG_CHAT_SEED) if MODE == 'app-long' else []
 
 # The quote jump's fixture: a long history served in pages, a reply whose
 # original sits two pages back, and a reply whose original does not exist at all.
@@ -790,6 +842,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
+             'app-long': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -798,6 +851,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({'asked': len(STATS.get('protection_requests', [])),
                                'details': STATS.get('protection_requests', [])})
         if p == '/api/dialogs':
+            if MODE == 'app-long':
+                # One chat, its newest message on top, and the count the long
+                # fixture was asked for. The last row is built from the newest
+                # generated message so the preview and the window agree.
+                newest = LONG[-1]
+                dialog = {"peer_key": "user:1", "pinned": False, "unread": 0,
+                          "top_message": newest["msg_id"], "folder": 0,
+                          "order_ts": newest["ts"]}
+                return self._json({"dialogs": [{"peer": P["user:1"], "dialog": dialog,
+                                                "last": newest}]})
             if MODE == 'app-calls':
                 # The chat's newest message is a call the user placed that
                 # went unanswered, so the preview is checked against an
@@ -879,6 +942,19 @@ class H(http.server.SimpleHTTPRequestHandler):
             asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
             if asked == 'user:%d' % SELF["id"]:
                 msgs = [dict(SAVED_MESSAGE)]
+            if MODE == 'app-long':
+                # Pages of 50 walked backwards by id, oldest first in the reply
+                # and a cursor, exactly as the core answers, so the page's own
+                # paging is exercised rather than a single dump.
+                query = parse_qs(urlparse(self.path).query)
+                before = int((query.get('before') or ['0'])[0] or 0)
+                limit = int((query.get('limit') or ['50'])[0] or 50)
+                rows = [m for m in LONG if not before or m["msg_id"] < before]
+                page = rows[-limit:]
+                next_before = page[0]["msg_id"] if len(rows) > len(page) else 0
+                return self._json({"messages": page, "peers": P, "next_before": next_before,
+                                   "read_outbox": LONG[-1]["msg_id"],
+                                   "read_inbox": LONG[-1]["msg_id"]})
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
             if MODE == 'app-reactions':

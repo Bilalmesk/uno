@@ -201,7 +201,7 @@ const { overflow } = require('./overflow');
       assert.match(note, /^ \(window hover=(yes|no) hoverNone=(yes|no) coarse=(yes|no) fine=(yes|no)\)$/, `${lang} ${width}: the probe note reads ${note}`);
       assert.equal(await page.evaluate(() => {
         const m = state.messages.find((row) => row.msg_id === 412);
-        return bubbleContent({ ...m, media_json: '{"duration":8045}' }).includes('data-media=');
+        return bubbleContent({ ...m, media_json: '{"duration":8045}' }).html.includes('data-media=');
       }), false, 'no preview request when Telegram does not advertise one');
       assert.ok(!/video\//.test(video.sub), `${lang} ${width}: a video shows a content type: ${video.sub}`);
       assert.equal(video.metaDir, 'ltr', `${lang} ${width}: a time must keep its digits first`);

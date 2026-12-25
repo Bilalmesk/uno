@@ -14665,6 +14665,7 @@ Object.assign(AR, {
   'Chat header': 'ترويسة المحادثة',
   'Colourful replies': 'أسماء ملوّنة',
   'Spoilers stay hidden in shots': 'يبقى المحتوى المخفي محجوبًا في اللقطات',
+  'Streamer mode hides identifying details.': 'يخفي وضع البث تفاصيل الهوية.',
   'Could not confirm these messages for a shot.': 'تعذر التحقق من هذه الرسائل لإنشاء لقطة.',
   'Theme': 'السمة',
   'App theme': 'سمة التطبيق',
@@ -19594,6 +19595,12 @@ function bindMessageShot() {
   if (!window.createMessageShot) return;
   messageShot = window.createMessageShot({ t, toast, profileKey, locale: dateLocale });
   messageShot.bind();
+  // A tray or sidebar mask toggle also retires a pending exact-source proof.
+  // Observe only the visual-mask attribute, without taking the settings lane.
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => { if (shotIntent) retireMessageShot(); }).observe(
+      document.documentElement, { attributes: true, attributeFilter: ['data-streamer'] });
+  }
 }
 
 // Row retirement also invalidates a pending permission reply or PNG encode.
@@ -19718,6 +19725,7 @@ async function openMessageShot(chosen, selected = null) {
   if (!messageShot || !chosen || !chosen.length) return;
   retireMessageShot();
   const scope = chatMenuScope(), account = signedInAccount(), peer = state.active, load = state.chatLoad;
+  const masked = document.documentElement.hasAttribute('data-streamer');
   const refused = () => toast(t('Could not confirm these messages for a shot.'), true);
   if (!scope || !account || !peer || state.searchTarget || chosen.length > 10 ||
       new Set(chosen.map(m => m.msg_id)).size !== chosen.length) { refused(); return; }
@@ -19726,6 +19734,7 @@ async function openMessageShot(chosen, selected = null) {
   const intent = { captures, rows: captures.map(c => c.row), peer, proof: '' };
   intent.current = () => shotIntent === intent && !accountView.changing && state.status?.state === 'ready' &&
     chatMenuScope() === scope && signedInAccount() === account && state.active === peer && state.chatLoad === load &&
+    document.documentElement.hasAttribute('data-streamer') === masked &&
     !state.searchTarget && (!selected || (state.selectMode && state.selection === selected &&
       selected.size === captures.length && captures.every(c => selected.has(c.id)))) &&
     captures.every(c => shotCaptureCurrent(c, peer));
@@ -19733,19 +19742,21 @@ async function openMessageShot(chosen, selected = null) {
   const closePhotos = (messages) => messages.forEach(m => m.photo?.close());
   intent.proof = await confirmShot(intent);
   if (!intent.proof) {
-    if (intent.current()) { retireMessageShot(); refused(); }
+    const show = intent.current();
+    if (shotIntent === intent) retireMessageShot();
+    if (show) refused();
     return;
   }
   const messages = [];
   for (const c of captures) {
     const s = c.source;
-    if (!intent.current()) { closePhotos(messages); return; }
+    if (!intent.current()) { closePhotos(messages); if (shotIntent === intent) retireMessageShot(); return; }
     const photo = await shotPhoto(intent, c);
-    if (!intent.current()) { photo?.close(); closePhotos(messages); return; }
+    if (!intent.current()) { photo?.close(); closePhotos(messages); if (shotIntent === intent) retireMessageShot(); return; }
     messages.push({
       id: c.id, out: s.out,
-      sender: s.out ? t('You') : (peerTitle(peerOf(s.sender_key)) || peerTitle(peerOf(peer)) || ''),
-      ts: s.ts, text: shotVisibleText(s.text, s.entities), media: s.media_kind,
+      sender: masked ? '' : (s.out ? t('You') : (peerTitle(peerOf(s.sender_key)) || peerTitle(peerOf(peer)) || '')),
+      ts: masked ? 0 : s.ts, text: shotVisibleText(s.text, s.entities), media: s.media_kind,
       reactions: s.reactions,
       // A cached reply ID cannot by itself establish a quote's actual peer,
       // revision or protection. Show only the generic reply indicator.
@@ -19756,11 +19767,13 @@ async function openMessageShot(chosen, selected = null) {
   // Photo decoding may take time. Re-prove before showing any preview.
   if (!intent.current() || await confirmShot(intent) !== intent.proof || !intent.current()) {
     closePhotos(messages);
-    if (intent.current()) { retireMessageShot(); refused(); }
+    const show = intent.current();
+    if (shotIntent === intent) retireMessageShot();
+    if (show) refused();
     return;
   }
-  const title = peerTitle(peerOf(peer)) || t('Saved Messages');
-  if (!messageShot.open({ title, messages, current: intent.current,
+  const title = masked ? '' : (peerTitle(peerOf(peer)) || t('Saved Messages'));
+  if (!messageShot.open({ title, messages, masked, current: intent.current,
     authorize: async () => intent.current() && await confirmShot(intent) === intent.proof && intent.current(),
     onClose: () => { if (shotIntent === intent) shotIntent = null; },
   })) {

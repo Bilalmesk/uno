@@ -83,6 +83,12 @@ const MESSAGES = [
     text: 'visible styled caption', media_kind: 'file', media_json: '{"kind":"file","name":"dummy.pdf","doc_id":123}',
     entities: '[{"t":"bold","o":0,"l":7}]', out: false, reply_to: 0, edit_ts: 0, reactions: '',
   },
+  {
+    peer_key: 'chat:1', msg_id: 909, sender_key: 'user:2', ts: NOW - 10,
+    text: 'ordinary photo', media_kind: 'photo',
+    media_json: '{"kind":"photo","photo_id":123,"w":2,"h":2,"size":77}',
+    photo_revision: 'f'.repeat(32), entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
 ];
 
 function serve() {
@@ -106,17 +112,20 @@ function serve() {
       return json(res, {
         dialogs: [{
           peer: PEER,
-          dialog: { peer_key: 'chat:1', pinned: false, unread: 0, top_message: 905, read_outbox: 905, read_inbox: 905, folder: 0, order_ts: NOW },
+          dialog: { peer_key: 'chat:1', pinned: false, unread: 0, top_message: 909, read_outbox: 909, read_inbox: 909, folder: 0, order_ts: NOW },
           last: MESSAGES[0],
         }],
         chat_folders: { filters: [] },
       });
     }
     if (p === '/api/messages') {
-      return json(res, { messages: MESSAGES, peers: { 'chat:1': PEER, 'user:2': SENDER }, read_outbox: 905, read_inbox: 905 });
+      return json(res, { messages: MESSAGES, peers: { 'chat:1': PEER, 'user:2': SENDER }, read_outbox: 909, read_inbox: 909 });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/media-b64' && Number(url.searchParams.get('id')) === 909) {
+      return json(res, { mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM////ZwAAHu8E/KPItPcAAAAASUVORK5CYII=' });
+    }
     // Exact-source proof fixture, never a live Telegram account.
     if (p === '/api/message-shot/verify') {
       let body = '';
@@ -132,7 +141,7 @@ function serve() {
                 source.entities === m.entities && source.edit_ts === m.edit_ts &&
                 source.media_kind === m.media_kind && source.sender_key === m.sender_key &&
                 source.ts === m.ts && source.out === m.out && source.reply_to === m.reply_to &&
-                source.reactions === m.reactions;
+                source.photo_revision === (m.photo_revision || '') && source.reactions === m.reactions;
             });
           return json(res, valid ? { proof: 'a'.repeat(64) } : {});
         };
@@ -296,6 +305,12 @@ async function open(browser, port, lang) {
     };
     // Capture only actual canvas fillText inputs from the dummy fixture.
     window.__shotInk = [];
+    window.__shotPhotos = 0;
+    const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function patched(...args) {
+      if (this.canvas.id === 'message-shot-canvas') window.__shotPhotos++;
+      return drawImage.call(this, ...args);
+    };
     const fillText = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function patched(text, ...args) {
       if (this.canvas.id === 'message-shot-canvas') window.__shotInk.push(String(text));
@@ -472,6 +487,35 @@ async function open(browser, port, lang) {
     check('verified formatted document caption is retained', await openShot(page, 908));
     await page.keyboard.press('Escape');
     await sleep(150);
+    check('verified photo caption is retained', await openShot(page, 909));
+    check('the exact verified dummy photo is painted', await page.evaluate(() => window.__shotPhotos > 0));
+    await page.keyboard.press('Escape');
+    await sleep(150);
+
+    // The existing visual streamer mask must not be removed by a canvas.
+    await page.evaluate(() => { window.__shotInk = []; window.__unoToggleStreamer(); });
+    check('masked mode still allows a verified ordinary shot', await openShot(page, 901));
+    const maskedInk = await page.evaluate(() => window.__shotInk.join('|'));
+    check('streamer shot keeps content without title, speaker, or date',
+      maskedInk.includes('the shot draws this line') && !maskedInk.includes('Team Room') &&
+      !maskedInk.includes('Karim') && !/\d{1,2}:\d{2}/.test(maskedInk), maskedInk);
+    check('masked identifying options are disabled without changing the stored choice',
+      await page.evaluate(() => ['date', 'header', 'colourful'].every(name => {
+        const input = document.querySelector(`[data-shot-option="${name}"]`);
+        return input.disabled && !input.checked;
+      })));
+    await page.evaluate(() => window.__unoToggleStreamer());
+    await sleep(150);
+    check('turning masking off retires the open preview', await page.evaluate(() => document.querySelector('#message-shot').hidden));
+    await openMenu(page, 901);
+    app.policy.holdNext = true;
+    await page.click('#message-menu [data-message-menu-action="shot"]');
+    for (let i = 0; i < 40 && !app.policy.held; i++) await sleep(20);
+    await page.evaluate(() => window.__unoToggleStreamer());
+    app.policy.held?.(); app.policy.held = null;
+    await sleep(350);
+    check('mask toggle also retires a held permission request', await page.evaluate(() => document.querySelector('#message-shot').hidden));
+    await page.evaluate(() => window.__unoToggleStreamer());
 
     // Revoke permission while Copy's proof is in flight. ClipboardItem must
     // receive no PNG bytes and the stale preview must be scrubbed.

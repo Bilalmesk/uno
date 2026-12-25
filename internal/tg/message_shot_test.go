@@ -35,7 +35,7 @@ func (f *shotFixture) ChannelsGetMessages(_ context.Context, req *tg.ChannelsGet
 
 func TestShotExactProofRefusesStaleOrProtectedSources(t *testing.T) {
 	for _, name := range []string{
-		"allowed", "spoiler-redactable", "unknown-entity", "malformed-spoiler", "same-id-wrong-peer",
+		"allowed", "spoiler-redactable", "unknown-entity", "malformed-spoiler", "same-id-wrong-peer", "nil-peer", "nil-sender",
 		"protected-message", "protected-chat", "timed", "missing", "new-edit", "edited-text", "changed-spans",
 		"hidden-cache", "deleted-cache", "retired", "cache-retired", "file", "replaced-file", "media-spoiler",
 		"file-proof-changes", "photo", "replaced-photo", "photo-spoiler",
@@ -65,6 +65,10 @@ func TestShotExactProofRefusesStaleOrProtectedSources(t *testing.T) {
 				f.remote.Entities = []tg.MessageEntityClass{&tg.MessageEntityURL{Offset: 0, Length: 7}}
 			case "same-id-wrong-peer":
 				f.remote.PeerID = &tg.PeerChannel{ChannelID: 6}
+			case "nil-peer":
+				f.remote.PeerID = (*tg.PeerChannel)(nil)
+			case "nil-sender":
+				f.remote.FromID = (*tg.PeerUser)(nil)
 			case "protected-message":
 				f.remote.Noforwards = true
 			case "protected-chat":

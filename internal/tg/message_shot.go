@@ -185,6 +185,47 @@ func liveShotIdentity(media tg.MessageMediaClass) (translationMediaIdentity, boo
 	return shotIdentity(kind, info)
 }
 
+func shotPeerKey(peer tg.PeerClass) (string, bool) {
+	// Typed nils in decoded union fields are unknown, not empty identifiers.
+	switch p := peer.(type) {
+	case *tg.PeerUser:
+		if p == nil {
+			return "", false
+		}
+	case *tg.PeerChannel:
+		if p == nil {
+			return "", false
+		}
+	case *tg.PeerChat:
+		if p == nil {
+			return "", false
+		}
+	}
+	return PeerKey(peer)
+}
+
+func shotReactions(raw tg.MessageReactions, expected string) bool {
+	for _, row := range raw.Results {
+		switch v := row.Reaction.(type) {
+		case *tg.ReactionEmoji:
+			if v == nil {
+				return false
+			}
+		case *tg.ReactionPaid:
+			if v == nil {
+				return false
+			}
+		case *tg.ReactionCustomEmoji:
+			if v == nil {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return reactionsToJSON(raw) == expected
+}
+
 func verifyShotSources(ctx context.Context, api videoSaveRPC, peer tg.InputPeerClass, peerKey string, selfID int64, ids []int, sources map[int]ShotRevision, current func() bool, cached func(int, ShotRevision) (translationMediaIdentity, bool)) (string, error) {
 	if ValidateShotRevisions(ids, sources) != nil || !current() || ctx.Err() != nil {
 		return "", ErrShotSource
@@ -222,8 +263,8 @@ func verifyShotSources(ctx context.Context, api videoSaveRPC, peer tg.InputPeerC
 			return "", ErrShotSource
 		}
 		s, requested := sources[msg.ID]
-		actual, known := PeerKey(msg.PeerID)
-		sender, _ := PeerKey(msg.FromID)
+		actual, known := shotPeerKey(msg.PeerID)
+		sender, senderKnown := shotPeerKey(msg.FromID)
 		identity, valid := liveShotIdentity(msg.Media)
 		replyTo := 0
 		if header, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok && header != nil {
@@ -231,7 +272,8 @@ func verifyShotSources(ctx context.Context, api videoSaveRPC, peer tg.InputPeerC
 		}
 		if !requested || seen[msg.ID] || !known || actual != peerKey || msg.Message != s.Text ||
 			int64(msg.EditDate) != s.EditTS || int64(msg.Date) != s.TS || msg.Out != s.Out ||
-			sender != s.SenderKey || replyTo != s.ReplyTo || reactionsToJSON(msg.Reactions) != s.Reactions ||
+			sender != s.SenderKey || (msg.FromID != nil && !senderKnown) || replyTo != s.ReplyTo ||
+			!shotReactions(msg.Reactions, s.Reactions) ||
 			!liveShotEntities(msg.Message, msg.Entities, s.Entities) ||
 			messageLevelProtection(msg) != nil || !valid || identity != expected[msg.ID] ||
 			(s.PhotoRevision != "" && messageRevision(msg) != s.PhotoRevision) {

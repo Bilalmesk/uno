@@ -263,7 +263,7 @@ window.createMessageShot = function createMessageShot(deps) {
 
     // The date is its own row so it can be turned off on its own, whether or
     // not the chat title is drawn above it.
-    if (opt.date) {
+    if (opt.date && !model.masked) {
       const label = dayText(model.messages[0] && model.messages[0].ts);
       if (label) {
         blocks.push({
@@ -296,7 +296,7 @@ window.createMessageShot = function createMessageShot(deps) {
       const bodyHeight = body.length * lineHeight;
       // The last 16px are the time's own line: drawn over the text it would sit
       // on top of the words, which is what the first drawing of this window did.
-      let bubbleHeight = 12 + bodyHeight + 16;
+      let bubbleHeight = 12 + bodyHeight + (model.masked ? 0 : 16);
       if (showName) bubbleHeight += 0;
       if (reply) bubbleHeight += 22;
       if (mediaLabel) bubbleHeight += 26;
@@ -304,7 +304,7 @@ window.createMessageShot = function createMessageShot(deps) {
       if (reactions.length) bubbleHeight += 30;
       // The time stays on every bubble: a message without one has no place in a
       // conversation. The date option adds the day above the messages instead.
-      const stamp = timeText(message.ts, false);
+      const stamp = model.masked ? '' : timeText(message.ts, false);
 
       // The bubble is as wide as its longest line, up to the window's width, so
       // a short message does not become a full-width panel.
@@ -485,8 +485,12 @@ window.createMessageShot = function createMessageShot(deps) {
     const root = box();
     if (!root) return;
     for (const input of root.querySelectorAll('[data-shot-option]')) {
-      input.checked = input.dataset.shotOption !== 'spoilers' && opt[input.dataset.shotOption] === true;
-      if (input.dataset.shotOption === 'spoilers') input.disabled = true;
+      const key = input.dataset.shotOption;
+      const masked = model?.masked && ['date', 'header', 'colourful'].includes(key);
+      input.disabled = key === 'spoilers' || !!masked;
+      input.checked = !input.disabled && opt[key] === true;
+      if (masked) input.title = t('Streamer mode hides identifying details.');
+      else input.removeAttribute('title');
     }
     const theme = root.querySelector('[data-shot-theme]');
     if (theme) theme.value = opt.theme;
@@ -555,7 +559,11 @@ window.createMessageShot = function createMessageShot(deps) {
       // no PNG bytes until the asynchronous exact-source proof succeeds.
       const authorized = (async () => {
         if (!current() || !await drawing.authorize() || !current()) {
-          if (model === drawing && generation === revision) close(false);
+          if (model === drawing && generation === revision) {
+            const show = drawing.current();
+            close(false);
+            if (show) toast(t('Could not confirm these messages for a shot.'), true);
+          }
           throw new Error('shot proof expired');
         }
         return png;
@@ -609,7 +617,8 @@ window.createMessageShot = function createMessageShot(deps) {
     root.addEventListener('change', (event) => {
       const opt = options();
       const target = event.target;
-      if (!(target instanceof HTMLElement) || !model || target.dataset.shotOption === 'spoilers') return;
+      if (!(target instanceof HTMLElement) || !model || target.disabled ||
+          target.dataset.shotOption === 'spoilers') return;
       if (!model.current()) { close(false); return; }
       if (target.dataset.shotOption) opt[target.dataset.shotOption] = target.checked === true;
       else if (target.matches('[data-shot-theme]')) opt.theme = target.value;

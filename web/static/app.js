@@ -3187,6 +3187,7 @@ function syncSelectionRow(row) {
   const check = $('.select-check', row);
   const id = Number(row.dataset.id);
   const selected = Boolean(check && state.selectMode && state.selection.has(id));
+  row.classList.toggle('selectable', Boolean(check && state.selectMode));
   row.classList.toggle('selected', selected);
   $('.bubble', row).inert = state.selectMode;
   if (!check) return;
@@ -11167,7 +11168,7 @@ function replaceRow(msg, previous) {
   replaceRowNodes(msg, previous);
   // The opener lives in this row, so this is the moment it can be lost.
   playerOpenerCheck();
-  if (shotIntent && !shotIntent.current()) retireMessageShot();
+  reconcileMessageShot();
 }
 
 function replaceRowNodes(msg, previous) {
@@ -14661,7 +14662,8 @@ Object.assign(AR, {
   'Shot options': 'خيارات اللقطة',
   'There is nothing to draw.': 'لا يوجد ما يُرسم.',
   'The shot is still being drawn.': 'ما زالت اللقطة قيد الرسم.',
-  'Shot saved.': 'حُفظت اللقطة.',
+  'Shot download requested.': 'طُلب تنزيل اللقطة',
+  'Could not request the shot download.': 'تعذر طلب تنزيل اللقطة.',
   '{count} messages': '{count} رسالة',
   'Background': 'الخلفية',
   'Date': 'التاريخ',
@@ -18990,6 +18992,7 @@ async function saveViewerImage(target) {
   const row = state.messages.find(m => m.peer_key === message.peer_key && m.msg_id === message.msg_id);
   if (row) row.noforwards = verdict.state;
   if (shown) shown.noforwards = verdict.state;
+  reconcileMessageShot();
   const saved = await saveMessageImage(message,
     exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer: message.peer_key,
       revision: String(message.photo_revision || '') }),
@@ -19296,6 +19299,7 @@ async function messageProtection(message) {
     // Keep the page's own copy honest, so the next menu built for this row does
     // not have to ask again and cannot offer what the core has just refused.
     message.noforwards = state;
+    reconcileMessageShot();
     return { state, reason: (body && body.reason) || '' };
   } catch (err) {
     return unknown;
@@ -19615,6 +19619,12 @@ function retireMessageShot(row = null) {
   messageShot?.close(false);
 }
 
+// Existing single-message export verification can update a held row's
+// protection in place, without a renderer replacement/event.
+function reconcileMessageShot() {
+  if (shotIntent && !shotIntent.current()) retireMessageShot();
+}
+
 const SHOT_KINDS = new Set(['', 'photo', 'file', 'video', 'audio', 'voice', 'round', 'gif', 'sticker']);
 const SHOT_STYLES = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'spoiler']);
 
@@ -19731,12 +19741,14 @@ async function openMessageShot(chosen, selected = null) {
   const scope = chatMenuScope(), account = signedInAccount(), peer = state.active, load = state.chatLoad;
   const masked = document.documentElement.hasAttribute('data-streamer');
   const refused = () => toast(t('Could not confirm these messages for a shot.'), true);
-  if (!scope || !account || !peer || state.searchTarget || chosen.length > 10 ||
+  if (!scope || !account || !peer || state.coreExit || $('#app')?.hidden !== false ||
+      state.searchTarget || chosen.length > 10 ||
       new Set(chosen.map(m => m.msg_id)).size !== chosen.length) { refused(); return; }
   const captures = chosen.map(m => shotCapture(m, $(`#messages .msg[data-id="${m.msg_id}"]`)));
   if (captures.some(c => !c)) { refused(); return; }
   const intent = { captures, rows: captures.map(c => c.row), peer, proof: '' };
-  intent.current = () => shotIntent === intent && !accountView.changing && state.status?.state === 'ready' &&
+  intent.current = () => shotIntent === intent && !accountView.changing && !state.coreExit &&
+    $('#app')?.hidden === false && state.status?.state === 'ready' &&
     chatMenuScope() === scope && signedInAccount() === account && state.active === peer && state.chatLoad === load &&
     document.documentElement.hasAttribute('data-streamer') === masked &&
     !state.searchTarget && (!selected || (state.selectMode && state.selection === selected &&
@@ -22315,6 +22327,9 @@ function setBootStep(text) {
 }
 
 function bootFailed(err) {
+  // The independent preview overlay is outside #app. A core failure must
+  // retire its bytes and any held authorization before hiding the main pane.
+  retireMessageShot();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;

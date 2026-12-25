@@ -609,17 +609,25 @@ window.createMessageShot = function createMessageShot(deps) {
           }
           return;
         }
-        const url = URL.createObjectURL(png);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `uno-shot-${drawing.messages[0].id}.png`;
-        link.hidden = true;
-        document.body.append(link);
+        let url, link;
         try {
-          if (current()) { link.click(); toast(t('Shot saved.')); }
+          url = URL.createObjectURL(png);
+          link = document.createElement('a');
+          link.href = url;
+          link.download = `uno-shot-${drawing.messages[0].id}.png`;
+          link.hidden = true;
+          document.body.append(link);
+          if (current()) {
+            link.click();
+            // The browser owns the subsequent download. A click does not
+            // establish that a file was accepted or saved on disk.
+            toast(t('Shot download requested.'));
+          }
+        } catch {
+          if (current()) toast(t('Could not request the shot download.'), true);
         } finally {
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 10000);
+          link?.remove();
+          if (url) setTimeout(() => URL.revokeObjectURL(url), 10000);
         }
       } catch {
         if (model === drawing && generation === revision) {

@@ -18,7 +18,7 @@ jobs:
       - run: npm ci --prefix test/ui --ignore-scripts
       - name: Exact real Chromium fixture, then missing-proof negative
         run: |
-          test "$(git rev-parse HEAD^2)" = "d05ff2d09121b3941a070151119b57ec781368bc"
+          test "$(git rev-parse HEAD^2)" = "14421109642e6286dd4173492bc11729fe9dbd17"
           test "$(git diff --name-only HEAD^2 HEAD)" = ".github/workflows/message-shot-exact-proof.yml"
           node --check web/static/app.js
           node --check web/static/message-shot.js
@@ -35,6 +35,22 @@ jobs:
           if timeout 180 node test/ui/message-shot.js >/tmp/uno-shot-negative.log 2>&1; then cat /tmp/uno-shot-negative.log; exit 1; fi
           cat /tmp/uno-shot-negative.log
           grep 'FAIL  refused row 906 never reaches canvas' /tmp/uno-shot-negative.log
+          git checkout -- web/static/app.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("web/static/app.js")
+          s=p.read_text()
+          old="  retireMessageShot();\n  $('#boot').hidden = false;"
+          assert s.count(old)==1
+          s=s.replace(old, "  $('#boot').hidden = false;")
+          old="!accountView.changing && !state.coreExit &&\n    $('#app')?.hidden === false && state.status"
+          assert s.count(old)==1
+          p.write_text(s.replace(old, "!accountView.changing && state.status"))
+          PY
+          if timeout 180 node test/ui/message-shot.js >/tmp/uno-shot-exit-negative.log 2>&1; then cat /tmp/uno-shot-exit-negative.log; exit 1; fi
+          cat /tmp/uno-shot-exit-negative.log
+          grep 'FAIL  core-exit save late allowed proof passes no output' /tmp/uno-shot-exit-negative.log
+          grep 'FAIL  core-exit copy late allowed proof passes no output' /tmp/uno-shot-exit-negative.log
   core:
     runs-on: ubuntu-latest
     steps:
@@ -47,7 +63,7 @@ jobs:
           go-version: '1.26.12'
       - name: Exact proof and route race tests, then identity negative
         run: |
-          test "$(git rev-parse HEAD^2)" = "d05ff2d09121b3941a070151119b57ec781368bc"
+          test "$(git rev-parse HEAD^2)" = "14421109642e6286dd4173492bc11729fe9dbd17"
           go test -race ./internal/tg ./internal/server -run 'TestShot' -count=1 -v
           python3 - <<'PY'
           from pathlib import Path

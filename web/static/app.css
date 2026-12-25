@@ -3562,6 +3562,8 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .peer-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .peer-profile-actions[hidden], .peer-profile-form[hidden], .peer-profile-blocked[hidden] { display: none; }
 .peer-profile-actions button { flex: 1 1 auto; min-inline-size: 110px; }
+#peer-profile-calls button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 0; }
+#peer-profile-calls svg { inline-size: 18px; block-size: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .peer-profile-form { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 11px; }
 .peer-profile-form label { font-size: 12px; font-weight: 600; color: var(--profile-secondary, var(--muted)); }
 .peer-profile-form :is(input, select, textarea) { inline-size: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-2); color: var(--text); font: inherit; font-size: 13px; }

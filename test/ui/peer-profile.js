@@ -71,6 +71,12 @@ const puppeteer = require('puppeteer-core');
             window.profileAnswers.push(answer);
             return;
           }
+          if (url.pathname === '/api/peer-profile/block' && req.method === 'POST') {
+            const payload = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+            window.profilePosts.push(url.pathname);
+            return answer({peer:payload.peer,kind:'user',live:true,name:'Synthetic relationship',
+              blocked:payload.blocked === true,contact:true});
+          }
           if (req.method === 'POST') window.profilePosts.push(url.pathname);
           return answer({});
         }};
@@ -287,6 +293,78 @@ const puppeteer = require('puppeteer-core');
           if (await page.$eval(modal,el=>el.open)) await close();
         }
       }
+
+      // Rendering and activating both follow Telegram's confirmed block state.
+      await openLiveCallProfile();
+      await page.evaluate(() => { window.confirm = () => true; });
+      await page.click('#peer-profile-block');
+      await page.waitForFunction(() => peerProfileView?.profile?.blocked === true &&
+        !document.querySelector('#peer-profile-blocked').hidden);
+      const denied = await buttonStates();
+      // Collect a real trusted keyboard regression without ever pressing Start.
+      if (denied.some(b => b.visible && b.enabled)) {
+        const id = lang === 'ar' ? '#peer-profile-video' : '#peer-profile-voice';
+        await page.focus(id);
+        await page.keyboard.press('Enter');
+        const offered = await page.$eval('#outgoing-call', dialog => dialog.open);
+        missingProfileCalls.push(lang + ': blocked controls ' + JSON.stringify(denied) + '; confirmation opened=' + offered);
+        if (offered) {
+          await page.keyboard.press('Escape');
+          await open('user:1','keyboard');
+          await reply({peer:'user:1',kind:'user',live:true,name:'Synthetic relationship',blocked:true,contact:true});
+          await page.waitForFunction(() => peerProfileView?.profile?.blocked === true);
+        }
+      }
+      assert.equal(await captureCount(),0);
+      assert.deepEqual(await callRPCs(),[]);
+      await page.click('#peer-profile-block');
+      await page.waitForFunction(() => peerProfileView?.profile?.blocked === false &&
+        document.querySelector('#peer-profile-blocked').hidden);
+      assert.ok((await buttonStates()).every(b=>b.visible===1 && b.enabled===1),
+        lang + ' confirmed Unblock restores both available actions');
+      assert.equal(await page.$$eval('#peer-profile-calls button', (buttons, labels) =>
+        buttons.every((button, n) => button.getAttribute('aria-label') === labels[n] &&
+          button.getAttribute('aria-haspopup') === 'dialog' && button.getAttribute('aria-controls') === 'outgoing-call' &&
+          button.querySelector('svg')?.getAttribute('aria-hidden') === 'true' &&
+          button.querySelector('span')?.textContent === labels[n]), labels), true,
+        lang + ' localized labels and icons survive relationship repaint');
+
+      // A contradictory or absent live profile cannot turn a cached user into
+      // a callable profile. These are dummy model updates, not network calls.
+      const invalid = await page.evaluate(() => {
+        const view = peerProfileView, original = view.profile;
+        const out = [];
+        for (const fields of [{kind:'bot'}, {kind:'self'}, {kind:'deleted'}, {kind:'invalid'},
+          {peer:'user:2'}, {live:false}, {blocked:'true'}]) {
+          view.profile = {...original,...fields};
+          paintPeerProfileCalls();
+          out.push(document.querySelector('#peer-profile-calls').hidden &&
+            [...document.querySelectorAll('#peer-profile-calls button')].every(b=>b.disabled));
+        }
+        view.profile = original;
+        paintPeerProfileCalls();
+        return out;
+      });
+      assert.deepEqual(invalid, Array(7).fill(true), lang + ' contradictory/unknown profile hides both calls');
+
+      // Eligibility can change after paint. A stale presentation is not consent.
+      const staleAction = lang === 'ar' ? '#peer-profile-voice' : '#peer-profile-video';
+      await page.evaluate(id => {
+        document.querySelector(id).addEventListener('click', () => {
+          peerProfileView.profile = {...peerProfileView.profile, blocked:true};
+        }, {capture:true,once:true});
+      },staleAction);
+      await page.focus(staleAction);
+      await page.keyboard.press('Enter');
+      if (await page.$eval('#outgoing-call', dialog => dialog.open)) {
+        missingProfileCalls.push(lang + ': activation allowed after confirmed block state changed since paint');
+        await page.keyboard.press('Escape');
+      } else {
+        assert.equal(await page.$eval(modal, dialog => dialog.open),true,'denied press leaves profile open');
+        await close();
+      }
+      assert.equal(await captureCount(),0);
+      assert.deepEqual(await callRPCs(),[]);
 
       // Missing, false, and malformed caps are not permission to show
       // either entry. Check capability changes while this profile is open.

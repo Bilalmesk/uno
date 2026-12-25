@@ -172,3 +172,59 @@ WHEN NEW.msg_id = 9 BEGIN SELECT RAISE(ABORT, 'keep fault'); END;`); err != nil 
 		t.Fatal("a timed copy was kept")
 	}
 }
+
+// A copy that arrives again is not a second deletion: the row keeps the time it
+// was first marked, because that is the record of when the message went.
+func TestARetryDoesNotMoveTheKeptDeletionTime(t *testing.T) {
+	st := keepStore(t)
+	kept := Message{PeerKey: "user:1", MsgID: 21, TS: 100, Text: "said then unsaid", Deleted: true, DeletedAt: 500}
+	if err := st.UpsertMessage(kept); err != nil {
+		t.Fatal(err)
+	}
+	kept.DeletedAt = 900
+	if err := st.UpsertMessage(kept); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage("user:1", 21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Deleted || got.DeletedAt != 500 {
+		t.Fatalf("row = %+v, want the first deletion time kept", got)
+	}
+}
+
+// A timed copy is removed rather than kept, and a removed row cannot still be
+// the chat's pin: the delete path clears the same reference when it removes one.
+func TestARemovedTimedCopyDoesNotStayPinned(t *testing.T) {
+	st := keepStore(t)
+	const peer = "user:1"
+	const id = 22
+	put(t, st, Message{PeerKey: peer, MsgID: id, TS: 100, Text: "burns"})
+	if err := st.UpsertDialog(Dialog{PeerKey: peer, TopMessage: id, PinnedMessage: id}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := st.UpsertMessageWithRemoval(Message{PeerKey: peer, MsgID: id, TS: 100, Text: "burns", TTL: 15, Deleted: true, DeletedAt: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !removed {
+		t.Fatal("a timed copy was stored instead of removed")
+	}
+	if _, err := st.GetMessage(peer, id); err == nil {
+		t.Fatal("a timed copy was kept")
+	}
+	var pinned, indexed int
+	if err := st.db.QueryRow(`SELECT pinned_message FROM dialogs WHERE peer_key = ?`, peer).Scan(&pinned); err != nil {
+		t.Fatal(err)
+	}
+	if pinned != 0 {
+		t.Fatalf("the chat still pins a row that was removed: %d", pinned)
+	}
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, peer, id).Scan(&indexed); err != nil {
+		t.Fatal(err)
+	}
+	if indexed != 0 {
+		t.Fatalf("the removed row is still searchable: %d entries", indexed)
+	}
+}

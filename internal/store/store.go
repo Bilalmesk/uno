@@ -1070,6 +1070,12 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 		if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
+		// A row that is gone cannot still be the chat's pin. The delete path
+		// clears the same reference when it removes one, and leaving it here
+		// leaves a chat pointing at a message it no longer has.
+		if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, m.PeerKey, m.MsgID); err != nil {
+			return false, err
+		}
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
@@ -1093,12 +1099,21 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 			if _, err := tx.Exec(`DELETE FROM messages_fts WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID); err != nil {
 				return false, err
 			}
+			if _, err := tx.Exec(`UPDATE dialogs SET pinned_message = 0 WHERE peer_key = ? AND pinned_message = ?`, m.PeerKey, m.MsgID); err != nil {
+				return false, err
+			}
 			if err := tx.Commit(); err != nil {
 				return false, err
 			}
 			return true, nil
 		}
-		if _, err := tx.Exec(`UPDATE messages SET deleted = 1, deleted_at = ? WHERE peer_key = ? AND msg_id = ?`, m.DeletedAt, m.PeerKey, m.MsgID); err != nil {
+		// The first deletion time is the record of when the message was deleted.
+		// A copy that arrives again is not a second deletion, so an already kept
+		// row keeps the stamp it has and only a first mark writes one.
+		if _, err := tx.Exec(`UPDATE messages
+SET deleted = 1,
+    deleted_at = CASE WHEN deleted = 1 AND deleted_at > 0 THEN deleted_at ELSE ? END
+WHERE peer_key = ? AND msg_id = ?`, m.DeletedAt, m.PeerKey, m.MsgID); err != nil {
 			return false, err
 		}
 		// A kept message keeps its text, not the wording it had before it was

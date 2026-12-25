@@ -42,7 +42,12 @@ func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
 	var servers []webrtc.ICEServer
 	for _, conn := range conns {
 		w, ok := conn.(*tg.PhoneConnectionWebrtc)
-		if !ok || !w.Turn || w.Port <= 0 {
+		// A turn entry without credentials cannot be allocated through: pion
+		// rejects the whole gatherer with "turn server credentials required",
+		// which is not a refusal and would surface as a broken call instead of
+		// an honest one. An entry that cannot be used never reaches the
+		// gatherer, so the call refuses with ErrNoRelay and its counts.
+		if !ok || !w.Turn || w.Port <= 0 || w.Username == "" || w.Password == "" {
 			continue
 		}
 		var hosts []string

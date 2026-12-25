@@ -153,12 +153,9 @@ func TestOutgoingRealPathSTUNNetwork(t *testing.T) {
 			if conn != nil {
 				defer conn.Close()
 			}
-			if !errors.Is(err, calls.ErrNoRelay) {
-				t.Fatalf("call with %d endpoint(s) = %v; want ErrNoRelay", len(tc.endpoints), err)
-			}
-			if f.request.Load() != 1 || f.confirm.Load() != 1 {
-				t.Fatal("the refusal did not come from the real outgoing path")
-			}
+			// The privacy assertion comes first on purpose: if a build ever
+			// sends to a direct endpoint, the failure has to say that, not
+			// report whatever error came back afterwards.
 			_ = sink.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 			if _, _, err := sink.ReadFromUDP(buf); err == nil {
 				t.Fatal("a refused call still sent a packet to a direct endpoint")
@@ -167,6 +164,12 @@ func TestOutgoingRealPathSTUNNetwork(t *testing.T) {
 			}
 			if n := dnsCount(t); n != 0 {
 				t.Fatalf("refused call made %d DNS queries", n)
+			}
+			if !errors.Is(err, calls.ErrNoRelay) {
+				t.Fatalf("call with %d endpoint(s) = %v; want ErrNoRelay", len(tc.endpoints), err)
+			}
+			if f.request.Load() != 1 || f.confirm.Load() != 1 {
+				t.Fatal("the refusal did not come from the real outgoing path")
 			}
 			t.Log("relay-only refusal: no packet and no DNS left the machine")
 		})

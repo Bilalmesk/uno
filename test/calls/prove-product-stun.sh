@@ -4,11 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export GOWORK=off GOTOOLCHAIN=local
 tmp="$(mktemp -d)"
-file=internal/tg/outgoing_call.go
 relay=internal/remote/calls/relay.go
-cp "$file" "$tmp/original.go"
+conn=internal/remote/calls/connection.go
 cp "$relay" "$tmp/original-relay.go"
-trap 'cp "$tmp/original.go" "$file"; cp "$tmp/original-relay.go" "$relay"; rm -rf "$tmp"' EXIT
+cp "$conn" "$tmp/original-conn.go"
+trap 'cp "$tmp/original-relay.go" "$relay"; cp "$tmp/original-conn.go" "$conn"; rm -rf "$tmp"' EXIT
 # Reconstruct only the copied subset directly from the checksum-pinned
 # upstream module; reject accidental drift or a silent dependency upgrade.
 test "$(go list -m -f '{{.Version}}' github.com/gotd/td)" = v0.180.0
@@ -42,18 +42,40 @@ run_isolated() {
   ' -- "$tmp/resolv.conf" "$1"
 }
 run_isolated "$tmp/uno-tg.test"
-# Red check the relay boundary. Promoting a STUN endpoint to an ICE server is
-# the exact regression that would put the address back on the wire, and the
-# isolated test has to see the packet rather than trust a log line.
-python3 - "$relay" <<'PY'
+# Red check the relay boundary. The mutant has to be a genuine leak, not a
+# broken build: it keeps the turn filter off, hands the gatherer the STUN
+# endpoint as a stun: server and lifts the gather policy to all. That is the
+# shape of the regression this branch exists to prevent, and the isolated test
+# has to catch it by seeing the packet. An earlier version of this mutation
+# turned the STUN entry into a turn URL with no credentials, which pion rejects
+# before any socket opens: the mutant was caught, but by a different error than
+# the property, and the proof said so at the top of the log instead of at the
+# assertion that matters.
+python3 - "$relay" "$conn" <<'PY'
 import pathlib, sys
-p=pathlib.Path(sys.argv[1])
-s=p.read_text()
-assert s.count("if !ok || !w.Turn || w.Port <= 0 {")==1
-p.write_text(s.replace("if !ok || !w.Turn || w.Port <= 0 {","if !ok || w.Port <= 0 {"))
+relay, conn = (pathlib.Path(p) for p in sys.argv[1:3])
+s = relay.read_text()
+old_filter = 'if !ok || !w.Turn || w.Port <= 0 || w.Username == "" || w.Password == "" {'
+assert s.count(old_filter) == 1
+s = s.replace(old_filter, 'if !ok || w.Port <= 0 {')
+old_append = """			servers = append(servers, webrtc.ICEServer{
+				URLs:       []string{"turn:" + addr + transport},
+				Username:   w.Username,
+				Credential: w.Password,
+			})"""
+assert s.count(old_append) == 1
+s = s.replace(old_append, """			servers = append(servers, webrtc.ICEServer{
+				URLs: []string{"stun:" + addr},
+			})""")
+relay.write_text(s)
+c = conn.read_text()
+old_policy = "ICEGatherPolicy: webrtc.ICETransportPolicyRelay,"
+assert c.count(old_policy) == 1
+conn.write_text(c.replace(old_policy, "ICEGatherPolicy: webrtc.ICETransportPolicyAll,"))
 PY
 go test -c -o "$tmp/mutant.test" ./internal/tg
 cp "$tmp/original-relay.go" "$relay"
+cp "$tmp/original-conn.go" "$conn"
 if run_isolated "$tmp/mutant.test" > "$tmp/mutant.log" 2>&1; then
   echo "direct-endpoint mutant unexpectedly passed" >&2; exit 1
 fi

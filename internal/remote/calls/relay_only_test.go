@@ -24,6 +24,9 @@ func TestRelayOnlyRefusesWithoutTurnEndpoint(t *testing.T) {
 		{name: "reflector only", conns: []tg.PhoneConnectionClass{
 			&tg.PhoneConnection{IP: "192.0.2.10", Port: 443, PeerTag: []byte{1, 2, 3, 4}},
 		}},
+		{name: "turn without credentials", conns: []tg.PhoneConnectionClass{
+			&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 3478},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := NewClient(nil, Options{}).newCallConn(true)

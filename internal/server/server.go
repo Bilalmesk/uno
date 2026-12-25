@@ -66,7 +66,11 @@ type Server struct {
 	// than a direct call on mgr so the route's fail-closed behaviour can be
 	// driven by a fake: an answer that could not be obtained must withhold, and
 	// that is the part a test has to pin.
-	protection   messageProtectionSource
+	protection messageProtectionSource
+	// translate is Telegram's own translation, through the account that is
+	// signed in. A field for the same reason as the rest: the route's answer to
+	// an offline core or a refusal is a sentence a person reads.
+	translate    translateSource
 	draft        draftSaver
 	stories      storyManager
 	everywhere   everywhereSearchManager
@@ -81,7 +85,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, translate: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -107,6 +111,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("GET /api/messages/oldest", s.handleOldestHistory)
 	s.mux.HandleFunc("POST /api/message-protection", s.handleMessageProtection)
+	s.mux.HandleFunc("POST /api/translate", s.handleTranslate)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)

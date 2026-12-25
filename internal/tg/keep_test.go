@@ -360,7 +360,7 @@ func TestStandInRemovedBeforeItsIDIsKeptWhenKeeping(t *testing.T) {
 	}
 	// Telegram's copy arrives afterwards, carrying the id the stand-in never had.
 	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
-		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 900, Date: time.Now().Unix(), Out: true, Message: "said then unsaid"}); err != nil {
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 900, Date: int(time.Now().Unix()), Out: true, Message: "said then unsaid"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.GetMessage(key, 900)
@@ -385,7 +385,7 @@ func TestStandInRemovedBeforeItsIDIsDroppedWithoutKeeping(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
-		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 901, Date: time.Now().Unix(), Out: true, Message: "said then unsaid"}); err != nil {
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 901, Date: int(time.Now().Unix()), Out: true, Message: "said then unsaid"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.GetMessage(key, 901); err == nil {
@@ -404,7 +404,7 @@ func TestDeleteAfterTheIDArrivesKeepsTheRealRow(t *testing.T) {
 	const key = "user:8"
 	sm := m.standInMessage(key, 4444, "said then unsaid", "", "", 0)
 	if err := m.onAnyNewMessage(context.Background(), tg.Entities{},
-		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 902, Date: time.Now().Unix(), Out: true, Message: "said then unsaid"}); err != nil {
+		&tg.Message{PeerID: &tg.PeerUser{UserID: 8}, ID: 902, Date: int(time.Now().Unix()), Out: true, Message: "said then unsaid"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.GetMessage(key, sm.MsgID); err == nil {

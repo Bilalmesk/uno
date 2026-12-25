@@ -14563,6 +14563,7 @@ Object.assign(AR, {
 Object.assign(AR, {
   'Translate': 'ترجمة',
   'Translated into {language}': 'مترجمة إلى {language}',
+  'Plain translation into {language}': 'ترجمة نصية إلى {language}',
   'Show original': 'إظهار الأصل',
   'Translate into': 'الترجمة إلى',
   'Needs a key: {providers}': 'تحتاج مفتاحًا: {providers}',
@@ -19480,13 +19481,7 @@ function copyDataImage(src) {
 let translator = null;
 
 function translationSourceEligible(message) {
-  return !!message && Number.isSafeInteger(message.msg_id) && message.msg_id > 0 &&
-    Number.isSafeInteger(message.edit_ts) && message.edit_ts >= 0 &&
-    typeof message.text === 'string' && !!message.text.trim() &&
-    (message.entities === '' || message.entities === '[]') &&
-    message.media_kind === '' && !message.deleted && !message.hidden &&
-    !message.ttl && !message.pending && !message.failed && !message.local &&
-    message.noforwards !== 'protected';
+  return translator?.eligible?.(message) === true;
 }
 
 function captureTranslationScope(message, row) {
@@ -19497,7 +19492,8 @@ function captureTranslationScope(message, row) {
   const peer = state.active, load = state.chatLoad;
   const id = message.msg_id;
   const source = { text: message.text, edit_ts: message.edit_ts,
-    entities: message.entities, noforwards: message.noforwards };
+    entities: message.entities, media_kind: message.media_kind, media_json: message.media_json,
+    noforwards: message.noforwards };
   return () => {
     if (!scope || !account || accountView.changing || state.status?.state !== 'ready' ||
         chatMenuScope() !== scope || signedInAccount() !== account || state.active !== peer ||
@@ -19508,6 +19504,7 @@ function captureTranslationScope(message, row) {
     // are not. No bare-ID rebinding, and no scan on unrelated paints.
     return translationSourceEligible(current) && current.text === source.text &&
       current.edit_ts === source.edit_ts && current.entities === source.entities &&
+      current.media_kind === source.media_kind && current.media_json === source.media_json &&
       current.noforwards === source.noforwards;
   };
 }

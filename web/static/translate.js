@@ -65,20 +65,51 @@ window.createTranslate = function createTranslate(deps) {
     return row ? row.querySelector('.bubble .body') : null;
   }
 
+  function visibleEntities(text, raw) {
+    if (raw === '' || raw === '[]') return true;
+    if (typeof raw !== 'string' || raw.length > 8192) return false;
+    let spans;
+    try { spans = JSON.parse(raw); } catch { return false; }
+    if (!Array.isArray(spans) || !spans.length || spans.length > 64) return false;
+    const boundary = i => i === text.length || !(text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff);
+    const styles = ['bold', 'italic', 'underline', 'strike', 'code'];
+    return spans.every(e => e && styles.includes(e.t) &&
+      Number.isSafeInteger(e.o) && Number.isSafeInteger(e.l) && e.o >= 0 && e.l > 0 &&
+      e.o <= text.length && e.l <= text.length - e.o && boundary(e.o) && boundary(e.o + e.l)) &&
+      JSON.stringify(spans.map(e => ({ t: e.t, o: e.o, l: e.l }))) === raw;
+  }
+
+  function visibleCaption(message) {
+    const kind = message.media_kind;
+    if (kind === '') return true;
+    if (!['photo', 'file', 'video', 'audio'].includes(kind) ||
+        typeof message.media_json !== 'string' || message.media_json.length > 65536) return false;
+    try {
+      const info = JSON.parse(message.media_json);
+      // This is only UI eligibility. Numeric file identity, spoiler/timer and
+      // current Telegram policy are verified by the core without sending a
+      // file reference or relying on rounded JS IDs.
+      return info?.kind === kind && !info.missing &&
+        (Boolean(info.photo_id > 0) !== Boolean(info.doc_id > 0)) &&
+        (!(info.photo_id > 0) || kind === 'photo');
+    } catch { return false; }
+  }
+
   function eligible(message) {
     return Boolean(message && typeof message.peer_key === 'string' &&
       Number.isSafeInteger(message.msg_id) && message.msg_id > 0 &&
       Number.isSafeInteger(message.edit_ts) && message.edit_ts >= 0 &&
       typeof message.text === 'string' && message.text.trim() &&
-      (message.entities === '' || message.entities === '[]') &&
-      message.media_kind === '' && !message.deleted && !message.hidden &&
-      !message.ttl && message.noforwards !== 'protected');
+      visibleEntities(message.text, message.entities) && visibleCaption(message) &&
+      !message.deleted && !message.hidden && !message.ttl && !message.auto_delete &&
+      !message.pending && !message.failed && !message.local && message.noforwards !== 'protected');
   }
 
   function sameRevision(message, original) {
     return eligible(message) && message.peer_key === original.peer_key &&
       message.msg_id === original.msg_id && message.edit_ts === original.edit_ts &&
       message.text === original.text && message.entities === original.entities &&
+      message.media_kind === original.media_kind && message.media_json === original.media_json &&
       message.noforwards === original.noforwards;
   }
 
@@ -138,7 +169,9 @@ window.createTranslate = function createTranslate(deps) {
     bar.className = 'translate-bar';
     const note = document.createElement('span');
     note.className = 'translate-note';
-    note.textContent = t('Translated into {language}').replace('{language}', languageLabel(code));
+    const styled = state.revision.entities !== '' && state.revision.entities !== '[]';
+    note.textContent = (styled ? t('Plain translation into {language}') : t('Translated into {language}'))
+      .replace('{language}', languageLabel(code));
     const back = document.createElement('button');
     back.type = 'button';
     back.className = 'translate-back';
@@ -225,7 +258,8 @@ window.createTranslate = function createTranslate(deps) {
         method: 'POST',
         body: JSON.stringify({
           peer: source.peer_key, ids: [source.msg_id], to_lang: lang,
-          sources: { [source.msg_id]: { text: source.text, edit_ts: source.edit_ts } },
+          sources: { [source.msg_id]: { text: source.text, edit_ts: source.edit_ts,
+            entities: source.entities, media_kind: source.media_kind } },
         }),
       });
     } catch (err) {
@@ -251,7 +285,7 @@ window.createTranslate = function createTranslate(deps) {
       return;
     }
     const body = bodyOf(row);
-    if (!body || !eligible(message) || typeof captureScope !== 'function') {
+    if (!body || !eligible(message) || body.textContent !== message.text || typeof captureScope !== 'function') {
       toast(t('Could not translate this message.'), true);
       return;
     }
@@ -261,7 +295,7 @@ window.createTranslate = function createTranslate(deps) {
     const state = {
       row, body, message, scope, revision: {
         peer_key: message.peer_key, msg_id: message.msg_id, edit_ts: message.edit_ts,
-        text: message.text, entities: message.entities, media_kind: message.media_kind,
+        text: message.text, entities: message.entities, media_kind: message.media_kind, media_json: message.media_json,
         noforwards: message.noforwards, ttl: message.ttl, deleted: message.deleted, hidden: message.hidden,
       },
       profile: profileKey('uno-translate-scope'),
@@ -271,5 +305,5 @@ window.createTranslate = function createTranslate(deps) {
     await run(state, targetFor(message.peer_key));
   }
 
-  return { toggle, clear, retire, targetFor, defaultLang, languages: LANGUAGES, providers: PROVIDERS };
+  return { toggle, clear, retire, eligible, targetFor, defaultLang, languages: LANGUAGES, providers: PROVIDERS };
 };

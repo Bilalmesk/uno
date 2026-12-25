@@ -32,8 +32,8 @@ const docs = [
           if(url.pathname==='/api/dialogs')return answer({dialogs:[{peer,dialog:{peer_key:peer.key}}]});
           if(url.pathname==='/api/messages')return answer({messages:docs.map((d,i)=>({
             peer_key:peer.key,sender_key:peer.key,msg_id:d.id,ts:1700000000+i*3600,
-            out:d.id===42,text:d.caption,media_kind:'file',media_json:JSON.stringify({
-              name:d.name,size:d.size,mime:'application/octet-stream',
+            out:d.id===42,text:d.caption,edit_ts:0,entities:'',noforwards:'allowed',media_kind:'file',media_json:JSON.stringify({
+              kind:'file',doc_id:d.id + 1000,name:d.name,size:d.size,mime:'application/octet-stream',
             }),
           })),read_inbox:70});
           if(url.pathname.startsWith('/api/media') || url.pathname.startsWith('/api/download') || url.pathname==='/api/play') {
@@ -118,11 +118,11 @@ const docs = [
         // Copy text is offered on a document with a caption, the same as on any
         // other message that carries text and is not protected. A document card
         // is a message like any other, so it offers a shot of itself beside
-        // Forward. Translate is intentionally unavailable for media captions:
-        // only verified ordinary plain text is supported. Details are offered on every message, and hiding it
+        // Forward, and Translate comes after the pin, because that is the order
+        // the menu builds. Details are offered on every message, and hiding it
         // on this device is offered beside Select, because it is this device's
         // own list and asks Telegram nothing.
-        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','shot','copy_text','pin','details','hide','select','delete_me']);
+        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','shot','copy_text','pin','translate','details','hide','select','delete_me']);
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(more,item=>item===document.activeElement),true);
       assert.deepEqual(await page.evaluate(()=>window.documentActions),[]);

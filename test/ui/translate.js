@@ -439,6 +439,79 @@ async function open(browser, port, lang) {
     check('actual page retires a held previous load with the same message ID', (await bubbleText(page, 601)) === ORIGINAL &&
       (await bar(page, 601)) === null);
 
+    // Preserve visible formatting and real attachment caption markup. The
+    // translated view is plain text; Show original must restore the same DOM
+    // nodes, not recreate an approximation or remove the attachment.
+    async function exerciseVisibleTranslation(targetPage, locale) {
+      const styles = '[{"t":"bold","o":0,"l":3},{"t":"italic","o":4,"l":7}]';
+      const cases = [
+        {kind:'', info:'', entities:styles, label:'formatted ordinary text', selector:null},
+        {kind:'file', info:'{"kind":"file","doc_id":9007199254740993,"name":"DUMMY.pdf","size":1024}',
+          entities:styles, label:'formatted document caption', selector:'[data-document]'},
+        {kind:'photo', info:'{"kind":"photo","photo_id":9007199254740993,"w":640,"h":480,"size":1024}',
+          entities:'', label:'ordinary photo caption', selector:'.shot'},
+      ];
+      for (const candidate of cases) {
+        await targetPage.evaluate(({kind,info,entities}) => {
+          const m = state.messages.find(m => m.msg_id === 601);
+          appendMessage({...m, text:'the release is tagged and the installer is on the page',
+            edit_ts:m.edit_ts+1, media_kind:kind, media_json:info, entities, noforwards:'allowed'}, true);
+        }, candidate);
+        const initial = await targetPage.evaluate(selector => {
+          const row = document.querySelector('.msg[data-id="601"]');
+          const body = row.querySelector('.bubble .body');
+          window.savedTranslationFixture = {body, original:Array.from(body.childNodes),
+            html:body.innerHTML, attachment:selector ? row.querySelector(selector) : null};
+          return {html:body.innerHTML, attachment:!!window.savedTranslationFixture.attachment};
+        }, candidate.selector);
+        await openMenu(targetPage, 601);
+        check(locale + ' offers ' + candidate.label, (await menuActions(targetPage)).includes('translate'));
+        const before = state.asked.length;
+        await targetPage.click('#message-menu [data-message-menu-action="translate"]');
+        await sleep(450);
+        const asked = state.asked.at(-1)?.sources?.['601'];
+        const shown = await bar(targetPage, 601);
+        check(locale + ' exact request / ' + candidate.label,
+          state.asked.length === before + 1 && asked?.text === ORIGINAL &&
+          asked.entities === candidate.entities && asked.media_kind === candidate.kind &&
+          Object.keys(asked).sort().join(',') === 'edit_ts,entities,media_kind,text' &&
+          !!shown && (candidate.entities === '' || (locale === 'ar' ?
+            shown.note.startsWith('ترجمة نصية إلى') : shown.note.startsWith('Plain translation into'))));
+        await targetPage.focus('.msg[data-id="601"] .translate-back');
+        await targetPage.keyboard.press('Enter');
+        await sleep(150);
+        const restored = await targetPage.evaluate(selector => {
+          const row = document.querySelector('.msg[data-id="601"]');
+          const saved = window.savedTranslationFixture;
+          return saved.body.innerHTML === saved.html && saved.original.every((node,i) => saved.body.childNodes[i] === node) &&
+            saved.body.childNodes.length === saved.original.length &&
+            (!selector || (saved.attachment && row.querySelector(selector) === saved.attachment)) &&
+            document.activeElement.closest('.msg') === row;
+        }, candidate.selector);
+        check(locale + ' restores exact original / ' + candidate.label, restored &&
+          (!candidate.selector || initial.attachment) && (await bar(targetPage, 601)) === null &&
+          (candidate.entities === '' || /<b>the<\/b>/.test(initial.html)));
+      }
+      const denied = [
+        '[{"t":"spoiler","o":0,"l":3}]',
+        '[{"t":"quote","o":0,"l":3,"collapsed":true}]',
+        '[{"t":"unknown","o":0,"l":3}]',
+        '[{"t":"bold","o":0,"l":1000}]',
+      ];
+      for (const entities of denied) {
+        await targetPage.evaluate(entities => {
+          const m = state.messages.find(m => m.msg_id === 601);
+          appendMessage({...m, media_kind:'', media_json:'', entities, edit_ts:m.edit_ts+1}, true);
+        }, entities);
+        await openMenu(targetPage, 601);
+        check(locale + ' withholds ambiguous or concealed span ' + entities,
+          !(await menuActions(targetPage)).includes('translate'));
+        await targetPage.keyboard.press('Escape');
+      }
+      await targetPage.evaluate(() => openPeer('user:1', 0, null, {latest:true}));
+    }
+    await exerciseVisibleTranslation(page, 'en');
+
     // 8. The Arabic window translates and says so in Arabic.
     const ar = await open(browser, port, 'ar');
     await openMenu(ar.page, 601);
@@ -475,6 +548,7 @@ async function open(browser, port, lang) {
     }
     state.fail = '';
     state.status = 0;
+    await exerciseVisibleTranslation(ar.page, 'ar');
     check('no uncaught page errors', errors.length === 0 && ar.errors.length === 0,
       [...errors, ...ar.errors].slice(0, 2).join(' | '));
     await ar.page.close();

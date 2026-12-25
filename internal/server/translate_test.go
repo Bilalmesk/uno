@@ -137,3 +137,22 @@ func TestTranslateRouteSaysWhyItCouldNot(t *testing.T) {
 		t.Fatalf("short answer: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestTranslateRouteAcceptsOnlyCanonicalVisibleCaptionProvenance(t *testing.T) {
+	f := &fakeTranslator{texts: []string{"translated"}}
+	rec := postTranslate(t, f, `{"peer":"channel:7","ids":[11],"to_lang":"fr","sources":{"11":{"text":"hello","edit_ts":5,"entities":"[{\"t\":\"bold\",\"o\":0,\"l\":5}]","media_kind":"file"}}}`)
+	if rec.Code != http.StatusOK || f.calls != 1 || f.sources[11].MediaKind != "file" ||
+		f.sources[11].Entities != `[{"t":"bold","o":0,"l":5}]` {
+		t.Fatalf("caption source: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, raw := range []string{
+		`{"text":"hello","edit_ts":5,"entities":"[{\"t\":\"spoiler\",\"o\":0,\"l\":5}]","media_kind":"file"}`,
+		`{"text":"hello","edit_ts":5,"entities":"[]","media_kind":"poll"}`,
+		`{"text":"hello","edit_ts":5,"entities":"[]","media_kind":"file","media_json":"DUMMY-REF"}`,
+	} {
+		rec := postTranslate(t, f, `{"peer":"channel:7","ids":[11],"to_lang":"fr","sources":{"11":`+raw+`}}`)
+		if rec.Code != http.StatusBadRequest || f.calls != 1 {
+			t.Fatalf("invalid source reached core: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+}

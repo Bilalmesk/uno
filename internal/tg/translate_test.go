@@ -141,7 +141,9 @@ func (f *scopedTranslationFixture) MessagesTranslateText(ctx context.Context, re
 func TestScopedTranslationRefusesConcealedStaleOrRetiredSources(t *testing.T) {
 	for _, name := range []string{"allowed", "protected-message", "protected-chat", "wrong-peer", "wrong-id",
 		"changed-text", "changed-edit", "concealed-input", "media", "missing", "timer", "stale-cache",
-		"retired-before", "retired-after", "cache-change-after", "remote-edit-after", "remote-protect-after", "concealed-result"} {
+		"retired-before", "retired-after", "cache-change-after", "remote-edit-after", "remote-protect-after", "concealed-result",
+		"visible-formatting", "changed-formatting", "formatting-after", "photo-caption", "file-caption",
+		"spoiler-media", "wrong-document", "replaced-document-after", "cache-document-after"} {
 		t.Run(name, func(t *testing.T) {
 			const peerKey = "channel:5"
 			const id = 12
@@ -155,6 +157,42 @@ func TestScopedTranslationRefusesConcealedStaleOrRetiredSources(t *testing.T) {
 			active := true
 			wantCalls, wantLookups := 0, 1
 			switch name {
+			case "visible-formatting", "changed-formatting", "formatting-after":
+				source.Entities = `[{"t":"bold","o":0,"l":7},{"t":"italic","o":8,"l":5}]`
+				row.Entities = source.Entities
+				f.remote.Entities = []tg.MessageEntityClass{&tg.MessageEntityBold{Offset: 0, Length: 7}, &tg.MessageEntityItalic{Offset: 8, Length: 5}}
+				if name == "visible-formatting" {
+					wantCalls, wantLookups = 1, 2
+				} else if name == "changed-formatting" {
+					f.remote.Entities[0] = &tg.MessageEntityItalic{Offset: 0, Length: 7}
+				} else {
+					f.after = func() { f.remote.Entities[0] = &tg.MessageEntitySpoiler{Offset: 0, Length: 7} }
+					wantCalls, wantLookups = 1, 2
+				}
+			case "photo-caption", "spoiler-media":
+				source.MediaKind, row.MediaKind = "photo", "photo"
+				row.MediaJSON = `{"kind":"photo","photo_id":9007199254740993}`
+				f.remote.Media = &tg.MessageMediaPhoto{Photo: &tg.Photo{ID: 9007199254740993}, Spoiler: name == "spoiler-media"}
+				if name == "photo-caption" {
+					wantCalls, wantLookups = 1, 2
+				}
+			case "file-caption", "wrong-document", "replaced-document-after", "cache-document-after":
+				source.MediaKind, row.MediaKind = "file", "file"
+				row.MediaJSON = `{"kind":"file","doc_id":9007199254740993}`
+				doc := &tg.Document{ID: 9007199254740993, MimeType: "application/pdf"}
+				f.remote.Media = &tg.MessageMediaDocument{Document: doc}
+				switch name {
+				case "file-caption":
+					wantCalls, wantLookups = 1, 2
+				case "wrong-document":
+					doc.ID--
+				case "replaced-document-after":
+					f.after = func() { doc.ID-- }
+					wantCalls, wantLookups = 1, 2
+				case "cache-document-after":
+					f.after = func() { row.MediaJSON = `{"kind":"file","doc_id":9007199254740992}` }
+					wantCalls = 1
+				}
 			case "allowed":
 				wantCalls, wantLookups = 1, 2
 			case "protected-message":
@@ -201,11 +239,15 @@ func TestScopedTranslationRefusesConcealedStaleOrRetiredSources(t *testing.T) {
 			}
 			got, err := scopedTranslation(t.Context(), f, &tg.InputPeerChannel{ChannelID: 5, AccessHash: 888},
 				peerKey, 90, []int{id}, "ar", map[int]TranslateRevision{id: source},
-				func() bool { return active }, func(checkID int, rev TranslateRevision) bool {
-					return cachedTranslateSource(row, peerKey, checkID, rev)
+				func() bool { return active }, func(checkID int, rev TranslateRevision) (translationMediaIdentity, bool) {
+					if !cachedTranslateSource(row, peerKey, checkID, rev) {
+						return translationMediaIdentity{}, false
+					}
+					return cachedTranslationMedia(row)
 				})
-			if name == "allowed" {
-				if err != nil || len(got) != 1 || got[0] != "translated dummy" || f.asked.Text[0].Text != source.Text {
+			if name == "allowed" || name == "visible-formatting" || name == "photo-caption" || name == "file-caption" {
+				if err != nil || len(got) != 1 || got[0] != "translated dummy" || f.asked.Text[0].Text != source.Text ||
+					len(f.asked.Text[0].Entities) != 0 || f.asked.Peer != nil || len(f.asked.ID) != 0 {
 					t.Fatalf("allowed result=%v err=%v", got, err)
 				}
 			} else if !errors.Is(err, ErrTranslateSource) || len(got) != 0 {
@@ -242,6 +284,25 @@ func TestCachedTranslationSourceIsExactAndOrdinary(t *testing.T) {
 		mutate(&changed)
 		if cachedTranslateSource(changed, peer, 12, source) {
 			t.Fatal("different, concealed, protected or timed row accepted")
+		}
+	}
+}
+
+func TestTranslationEntityProvenanceUsesCanonicalUTF16VisibleRanges(t *testing.T) {
+	const text = "a😀bc"
+	for _, raw := range []string{"", "[]", `[{"t":"bold","o":1,"l":2}]`, `[{"t":"italic","o":3,"l":2}]`} {
+		if !visibleTranslationEntities(text, raw) {
+			t.Fatalf("visible valid range refused: %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		"null", "[null]", `[{"t":"bold","o":1,"l":1}]`, `[{"t":"bold","o":2,"l":1}]`,
+		`[{"t":"spoiler","o":0,"l":1}]`, `[{"t":"quote","o":0,"l":1,"collapsed":true}]`,
+		`[{"t":"unknown","o":0,"l":1}]`, `[{"t":"bold","o":0,"l":10}]`,
+		`[{"t":"bold","o":0,"l":1,"u":"DUMMY"}]`, `[{"t":"bold","o":0,"o":1,"l":2}]`,
+	} {
+		if visibleTranslationEntities(text, raw) {
+			t.Fatalf("ambiguous or concealed range accepted: %s", raw)
 		}
 	}
 }

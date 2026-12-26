@@ -894,6 +894,11 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if r, ok := msg.GetReplies(); ok && r.Replies > 0 {
 		sm.Replies = r.Replies
+		// The same counter means comments on a channel post and replies in a
+		// forum topic. Comments is what tells them apart: it is set only when
+		// the chat is a broadcast channel with a linked discussion, which is
+		// the only case where the number opens a discussion group.
+		sm.Comments = r.Comments
 	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID

@@ -781,6 +781,7 @@ const AR = {
   'Edit': 'تعديل', 'Select': 'تحديد', 'Copy text': 'نسخ النص',
   'Copy message link': 'نسخ رابط الرسالة',
   'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
+  'Open {count} comments': 'فتح {count} من التعليقات', 'Could not open the comments.': 'تعذّر فتح التعليقات.',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
@@ -8792,7 +8793,15 @@ function bubbleCounters(m) {
   const replies = Number.isFinite(m.replies) && m.replies > 0 ? Math.floor(m.replies) : 0;
   let html = '';
   if (views) html += `<span class="msg-views">${esc(counterText(views, 'view', 'views'))}</span>`;
-  if (replies) html += `<span class="msg-comments">${esc(counterText(replies, 'comment', 'comments'))}</span>`;
+  if (replies) {
+    // Only a channel post's count is a door. A forum topic's reply count is the
+    // same number and means a thread in this chat, so it stays text: a button
+    // that opens the wrong thing is worse than no button.
+    const label = counterText(replies, 'comment', 'comments');
+    html += m.comments
+      ? `<button type="button" class="msg-comments" aria-label="${esc(t('Open {count} comments').replace('{count}', String(replies)))}">${esc(label)}</button>`
+      : `<span class="msg-comments">${esc(label)}</span>`;
+  }
   return html;
 }
 
@@ -10419,6 +10428,37 @@ function landOnMessage(msgID) {
   row.scrollIntoView({ block: 'center' });
   row.classList.add('linked');
   setTimeout(() => row.classList.remove('linked'), 2400);
+}
+
+// A comment count opens the discussion group at the post's own copy of itself.
+// The count does not say where that copy is - only Telegram knows the discussion
+// chat and the id the post carries there - so the press asks, and it asks once.
+// The button stays where it is when the answer is a refusal: a missing button
+// reads as a bug, a sentence reads as an answer.
+async function openComments(row, button) {
+  if (!row || !button || button.disabled) return;
+  const peer = state.active;
+  const id = parseInt(row.dataset.id, 10);
+  if (!peer || !Number.isSafeInteger(id) || id <= 0) return;
+  // The answer is about the post that was pressed in the chat that was open.
+  // A reader who has moved on by the time it arrives keeps the chat they chose:
+  // opening the discussion then would take them somewhere they did not ask for.
+  const load = state.chatLoad, scope = chatMenuScope();
+  const current = () => state.chatLoad === load && state.active === peer &&
+    chatMenuScope() === scope && !accountView.changing;
+  button.disabled = true;
+  try {
+    const target = await api(`/api/discussion?peer=${encodeURIComponent(peer)}&id=${id}`);
+    if (!current()) return;
+    if (!target || typeof target.peer !== 'string' || !Number.isSafeInteger(target.id) || target.id <= 0) {
+      throw new Error(t('Could not open the comments.'));
+    }
+    await openPeer(target.peer, target.id);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function startReply(msgID) {
@@ -21901,6 +21941,11 @@ function bindApp() {
     const quote = e.target.closest('.quote[data-quote]');
     if (quote) {
       void jumpToQuote(parseInt(quote.dataset.quote, 10));
+      return;
+    }
+    const commentButton = e.target.closest('button.msg-comments');
+    if (commentButton) {
+      void openComments(commentButton.closest('.msg'), commentButton);
       return;
     }
     const chip = e.target.closest('.reaction');

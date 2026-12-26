@@ -1605,6 +1605,7 @@ async function showInlineImage(card, retry = false) {
   const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
   if (!current()) return;
   if (!src || (video && accountView.changing)) {
+    if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
     if (status) status.textContent = t('Preview unavailable');
     if (button) button.hidden = false;
@@ -1654,7 +1655,15 @@ function animControls(card, video) {
     if (remembered.rate) video.playbackRate = remembered.rate;
     if (remembered.paused) video.pause?.();
   }
-  const remember = () => animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  const generation = inlineAnimationGeneration;
+  const remember = () => {
+    // Releasing a detached player pauses it and resets the element's rate.
+    // Those teardown events are not a reader choice, nor can a retired
+    // session seed preferences into a fresh same-ID session.
+    if (!card.isConnected || !video.isConnected || card.dataset.animationRetired ||
+        generation !== inlineAnimationGeneration || !animationOwnerEntry.has(video)) return;
+    animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  };
   const paint = () => {
     const paused = video.paused;
     if (toggle) {
@@ -17132,7 +17141,6 @@ function handleEvent(name, payload) {
         retireNotifications();
         retireStickers();
         clearTypingPeers();
-
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();

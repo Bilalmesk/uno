@@ -13066,30 +13066,55 @@ function composerHasContent() {
 // carries that wait: it counts down, says how long is left, and comes back on
 // its own. A failure that only marks the row leaves the next press to fail the
 // same way and never says how long, which is what slow mode looked like.
-let sendWait = { until: 0, peer: '', timer: 0 };
+// A wait belongs to one account and one chat. Two chats can be waiting at once
+// and neither may overwrite the other, and a wait an account was given does not
+// follow the person into another account - the same peer key means a different
+// chat there.
+const sendWaits = new Map();
+let sendWaitTimer = 0;
 
-function sendWaitRemaining() {
-  return Math.max(0, Math.ceil((sendWait.until - Date.now()) / 1000));
+function sendWaitKey(peer, account = signedInAccount()) {
+  return `${account || ''}|${typeof peer === 'string' ? peer : ''}`;
 }
 
-function startSendWait(peer, seconds) {
+function sendWaitRemaining(peer = state.active, account = signedInAccount()) {
+  const entry = sendWaits.get(sendWaitKey(peer, account));
+  if (!entry) return 0;
+  const left = Math.max(0, Math.ceil((entry - Date.now()) / 1000));
+  if (left === 0) sendWaits.delete(sendWaitKey(peer, account));
+  return left;
+}
+
+function startSendWait(peer, seconds, account = signedInAccount()) {
   const wait = Math.floor(Number(seconds) || 0);
   if (!(wait > 0)) return;
-  sendWait.until = Date.now() + wait * 1000;
-  sendWait.peer = typeof peer === 'string' ? peer : '';
-  if (sendWait.timer) clearInterval(sendWait.timer);
-  sendWait.timer = setInterval(() => {
-    if (sendWaitRemaining() > 0) {
+  sendWaits.set(sendWaitKey(peer, account), Date.now() + wait * 1000);
+  // One timer for every wait, retired when the last one expires: a timer per
+  // wait would keep the window awake for a chat nobody is looking at.
+  if (!sendWaitTimer) {
+    sendWaitTimer = setInterval(() => {
+      for (const [key, until] of sendWaits) {
+        if (until <= Date.now()) sendWaits.delete(key);
+      }
+      if (!sendWaits.size) {
+        clearInterval(sendWaitTimer);
+        sendWaitTimer = 0;
+      }
       paintComposerControls();
-      return;
-    }
-    clearInterval(sendWait.timer);
-    sendWait.timer = 0;
-    sendWait.until = 0;
-    sendWait.peer = '';
-    paintComposerControls();
-  }, 1000);
+    }, 1000);
+  }
   paintComposerControls();
+}
+
+// The one guard every send path asks before it clears a draft or adds a row.
+// Disabling the button is not enough: Enter, Ctrl+Enter and Retry do not go
+// through the button, and a wait that only greys a control is a wait the
+// keyboard walks straight past.
+function sendWaitBlocks(peer = state.active) {
+  const left = sendWaitRemaining(peer);
+  if (!left) return false;
+  toast(t('Wait {seconds}s').replace('{seconds}', String(left)), true);
+  return true;
 }
 
 function paintComposerControls() {
@@ -13123,7 +13148,7 @@ function paintComposerControls() {
   // composer may be submitted.
   // A wait on this chat outranks an empty composer: the button says how long
   // rather than looking ready and refusing the press.
-  const waitLeft = sendWait.peer === state.active ? sendWaitRemaining() : 0;
+  const waitLeft = sendWaitRemaining(state.active);
   send.disabled = over || !content || waitLeft > 0;
   send.setAttribute('aria-disabled', String(send.disabled));
   // The label a wait replaces is the one the send key would show, derived from
@@ -13289,6 +13314,8 @@ async function sendMessage() {
   }
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
+  // The draft stays where it is: a wait is not a reason to lose what was typed.
+  if (sendWaitBlocks(peer)) return;
   const replyTo = state.replyTo || 0;
   // The formatting the composer is showing travels with the message, in the
   // same UTF-16 offsets, so what arrives is what was on screen.
@@ -13390,6 +13417,7 @@ async function retrySend(id) {
   const peer = row.peer_key;
   const current = textSendView(peer);
   if (!current) return;
+  if (sendWaitBlocks(peer)) return;
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   row.failed = false;
   row.pending = true;

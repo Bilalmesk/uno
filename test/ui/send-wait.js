@@ -21,7 +21,10 @@ const puppeteer = require('puppeteer-core');
   page.on('pageerror', (err) => errors.push(err.message));
   try {
     const peer = { key: 'user:12', kind: 'user', id: 12, title: 'Empty contact', bot: false, self: false };
+    const other = { key: 'user:13', kind: 'user', id: 13, title: 'Second contact', bot: false, self: false };
     let refuseWithWait = true;
+    let waitSeconds = 3;
+    const posts = [];
     await page.setRequestInterception(true);
     page.on('request', (request) => {
       const tail = new URL(request.url());
@@ -30,14 +33,16 @@ const puppeteer = require('puppeteer-core');
         case '/api/state':
           return answer({ state: 'ready', self: { id: 90, first_name: 'Synthetic owner' }, configured: true });
         case '/api/dialogs':
-          return answer({ dialogs: [{ peer, dialog: { peer_key: peer.key, unread: 0, read_inbox: 0, top_message: 0 } }] });
+          return answer({ dialogs: [peer, other].map((p) => ({ peer: p, dialog: { peer_key: p.key, unread: 0, read_inbox: 0, top_message: 0 } })) });
         case '/api/messages':
-          return answer({ messages: [], peers: { [peer.key]: peer }, next_before: 0, read_inbox: 0, read_inbox_known: true });
-        case '/api/send':
+          return answer({ messages: [], peers: { [peer.key]: peer, [other.key]: other }, next_before: 0, read_inbox: 0, read_inbox_known: true });
+        case '/api/send': {
+          posts.push({ peer: JSON.parse(request.postData() || '{}').peer, text: JSON.parse(request.postData() || '{}').text });
           if (refuseWithWait) {
-            return answer({ error: 'too many attempts, Telegram asks you to wait 3 seconds', retry_after: 3 }, 429);
+            return answer({ error: `too many attempts, Telegram asks you to wait ${waitSeconds} seconds`, retry_after: waitSeconds }, 429);
           }
           return answer({ error: 'Telegram refused this message' }, 502);
+        }
         default:
           return request.continue();
       }
@@ -85,7 +90,35 @@ const puppeteer = require('puppeteer-core');
     assert.equal(afterFailure, false, 'an ordinary failure put a countdown on Send');
 
     assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
-    console.log('A refused send counts down on Send and comes back on its own; an ordinary failure does not.');
+
+    // The button is not the only way to send. Enter, Ctrl+Enter and Retry go
+    // straight to the send path, so the wait has to be checked there too - a
+    // guard that only greys a control is one the keyboard walks past.
+    refuseWithWait = true;
+    waitSeconds = 30;
+    await send('blocked by the wait');
+    await page.waitForFunction(() => document.querySelector('#btn-send')?.classList.contains('send-waiting'), { timeout: 8000 });
+    const before = posts.length;
+    await page.click('#composer');
+    await page.type('#composer', 'typed during the wait');
+    await page.keyboard.press('Enter');
+    await new Promise((done) => setTimeout(done, 600));
+    assert.equal(posts.length, before, 'Enter sent a message while the chat was waiting');
+    const kept = await page.evaluate(() => document.querySelector('#composer').value);
+    assert.equal(kept, 'typed during the wait', `the draft was ${JSON.stringify(kept)} instead of what was typed`);
+
+    // Two chats wait at once and neither may overwrite the other: a wait on one
+    // chat is not a wait on the next.
+    await page.click('#chatlist [data-peer="user:13"]');
+    await page.waitForSelector('#composer', { visible: true });
+    await send('second chat');
+    await page.waitForFunction(() => document.querySelector('#btn-send')?.classList.contains('send-waiting'), { timeout: 8000 });
+    await page.click('#chatlist [data-peer="user:12"]');
+    await new Promise((done) => setTimeout(done, 400));
+    const firstStillWaiting = await page.evaluate(() => document.querySelector('#btn-send')?.classList.contains('send-waiting'));
+    assert.equal(firstStillWaiting, true, 'the first chat lost its wait when another chat was refused');
+
+    console.log('A refused send counts down on Send and comes back on its own; an ordinary failure does not; the keyboard cannot send past a wait, and two chats wait independently.');
   } finally {
     await browser.close();
   }

@@ -224,7 +224,10 @@ function serve() {
     // Wheel: the same list scrolls under the wheel.
     await page.evaluate(() => { document.querySelector('#chatlist'); const l = document.querySelector('#settings-panel-shortcuts .shortcut-list'); l.scrollTop = 0; l.focus(); });
     const before = await page.evaluate(() => Math.round(document.querySelector('#settings-panel-shortcuts .shortcut-list').scrollTop));
-    await page.mouse.move(600, 300);
+    const wheelTarget = await page.$eval('#shortcut-list',list => {
+      const r=list.getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2};
+    });
+    await page.mouse.move(wheelTarget.x,wheelTarget.y);
     await page.mouse.wheel({ deltaY: 400 });
     await sleep(300);
     const afterWheel = await page.evaluate(() => Math.round(document.querySelector('#settings-panel-shortcuts .shortcut-list').scrollTop));
@@ -276,12 +279,28 @@ function serve() {
     check('default Ctrl+Enter does not send',sendCount()===n && (await draft(page))==='plain default');
     await page.keyboard.press('Enter');
     await waitSend(n,'plain default','default plain Enter actually sends');
+    await setDraft(page,':smile'); n=sendCount();
+    await page.waitForFunction(()=>!document.querySelector('#shortcode-pop').hidden);
+    await page.keyboard.press('Tab');
+    check('shortcode Tab picks instead of sending in default',sendCount()===n && !(await draft(page)).includes(':smile'));
     await setDraft(page,'keep draft');
     const mode = await settings(page,'ctrl-enter');
     check('alternate persisted and matching dynamic shortcuts/title',
       mode.mode==='ctrl-enter' && mode.send==='Ctrl + Enter' && mode.newline==='Enter or Shift + Enter' &&
       mode.title==='Send (Ctrl+Enter)',JSON.stringify(mode));
     check('changing setting keeps composer draft',(await draft(page))==='keep draft');
+    const scoped = await page.evaluate(()=>{
+      const previous=accountView.snapshot;
+      accountView.snapshot={...previous,active:'fixture-other-profile'};
+      const otherDefault=composerSendMode();
+      localStorage.setItem(profileKey('uno-composer-send-key'),'ctrl-enter');
+      const otherSet=composerSendMode();
+      localStorage.removeItem(profileKey('uno-composer-send-key'));
+      accountView.snapshot=previous;
+      return {otherDefault,otherSet,primary:composerSendMode()};
+    });
+    check('other profile uses own default and primary retains chosen mode',
+      scoped.otherDefault==='enter' && scoped.otherSet==='ctrl-enter' && scoped.primary==='ctrl-enter',JSON.stringify(scoped));
     await page.focus('#composer');
     await page.keyboard.press('End');
     n=sendCount();

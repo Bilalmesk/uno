@@ -1005,14 +1005,15 @@
         </section>
 
         <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>
+          <div id="shortcut-heading">
           <h4 class="settings-card-title" id="settings-shortcuts">Keyboard shortcuts</h4>
-          <p class="settings-note">Shortcuts available in Uno.</p>
-          <div class="setting-row">
-            <div><label for="composer-send-key"><strong>Send key</strong></label><p id="composer-send-key-note">Choose how Enter works in the message composer on this device.</p></div>
-            <select id="composer-send-key" aria-describedby="composer-send-key-note">
+          <div class="setting-row" id="composer-send-key-setting">
+            <label for="composer-send-key"><strong>Send key</strong></label>
+            <select id="composer-send-key">
               <option value="enter">Enter sends</option>
               <option value="ctrl-enter">Ctrl+Enter sends</option>
             </select>
+          </div>
           </div>
           <p class="settings-note">The two search shortcuts work once Settings is closed: while a window like this one is open, Uno leaves the keyboard to it.</p>
           <div class="shortcut-scroll" id="shortcut-scroll"><dl class="shortcut-list" id="shortcut-list" tabindex="0" aria-label="Keyboard shortcuts">

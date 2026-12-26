@@ -1829,22 +1829,46 @@ func (m *Manager) HistoryAround(ctx context.Context, peerKey string, id int) ([]
 func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, peerKey string, id int,
 	current func() bool,
 ) ([]store.Message, error) {
+	rows, _, err := m.historyWindow(ctx, rpc, peerKey, id, false, current)
+	return rows, err
+}
+
+// HistoryUnread uses the same bounded live window as a linked post. Only an
+// unread landing may advance over a gap in Telegram's message IDs.
+func (m *Manager) HistoryUnread(ctx context.Context, peerKey string, first int) ([]store.Message, int, error) {
+	client, current := m.linkReadSession(ctx)
+	if client == nil {
+		return nil, 0, errors.New("Telegram is not connected yet. Try again in a moment.")
+	}
+	return m.historyWindow(ctx, client.API(), peerKey, first, true, current)
+}
+
+func (m *Manager) historyWindow(ctx context.Context, rpc historyReadRPC, peerKey string, id int,
+	unread bool, current func() bool,
+) ([]store.Message, int, error) {
 	ip, err := m.messagePeer(peerKey)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	refill := m.st.CollectRefillEpoch()
 	res, err := m.historyRead(ctx, rpc, &tg.MessagesGetHistoryRequest{
 		Peer: ip, OffsetID: id, AddOffset: -20, Limit: 41,
 	}, current)
 	if err != nil {
-		return nil, humanError(err)
+		return nil, 0, humanError(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	msgs, users, chats := unpackMessages(res)
 	services := unpackServices(res)
+	// For a gap we require the live response to straddle the requested
+	// boundary. A later cached row, or an isolated page of newer posts, cannot
+	// establish what the first unread post was.
+	var live map[int]bool
+	if unread {
+		live = make(map[int]bool, len(msgs)+len(services))
+	}
 	found := false
 	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
 		if !current() {
@@ -1861,6 +1885,9 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 			if err := write(m.messageForCache(peerKey, msg)); err != nil {
 				return err
 			}
+			if unread {
+				live[msg.ID] = true
+			}
 			found = found || msg.ID == id
 		}
 		for _, svc := range services {
@@ -1870,29 +1897,59 @@ func (m *Manager) historyAroundPage(ctx context.Context, rpc historyReadRPC, pee
 			if err := m.cacheServiceUsing(peerKey, svc, write); err != nil {
 				return err
 			}
-			found = found || svc.ID == id && svc.TTLPeriod <= 0
+			if svc.TTLPeriod <= 0 {
+				if unread {
+					live[svc.ID] = true
+				}
+				found = found || svc.ID == id
+			}
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !applied {
-		return nil, ErrHistoryRefillStale
+		return nil, 0, ErrHistoryRefillStale
+	}
+	sparse := unread && !found
+	if sparse {
+		prior, next := false, 0
+		for n := range live {
+			if n > 0 && n < id {
+				prior = true
+			}
+			if n > id && n <= 1<<31-1 && (next == 0 || n < next) {
+				next = n
+			}
+		}
+		if prior && next > 0 {
+			id, found = next, true
+		}
 	}
 	if !found {
-		return nil, nil // do not open a stale cached result after a live miss
+		return nil, 0, nil // do not open a stale cached result after a live miss
 	}
 	rows, err := m.st.MessagesAround(peerKey, id, 20)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	if sparse {
+		// Never reintroduce stale local messages in the gap we just verified.
+		kept := rows[:0]
+		for _, row := range rows {
+			if live[row.MsgID] {
+				kept = append(kept, row)
+			}
+		}
+		rows = kept
 	}
 	for _, row := range rows {
 		if row.MsgID == id {
-			return rows, nil
+			return rows, id, nil
 		}
 	}
-	return nil, nil // a suppressed service replay cannot reopen a missing anchor
+	return nil, 0, nil // a suppressed service replay cannot reopen a missing anchor
 }
 
 // SendText sends a message and returns the cached copy. A silent send asks

@@ -295,6 +295,15 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     channel.on('request', async (request) => {
       const url = new URL(request.url());
       const key = url.searchParams.get('peer');
+      if (url.pathname === '/api/messages' && key === 'channel:813') {
+        assert.equal(url.searchParams.get('around'), '501');
+        assert.equal(url.searchParams.get('refill'), '1');
+        return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
+          messages: [499, 500, 503, 507].map(msg_id => ({
+            peer_key: key, msg_id, sender_key: key, ts: 1700000000, text: 'Sparse history ' + msg_id, out: false,
+          })), peers: {}, read_inbox: 500, unread_anchor: 503,
+        }) });
+      }
       if (url.pathname.startsWith('/api/read') && request.method() === 'POST') {
         const read = JSON.parse(request.postData() || '{}');
         if (url.pathname === '/api/read' && retryPeers.includes(read.peer)) {
@@ -367,14 +376,14 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await channel.goto(TARGET, { waitUntil: 'networkidle2' });
     await channel.waitForSelector('#chatlist .row[data-peer="user:2"]', { visible: true });
     await channel.evaluate(() => {
-      for (const [id, top, unread] of [[803, 501, 1], [804, 801, 140], [805, 540, 40], [806, 507, 2], [807, 507, 2], [809, 512, 5], [810, 801, 100], [811, 801, 100], [812, 801, 100]]) {
+      for (const [id, top, unread] of [[813, 801, 140], [803, 501, 1], [804, 801, 140], [805, 540, 40], [806, 507, 2], [807, 507, 2], [809, 512, 5], [810, 801, 100], [811, 801, 100], [812, 801, 100]]) {
         const key = 'channel:' + id;
         const peer = { key, id, kind: 'channel', title: 'Unread channel ' + id, broadcast: true };
         state.peers[key] = peer;
         state.dialogs.unshift({
           peer,
           dialog: { peer_key: key, read_inbox: 500, top_message: top, unread,
-            order_ts: Math.floor(Date.now() / 1000), pinned: false, folder: 0 },
+            order_ts: Math.floor(Date.now() / 1000), pinned: false, folder: id === 813 ? 1 : 0 },
         });
       }
       renderDialogs();
@@ -391,6 +400,18 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await new Promise((r) => setTimeout(r, 250));
     assert.deepEqual(channelReads, [], 'programmatic landing in a compact channel never reports a read');
     assert.equal(await channelBadge(803), '1');
+
+    await channel.click('#open-archive');
+    await channel.waitForSelector('#chatlist .row[data-peer="channel:813"]');
+    await channel.click('#chatlist .row[data-peer="channel:813"]');
+    await channel.waitForSelector('#messages .msg[data-id="503"]');
+    await channel.waitForFunction(() => !state.pendingHistory);
+    assert.deepEqual(await channel.evaluate(() => [
+      state.searchTarget, document.activeElement.dataset.id, unreadJumpView?.post,
+    ]), [503, '503', 503], 'the verified sparse anchor, not the missing ID, owns the landing');
+    assert.equal(await channelBadge(813), '99+');
+    assert.deepEqual(channelReads, [], 'opening a sparse archive window sends no read');
+    await channel.click('#archive-back');
 
     await channel.click('#chatlist .row[data-peer="channel:804"]');
     await channel.waitForSelector('#chat-retry', { visible: true });

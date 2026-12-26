@@ -10477,7 +10477,10 @@ function quoteHTML(m) {
       const line = preview.text || preview.kind || '';
       return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(clipText(line, 120))}</span></button>`;
     }
-    return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
+    // The core did not send this quote's line with the page, so the row is
+    // drawn neutral and the line is fetched into it. It never asks a person to
+    // press: the row is the thing that loads, not the reader.
+    return `<button ${go} data-preview="pending"><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text"></span></button>`;
   }
   const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
   return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></button>`;
@@ -10601,6 +10604,50 @@ async function openComments(row, button) {
     toast(err.message, true);
   } finally {
     button.disabled = false;
+  }
+}
+
+// A quote whose original is not on the page asks for that one message once and
+// paints the answer into the row it belongs to. The row shows the name and the
+// line when they arrive, and a quote that cannot be read keeps the neutral row
+// rather than a sentence telling the reader to press.
+const quoteSourceAsked = new Set();
+
+function queueQuoteSources() {
+  const box = $('#messages');
+  if (!box || !state.active || accountView.changing) return;
+  const peer = state.active;
+  for (const quote of box.querySelectorAll('.quote[data-preview="pending"]')) {
+    const id = Number(quote.dataset.quote);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    const key = replyScope(peer) + ':' + id;
+    if (quoteSourceAsked.has(key)) continue;
+    quoteSourceAsked.add(key);
+    void fetchQuoteSource(peer, id);
+  }
+}
+
+async function fetchQuoteSource(peer, id) {
+  const load = state.chatLoad, scope = chatMenuScope();
+  try {
+    const preview = await api(`/api/reply-source?peer=${encodeURIComponent(peer)}&id=${id}`);
+    if (!preview || state.active !== peer || state.chatLoad !== load || chatMenuScope() !== scope ||
+      accountView.changing) return;
+    // The answer is kept with the page's own answers, so a redraw of this chat
+    // draws the line again instead of asking for it a second time.
+    mergeReplyPreviews(replyScope(peer), { [id]: preview });
+    const who = preview.out ? t('You') : (preview.name || t('Reply'));
+    const line = preview.text || preview.kind || '';
+    for (const quote of document.querySelectorAll(`#messages .quote[data-quote="${id}"][data-preview="pending"]`)) {
+      const name = quote.querySelector('.quote-name');
+      const text = quote.querySelector('.quote-text');
+      if (name) name.textContent = who;
+      if (text) text.textContent = clipText(line, 120);
+      delete quote.dataset.preview;
+    }
+  } catch (_) {
+    // Leave the neutral row: a quote that could not be read still opens the
+    // message it quotes when it is pressed.
   }
 }
 
@@ -11381,6 +11428,7 @@ function renderMessages(forceFrom) {
   paintJumpVisibility();
   // The waves that are not known yet are asked for after the paint, never before.
   queueVoiceWaves();
+  queueQuoteSources();
 }
 
 // appendDOM adds messages to the bottom and leaves everything above untouched.

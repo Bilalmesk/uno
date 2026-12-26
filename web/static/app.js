@@ -484,7 +484,7 @@ const AR = {
   'Vote for': 'صوّت لـ', 'Retract your vote': 'اسحب صوتك', 'Quiz': 'اختبار',
   'Multiple answers': 'إجابات متعددة', 'Display only': 'للعرض فقط',
   'Partial results': 'نتائج جزئية', 'Public': 'علني', 'Anonymous': 'مجهول',
-  'Closed': 'مغلق', 'Topic': 'الموضوع', 'votes': 'أصوات', '1 vote': 'صوت واحد',
+  'Closed': 'مغلق', 'Forum messages': 'رسائل المنتدى', 'votes': 'أصوات', '1 vote': 'صوت واحد',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -1400,6 +1400,80 @@ function avatarHTML(key, title, cls = '') {
 const mediaCache = new Map();
 const mediaQueue = [];
 let mediaRequests = 0;
+// Each inline animation URL belongs to its cache entry and its attached
+// players. Normal row removal visits only the removed subtree, not all
+// cached or mounted animations. A retired session invalidates every owner.
+let inlineAnimationGeneration = 0;
+const animationEntries = new Set();
+const animationOwnerEntry = new WeakMap();
+let animationObserverBound = false;
+const animationRemovalObserver = new MutationObserver(records => {
+  for (const record of records) for (const node of record.removedNodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches('video[data-media]') && !node.isConnected) releaseAnimationOwner(node);
+    for (const video of node.querySelectorAll('video[data-media]')) {
+      if (!video.isConnected) releaseAnimationOwner(video);
+    }
+  }
+});
+function animationSessionCurrent(entry) {
+  return !entry.animationRetired && entry.animationGeneration === inlineAnimationGeneration &&
+    entry.animationAccount === signedInAccount() && entry.animationScope === chatMenuScope();
+}
+function animationHasOwner(entry) {
+  return animationSessionCurrent(entry) && [...entry.animationOwners.values()].some(current => current());
+}
+function finishAnimationEntry(entry) {
+  if (!entry.animationOwners || mediaCache.get(entry.key) === entry || entry.animationOwners.size) return;
+  if (entry.blobURL) { URL.revokeObjectURL(entry.blobURL); entry.blobURL = ''; }
+  if (entry.until || entry.animationRetired) animationEntries.delete(entry);
+}
+function evictMediaEntry(key, entry) {
+  if (mediaCache.get(key) === entry) mediaCache.delete(key);
+  finishAnimationEntry(entry);
+}
+function releaseAnimationOwner(video) {
+  const entry = animationOwnerEntry.get(video);
+  if (!entry) return;
+  animationOwnerEntry.delete(video);
+  entry.animationOwners.delete(video);
+  if (entry.blobURL && video.getAttribute('src') === entry.blobURL) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  finishAnimationEntry(entry);
+}
+function trackAnimationOwner(entry, animation) {
+  if (animationOwnerEntry.get(animation.video) !== entry) releaseAnimationOwner(animation.video);
+  animationOwnerEntry.set(animation.video, entry);
+  entry.animationOwners.set(animation.video, animation.current);
+  animationEntries.add(entry);
+  if (!animationObserverBound) {
+    animationObserverBound = true;
+    animationRemovalObserver.observe($('#messages'), {childList:true,subtree:true});
+  }
+}
+function retireInlineAnimationMedia() {
+  ++inlineAnimationGeneration;
+  animChoices.clear();
+  // A ready-to-ready state switch can leave old rows mounted until refreshed.
+  // They must not become eligible to fetch or paint the new account's bytes.
+  for (const card of $$('#messages .inline-anim')) {
+    card.dataset.animationRetired = '1';
+    const bar = $('.inline-anim-controls', card);
+    if (bar) bar.hidden = true;
+  }
+  for (const entry of animationEntries) {
+    entry.animationRetired = true;
+    evictMediaEntry(entry.key, entry);
+    for (const video of entry.animationOwners.keys()) {
+      video.hidden = true;
+      releaseAnimationOwner(video);
+    }
+    finishAnimationEntry(entry);
+  }
+}
 // Longer than the core's own 120 seconds, so a real 404 wins the race and a slow
 // download on a bad connection still finishes. This is the backstop for a reply
 // that never comes at all, not a download timeout.
@@ -1414,8 +1488,9 @@ const MEDIA_DECODE_MS = Number(globalThis.__unoMediaDecodeMs) > 0 ? Number(globa
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, key, entry, resolve } = mediaQueue.shift();
-    if (entry.startAllowed && !entry.startAllowed()) {
-      if (mediaCache.get(key) === entry) mediaCache.delete(key);
+    if (entry.animationOwners ? (accountView.changing || !animationHasOwner(entry)) : (entry.startAllowed && !entry.startAllowed())) {
+      entry.until = Date.now();
+      evictMediaEntry(key, entry);
       resolve('');
       continue;
     }
@@ -1424,6 +1499,7 @@ function drainMediaQueue() {
     (async () => {
       const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';
+      if (entry.animationOwners && !animationHasOwner(entry)) return '';
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
       // A gif and a video sticker arrive as video, so the queue hands back the
       // bytes for those as well. There is nothing to decode here: the element
@@ -1437,6 +1513,11 @@ function drainMediaQueue() {
         const binary = atob(reply.data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        if (entry.animationOwners) {
+          if (!animationHasOwner(entry)) return '';
+          entry.blobURL = URL.createObjectURL(new Blob([bytes], { type: mime }));
+          return entry.blobURL;
+        }
         return URL.createObjectURL(new Blob([bytes], { type: mime }));
       }
       const src = `data:${mime};base64,${reply.data}`;
@@ -1451,10 +1532,14 @@ function drainMediaQueue() {
       // Do not permanently cache a failure, but avoid hammering the pipe if
       // the same chat is redrawn. An explicit retry bypasses the cooldown.
       entry.until = src ? Infinity : Date.now() + 10000;
+      if (entry.animationOwners && (accountView.changing || !animationHasOwner(entry))) {
+        evictMediaEntry(key, entry);
+        src = '';
+      }
       resolve(src);
       for (const [key, candidate] of mediaCache) {
         if (mediaCache.size <= 48) break;
-        if (candidate.until) mediaCache.delete(key);
+        if (candidate.until) evictMediaEntry(key, candidate);
       }
     }).finally(() => {
       mediaRequests--;
@@ -1463,14 +1548,23 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null, scope = '') {
-  const key = scope ? `${scope}\n${path}` : path;
+function mediaSrc(path, retry = false, startAllowed = null, scope = '', animation = null) {
+  const key = animation ? `animation:${animation.generation}:${scope}:${animation.account}\n${path}` : scope ? `${scope}\n${path}` : path;
   const old = mediaCache.get(key);
-  if (old && (!old.startAllowed || old.startAllowed()) &&
+  if (old && (old.animationOwners ? animationSessionCurrent(old) : (!old.startAllowed || old.startAllowed())) &&
       (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+    if (animation) trackAnimationOwner(old, animation);
     return old.promise;
   }
-  const entry = { until: 0, startAllowed, scope };
+  if (old) evictMediaEntry(key, old);
+  const entry = { until: 0, startAllowed, scope, key };
+  if (animation) {
+    entry.animationOwners = new Map();
+    entry.animationGeneration = animation.generation;
+    entry.animationAccount = animation.account;
+    entry.animationScope = scope;
+    trackAnimationOwner(entry, animation);
+  }
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, key, entry, resolve });
     else mediaQueue.push({ path, key, entry, resolve });
@@ -1494,21 +1588,28 @@ async function showInlineImage(card, retry = false) {
     return;
   }
   const photo = card.classList.contains('shot');
-  const scope = photo ? chatMenuScope() : '';
-  const current = () => card.isConnected && (!photo ||
+  const video = $('video[data-media]', card);
+  const scope = photo || video ? chatMenuScope() : '';
+  const account = signedInAccount();
+  const generation = inlineAnimationGeneration;
+  const animationCurrent = () => card.isConnected && video?.isConnected &&
+    !card.dataset.animationRetired && scope && account && scope === chatMenuScope() &&
+    account === signedInAccount() && generation === inlineAnimationGeneration;
+  const current = () => video ? animationCurrent() : card.isConnected && (!photo ||
     (scope && !accountView.changing && scope === chatMenuScope()));
-  if (!current()) return;
+  if (!current() || (video && accountView.changing)) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
   const status = $('.inline-preview-status', card);
   const button = $('[data-retry-media]', card);
   if (status) status.textContent = t('Loading preview…');
   if (button) button.hidden = true;
-  const video = $('video[data-media]', card);
   const media = video || image;
-  const src = await mediaSrc(media.dataset.media, retry, photo ? current : null, scope);
+  const animation = video ? { video, current: animationCurrent, account, generation } : null;
+  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
   if (!current()) return;
-  if (!src) {
+  if (!src || (video && accountView.changing)) {
+    if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
     if (status) status.textContent = t('Preview unavailable');
     if (button) button.hidden = false;
@@ -1558,7 +1659,15 @@ function animControls(card, video) {
     if (remembered.rate) video.playbackRate = remembered.rate;
     if (remembered.paused) video.pause?.();
   }
-  const remember = () => animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  const generation = inlineAnimationGeneration;
+  const remember = () => {
+    // Releasing a detached player pauses it and resets the element's rate.
+    // Those teardown events are not a reader choice, nor can a retired
+    // session seed preferences into a fresh same-ID session.
+    if (!card.isConnected || !video.isConnected || card.dataset.animationRetired ||
+        generation !== inlineAnimationGeneration || !animationOwnerEntry.has(video)) return;
+    animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  };
   const paint = () => {
     const paused = video.paused;
     if (toggle) {
@@ -4847,73 +4956,23 @@ async function askForPins() {
   renderPinnedBar();
 }
 
-// A forum's history belongs to one of its topics. The bar above the history
-// names the topic being read, and a chat that is not a forum has no bar at all:
-// the core's topic list answers which topic a forum's history opens on, and
-// nothing here invents one when the list does not say.
-let topicBar = { peer: '', load: 0, asked: false, topic: null };
-
-function resetTopicBar() {
-  topicBar = { peer: '', load: 0, asked: false, topic: null };
-}
-
-function topicBarCurrent() {
-  return topicBar.peer === (state.active || '') && topicBar.load === state.chatLoad;
-}
-
-async function loadTopicBar() {
-  if (!$('#topic-bar')) return;
-  const peerKey = state.active || '';
-  const peer = state.peers?.[peerKey];
-  if (!topicBarCurrent()) {
-    resetTopicBar();
-    topicBar.peer = peerKey;
-    topicBar.load = state.chatLoad;
-  }
-  renderTopicBar();
-  // Only a forum has topics, so only a forum is asked: every other chat keeps
-  // drawing exactly as it did, with no request behind it.
-  if (!peerKey || !peer?.forum || topicBar.asked) return;
-  topicBar.asked = true;
-  const load = state.chatLoad, scope = chatMenuScope();
-  let topics = [];
-  try {
-    const answer = await api(`/api/topics?peer=${encodeURIComponent(peerKey)}`);
-    if (state.active !== peerKey || state.chatLoad !== load || chatMenuScope() !== scope ||
-      accountView.changing) return;
-    topics = Array.isArray(answer?.topics) ? answer.topics : [];
-  } catch (_) {
-    // Not a forum, offline, or nothing to read: no bar, and the history is
-    // untouched.
-    topics = [];
-  }
-  // A forum's history opens on its General topic, which Telegram numbers 1. A
-  // forum whose list does not carry it has no topic this window can name, so the
-  // bar stays away rather than naming one that is not on screen.
-  topicBar.topic = topics.find((topic) => Number(topic?.id) === 1) || null;
-  renderTopicBar();
-}
-
+// This window uses peer-wide history, not a confirmed topic root. Label the
+// view without inferring General or Closed from the topic list. No topic
+// request is needed until a reader can actually choose a scoped history.
 function renderTopicBar() {
   const bar = $('#topic-bar');
   if (!bar) return;
   const peerKey = state.active || '';
   const peer = state.peers?.[peerKey];
-  const topic = topicBarCurrent() ? topicBar.topic : null;
-  const show = Boolean(peerKey && peer?.forum && topic);
+  const show = Boolean(peerKey && peer?.forum && !accountView.changing &&
+    state.status?.state === 'ready');
   bar.dataset.peer = peerKey;
   bar.dataset.load = String(state.chatLoad);
   bar.hidden = !show;
   const name = $('#topic-bar-name');
   const note = $('#topic-bar-state');
-  if (!show) {
-    if (name) name.textContent = '';
-    if (note) { note.textContent = ''; note.hidden = true; }
-    return;
-  }
-  if (name) name.textContent = topic.title || t('Topic');
-  const closed = Boolean(topic.closed);
-  if (note) { note.textContent = closed ? t('Closed') : ''; note.hidden = !closed; }
+  if (name) name.textContent = show ? t('Forum messages') : '';
+  if (note) { note.textContent = ''; note.hidden = true; }
 }
 
 function renderPinnedBar() {
@@ -10546,7 +10605,7 @@ function quoteHTML(m) {
     // core sent its name and first line with the page, so the quote prints them
     // now: pressing it is a way back to the message, never the thing that makes
     // the quote readable.
-    const preview = state.replies?.[replyScope(m.peer_key)]?.[m.reply_to];
+    const preview = quoteSourceBlocked(m.peer_key, m.reply_to) ? null : state.replies?.[replyScope(m.peer_key)]?.[m.reply_to];
     if (preview) {
       const who = preview.out ? t('You') : (preview.name || t('Reply'));
       const line = preview.text || preview.kind || '';
@@ -10702,70 +10761,147 @@ async function openComments(row, button) {
 // that did not answer, and a page that is still on screen does not ask the same
 // question over and over. The asks are keyed by the account, the chat and the
 // load they belong to, so a key cannot outlive the page that made it.
-let quoteSourceAsks = { key: '', ids: new Map() };
+const QUOTE_SOURCE_LIMIT = 4;
+let quoteSourceInFlight = 0;
+let quoteSourceAsks = null;
 
 function quoteSourceKey(peer) {
-  return `${replyScope(peer)}|${state.chatLoad}`;
+  return JSON.stringify([signedInAccount(), chatMenuScope(), peer, state.chatLoad]);
+}
+
+function quoteSourceVisit(peer = state.active) {
+  if (!peer || peer !== state.active || !signedInAccount() || !chatMenuScope() ||
+      accountView.changing || state.status?.state !== 'ready') return null;
+  const key = quoteSourceKey(peer);
+  if (quoteSourceAsks?.key !== key) {
+    quoteSourceAsks = { key, peer, ids: new Map(), deleted: new Set(), hidden: new Set() };
+  }
+  return quoteSourceAsks;
+}
+
+function quoteSourceCurrent(view) {
+  return view === quoteSourceAsks && view.peer === state.active && !accountView.changing &&
+    state.status?.state === 'ready' && quoteSourceKey(view.peer) === view.key;
+}
+
+function quoteSourceBlocked(peer, id) {
+  return hiddenIdentity({peer_key: peer, msg_id: id}) ||
+    state.hiddenTimedServices.has(`${peer}/${id}`) ||
+    (quoteSourceAsks && quoteSourceCurrent(quoteSourceAsks) && quoteSourceAsks.peer === peer &&
+      (quoteSourceAsks.deleted.has(id) || quoteSourceAsks.hidden.has(id)));
+}
+
+// The accepted source changes independently of its quote. Retire an ask at
+// that moment, before merging a new page or removing an old source row.
+function retireQuoteSource(peer, id, deleted = false, clear = true, hidden = null) {
+  const view = quoteSourceVisit(peer);
+  if (!view || !telegramCursor(id)) return;
+  if (deleted) view.deleted.add(id);
+  if (hidden === true) view.hidden.add(id);
+  else if (hidden === false) view.hidden.delete(id);
+  const entry = view.ids.get(id);
+  if (entry) {
+    entry.revision++;
+    entry.attempts = 0;
+    entry.retryAt = 0;
+    entry.done = false;
+  }
+  if (clear) {
+    const key = replyScope(peer), bucket = state.replies?.[key];
+    if (bucket && Object.hasOwn(bucket, id)) {
+      const next = {...bucket};
+      delete next[id];
+      state.replies = {...state.replies, [key]: next};
+    }
+  }
+}
+
+// Repaint just the quote fields; an edit must not reload the surrounding
+// video, replace the focusable button, or move the history window.
+function refreshQuoteSourceRows(peer, id) {
+  if (peer !== state.active) return;
+  const targets = document.querySelectorAll(`#messages .quote[data-quote="${id}"]`);
+  for (const quote of targets) {
+    const row = quote.closest('.msg');
+    const message = state.messages.find(m => m.peer_key === peer && m.msg_id === Number(row?.dataset.id));
+    if (!message || message.reply_to !== id) continue;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = quoteHTML(message);
+    const fresh = tpl.content.firstElementChild;
+    if (!fresh) continue;
+    quote.replaceChildren(...fresh.childNodes);
+    if (fresh.dataset.preview) quote.dataset.preview = fresh.dataset.preview;
+    else delete quote.dataset.preview;
+  }
+  if (targets.length) queueQuoteSources();
 }
 
 function queueQuoteSources() {
-  const box = $('#messages');
-  if (!box || !state.active || accountView.changing) return;
-  const peer = state.active;
-  const key = quoteSourceKey(peer);
-  if (quoteSourceAsks.key !== key) quoteSourceAsks = { key, ids: new Map() };
+  const box = $('#messages'), view = quoteSourceVisit();
+  if (!box || !view) return;
+  const pending = new Set();
   for (const quote of box.querySelectorAll('.quote[data-preview="pending"]')) {
     const id = Number(quote.dataset.quote);
-    if (!Number.isSafeInteger(id) || id <= 0) continue;
-    const attempts = quoteSourceAsks.ids.get(id) || 0;
-    // Two tries at most: one for the ask, one for a reply that failed in a way
-    // worth trying again. A quote that still has nothing keeps its neutral row.
-    if (attempts >= 2) continue;
-    quoteSourceAsks.ids.set(id, attempts + 1);
-    void fetchQuoteSource(peer, id);
+    if (telegramCursor(id)) pending.add(id);
+  }
+  // The view is finite even when a long chat is scrolled. Keep the owners
+  // of live requests and currently visible targets; the preview cache itself
+  // handles a successful redraw, and a newly visited window may ask again.
+  if (!pending.size || quoteSourceInFlight >= QUOTE_SOURCE_LIMIT) return;
+  const wanted = new Set(), loaded = new Set();
+  for (const m of state.messages) {
+    if (m.peer_key !== view.peer) continue;
+    if (m.reply_to) wanted.add(m.reply_to);
+    loaded.add(m.msg_id);
+  }
+  for (const [id, entry] of view.ids) {
+    if (!entry.busy && !pending.has(id) && !wanted.has(id)) view.ids.delete(id);
+  }
+  for (const id of pending) {
+    if (quoteSourceInFlight >= QUOTE_SOURCE_LIMIT) break;
+    if (quoteSourceBlocked(view.peer, id) || loaded.has(id)) continue;
+    let entry = view.ids.get(id);
+    if (!entry) {
+      entry = { revision: 0, attempts: 0, retryAt: 0, busy: false, done: false };
+      view.ids.set(id, entry);
+    }
+    if (entry.busy || entry.done || entry.attempts >= 2 || entry.retryAt > Date.now()) continue;
+    entry.busy = true;
+    entry.attempts++;
+    quoteSourceInFlight++;
+    void fetchQuoteSource(view, id, entry);
   }
 }
 
-async function fetchQuoteSource(peer, id) {
-  const load = state.chatLoad, scope = chatMenuScope();
-  const live = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
-    !accountView.changing;
-  let preview = null;
+async function fetchQuoteSource(view, id, entry) {
+  const revision = entry.revision;
+  const current = () => quoteSourceCurrent(view) && view.ids.get(id) === entry &&
+    entry.revision === revision && !quoteSourceBlocked(view.peer, id) &&
+    state.messages.some(m => m.peer_key === view.peer && m.reply_to === id) &&
+    !state.messages.some(m => m.peer_key === view.peer && m.msg_id === id);
   try {
-    preview = await api(`/api/reply-source?peer=${encodeURIComponent(peer)}&id=${id}`);
-  } catch (_) {
-    // A quote that could not be read is asked once more, later, while this page
-    // is still the one on screen. The row stays neutral meanwhile.
-    if (!live()) return;
-    const key = quoteSourceKey(peer);
-    setTimeout(() => {
-      if (quoteSourceAsks.key === key && quoteSourceKey(peer) === key) queueQuoteSources();
-    }, 1500);
-    return;
-  }
-  if (!preview || !live()) return;
-  // The answer is admitted exactly the way a page's own answers are: a message
-  // hidden on this device refuses it, and what is drawn is what the admission
-  // kept - never the raw reply, which is how a held answer used to paint a line
-  // back onto a row the hide had just emptied.
-  const key = replyScope(peer);
-  mergeReplyPreviews(key, { [id]: preview });
-  paintQuoteSource(peer, id, state.replies?.[key]?.[id]);
-}
-
-function paintQuoteSource(peer, id, admitted) {
-  if (!admitted) return;
-  // A message that has arrived since the ask is the page's to draw: its own
-  // answer is the newer fact, and a held one must not overwrite it.
-  if ((state.messages || []).some((m) => m.msg_id === id && m.peer_key === peer)) return;
-  const who = admitted.out ? t('You') : (admitted.name || t('Reply'));
-  const line = admitted.text || admitted.kind || '';
-  for (const quote of document.querySelectorAll(`#messages .quote[data-quote="${id}"][data-preview="pending"]`)) {
-    const name = quote.querySelector('.quote-name');
-    const text = quote.querySelector('.quote-text');
-    if (name) name.textContent = who;
-    if (text) text.textContent = clipText(line, 120);
-    delete quote.dataset.preview;
+    const preview = await api(`/api/reply-source?peer=${encodeURIComponent(view.peer)}&id=${id}`);
+    if (!current()) return;
+    entry.done = true;
+    if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return;
+    const key = replyScope(view.peer);
+    mergeReplyPreviews(key, { [id]: preview });
+    if (current()) refreshQuoteSourceRows(view.peer, id);
+  } catch (err) {
+    if (!current()) return;
+    // A known refusal/gone response is final for this visit. A network or
+    // temporary server failure gets one delayed retry, never a redraw race.
+    const status = err?.status;
+    if (entry.attempts < 2 && (!status || status === 408 || status >= 500)) {
+      entry.retryAt = Date.now() + 1500;
+      setTimeout(() => { if (current()) queueQuoteSources(); }, 1550);
+    } else {
+      entry.done = true;
+    }
+  } finally {
+    entry.busy = false;
+    quoteSourceInFlight--;
+    queueQuoteSources();
   }
 }
 
@@ -11026,6 +11162,7 @@ async function hideMessage(message, hidden) {
         state.replies = { ...state.replies, [scopeKey]: next };
       }
     }
+    retireQuoteSource(peer, message.msg_id, false, true, hidden);
     if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
     renderMessages();
     toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
@@ -11541,8 +11678,8 @@ function renderMessages(forceFrom) {
   // The banner shows what the chat pins, so it is redrawn with the window it
   // refers to rather than kept as its own piece of state.
   renderPinnedBar();
-  // The topic bar belongs to the same window: which topic this history is in.
-  loadTopicBar();
+  // The current history is peer-wide; the forum bar labels that view.
+  renderTopicBar();
   // A window that opened on a failure screen has no list to measure, so the way
   // out is decided here as well as on scroll.
   paintJumpVisibility();
@@ -11576,6 +11713,7 @@ function appendDOM(msgs) {
   // Only trim while the reader is at the bottom: dropping rows above them
   // would move what they are reading.
   if (atBottom) trimTop(box);
+  queueQuoteSources();
   return true;
 }
 
@@ -11636,6 +11774,7 @@ function appendWindow(from, to) {
   state.memTo = to;
   box.appendChild(nodesFromHTML(html));
   trimTop(box);
+  queueQuoteSources();
 }
 
 // prependWindow draws state.messages[from, to) above the window. The bubble
@@ -11674,6 +11813,7 @@ function prependWindow(from, to) {
   paintMessageListState();
   paintOlderHistoryControl();
   restoreMessageAnchor(box, anchors);
+  queueQuoteSources();
 }
 
 // If the date, sender, ordering key and unread contribution are unchanged,
@@ -12234,6 +12374,7 @@ function mergeReplyPreviews(key, replies, covered = null, hiddenOnPage = null) {
     // A page produced before a local hide still carries the line that was
     // hidden. The hide is the newer fact, so the older answer is refused.
     if (hidden && hidden.has(Number(id))) continue;
+    if (key === replyScope(state.active) && quoteSourceBlocked(state.active, Number(id))) continue;
     // The page itself can say a message is hidden - the core marks the row and
     // may still send the line it used to print. A hidden message has no line to
     // print, so the answer that came with the row is refused like any other.
@@ -12278,11 +12419,21 @@ function applyPageReplies(key, data) {
   if (!key || key !== state.active) return false;
   const hiddenOnPage = new Set();
   for (const m of data.messages || []) {
-    if (m?.peer_key === key && m.hidden === true) hiddenOnPage.add(m.msg_id);
+    if (m?.peer_key !== key) continue;
+    if (m.hidden === true) hiddenOnPage.add(m.msg_id);
+    // An actual source row supersedes an earlier asynchronous preview.
+    if (m.hidden === true || quoteSourceAsks?.hidden.has(m.msg_id) ||
+        quoteSourceAsks?.ids.has(m.msg_id) || state.replies?.[replyScope(key)]?.[m.msg_id]) {
+      retireQuoteSource(key, m.msg_id, false, m.hidden !== true, m.hidden === true);
+    }
   }
   // A lookup that failed is not an answer: absence from it must not clear a
   // quote the reader can still see.
   const replies = data.replies ?? null;
+  // A page containing a newer answer supersedes a response started earlier.
+  for (const id of Object.keys(replies || {})) {
+    if (quoteSourceAsks?.ids.has(Number(id))) retireQuoteSource(key, Number(id), false, false);
+  }
   return mergeReplyPreviews(replyScope(key), replies, replies ? coveredReplyTargets(data.messages) : null, hiddenOnPage);
 }
 
@@ -17425,6 +17576,7 @@ function handleEvent(name, payload) {
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
+        retireInlineAnimationMedia();
       }
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
@@ -17444,8 +17596,6 @@ function handleEvent(name, payload) {
         retireNotifications();
         retireStickers();
         clearTypingPeers();
-        // What a gif was paused at belongs to the account that paused it.
-        animChoices.clear();
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
@@ -17509,7 +17659,9 @@ function handleEvent(name, payload) {
       const edited = name === 'service_updated' || payload.edited === true;
       if (msg.peer_key === state.active) {
         state.pendingHistory?.push({ message: msg, edited });
+        retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
+        refreshQuoteSourceRows(msg.peer_key, msg.msg_id);
       }
       // Two numbers, so a delay names its side rather than being guessed at:
       // the core's lag from Telegram's own timestamp on the message, and the gap
@@ -17695,6 +17847,7 @@ function handleEvent(name, payload) {
           if ($('#notifications').open) openNotifications();
         }
         if (payload.peer_key === state.active) {
+          for (const id of ids) retireQuoteSource(state.active, id, true);
           state.messages = state.messages.filter((m) => !hiddenTimedService(m));
           renderMessages();
         }
@@ -17703,6 +17856,7 @@ function handleEvent(name, payload) {
       // A delete without a peer only applies to the common ID sequence.
       // Channels and supergroups can have an unrelated message with that ID.
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
+      for (const id of ids) retireQuoteSource(state.active, id, !payload.kept);
       state.pendingHistory?.push({ ids, kept: payload.kept });
       noteOlderDeletion(ids, payload.kept);
       if (payload.kept) {
@@ -22722,6 +22876,7 @@ function bindApp() {
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       retireSendWaits();
+      retireInlineAnimationMedia();
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();
@@ -23191,6 +23346,7 @@ async function chooseAccount(id) {
       // A fresh document drops old HTML, reply targets, in-flight requests,
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      retireInlineAnimationMedia();
       retireNotifications();
       retireStickers();
       clearTypingPeers();
@@ -23267,6 +23423,7 @@ function bootFailed(err) {
   // The independent preview overlay is outside #app. A core failure must
   // retire its bytes and any held authorization before hiding the main pane.
   retireMessageShot();
+  retireInlineAnimationMedia();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;

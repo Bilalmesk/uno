@@ -1,10 +1,8 @@
 const puppeteer = require('puppeteer-core');
 
-// A forum's history belongs to one of its topics. The bar above the history
-// names the topic being read: it is one line high, it sits directly under the
-// chat header and above the pinned bar, and it costs the history nothing. A
-// chat that is not a forum has no bar at all, and a forum whose topic list does
-// not carry the topic the history opens on names nothing rather than guessing.
+// Peer-wide forum history may contain several topics; label it honestly.
+// No topic-list request, General or Closed state is inferred. Preserve the
+// compact layout, ordinary chats and English/Arabic rendering.
 const TARGET = process.argv[2] || 'http://127.0.0.1:8971/#peer=channel:901';
 const results = [];
 function check(name, ok, detail) { results.push({ name, ok, detail: detail || '' }); }
@@ -44,68 +42,56 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
   });
 
-  // 1. A forum's history is named by the topic it opens on.
+  // The history is flat; even a General/Closed topic-list reply would not
+  // establish that the reader is in that topic. No topic-list RPC is needed.
   const forum = await readBar();
-  check('a forum draws a bar above its history', forum.present && !forum.hidden, JSON.stringify(forum));
-  check('the bar names the topic the history is in', forum.name === 'General', JSON.stringify(forum));
-  check('the bar sits above the messages', forum.above === true, JSON.stringify(forum));
-  check('and is one line high', forum.oneLine === true, JSON.stringify(forum));
+  check('forum draws the neutral bar above its peer-wide history', forum.present && !forum.hidden, JSON.stringify(forum));
+  check('forum label does not claim General or Closed', forum.name === 'Forum messages' && forum.note === '', JSON.stringify(forum));
+  check('bar sits above messages and stays one line', forum.above && forum.oneLine, JSON.stringify(forum));
+  check('forum opens without requesting topic list', asks.length === 0, JSON.stringify(asks));
 
-  // 2. A chat that is not a forum has no bar, and is not asked about.
-  const before = asks.length;
   await page.evaluate(() => openPeer('user:1'));
-  await sleep(800);
+  await sleep(500);
   const ordinary = await readBar();
-  check('a chat that is not a forum has no bar', ordinary.present && ordinary.hidden, JSON.stringify(ordinary));
-  check('and no topic list is asked for it', !asks.slice(before).includes('user:1'), JSON.stringify(asks));
-
-  // 3. Back to the forum: the bar is there again for the window it names.
+  check('ordinary chat hides bar and clears label', ordinary.hidden && ordinary.name === '' && ordinary.note === '', JSON.stringify(ordinary));
   await page.evaluate(() => openPeer('channel:901'));
   await page.waitForSelector('.msg');
-  await sleep(600);
+  await sleep(500);
   const again = await readBar();
-  check('the forum draws its bar again when it is reopened', !again.hidden && again.name === 'General', JSON.stringify(again));
+  check('forum revisit retains neutral label', !again.hidden && again.name === 'Forum messages' && again.note === '', JSON.stringify(again));
 
-  // 4. A forum whose list does not carry the topic the history opens on names
-  //    nothing: a bar with an invented name is worse than no bar.
-  const noGeneral = await page.evaluate(async () => {
+  // A refused/hidden/closed General lookup must not alter the label. Override
+  // the API only as an observation guard: the product should never call it.
+  const noLookup = await page.evaluate(async () => {
     const orig = api;
+    let called = 0;
     api = async (path, opts) => {
-      if (String(path).includes('/api/topics')) return { topics: [{ id: 7, title: 'Off topic', top: 700 }], total: 1, complete: true };
+      if (String(path).includes('/api/topics')) {
+        called++;
+        throw new Error('No topic list available');
+      }
       return orig(path, opts);
     };
     try {
-      await openPeer('channel:902');
+      await openPeer('user:1');
       await openPeer('channel:901');
-      await new Promise((r) => setTimeout(r, 500));
-    } finally {
-      api = orig;
-    }
-    const bar = document.querySelector('#topic-bar');
-    return { hidden: bar ? bar.hidden : true, name: document.querySelector('#topic-bar-name')?.textContent || '' };
+      await new Promise(r => setTimeout(r, 500));
+      const bar = document.querySelector('#topic-bar');
+      return {called, hidden: bar.hidden, name: document.querySelector('#topic-bar-name').textContent};
+    } finally { api = orig; }
   });
-  check('a list without the history\'s topic names nothing', noGeneral.hidden === true && noGeneral.name === '',
-    JSON.stringify(noGeneral));
+  check('refused list is not requested and cannot change view label', noLookup.called === 0 && !noLookup.hidden && noLookup.name === 'Forum messages', JSON.stringify(noLookup));
 
-  // 5. The core saying "not a forum" is the same answer as not being one: no
-  //    bar, and no error on screen.
-  const refused = await page.evaluate(async () => {
-    const orig = api;
-    api = async (path, opts) => {
-      if (String(path).includes('/api/topics')) throw new Error('This chat is not a forum.');
-      return orig(path, opts);
-    };
-    try {
-      await openPeer('channel:901');
-      await new Promise((r) => setTimeout(r, 400));
-    } finally {
-      api = orig;
-    }
+  const arabic = await page.evaluate(() => {
+    LANG = 'ar';
+    applyLocale();
+    renderMessages();
     const bar = document.querySelector('#topic-bar');
-    return { hidden: bar ? bar.hidden : true, toasts: document.querySelectorAll('.toast:not([hidden])').length };
+    const name = document.querySelector('#topic-bar-name');
+    return {name: name.textContent, dir: document.documentElement.dir, hidden: bar.hidden};
   });
-  check('a refused topic read leaves no bar and no error', refused.hidden === true && refused.toasts === 0,
-    JSON.stringify(refused));
+  check('Arabic neutral label in RTL', arabic.name === 'رسائل المنتدى' && arabic.dir === 'rtl' && !arabic.hidden, JSON.stringify(arabic));
+  check('zero incidental topic RPC across renders and chat switches', asks.length === 0, JSON.stringify(asks));
 
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : '  -> ' + r.detail}`);

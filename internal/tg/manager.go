@@ -266,6 +266,11 @@ type Manager struct {
 
 	vaultScans vaultScanRegistry // one scan per peer in this account
 
+	// pace is the gap this manager waits between bulk history pages. Zero means
+	// defaultScanPace; a test sets it on its own manager to measure the work
+	// without the deliberate waiting.
+	pace time.Duration
+
 	// One public directory query at a time. A new search cancels the one in
 	// flight, and publicSearchGen is what stops a cancelled older call from
 	// clearing the cancel of the search that replaced it.

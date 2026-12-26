@@ -734,6 +734,24 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 	return m.cacheDialogsPageWithDialogWriter(res, write, m.st.UpsertDialog)
 }
 
+// Use the same read cursors and folder, mute and pin state for a full
+// list snapshot and a targeted refresh of a newly joined channel.
+func dialogFromTelegram(key string, d *tg.Dialog, order int64) store.Dialog {
+	return store.Dialog{
+		PeerKey:        key,
+		Pinned:         d.Pinned,
+		Unread:         d.UnreadCount,
+		UnreadMark:     d.UnreadMark,
+		UnreadMentions: d.UnreadMentionsCount,
+		MuteUntil:      muteUntil(d.NotifySettings),
+		TopMessage:     d.TopMessage,
+		ReadOutbox:     d.ReadOutboxMaxID,
+		ReadInbox:      d.ReadInboxMaxID,
+		Folder:         d.FolderID,
+		OrderTS:        order,
+	}
+}
+
 func (m *Manager) cacheDialogsPageWithDialogWriter(res tg.MessagesDialogsClass, write func(store.Message) error, upsertDialog func(store.Dialog) error) error {
 	var dialogs []tg.DialogClass
 	var messages []tg.MessageClass
@@ -809,19 +827,7 @@ func (m *Manager) cacheDialogsPageWithDialogWriter(res tg.MessagesDialogsClass, 
 		if lm, ok := latest[key]; ok {
 			order = int64(lm.date)
 		}
-		if err := upsertDialog(store.Dialog{
-			PeerKey:        key,
-			Pinned:         d.Pinned,
-			Unread:         d.UnreadCount,
-			UnreadMark:     d.UnreadMark,
-			UnreadMentions: d.UnreadMentionsCount,
-			MuteUntil:      muteUntil(d.NotifySettings),
-			TopMessage:     d.TopMessage,
-			ReadOutbox:     d.ReadOutboxMaxID,
-			ReadInbox:      d.ReadInboxMaxID,
-			Folder:         d.FolderID,
-			OrderTS:        order,
-		}); err != nil {
+		if err := upsertDialog(dialogFromTelegram(key, d, order)); err != nil {
 			return err
 		}
 	}
@@ -905,6 +911,12 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID
+		// The raw thread root, kept as Telegram sent it. It is not proof of a
+		// forum topic: reply_to_top_id is the root of any thread, an ordinary
+		// comment thread has one too, it is optional, and messageReplyHeader
+		// marks a forum topic with its own forum_topic flag, which this does not
+		// read. Nothing selects a topic from this field.
+		sm.ReplyToTop = rh.ReplyToTopID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
 	// The self-destruct timer travels with the media. It is recorded so a later
@@ -3353,30 +3365,25 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 	for _, id := range ids {
 		key := peerKey
 		if key == "" {
-			peers, err := m.st.PeersForMessage(id)
-			switch {
-			case err != nil:
-				// The lookup failed, so this device does not know whether a row it
-				// kept is there. That is not evidence either way, and the screen is
-				// told what Telegram said: the next page settles it, which a message
-				// left drawn on a failed read would not.
-				unresolved = append(unresolved, id)
-				continue
-			case len(peers) > 1:
-				// Two chats hold this id and the update names no chat. Marking or
-				// removing either one would put a deletion on a message nobody
-				// deleted, so with keeping on the id is left where it is. This is
-				// only reachable with keeping on: keeping off returns above.
-				continue
-			case len(peers) == 0:
-				// No cached row holds this id, so nothing was kept and the removal
-				// is the truth. A timed or auto-deleting row never reaches here
-				// with a row to keep; if one is cached it is found by this lookup
-				// and handled below like any other.
+			// Resolve the common-sequence row and keep/retire decision atomically
+			// with quote-source writes, including the no-cached-row case.
+			resolved, retained, ambiguous, err := m.st.MarkCommonDeleted(id, time.Now().Unix())
+			if ambiguous {
+				continue // Never guess between two cached common peers.
+			}
+			if resolved == "" {
 				unresolved = append(unresolved, id)
 				continue
 			}
-			key = peers[0]
+			if err != nil {
+				continue
+			}
+			if retained {
+				note(kept, resolved, id)
+			} else {
+				note(gone, resolved, id)
+			}
+			continue
 		}
 		if !keep {
 			_ = m.st.DeleteMessage(key, id)

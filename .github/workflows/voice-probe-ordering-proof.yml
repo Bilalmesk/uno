@@ -1,0 +1,36 @@
+name: Voice probe ordering proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-voice-probe-generation']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Existing voice harness, actual held ordering, serial fixture union and original negative
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8902 app >/tmp/voice-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8902/ >/dev/null && break; sleep .2; done
+          node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
+          echo "SERIAL #769 FIXTURE UNION"
+          git diff 76555100d6bd477cabcf16acaac801e892cb6839 884ee7d0a3126dece7d7a7c2408cfc59a2107c92 -- test/ui/voice-button.js | git apply
+          node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
+          git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js
+          if UNO_VOICE_PROBE_ONLY=1 node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1 >/tmp/voice-red.log 2>&1; then cat /tmp/voice-red.log; exit 1; fi
+          cat /tmp/voice-red.log
+          grep -F 'FAIL older boot empty cannot hide newer microphone' /tmp/voice-red.log
+          grep -F 'FAIL older rejected probe cannot hide newer microphone' /tmp/voice-red.log
+          grep -F 'FAIL older positive probe cannot expose microphone' /tmp/voice-red.log
+          grep -F 'FAIL stale device report during recording does not repaint or cancel' /tmp/voice-red.log
+          grep -F 'FAIL Escape restores microphone' /tmp/voice-red.log
+          grep -F 'ok latest rejected probe still removes microphone once' /tmp/voice-red.log

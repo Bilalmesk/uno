@@ -430,7 +430,6 @@ stop_fixture
 
 start_fixture 8945 app-unread || exit 1
 run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
-run node test/ui/sparse-unread-floor.js http://127.0.0.1:8945/
 # The same landing is a scroll position in the reader's own chat, so it keeps
 # the composer, sends on Enter, and the jump button clears whatever is below.
 run node test/ui/unread-landing.js http://127.0.0.1:8945/#peer=user:2
@@ -743,6 +742,11 @@ stop_fixture
 # The Storage panel names the cached media and clears it, and the confirm is the guard.
 start_fixture 8960 || exit 1
 run node test/ui/storage-clear.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
+# Isolated held unread refills; keep existing shard assignment unchanged.
+start_fixture 8945 app-unread || exit 1
+run node test/ui/sparse-unread-floor.js http://127.0.0.1:8945/
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

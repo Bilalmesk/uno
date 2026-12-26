@@ -1,0 +1,30 @@
+name: quote read deletion exact synthetic proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-reply-read-deletion']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object internal/store/reply_read.go)" = "$(git rev-parse 10437b40e638dc5cd0b84b5c61d0d5dabfd7f123:internal/store/reply_read.go)"
+          test "$(git hash-object internal/store/mutations.go)" = "$(git rev-parse 10437b40e638dc5cd0b84b5c61d0d5dabfd7f123:internal/store/mutations.go)"
+          test "$(git hash-object internal/tg/data.go)" = "$(git rev-parse 10437b40e638dc5cd0b84b5c61d0d5dabfd7f123:internal/tg/data.go)"
+          test "$(git hash-object internal/tg/replysource.go)" = "$(git rev-parse 10437b40e638dc5cd0b84b5c61d0d5dabfd7f123:internal/tg/replysource.go)"
+          test -z "$(gofmt -l internal/store/reply_read.go internal/store/reply_read_test.go internal/store/mutations.go internal/store/store.go internal/tg/data.go internal/tg/replysource.go internal/tg/replysource_delete_ownership_test.go)"
+          go test -race -v ./internal/store ./internal/tg -run '^(TestReplyRead|TestReplySource|TestCommonDelete|TestRefill|TestKeepDeleted|TestDeleting)' -count=1 -timeout=120s
+          git show 69dd2fadb43f2b4960c20a2d0dda953064b1cac1:internal/tg/replysource.go >internal/tg/replysource.go
+          if go test -race -v ./internal/tg -run '^TestReplySourceOrdinaryDeletionOwnership$' -count=1 -timeout=90s >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          grep -F 'ordinary non-kept source resurrected' /tmp/red.log

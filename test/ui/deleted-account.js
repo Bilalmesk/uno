@@ -79,8 +79,17 @@ const puppeteer = require('puppeteer-core');
 
       await page.waitForFunction(() => !state.pendingHistory);
       assert.equal(await page.$eval('.composer', el => el.getClientRects().length), 0);
+      // A deleted account offers nothing that acts on the sender: no reply in
+      // the pill, and the copy hook is not in the pill either - it lives in the
+      // sheet with the rest of the actions the pill stopped carrying.
       assert.equal(await page.$('.msg[data-id="740"] [data-act="reply"]'), null);
-      assert.ok(await page.$('.msg[data-id="740"] [data-act="copy"]'));
+      assert.equal(await page.$('.msg[data-id="740"] .msg-actions [data-act="copy"]'), null);
+      await page.hover('.msg[data-id="740"] .bubble');
+      await page.click('.msg[data-id="740"] .msg-actions [data-act="menu"]');
+      await page.waitForSelector('#message-menu [data-message-menu-action]');
+      const menuActs = await page.$$eval('#message-menu [data-message-menu-action]', (els) => els.map((e) => e.dataset.messageMenuAction));
+      assert.ok(menuActs.includes('copy_text'), `the sheet lost its copy action: ${menuActs.join(',')}`);
+      await page.keyboard.press('Escape');
       const blocked = await page.evaluate(async () => {
         startReply(740);
         startEdit(740);

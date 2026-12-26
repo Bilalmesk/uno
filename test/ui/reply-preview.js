@@ -603,7 +603,56 @@ const puppeteer = require('puppeteer-core');
     assert.equal(fetchedOnce.afterRedraw, 1, `a redraw asks nothing more: ${JSON.stringify(fetchedOnce)}`);
     assert.equal(fetchedOnce.gone.text, '', `a quote the core cannot read invents nothing: ${JSON.stringify(fetchedOnce)}`);
     assert.equal(fetchedOnce.gone.pending, 'pending', `and stays neutral rather than claiming it failed: ${JSON.stringify(fetchedOnce)}`);
-    assert.equal(fetchedOnce.goneAsks, 1, `a quote the core cannot read is asked once: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.goneAsks, 2,
+      `a quote the core cannot read is tried twice and then left alone: ${JSON.stringify(fetchedOnce)}`);
+
+    // 13. An answer asked for before a hide does not paint the line back onto
+    //     the row the hide emptied. The reply is admitted the way a page's own
+    //     answers are, and what is drawn is what the admission kept.
+    const held = await page.evaluate(async () => {
+      const orig = api;
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      let asked = 0;
+      api = async (path, opts) => {
+        if (String(path).includes('/api/reply-source')) {
+          const res = await orig(path, opts);
+          asked += 1;
+          await gate;
+          return res;
+        }
+        return orig(path, opts);
+      };
+      state.active = 'user:1';
+      state.replies = { ...(state.replies || {}), [replyScope('user:1')]: {} };
+      state.hiddenIDs = { ...(state.hiddenIDs || {}), [replyScope('user:1')]: new Set() };
+      const peer = state.peers['user:1'];
+      applyHistory('user:1', {
+        messages: [{ peer_key: 'user:1', msg_id: 903, sender_key: 'user:1', ts: 1765000700, out: false,
+          text: 'c', media_kind: '', media_json: '', reply_to: 910002, edit_ts: 0 }],
+        peers: { 'user:1': peer },
+        replies: {},
+      }, []);
+      await new Promise((r) => setTimeout(r, 300));
+      // The hide lands while the ask is still in flight.
+      const set = new Set(state.hiddenIDs[replyScope('user:1')] || []);
+      set.add(910002);
+      state.hiddenIDs = { ...state.hiddenIDs, [replyScope('user:1')]: set };
+      release();
+      await new Promise((r) => setTimeout(r, 500));
+      api = orig;
+      const quote = document.querySelector('.msg[data-id="903"] .quote');
+      return {
+        asked,
+        text: quote?.querySelector('.quote-text')?.textContent || '',
+        pending: quote?.dataset.preview || '',
+        cached: state.replies[replyScope('user:1')]?.[910002] || null,
+      };
+    });
+    assert.ok(held.asked >= 1, `the quote was asked while the hide landed: ${JSON.stringify(held)}`);
+    assert.equal(held.text, '', `a held answer does not paint a hidden quote: ${JSON.stringify(held)}`);
+    assert.equal(held.pending, 'pending', `the row stays neutral: ${JSON.stringify(held)}`);
+    assert.equal(held.cached, null, `and the refused answer is not kept: ${JSON.stringify(held)}`);
 
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');

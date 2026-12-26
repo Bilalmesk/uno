@@ -112,3 +112,22 @@ func TestReplySourceNeedsTheSessionItStartedWith(t *testing.T) {
 		t.Fatalf("a retired session's message was stored")
 	}
 }
+
+// A message this device hides has no quote line to print, and a quote is not a
+// reason to ask Telegram for the line the hide removed.
+func TestReplySourceNeverFetchesAMessageThisDeviceHides(t *testing.T) {
+	m := replyManager(t)
+	if err := m.st.UpsertMessage(store.Message{PeerKey: "channel:30", MsgID: 40, SenderKey: "user:2", TS: 1000,
+		Text: "the line that was hidden", Hidden: true}); err != nil {
+		t.Fatal(err)
+	}
+	api := &fakeReplySource{reply: &wire.MessagesChannelMessages{
+		Messages: []wire.MessageClass{&wire.Message{ID: 40, PeerID: &wire.PeerChannel{ChannelID: 30}, Date: 1000, Message: "the line that was hidden"}},
+	}}
+	if _, err := m.ReplySource(context.Background(), "channel:30", 40); !errors.Is(err, ErrReplySourceGone) {
+		t.Fatalf("err = %v, want the gone answer for a hidden message", err)
+	}
+	if api.channels+api.plain != 0 {
+		t.Fatalf("asked Telegram for a hidden message: %d reads", api.channels+api.plain)
+	}
+}

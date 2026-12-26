@@ -117,3 +117,25 @@ WHERE peer_key = ? AND hidden = 0 AND msg_id = ?`, peerKey, msgID).
 	preview.Name = peers[sender].Title
 	return preview, true, nil
 }
+
+// ReplyPreviewHidden says whether this device holds the message and hides it.
+//
+// A quote is not a reason to ask Telegram for a message this device took out of
+// sight: the hide is the newer fact, and a fetch would answer with the line the
+// hide removed. "Held and hidden" is a different question from "not held", so
+// it gets its own read rather than being folded into a missing answer.
+func (s *Store) ReplyPreviewHidden(ctx context.Context, peerKey string, msgID int) (bool, error) {
+	if msgID <= 0 || msgID > 1<<31-1 {
+		return false, nil
+	}
+	var hidden int
+	err := s.db.QueryRowContext(ctx, `
+SELECT hidden FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&hidden)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return hidden == 1, nil
+}

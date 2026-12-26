@@ -46,6 +46,14 @@ func (m *Manager) ReplySource(ctx context.Context, peerKey string, msgID int) (s
 	} else if ok {
 		return preview, nil
 	}
+	// The message is not one this device would print. If it holds the row and
+	// hides it, the answer is that it is not available - not a request to
+	// Telegram for the line the hide took away.
+	if hidden, err := m.st.ReplyPreviewHidden(ctx, peerKey, msgID); err != nil {
+		return store.ReplyPreview{}, err
+	} else if hidden {
+		return store.ReplyPreview{}, ErrReplySourceGone
+	}
 	client, current := m.linkReadSession(ctx)
 	if !current() {
 		return store.ReplyPreview{}, ErrReplySourceOffline
@@ -101,27 +109,19 @@ func (m *Manager) replySource(ctx context.Context, api replySourceRPC, current f
 	m.absorbEntities(users, chats)
 	// Storing it is what makes the answer cheap next time: the row is the same
 	// row an arrival writes, so the page's own preview read finds it.
-	cached := m.messageForCache(key, found)
-	if err := m.st.UpsertMessage(cached); err != nil {
+	if err := m.st.UpsertMessage(m.messageForCache(key, found)); err != nil {
 		return store.ReplyPreview{}, err
 	}
-	return store.ReplyPreview{
-		Name: replyPreviewName(cached.SenderKey, m.st),
-		Text: cached.Text,
-		Kind: cached.MediaKind,
-		Out:  cached.Out,
-	}, nil
-}
-
-// replyPreviewName is the sender's title, the same name a quote prints when the
-// message came with the page.
-func replyPreviewName(senderKey string, st *store.Store) string {
-	if st == nil || senderKey == "" {
-		return ""
-	}
-	peer, err := st.GetPeer(senderKey)
+	// The answer is the row the store admits, read back the way the page's own
+	// previews read it - not the message that was fetched. A hide, a timer that
+	// removed the row, or a newer edit that arrived while this request was in
+	// flight is the newer fact, and the quote answers with what is there now.
+	preview, ok, err := m.st.ReplyPreviewOf(ctx, key, id)
 	if err != nil {
-		return ""
+		return store.ReplyPreview{}, err
 	}
-	return peer.Title
+	if !ok {
+		return store.ReplyPreview{}, ErrReplySourceGone
+	}
+	return preview, nil
 }

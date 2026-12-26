@@ -135,3 +135,33 @@ func TestReplyPreviewOfAnswersOneQuote(t *testing.T) {
 		t.Fatalf("a hidden message answered a quote: ok=%v err=%v", ok, err)
 	}
 }
+
+// A message this device holds and hides is not the same as one it does not
+// hold: the first is an answer a quote must not fetch, the second may be.
+func TestReplyPreviewHiddenTellsHeldAndHiddenFromAbsent(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 50, SenderKey: "user:2", Text: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 51, SenderKey: "user:2", Text: "hidden", Hidden: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		id   int
+		want bool
+		why  string
+	}{
+		{50, false, "a visible message is not hidden"},
+		{51, true, "a hidden message is"},
+		{52, false, "a message this device does not hold is not hidden"},
+	} {
+		got, hiddenErr := st.ReplyPreviewHidden(context.Background(), "user:1", c.id)
+		if hiddenErr != nil || got != c.want {
+			t.Fatalf("hidden(%d) = %v, %v; want %v: %s", c.id, got, hiddenErr, c.want, c.why)
+		}
+	}
+}

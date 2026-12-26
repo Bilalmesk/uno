@@ -1303,7 +1303,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             peer = (query.get('peer') or [''])[0]
             msg_id = (query.get('id') or ['0'])[0]
             STATS.setdefault("reply_source_asks", []).append({"peer": peer, "id": msg_id})
-            if msg_id in ('900', '900001', '910001'):
+            if msg_id in ('900', '900001', '910001', '910002'):
                 return self._json({"name": "Karim", "text": "the line from the message that was quoted"})
             return self._json_error(404, "That message is no longer available.")
         if p == '/api/discussion':

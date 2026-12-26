@@ -84,6 +84,34 @@ const puppeteer = require('puppeteer-core');
     assert.equal(said.still, true, 'the button stays where it was');
     assert.equal(said.peer, 'channel:901', 'a refusal does not change the chat');
 
+    // A reader who moves on before the answer arrives keeps the chat they
+    // chose: the held reply must not open the discussion under them.
+    await page.goto(`${base}#peer=channel:901`, { waitUntil: 'networkidle2' });
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#messages .msg[data-id="470"] .msg-comments');
+    const held = await page.evaluate(async () => {
+      const original = api;
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      api = async (path, options) => {
+        if (path.startsWith('/api/discussion')) {
+          const answer = await original(path, options);
+          await held;
+          return answer;
+        }
+        return original(path, options);
+      };
+      document.querySelector('#messages .msg[data-id="470"] .msg-comments').click();
+      await openPeer('user:1');
+      const before = state.active;
+      release();
+      await new Promise((r) => setTimeout(r, 800));
+      api = original;
+      return { before, after: state.active };
+    });
+    assert.equal(held.before, 'user:1', 'the reader moved to the chat they chose');
+    assert.equal(held.after, 'user:1', 'a held comment answer does not move the reader');
+
     // Arabic: the button is there and its label is Arabic.
     await page.evaluate(() => localStorage.setItem('uno-lang', 'ar'));
     await page.reload({ waitUntil: 'networkidle2' });

@@ -10440,10 +10440,17 @@ async function openComments(row, button) {
   const peer = state.active;
   const id = parseInt(row.dataset.id, 10);
   if (!peer || !Number.isSafeInteger(id) || id <= 0) return;
+  // The answer is about the post that was pressed in the chat that was open.
+  // A reader who has moved on by the time it arrives keeps the chat they chose:
+  // opening the discussion then would take them somewhere they did not ask for.
+  const load = state.chatLoad, scope = chatMenuScope();
+  const current = () => state.chatLoad === load && state.active === peer &&
+    chatMenuScope() === scope && !accountView.changing;
   button.disabled = true;
   try {
     const target = await api(`/api/discussion?peer=${encodeURIComponent(peer)}&id=${id}`);
-    if (!target || typeof target.peer !== 'string' || !Number.isSafeInteger(target.id)) {
+    if (!current()) return;
+    if (!target || typeof target.peer !== 'string' || !Number.isSafeInteger(target.id) || target.id <= 0) {
       throw new Error(t('Could not open the comments.'));
     }
     await openPeer(target.peer, target.id);

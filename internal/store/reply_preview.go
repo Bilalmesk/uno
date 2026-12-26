@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -87,4 +88,32 @@ WHERE peer_key = ? AND hidden = 0 AND msg_id IN (`+strings.Join(marks, ",")+`)`,
 		out[id] = preview
 	}
 	return out, nil
+}
+
+// ReplyPreviewOf answers one quote from the cache: the message this device
+// holds, or nothing. It is the single-id form of FillReplyPreviews, for the
+// quote whose original was not in the page it appeared on.
+func (s *Store) ReplyPreviewOf(ctx context.Context, peerKey string, msgID int) (ReplyPreview, bool, error) {
+	if msgID <= 0 || msgID > 1<<31-1 {
+		return ReplyPreview{}, false, nil
+	}
+	var sender, text, kind string
+	var isOut int
+	err := s.db.QueryRowContext(ctx, `
+SELECT sender_key, out, text, media_kind FROM messages
+WHERE peer_key = ? AND hidden = 0 AND msg_id = ?`, peerKey, msgID).
+		Scan(&sender, &isOut, &text, &kind)
+	if err == sql.ErrNoRows {
+		return ReplyPreview{}, false, nil
+	}
+	if err != nil {
+		return ReplyPreview{}, false, err
+	}
+	preview := ReplyPreview{Text: text, Kind: kind, Out: isOut == 1}
+	peers, err := s.PeersByKeys(ctx, []string{sender})
+	if err != nil {
+		return ReplyPreview{}, false, err
+	}
+	preview.Name = peers[sender].Title
+	return preview, true, nil
 }

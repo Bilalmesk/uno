@@ -102,7 +102,7 @@ func (m *Manager) replySource(ctx context.Context, api replySourceRPC, current f
 	// Storing it is what makes the answer cheap next time: the row is the same
 	// row an arrival writes, so the page's own preview read finds it.
 	cached := m.messageForCache(key, found)
-	if _, err := m.st.UpsertMessage(cached); err != nil {
+	if err := m.st.UpsertMessage(cached); err != nil {
 		return store.ReplyPreview{}, err
 	}
 	return store.ReplyPreview{

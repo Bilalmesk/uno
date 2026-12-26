@@ -1,0 +1,50 @@
+name: Message list append prepend transitions proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-message-marker-transitions']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Actual user-path transitions on baseline, 775, and disposable prepend mutation
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8901 app >/tmp/marker-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/ >/dev/null && break; sleep .2; done
+          git checkout c7293b6ebe099227ebb2e72ac1e967aee46e3565 -- web/static/app.js
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse c7293b6ebe099227ebb2e72ac1e967aee46e3565:web/static/app.js)"
+          if node test/ui/message-marker-transitions-proof.js http://127.0.0.1:8901/ >/tmp/main-red.log 2>&1; then cat /tmp/main-red.log; exit 1; fi
+          cat /tmp/main-red.log
+          grep -F 'ok ordinary empty presence before first send' /tmp/main-red.log
+          grep -F 'FAIL direct pending Send uses actual append' /tmp/main-red.log
+          grep -F 'ok native Start response remains positive' /tmp/main-red.log
+          grep -F 'ok empty visible older page presence' /tmp/main-red.log
+          grep -F 'FAIL real Load older uses prepend' /tmp/main-red.log
+          git checkout f0c1daca0a2ce04ea243fd32f38fe9dd5a08b04c -- web/static/app.js
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse f0c1daca0a2ce04ea243fd32f38fe9dd5a08b04c:web/static/app.js)"
+          if node test/ui/message-marker-transitions-proof.js http://127.0.0.1:8901/ >/tmp/775.log 2>&1; then cat /tmp/775.log; exit 1; fi
+          cat /tmp/775.log
+          grep -F 'ok direct pending Send uses actual append' /tmp/775.log
+          grep -F 'FAIL real Load older uses prepend' /tmp/775.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          marker='  trimBottom(box);\n  paintOlderHistoryControl();\n  restoreMessageAnchor(box, anchors);\n}'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'  trimBottom(box);\n  paintMessageListState();\n  paintOlderHistoryControl();\n  restoreMessageAnchor(box, anchors);\n}'))
+          PY
+          node test/ui/message-marker-transitions-proof.js http://127.0.0.1:8901/

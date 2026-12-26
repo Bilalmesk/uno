@@ -13114,7 +13114,13 @@ function paintComposerControls() {
   const waitLeft = sendWait.peer === state.active ? sendWaitRemaining() : 0;
   send.disabled = over || !content || waitLeft > 0;
   send.setAttribute('aria-disabled', String(send.disabled));
-  const waitLabel = waitLeft > 0 ? t('Wait {seconds}s').replace('{seconds}', String(waitLeft)) : t('Send (Enter)');
+  // The label a wait replaces is the one the send key would show, derived from
+  // the same preference the shortcut reads. Writing "Send (Enter)" here instead
+  // would make the button disagree with the key the person chose.
+  const mode = composerSendMode();
+  const idleLabel = over ? t('Message is too long') : t(mode === null ? 'Send message' :
+    mode === 'ctrl-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)');
+  const waitLabel = waitLeft > 0 ? t('Wait {seconds}s').replace('{seconds}', String(waitLeft)) : idleLabel;
   send.title = waitLabel;
   send.setAttribute('aria-label', waitLabel);
   send.classList.toggle('send-waiting', waitLeft > 0);

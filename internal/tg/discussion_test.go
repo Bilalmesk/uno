@@ -105,6 +105,12 @@ func TestDiscussionRejectsARootItCannotTrust(t *testing.T) {
 		{"no rows at all", &wire.MessagesDiscussionMessage{
 			Chats: []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
 		}},
+		{"a reply that carried no chats", &wire.MessagesDiscussionMessage{
+			Messages: []wire.MessageClass{&wire.Message{ID: 7001, PeerID: &wire.PeerChannel{ChannelID: 99}}},
+		}},
+		{"a root in a user's chat", &wire.MessagesDiscussionMessage{
+			Messages: []wire.MessageClass{&wire.Message{ID: 7001, PeerID: &wire.PeerUser{UserID: 5}}},
+		}},
 	}
 	for _, c := range cases {
 		m := discussionManager(t)

@@ -115,9 +115,12 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 		return DiscussionTarget{}, ErrCommentsClosed
 	}
 	discKey, ok := PeerKey(root.PeerID)
-	// The post's own chat is not its discussion, and a root the reply did not
-	// carry is not this post's copy.
-	if !ok || discKey == key || (len(named) > 0 && !named[discKey]) {
+	// The landing has to be a chat the reply itself carried. That is the whole
+	// admission check: the reply names the discussion, so a root in any other
+	// chat - a user, a group that happened to be in the payload, the post's own
+	// channel - is not this post's comments. A reply that carried no chats
+	// names nothing and therefore opens nothing.
+	if !ok || discKey == key || !named[discKey] {
 		return DiscussionTarget{}, ErrCommentsClosed
 	}
 	return DiscussionTarget{PeerKey: discKey, MsgID: root.ID}, nil

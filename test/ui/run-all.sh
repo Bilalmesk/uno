@@ -767,6 +767,13 @@ start_fixture 8945 app-unread || exit 1
 run node test/ui/sparse-unread-floor.js http://127.0.0.1:8945/
 stop_fixture
 
+# A forum's history belongs to a topic: the bar above it names the one it opens
+# on, a chat that is not a forum has no bar, and a list that does not carry the
+# topic names nothing rather than guessing.
+start_fixture 8971 app-forum || exit 1
+run node test/ui/topic-bar.js http://127.0.0.1:8971/#peer=channel:901
+stop_fixture
+
 # Pin-step ownership across queued history and retired visits.
 start_fixture 8968 app-pins || exit 1
 run node test/ui/pin-step-ownership.js http://127.0.0.1:8968/

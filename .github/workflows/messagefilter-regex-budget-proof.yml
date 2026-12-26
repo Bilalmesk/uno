@@ -1,0 +1,41 @@
+name: Bounded regexp filter proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-messagefilter-regex-budget']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact package race and vet
+        run: |
+          gofmt -d internal/messagefilter/filter.go internal/messagefilter/filter_test.go
+          test -z "$(gofmt -l internal/messagefilter/filter.go internal/messagefilter/filter_test.go)"
+          go test -race -v ./internal/messagefilter -count=1 -timeout=90s
+          go vet ./internal/messagefilter
+      - name: Measure actual bounded 250-row windows
+        run: |
+          go test ./internal/messagefilter -run '^$' -bench '^(BenchmarkFilterLoadedWindow|BenchmarkRegexBudgetLoadedWindow)$' -benchtime=1x -count=1
+      - name: Remove only the per-rule admission for actual behavioral negative
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/messagefilter/filter.go')
+          s=p.read_text()
+          marker='if r.regexCost > *remaining/units {'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'if false {'))
+          PY
+          if go test -v ./internal/messagefilter -run '^TestRegex(AggregateBudgetFailsOpen|BudgetSharedAcrossScopedAndSharedRules|BudgetExactChargeAndLiteralWork)$' -count=1 -timeout=90s >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          grep -F 'expensive inverted regex did not fail open' /tmp/red.log
+          grep -F 'scoped/shared budget was reset or skipped' /tmp/red.log
+          grep -F 'insufficient deterministic budget did not fail open' /tmp/red.log

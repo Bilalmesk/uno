@@ -293,7 +293,7 @@ function serve() {
       const previous=accountView.snapshot;
       accountView.snapshot={...previous,active:'fixture-other-profile'};
       const otherDefault=composerSendMode();
-      localStorage.setItem(profileKey('uno-composer-send-key'),'ctrl-enter');
+      setComposerSendMode('ctrl-enter');
       const otherSet=composerSendMode();
       localStorage.removeItem(profileKey('uno-composer-send-key'));
       accountView.snapshot=previous;
@@ -301,6 +301,48 @@ function serve() {
     });
     check('other profile uses own default and primary retains chosen mode',
       scoped.otherDefault==='enter' && scoped.otherSet==='ctrl-enter' && scoped.primary==='ctrl-enter',JSON.stringify(scoped));
+    // A confirmed alternate shortcut cannot become plain Enter because
+    // storage is inaccessible. Failed writes restore the known selection and
+    // show a truthful error. Typing must not read the preference repeatedly.
+    await page.evaluate(() => {
+      const proto=Storage.prototype;
+      window.__prefOriginal={get:proto.getItem,set:proto.setItem};
+      window.__prefReads=0;
+      proto.getItem=function(key){
+        if(key.endsWith('uno-composer-send-key')) { window.__prefReads++; throw Error('read blocked'); }
+        return window.__prefOriginal.get.call(this,key);
+      };
+      proto.setItem=function(key,value){
+        if(key.endsWith('uno-composer-send-key')) throw Error('write blocked');
+        return window.__prefOriginal.set.call(this,key,value);
+      };
+    });
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-shortcuts');
+    await page.select('#composer-send-key','enter');
+    const failedWrite=await page.evaluate(()=>({
+      mode:document.querySelector('#composer-send-key').value,
+      note:document.querySelector('#composer-send-key-status').textContent,
+      title:document.querySelector('#btn-send').title,
+    }));
+    check('failed preference write preserves confirmed alternate and truthful status',
+      failedWrite.mode==='ctrl-enter' && failedWrite.title==='Send (Ctrl+Enter)' && /could not be saved/.test(failedWrite.note),
+      JSON.stringify(failedWrite));
+    await page.click('#settings-close');
+    await setDraft(page,'storage unavailable');
+    n=sendCount();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('still draft');
+    check('inaccessible storage never changes confirmed alternate into plain send',
+      sendCount()===n && (await draft(page))==='storage unavailable\nstill draft' &&
+      await page.evaluate(()=>window.__prefReads)===0);
+    await chord(page,'Control');
+    await waitSend(n,'storage unavailable\nstill draft','confirmed alternate still sends with Ctrl despite storage failure');
+    await page.evaluate(()=>{
+      Storage.prototype.getItem=window.__prefOriginal.get;
+      Storage.prototype.setItem=window.__prefOriginal.set;
+    });
+    await setDraft(page,'keep draft');
     await page.focus('#composer');
     await page.keyboard.press('End');
     n=sendCount();
@@ -347,6 +389,61 @@ function serve() {
     await page.keyboard.press('Enter');
     await waitSend(n,'fallback','malformed preference falls back to Enter');
     await page.evaluate(()=>localStorage.removeItem(profileKey('uno-composer-send-key')));
+
+    // Unknown at launch: don't guess a send key. An explicit button works
+    // throughout; choosing a key is the deliberate recovery path.
+    const unknown = await browser.newPage();
+    unknown.setDefaultTimeout(8000);
+    await unknown.evaluateOnNewDocument(() => {
+      const proto=Storage.prototype, get=proto.getItem, set=proto.setItem;
+      window.__prefBlocked=true; window.__unknownReads=0;
+      proto.getItem=function(key){
+        if(key.endsWith('uno-composer-send-key')) { window.__unknownReads++; if(window.__prefBlocked) throw Error('read blocked'); }
+        return get.call(this,key);
+      };
+      proto.setItem=function(key,value){
+        if(key.endsWith('uno-composer-send-key') && window.__prefBlocked) throw Error('write blocked');
+        return set.call(this,key,value);
+      };
+    });
+    await unknown.goto(`http://127.0.0.1:${port}/#peer=user:1`,{waitUntil:'domcontentloaded'});
+    await unknown.waitForFunction(()=>state.active==='user:1' && !!attachmentTarget());
+    await setDraft(unknown,'unknown mode');
+    n=sendCount();
+    await unknown.keyboard.press('Enter');
+    await chord(unknown,'Control');
+    check('unknown initial read never sends via either shortcut',
+      sendCount()===n && (await draft(unknown))==='unknown mode\n' &&
+      await unknown.$eval('#btn-send',b=>b.title)==='Send message' &&
+      await unknown.evaluate(()=>window.__unknownReads)===1);
+    await unknown.click('#btn-send');
+    await waitSend(n,'unknown mode','explicit Send button works with unknown preference');
+    await unknown.click('#btn-settings');
+    await unknown.click('#settings-tab-shortcuts');
+    const unknownUi=()=>unknown.evaluate(()=>({
+      mode:document.querySelector('#composer-send-key').value,
+      note:document.querySelector('#composer-send-key-status').textContent,
+      keys:document.querySelector('#shortcut-send-keys').textContent,
+    }));
+    const unknownBefore=await unknownUi();
+    check('unknown preference advertises button, not an assumed shortcut',
+      unknownBefore.mode==='' && unknownBefore.keys==='Send button' && /could not be read/.test(unknownBefore.note));
+    await unknown.select('#composer-send-key','ctrl-enter');
+    const unknownFailed=await unknownUi();
+    check('unknown failed save stays unselected and reports failure',unknownFailed.mode==='' &&
+      /could not be saved/.test(unknownFailed.note));
+    await unknown.evaluate(()=>window.__prefBlocked=false);
+    await unknown.select('#composer-send-key','ctrl-enter');
+    const recovered=await unknownUi();
+    check('explicit successful choice recovers unknown preference',
+      recovered.mode==='ctrl-enter' && recovered.note==='' && recovered.keys==='Ctrl + Enter');
+    await unknown.click('#settings-close');
+    await setDraft(unknown,'recovered'); n=sendCount();
+    await chord(unknown,'Control');
+    await waitSend(n,'recovered','recovered Ctrl+Enter actually sends');
+    await unknown.evaluate(()=>localStorage.removeItem(profileKey('uno-composer-send-key')));
+    await unknown.close();
+
     // The page has to be usable in Arabic too: translated, and mirrored.
     const arabic = await browser.newPage();
     arabic.setDefaultTimeout(8000);

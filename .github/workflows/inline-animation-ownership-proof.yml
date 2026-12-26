@@ -30,3 +30,17 @@ jobs:
           grep -F 'FAIL account retirement revokes old cached animation URL' /tmp/animation.log
           grep -F 'FAIL late old-account completion registers no surviving blob' /tmp/animation.log
           grep -F 'FAIL same peer and id in new account refetches' /tmp/animation.log
+          grep -F 'ok real state event changes product account and scope' /tmp/animation.log
+          echo "DISPOSABLE OWNERSHIP CANDIDATE (not product source)"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          edits=json.loads(Path('test/ui/inline-animation-ownership-candidate.json').read_text())
+          for old,new in edits:
+              assert s.count(old)==1, old[:100]
+              s=s.replace(old,new)
+          p.write_text(s)
+          PY
+          node test/ui/inline-animation-ownership-proof.js

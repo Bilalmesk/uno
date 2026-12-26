@@ -1,0 +1,54 @@
+[
+  [
+    "const mediaQueue = [];\nlet mediaRequests = 0;",
+    "const mediaQueue = [];\nlet mediaRequests = 0;\n// Proof candidate: a cached animation and each attached video own its URL.\n// Decoded generic image paths are unchanged.\nconst inlineAnimationEntries = new Set();\nlet inlineAnimationObserverBound = false;\nconst inlineAnimationRemovalObserver = new MutationObserver(records => {\n  if (records.some(record => [...record.removedNodes].some(node => node instanceof Element &&\n      (node.matches('video[data-media], .inline-anim') || node.querySelector('.inline-anim video[data-media], video[data-media]'))))) {\n    sweepInlineAnimationEntries();\n  }\n});\nfunction trackInlineAnimation(entry, owner, current) {\n  if (!owner) return;\n  entry.animationOwners ??= new Map();\n  entry.animationOwners.set(owner, current);\n  inlineAnimationEntries.add(entry);\n  if (!inlineAnimationObserverBound) {\n    inlineAnimationObserverBound = true;\n    inlineAnimationRemovalObserver.observe($('#messages'), {childList:true,subtree:true});\n  }\n}\nfunction dropInlineAnimationOwner(entry, owner) {\n  entry.animationOwners.delete(owner);\n  if (entry.blobURL && owner.getAttribute('src') === entry.blobURL) {\n    owner.pause();\n    owner.removeAttribute('src');\n    owner.load();\n  }\n}\nfunction sweepInlineAnimationEntries() {\n  for (const entry of inlineAnimationEntries) {\n    for (const [owner,current] of entry.animationOwners) {\n      if (entry.animationRetired || !current()) dropInlineAnimationOwner(entry,owner);\n    }\n    if (mediaCache.get(entry.key) !== entry && !entry.animationOwners.size) {\n      if (entry.blobURL) { URL.revokeObjectURL(entry.blobURL); entry.blobURL = ''; }\n      if (entry.until || entry.animationRetired) inlineAnimationEntries.delete(entry);\n    }\n  }\n}\nfunction retireInlineAnimationMedia() {\n  for (const entry of inlineAnimationEntries) {\n    entry.animationRetired = true;\n    if (mediaCache.get(entry.key) === entry) mediaCache.delete(entry.key);\n  }\n  sweepInlineAnimationEntries();\n}"
+  ],
+  [
+    "      if (mediaCache.get(key) === entry) mediaCache.delete(key);\n      resolve('');\n      continue;",
+    "      if (mediaCache.get(key) === entry) mediaCache.delete(key);\n      entry.until = Date.now();\n      sweepInlineAnimationEntries();\n      resolve('');\n      continue;"
+  ],
+  [
+    "      if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';",
+    "      if (entry.animationRetired || (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope))) return '';"
+  ],
+  [
+    "        return URL.createObjectURL(new Blob([bytes], { type: mime }));",
+    "        if (entry.animationOwners) {\n          if (entry.animationRetired || ![...entry.animationOwners.values()].some(current => current())) {\n            if (mediaCache.get(key) === entry) mediaCache.delete(key);\n            return '';\n          }\n          entry.blobURL = URL.createObjectURL(new Blob([bytes], { type: mime }));\n          return entry.blobURL;\n        }\n        return URL.createObjectURL(new Blob([bytes], { type: mime }));"
+  ],
+  [
+    "      entry.until = src ? Infinity : Date.now() + 10000;\n      resolve(src);",
+    "      entry.until = src ? Infinity : Date.now() + 10000;\n      if (entry.animationOwners && ![...entry.animationOwners.values()].some(current => current())) {\n        if (mediaCache.get(key) === entry) mediaCache.delete(key);\n        src = '';\n      }\n      resolve(src);"
+  ],
+  [
+    "        if (candidate.until) mediaCache.delete(key);\n      }\n    }).finally(() => {",
+    "        if (candidate.until) mediaCache.delete(key);\n      }\n      sweepInlineAnimationEntries();\n    }).finally(() => {"
+  ],
+  [
+    "function mediaSrc(path, retry = false, startAllowed = null, scope = '') {",
+    "function mediaSrc(path, retry = false, startAllowed = null, scope = '', animationOwner = null) {"
+  ],
+  [
+    "    return old.promise;\n  }\n  const entry = { until: 0, startAllowed, scope };",
+    "    trackInlineAnimation(old, animationOwner, startAllowed);\n    return old.promise;\n  }\n  const entry = { until: 0, startAllowed, scope, key };\n  trackInlineAnimation(entry, animationOwner, startAllowed);"
+  ],
+  [
+    "  mediaCache.set(key, entry);\n  drainMediaQueue();",
+    "  mediaCache.set(key, entry);\n  sweepInlineAnimationEntries();\n  drainMediaQueue();"
+  ],
+  [
+    "  const photo = card.classList.contains('shot');\n  const scope = photo ? chatMenuScope() : '';\n  const current = () => card.isConnected && (!photo ||\n    (scope && !accountView.changing && scope === chatMenuScope()));",
+    "  const photo = card.classList.contains('shot');\n  const video = $('video[data-media]', card);\n  const scoped = photo || !!video;\n  const scope = scoped ? chatMenuScope() : '';\n  const account = signedInAccount();\n  const current = () => card.isConnected && (!scoped ||\n    (scope && !accountView.changing && scope === chatMenuScope() && account === signedInAccount()));"
+  ],
+  [
+    "  const video = $('video[data-media]', card);\n  const media = video || image;\n  const src = await mediaSrc(media.dataset.media, retry, photo ? current : null, scope);",
+    "  const media = video || image;\n  const src = await mediaSrc(media.dataset.media, retry, scoped ? current : null, scope, video);"
+  ],
+  [
+    "        // What a gif was paused at belongs to the account that paused it.\n        animChoices.clear();",
+    "        // What a gif was paused at belongs to the account that paused it.\n        animChoices.clear();\n        retireInlineAnimationMedia();"
+  ],
+  [
+    "  // The independent preview overlay is outside #app. A core failure must\n  // retire its bytes and any held authorization before hiding the main pane.\n  retireMessageShot();",
+    "  // The independent preview overlay is outside #app. A core failure must\n  // retire its bytes and any held authorization before hiding the main pane.\n  retireMessageShot();\n  retireInlineAnimationMedia();"
+  ]
+]

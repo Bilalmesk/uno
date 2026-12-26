@@ -18,7 +18,12 @@ function server(){
   const requests=[];
   const state=()=>({state:'ready',configured:true,self:{id:account,first_name:'Synthetic account '+account}});
   const json=(res,obj)=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(obj));};
-  const clip=()=>({mime:'video/mp4',size:CLIP.length,data:CLIP.toString('base64')});
+  // Distinguishable valid synthetic MP4 bytes: account 91 adds a harmless
+  // 16-byte MP4 free box; held replies capture account 90 bytes at request time.
+  const clip=owner=>{
+    const bytes=owner===91?Buffer.concat([CLIP,Buffer.from([0,0,0,16,102,114,101,101,78,69,87,45,65,67,67,84])]):CLIP;
+    return {mime:'video/mp4',size:bytes.length,data:bytes.toString('base64')};
+  };
   const app=http.createServer((req,res)=>{
     const u=new URL(req.url,'http://127.0.0.1'),p=u.pathname,key=u.searchParams.get('peer');
     if(p==='/api/state')return json(res,state());
@@ -30,8 +35,9 @@ function server(){
     if(p==='/api/media-b64'){
       const id=Number(u.searchParams.get('id'));
       requests.push({account,key,id});
-      if(key==='user:4'&&account===90&&!held){held=()=>json(res,clip());return;}
-      return json(res,clip());
+      const reply=clip(account);
+      if(key==='user:4'&&account===90&&!held){held=()=>json(res,reply);return;}
+      return json(res,reply);
     }
     if(p==='/api/events'){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});res.write(': open\n\n');sse=res;return;}
     if(p==='/api/about')return json(res,{name:'Uno',version:'dev',commit:'dev',author:'fixture'});
@@ -56,8 +62,8 @@ function server(){
   const check=(name,ok,detail)=>{console.log((ok?'ok ':'FAIL ')+name+' '+JSON.stringify(detail||''));if(!ok)failures.push(name);};
   await page.evaluateOnNewDocument(()=>{
     const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
-    window.__animationURLs={created:[],revoked:[]};
-    URL.createObjectURL=blob=>{const url=create(blob);if(blob.type.startsWith('video/'))window.__animationURLs.created.push(url);return url;};
+    window.__animationURLs={created:[],revoked:[],sizes:{}};
+    URL.createObjectURL=blob=>{const url=create(blob);if(blob.type.startsWith('video/')){window.__animationURLs.created.push(url);window.__animationURLs.sizes[url]=blob.size;}return url;};
     URL.revokeObjectURL=url=>{if(window.__animationURLs.created.includes(url))window.__animationURLs.revoked.push(url);return revoke(url);};
   });
   const open=async key=>{
@@ -141,8 +147,12 @@ function server(){
     if(!fixture.hasHeld())throw Error('held synthetic animation request did not start');
     await open('user:3');
     const beforeRetire=await registry();
+    const oldScope=await page.evaluate(()=>({account:signedInAccount(),scope:chatMenuScope()}));
     fixture.switchAccount();
     await page.waitForFunction(()=>signedInAccount()==='91');
+    const newScope=await page.evaluate(()=>({account:signedInAccount(),scope:chatMenuScope()}));
+    check('real state event changes product account and scope',
+      oldScope.account==='90'&&newScope.account==='91'&&oldScope.scope!==newScope.scope,{oldScope,newScope});
     await sleep(100);
     check('account retirement revokes old cached animation URL',!await live(oldAccount.src),await registry().then(x=>({...x,keys:undefined})));
     const beforeLate=await registry();
@@ -152,9 +162,12 @@ function server(){
       !afterLate.keys.some(k=>k.includes('peer=user%3A4')), {before:beforeLate.live,after:afterLate.live,created:afterLate.created});
     const otherStart=fixture.requests.length;
     await open('user:1');const newAccount=await show(701);
+    const sizes=await page.evaluate(({oldURL,newURL})=>({old:window.__animationURLs.sizes[oldURL],
+      next:window.__animationURLs.sizes[newURL]}),{oldURL:oldAccount.src,newURL:newAccount.src});
     check('same peer and id in new account refetches, never reuses old URL',
-      newAccount.src!==oldAccount.src&&fixture.requests.slice(otherStart).some(r=>r.account===91&&r.key==='user:1'&&r.id===701),
-      {same:newAccount.src===oldAccount.src,requests:fixture.requests.slice(otherStart)});
+      newAccount.src!==oldAccount.src&&fixture.requests.slice(otherStart).some(r=>r.account===91&&r.key==='user:1'&&r.id===701)&&
+      sizes.old===CLIP.length&&sizes.next===CLIP.length+16,
+      {same:newAccount.src===oldAccount.src,requests:fixture.requests.slice(otherStart),sizes,expected:[CLIP.length,CLIP.length+16]});
     check('no uncaught page errors',!errors.length,errors);
   }finally{await browser.close();fixture.app.close();}
   assert.deepEqual(failures,[],'inline animation URL ownership');

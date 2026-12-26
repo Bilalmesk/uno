@@ -1902,6 +1902,9 @@ function requestError(message, body, status) {
   const err = new Error(message);
   if (status) err.status = status;
   if (typeof body?.code === 'string') err.code = body.code;
+  if (typeof body?.detail === 'string' && /^(RPC )?[A-Z0-9_-]{2,40}$/.test(body.detail.trim())) {
+    err.detail = body.detail.trim();
+  }
   // What a chat action that did not confirm actually knows: Telegram refused
   // it, it may have gone through, or nothing was attempted. The sentence alone
   // cannot say which, and the person reading it needs that difference.
@@ -14605,20 +14608,17 @@ async function runWorldSearch() {
   // the scope, because the view in hand is the one this keystroke just built.
   if (state.worldWaitUntil && Date.now() < state.worldWaitUntil) return;
   const params = new URLSearchParams({ q: view.query.trim() });
-  let status = 0, data = null;
+  let data, failure;
   try {
-    const res = await fetch('/api/search/public?' + params, { headers: { 'Accept': 'application/json' } });
-    status = res.status;
-    try { data = await res.json(); } catch (e) { data = null; }
-  } catch {
-    if (worldSnapshotCurrent(view)) { view.phase = 'failed'; renderWorldResults(); }
-    return;
+    data = await api('/api/search/public?' + params);
+  } catch (err) {
+    failure = err;
   }
   if (!worldSnapshotCurrent(view)) return;
-  if (status === 429) {
+  if (failure?.status === 429) {
     // Telegram's own number, shown as a wait rather than retried in a loop:
     // the account that pays for a retry is the reader's.
-    const wait = Number(data && data.retry_after) || 0;
+    const wait = failure.retryAfter || 0;
     view.phase = 'waiting';
     view.wait = wait;
     // A second 429 while one is live replaces the wait rather than adding a
@@ -14628,18 +14628,13 @@ async function runWorldSearch() {
     renderWorldResults();
     return;
   }
-  if (status !== 200 || !data || typeof data !== 'object') {
+  if (failure || !data || typeof data !== 'object') {
     view.phase = 'failed';
     // The server names the kind of failure and the page owns the sentence: a
     // forwarded sentence was English inside the Arabic interface, and the raw
     // error can carry a deadline or a data centre address.
-    view.error = (data && typeof data.code === 'string' && data.code) || '';
-    // The short technical detail the core sends beside the code - a Telegram
-    // error type or an RPC number - so a screenshot of the line names the
-    // cause. Only a short token is accepted here: anything longer, or carrying
-    // a space and a path, is not a code and is not shown.
-    const detail = data && typeof data.detail === 'string' ? data.detail.trim() : '';
-    view.detail = /^(RPC )?[A-Z0-9_-]{2,40}$/.test(detail) ? detail : '';
+    view.error = failure?.code || '';
+    view.detail = failure?.detail || '';
     renderWorldResults();
     return;
   }
@@ -15030,28 +15025,25 @@ async function runEverywhereSearch() {
   view.phase = 'pending';
   renderEverywhereResults();
   const params = new URLSearchParams({ q: view.query.trim() });
-  let status = 0, data = null;
+  let data, failure;
   try {
-    const res = await fetch('/api/search/everywhere?' + params, { headers: { 'Accept': 'application/json' } });
-    status = res.status;
-    try { data = await res.json(); } catch (e) { data = null; }
-  } catch {
-    if (everywhereSnapshotCurrent(view)) { view.phase = 'failed'; renderEverywhereResults(); }
-    return;
+    data = await api('/api/search/everywhere?' + params);
+  } catch (err) {
+    failure = err;
   }
   if (!everywhereSnapshotCurrent(view)) return;
-  if (status === 429) {
+  if (failure?.status === 429) {
     // Telegram's own number, shown as a wait rather than retried in a loop.
-    const wait = Number(data && data.retry_after) || 0;
+    const wait = failure.retryAfter || 0;
     view.phase = 'waiting';
     view.wait = wait;
     state.everywhereWaitUntil = wait > 0 ? Date.now() + wait * 1000 : 0;
     renderEverywhereResults();
     return;
   }
-  if (status !== 200 || !data || typeof data !== 'object') {
+  if (failure || !data || typeof data !== 'object') {
     view.phase = 'failed';
-    view.error = (data && typeof data.code === 'string' && data.code) || '';
+    view.error = failure?.code || '';
     renderEverywhereResults();
     return;
   }

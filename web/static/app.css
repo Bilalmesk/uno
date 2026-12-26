@@ -3562,6 +3562,8 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .peer-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .peer-profile-actions[hidden], .peer-profile-form[hidden], .peer-profile-blocked[hidden] { display: none; }
 .peer-profile-actions button { flex: 1 1 auto; min-inline-size: 110px; }
+#peer-profile-calls button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 0; }
+#peer-profile-calls svg { inline-size: 18px; block-size: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .peer-profile-form { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 11px; }
 .peer-profile-form label { font-size: 12px; font-weight: 600; color: var(--profile-secondary, var(--muted)); }
 .peer-profile-form :is(input, select, textarea) { inline-size: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-2); color: var(--text); font: inherit; font-size: 13px; }
@@ -3733,6 +3735,12 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    colour that is legible on the panel instead of the dimmest one in the sheet. */
 .settings-search-count { margin: 5px 2px 0; color: var(--text-2); font-size: .92em; min-height: 1.1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-nav-list { display: contents; }
+.settings-control-results { display: grid; gap: 4px; max-block-size: min(136px, 24vh); overflow-y: auto; margin-block: 5px; }
+.settings-control-results[hidden] { display: none; }
+.settings-control-result { display: grid; gap: 2px; text-align: start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; overflow-wrap: anywhere; }
+.settings-control-result small { color: var(--text-2); font-size: .85em; }
+.settings-control-result:hover, .settings-control-result:focus-visible { border-color: var(--accent); }
+[data-settings-search-target] { outline: 2px solid var(--accent); outline-offset: -2px; scroll-margin-block: 8px; }
 /* Narrow layouts turn the section list into a strip along the top. The search
    takes a row of its own there: sharing the strip with the tabs squeezed the
    count into two lines and left it overlapping the row it was describing. */

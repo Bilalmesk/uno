@@ -473,7 +473,7 @@
           <label><input type="checkbox" data-shot-option="reactions" /> Reactions</label>
           <label><input type="checkbox" data-shot-option="header" /> Chat header</label>
           <label><input type="checkbox" data-shot-option="colourful" /> Colourful replies</label>
-          <label><input type="checkbox" data-shot-option="spoilers" /> Reveal spoilers</label>
+          <label><input type="checkbox" data-shot-option="spoilers" disabled /> Spoilers stay hidden in shots</label>
           <label>Theme
             <select data-shot-theme>
               <option value="app">App theme</option>
@@ -635,8 +635,9 @@
              was filed. -->
         <div class="settings-nav-search">
           <input dir="auto" id="settings-search" type="search" autocomplete="off"
-                 placeholder="Search settings" aria-label="Search settings" aria-controls="settings-nav-list" />
+                 placeholder="Search settings" aria-label="Search settings" aria-controls="settings-nav-list settings-control-results" />
           <p class="settings-search-count" id="settings-search-count" role="status" aria-atomic="true"></p>
+          <div id="settings-control-results" class="settings-control-results" role="group" aria-label="Matching controls" hidden></div>
         </div>
         <div class="settings-nav-list" id="settings-nav-list" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
@@ -1123,8 +1124,12 @@
         </div>
       </div>
       <div id="peer-profile-calls" class="peer-profile-actions" hidden>
-        <button type="button" class="ghost" id="peer-profile-voice">Voice call</button>
-        <button type="button" class="ghost" id="peer-profile-video">Video call</button>
+        <button type="button" class="ghost" id="peer-profile-voice" aria-label="Voice call" aria-haspopup="dialog" aria-controls="outgoing-call" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 3h3l2 5-2 2a14 14 0 0 0 6 6l2-2 5 2v3a2 2 0 0 1-2 2A18 18 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg><span>Voice call</span>
+        </button>
+        <button type="button" class="ghost" id="peer-profile-video" aria-label="Video call" aria-haspopup="dialog" aria-controls="outgoing-call" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4Z"/></svg><span>Video call</span>
+        </button>
       </div>
       <dl id="peer-profile-rows" class="peer-profile-rows" hidden></dl>
       <p id="peer-profile-blocked" class="peer-profile-blocked" hidden>You have blocked this person.</p>

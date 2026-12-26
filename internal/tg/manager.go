@@ -191,6 +191,10 @@ type Manager struct {
 	vaultScanEpoch         uint64 // guarded by mu
 	vaultScanCommitBarrier sync.RWMutex
 
+	// Positive profile member-count hints are session-bound local writes.
+	// Logout drains admitted writes before clearing the underlying rows.
+	peerProfileCountCommitBarrier sync.RWMutex
+
 	// Story shelf: the active list and opaque Telegram state live in memory for
 	// one account, never in the cache. The two mutexes keep one list fetch and
 	// one view receipt at a time without serializing unrelated requests.

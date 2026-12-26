@@ -26,12 +26,15 @@ type logoutCache struct {
 func (m *Manager) logoutCache() logoutCache {
 	return logoutCache{
 		wipeRows: func() error {
-			// Logout has retired the identity. Finish any previously admitted pin
-			// commit before deleting account rows; later commits fail their scope check.
+			// Logout has retired the identity. Finish previously admitted pin,
+			// Vault and profile-count writes before deleting account rows.
+			// Later commits fail their scope check.
 			m.pinCommitBarrier.Lock()
 			defer m.pinCommitBarrier.Unlock()
 			m.vaultScanCommitBarrier.Lock()
 			defer m.vaultScanCommitBarrier.Unlock()
+			m.peerProfileCountCommitBarrier.Lock()
+			defer m.peerProfileCountCommitBarrier.Unlock()
 			return m.st.WipeAccount()
 		},
 		wipeSession: func() error {

@@ -1,0 +1,38 @@
+name: 795 audio assertion exact baseline isolation (proof only)
+on:
+  push:
+    branches: [dot/proof-795-audio-race]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [candidate, baseline]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Same actual audio fixture repeated on exact candidate or baseline
+        env:
+          MODE: ${{ matrix.source }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "6c6e080d94a9ba1dec383e1c66497abfdcea522d"
+          if [ "$MODE" = baseline ]; then git show d3a5bd1b2c1469dbbb0868218f762a1f59e257d4:web/static/app.js >web/static/app.js; fi
+          echo "SOURCE $MODE $(git hash-object web/static/app.js)"
+          python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/api/state >/dev/null && break; sleep .2; done
+          for n in 1 2 3 4 5; do
+            if timeout 40 node test/ui/audio-playback.js http://127.0.0.1:8907/ >/tmp/audio-$n.log 2>&1; then echo "ORIGINAL $MODE $n PASS"; else echo "ORIGINAL $MODE $n RED"; cat /tmp/audio-$n.log; fi
+          done
+          timeout 45 node test/ui/audio-playback-race-proof.js http://127.0.0.1:8907/

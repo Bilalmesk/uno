@@ -12893,6 +12893,7 @@ let voiceRecording = null;   // { startedAt, tick }
 // the device list at boot and again whenever it changes, so a machine with no
 // capture device shows no mic rather than a control that fails when pressed.
 let voiceInputPresent = false;
+let voiceInputProbeGeneration = 0;
 
 // The capture half. MediaRecorder over the default microphone, installed only
 // where the browser can actually record; the row still needs the core to report
@@ -13086,6 +13087,7 @@ function voiceCapable() {
 // Read once at boot and on every device change. A device list that cannot be
 // read counts as no microphone: the button's promise is that pressing it records.
 async function probeVoiceInput() {
+  const generation = ++voiceInputProbeGeneration;
   let present = false;
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
@@ -13093,7 +13095,9 @@ async function probeVoiceInput() {
   } catch (e) {
     present = false;
   }
-  if (present === voiceInputPresent) return;
+  // Device changes can overlap the boot probe or another change. A stale
+  // success or rejection must not repaint over the latest device report.
+  if (generation !== voiceInputProbeGeneration || present === voiceInputPresent) return;
   voiceInputPresent = present;
   paintComposerControls();
 }

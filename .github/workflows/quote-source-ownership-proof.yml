@@ -19,7 +19,7 @@ jobs:
       - run: npm ci --prefix test/ui --no-audit --no-fund
       - run: |
           set -euo pipefail
-          test "$(git hash-object web/static/app.js)" = "$(git rev-parse 0f7b68c88fe8c0c6789ca97527130e1553fd54ca:web/static/app.js)"
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse 69dd2fadb43f2b4960c20a2d0dda953064b1cac1:web/static/app.js)"
           node --check web/static/app.js
           node --check test/ui/reply-source-ownership.cjs
           python3 test/ui/stub.py 8901 app >/tmp/stub.log 2>&1 & p1=$!
@@ -47,7 +47,7 @@ jobs:
           go-version-file: go.mod
       - run: |
           set -euo pipefail
-          test "$(git hash-object internal/tg/replysource.go)" = "$(git rev-parse 0f7b68c88fe8c0c6789ca97527130e1553fd54ca:internal/tg/replysource.go)"
+          test "$(git hash-object internal/tg/replysource.go)" = "$(git rev-parse 69dd2fadb43f2b4960c20a2d0dda953064b1cac1:internal/tg/replysource.go)"
           test -z "$(gofmt -l internal/tg/replysource.go internal/tg/replysource_ownership_test.go)"
           go test -v ./internal/tg -run '^TestReplySource' -count=1 -timeout=90s
           git show b5270b5d4e5264c83bc2b828e152a49da30c6166:internal/tg/replysource.go >internal/tg/replysource.go

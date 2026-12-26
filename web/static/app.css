@@ -2183,6 +2183,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
    grid and the skin-tone row, in the same grammar as the rest of the window
    instead of a bare grid of system-font glyphs. */
 .emoji-pop {
+  container: emoji-picker / inline-size;
   position: absolute;
   inset-block-end: calc(100% + 8px);
   inset-inline-end: var(--composer-pad);
@@ -2211,6 +2212,11 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
    because the flex row follows the document direction. */
 .emoji-tabs button svg { inline-size: 15px; block-size: 15px; flex: none; stroke: currentColor; fill: none;
   stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* Leave room for Recent after the first pick, including in a split pane. */
+@container emoji-picker (max-width: 340px) {
+  .emoji-tabs { padding-inline: 4px; flex-wrap: wrap; }
+  .emoji-tabs button { flex: 1 1 auto; justify-content: center; gap: 4px; padding-inline: 4px; }
+}
 .emoji-tabs button:hover { color: var(--text); background: var(--fill-1); }
 .emoji-tabs button[aria-selected="true"] { color: var(--text); border-block-end-color: var(--accent); }
 .emoji-body { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; padding: 8px; overflow-y: auto; min-block-size: 0; }

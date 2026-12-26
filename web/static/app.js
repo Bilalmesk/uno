@@ -484,7 +484,7 @@ const AR = {
   'Vote for': 'صوّت لـ', 'Retract your vote': 'اسحب صوتك', 'Quiz': 'اختبار',
   'Multiple answers': 'إجابات متعددة', 'Display only': 'للعرض فقط',
   'Partial results': 'نتائج جزئية', 'Public': 'علني', 'Anonymous': 'مجهول',
-  'Closed': 'مغلق', 'votes': 'أصوات', '1 vote': 'صوت واحد',
+  'Closed': 'مغلق', 'Topic': 'الموضوع', 'votes': 'أصوات', '1 vote': 'صوت واحد',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -4845,6 +4845,75 @@ async function askForPins() {
     // Keep what the banner already knew.
   }
   renderPinnedBar();
+}
+
+// A forum's history belongs to one of its topics. The bar above the history
+// names the topic being read, and a chat that is not a forum has no bar at all:
+// the core's topic list answers which topic a forum's history opens on, and
+// nothing here invents one when the list does not say.
+let topicBar = { peer: '', load: 0, asked: false, topic: null };
+
+function resetTopicBar() {
+  topicBar = { peer: '', load: 0, asked: false, topic: null };
+}
+
+function topicBarCurrent() {
+  return topicBar.peer === (state.active || '') && topicBar.load === state.chatLoad;
+}
+
+async function loadTopicBar() {
+  if (!$('#topic-bar')) return;
+  const peerKey = state.active || '';
+  const peer = state.peers?.[peerKey];
+  if (!topicBarCurrent()) {
+    resetTopicBar();
+    topicBar.peer = peerKey;
+    topicBar.load = state.chatLoad;
+  }
+  renderTopicBar();
+  // Only a forum has topics, so only a forum is asked: every other chat keeps
+  // drawing exactly as it did, with no request behind it.
+  if (!peerKey || !peer?.forum || topicBar.asked) return;
+  topicBar.asked = true;
+  const load = state.chatLoad, scope = chatMenuScope();
+  let topics = [];
+  try {
+    const answer = await api(`/api/topics?peer=${encodeURIComponent(peerKey)}`);
+    if (state.active !== peerKey || state.chatLoad !== load || chatMenuScope() !== scope ||
+      accountView.changing) return;
+    topics = Array.isArray(answer?.topics) ? answer.topics : [];
+  } catch (_) {
+    // Not a forum, offline, or nothing to read: no bar, and the history is
+    // untouched.
+    topics = [];
+  }
+  // A forum's history opens on its General topic, which Telegram numbers 1. A
+  // forum whose list does not carry it has no topic this window can name, so the
+  // bar stays away rather than naming one that is not on screen.
+  topicBar.topic = topics.find((topic) => Number(topic?.id) === 1) || null;
+  renderTopicBar();
+}
+
+function renderTopicBar() {
+  const bar = $('#topic-bar');
+  if (!bar) return;
+  const peerKey = state.active || '';
+  const peer = state.peers?.[peerKey];
+  const topic = topicBarCurrent() ? topicBar.topic : null;
+  const show = Boolean(peerKey && peer?.forum && topic);
+  bar.dataset.peer = peerKey;
+  bar.dataset.load = String(state.chatLoad);
+  bar.hidden = !show;
+  const name = $('#topic-bar-name');
+  const note = $('#topic-bar-state');
+  if (!show) {
+    if (name) name.textContent = '';
+    if (note) { note.textContent = ''; note.hidden = true; }
+    return;
+  }
+  if (name) name.textContent = topic.title || t('Topic');
+  const closed = Boolean(topic.closed);
+  if (note) { note.textContent = closed ? t('Closed') : ''; note.hidden = !closed; }
 }
 
 function renderPinnedBar() {
@@ -11393,6 +11462,8 @@ function renderMessages(forceFrom) {
   // The banner shows what the chat pins, so it is redrawn with the window it
   // refers to rather than kept as its own piece of state.
   renderPinnedBar();
+  // The topic bar belongs to the same window: which topic this history is in.
+  loadTopicBar();
   // A window that opened on a failure screen has no list to measure, so the way
   // out is decided here as well as on scroll.
   paintJumpVisibility();

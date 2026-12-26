@@ -99,6 +99,12 @@ P = {
 PROFILE_COUNTS = {"channel:903": 50000}
 import time
 now = int(time.time())
+# A forum is a group Telegram runs as topics: one chat in this fixture is one, so
+# the bar above its history has a topic to name. The flag lives on the peer, so
+# every copy of that peer in an answer carries it.
+if MODE == 'app-forum':
+    P["channel:901"] = dict(P["channel:901"], group=True, forum=True)
+
 DIALOGS = [
   {"peer": P["user:1"], "dialog": {"peer_key": "user:1", "pinned": True, "unread": 0, "top_message": 412, "folder": 0, "order_ts": now-60},
    "last": {"peer_key": "user:1", "msg_id": 412, "sender_key": "user:1", "ts": now-60, "text": "0.1.46 is on the releases page tonight, with the hashes", "media_kind": "", "media_json": "", "out": True, "reply_to": 0, "edit_ts": 0}},
@@ -880,6 +886,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
              'app-comments': STATE_READY, 'app-pins': STATE_READY, 'app-pins-paged': STATE_READY,
+             'app-forum': STATE_READY,
              'app-long': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
@@ -953,6 +960,17 @@ class H(http.server.SimpleHTTPRequestHandler):
                     row = dict(row)
                     if row["peer"]["key"] == "channel:901":
                         row["dialog"] = dict(row["dialog"], pinned_message=700, top_message=422, order_ts=now - 5)
+                    dialogs.append(row)
+                return self._json({"dialogs": dialogs})
+            if MODE == 'app-forum':
+                # channel:901 is a forum: its history belongs to one of its
+                # topics, so the bar above it has a topic to name. Every other
+                # chat here is not a forum and keeps drawing as it always did.
+                dialogs = []
+                for row in DIALOGS:
+                    row = dict(row)
+                    if row["peer"]["key"] == "channel:901":
+                        row["peer"] = dict(row["peer"], group=True, forum=True)
                     dialogs.append(row)
                 return self._json({"dialogs": dialogs})
             if MODE == 'app-pins':
@@ -1070,6 +1088,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                     "peer": (query.get('peer') or [''])[0],
                     "around": int((query.get('around') or ['0'])[0] or 0),
                 })
+            if MODE == 'app-forum' and asked == 'channel:901':
+                # The forum's history: the messages of the topic it opens on, so
+                # the bar above them has something to sit above. Every other
+                # chat answers with the ordinary history.
+                msgs = list(COMMENT_MESSAGES)
             if MODE == 'app-comments':
                 msgs = list(COMMENT_MESSAGES)
                 query = parse_qs(urlparse(self.path).query)
@@ -1296,6 +1319,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                     pinned = row["dialog"].get("pinned_message", 0)
             ids = [pinned] if pinned else []
             return self._json({"ids": ids, "total": len(ids), "complete": True})
+        if p == '/api/topics':
+            # The core's topic list: a forum answers its topics, and a chat that
+            # is not a forum is a 409 rather than an empty list.
+            query = parse_qs(urlparse(self.path).query)
+            peer = (query.get('peer') or [''])[0]
+            STATS.setdefault("topic_asks", []).append(peer)
+            if MODE == 'app-forum' and peer == 'channel:901':
+                return self._json({"topics": [
+                    {"id": 1, "title": "General", "top": 900},
+                    {"id": 7, "title": "Off topic", "closed": True, "top": 700},
+                ], "total": 2, "complete": True})
+            return self._json_error(409, "This chat is not a forum.")
         if p == '/api/discussion':
             # The core answers where a post's comments live, or says in words
             # why there is nothing to open. Both are what the page has to show,

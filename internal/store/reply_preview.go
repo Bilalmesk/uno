@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -87,4 +88,54 @@ WHERE peer_key = ? AND hidden = 0 AND msg_id IN (`+strings.Join(marks, ",")+`)`,
 		out[id] = preview
 	}
 	return out, nil
+}
+
+// ReplyPreviewOf answers one quote from the cache: the message this device
+// holds, or nothing. It is the single-id form of FillReplyPreviews, for the
+// quote whose original was not in the page it appeared on.
+func (s *Store) ReplyPreviewOf(ctx context.Context, peerKey string, msgID int) (ReplyPreview, bool, error) {
+	if msgID <= 0 || msgID > 1<<31-1 {
+		return ReplyPreview{}, false, nil
+	}
+	var sender, text, kind string
+	var isOut int
+	err := s.db.QueryRowContext(ctx, `
+SELECT sender_key, out, text, media_kind FROM messages
+WHERE peer_key = ? AND hidden = 0 AND msg_id = ?`, peerKey, msgID).
+		Scan(&sender, &isOut, &text, &kind)
+	if err == sql.ErrNoRows {
+		return ReplyPreview{}, false, nil
+	}
+	if err != nil {
+		return ReplyPreview{}, false, err
+	}
+	preview := ReplyPreview{Text: text, Kind: kind, Out: isOut == 1}
+	peers, err := s.PeersByKeys(ctx, []string{sender})
+	if err != nil {
+		return ReplyPreview{}, false, err
+	}
+	preview.Name = peers[sender].Title
+	return preview, true, nil
+}
+
+// ReplyPreviewHidden says whether this device holds the message and hides it.
+//
+// A quote is not a reason to ask Telegram for a message this device took out of
+// sight: the hide is the newer fact, and a fetch would answer with the line the
+// hide removed. "Held and hidden" is a different question from "not held", so
+// it gets its own read rather than being folded into a missing answer.
+func (s *Store) ReplyPreviewHidden(ctx context.Context, peerKey string, msgID int) (bool, error) {
+	if msgID <= 0 || msgID > 1<<31-1 {
+		return false, nil
+	}
+	var hidden int
+	err := s.db.QueryRowContext(ctx, `
+SELECT hidden FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&hidden)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return hidden == 1, nil
 }

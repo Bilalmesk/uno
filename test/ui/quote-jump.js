@@ -76,12 +76,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const before = await page.evaluate(() => Boolean(document.querySelector('#messages .msg[data-id="305"]')));
   check('the original is not loaded to begin with', before === false);
 
-  const quoteText = await page.evaluate(() => {
+  const quoteState = await page.evaluate(() => {
     const row = document.querySelector('#messages .msg[data-id="421"]');
     const quote = row && row.querySelector('.quote[data-quote]');
-    return quote ? quote.textContent.replace(/\s+/g, ' ').trim() : '';
+    return quote ? { tag: quote.tagName, pending: quote.dataset.preview || '',
+      text: quote.textContent.replace(/\s+/g, ' ').trim() } : null;
   });
-  check('an unloaded original still offers a way to it', /Press to load/.test(quoteText), quoteText);
+  check('an unloaded original still offers a way to it',
+    Boolean(quoteState) && quoteState.tag === 'BUTTON' && quoteState.pending === 'pending', JSON.stringify(quoteState));
+  check('and it asks nothing of the reader while it loads',
+    Boolean(quoteState) && quoteState.text === 'Reply', JSON.stringify(quoteState));
 
   fetches.length = 0;
   await pressQuote(421);

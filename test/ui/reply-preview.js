@@ -56,10 +56,27 @@ const puppeteer = require('puppeteer-core');
     const media = await load({ 900001: { name: 'Bilal', text: '', kind: 'photo', out: false } });
     assert.equal(media.text, 'photo', `a media quote says what it is: ${JSON.stringify(media)}`);
 
-    // 4. Nothing known about the quoted message keeps the honest fallback: the
-    //    quote is a way back to it, and it does not invent a line.
+    // 4. A quote whose original the page does not hold loads it in place. The
+    //    row starts neutral - no invented line, and nothing that tells the
+    //    reader to press - and then carries the name and the first line the
+    //    core answers with.
     const unknown = await load({});
-    assert.equal(unknown.text, 'Press to load the original message', `an unknown quote says so: ${JSON.stringify(unknown)}`);
+    assert.equal(unknown.name, 'Reply', `a quote with nothing known yet is neutral: ${JSON.stringify(unknown)}`);
+    assert.equal(unknown.text, '', `and invents no line: ${JSON.stringify(unknown)}`);
+    const filled = await page.evaluate(async () => {
+      await new Promise((r) => setTimeout(r, 600));
+      const el = document.querySelector('.msg[data-id="900"] .quote');
+      return {
+        name: el.querySelector('.quote-name')?.textContent,
+        text: el.querySelector('.quote-text')?.textContent,
+        pending: el.dataset.preview || '',
+        press: document.body.textContent.includes('Press to load'),
+      };
+    });
+    assert.equal(filled.name, 'Karim', `the row names the writer it fetched: ${JSON.stringify(filled)}`);
+    assert.equal(filled.text, 'the line from the message that was quoted', `and carries the first line: ${JSON.stringify(filled)}`);
+    assert.equal(filled.pending, '', 'the row is no longer waiting');
+    assert.equal(filled.press, false, 'nothing on the page tells the reader to press');
 
     // 5. Answers are keyed by chat as well as by id: a message id only means
     //    something inside its chat.
@@ -96,7 +113,8 @@ const puppeteer = require('puppeteer-core');
     });
     assert.ok(accountScoped.scopesDiffer, 'the scope carries the account');
     assert.match(accountScoped.mine, /the original line/, `this account reads its own answer: ${accountScoped.mine}`);
-    assert.match(accountScoped.theirs, /Press to load the original message/, `another account does not: ${accountScoped.theirs}`);
+    assert.doesNotMatch(accountScoped.theirs, /the original line/, `another account does not: ${accountScoped.theirs}`);
+    assert.match(accountScoped.theirs, /data-preview="pending"/, `and its quote waits for its own: ${accountScoped.theirs}`);
 
     // 7. A page that lands after the reader left its chat puts nothing into the
     //    state they are looking at - not its answers, and not its messages. The
@@ -145,7 +163,8 @@ const puppeteer = require('puppeteer-core');
       return { a, b };
     });
     assert.match(twoChannels.a, /A line/, `channel A reads its own answer: ${twoChannels.a}`);
-    assert.match(twoChannels.b, /Press to load the original message/, `channel B does not read A's: ${twoChannels.b}`);
+    assert.doesNotMatch(twoChannels.b, /A line/, `channel B does not read A's: ${twoChannels.b}`);
+    assert.match(twoChannels.b, /data-preview="pending"/, `and its quote waits for its own: ${twoChannels.b}`);
 
     // 9. A refresh that only brings new answers redraws the quotes rather than
     //    counting as no change.
@@ -161,13 +180,14 @@ const puppeteer = require('puppeteer-core');
       return { before, after, changed };
     });
     assert.equal(refreshed.changed, true, 'a new answer counts as a change, so the quote is redrawn');
-    assert.match(refreshed.before, /Press to load the original message/, `before the answer: ${refreshed.before}`);
+    assert.match(refreshed.before, /data-preview="pending"/, `before the answer the quote waits: ${refreshed.before}`);
+    assert.doesNotMatch(refreshed.before, /quote-text">[^<]/, `and carries no invented line: ${refreshed.before}`);
     assert.match(refreshed.after, /a later line/, `after the answer: ${refreshed.after}`);
 
     // 10. A newer page - the one a fresh message arrives on - carries its own
     //     answers. The reader walked down from a bounded window, so the message
     //     this one quotes is above it and unloaded: without the merge the
-    //     newest quote on screen is the one that says "Press to load".
+    //     newest quote on screen is the one that has to fetch its own line.
     const newerPage = await page.evaluate(async () => {
       const peer = state.peers['user:1'];
       state.active = peer.key;
@@ -531,6 +551,108 @@ const puppeteer = require('puppeteer-core');
     }));
     assert.equal(sharedHelper.older, true, `the older loader asks the shared helper: ${JSON.stringify(sharedHelper)}`);
     assert.equal(sharedHelper.newer, true, `and so does the newer loader: ${JSON.stringify(sharedHelper)}`);
+
+    // 12. The line a quote fetched is kept with the page's answers: a redraw
+    //     draws it without asking again, and a quote the core cannot read keeps
+    //     its neutral row instead of retrying or saying something it does not
+    //     know. One ask per quote, however many times the page redraws.
+    const asksFor = (stats, id) => stats.reply_source_asks.filter((a) => a.id === id).length;
+    const fetchedOnce = await page.evaluate(async () => {
+      const stats = () => fetch('/api/_stats').then((r) => r.json());
+      state.active = 'user:1';
+      state.replies = { ...(state.replies || {}), [replyScope('user:1')]: {} };
+      const before = (await stats()).reply_source_asks.filter((a) => a.id === '910001').length;
+      const peer = state.peers['user:1'];
+      applyHistory('user:1', {
+        messages: [
+          { peer_key: 'user:1', msg_id: 901, sender_key: 'user:1', ts: 1765000600, out: false,
+            text: 'a', media_kind: '', media_json: '', reply_to: 910001, edit_ts: 0 },
+          { peer_key: 'user:1', msg_id: 902, sender_key: 'user:1', ts: 1765000601, out: false,
+            text: 'b', media_kind: '', media_json: '', reply_to: 999999, edit_ts: 0 },
+        ],
+        peers: { 'user:1': peer },
+        replies: {},
+      }, []);
+      await new Promise((r) => setTimeout(r, 700));
+      const read = (id) => {
+        const quote = document.querySelector(`.msg[data-id="${id}"] .quote`);
+        return quote ? { name: quote.querySelector('.quote-name')?.textContent || '',
+          text: quote.querySelector('.quote-text')?.textContent || '',
+          pending: quote.dataset.preview || '' } : null;
+      };
+      const first = read(901);
+      const gone = read(902);
+      const kept = JSON.stringify(state.replies[replyScope('user:1')]?.[910001] || null);
+      const afterFirst = (await stats()).reply_source_asks.filter((a) => a.id === '910001').length;
+      renderMessages();
+      await new Promise((r) => setTimeout(r, 400));
+      const redrawn = read(901);
+      const afterRedraw = (await stats()).reply_source_asks.filter((a) => a.id === '910001').length;
+      const goneAsks = (await stats()).reply_source_asks.filter((a) => a.id === '999999').length;
+      return { before, first, gone, kept, afterFirst, redrawn, afterRedraw, goneAsks };
+    });
+    assert.equal(fetchedOnce.first.text, 'the line from the message that was quoted',
+      `the fetched line is drawn: ${JSON.stringify(fetchedOnce)}`);
+    assert.match(fetchedOnce.kept, /the line from the message that was quoted/,
+      `and kept with the page's answers: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.before, 0, `nothing asked for it before the page drew it: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.afterFirst, 1, `one ask fills it: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.redrawn.text, 'the line from the message that was quoted',
+      `a redraw draws the kept line: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.redrawn.pending, '', `and the row is not waiting again: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.afterRedraw, 1, `a redraw asks nothing more: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.gone.text, '', `a quote the core cannot read invents nothing: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.gone.pending, 'pending', `and stays neutral rather than claiming it failed: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.goneAsks, 2,
+      `a quote the core cannot read is tried twice and then left alone: ${JSON.stringify(fetchedOnce)}`);
+
+    // 13. An answer asked for before a hide does not paint the line back onto
+    //     the row the hide emptied. The reply is admitted the way a page's own
+    //     answers are, and what is drawn is what the admission kept.
+    const held = await page.evaluate(async () => {
+      const orig = api;
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      let asked = 0;
+      api = async (path, opts) => {
+        if (String(path).includes('/api/reply-source')) {
+          const res = await orig(path, opts);
+          asked += 1;
+          await gate;
+          return res;
+        }
+        return orig(path, opts);
+      };
+      state.active = 'user:1';
+      state.replies = { ...(state.replies || {}), [replyScope('user:1')]: {} };
+      state.hiddenIDs = { ...(state.hiddenIDs || {}), [replyScope('user:1')]: new Set() };
+      const peer = state.peers['user:1'];
+      applyHistory('user:1', {
+        messages: [{ peer_key: 'user:1', msg_id: 903, sender_key: 'user:1', ts: 1765000700, out: false,
+          text: 'c', media_kind: '', media_json: '', reply_to: 910002, edit_ts: 0 }],
+        peers: { 'user:1': peer },
+        replies: {},
+      }, []);
+      await new Promise((r) => setTimeout(r, 300));
+      // The hide lands while the ask is still in flight.
+      const set = new Set(state.hiddenIDs[replyScope('user:1')] || []);
+      set.add(910002);
+      state.hiddenIDs = { ...state.hiddenIDs, [replyScope('user:1')]: set };
+      release();
+      await new Promise((r) => setTimeout(r, 500));
+      api = orig;
+      const quote = document.querySelector('.msg[data-id="903"] .quote');
+      return {
+        asked,
+        text: quote?.querySelector('.quote-text')?.textContent || '',
+        pending: quote?.dataset.preview || '',
+        cached: state.replies[replyScope('user:1')]?.[910002] || null,
+      };
+    });
+    assert.ok(held.asked >= 1, `the quote was asked while the hide landed: ${JSON.stringify(held)}`);
+    assert.equal(held.text, '', `a held answer does not paint a hidden quote: ${JSON.stringify(held)}`);
+    assert.equal(held.pending, 'pending', `the row stays neutral: ${JSON.stringify(held)}`);
+    assert.equal(held.cached, null, `and the refused answer is not kept: ${JSON.stringify(held)}`);
 
     assert.deepEqual(errors, []);
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');

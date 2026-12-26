@@ -230,6 +230,9 @@ func peerFromChannel(c *tg.Channel) store.Peer {
 		Group:       c.Megagroup,
 		Creator:     c.Creator,
 		JoinRequest: c.JoinRequest,
+		// A forum runs on topics rather than one history, and the page draws a
+		// topic list for it. It is a property of the group, not of a message.
+		Forum: c.Forum,
 		// Whether this account may send here, from the rights this object
 		// carries. An object that carries none answers unknown, and unknown
 		// keeps the composer. A min object answers unknown; a complete one

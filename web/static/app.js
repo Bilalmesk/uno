@@ -318,6 +318,9 @@ const AR = {
   'Someone': 'أحدهم',
   'someone': 'شخصًا ما',
   '{count} people': '{count} أشخاص',
+  '2 people': 'شخصين',
+  '{name} and one other': '{name} وشخص آخر',
+  '{name} and 2 others': '{name} وشخصين آخرين',
   '{name} left the chat': '{name} غادر المحادثة',
   '{name} left or was removed': '{name} غادر أو أُزيل',
   '{name} joined the chat': '{name} انضم إلى المحادثة',
@@ -9233,11 +9236,16 @@ function serviceSentence(detail, m) {
   }
   if (action === 'added' && targets.length) {
     const named = targets.find(key => peerTitle(state.peers[key]));
+    const others = targets.length - 1;
+    const count = esc(String(others));
     const who = named
-      ? (targets.length > 1
-        ? format('{name} and {count} others', { name: identity(named, 'someone'), count: esc(String(targets.length - 1)) })
+      ? (others
+        ? format(others === 1 ? '{name} and one other' : others === 2 ? '{name} and 2 others' : '{name} and {count} others',
+          { name: identity(named, 'someone'), count })
         : identity(named, 'someone'))
-      : (targets.length > 1 ? format('{count} people', { count: esc(String(targets.length)) }) : esc(t('someone')));
+      : (targets.length > 1
+        ? format(targets.length === 2 ? '2 people' : '{count} people', { count: esc(String(targets.length)) })
+        : esc(t('someone')));
     return format('{actor} added {who}', { actor, who });
   }
   if (action === 'removed') {

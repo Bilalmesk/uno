@@ -1,0 +1,71 @@
+name: Exact combined quote and forum regressions
+on:
+  push:
+    branches: [proof/dot33-quote-replacement-ead33edd]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact source identity and exercise real browser
+        run: |
+          test "$(git rev-parse HEAD^)" = 'ead33edd877fad31130b016dbd13a83f145a48ef'
+          test "$(git rev-parse HEAD^^{tree})" = '67cafe215a39fabcfccedb3b1f366272fb6b7368'
+          test -z "$(git diff --name-only HEAD^ HEAD -- internal web test)"
+          test "$(git hash-object web/static/app.js)" = 'd81485a05fc87d6ff74b44cca59c27e6af737ea5'
+          test "$(git hash-object test/ui/run-all.sh)" = 1a0dd7d856c2850558f983b60fa9db78b7889eeb
+          test "$(git hash-object test/ui/stub.py)" = 9bd6c8b09649822d8092aa41b181eecd334bc943
+          test "$(git hash-object test/ui/topic-bar.js)" = 8c007ba95a14743453ec8d6dd2f84d0efe9183db
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check web/static/app.js
+          python3 test/ui/test_fixture_runner.py
+          pids=""
+          trap 'kill $pids 2>/dev/null || true' EXIT
+          start() {
+            ready="$(mktemp)"
+            UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py "$1" "$2" >"/tmp/uno-$1.log" 2>&1 &
+            pid=$!
+            pids="$pids $pid"
+            for i in $(seq 1 50); do
+              if test -s "$ready" && kill -0 "$pid"; then return; fi
+              sleep 0.2
+            done
+            cat "/tmp/uno-$1.log"
+            return 1
+          }
+          start 8901 app
+          node test/ui/reply-preview.js 'http://127.0.0.1:8901/#peer=user:1'
+          node test/ui/hide-message.js 'http://127.0.0.1:8901/#peer=user:1'
+          start 8920 app-paged
+          node test/ui/quote-jump.js 'http://127.0.0.1:8920/#peer=user:1'
+          start 8971 app-forum
+          node test/ui/topic-bar.js 'http://127.0.0.1:8971/#peer=channel:901'
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact core ownership regressions
+        run: |
+          test "$(git rev-parse HEAD^)" = 'ead33edd877fad31130b016dbd13a83f145a48ef'
+          test -z "$(git diff --name-only HEAD^ HEAD -- internal web test)"
+          test "$(git hash-object internal/store/dialog_actions.go)" = d7213aa88ee7a3f11ceae13584615a42f6756673
+          test "$(git hash-object internal/store/reply_read.go)" = a427d665445224b44abe36b9e29ebb0861c20e1c
+          test "$(git hash-object internal/tg/replysource_dialog_removal_test.go)" = 888173d254dcc8fc4ff09585c0219b99f7c22070
+          go test -race ./internal/tg -run 'ReplySource|ReplyReadDialogRemovalOwnership|DialogClearHistoryCallsMatchingApiAndClearsCache|DialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs' -count=1 -v
+          go test -race ./internal/store -run 'ReplyRead|Dialog' -count=1

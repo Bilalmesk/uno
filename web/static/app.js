@@ -230,6 +230,16 @@ const AR = {
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
   'Keyboard shortcuts': 'اختصارات لوحة المفاتيح',
+  'Send key': 'مفتاح الإرسال',
+  'Enter sends': 'Enter للإرسال',
+  'Ctrl+Enter sends': 'Ctrl+Enter للإرسال',
+  'Send (Ctrl+Enter)': 'إرسال (Ctrl+Enter)',
+  'Choose send key': 'اختر مفتاح الإرسال',
+  'Send button': 'زر الإرسال',
+  'Send key could not be read. Choose a key or use the Send button.': 'تعذرت قراءة مفتاح الإرسال. اختر مفتاحًا أو استخدم زر الإرسال.',
+  'Send key could not be saved. The previous choice is unchanged.': 'تعذر حفظ مفتاح الإرسال. لم يتغير الاختيار السابق.',
+  'Send key could not be saved. Use the Send button or try again.': 'تعذر حفظ مفتاح الإرسال. استخدم زر الإرسال أو حاول مجددًا.',
+  'or': 'أو',
   'Shortcuts available in Uno.': 'الاختصارات المتاحة في أونو.',
   'More shortcuts below': 'مزيد من الاختصارات أدناه',
   'These are the keys Uno answers to today. Each one is what the app actually does, not a plan.': 'هذه هي المفاتيح التي يستجيب لها أونو اليوم. كل واحد منها هو ما يفعله التطبيق فعلاً، لا خطة.',
@@ -13128,6 +13138,53 @@ async function finishVoice(send) {
   $('#composer').focus();
 }
 
+// The keyboard promise is cached for this document and profile. A confirmed
+// choice must not flip to plain Enter because storage becomes inaccessible;
+// an unread preference is unknown, so neither shortcut can send until chosen.
+let composerSendPreference = {key:null, mode:null, error:''};
+function composerSendMode() {
+  const key = profileKey('uno-composer-send-key');
+  if (composerSendPreference.key !== key) {
+    let mode = null, error = '';
+    try { mode = localStorage.getItem(key) === 'ctrl-enter' ? 'ctrl-enter' : 'enter'; }
+    catch (e) { error = 'Send key could not be read. Choose a key or use the Send button.'; }
+    composerSendPreference = {key, mode, error};
+  }
+  return composerSendPreference.mode;
+}
+
+function setComposerSendMode(value) {
+  composerSendMode(); // establish the current profile's previous choice
+  if (accountView.changing || !['enter','ctrl-enter'].includes(value)) return;
+  try {
+    localStorage.setItem(composerSendPreference.key, value);
+    composerSendPreference.mode = value;
+    composerSendPreference.error = '';
+  } catch (e) {
+    composerSendPreference.error = composerSendPreference.mode === null
+      ? 'Send key could not be saved. Use the Send button or try again.'
+      : 'Send key could not be saved. The previous choice is unchanged.';
+  }
+}
+
+function paintComposerSendPreference() {
+  const mode = composerSendMode();
+  $('#composer-send-key').value = mode || '';
+  const note = $('#composer-send-key-status');
+  note.textContent = composerSendPreference.error ? t(composerSendPreference.error) : '';
+  note.hidden = !composerSendPreference.error;
+  const key = text => Object.assign(document.createElement('kbd'), {textContent:text});
+  const send = $('#shortcut-send-keys'), newline = $('#shortcut-newline-keys');
+  if (mode === 'enter') {
+    send.replaceChildren(key('Enter'));
+    newline.replaceChildren(key('Shift'), ' + ', key('Enter'));
+  } else {
+    if (mode === 'ctrl-enter') send.replaceChildren(key('Ctrl'), ' + ', key('Enter'));
+    else send.textContent = t('Send button');
+    newline.replaceChildren(key('Enter'), ' ' + t('or') + ' ', key('Shift'), ' + ', key('Enter'));
+  }
+}
+
 // updateComposerCount shows the quiet counter only near the limit and marks
 // the overflow state the Send handler also refuses.
 function updateComposerCount() {
@@ -13141,7 +13198,9 @@ function updateComposerCount() {
   count.textContent = `${units.toLocaleString(dateLocale())} / ${MESSAGE_UNIT_LIMIT.toLocaleString(dateLocale())}`;
   const send = $('#btn-send');
   if (send) {
-    send.title = over ? t('Message is too long') : t('Send (Enter)');
+    const mode = composerSendMode();
+    send.title = over ? t('Message is too long') : t(mode === null ? 'Send message' :
+      mode === 'ctrl-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)');
   }
   // The row owns the disabled state: it knows both the length limit and whether
   // there is anything to send.
@@ -21243,6 +21302,13 @@ function bindApp() {
     composer.focus();
   });
   composer.addEventListener('blur', closeShortcode);
+  paintComposerSendPreference();
+  $('#composer-send-key').addEventListener('change', event => {
+    setComposerSendMode(event.target.value);
+    paintComposerSendPreference();
+    updateComposerCount();
+    updateShortcutOverflow();
+  });
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
     // The four formatting shortcuts. They come before anything else so a
@@ -21280,9 +21346,13 @@ function bindApp() {
         return;
       }
     }
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.altKey || e.metaKey || e.getModifierState('AltGraph')) return;
+    const mode = composerSendMode();
+    // Plain Enter inserts a line in the alternate or unread mode. Modified
+    // Enter never sends unless it is the explicitly selected Ctrl+Enter chord.
+    if (mode !== 'enter' && !e.ctrlKey) return;
     e.preventDefault();
-    if (!e.repeat) sendMessage();
+    if (mode !== null && !e.repeat && e.ctrlKey === (mode === 'ctrl-enter')) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
   installVoiceCapture();

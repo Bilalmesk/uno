@@ -28,6 +28,16 @@ import (
 )
 
 // MediaInfo is everything needed to fetch one attachment later.
+// ServiceInfo is what a service message's sentence needs beyond its kind: who
+// it named, and how the person arrived. Every field is optional, because most
+// actions carry none of them and the page falls back to the kind's own words.
+type ServiceInfo struct {
+	Action  string   `json:"action,omitempty"`
+	Via     string   `json:"via,omitempty"`
+	Targets []string `json:"targets,omitempty"`
+	Pinned  int64    `json:"pinned,omitempty"`
+}
+
 type MediaInfo struct {
 	Kind       string `json:"kind"`
 	PhotoID    int64  `json:"photo_id,omitempty"`
@@ -69,6 +79,11 @@ type MediaInfo struct {
 	// and must not be drawn as if it were: the page shows a quiet loading state
 	// that the real preview replaces.
 	Pending bool `json:"pending,omitempty"`
+	// Service is the detail behind a service message's kind. A token cannot say
+	// "Ali added Bob and 3 others" or "Sara joined by link": those sentences are
+	// names, and the names have to come from the action rather than from the
+	// row's sender, which is the person who did it and not the people it names.
+	Service *ServiceInfo `json:"service,omitempty"`
 	// Alt, Free and TextColor are the custom emoji document's own facts: the
 	// emoji the entity wraps, whether a non-premium account may send it, and
 	// whether it should take the colour of the text around it.
@@ -996,6 +1011,47 @@ func serviceName(a tg.MessageActionClass) string {
 // was picked up, why it ended and whether it was a video call. Flattening all
 // of that into "a call started here" throws away the only thing the message
 // has to say.
+// serviceInfo names the people an action names, so the page can write a
+// sentence instead of drawing a token. It answers nil when the action has no
+// names of its own, which is most of them: the caller then keeps the token.
+func serviceInfo(a tg.MessageActionClass) *ServiceInfo {
+	switch v := a.(type) {
+	case *tg.MessageActionChatAddUser:
+		if v == nil || len(v.Users) == 0 {
+			return nil
+		}
+		out := &ServiceInfo{Action: "added"}
+		for _, id := range v.Users {
+			if key, ok := PeerKey(&tg.PeerUser{UserID: id}); ok {
+				out.Targets = append(out.Targets, key)
+			}
+		}
+		if len(out.Targets) == 0 {
+			return nil
+		}
+		return out
+	case *tg.MessageActionChatJoinedByLink:
+		return &ServiceInfo{Action: "joined", Via: "link"}
+	case *tg.MessageActionChatJoinedByRequest:
+		return &ServiceInfo{Action: "joined", Via: "request"}
+	case *tg.MessageActionChatDeleteUser:
+		if v == nil {
+			return nil
+		}
+		key, ok := PeerKey(&tg.PeerUser{UserID: v.UserID})
+		if !ok {
+			return nil
+		}
+		return &ServiceInfo{Action: "removed", Targets: []string{key}}
+	case *tg.MessageActionPinMessage:
+		if v == nil {
+			return nil
+		}
+		return &ServiceInfo{Action: "pinned", Pinned: int64(v.MsgID)}
+	}
+	return nil
+}
+
 func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 	sm := store.Message{
 		PeerKey: peerKey,
@@ -1013,6 +1069,9 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 	}
 	name := serviceName(msg.Action)
 	info := MediaInfo{Kind: "service", Name: name}
+	if detail := serviceInfo(msg.Action); detail != nil {
+		info.Service = detail
+	}
 	if call, ok := msg.Action.(*tg.MessageActionPhoneCall); ok {
 		info.CallDirection = callDirection(msg.Out)
 		info.CallReason = callReason(call)

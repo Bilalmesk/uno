@@ -9176,8 +9176,43 @@ function serviceLineHTML(m) {
       : '';
     return `<div class="service-line call-line${callAttention(info) ? ' call-attention' : ''}"><span dir="auto">${esc(callSentence(info))}${length}</span></div>`;
   }
+  // An action that names people gets a sentence with their names in it. The
+  // token is still the fallback for an action that names nobody, or for a row
+  // cached before the core started sending the detail.
+  const sentence = serviceSentence(info.service, m);
+  if (sentence) return `<div class="service-line"><span dir="auto">${esc(sentence)}</span></div>`;
   const label = t(Object.hasOwn(SERVICE_LABELS, info.name) ? SERVICE_LABELS[info.name] : 'A service message.');
   return `<div class="service-line"><span dir="auto">${esc(label)}</span></div>`;
+}
+
+// "Someone joined the chat" is what a log line says. A person reading a group
+// wants to know who, how they arrived, and who did it - so the action's own
+// names are written into the sentence, and the row's sender is the actor, not
+// the person the action names.
+function serviceSentence(detail, m) {
+  if (!detail || typeof detail !== 'object') return '';
+  const action = typeof detail.action === 'string' ? detail.action : '';
+  const actorKey = typeof m?.sender_key === 'string' ? m.sender_key : '';
+  const actor = peerTitle(state.peers[actorKey]) || t('Someone');
+  const targets = Array.isArray(detail.targets)
+    ? detail.targets.map((key) => peerTitle(state.peers[key])).filter(Boolean)
+    : [];
+  if (action === 'joined') {
+    if (detail.via === 'link') return t('{name} joined by link').replace('{name}', actor);
+    if (detail.via === 'request') return t('{name} joined by request').replace('{name}', actor);
+    return t('{name} joined the chat').replace('{name}', actor);
+  }
+  if (action === 'added' && targets.length) {
+    const who = targets.length > 1
+      ? t('{name} and {count} others').replace('{name}', targets[0]).replace('{count}', String(targets.length - 1))
+      : targets[0];
+    return t('{actor} added {who}').replace('{actor}', actor).replace('{who}', who);
+  }
+  if (action === 'removed' && targets.length) {
+    return t('{actor} removed {who}').replace('{actor}', actor).replace('{who}', targets[0]);
+  }
+  if (action === 'pinned') return t('{name} pinned a message').replace('{name}', actor);
+  return '';
 }
 
 function serviceCardHTML(name) {

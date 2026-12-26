@@ -11187,6 +11187,11 @@ function prependWindow(from, to) {
     state.msgCtx = ctx;
   }
   trimBottom(box);
+  // A prepend changes what the list holds, so the state the list-level rules
+  // read has to be re-derived here too: loading older messages into a page that
+  // was showing the empty state otherwise leaves that marker set and the
+  // composer hidden. Same rule as the append path.
+  paintMessageListState();
   paintOlderHistoryControl();
   restoreMessageAnchor(box, anchors);
 }

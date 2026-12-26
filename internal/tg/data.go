@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gotd/td/telegram"
@@ -1203,6 +1204,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			DC:         ph.DCID,
 		}
 		previewArea := 0
+		// The smallest size that still covers a row, for the photos Telegram
+		// returns with nothing inside a 320 box: without it, fileLocation fell
+		// back to the largest size and a row decoded the full photograph.
+		coverKind, coverArea := "", 0
 		for _, size := range ph.Sizes {
 			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
 				info.MiniThumb = stripped.Bytes
@@ -1214,11 +1219,26 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			if w*h > info.W*info.H {
 				info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
 			}
-			// Prefer the largest preview bounded by 320px. If none
-			// exists, fileLocation uses the known full-size variant.
+			// Prefer the largest preview bounded by 320px, which is cheap and
+			// sharp enough at a row's width.
 			if w <= 320 && h <= 320 && w*h > previewArea {
 				info.PreviewType, previewArea = kind, w*h
 			}
+			if w >= rowPreviewWidth && (coverKind == "" || w*h < coverArea) {
+				coverKind, coverArea = kind, w*h
+			}
+		}
+		if info.PreviewType == "" {
+			info.PreviewType = coverKind
+		}
+		// A photo is counted, not logged: a line per photo is two hundred lines
+		// in a channel with two hundred photographs, and this runs all day in
+		// someone's window. The counters answer the question the line was added
+		// for - how many photos arrive with no size inside a 320 box - and a
+		// normal session prints nothing at all.
+		previewW, previewH, previewBytes := photoPreviewSize(ph.Sizes, info.PreviewType)
+		if line, due := photoSizes.observe(info.W, info.H, previewW, previewH, previewBytes, info.PreviewType != ""); due {
+			log.Print(line)
 		}
 		return "photo", info
 
@@ -1421,6 +1441,72 @@ func unsupportedMediaName(media tg.MessageMediaClass) string {
 		return "videostream"
 	}
 	return ""
+}
+
+// rowPreviewWidth is the widest a photo row draws a picture at, so a preview
+// narrower than this is a preview the row would have to upscale. It is the
+// number the fallback in the photo branch measures against.
+const rowPreviewWidth = 420
+
+// photoSizeCounters answers one question about what Telegram sends: how many
+// photographs arrive with no size inside a 320 box, which is the path where a
+// row used to be handed the whole picture. It counts every photo and prints one
+// line every photoStatsEvery, so the answer exists without the log filling up.
+type photoSizeCounters struct {
+	mu          sync.Mutex
+	photos      int
+	withPreview int
+	noPreview   int
+	fullW       int
+	fullH       int
+	previewW    int
+	previewH    int
+	previewByte int64
+}
+
+// photoStatsEvery is how many photos pass between summary lines. Two hundred is
+// a channel's worth: rare enough that an ordinary session logs nothing, and
+// soon enough that a long scroll through photographs answers the question.
+const photoStatsEvery = 200
+
+var photoSizes photoSizeCounters
+
+// observe counts one photo and says whether a summary is due. The line carries
+// numbers only - counts and dimensions - because a string here could carry
+// anything, and the rule that keeps content out of the log refuses one.
+func (c *photoSizeCounters) observe(fullW, fullH, previewW, previewH int, previewBytes int64, found bool) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.photos++
+	if found {
+		c.withPreview++
+		c.previewW, c.previewH, c.previewByte = previewW, previewH, previewBytes
+	} else {
+		c.noPreview++
+	}
+	c.fullW, c.fullH = fullW, fullH
+	if c.photos%photoStatsEvery != 0 {
+		return "", false
+	}
+	return fmt.Sprintf("uno: photos n=%d preview=%d none=%d full=%dx%d preview=%dx%d bytes=%d",
+		c.photos, c.withPreview, c.noPreview, c.fullW, c.fullH, c.previewW, c.previewH, c.previewByte), true
+}
+
+// photoPreviewSize answers the dimensions and byte count of the size a preview
+// will use, and zeroes when there is none. It exists so the log line carries
+// numbers rather than a formatted list: the rule that keeps content out of the
+// log refuses a string, and dimensions are what the count needs anyway.
+func photoPreviewSize(sizes []tg.PhotoSizeClass, previewType string) (w, h int, bytes int64) {
+	if previewType == "" {
+		return 0, 0, 0
+	}
+	for _, size := range sizes {
+		kind, sw, sh, sbytes := downloadedPhotoSize(size)
+		if kind == previewType {
+			return sw, sh, sbytes
+		}
+	}
+	return 0, 0, 0
 }
 
 func downloadedPhotoSize(size tg.PhotoSizeClass) (kind string, w, h int, bytes int64) {

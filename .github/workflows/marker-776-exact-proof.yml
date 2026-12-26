@@ -1,0 +1,61 @@
+name: Exact 776 marker survey and user transitions proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-776-exact-transitions']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact settled survey, mutation and actual user transitions
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8901 app >/tmp/marker-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/ >/dev/null && break; sleep .2; done
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse 923ad3fc6e4d1237473290c56f0aedd2a3d22b9a:web/static/app.js)"
+          test "$(git hash-object test/ui/message-markers.js)" = "$(git rev-parse 923ad3fc6e4d1237473290c56f0aedd2a3d22b9a:test/ui/message-markers.js)"
+          node test/ui/message-markers.js http://127.0.0.1:8901/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          marker="${bubble.wide || m.reply_to ? ' has-wide' : ''}"
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,''))
+          PY
+          if node test/ui/message-markers.js http://127.0.0.1:8901/ >/tmp/survey-red.log 2>&1; then cat /tmp/survey-red.log; exit 1; fi
+          cat /tmp/survey-red.log
+          grep -F 'has-wide=false but it does hold' /tmp/survey-red.log
+          git checkout 923ad3fc6e4d1237473290c56f0aedd2a3d22b9a -- web/static/app.js
+          if node test/ui/message-marker-transitions-proof.js http://127.0.0.1:8901/ >/tmp/candidate-red.log 2>&1; then cat /tmp/candidate-red.log; exit 1; fi
+          cat /tmp/candidate-red.log
+          grep -F 'ok ordinary empty presence before first send' /tmp/candidate-red.log
+          grep -F 'FAIL direct pending Send uses actual append' /tmp/candidate-red.log
+          grep -F 'ok native Start response remains positive' /tmp/candidate-red.log
+          grep -F 'FAIL real Load older uses prepend' /tmp/candidate-red.log
+          git checkout 97d2f7938ced289fc622cc14d6ccc275bd4985ad -- web/static/app.js
+          if node test/ui/message-marker-transitions-proof.js http://127.0.0.1:8901/ >/tmp/main.log 2>&1; then cat /tmp/main.log; exit 1; fi
+          cat /tmp/main.log
+          grep -F 'ok direct pending Send uses actual append' /tmp/main.log
+          grep -F 'FAIL real Load older uses prepend' /tmp/main.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          marker='  trimBottom(box);\n  paintOlderHistoryControl();\n  restoreMessageAnchor(box, anchors);\n}'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'  trimBottom(box);\n  paintMessageListState();\n  paintOlderHistoryControl();\n  restoreMessageAnchor(box, anchors);\n}'))
+          PY
+          node test/ui/message-marker-transitions-proof.js http://127.0.0.1:8901/

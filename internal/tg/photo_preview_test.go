@@ -65,10 +65,29 @@ func TestPhotoPreviewIsNeverTheLargestWhenNothingFits320(t *testing.T) {
 	}
 }
 
-// The log line carries numbers, not a formatted list: the rule that keeps
-// content out of the log refuses a string, and a size list is dimensions and
-// byte counts. This pins what the line can say, so an edit that starts printing
-// something else fails here rather than in a pasted bug report.
+// A photo is counted, not logged. This asserts the per-photo path writes
+// nothing at all: observe answers "not due" for every photo until the counter
+// reaches its interval, so an edit that starts printing per photo fails here
+// rather than in someone's daily driver.
+func TestPhotoSizesCountWithoutLoggingEachPhoto(t *testing.T) {
+	c := &photoSizeCounters{}
+	for i := 1; i < photoStatsEvery; i++ {
+		line, due := c.observe(1600, 1200, 0, 0, 0, false)
+		if due || line != "" {
+			t.Fatalf("photo %d of %d produced a line: %q", i, photoStatsEvery, line)
+		}
+	}
+	line, due := c.observe(1600, 1200, 320, 240, 4000, true)
+	if !due {
+		t.Fatalf("the %dth photo produced no summary", photoStatsEvery)
+	}
+	want := "uno: photos n=200 preview=1 none=199 full=1600x1200 preview=320x240 bytes=4000"
+	if line != want {
+		t.Fatalf("summary = %q, want %q", line, want)
+	}
+}
+
+// photoPreviewSize answers the dimensions of the size a preview will use.
 func TestPhotoPreviewSizeAnswersNumbersOnly(t *testing.T) {
 	sizes := []tg.PhotoSizeClass{
 		&tg.PhotoSize{Type: "m", W: 320, H: 240, Size: 4000},

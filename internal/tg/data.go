@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gotd/td/telegram"
@@ -1230,12 +1231,15 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		if info.PreviewType == "" {
 			info.PreviewType = coverKind
 		}
-		// Numbers only: the log rule refuses a formatted string here, and a size
-		// list is dimensions and byte counts. The type letters add nothing the
-		// count needs, and the line must never be able to carry a photograph.
+		// A photo is counted, not logged: a line per photo is two hundred lines
+		// in a channel with two hundred photographs, and this runs all day in
+		// someone's window. The counters answer the question the line was added
+		// for - how many photos arrive with no size inside a 320 box - and a
+		// normal session prints nothing at all.
 		previewW, previewH, previewBytes := photoPreviewSize(ph.Sizes, info.PreviewType)
-		log.Printf("uno: photo sizes n=%d full=%dx%d preview=%dx%d bytes=%d found=%t",
-			len(ph.Sizes), info.W, info.H, previewW, previewH, previewBytes, info.PreviewType != "")
+		if line, due := photoSizes.observe(info.W, info.H, previewW, previewH, previewBytes, info.PreviewType != ""); due {
+			log.Print(line)
+		}
 		return "photo", info
 
 	case *tg.MessageMediaDocument:
@@ -1443,6 +1447,50 @@ func unsupportedMediaName(media tg.MessageMediaClass) string {
 // narrower than this is a preview the row would have to upscale. It is the
 // number the fallback in the photo branch measures against.
 const rowPreviewWidth = 420
+
+// photoSizeCounters answers one question about what Telegram sends: how many
+// photographs arrive with no size inside a 320 box, which is the path where a
+// row used to be handed the whole picture. It counts every photo and prints one
+// line every photoStatsEvery, so the answer exists without the log filling up.
+type photoSizeCounters struct {
+	mu          sync.Mutex
+	photos      int
+	withPreview int
+	noPreview   int
+	fullW       int
+	fullH       int
+	previewW    int
+	previewH    int
+	previewByte int64
+}
+
+// photoStatsEvery is how many photos pass between summary lines. Two hundred is
+// a channel's worth: rare enough that an ordinary session logs nothing, and
+// soon enough that a long scroll through photographs answers the question.
+const photoStatsEvery = 200
+
+var photoSizes photoSizeCounters
+
+// observe counts one photo and says whether a summary is due. The line carries
+// numbers only - counts and dimensions - because a string here could carry
+// anything, and the rule that keeps content out of the log refuses one.
+func (c *photoSizeCounters) observe(fullW, fullH, previewW, previewH int, previewBytes int64, found bool) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.photos++
+	if found {
+		c.withPreview++
+		c.previewW, c.previewH, c.previewByte = previewW, previewH, previewBytes
+	} else {
+		c.noPreview++
+	}
+	c.fullW, c.fullH = fullW, fullH
+	if c.photos%photoStatsEvery != 0 {
+		return "", false
+	}
+	return fmt.Sprintf("uno: photos n=%d preview=%d none=%d full=%dx%d preview=%dx%d bytes=%d",
+		c.photos, c.withPreview, c.noPreview, c.fullW, c.fullH, c.previewW, c.previewH, c.previewByte), true
+}
 
 // photoPreviewSize answers the dimensions and byte count of the size a preview
 // will use, and zeroes when there is none. It exists so the log line carries

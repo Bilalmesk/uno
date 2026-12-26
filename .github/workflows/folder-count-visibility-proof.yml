@@ -1,0 +1,33 @@
+name: Folder count visibility proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-folder-count-visibility']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Actual folder display, accepted unread update and reset
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8901 app >/tmp/folder-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/ >/dev/null && break; sleep .2; done
+          node test/ui/folder-count.js http://127.0.0.1:8901/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          marker="  const show = !document.documentElement.hasAttribute('data-hide-folder-counts');"
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,"  const show = true;"))
+          PY
+          if node test/ui/folder-count.js http://127.0.0.1:8901/ >/tmp/folder-red.log 2>&1; then cat /tmp/folder-red.log; exit 1; fi
+          cat /tmp/folder-red.log
+          grep -F 'FAIL off hides badge text, accessible count and compact dot' /tmp/folder-red.log

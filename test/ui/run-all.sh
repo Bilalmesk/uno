@@ -767,6 +767,11 @@ start_fixture 8945 app-unread || exit 1
 run node test/ui/sparse-unread-floor.js http://127.0.0.1:8945/
 stop_fixture
 
+# Pin-step ownership across queued history and retired visits.
+start_fixture 8968 app-pins || exit 1
+run node test/ui/pin-step-ownership.js http://127.0.0.1:8968/
+stop_fixture
+
 if (( group != 0 || ${#groups[@]} == 0 )); then
   echo "incomplete or empty harness plan" >&2
   exit 1

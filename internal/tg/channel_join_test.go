@@ -16,6 +16,7 @@ import (
 
 func TestPublicChannelJoinPendingIsExactAndNotReplayed(t *testing.T) {
 	m := dialogPageManager(t)
+	m.runContext = t.Context()
 	m.state, m.self = StateReady, &Self{ID: 2}
 	for _, id := range []int64{51, 52} {
 		if err := m.st.UpsertPeer(store.Peer{Key: fmt.Sprintf("channel:%d", id), Kind: store.KindChannel, ID: id, AccessHash: id + 100, Title: "Fixture channel"}); err != nil {
@@ -97,10 +98,12 @@ func TestPublicChannelJoinPendingIsExactAndNotReplayed(t *testing.T) {
 	reply = &tg.MessagesChatInviteJoinResultOk{Updates: &tg.UpdatesTooLong{}}
 	duringRefresh = func() {
 		if status, err := m.JoinChannel(t.Context(), "channel:51"); status != "" || err == nil {
-			t.Fatalf("duplicate Join was allowed while refreshing confirmed dialogs: %q %v", status, err)
+			t.Errorf("duplicate Join was allowed while refreshing confirmed dialogs: %q %v", status, err)
 		}
 	}
-	if status, err := m.JoinChannel(t.Context(), "channel:51"); status != channelJoined || err != nil ||
+	status, err := m.JoinChannel(t.Context(), "channel:51")
+	m.background.Wait()
+	if status != channelJoined || err != nil ||
 		m.ChannelJoinPending("channel:51") || refreshes == 0 || calls != 7 {
 		t.Fatalf("confirmed membership not distinguished: %q %v, %d joins, %d refreshes", status, err, calls, refreshes)
 	}
@@ -167,6 +170,7 @@ func TestPublicChannelJoinEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := dialogPageManager(t)
+			m.runContext = t.Context()
 			m.state, m.self = StateReady, &Self{ID: 2}
 			const key = "channel:61"
 			if err := m.st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 61, AccessHash: 161, Title: "Approval only"}); err != nil {
@@ -216,6 +220,7 @@ func TestPublicChannelJoinEvidence(t *testing.T) {
 				}),
 			}})
 			status, err := m.JoinChannel(t.Context(), key)
+			m.background.Wait()
 			if status != tc.want || tc.reason != "" && (err == nil || err.Error() != tc.reason) || tc.reason == "" && err != nil {
 				t.Fatalf("got %q, %v; want %q, %q", status, err, tc.want, tc.reason)
 			}

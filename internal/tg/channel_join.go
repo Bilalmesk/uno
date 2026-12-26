@@ -5,11 +5,13 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
+	"uno/internal/diag"
 	"uno/internal/store"
 )
 
@@ -96,7 +98,7 @@ func joinedSelf(ctx context.Context, session *channelJoinSession, channel *tg.In
 
 func (m *Manager) channelJoinCurrent(s *channelJoinSession) bool {
 	return s != nil && m.client == s.client && m.self != nil && m.self.ID == s.selfID &&
-		m.state == StateReady && m.logoutCleanup == 0
+		m.state == StateReady && m.logoutCleanup == 0 && (m.runContext == nil || m.runContext.Err() == nil)
 }
 
 // ChannelJoinPreview reports an acknowledged request or an unresolved join
@@ -235,21 +237,66 @@ func (m *Manager) JoinChannel(ctx context.Context, peerKey string) (ChannelJoinS
 		m.mu.Unlock()
 		return "", ErrJoinUnconfirmed
 	}
+	// Membership is now proven for this session. Make the cached peer visible
+	// to the UI's immediate /api/dialogs read without inventing a message,
+	// unread count or read cursor. A cache failure cannot undo a Telegram join.
+	if err := m.st.TouchDialog(peerKey, 0, time.Now().Unix(), 0); err != nil {
+		diag.LogError("uno: could not cache the joined channel", err)
+	}
+	run := m.runContext
+	if run == nil || run.Err() != nil {
+		delete(session.peers, peerKey)
+		m.mu.Unlock()
+		return channelJoined, nil
+	}
+	// Register before unlocking so a retiring manager drains this work. Take
+	// the snapshot now so a later local change wins even if the RPC starts late.
+	snapshot := m.st.BeginDialogSnapshot()
+	m.background.Add(1)
 	m.mu.Unlock()
+	target := &tg.InputDialogPeer{Peer: &tg.InputPeerChannel{ChannelID: peer.ID, AccessHash: peer.AccessHash}}
+	go m.refreshJoinedChannel(run, session, peerKey, target, snapshot)
+	return channelJoined, nil
+}
+
+// Reconcile just the joined channel. The HTTP request ends as soon as
+// membership is verified, so this lookup belongs to the account's run.
+func (m *Manager) refreshJoinedChannel(run context.Context, session *channelJoinSession, key string, target *tg.InputDialogPeer, snapshot store.DialogSnapshotToken) {
+	defer m.background.Done()
+	defer m.st.EndDialogSnapshot(snapshot)
 	defer func() {
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		delete(session.peers, peerKey)
+		delete(session.peers, key)
+		m.mu.Unlock()
 	}()
-	// A failed dialog refresh must not turn membership into a join retry.
-	if err := m.SyncDialogs(ctx); err == nil && m.hub != nil {
-		m.hub.Publish(Event{Type: "dialogs"})
+	ctx, cancel := context.WithTimeout(run, 15*time.Second)
+	defer cancel()
+	current := func() bool {
+		return ctx.Err() == nil && m.runContext == run && m.channelJoin == session && m.channelJoinCurrent(session)
+	}
+	if !m.gate.Wait(func() bool { return ctx.Err() != nil }) {
+		return
 	}
 	m.mu.Lock()
-	current = m.channelJoin == session && m.channelJoinCurrent(session)
+	active := current()
 	m.mu.Unlock()
-	if !current || ctx.Err() != nil {
-		return "", errChannelJoin
+	if !active {
+		return
 	}
-	return channelJoined, nil
+	d, err := exactActionDialog(ctx, session.client.API(), target, key)
+	if err != nil {
+		if wait, ok := tgerr.AsFloodWait(err); ok && ctx.Err() == nil {
+			m.gate.Note(wait, "dialogs flood wait")
+		}
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !current() {
+		return
+	}
+	if err := m.st.UpsertDialogSnapshot(snapshot, dialogFromTelegram(key, d, 0)); err != nil {
+		return
+	}
+	m.publishDialogRefresh()
 }

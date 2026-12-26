@@ -73,6 +73,16 @@ const puppeteer = require('puppeteer-core');
       // own and the keyboard lands on the player's own play button. A native
       // control bar here would be a second transport beside the one in the
       // bubble, which is what the player replaced.
+      // Duration arrives at loadedmetadata while the player can still be
+      // paused. The quick-start path calls play only after canplay. Wait for
+      // the actual playing state and the resulting label, not merely metadata.
+      // A refused or absent play still fails this bounded wait.
+      const playingLabel = lang === 'ar' ? 'إيقاف مؤقت' : 'Pause';
+      await page.waitForFunction((sel, label) => {
+        const audio = document.querySelector(sel+' audio');
+        return audio && !audio.paused && audio.readyState >= 2 &&
+          document.querySelector(sel+' .audio-toggle')?.getAttribute('aria-label') === label;
+      }, { timeout: 8000 }, row(41), playingLabel);
       assert.deepEqual(await page.evaluate(sel => {
         const audio = document.querySelector(sel+' audio');
         const toggle = document.querySelector(sel+' .audio-toggle');

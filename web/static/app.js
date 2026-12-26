@@ -1396,6 +1396,80 @@ function avatarHTML(key, title, cls = '') {
 const mediaCache = new Map();
 const mediaQueue = [];
 let mediaRequests = 0;
+// Each inline animation URL belongs to its cache entry and its attached
+// players. Normal row removal visits only the removed subtree, not all
+// cached or mounted animations. A retired session invalidates every owner.
+let inlineAnimationGeneration = 0;
+const animationEntries = new Set();
+const animationOwnerEntry = new WeakMap();
+let animationObserverBound = false;
+const animationRemovalObserver = new MutationObserver(records => {
+  for (const record of records) for (const node of record.removedNodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches('video[data-media]') && !node.isConnected) releaseAnimationOwner(node);
+    for (const video of node.querySelectorAll('video[data-media]')) {
+      if (!video.isConnected) releaseAnimationOwner(video);
+    }
+  }
+});
+function animationSessionCurrent(entry) {
+  return !entry.animationRetired && entry.animationGeneration === inlineAnimationGeneration &&
+    entry.animationAccount === signedInAccount() && entry.animationScope === chatMenuScope();
+}
+function animationHasOwner(entry) {
+  return animationSessionCurrent(entry) && [...entry.animationOwners.values()].some(current => current());
+}
+function finishAnimationEntry(entry) {
+  if (!entry.animationOwners || mediaCache.get(entry.key) === entry || entry.animationOwners.size) return;
+  if (entry.blobURL) { URL.revokeObjectURL(entry.blobURL); entry.blobURL = ''; }
+  if (entry.until || entry.animationRetired) animationEntries.delete(entry);
+}
+function evictMediaEntry(key, entry) {
+  if (mediaCache.get(key) === entry) mediaCache.delete(key);
+  finishAnimationEntry(entry);
+}
+function releaseAnimationOwner(video) {
+  const entry = animationOwnerEntry.get(video);
+  if (!entry) return;
+  animationOwnerEntry.delete(video);
+  entry.animationOwners.delete(video);
+  if (entry.blobURL && video.getAttribute('src') === entry.blobURL) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  finishAnimationEntry(entry);
+}
+function trackAnimationOwner(entry, animation) {
+  if (animationOwnerEntry.get(animation.video) !== entry) releaseAnimationOwner(animation.video);
+  animationOwnerEntry.set(animation.video, entry);
+  entry.animationOwners.set(animation.video, animation.current);
+  animationEntries.add(entry);
+  if (!animationObserverBound) {
+    animationObserverBound = true;
+    animationRemovalObserver.observe($('#messages'), {childList:true,subtree:true});
+  }
+}
+function retireInlineAnimationMedia() {
+  ++inlineAnimationGeneration;
+  animChoices.clear();
+  // A ready-to-ready state switch can leave old rows mounted until refreshed.
+  // They must not become eligible to fetch or paint the new account's bytes.
+  for (const card of $$('#messages .inline-anim')) {
+    card.dataset.animationRetired = '1';
+    const bar = $('.inline-anim-controls', card);
+    if (bar) bar.hidden = true;
+  }
+  for (const entry of animationEntries) {
+    entry.animationRetired = true;
+    evictMediaEntry(entry.key, entry);
+    for (const video of entry.animationOwners.keys()) {
+      video.hidden = true;
+      releaseAnimationOwner(video);
+    }
+    finishAnimationEntry(entry);
+  }
+}
 // Longer than the core's own 120 seconds, so a real 404 wins the race and a slow
 // download on a bad connection still finishes. This is the backstop for a reply
 // that never comes at all, not a download timeout.
@@ -1410,8 +1484,9 @@ const MEDIA_DECODE_MS = Number(globalThis.__unoMediaDecodeMs) > 0 ? Number(globa
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, key, entry, resolve } = mediaQueue.shift();
-    if (entry.startAllowed && !entry.startAllowed()) {
-      if (mediaCache.get(key) === entry) mediaCache.delete(key);
+    if (entry.animationOwners ? (accountView.changing || !animationHasOwner(entry)) : (entry.startAllowed && !entry.startAllowed())) {
+      entry.until = Date.now();
+      evictMediaEntry(key, entry);
       resolve('');
       continue;
     }
@@ -1420,6 +1495,7 @@ function drainMediaQueue() {
     (async () => {
       const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';
+      if (entry.animationOwners && !animationHasOwner(entry)) return '';
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
       // A gif and a video sticker arrive as video, so the queue hands back the
       // bytes for those as well. There is nothing to decode here: the element
@@ -1433,6 +1509,11 @@ function drainMediaQueue() {
         const binary = atob(reply.data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        if (entry.animationOwners) {
+          if (!animationHasOwner(entry)) return '';
+          entry.blobURL = URL.createObjectURL(new Blob([bytes], { type: mime }));
+          return entry.blobURL;
+        }
         return URL.createObjectURL(new Blob([bytes], { type: mime }));
       }
       const src = `data:${mime};base64,${reply.data}`;
@@ -1447,10 +1528,14 @@ function drainMediaQueue() {
       // Do not permanently cache a failure, but avoid hammering the pipe if
       // the same chat is redrawn. An explicit retry bypasses the cooldown.
       entry.until = src ? Infinity : Date.now() + 10000;
+      if (entry.animationOwners && (accountView.changing || !animationHasOwner(entry))) {
+        evictMediaEntry(key, entry);
+        src = '';
+      }
       resolve(src);
       for (const [key, candidate] of mediaCache) {
         if (mediaCache.size <= 48) break;
-        if (candidate.until) mediaCache.delete(key);
+        if (candidate.until) evictMediaEntry(key, candidate);
       }
     }).finally(() => {
       mediaRequests--;
@@ -1459,14 +1544,23 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null, scope = '') {
-  const key = scope ? `${scope}\n${path}` : path;
+function mediaSrc(path, retry = false, startAllowed = null, scope = '', animation = null) {
+  const key = animation ? `animation:${animation.generation}:${scope}:${animation.account}\n${path}` : scope ? `${scope}\n${path}` : path;
   const old = mediaCache.get(key);
-  if (old && (!old.startAllowed || old.startAllowed()) &&
+  if (old && (old.animationOwners ? animationSessionCurrent(old) : (!old.startAllowed || old.startAllowed())) &&
       (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+    if (animation) trackAnimationOwner(old, animation);
     return old.promise;
   }
-  const entry = { until: 0, startAllowed, scope };
+  if (old) evictMediaEntry(key, old);
+  const entry = { until: 0, startAllowed, scope, key };
+  if (animation) {
+    entry.animationOwners = new Map();
+    entry.animationGeneration = animation.generation;
+    entry.animationAccount = animation.account;
+    entry.animationScope = scope;
+    trackAnimationOwner(entry, animation);
+  }
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, key, entry, resolve });
     else mediaQueue.push({ path, key, entry, resolve });
@@ -1490,21 +1584,28 @@ async function showInlineImage(card, retry = false) {
     return;
   }
   const photo = card.classList.contains('shot');
-  const scope = photo ? chatMenuScope() : '';
-  const current = () => card.isConnected && (!photo ||
+  const video = $('video[data-media]', card);
+  const scope = photo || video ? chatMenuScope() : '';
+  const account = signedInAccount();
+  const generation = inlineAnimationGeneration;
+  const animationCurrent = () => card.isConnected && video?.isConnected &&
+    !card.dataset.animationRetired && scope && account && scope === chatMenuScope() &&
+    account === signedInAccount() && generation === inlineAnimationGeneration;
+  const current = () => video ? animationCurrent() : card.isConnected && (!photo ||
     (scope && !accountView.changing && scope === chatMenuScope()));
-  if (!current()) return;
+  if (!current() || (video && accountView.changing)) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
   const status = $('.inline-preview-status', card);
   const button = $('[data-retry-media]', card);
   if (status) status.textContent = t('Loading preview…');
   if (button) button.hidden = true;
-  const video = $('video[data-media]', card);
   const media = video || image;
-  const src = await mediaSrc(media.dataset.media, retry, photo ? current : null, scope);
+  const animation = video ? { video, current: animationCurrent, account, generation } : null;
+  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
   if (!current()) return;
-  if (!src) {
+  if (!src || (video && accountView.changing)) {
+    if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
     if (status) status.textContent = t('Preview unavailable');
     if (button) button.hidden = false;
@@ -1554,7 +1655,15 @@ function animControls(card, video) {
     if (remembered.rate) video.playbackRate = remembered.rate;
     if (remembered.paused) video.pause?.();
   }
-  const remember = () => animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  const generation = inlineAnimationGeneration;
+  const remember = () => {
+    // Releasing a detached player pauses it and resets the element's rate.
+    // Those teardown events are not a reader choice, nor can a retired
+    // session seed preferences into a fresh same-ID session.
+    if (!card.isConnected || !video.isConnected || card.dataset.animationRetired ||
+        generation !== inlineAnimationGeneration || !animationOwnerEntry.has(video)) return;
+    animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  };
   const paint = () => {
     const paused = video.paused;
     if (toggle) {
@@ -1917,6 +2026,9 @@ function requestError(message, body, status) {
   if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
     err.retryAfter = body.retry_after;
   }
+  // Only the send route interprets this field. Keep an invalid explicit
+  // scope distinguishable from an older 429 without the field.
+  if (body && Object.hasOwn(body, 'wait_scope')) err.waitScope = body.wait_scope;
   return err;
 }
 
@@ -12194,7 +12306,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     }).catch(() => { /* The normal history request can still succeed. */ });
 
   try {
-    const data = await api('/api/messages?' + params);
+    let data = await api('/api/messages?' + params);
     if (!current()) return false;
     allowPreview = false;
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
@@ -12204,8 +12316,42 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // Only the live refill can establish a gap. A nearby cached row alone
     // says nothing about which posts are missing between it and the cursor.
     const anchor = telegramCursor(data?.unread_anchor);
-    if (jumpView && anchor > jumpView.post &&
-        data.messages?.some(m => m.peer_key === key && m.msg_id === anchor)) {
+    const sparseLanding = jumpView && anchor > jumpView.post &&
+      data.messages?.some(m => m.peer_key === key && m.msg_id === anchor);
+    if (channelHistory && jumpView) {
+      // The load/session guard above still owns this visit. A read confirmed
+      // while its refill was in flight - or a newer marker in the refill
+      // itself - must not be replaced by an older window's cursor.
+      const dialog = state.dialogs.find(d => d.peer.key === key)?.dialog;
+      const dialogFloor = telegramCursor(dialog?.read_inbox);
+      const replyFloor = telegramCursor(data.read_inbox);
+      const replyKnown = (data.read_inbox_known === true && (data.read_inbox === 0 || replyFloor > 0)) ||
+        (data.read_inbox_known == null && replyFloor > 0);
+      const floor = Math.max(dialogFloor, state.readInboxKnown ? telegramCursor(state.readInbox) : 0,
+        replyKnown ? replyFloor : 0);
+      const known = floor > 0 || state.readInboxKnown || replyKnown;
+      if (known) {
+        // Only a confirmed marker advances the dialog cursor; this answer
+        // has no unread count. Retry must use the newer floor, not the old
+        // request, and the badge must keep its last confirmed count.
+        if (dialog && floor > dialogFloor) applyDialogMeta({ peer_key: key, read_inbox: floor });
+        data = { ...data, read_inbox: floor, read_inbox_known: true };
+      }
+      const landing = sparseLanding ? anchor : jumpView.post;
+      // A verified sparse refill proves a gap from the original request to
+      // its anchor, so an advanced floor still inside that gap can use it.
+      // A contradictory same-peer row in the gap cannot prove that absence.
+      const disputedGap = sparseLanding && data.messages.some(m => m.peer_key === key &&
+        telegramCursor(m.msg_id) >= jumpView.post && m.msg_id < anchor);
+      if (disputedGap || (known && landing <= floor)) {
+        if (known) {
+          state.readInbox = floor;
+          state.readInboxKnown = true;
+        }
+        return showUnresolvedUnread();
+      }
+    }
+    if (sparseLanding) {
       aroundID = anchor;
       jumpView.post = anchor;
       state.searchTarget = anchor;
@@ -13185,35 +13331,60 @@ function composerHasContent() {
 // carries that wait: it counts down, says how long is left, and comes back on
 // its own. A failure that only marks the row leaves the next press to fail the
 // same way and never says how long, which is what slow mode looked like.
-// A wait belongs to one account and one chat. Two chats can be waiting at once
-// and neither may overwrite the other, and a wait an account was given does not
-// follow the person into another account - the same peer key means a different
-// chat there.
+// Telegram names either an account-wide flood/manager wait or a peer's
+// slow-mode wait. Both can overlap; the longer remaining hold wins. The
+// document's session generation retires old replies even on same-ID sign-in.
 const sendWaits = new Map();
 let sendWaitTimer = 0;
+let sendWaitGeneration = 0;
 
-function sendWaitKey(peer, account = signedInAccount()) {
-  return `${account || ''}|${typeof peer === 'string' ? peer : ''}`;
+function retireSendWaits() {
+  ++sendWaitGeneration;
+  sendWaits.clear();
+  if (sendWaitTimer) clearInterval(sendWaitTimer);
+  sendWaitTimer = 0;
 }
 
-function sendWaitRemaining(peer = state.active, account = signedInAccount()) {
-  const entry = sendWaits.get(sendWaitKey(peer, account));
-  if (!entry) return 0;
-  const left = Math.max(0, Math.ceil((entry - Date.now()) / 1000));
-  if (left === 0) sendWaits.delete(sendWaitKey(peer, account));
-  return left;
+function sendWaitOwner() {
+  return { account: signedInAccount(), scope: chatMenuScope(), generation: sendWaitGeneration };
 }
 
-function startSendWait(peer, seconds, account = signedInAccount()) {
-  const wait = Math.floor(Number(seconds) || 0);
-  if (!(wait > 0)) return;
-  sendWaits.set(sendWaitKey(peer, account), Date.now() + wait * 1000);
-  // One timer for every wait, retired when the last one expires: a timer per
-  // wait would keep the window awake for a chat nobody is looking at.
+function sendWaitOwnerCurrent(owner) {
+  return Boolean(owner?.account) && !accountView.changing &&
+    owner.account === signedInAccount() && owner.scope === chatMenuScope() && owner.generation === sendWaitGeneration;
+}
+
+function sendWaitRemaining(peer = state.active) {
+  if (!signedInAccount()) return 0;
+  const now = performance.now();
+  let until = 0;
+  for (const key of ['account', 'peer:' + peer]) {
+    const entry = sendWaits.get(key);
+    if (!entry) continue;
+    if (entry <= now) sendWaits.delete(key);
+    else until = Math.max(until, entry);
+  }
+  return Math.max(0, Math.ceil((until - now) / 1000));
+}
+
+function startSendWait(peer, err, owner) {
+  if (!sendWaitOwnerCurrent(owner) || err?.status !== 429) return;
+  const wait = err.retryAfter;
+  if (!Number.isSafeInteger(wait) || wait <= 0 || wait > Math.floor(Number.MAX_SAFE_INTEGER / 2000)) return;
+  // The older route omitted the scope; keep its peer-only behavior. A
+  // malformed explicit scope, or a non-wait failure, establishes no hold.
+  const scope = err.waitScope === undefined ? 'peer' : err.waitScope;
+  if (scope !== 'peer' && scope !== 'account') return;
+  const key = scope === 'account' ? 'account' : 'peer:' + peer;
+  const until = performance.now() + wait * 1000;
+  sendWaits.set(key, Math.max(sendWaits.get(key) || 0, until));
+  // Monotonic elapsed time, not the system clock. There is one repaint timer
+  // no matter how many chats are waiting and never an automatic resend.
   if (!sendWaitTimer) {
     sendWaitTimer = setInterval(() => {
-      for (const [key, until] of sendWaits) {
-        if (until <= Date.now()) sendWaits.delete(key);
+      const now = performance.now();
+      for (const [key, expiry] of sendWaits) {
+        if (expiry <= now) sendWaits.delete(key);
       }
       if (!sendWaits.size) {
         clearInterval(sendWaitTimer);
@@ -13441,6 +13612,7 @@ async function sendMessage() {
   const entities = entitiesForOutgoing(composerFormatEntities(), raw, text);
   // The clear this send may earn belongs to the account, the scope and the
   // draft generation it started under. Captured now, carried into the clear.
+  const waitOwner = sendWaitOwner();
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   // The pending local autosave belongs to the text being sent. Letting it fire
   // against the emptied composer would save nothing and schedule an empty
@@ -13516,6 +13688,9 @@ async function sendMessage() {
     }
     touchDialog(peer, message);
   } catch (err) {
+    // The account's refusal remains relevant after switching chats, but not
+    // after switching or retiring the account/session that made the request.
+    startSendWait(peer, err, waitOwner);
     if (!current()) return;
     // The bubble stays where the user put it and says it did not go. Nothing
     // else is asked to explain it, and nothing tells them to reopen a chat.
@@ -13523,9 +13698,6 @@ async function sendMessage() {
     pending.failed = true;
     pending.error = err.message;
     replaceRow(pending);
-    // A send Telegram would not take yet carries its wait, and the button is
-    // where a person looks next.
-    startSendWait(peer, err?.retryAfter);
   }
 }
 
@@ -13537,6 +13709,7 @@ async function retrySend(id) {
   const current = textSendView(peer);
   if (!current) return;
   if (sendWaitBlocks(peer)) return;
+  const waitOwner = sendWaitOwner();
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   row.failed = false;
   row.pending = true;
@@ -13564,11 +13737,11 @@ async function retrySend(id) {
     }
     touchDialog(peer, message);
   } catch (err) {
+    startSendWait(peer, err, waitOwner);
     if (!current()) return;
     row.pending = false;
     row.failed = true;
     replaceRow(row);
-    startSendWait(peer, err?.retryAfter);
   }
 }
 
@@ -17011,7 +17184,9 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        retireSendWaits();
         translator?.retire?.(); retireMessageShot();
+        retireInlineAnimationMedia();
       }
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
@@ -17031,8 +17206,6 @@ function handleEvent(name, payload) {
         retireNotifications();
         retireStickers();
         clearTypingPeers();
-        // What a gif was paused at belongs to the account that paused it.
-        animChoices.clear();
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
@@ -22295,6 +22468,8 @@ function bindApp() {
     cancelServerDraft();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
+      retireSendWaits();
+      retireInlineAnimationMedia();
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();
@@ -22764,6 +22939,7 @@ async function chooseAccount(id) {
       // A fresh document drops old HTML, reply targets, in-flight requests,
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      retireInlineAnimationMedia();
       retireNotifications();
       retireStickers();
       clearTypingPeers();
@@ -22840,6 +23016,7 @@ function bootFailed(err) {
   // The independent preview overlay is outside #app. A core failure must
   // retire its bytes and any held authorization before hiding the main pane.
   retireMessageShot();
+  retireInlineAnimationMedia();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;

@@ -6300,6 +6300,18 @@ function emojiMatches(query) {
   if (!wanted) return null;
   return EMOJI.filter((char) => (emojiNames().get(char) || []).some((name) => name.includes(wanted)));
 }
+// The mark a category carries in the strip. A tab that is three words is a tab
+// from an engine's own panel; a mark beside the word is what makes the strip
+// read as part of this window. Each one is drawn in the same 16px box and
+// inherits the tab's colour, so the selected state is the only thing that has
+// to change.
+const EMOJI_TAB_MARKS = {
+  recent: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2"/><path d="M3.05 11a9 9 0 1 1 .5 4"/><path d="M3 4v4h4"/></svg>',
+  faces: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></svg>',
+  people: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.3-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.7-7 9-7 9z"/></svg>',
+  things: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.4l6.1-.8z"/></svg>',
+};
+
 function paintEmoji() {
   const searching = emojiQuery.trim().length > 0;
   const tabs = [{ id: 'recent', label: t('Recent'), items: emojiRecents() }]
@@ -6309,7 +6321,7 @@ function paintEmoji() {
   const strip = $('#emoji-tabs');
   strip.hidden = searching;
   strip.innerHTML = tabs.map((tab) =>
-    `<button type="button" role="tab" tabindex="${tab.id === emojiTab ? '0' : '-1'}" data-emoji-tab="${tab.id}" aria-controls="emoji-body" aria-selected="${String(tab.id === emojiTab)}">${esc(tab.label)}</button>`).join('');
+    `<button type="button" role="tab" tabindex="${tab.id === emojiTab ? '0' : '-1'}" data-emoji-tab="${tab.id}" aria-controls="emoji-body" aria-selected="${String(tab.id === emojiTab)}">${EMOJI_TAB_MARKS[tab.id] || ''}<span>${esc(tab.label)}</span></button>`).join('');
   const items = searching ? emojiMatches(emojiQuery) : (tabs.find((tab) => tab.id === emojiTab)?.items || []);
   $('#emoji-body').innerHTML = items.length
     ? items.map((char) => `<button type="button" tabindex="-1" data-emoji="${esc(char)}" aria-label="${esc((emojiNames().get(char) || []).slice(0, 3).join(', ') || char)}">${esc(tonedEmoji(char))}</button>`).join('')

@@ -1,0 +1,86 @@
+name: Exact 800 canonical current animation ownership review (not for merge)
+on:
+  push:
+    branches: [dot/proof-800-canonical-current-animation]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [positive, navigation, retire, early_revoke, late_completion]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Exact canonical source and actual browser conditions
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "2185e07aac5107c755e27e6614e1f3fe8eca47ef"
+          test "$(git rev-parse HEAD^^{tree})" = "d3701a6ccbfd551e82cf219a3a0b7e24583bcef1"
+          test "$(git hash-object web/static/app.css)" = "4ecaaf5720f9adbf9305377abe855e07254ba228"
+          test "$(git hash-object web/static/app.js)" = "71a7c6cd23481eb6e5537d5cfcadce57a31773f2"
+          test "$(git hash-object test/ui/run-all.sh)" = "44518dd8aab7e4afc62f16e8544e4debfc41ec67"
+          test "$(git hash-object test/ui/inline-animation-ownership.js)" = "ee4379467e5aa7cd9665fc29b72036db2fd372aa"
+          test "$(git hash-object test/ui/audio-playback.js)" = "47922ef19eead98ba9ea633c349ff412aea8acb1"
+          python3 - <<'PY'
+          from pathlib import Path
+          a=Path('web/static/app.js').read_text()
+          assert a.count('retireSendWaits();\n        translator?.retire?.(); retireMessageShot();\n        retireInlineAnimationMedia();')==1
+          assert a.count("const status = await api('/api/auth/logout', { method: 'POST' });\n      retireSendWaits();\n      retireInlineAnimationMedia();")==1
+          PY
+          if [ "$MODE" = positive ] || [ "$MODE" = navigation ]; then
+            if [ "$MODE" = positive ]; then
+              timeout 240 node test/ui/inline-animation-ownership.js
+              timeout 120 node test/ui/gif-controls.js
+            fi
+            python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+            trap 'kill $! || true' EXIT
+            for i in {1..50}; do curl -fsS http://127.0.0.1:8907/api/state >/dev/null && break; sleep .2; done
+            if [ "$MODE" = positive ]; then
+              timeout 120 node test/ui/audio-playback.js http://127.0.0.1:8907/
+            else
+              timeout 120 node test/ui/send-wait.js http://127.0.0.1:8907/
+              timeout 120 node test/ui/sparse-unread-floor.js http://127.0.0.1:8907/
+            fi
+            exit
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path('web/static/app.js')
+          s=p.read_text(); mode=os.environ['MODE']
+          if mode=='retire':
+              a='        retireInlineAnimationMedia();\n      }\n      state.status = payload;'
+              assert s.count(a)==1
+              s=s.replace(a,'      }\n      state.status = payload;')
+          elif mode=='early_revoke':
+              a=' || entry.animationOwners.size) return;'
+              assert s.count(a)==1
+              s=s.replace(a,') return;')
+          elif mode=='late_completion':
+              a='      if (entry.animationOwners && !animationHasOwner(entry)) return \'\';\n'
+              b='          if (!animationHasOwner(entry)) return \'\';\n'
+              c='      if (entry.animationOwners && (accountView.changing || !animationHasOwner(entry))) {\n        evictMediaEntry(key, entry);\n        src = \'\';\n      }\n'
+              for k in [a,b,c]:
+                  assert s.count(k)==1
+                  s=s.replace(k,'')
+          p.write_text(s)
+          PY
+          if timeout 240 node test/ui/inline-animation-ownership.js >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          case "$MODE" in
+            retire) grep -F 'FAIL account retirement revokes old cached animation URL' /tmp/red.log;;
+            early_revoke) grep -F 'FAIL evicted active clip remains attached, visible and playable' /tmp/red.log;;
+            late_completion) grep -F 'FAIL same-ID session retires bytes and discards late completion' /tmp/red.log;;
+          esac

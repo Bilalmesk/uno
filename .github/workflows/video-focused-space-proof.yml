@@ -1,0 +1,35 @@
+name: Focused video button Space proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-video-focused-space']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Existing video harness plus focused native controls; original negative
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8907 app >/tmp/video-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/ >/dev/null && break; sleep .2; done
+          node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
+          git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js
+          if UNO_FOCUSED_VIDEO_ONLY=1 node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1 >/tmp/video-red.log 2>&1; then cat /tmp/video-red.log; exit 1; fi
+          cat /tmp/video-red.log
+          for lang in en ar; do
+            grep -F "FAIL $lang focused Mute Space" /tmp/video-red.log
+            grep -F "FAIL $lang focused Retry Space" /tmp/video-red.log
+            grep -F "FAIL $lang focused Close Space" /tmp/video-red.log
+            grep -F "ok $lang focused Mute Enter" /tmp/video-red.log
+            grep -F "ok $lang focused Retry Enter" /tmp/video-red.log
+            grep -F "ok $lang focused Close Enter" /tmp/video-red.log
+          done

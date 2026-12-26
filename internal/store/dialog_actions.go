@@ -130,6 +130,7 @@ top_message = 0, read_inbox = 0, read_inbox_known = 0, read_outbox = 0 WHERE pee
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.retirePeerReplyReadsLocked(key)
 	removeCachedFiles(paths)
 	return nil
 }
@@ -164,6 +165,7 @@ func (s *Store) DeleteDialog(key string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.retirePeerReplyReadsLocked(key)
 	removeCachedFiles(paths)
 	return nil
 }

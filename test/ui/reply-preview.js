@@ -603,8 +603,8 @@ const puppeteer = require('puppeteer-core');
     assert.equal(fetchedOnce.afterRedraw, 1, `a redraw asks nothing more: ${JSON.stringify(fetchedOnce)}`);
     assert.equal(fetchedOnce.gone.text, '', `a quote the core cannot read invents nothing: ${JSON.stringify(fetchedOnce)}`);
     assert.equal(fetchedOnce.gone.pending, 'pending', `and stays neutral rather than claiming it failed: ${JSON.stringify(fetchedOnce)}`);
-    assert.equal(fetchedOnce.goneAsks, 2,
-      `a quote the core cannot read is tried twice and then left alone: ${JSON.stringify(fetchedOnce)}`);
+    assert.equal(fetchedOnce.goneAsks, 1,
+      `a confirmed gone quote is not automatically retried: ${JSON.stringify(fetchedOnce)}`);
 
     // 13. An answer asked for before a hide does not paint the line back onto
     //     the row the hide emptied. The reply is admitted the way a page's own
@@ -655,6 +655,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal(held.cached, null, `and the refused answer is not kept: ${JSON.stringify(held)}`);
 
     assert.deepEqual(errors, []);
+    await require('./reply-source-ownership.cjs')(browser, process.argv[2] || 'http://127.0.0.1:8901/');
     console.log('Reply preview: the answer travels with every page - older, newer, a refresh - the quote draws it, You for own, a media line, the fallback, chat and account scoping, and a stale page draws nothing at all');
   } finally {
     await browser.close();

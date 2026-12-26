@@ -3359,30 +3359,25 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 	for _, id := range ids {
 		key := peerKey
 		if key == "" {
-			peers, err := m.st.PeersForMessage(id)
-			switch {
-			case err != nil:
-				// The lookup failed, so this device does not know whether a row it
-				// kept is there. That is not evidence either way, and the screen is
-				// told what Telegram said: the next page settles it, which a message
-				// left drawn on a failed read would not.
-				unresolved = append(unresolved, id)
-				continue
-			case len(peers) > 1:
-				// Two chats hold this id and the update names no chat. Marking or
-				// removing either one would put a deletion on a message nobody
-				// deleted, so with keeping on the id is left where it is. This is
-				// only reachable with keeping on: keeping off returns above.
-				continue
-			case len(peers) == 0:
-				// No cached row holds this id, so nothing was kept and the removal
-				// is the truth. A timed or auto-deleting row never reaches here
-				// with a row to keep; if one is cached it is found by this lookup
-				// and handled below like any other.
+			// Resolve the common-sequence row and keep/retire decision atomically
+			// with quote-source writes, including the no-cached-row case.
+			resolved, retained, ambiguous, err := m.st.MarkCommonDeleted(id, time.Now().Unix())
+			if ambiguous {
+				continue // Never guess between two cached common peers.
+			}
+			if resolved == "" {
 				unresolved = append(unresolved, id)
 				continue
 			}
-			key = peers[0]
+			if err != nil {
+				continue
+			}
+			if retained {
+				note(kept, resolved, id)
+			} else {
+				note(gone, resolved, id)
+			}
+			continue
 		}
 		if !keep {
 			_ = m.st.DeleteMessage(key, id)

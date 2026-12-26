@@ -1,0 +1,38 @@
+name: Forum coherent read proof
+on:
+  push:
+    branches: [dot/proof-forum-coherent-d4e27be3]
+permissions:
+  contents: read
+jobs:
+  race-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify exact source and formatting
+        run: |
+          test "$(git rev-parse HEAD^)" = d4e27be338de8078966884637c95a38a78c3b860
+          test "$(git rev-parse HEAD^^{tree})" = fac41662595f241fad9a189c7fad28c7cbd37040
+          test -z "$(gofmt -l internal/tg/forum.go internal/tg/forum_test.go)"
+      - name: Actual targeted positive race tests
+        run: go test -race -v ./internal/tg -run '^TestTopics'
+      - name: Original product mutation
+        run: |
+          git show e9dd3103f86c26486df3a2ac3396f6b12f0d1436:internal/tg/forum.go > internal/tg/forum.go
+          set +e
+          go test -race -v ./internal/tg -run '^TestTopics(CoherentTraversal|RejectsOvershootAndContradictoryDeletion)$' > /tmp/mutation.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/mutation.log
+          test "$status" = 1
+          grep -F -- '--- FAIL: TestTopicsCoherentTraversal/same-count_replacement' /tmp/mutation.log
+          grep -F -- '--- FAIL: TestTopicsCoherentTraversal/deleted_previously_seen' /tmp/mutation.log
+          grep -F -- '--- FAIL: TestTopicsCoherentTraversal/order_changed' /tmp/mutation.log
+          grep -F -- '--- FAIL: TestTopicsRejectsOvershootAndContradictoryDeletion/overshoot' /tmp/mutation.log

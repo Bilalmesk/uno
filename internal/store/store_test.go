@@ -337,3 +337,41 @@ func TestPeerKeepsItsJoinRequestFlag(t *testing.T) {
 		t.Fatal("a channel that now admits anyone stayed marked as approval only")
 	}
 }
+
+// A forum message carries the topic it belongs to, and a later copy that says
+// nothing about the topic cannot take it away: a dialog refresh or a bare
+// update is not evidence that the message moved to General.
+func TestMessageKeepsTheForumTopicItBelongsTo(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	original := Message{PeerKey: "channel:20", MsgID: 50, SenderKey: "channel:20", TS: 100,
+		Text: "in a topic", ReplyToTop: 40}
+	if err := st.UpsertMessage(original); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage("channel:20", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ReplyToTop != 40 {
+		t.Fatalf("ReplyToTop = %d, want the topic the message belongs to", got.ReplyToTop)
+	}
+	// A copy without the topic - a refresh that only carries the counters.
+	if err := st.UpsertMessage(Message{PeerKey: "channel:20", MsgID: 50, SenderKey: "channel:20", TS: 100,
+		Text: "in a topic", Views: 9}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := st.GetMessage("channel:20", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ReplyToTop != 40 {
+		t.Fatalf("ReplyToTop = %d after a copy without it, want it kept", again.ReplyToTop)
+	}
+	if again.Views != 9 {
+		t.Fatalf("Views = %d, want the copy applied", again.Views)
+	}
+}

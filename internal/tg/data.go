@@ -905,6 +905,10 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID
+		// In a forum every message of a topic carries the id of the message that
+		// started it, which is how a topic's history is told apart from the
+		// forum's General history. General carries none.
+		sm.ReplyToTop = rh.ReplyToTopID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
 	// The self-destruct timer travels with the media. It is recorded so a later

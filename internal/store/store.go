@@ -117,7 +117,12 @@ type Message struct {
 	InlineButtons string `json:"inline_buttons,omitempty"`
 	Out           bool   `json:"out"`
 	ReplyTo       int    `json:"reply_to"`
-	EditTS        int64  `json:"edit_ts"`
+	// ReplyToTop is the forum topic this message belongs to, when Telegram says:
+	// a topic is addressed by the id of the message that started it, and every
+	// message in the topic carries that id. General has none, which is how a
+	// forum's own history is told apart from one of its topics.
+	ReplyToTop int   `json:"reply_to_top,omitempty"`
+	EditTS     int64 `json:"edit_ts"`
 	// Nil means this cached revision predates explicit Telegram edit visibility.
 	EditHide *bool `json:"edit_hide,omitempty"`
 	// Reactions is the JSON form of the reaction counts on this message.
@@ -253,6 +258,7 @@ CREATE TABLE IF NOT EXISTS messages (
   entities   TEXT NOT NULL DEFAULT '',
   out        INTEGER NOT NULL DEFAULT 0,
   reply_to   INTEGER NOT NULL DEFAULT 0,
+  reply_to_top INTEGER NOT NULL DEFAULT 0,
   edit_ts    INTEGER NOT NULL DEFAULT 0,
   edit_hide  INTEGER,
   -- Hidden on this device: the row stays, Telegram is never told, and the
@@ -567,6 +573,9 @@ func Open(path string) (*Store, error) {
 	if err := ensureColumn(db, "messages", "noforwards", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "reply_to_top", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return nil, fmt.Errorf("add reply_to_top: %w", err)
 	}
 	if err := ensureColumn(db, "messages", "auto_delete", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
@@ -1079,8 +1088,8 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 		m.ForwardName = ""
 	}
 	_, err = tx.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, comments, forwards, fwd_date, noforwards, edit_history, prev_text, prev_ts)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, comments, forwards, fwd_date, noforwards, edit_history, prev_text, prev_ts, reply_to_top)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -1151,9 +1160,12 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- re-evaluates for every message written.
   edit_history = excluded.edit_history,
   prev_text = excluded.prev_text,
-  prev_ts = excluded.prev_ts
+  prev_ts = excluded.prev_ts,
+  -- A copy that does not carry the topic cannot blank one that does: a bare
+  -- update or a dialog refresh says nothing about which topic a message is in.
+  reply_to_top = CASE WHEN excluded.reply_to_top > 0 THEN excluded.reply_to_top ELSE messages.reply_to_top END
 `,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, boolInt(m.Comments), m.Forwards, m.FwdDate, m.Noforwards, m.EditHistory, m.PrevText, m.PrevTS)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, boolInt(m.Comments), m.Forwards, m.FwdDate, m.Noforwards, m.EditHistory, m.PrevText, m.PrevTS, m.ReplyToTop)
 	if err != nil {
 		return false, err
 	}
@@ -1218,7 +1230,7 @@ WHERE peer_key = ? AND msg_id = ?`, m.DeletedAt, m.PeerKey, m.MsgID); err != nil
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, edit_history, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, comments, forwards, fwd_date, noforwards, auto_delete, hidden`
+    views, replies, comments, forwards, fwd_date, noforwards, auto_delete, hidden, reply_to_top`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -1297,7 +1309,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var autoDelete int
 		var hidden int
 		var comments int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden); err != nil {
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden, &m.ReplyToTop); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
@@ -1325,7 +1337,7 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden)
+		&m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden, &m.ReplyToTop)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.Noforwards = protection

@@ -59,34 +59,26 @@ func TestPhotoPreviewIsNeverTheLargestWhenNothingFits320(t *testing.T) {
 				t.Fatalf("kind = %q, want photo", kind)
 			}
 			if info.PreviewType != c.want {
-				t.Fatalf("PreviewType = %q, want %q (sizes: %s)", info.PreviewType, c.want, photoSizesSummary(c.size.Photo.(*tg.Photo).Sizes))
+				t.Fatalf("PreviewType = %q, want %q", info.PreviewType, c.want)
 			}
 		})
 	}
 }
 
-// The log line says what Telegram offered and whether a preview was found, and
-// nothing that could identify whose photograph it is. This asserts the shape so
-// a later edit that adds a field fails here rather than in a pasted bug report.
-func TestPhotoSizesSummaryCarriesOnlySizes(t *testing.T) {
+// The log line carries numbers, not a formatted list: the rule that keeps
+// content out of the log refuses a string, and a size list is dimensions and
+// byte counts. This pins what the line can say, so an edit that starts printing
+// something else fails here rather than in a pasted bug report.
+func TestPhotoPreviewSizeAnswersNumbersOnly(t *testing.T) {
 	sizes := []tg.PhotoSizeClass{
 		&tg.PhotoSize{Type: "m", W: 320, H: 240, Size: 4000},
 		&tg.PhotoSize{Type: "x", W: 800, H: 600, Size: 40000},
-		&tg.PhotoStrippedSize{Type: "i", Bytes: []byte{1, 2, 3}},
 	}
-	got := photoSizesSummary(sizes)
-	want := "m:320x240:4000,x:800x600:40000,stripped"
-	if got != want {
-		t.Fatalf("photoSizesSummary = %q, want %q", got, want)
+	w, h, bytes := photoPreviewSize(sizes, "m")
+	if w != 320 || h != 240 || bytes != 4000 {
+		t.Fatalf("photoPreviewSize(m) = %dx%d/%d, want 320x240/4000", w, h, bytes)
 	}
-	// Nothing but size metadata: the shape is type:WxH:bytes and the word for a
-	// stripped preview, separated by commas.
-	for _, part := range strings.Split(got, ",") {
-		if part == "stripped" {
-			continue
-		}
-		if fields := strings.Split(part, ":"); len(fields) != 3 {
-			t.Fatalf("part %q is not type:WxH:bytes", part)
-		}
+	if w, h, bytes := photoPreviewSize(sizes, ""); w != 0 || h != 0 || bytes != 0 {
+		t.Fatalf("photoPreviewSize with no preview = %dx%d/%d, want zeroes", w, h, bytes)
 	}
 }

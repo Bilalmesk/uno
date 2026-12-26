@@ -1230,7 +1230,12 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		if info.PreviewType == "" {
 			info.PreviewType = coverKind
 		}
-		log.Printf("uno: photo sizes %s preview=%t", photoSizesSummary(ph.Sizes), info.PreviewType != "")
+		// Numbers only: the log rule refuses a formatted string here, and a size
+		// list is dimensions and byte counts. The type letters add nothing the
+		// count needs, and the line must never be able to carry a photograph.
+		previewW, previewH, previewBytes := photoPreviewSize(ph.Sizes, info.PreviewType)
+		log.Printf("uno: photo sizes n=%d full=%dx%d preview=%dx%d bytes=%d found=%t",
+			len(ph.Sizes), info.W, info.H, previewW, previewH, previewBytes, info.PreviewType != "")
 		return "photo", info
 
 	case *tg.MessageMediaDocument:
@@ -1439,29 +1444,21 @@ func unsupportedMediaName(media tg.MessageMediaClass) string {
 // number the fallback in the photo branch measures against.
 const rowPreviewWidth = 420
 
-// photoSizesSummary describes what Telegram offered for a photo: each size's
-// type, its dimensions and its byte count, and nothing else. No file name, no
-// file id, no chat or message identifier - the log line that carries this says
-// whether a preview exists, and must never be a place a person's photograph can
-// be identified from.
-func photoSizesSummary(sizes []tg.PhotoSizeClass) string {
-	parts := make([]string, 0, len(sizes))
+// photoPreviewSize answers the dimensions and byte count of the size a preview
+// will use, and zeroes when there is none. It exists so the log line carries
+// numbers rather than a formatted list: the rule that keeps content out of the
+// log refuses a string, and dimensions are what the count needs anyway.
+func photoPreviewSize(sizes []tg.PhotoSizeClass, previewType string) (w, h int, bytes int64) {
+	if previewType == "" {
+		return 0, 0, 0
+	}
 	for _, size := range sizes {
-		kind, w, h, bytes := downloadedPhotoSize(size)
-		if kind == "" {
-			// A stripped size is the inline blur, not a picture to fetch; it is
-			// named so a list that only has one is visible in the log.
-			if _, ok := size.(*tg.PhotoStrippedSize); ok {
-				parts = append(parts, "stripped")
-			}
-			continue
+		kind, sw, sh, sbytes := downloadedPhotoSize(size)
+		if kind == previewType {
+			return sw, sh, sbytes
 		}
-		parts = append(parts, fmt.Sprintf("%s:%dx%d:%d", kind, w, h, bytes))
 	}
-	if len(parts) == 0 {
-		return "none"
-	}
-	return strings.Join(parts, ",")
+	return 0, 0, 0
 }
 
 func downloadedPhotoSize(size tg.PhotoSizeClass) (kind string, w, h int, bytes int64) {

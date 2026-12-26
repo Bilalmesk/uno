@@ -1,0 +1,56 @@
+name: quote source exact ownership proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-quote-source-ownership']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse 0f7b68c88fe8c0c6789ca97527130e1553fd54ca:web/static/app.js)"
+          node --check web/static/app.js
+          node --check test/ui/reply-source-ownership.cjs
+          python3 test/ui/stub.py 8901 app >/tmp/stub.log 2>&1 & p1=$!
+          python3 test/ui/stub.py 8920 app-paged >/tmp/stub2.log 2>&1 & p2=$!
+          trap 'kill "$p1" "$p2" || true' EXIT
+          for port in 8901 8920; do for i in {1..50}; do curl -fsS http://127.0.0.1:$port/ >/dev/null && break; sleep .2; done; done
+          node test/ui/reply-preview.js http://127.0.0.1:8901/#peer=user:1
+          node test/ui/hide-message.js http://127.0.0.1:8901/#peer=user:1
+          node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
+          git show b5270b5d4e5264c83bc2b828e152a49da30c6166:web/static/app.js >web/static/app.js
+          if node -e '(async()=>{const b=await require("./test/ui/node_modules/puppeteer-core").launch({executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-gpu"]});try{await require("./test/ui/reply-source-ownership.cjs")(b,"http://127.0.0.1:8901/")}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})' >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          grep -F 'DELETE' /tmp/red.log
+          grep -F 'DUMMY-SOURCE-delete' /tmp/red.log
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object internal/tg/replysource.go)" = "$(git rev-parse 0f7b68c88fe8c0c6789ca97527130e1553fd54ca:internal/tg/replysource.go)"
+          test -z "$(gofmt -l internal/tg/replysource.go internal/tg/replysource_ownership_test.go)"
+          go test -v ./internal/tg -run '^TestReplySource' -count=1 -timeout=90s
+          git show b5270b5d4e5264c83bc2b828e152a49da30c6166:internal/tg/replysource.go >internal/tg/replysource.go
+          if go test -v ./internal/tg -run '^TestReplySourceOwnershipRetirementWhileRefillWaits$' -count=1 -timeout=90s >/tmp/core-red.log 2>&1; then cat /tmp/core-red.log; exit 1; fi
+          cat /tmp/core-red.log
+          grep -F 'retired reply was admitted' /tmp/core-red.log

@@ -1220,53 +1220,67 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			FileRef:    base64.StdEncoding.EncodeToString(ph.FileReference),
 			DC:         ph.DCID,
 		}
+		// The photograph itself: the largest size, which is what the viewer
+		// opens. Everything below picks a preview smaller than it, and falls
+		// back to it only when the photograph has no other size at all.
+		fullW, fullH, fullKind, fullBytes := 0, 0, "", int64(0)
+		for _, size := range ph.Sizes {
+			kind, w, h, bytes := downloadedPhotoSize(size)
+			if kind == "" {
+				continue
+			}
+			if w*h > fullW*fullH {
+				fullW, fullH, fullKind, fullBytes = w, h, kind, bytes
+			}
+		}
+		info.W, info.H, info.ThumbType, info.Size = fullW, fullH, fullKind, fullBytes
+		fullArea := fullW * fullH
 		previewArea := 0
 		// The smallest size that still covers a row, for the photos Telegram
 		// returns with nothing inside a 320 box: without it, fileLocation fell
 		// back to the largest size and a row decoded the full photograph.
 		coverKind, coverArea := "", 0
-
+		// And the largest size that is smaller than the photograph, for the
+		// portraits that fit neither rule: a tall size has a height past the 320
+		// box and a width under the row, so both tests above skip it and the row
+		// pulled the whole picture. A tall size is exactly what a tall row wants.
+		underKind, underArea := "", 0
 		for _, size := range ph.Sizes {
 			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
 				info.MiniThumb = stripped.Bytes
 			}
-			kind, w, h, bytes := downloadedPhotoSize(size)
+			kind, w, h, _ := downloadedPhotoSize(size)
 			if kind == "" {
 				continue
 			}
-			if w*h > info.W*info.H {
-				info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
-			}
 			// Prefer the largest preview bounded by 320px, which is cheap and
-			// sharp enough at a row's width.
+			// sharp enough at a row's width. A photograph that is itself inside
+			// that box is the cheap preview, so this test sees it too.
 			if w <= 320 && h <= 320 && w*h > previewArea {
 				info.PreviewType, previewArea = kind, w*h
 			}
+			// The covering fallbacks are for a row's worth of picture, and the
+			// photograph is not its own cover.
+			if w*h >= fullArea {
+				continue
+			}
 			if w >= rowPreviewWidth && (coverKind == "" || w*h < coverArea) {
 				coverKind, coverArea = kind, w*h
+			}
+			if w*h > underArea {
+				underKind, underArea = kind, w*h
 			}
 		}
 		if info.PreviewType == "" {
 			info.PreviewType = coverKind
 		}
-		// The portraits that fit neither rule: a tall size has a height past the
-		// 320 box and a width under the row, so both tests above skip it and the
-		// row pulled the whole picture. The largest size that is still smaller
-		// than the photograph is a preview, and a tall row is what wants it.
-		// This is a second pass because the photograph's own area is only known
-		// once every size has been seen.
 		if info.PreviewType == "" {
-			underKind, underArea := "", 0
-			for _, size := range ph.Sizes {
-				kind, w, h, _ := downloadedPhotoSize(size)
-				if kind == "" || w*h >= info.W*info.H {
-					continue
-				}
-				if w*h > underArea {
-					underKind, underArea = kind, w*h
-				}
-			}
 			info.PreviewType = underKind
+		}
+		if info.PreviewType == "" {
+			// One size only, and it is the photograph. The row shows it, because
+			// there is nothing cheaper to show.
+			info.PreviewType = fullKind
 		}
 		// A photo is counted, not logged: a line per photo is two hundred lines
 		// in a channel with two hundred photographs, and this runs all day in

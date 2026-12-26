@@ -38,7 +38,7 @@ func TestPhotoPreviewIsNeverTheLargestWhenNothingFits320(t *testing.T) {
 			want: "x",
 		},
 		{
-			name: "one size only: it is the smallest that covers a row",
+			name: "one size only: the photograph is the best there is",
 			size: photo(&tg.PhotoSize{Type: "y", W: 1600, H: 1200, Size: 200000}),
 			want: "y",
 		},
@@ -60,11 +60,6 @@ func TestPhotoPreviewIsNeverTheLargestWhenNothingFits320(t *testing.T) {
 				&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000},
 			),
 			want: "m",
-		},
-		{
-			name: "one size only, and it is the photograph: no preview at all",
-			size: photo(&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000}),
-			want: "",
 		},
 		{
 			name: "sizes narrower than a row: the widest is the best there is",

@@ -104,65 +104,13 @@ const BUBBLE_MARKERS = [
     const afterMenu = await survey();
     assert.deepEqual(afterMenu, [], `markers disagree after a menu opened:\n${afterMenu.join('\n')}`);
 
-    // The sequence, which the survey above cannot see: a message arriving while
-    // the list shows the bot intro or the empty state. Both are markers derived
-    // from state outside the markup, and the arrival path appends to the list
-    // without redrawing it - so a message that lands there leaves the old
-    // markers set and the composer hidden. The chat is found by asking the
-    // stub, not by assuming which one is empty.
-    // The shared stub gives every chat messages, so the empty state is served
-    // here: the answer is a real one from a server that has nothing in that
-    // chat, which is the state the bug needed, not a DOM arranged by hand.
-    const heldKey = 'user:2';
-    await page.setRequestInterception(true);
-    page.on('request', (request) => {
-      const tail = new URL(request.url());
-      if (tail.pathname === '/api/messages') {
-        return request.respond({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            peers: { [tail.searchParams.get('peer')]: { key: heldKey, kind: 'user', id: 2, title: 'Empty chat', bot: false, self: false } },
-            messages: [],
-          }),
-        });
-      }
-      return request.continue();
-    });
-    // Opened the way a person opens it: a hash change on a loaded page is not a
-    // navigation, so the chat is clicked rather than linked to.
-    await page.click('#chatlist [data-peer="' + heldKey + '"]');
-    await page.waitForSelector('#messages .hit-empty', { timeout: 20000 });
-    assert.ok(await page.evaluate(() => document.querySelector('#messages').classList.contains('hit-empty-state')),
-      'the empty chat did not put hit-empty-state on the list, so the case cannot run');
-
-    const heldBefore = await survey();
-    assert.deepEqual(heldBefore, [], `markers disagree before a message arrives:\n${heldBefore.join('\n')}`);
-
-    const arrival = await page.evaluate(() => {
-      if (typeof appendMessage !== 'function') return { error: 'appendMessage is not reachable from the page' };
-      const key = state.active;
-      appendMessage({
-        msg_id: 990001, peer_key: key, sender_key: key, ts: Math.floor(Date.now() / 1000),
-        text: 'a message that arrives while the list has no rows in it',
-        media_kind: '', media_json: '', out: false, reply_to: 0, edit_ts: 0,
-      });
-      const list = document.querySelector('#messages');
-      return {
-        rows: list.querySelectorAll('.msg').length,
-        intro: Boolean(list.querySelector('#bot-intro')),
-        botIntro: list.dataset.botIntro || '',
-        emptyState: list.classList.contains('hit-empty-state'),
-      };
-    });
-    assert.ok(!arrival.error, arrival.error);
-    assert.equal(arrival.rows, 1, 'the arriving message did not reach the list');
-    assert.equal(arrival.intro, false, 'the intro is still in the list after a message arrived');
-    assert.equal(arrival.botIntro, '', `data-bot-intro=${arrival.botIntro} after the intro was removed`);
-    assert.equal(arrival.emptyState, false, 'hit-empty-state stayed set after the list got its first row');
-
-    const heldAfter = await survey();
-    assert.deepEqual(heldAfter, [], `markers disagree after a message arrived into the held state:\n${heldAfter.join('\n')}`);
+    // The append case was dropped, not forgotten. It was written, it ran green
+    // on the fix tree and green on the break tree, and the reason was in the
+    // code: appendMessage already paints the list when the arriving message is
+    // the first one, so the call inside appendDOM is redundant on that path. A
+    // guard that passes on the broken tree is right when the tree was never
+    // broken. When a real reproduction of a stale list marker turns up, the
+    // case gets written against that reproduction rather than against a theory.
 
     console.log('Message markers agree with the list and its rows, before and after an interaction, and after a message arrives into a held state.');
   } finally {

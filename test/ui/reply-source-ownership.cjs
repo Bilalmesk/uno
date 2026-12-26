@@ -6,6 +6,7 @@ module.exports=async function runReplySourceOwnership(browser, target){
  let seq=700000;
  async function run(which){
   const page=await browser.newPage(), asks=[], errors=[], hides=[];
+  await page.setViewport({width:1280,height:900});
   const id=++seq, rid=id+100, text='DUMMY-SOURCE-'+which;
   const row=(msg_id,body,reply_to=0)=>({peer_key:peer,msg_id,sender_key:peer,ts:1700000000+msg_id%1000,text:body,out:false,reply_to,media_kind:'',media_json:''});
   const reply=(req,status,body)=>req.respond({status,contentType:'application/json',body:JSON.stringify(body)});
@@ -40,6 +41,10 @@ module.exports=async function runReplySourceOwnership(browser, target){
     await page.waitForFunction(id=>state.messages.some(m=>m.msg_id===id),{},id);
     await page.evaluate(id=>hideMessage(state.messages.find(m=>m.msg_id===id),true),id);
     before=await snap();assert.equal(before.hidden,true);assert.equal(before.source,false);assert.equal(before.text,'');assert.equal(hides.length,1);
+   }else if(which==='kept'){
+    await page.evaluate(source=>handleEvent('message',{peer_key:'user:1',message:source}),row(id,'DUMMY-KEPT-SOURCE'));
+    await page.evaluate(id=>handleEvent('delete',{peer_key:'user:1',ids:[id],kept:true}),id);
+    before=await snap();assert.equal(before.text,'DUMMY-KEPT-SOURCE');
    }else if(which==='edit'){
     await page.evaluate(source=>handleEvent('message',{peer_key:'user:1',message:source}),row(id,'DUMMY-CURRENT-EDIT'));
     await page.evaluate(()=>renderMessages());
@@ -68,6 +73,7 @@ module.exports=async function runReplySourceOwnership(browser, target){
    if(which==='hide'){assert.equal(after.hidden,true);assert.equal(after.cache,'');assert.equal(after.text,'');}
    else if(which==='delete'){assert.equal(after.text,'');assert.equal(after.cache,'');assert.equal(asks.length,1);}
    else if(which==='held-revisit'){assert.equal(after.text,'');assert.equal(asks.length,2);assert.equal(after.pending,'pending');await reply(asks[1],200,{...preview,text:'DUMMY-FRESH-VISIT'});await pause(150);assert.equal((await snap()).text,'DUMMY-FRESH-VISIT');}
+   else if(which==='kept'){assert.equal(after.text,'DUMMY-KEPT-SOURCE');assert.equal(after.cache,'');assert.equal(after.source,true);}
    else if(which==='edit'){assert.equal(after.text,'DUMMY-CURRENT-EDIT');assert.equal(after.cache,'');await page.evaluate(id=>handleEvent('delete',{peer_key:'user:1',ids:[id],kept:false}),id);const removed=await snap();console.log('EDIT then DELETE stays neutral',JSON.stringify(removed));assert.equal(removed.text,'');assert.equal(removed.cache,'');}
    else if(which==='duplicate'){assert.equal(after.text,'DUMMY-NEWER-REPLY');assert.equal(after.cache,'DUMMY-NEWER-REPLY');await page.evaluate(()=>renderMessages());const redrawn=await snap();console.log('DUPLICATE redraw preserves newer line',JSON.stringify(redrawn));assert.equal(redrawn.text,'DUMMY-NEWER-REPLY');assert.equal(asks.length,1);}
    else {
@@ -81,10 +87,11 @@ module.exports=async function runReplySourceOwnership(browser, target){
    assert.deepEqual(errors,[]);
   }finally{await page.close();}
  }
- for(const x of ['positive','hide','delete','held-revisit','failure','gone','edit','duplicate'])await run(x);
+ for(const x of ['positive','hide','delete','held-revisit','failure','gone','edit','kept','duplicate'])await run(x);
  // Ten independent missing originals, with a duplicate quote to prove
  // deduplication and the actual global in-flight bound under held HTTP.
  const page=await browser.newPage(), pending=[], ids=Array.from({length:10},(_,i)=>800000+i);
+ await page.setViewport({width:1280,height:900});
  const row=(id,reply_to)=>({peer_key:peer,msg_id:id,sender_key:peer,ts:1700000000,text:'dummy reply',out:false,reply_to});
  try{
    await page.setRequestInterception(true);

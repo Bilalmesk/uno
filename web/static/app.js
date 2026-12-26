@@ -10719,6 +10719,7 @@ function queueQuoteSources() {
   // The view is finite even when a long chat is scrolled. Keep the owners
   // of live requests and currently visible targets; the preview cache itself
   // handles a successful redraw, and a newly visited window may ask again.
+  if (!pending.size || quoteSourceInFlight >= QUOTE_SOURCE_LIMIT) return;
   const wanted = new Set(), loaded = new Set();
   for (const m of state.messages) {
     if (m.peer_key !== view.peer) continue;

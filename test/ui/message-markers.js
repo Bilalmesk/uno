@@ -112,7 +112,7 @@ const BUBBLE_MARKERS = [
     // broken. When a real reproduction of a stale list marker turns up, the
     // case gets written against that reproduction rather than against a theory.
 
-    console.log('Message markers agree with the list and its rows, before and after an interaction, and after a message arrives into a held state.');
+    console.log('Message markers agree with the list and its rows, before and after an interaction.');
   } finally {
     await browser.close();
   }

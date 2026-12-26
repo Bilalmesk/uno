@@ -316,6 +316,10 @@ const AR = {
   'A message was pinned here.': 'تم تثبيت رسالة هنا.',
   'Someone joined the chat.': 'انضم أحدهم إلى المحادثة.',
   'Someone': 'أحدهم',
+  'someone': 'شخصًا ما',
+  '{count} people': '{count} أشخاص',
+  '{name} left the chat': '{name} غادر المحادثة',
+  '{name} left or was removed': '{name} غادر أو أُزيل',
   '{name} joined the chat': '{name} انضم إلى المحادثة',
   '{name} joined by link': '{name} انضم عبر رابط الدعوة',
   '{name} joined by request': '{name} انضم بعد طلب الانضمام',
@@ -9188,7 +9192,7 @@ function serviceLineHTML(m) {
   // token is still the fallback for an action that names nobody, or for a row
   // cached before the core started sending the detail.
   const sentence = serviceSentence(info.service, m);
-  if (sentence) return `<div class="service-line"><span dir="auto">${esc(sentence)}</span></div>`;
+  if (sentence) return `<div class="service-line"><span dir="${LANG === 'ar' ? 'rtl' : 'ltr'}">${sentence}</span></div>`;
   const label = t(Object.hasOwn(SERVICE_LABELS, info.name) ? SERVICE_LABELS[info.name] : 'A service message.');
   return `<div class="service-line"><span dir="auto">${esc(label)}</span></div>`;
 }
@@ -9199,27 +9203,51 @@ function serviceLineHTML(m) {
 // the person the action names.
 function serviceSentence(detail, m) {
   if (!detail || typeof detail !== 'object') return '';
-  const action = typeof detail.action === 'string' ? detail.action : '';
-  const actorKey = typeof m?.sender_key === 'string' ? m.sender_key : '';
-  const actor = peerTitle(state.peers[actorKey]) || t('Someone');
+  // The backend sends canonical signed-int64 peer keys. Never round them
+  // through Number, guess names from IDs, or count malformed/duplicate keys.
+  const canonical = (key, userOnly = false) => {
+    if (typeof key !== 'string') return false;
+    const match = /^(user|chat|channel):([1-9][0-9]{0,18})$/.exec(key);
+    return !!match && (!userOnly || match[1] === 'user') &&
+      (match[2].length < 19 || match[2] <= '9223372036854775807');
+  };
+  const identity = (key, fallback) => {
+    const name = canonical(key) ? peerTitle(state.peers[key]) : '';
+    return name ? `<bdi class="service-identity" dir="auto">${esc(name)}</bdi>` : esc(t(fallback));
+  };
+  // Translate/escape the template once, then replace only its own tokens.
+  // Callback results are literal HTML already escaped by their producers:
+  // user names cannot inject markup, replacement syntax or another token.
+  const format = (template, values) => esc(t(template)).replace(/\{(name|actor|who|count)\}/g,
+    (token, key) => Object.hasOwn(values, key) ? values[key] : token);
+  const action = detail.action;
+  const actorKey = canonical(m?.sender_key) ? m.sender_key : '';
+  const actor = identity(actorKey, 'Someone');
   const targets = Array.isArray(detail.targets)
-    ? detail.targets.map((key) => peerTitle(state.peers[key])).filter(Boolean)
+    ? [...new Set(detail.targets.filter(key => canonical(key, true)))]
     : [];
   if (action === 'joined') {
-    if (detail.via === 'link') return t('{name} joined by link').replace('{name}', actor);
-    if (detail.via === 'request') return t('{name} joined by request').replace('{name}', actor);
-    return t('{name} joined the chat').replace('{name}', actor);
+    const label = detail.via === 'link' ? '{name} joined by link'
+      : detail.via === 'request' ? '{name} joined by request' : '{name} joined the chat';
+    return format(label, { name: actor });
   }
   if (action === 'added' && targets.length) {
-    const who = targets.length > 1
-      ? t('{name} and {count} others').replace('{name}', targets[0]).replace('{count}', String(targets.length - 1))
-      : targets[0];
-    return t('{actor} added {who}').replace('{actor}', actor).replace('{who}', who);
+    const named = targets.find(key => peerTitle(state.peers[key]));
+    const who = named
+      ? (targets.length > 1
+        ? format('{name} and {count} others', { name: identity(named, 'someone'), count: esc(String(targets.length - 1)) })
+        : identity(named, 'someone'))
+      : (targets.length > 1 ? format('{count} people', { count: esc(String(targets.length)) }) : esc(t('someone')));
+    return format('{actor} added {who}', { actor, who });
   }
-  if (action === 'removed' && targets.length) {
-    return t('{actor} removed {who}').replace('{actor}', actor).replace('{who}', targets[0]);
+  if (action === 'removed') {
+    const target = targets[0];
+    const who = identity(target, 'Someone');
+    if (!actorKey || !target) return format('{name} left or was removed', { name: who });
+    if (actorKey === target) return format('{name} left the chat', { name: actor });
+    return format('{actor} removed {who}', { actor, who: identity(target, 'someone') });
   }
-  if (action === 'pinned') return t('{name} pinned a message').replace('{name}', actor);
+  if (action === 'pinned') return format('{name} pinned a message', { name: actor });
   return '';
 }
 

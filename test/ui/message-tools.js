@@ -73,7 +73,7 @@ function serve() {
 }
 
 const HEADER_TOOLS = ['btn-chat-search', 'btn-shared-media', 'btn-vault', 'btn-chat-actions'];
-const ROW_TOOLS = ['react', 'reply', 'forward', 'copy', 'menu'];
+const ROW_TOOLS = ['reply', 'menu'];
 
 // Luminance of an rgb() string, and the contrast between two of them.
 function rgb(css) {
@@ -181,8 +181,8 @@ function contrast(a, b) {
         };
       }, ROW_TOOLS);
       check(`${tag}: hovering a message shows its control`, row.display === 'flex', row.display);
-      check(`${tag}: the control carries react, reply, forward, copy and the door to the rest`,
-        row.buttons.length === 5 && row.buttons.every((b) => !b.missing && b.svg > 0 && b.label),
+      check(`${tag}: the control carries reply and the door to the rest`,
+        row.buttons.length === 2 && row.buttons.every((b) => !b.missing && b.svg > 0 && b.label),
         row.buttons.map((b) => `${b.act}:${b.svg}`).join(' '));
       check(`${tag}: every message tool is a full hit target`,
         row.buttons.every((b) => b.w >= 24 && b.h >= 24), row.buttons.map((b) => `${b.w}x${b.h}`).join(' '));
@@ -193,8 +193,8 @@ function contrast(a, b) {
         row.pill.bottom <= row.textTop + 1 && row.pill.bottom > row.bubble.top,
         `pill bottom ${Math.round(row.pill.bottom)}, bubble top ${Math.round(row.bubble.top)}, text top ${Math.round(row.textTop)}`);
       const flipped = row.buttons.filter((b) => b.flip && b.flip !== 'none').map((b) => b.act).sort().join(',');
-      check(`${tag}: reply and forward point at the reading direction`,
-        lang === 'ar' ? flipped === 'forward,reply' : flipped === '', `flipped: ${flipped || 'none'}`);
+      check(`${tag}: reply points at the reading direction`,
+        lang === 'ar' ? flipped === 'reply' : flipped === '', `flipped: ${flipped || 'none'}`);
       check(`${tag}: the icons clear 3:1 against the control's own surface`,
         contrast(rgb(row.icon), rgb(row.bg)) >= 3,
         `${contrast(rgb(row.icon), rgb(row.bg)).toFixed(2)}:1 ${row.icon} on ${row.bg}`);
@@ -208,9 +208,13 @@ function contrast(a, b) {
       await page.click('#reply-cancel');
       await sleep(150);
       await hoverRow();
-      await page.click('.msg[data-id="901"] .msg-actions [data-act="forward"]');
+      // Forward, react and copy moved into the sheet, so the check moves with
+      // them: the action still has to work, from where it now lives.
+      await page.click('.msg[data-id="901"] .msg-actions [data-act="menu"]');
+      await sleep(250);
+      await page.click('#message-menu [data-message-menu-action="forward"]');
       await sleep(350);
-      check(`${tag}: Forward opens the chat picker to forward to`,
+      check(`${tag}: Forward from the sheet opens the chat picker to forward to`,
         await page.evaluate(() => !document.querySelector('#overlay').hidden &&
           document.querySelector('#palette-input').placeholder.length > 0));
       await page.click('#palette-input');
@@ -231,7 +235,9 @@ function contrast(a, b) {
       // React last: the picker opens over the control it came from, so it
       // cannot be dismissed by clicking the control again.
       await hoverRow();
-      await page.click('.msg[data-id="901"] .msg-actions [data-act="react"]');
+      await page.click('.msg[data-id="901"] .msg-actions [data-act="menu"]');
+      await sleep(250);
+      await page.click('#message-menu [data-message-menu-action="react"]');
       await sleep(250);
       check(`${tag}: React opens the reaction picker`,
         await page.evaluate(() => { const p = document.querySelector('.react-picker'); return !!p && !p.hidden; }));

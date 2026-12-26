@@ -76,7 +76,9 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
 
   // forward
   await page.hover('.msg[data-id="405"]');
-  await page.click('.msg[data-id="405"] [data-act="forward"]');
+  // Forward lives in the sheet now, not in the pill.
+  await page.click('.msg[data-id="405"] [data-act="menu"]');
+  await page.click('#message-menu [data-message-menu-action="forward"]');
   await page.waitForSelector('#palette-results .hit', { timeout: 4000 });
   const picks = (await page.$$('#palette-results .hit')).length;
   check('forward lists the other chats', picks >= 3, picks + ' chats');

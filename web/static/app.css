@@ -2071,7 +2071,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    the four actions a reader uses while reading (react, reply, forward, copy)
    are one press, and the rarer ones live in the sheet the ellipsis opens, so
    nothing is lost and the row is not six buttons wide. */
-.msg-actions { --action-overlap: 24px; --action-end: 10px; position: absolute; inset-block-start: var(--action-top, calc(-1 * var(--action-overlap))); inset-inline-end: var(--action-inline-end, var(--action-end)); z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
+.msg-actions { /* Two actions make a taller pill, so it starts one step higher: its
+   bottom edge still sits inside the bubble, and stops short of the first line of
+   text rather than over it. */
+  --action-overlap: 26px; --action-end: 10px; position: absolute; inset-block-start: var(--action-top, calc(-1 * var(--action-overlap))); inset-inline-end: var(--action-inline-end, var(--action-end)); z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
 /* A `display: none` subtree leaves the tab order, so a rule keyed to
    :hover alone made these buttons unreachable to anyone who never
    touches the mouse. .msg-more already used the focus-within pattern for
@@ -2099,14 +2102,17 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 #messages .divider:has(+ .msg:focus-within) span {
   position: relative; z-index: 5; background: var(--chat-bg, var(--bg));
 }
-.msg-actions button { inline-size: 26px; block-size: 26px; border-radius: 8px; color: var(--text-2); display: grid; place-items: center; transition: background .12s ease, color .12s ease; }
-.msg-actions button svg { inline-size: 17px; block-size: 17px; }
+.msg-actions button { inline-size: 30px; block-size: 30px; border-radius: 9px; color: var(--text-2); display: grid;
+  place-items: center; transition: background .12s ease, color .12s ease; }
+/* Two actions, so each one can be a target a thumb hits. The glyph is drawn a
+   size up from the old five-button pill and its stroke is heavier: at 17px with
+   a hairline, a reply arrow read as a smudge on a light bubble. */
+.msg-actions button svg { inline-size: 20px; block-size: 20px; stroke-width: 2; }
 .msg-actions button:hover { background: var(--fill-2); color: var(--text); }
 .msg-actions button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .msg-actions button:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 1px; }
 /* The hairline separates what you do with the conversation from what you do
    with this one message, so five icons read as two groups rather than five. */
-.msg-act-sep { inline-size: 1px; block-size: 15px; margin-inline: 3px; background: var(--line); flex: none; }
 /* Reply and forward point at the reading direction, so Arabic gets them the
    other way round rather than two arrows pointing backwards. */
 html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [data-act="forward"] { transform: scaleX(-1); }

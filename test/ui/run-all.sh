@@ -767,9 +767,8 @@ start_fixture 8945 app-unread || exit 1
 run node test/ui/sparse-unread-floor.js http://127.0.0.1:8945/
 stop_fixture
 
-# A forum's history belongs to a topic: the bar above it names the one it opens
-# on, a chat that is not a forum has no bar, and a list that does not carry the
-# topic names nothing rather than guessing.
+# Peer-wide forum history is labeled honestly, no topic-list RPC or guessed
+# General/Closed topic. Ordinary chats keep their original layout.
 start_fixture 8971 app-forum || exit 1
 run node test/ui/topic-bar.js http://127.0.0.1:8971/#peer=channel:901
 stop_fixture

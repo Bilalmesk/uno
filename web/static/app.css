@@ -2683,8 +2683,8 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .bubble .missing-text { color: var(--muted, rgba(255, 255, 255, .5)); font-style: italic; }
 
 
-/* A forum's history belongs to one of its topics, and the bar names it: one
-   line high, directly under the chat header, so it costs the history nothing. */
+/* The peer-wide forum history is labeled without naming an unverified topic.
+   One line directly under the chat header keeps the layout compact. */
 .topic-bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px;
   background: var(--panel); border-bottom: 1px solid var(--line); color: var(--text-2); }
 .topic-bar[hidden] { display: none; }

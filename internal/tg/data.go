@@ -1499,12 +1499,14 @@ func unsupportedMediaName(media tg.MessageMediaClass) string {
 	return ""
 }
 
-// rowPreviewWidth is how wide a photo row actually draws a picture, so a
-// preview narrower than this is one the row would have to upscale. The page
-// does not tell the core its row width, so this is measured rather than passed:
-// 384 is the picture's width in the message column at the app's default window,
-// taken from the rendered row. A size at or above it covers the row; a size
-// below it is still better than the photograph when nothing covers.
+// rowPreviewWidth is how wide a photo row draws a picture at the window's
+// default size, so a preview narrower than this is one the row would have to
+// upscale. The page does not tell the core its row width, so this is observed
+// rather than passed: 384 is the picture's width in the message column at the
+// default window, taken from the rendered row. It is a default, not a promise -
+// a wider window or a scaled display draws a wider row - and it is the best a
+// core that is never told the width can do. A size at or above it covers the
+// row; a size below it is still better than the photograph when nothing covers.
 const rowPreviewWidth = 384
 
 // photoSizeCounters answers one question about what Telegram sends: how many

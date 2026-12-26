@@ -808,6 +808,7 @@ Object.assign(AR, {
   'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
   '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
   'Search settings': 'ابحث في الإعدادات',
+  'Matching controls': 'عناصر التحكم المطابقة',
   'No settings match that.': 'لا توجد إعدادات تطابق ذلك.',
   '{n} matched but has no public username, so it cannot be opened here.': '{n} تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
   'My chats': 'محادثاتي', 'Public Telegram': 'تيليجرام العام',
@@ -15429,32 +15430,143 @@ function setSettingsTabAvailable(tab, available) {
   tab.hidden = !available;
 }
 
-// The search filters sections by their own names and by the labels of the
-// controls inside them, so a switch is found by what it says rather than by
-// where it was filed. The panel text is the index: it is the same words the
-// reader sees, so it cannot drift from them the way a hand-kept list would.
+// Index labels and stable action controls, never a field's value or a private
+// session/device row. A hidden panel is still searchable, but a hidden
+// conditional control within that panel is not a usable result.
+let settingsControlMatches = [];
+function settingsSearchText(value) {
+  return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+function settingsControlAvailable(node, panel) {
+  if (!node || !panel.contains(node)) return false;
+  for (let el = node; el && el !== panel; el = el.parentElement) {
+    if (el.hidden || el.inert || el.getAttribute('aria-hidden') === 'true' || el.style.display === 'none') return false;
+  }
+  return true;
+}
+
+function findSettingsControls(tab, panel, q) {
+  if (!q || !panel || tab.dataset.available === '0') return [];
+  const matches = [], seen = new Set();
+  const section = tab.querySelector('span:last-child')?.textContent.trim() || tab.textContent.trim();
+  const add = (control, label, anchor, context = '') => {
+    if (!control?.id || seen.has(control.id) || !label ||
+        control.closest('#sessions-list, #account') ||
+        (control.closest('#about') && !['review-support-report', 'copy-support-report'].includes(control.id)) ||
+        !settingsControlAvailable(control, panel) || !settingsControlAvailable(anchor, panel)) return;
+    seen.add(control.id);
+    const title = label.trim().replace(/\s+/g, ' ');
+    const alias = control.id.replace(/[-_]/g, ' ');
+    if (!settingsSearchText(title).includes(q) && !settingsSearchText(alias).includes(q)) return;
+    matches.push({ tab, panel, control, anchor, title, section, context });
+  };
+  for (const label of $$('label[for]', panel)) {
+    const control = document.getElementById(label.htmlFor);
+    if (!settingsControlAvailable(label, panel)) continue;
+    const title = (label.querySelector('strong') || label).textContent;
+    add(control, title, label.closest('.setting-row, .extra-row') || label);
+  }
+  for (const button of $$('button[id]', panel)) {
+    const row = button.closest('.setting-row');
+    const context = row?.querySelector('label strong, strong')?.textContent.trim() || '';
+    add(button, button.getAttribute('aria-label') || button.textContent, row || button, context);
+  }
+  return matches;
+}
+
+function revealSettingsControl(match) {
+  const { tab, panel, control, anchor } = match;
+  if (!$('#settings').open || tab.hidden || tab.dataset.available === '0' ||
+      !settingsControlAvailable(control, panel) || !settingsControlAvailable(anchor, panel)) return false;
+  if (tab.getAttribute('aria-selected') !== 'true') selectSettingsTab(tab.id);
+  if (panel.hidden || !settingsControlAvailable(control, panel)) return false;
+  $$('[data-settings-search-target]', $('#settings')).forEach(el => delete el.dataset.settingsSearchTarget);
+  anchor.dataset.settingsSearchTarget = '1';
+  anchor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // Focus does not activate a setting. A temporarily disabled control can
+  // still be found by its row, so its explanation remains available.
+  const target = control.disabled ? (anchor === control ? panel : anchor) : control;
+  if (target === anchor && target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  return true;
+}
+
+function paintSettingsControlMatches(matches) {
+  const same = matches.length === settingsControlMatches.length &&
+    matches.every((match, i) => {
+      const old = settingsControlMatches[i];
+      return match.control === old.control && match.title === old.title &&
+        match.section === old.section && match.context === old.context;
+    });
+  settingsControlMatches = matches;
+  const list = $('#settings-control-results');
+  if (!list || (same && list.children.length === matches.length && list.hidden === !matches.length)) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.settingControl : '';
+  list.replaceChildren();
+  list.hidden = matches.length === 0;
+  for (const match of matches) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'settings-control-result';
+    button.dataset.settingControl = match.control.id;
+    const label = document.createElement('span'), section = document.createElement('small');
+    label.textContent = match.title;
+    section.textContent = match.context && match.context !== match.title
+      ? match.section + ' · ' + match.context : match.section;
+    button.append(label, section);
+    button.addEventListener('click', () => revealSettingsControl(match));
+    list.append(button);
+  }
+  if (focused) {
+    const target = $$('.settings-control-result', list).find(button => button.dataset.settingControl === focused);
+    (target || $('#settings-search')).focus({ preventScroll: true });
+  }
+}
+
+// Conditional fields (for example a proxy's credential rows) can change
+// without a new query. Refresh only the direct results in the already shown
+// sections, never select a new section or request anything.
+function refreshSettingsControlMatches() {
+  const root = $('#settings');
+  const q = settingsSearchText($('#settings-search')?.value);
+  if (!root.open || !q) return;
+  const matches = $$('.settings-tab:not([hidden])', root).flatMap(tab =>
+    findSettingsControls(tab, document.getElementById(tab.getAttribute('aria-controls')), q));
+  paintSettingsControlMatches(matches);
+}
+
+// Keep the section search/count and tab navigation. Direct control matches
+// add a way to reach the exact setting without reading the whole section.
 function filterSettingsTabs(query) {
-  const tabs = $$('.settings-tab', $('#settings'));
-  const q = String(query || '').trim().toLowerCase();
+  const root = $('#settings');
+  const tabs = $$('.settings-tab', root);
+  const q = settingsSearchText(query);
+  const controls = [];
+  $$('[data-settings-search-target]', root).forEach(el => delete el.dataset.settingsSearchTarget);
   let shown = 0;
   for (const tab of tabs) {
     const available = tab.dataset.available !== '0';
     const panel = document.getElementById(tab.getAttribute('aria-controls'));
-    const haystack = (tab.textContent + ' ' + (panel ? panel.textContent : '')).toLowerCase();
-    const match = available && (!q || haystack.includes(q));
+    const direct = available ? findSettingsControls(tab, panel, q) : [];
+    const haystack = settingsSearchText(tab.textContent + ' ' + (panel ? panel.textContent : ''));
+    const match = available && (!q || direct.length > 0 || haystack.includes(q));
     tab.hidden = !match;
-    if (match) shown += 1;
+    if (match) {
+      shown += 1;
+      controls.push(...direct);
+    }
   }
   const count = $('#settings-search-count');
   if (count) {
     count.textContent = !q ? '' : (shown ? settingsMatchLabel(shown) : t('No settings match that.'));
   }
+  paintSettingsControlMatches(controls);
   if (!shown) {
     selectSettingsTab(null);
     return 0;
   }
-  // The selected section cannot stay selected while it is filtered out, or the
-  // page would show a panel with no row in the list to explain it.
+  // The selected section cannot stay selected while it is filtered out.
   const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
   if (!selected || selected.hidden) {
     const first = tabs.find(tab => !tab.hidden);
@@ -15472,6 +15584,9 @@ function bindSettingsTabs() {
   const search = $('#settings-search');
   if (search && !search.dataset.bound) {
     search.dataset.bound = '1';
+    new MutationObserver(records => {
+      if (records.some(record => !record.target.matches('[role="tabpanel"]'))) refreshSettingsControlMatches();
+    }).observe($('#settings .settings-body'), { subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden'] });
     search.addEventListener('input', () => filterSettingsTabs(search.value));
     search.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && search.value) {
@@ -15483,8 +15598,12 @@ function bindSettingsTabs() {
         return;
       }
       if (event.key === 'Enter') {
-        const first = $$('.settings-tab', $('#settings')).find(tab => !tab.hidden);
-        if (first) { event.preventDefault(); selectSettingsTab(first.id, true); }
+        const visible = $$('.settings-tab', $('#settings')).filter(tab => !tab.hidden);
+        // An unambiguous result goes straight to the control; broad section
+        // queries retain the existing tablist keyboard navigation.
+        if (visible.length === 1 && settingsControlMatches.length === 1 &&
+            revealSettingsControl(settingsControlMatches[0])) { event.preventDefault(); return; }
+        if (visible[0]) { event.preventDefault(); selectSettingsTab(visible[0].id, true); }
       }
     });
   }

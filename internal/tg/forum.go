@@ -48,13 +48,15 @@ type TopicList struct {
 	Topics []Topic `json:"topics"`
 	// Total is how many topics Telegram said the forum has, when it said.
 	Total int `json:"total"`
-	// Complete is true only when every topic was read.
+	// Complete is true only when every topic was read. A short page is not the
+	// end of a forum - Telegram says it may answer with fewer topics than asked
+	// for while more remain - so this is the count's answer, not a page's.
 	Complete bool `json:"complete"`
 }
 
 // topicRPC is the one call the list needs. messages.getForumTopics is the
 // method Telegram documents for a forum's topics, and it answers with the
-// topic rows and the messages that start them.
+// topic rows and the messages they end on.
 type topicRPC interface {
 	MessagesGetForumTopics(context.Context, *tg.MessagesGetForumTopicsRequest) (*tg.MessagesForumTopics, error)
 }
@@ -72,6 +74,10 @@ func (m *Manager) Topics(ctx context.Context, peerKey string) (TopicList, error)
 	return m.topics(ctx, client.API(), current, peerKey)
 }
 
+// topics walks the list from the cursor Telegram answered with, and stops when
+// the count is reached, when the answer cannot carry a cursor forward, or when
+// the cursor stops moving - never on a short page alone, because a short page is
+// documented as compatible with more topics behind it.
 func (m *Manager) topics(ctx context.Context, api topicRPC, current func() bool, key string) (TopicList, error) {
 	if !current() {
 		return TopicList{}, ErrTopicsOffline
@@ -82,7 +88,7 @@ func (m *Manager) topics(ctx context.Context, api topicRPC, current func() bool,
 	}
 	list := TopicList{}
 	seen := make(map[int]bool)
-	offsetDate, offsetID, offsetTopic := 0, 0, 0
+	var cursor topicCursor
 	for page := 0; page < topicPageGuard; page++ {
 		if !current() {
 			return TopicList{}, ErrTopicsOffline
@@ -90,9 +96,9 @@ func (m *Manager) topics(ctx context.Context, api topicRPC, current func() bool,
 		result, err := api.MessagesGetForumTopics(ctx, &tg.MessagesGetForumTopicsRequest{
 			Peer:        peer,
 			Q:           "",
-			OffsetDate:  offsetDate,
-			OffsetID:    offsetID,
-			OffsetTopic: offsetTopic,
+			OffsetDate:  cursor.date,
+			OffsetID:    cursor.id,
+			OffsetTopic: cursor.topic,
 			Limit:       topicPageLimit,
 		})
 		if err != nil {
@@ -102,42 +108,79 @@ func (m *Manager) topics(ctx context.Context, api topicRPC, current func() bool,
 			return TopicList{}, ErrTopicsOffline
 		}
 		if result == nil {
+			// No answer at all: what was read is what the list has, and the
+			// count decides whether that is everything.
 			return list, nil
 		}
-		list.Total = result.Count
-		topics, lastDate, lastID, lastTopic := topicRows(result.Topics, key, seen)
-		list.Topics = append(list.Topics, topics...)
-		// A short page is the end of the list, and a page that does not move the
-		// cursor is the end of what can be read: either way, stop rather than ask
-		// the same question again.
-		if len(result.Topics) < topicPageLimit {
-			list.Complete = list.Total == 0 || len(list.Topics) >= list.Total
+		// The count is the forum's total, and a page that comes back empty can
+		// carry a zero for it: keep the largest count any page named rather
+		// than letting a later answer shrink the list's idea of itself.
+		if result.Count > list.Total {
+			list.Total = result.Count
+		}
+		// The answer says which order it used, and that decides what the next
+		// cursor's date is: the topic's own date in creation order, the date of
+		// the message it ends on otherwise.
+		rows, next, moved := topicRows(result, key, seen)
+		list.Topics = append(list.Topics, rows...)
+		if list.Total > 0 && len(list.Topics) >= list.Total {
+			list.Complete = true
 			return list, nil
 		}
-		if lastID == 0 || (lastDate == offsetDate && lastID == offsetID && lastTopic == offsetTopic) {
+		if len(result.Topics) == 0 {
+			// Nothing came back: the list ends here, and it is complete only
+			// when the count agrees with what was read.
+			list.Complete = list.Total == len(list.Topics)
 			return list, nil
 		}
-		offsetDate, offsetID, offsetTopic = lastDate, lastID, lastTopic
+		if len(rows) == 0 || !moved {
+			// This page brought nothing new, or it cannot be continued from
+			// honestly. Either way there is no next page to ask for, and the
+			// list says so instead of claiming it read everything.
+			return list, nil
+		}
+		if next == cursor {
+			return list, nil
+		}
+		cursor = next
 	}
 	return list, nil
 }
 
+// topicCursor is where the next page starts: Telegram's three-part one. The
+// date is the last topic's last message date, the id that message's id, and the
+// topic the topic itself - not the topic row's own date, unless the list was
+// asked for in creation order.
+type topicCursor struct {
+	date  int
+	id    int
+	topic int
+}
+
 // topicRows reads the topic rows out of one answer, and the cursor to continue
-// from. A row is admitted only when it belongs to the chat that was asked, has
-// a usable id, and has not been seen on an earlier page.
-func topicRows(classes []tg.ForumTopicClass, key string, seen map[int]bool) (topics []Topic, lastDate, lastID, lastTopic int) {
-	topics = make([]Topic, 0, len(classes))
-	for _, class := range classes {
+// from.
+//
+// A row is admitted only when it belongs to the chat that was asked, has a
+// usable id, and has not been seen on an earlier page. The cursor comes from
+// the last admitted row, and only when the answer proves its date: by activity
+// order that date belongs to the topic's last message, and a message the answer
+// did not carry for this same chat is not proof - so there is no cursor rather
+// than an invented one.
+func topicRows(result *tg.MessagesForumTopics, key string, seen map[int]bool) (topics []Topic, next topicCursor, moved bool) {
+	topics = make([]Topic, 0, len(result.Topics))
+	byID := topicMessages(result.Messages)
+	var last *tg.ForumTopic
+	for _, class := range result.Topics {
 		row, ok := class.(*tg.ForumTopic)
 		if !ok || row == nil || row.ID <= 0 || row.ID > 1<<31-1 {
 			continue
 		}
-		// The cursor follows the last row of the page, which is the oldest in it:
-		// continuing from the first would ask for the same page again.
-		lastDate, lastID, lastTopic = row.Date, row.ID, row.ID
 		if peerKey, ok := PeerKey(row.Peer); !ok || peerKey != key {
 			continue
 		}
+		// The cursor follows the last row of the page, which is the oldest in
+		// it: continuing from the first would ask for the same page again.
+		last = row
 		if seen[row.ID] {
 			continue
 		}
@@ -151,7 +194,41 @@ func topicRows(classes []tg.ForumTopicClass, key string, seen map[int]bool) (top
 			TopMessage: row.TopMessage,
 		})
 	}
-	return topics, lastDate, lastID, lastTopic
+	if last == nil || last.TopMessage <= 0 {
+		return topics, topicCursor{}, false
+	}
+	date := last.Date
+	if !result.OrderByCreateDate {
+		// The list is ordered by activity, so offset_date must be the date of
+		// the topic's last message. Only the answer can say what that is, and
+		// only for a message of this same chat.
+		msg, ok := byID[last.TopMessage]
+		if !ok {
+			return topics, topicCursor{}, false
+		}
+		if peerKey, ok := PeerKey(msg.Peer); !ok || peerKey != key {
+			return topics, topicCursor{}, false
+		}
+		date = msg.Date
+	}
+	if date <= 0 {
+		return topics, topicCursor{}, false
+	}
+	return topics, topicCursor{date: date, id: last.TopMessage, topic: last.ID}, true
+}
+
+// topicMessages indexes the messages an answer carried, so a topic's last
+// message can be looked up without walking the page for each row.
+func topicMessages(classes []tg.MessageClass) map[int]*tg.Message {
+	byID := make(map[int]*tg.Message, len(classes))
+	for _, class := range classes {
+		msg, ok := class.(*tg.Message)
+		if !ok || msg == nil || msg.ID <= 0 {
+			continue
+		}
+		byID[msg.ID] = msg
+	}
+	return byID
 }
 
 // topicError turns Telegram's refusals into the two answers the page has:

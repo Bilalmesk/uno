@@ -41,16 +41,34 @@ func topicRow(id int, channel int64, title string, unread int) *wire.ForumTopic 
 	return &wire.ForumTopic{ID: id, Date: 1000 + id, Peer: &wire.PeerChannel{ChannelID: channel}, Title: title, UnreadCount: unread, TopMessage: id * 10}
 }
 
+// topicMessage is the message a topic ends on, which is what the answer carries
+// and what the cursor's date comes from.
+func topicMessage(id int, channel int64, date int) *wire.Message {
+	return &wire.Message{ID: id, Date: date, Peer: &wire.PeerChannel{ChannelID: channel}}
+}
+
+// witness is the answer's own proof of where a topic row ends: the message it
+// points at, for the same chat.
+func witness(rows ...*wire.ForumTopic) []wire.MessageClass {
+	out := make([]wire.MessageClass, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, topicMessage(row.TopMessage, 20, 2000+row.TopMessage))
+	}
+	return out
+}
+
 // The list is the forum's topics in the order Telegram sends them, with the
 // fields the topic list draws.
 func TestTopicsReadsAForumsTopics(t *testing.T) {
 	m := forumManager(t)
+	rows := []*wire.ForumTopic{
+		topicRow(11, 20, "Announcements", 3),
+		topicRow(12, 20, "Off topic", 0),
+	}
 	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{
-		Count: 2,
-		Topics: []wire.ForumTopicClass{
-			topicRow(11, 20, "Announcements", 3),
-			topicRow(12, 20, "Off topic", 0),
-		},
+		Count:    2,
+		Topics:   []wire.ForumTopicClass{rows[0], rows[1]},
+		Messages: witness(rows...),
 	}}}
 	list, err := m.topics(context.Background(), api, live(), "channel:20")
 	if err != nil {
@@ -72,13 +90,15 @@ func TestTopicsReadsAForumsTopics(t *testing.T) {
 // of this forum.
 func TestTopicsAdmitsOnlyThisForumsRows(t *testing.T) {
 	m := forumManager(t)
+	rows := []*wire.ForumTopic{
+		topicRow(11, 20, "Announcements", 1),
+		topicRow(11, 20, "Announcements again", 1),
+		topicRow(13, 77, "Another chat's topic", 0),
+	}
 	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{
-		Count: 2,
-		Topics: []wire.ForumTopicClass{
-			topicRow(11, 20, "Announcements", 1),
-			topicRow(11, 20, "Announcements again", 1),
-			topicRow(13, 77, "Another chat's topic", 0),
-		},
+		Count:    2,
+		Topics:   []wire.ForumTopicClass{rows[0], rows[1], rows[2]},
+		Messages: witness(rows[0]),
 	}}}
 	list, err := m.topics(context.Background(), api, live(), "channel:20")
 	if err != nil {
@@ -92,13 +112,18 @@ func TestTopicsAdmitsOnlyThisForumsRows(t *testing.T) {
 // More topics than one page: the walk continues from the last row of the page.
 func TestTopicsWalksPastTheFirstPage(t *testing.T) {
 	m := forumManager(t)
-	first := make([]wire.ForumTopicClass, 0, topicPageLimit)
+	first := make([]*wire.ForumTopic, 0, topicPageLimit)
 	for i := 0; i < topicPageLimit; i++ {
 		first = append(first, topicRow(5000-i, 20, "topic", 0))
 	}
+	last := topicRow(400, 20, "the last one", 0)
+	classes := make([]wire.ForumTopicClass, 0, topicPageLimit)
+	for _, row := range first {
+		classes = append(classes, row)
+	}
 	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
-		{Count: topicPageLimit + 1, Topics: first},
-		{Count: topicPageLimit + 1, Topics: []wire.ForumTopicClass{topicRow(400, 20, "the last one", 0)}},
+		{Count: topicPageLimit + 1, Topics: classes, Messages: witness(first...)},
+		{Count: topicPageLimit + 1, Topics: []wire.ForumTopicClass{last}, Messages: witness(last)},
 	}}
 	list, err := m.topics(context.Background(), api, live(), "channel:20")
 	if err != nil {
@@ -109,6 +134,174 @@ func TestTopicsWalksPastTheFirstPage(t *testing.T) {
 	}
 	if len(api.calls) != 2 || api.calls[1].OffsetTopic != 5000-topicPageLimit+1 {
 		t.Fatalf("second page asked from topic %d, want the last row of the first page", api.calls[1].OffsetTopic)
+	}
+}
+
+// Telegram says a page may come back shorter than asked for while more topics
+// remain, so a short page is not the end of the list: the count decides.
+func TestTopicsContinuesPastAShortPage(t *testing.T) {
+	m := forumManager(t)
+	rows := []*wire.ForumTopic{
+		topicRow(31, 20, "one", 0),
+		topicRow(32, 20, "two", 0),
+		topicRow(33, 20, "three", 0),
+	}
+	more := []*wire.ForumTopic{
+		topicRow(34, 20, "four", 0),
+		topicRow(35, 20, "five", 0),
+	}
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+		{Count: 5, Topics: []wire.ForumTopicClass{rows[0], rows[1], rows[2]}, Messages: witness(rows...)},
+		{Count: 5, Topics: []wire.ForumTopicClass{more[0], more[1]}, Messages: witness(more...)},
+	}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(api.calls) != 2 {
+		t.Fatalf("calls = %d, want the short page continued", len(api.calls))
+	}
+	if len(list.Topics) != 5 || !list.Complete || list.Total != 5 {
+		t.Fatalf("list = %d topics complete=%v total=%d, want five and complete", len(list.Topics), list.Complete, list.Total)
+	}
+	if api.calls[1].OffsetTopic != 33 || api.calls[1].OffsetID != 330 {
+		t.Fatalf("second page asked from topic %d message %d, want the last row of the short page", api.calls[1].OffsetTopic, api.calls[1].OffsetID)
+	}
+}
+
+// The cursor is Telegram's three-part one, and by activity order its date is
+// the date of the topic's last message - not the topic row's own date. A topic
+// created earlier but active later is the case that separates the two.
+func TestTopicsTakesTheCursorFromTheTopicsLastMessage(t *testing.T) {
+	m := forumManager(t)
+	// Created long ago, last active now: creation date 100, last message 200.
+	row := &wire.ForumTopic{ID: 17, Date: 100, Peer: &wire.PeerChannel{ChannelID: 20}, Title: "old topic, new life", TopMessage: 901}
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+		{Count: 3, Topics: []wire.ForumTopicClass{row}, Messages: []wire.MessageClass{topicMessage(901, 20, 200)}},
+		{Count: 3, Topics: []wire.ForumTopicClass{}, Messages: nil},
+	}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(api.calls) != 2 {
+		t.Fatalf("calls = %d, want the walk to continue from the cursor", len(api.calls))
+	}
+	next := api.calls[1]
+	if next.OffsetDate != 200 || next.OffsetID != 901 || next.OffsetTopic != 17 {
+		t.Fatalf("cursor = date %d id %d topic %d, want 200/901/17", next.OffsetDate, next.OffsetID, next.OffsetTopic)
+	}
+	if list.Complete {
+		t.Fatalf("list = %+v, want incomplete: the forum said three and one was read", list)
+	}
+}
+
+// The same forum asked for in creation order paginates on the topic's own date.
+func TestTopicsTakesTheCursorFromTheRowInCreationOrder(t *testing.T) {
+	m := forumManager(t)
+	row := &wire.ForumTopic{ID: 17, Date: 100, Peer: &wire.PeerChannel{ChannelID: 20}, Title: "old topic, new life", TopMessage: 901}
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+		{Count: 3, OrderByCreateDate: true, Topics: []wire.ForumTopicClass{row}},
+		{Count: 3, OrderByCreateDate: true},
+	}}
+	if _, err := m.topics(context.Background(), api, live(), "channel:20"); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.calls) != 2 {
+		t.Fatalf("calls = %d, want the walk to continue from the cursor", len(api.calls))
+	}
+	next := api.calls[1]
+	if next.OffsetDate != 100 || next.OffsetID != 901 || next.OffsetTopic != 17 {
+		t.Fatalf("cursor = date %d id %d topic %d, want 100/901/17", next.OffsetDate, next.OffsetID, next.OffsetTopic)
+	}
+}
+
+// Without the message the answer does not prove where the page ends, so there
+// is no cursor: the walk stops and says the list is incomplete rather than
+// asking again from a date nobody witnessed.
+func TestTopicsStopsWhenTheAnswerDoesNotCarryTheLastMessage(t *testing.T) {
+	m := forumManager(t)
+	row := topicRow(11, 20, "a", 0)
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+		{Count: 4, Topics: []wire.ForumTopicClass{row}},
+	}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(api.calls) != 1 {
+		t.Fatalf("calls = %d, want no second ask without a witness", len(api.calls))
+	}
+	if len(list.Topics) != 1 || list.Complete {
+		t.Fatalf("list = %+v, want the row read and the list incomplete", list)
+	}
+}
+
+// A message of another chat that happens to share the id is not a witness.
+func TestTopicsRefusesAForeignWitness(t *testing.T) {
+	m := forumManager(t)
+	row := topicRow(11, 20, "a", 0)
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+		{Count: 4, Topics: []wire.ForumTopicClass{row}, Messages: []wire.MessageClass{topicMessage(row.TopMessage, 77, 2000)}},
+	}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(api.calls) != 1 {
+		t.Fatalf("calls = %d, want no second ask from a foreign message", len(api.calls))
+	}
+	if list.Complete {
+		t.Fatalf("list = %+v, want incomplete", list)
+	}
+}
+
+// A deleted topic is not a topic row: it is not drawn, and it does not become
+// the cursor when it is the last thing on the page.
+func TestTopicsSkipsDeletedTopics(t *testing.T) {
+	m := forumManager(t)
+	row := topicRow(11, 20, "a", 0)
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+		{Count: 3, Topics: []wire.ForumTopicClass{
+			row,
+			&wire.ForumTopicDeleted{ID: 99},
+		}, Messages: witness(row)},
+		{Count: 3},
+	}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Topics) != 1 || list.Topics[0].ID != 11 {
+		t.Fatalf("topics = %+v, want the live row only", list.Topics)
+	}
+	if len(api.calls) != 2 || api.calls[1].OffsetTopic != 11 {
+		t.Fatalf("second page asked from topic %d, want the last live row", api.calls[1].OffsetTopic)
+	}
+}
+
+// A page that does not move the cursor ends the walk instead of asking the same
+// question again.
+func TestTopicsStopsWhenTheCursorDoesNotMove(t *testing.T) {
+	m := forumManager(t)
+	rows := []*wire.ForumTopic{
+		topicRow(41, 20, "one", 0),
+		topicRow(42, 20, "two", 0),
+	}
+	classes := []wire.ForumTopicClass{rows[0], rows[1]}
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+		{Count: 9, Topics: classes, Messages: witness(rows...)},
+		{Count: 9, Topics: classes, Messages: witness(rows...)},
+	}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(api.calls) != 2 {
+		t.Fatalf("calls = %d, want the walk to stop when the page repeats", len(api.calls))
+	}
+	if len(list.Topics) != 2 || list.Complete {
+		t.Fatalf("list = %+v, want two rows once and incomplete", list)
 	}
 }
 
@@ -131,7 +324,8 @@ func TestTopicsTellsNotAForumFromNoTopics(t *testing.T) {
 // used.
 func TestTopicsNeedsTheSessionItStartedWith(t *testing.T) {
 	m := forumManager(t)
-	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{Count: 1, Topics: []wire.ForumTopicClass{topicRow(11, 20, "a", 0)}}}}
+	row := topicRow(11, 20, "a", 0)
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{Count: 1, Topics: []wire.ForumTopicClass{row}, Messages: witness(row)}}}
 	if _, err := m.topics(context.Background(), api, func() bool { return false }, "channel:20"); !errors.Is(err, ErrTopicsOffline) {
 		t.Fatalf("err = %v, want the offline answer", err)
 	}

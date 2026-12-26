@@ -9320,6 +9320,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   let html = '';
   const cls = [];
   const rowCls = [];
+  let wide = false;
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
   let after = '';
@@ -9384,6 +9385,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       const facts = voice ? length : sub;
       const bars = voice ? waveSpan(peaks, false) : '';
       cls.push(' has-wide');
+      wide = true;
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
           data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${facts ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
@@ -9431,13 +9433,20 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
     </div>`;
   } else if (m.media_kind === 'poll' && pollInfoOf(m)) {
-    cls.push(' has-poll');
+    cls.push(' has-poll', ' has-wide');
+    wide = true;
     html += pollCardHTML(m, m.peer_key);
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
-    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind, mediaInfoOf(m));
+    const info = mediaInfoOf(m);
+    const named = namedMediaHTML(m.media_kind, info);
+    if (named) html += named;
+    else {
+      cls.push(' has-card');
+      html += unsupportedMediaHTML(m.media_kind, info);
+    }
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
     const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',
@@ -9486,12 +9495,13 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   } else if (!m.media_kind) {
     // Nothing arrived for this message: name what Telegram withheld instead of
     // leaving a line that tells nobody anything.
+    cls.push(' has-card');
     html += missingMediaHTML('');
   }
   if (cinemaPhoto) html += '</div></div></div>';
   html += after;
   if (!timeOverlaid && !keyboard) html += bubbleTime(m);
-  return { html, cls: cls.join(''), rowCls: rowCls.join('') };
+  return { html, cls: cls.join(''), rowCls: rowCls.join(''), wide };
 }
 
 // The picture's box is laid out from the page's own proportions before a byte
@@ -10828,7 +10838,7 @@ function messageMarkup(m, ctx) {
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
     const bubble = bubbleContent(m, keyboard);
     const selectable = state.selectMode && selectableMessage(m);
-    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}${m.deleted ? ' kept-deletion' : ''}${bubble.rowCls}${m.reply_to ? ' has-wide' : ''}${selectable ? ' selectable' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}${m.deleted ? ' kept-deletion' : ''}${bubble.rowCls}${bubble.wide || m.reply_to ? ' has-wide' : ''}${selectable ? ' selectable' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}${m.reply_to ? ' has-quote' : ''}${bubble.cls}">

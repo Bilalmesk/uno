@@ -17,8 +17,12 @@ const (
 	MaxRules        = 32
 	MaxPatternBytes = 256
 	MaxTextBytes    = 16 * 1024
-	maxIDBytes      = 64
-	maxProgram      = 2048
+	// MaxRegexWork bounds the aggregate estimated RE2 work for one visible
+	// candidate, across applicable scoped and shared rules. It is a stable
+	// work-unit budget, not elapsed time or an instruction counter.
+	MaxRegexWork = 256 * 1024
+	maxIDBytes   = 64
+	maxProgram   = 2048
 )
 
 type Rule struct {
@@ -55,16 +59,18 @@ type Candidate struct {
 type Result struct {
 	Hidden bool
 	RuleID string
-	// Limited means the candidate exceeded the bounded text budget or could
-	// not be projected completely. The caller may show a truthful local hint.
+	// Limited means the candidate exceeded the bounded text or aggregate
+	// regex work budget, or could not be projected completely. The caller
+	// may show a truthful local hint.
 	Limited bool
 }
 
 type compiledRule struct {
-	id      string
-	literal string
-	re      *regexp.Regexp
-	invert  bool
+	id        string
+	literal   string
+	re        *regexp.Regexp
+	regexCost int
+	invert    bool
 }
 
 // Matcher holds only one profile's compiled rules. It is immutable after
@@ -123,9 +129,18 @@ func Compile(policy Policy) (*Matcher, error) {
 			// Bound the expansion of nested counted repetitions before
 			// regexp.Compile simplifies the syntax tree. Matching itself is
 			// Go's linear-time regexp engine, not a backtracking engine.
-			if expressionCost(ast) > maxProgram {
+			cost := expressionCost(ast)
+			if cost > maxProgram {
 				return fail("expression is too complex")
 			}
+			// The expanded syntax estimate includes rune/class sizes, while
+			// the compiled program includes control instructions. Charge the
+			// larger measure so a short expression cannot imply cheap work.
+			prog, err := syntax.Compile(ast.Simplify())
+			if err != nil {
+				return fail("invalid or unsupported expression")
+			}
+			item.regexCost = max(cost, len(prog.Inst))
 			item.re, err = regexp.Compile(pattern)
 			if err != nil {
 				return fail("invalid or unsupported expression")
@@ -222,17 +237,34 @@ func (m *Matcher) Evaluate(c Candidate) Result {
 	if strings.TrimSpace(c.VisibleText) == "" {
 		return Result{}
 	}
-	for _, r := range m.scoped[c.Peer] {
-		if r.matches(c.VisibleText) {
-			return Result{Hidden: true, RuleID: r.id}
-		}
+	remaining := MaxRegexWork
+	if result, stop := evaluateRules(m.scoped[c.Peer], c.VisibleText, &remaining); stop {
+		return result
 	}
 	if c.Broadcast || m.sharedInChats {
-		for _, r := range m.shared {
-			if r.matches(c.VisibleText) {
-				return Result{Hidden: true, RuleID: r.id}
-			}
+		if result, stop := evaluateRules(m.shared, c.VisibleText, &remaining); stop {
+			return result
 		}
 	}
 	return Result{}
+}
+
+// A rule is either fully evaluated or not evaluated at all. Do not truncate
+// text or guess the outcome of an inverted expression. A proven earlier
+// match retains ordinary precedence; otherwise exhaustion leaves the row
+// visible with a Limited result. UTF-8 bytes conservatively bound runes.
+func evaluateRules(rules []compiledRule, text string, remaining *int) (Result, bool) {
+	units := len(text) + 1
+	for _, r := range rules {
+		if r.re != nil {
+			if r.regexCost > *remaining/units {
+				return Result{Limited: true}, true
+			}
+			*remaining -= r.regexCost * units
+		}
+		if r.matches(text) {
+			return Result{Hidden: true, RuleID: r.id}, true
+		}
+	}
+	return Result{}, false
 }

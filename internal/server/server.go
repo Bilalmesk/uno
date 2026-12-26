@@ -670,6 +670,7 @@ type messageHistorySource interface {
 	Status() tg.Status
 	HistoryPage(context.Context, string, int, int) (tg.MessagePage, error)
 	HistoryAround(context.Context, string, int) ([]store.Message, error)
+	HistoryUnread(context.Context, string, int) ([]store.Message, int, error)
 	HistoryAfter(context.Context, string, int, int) ([]store.Message, error)
 }
 
@@ -695,6 +696,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 
 	var msgs []store.Message
 	var err error
+	var unreadAnchor int
 	rawAround := r.URL.Query().Get("around")
 	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
 	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
@@ -739,7 +741,11 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			if history != nil && history.Status().State == tg.StateReady {
 				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 				defer cancel()
-				msgs, err = history.HistoryAround(ctx, peer, id)
+				if jump && !linked {
+					msgs, unreadAnchor, err = history.HistoryUnread(ctx, peer, id)
+				} else {
+					msgs, err = history.HistoryAround(ctx, peer, id)
+				}
 				if errors.Is(err, tg.ErrHistoryRefillStale) {
 					// A deletion in the account interrupted this reply.
 					// It does not show that the requested post is gone
@@ -890,6 +896,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	body := map[string]any{
 		"messages": msgs, "peers": peers, "replies": replies, "hidden_count": hiddenCount,
 		"read_outbox": readOutbox, "read_inbox": readInbox, "read_inbox_known": readInboxKnown, "refresh_failed": refreshFailed,
+	}
+	if unreadAnchor > 0 {
+		body["unread_anchor"] = unreadAnchor
 	}
 	if oldestRefill {
 		body["oldest_anchor_verified"] = true

@@ -83,3 +83,35 @@ func TestUnreadJumpReportsAnUnansweredRefill(t *testing.T) {
 		t.Fatalf("an unanswered refill is not cacheable: Cache-Control %q", got)
 	}
 }
+
+func TestOnlyUnreadRefillCanAdvancePastMissingID(t *testing.T) {
+	const peer = "channel:801"
+	_, handler := fixtureMessageHistoryHandler(t, nil, messageHistoryFixture{
+		unread: func(_ context.Context, p string, first int) ([]store.Message, int, error) {
+			if p != peer || first != 501 {
+				t.Fatalf("requested %s/%d", p, first)
+			}
+			return []store.Message{{PeerKey: peer, MsgID: 500}, {PeerKey: peer, MsgID: 503}}, 503, nil
+		},
+		around: func(context.Context, string, int) ([]store.Message, error) { return nil, nil },
+	})
+	for _, test := range []struct {
+		params         string
+		status, anchor int
+	}{
+		{"&refill=1", http.StatusOK, 503},
+		{"&linked=1&refill=1", http.StatusNotFound, 0},
+		{"", http.StatusNotFound, 0},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+peer+"&around=501"+test.params, nil))
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := body["unread_anchor"].(float64)
+		if w.Code != test.status || int(got) != test.anchor {
+			t.Fatalf("%s: %d %s", test.params, w.Code, w.Body)
+		}
+	}
+}

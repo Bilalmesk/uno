@@ -18,6 +18,7 @@ import (
 )
 
 type messageHistoryFixture struct {
+	unread  func(context.Context, string, int) ([]store.Message, int, error)
 	page    func(context.Context, string, int, int) (tg.MessagePage, error)
 	history func(context.Context, string, int, int) ([]store.Message, error)
 	around  func(context.Context, string, int) ([]store.Message, error)
@@ -42,6 +43,14 @@ func (f messageHistoryFixture) HistoryAround(ctx context.Context, peer string, i
 		return nil, errors.New("unexpected exact history request")
 	}
 	return f.around(ctx, peer, id)
+}
+
+func (f messageHistoryFixture) HistoryUnread(ctx context.Context, peer string, id int) ([]store.Message, int, error) {
+	if f.unread != nil {
+		return f.unread(ctx, peer, id)
+	}
+	rows, err := f.HistoryAround(ctx, peer, id)
+	return rows, 0, err
 }
 
 func (f messageHistoryFixture) HistoryAfter(ctx context.Context, peer string, after, limit int) ([]store.Message, error) {

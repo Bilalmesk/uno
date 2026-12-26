@@ -12057,7 +12057,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   setSearchContext(aroundTarget, linkView, jumpView);
   closePeerProfile();
   const current = () => load === state.chatLoad &&
-    (!fromLink || (!accountView.changing && signedInAccount() === linkAccount && chatMenuScope() === scope)) &&
+    (!(fromLink || jumpView) || (!accountView.changing && signedInAccount() === linkAccount && chatMenuScope() === scope)) &&
     (!linkView || linkedPostCurrent(linkView));
   const showUnresolvedUnread = () => {
     jumpView.unresolved = true;
@@ -12130,7 +12130,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   let allowPreview = true;
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
-  const aroundID = around || (jumpView ? jumpView.post : 0);
+  let aroundID = around || (jumpView ? jumpView.post : 0);
   if (aroundID) params.set('around', String(aroundID));
   // A jump aims at a message that arrived while the chat was closed, so it is
   // usually not in the cache: the route has to fetch the window from Telegram,
@@ -12157,6 +12157,15 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());
+    }
+    // Only the live refill can establish a gap. A nearby cached row alone
+    // says nothing about which posts are missing between it and the cursor.
+    const anchor = telegramCursor(data?.unread_anchor);
+    if (jumpView && anchor > jumpView.post &&
+        data.messages?.some(m => m.peer_key === key && m.msg_id === anchor)) {
+      aroundID = anchor;
+      jumpView.post = anchor;
+      state.searchTarget = anchor;
     }
     if (!channelHistory && jumpView && data?.messages && !data.messages.some(msg => msg.peer_key === key && msg.msg_id === jumpView.post) &&
         data.read_inbox != null && telegramCursor(data.read_inbox) >= jumpView.post) {

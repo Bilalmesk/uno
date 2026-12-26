@@ -929,6 +929,21 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent, req.Entities, req.Effect)
 	if err != nil {
+		// A send Telegram will not take for a while answers with the wait as a
+		// number the page can count down. Words alone leave the next press to
+		// fail the same way, which is what slow mode looked like.
+		var wait *tg.WaitError
+		if errors.As(err, &wait) && wait.D > 0 {
+			seconds := int64(wait.D / time.Second)
+			if wait.D%time.Second != 0 {
+				seconds++
+			}
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error":       err.Error(),
+				"retry_after": seconds,
+			})
+			return
+		}
 		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) || errors.Is(err, tg.ErrEntityInvalid) || errors.Is(err, tg.ErrEffectInvalid) {
 			fail(w, http.StatusBadRequest, err)
 			return

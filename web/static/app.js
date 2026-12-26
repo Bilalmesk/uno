@@ -323,6 +323,7 @@ const AR = {
   '{name} and {count} others': '{name} و{count} آخرين',
   '{actor} removed {who}': '{actor} أزال {who}',
   '{name} pinned a message': '{name} ثبّت رسالة',
+  'Wait {seconds}s': 'انتظر {seconds} ثانية',
   'Someone left the chat.': 'غادر أحدهم المحادثة.',
   'A call started here.': 'بدأت مكالمة هنا.',
   'A call ended here.': 'انتهت مكالمة هنا.',
@@ -13039,6 +13040,36 @@ function composerHasContent() {
   return $('#composer').value.trim().length > 0 || !!pendingAttachment;
 }
 
+// Telegram answers a send it will not take yet with a wait. The Send button
+// carries that wait: it counts down, says how long is left, and comes back on
+// its own. A failure that only marks the row leaves the next press to fail the
+// same way and never says how long, which is what slow mode looked like.
+let sendWait = { until: 0, peer: '', timer: 0 };
+
+function sendWaitRemaining() {
+  return Math.max(0, Math.ceil((sendWait.until - Date.now()) / 1000));
+}
+
+function startSendWait(peer, seconds) {
+  const wait = Math.floor(Number(seconds) || 0);
+  if (!(wait > 0)) return;
+  sendWait.until = Date.now() + wait * 1000;
+  sendWait.peer = typeof peer === 'string' ? peer : '';
+  if (sendWait.timer) clearInterval(sendWait.timer);
+  sendWait.timer = setInterval(() => {
+    if (sendWaitRemaining() > 0) {
+      paintComposerControls();
+      return;
+    }
+    clearInterval(sendWait.timer);
+    sendWait.timer = 0;
+    sendWait.until = 0;
+    sendWait.peer = '';
+    paintComposerControls();
+  }, 1000);
+  paintComposerControls();
+}
+
 function paintComposerControls() {
   const mic = $('#btn-mic');
   const send = $('#btn-send');
@@ -13068,8 +13099,26 @@ function paintComposerControls() {
   // Nothing to send is nothing to send, whether or not this build can record
   // a voice note: the capability decides the mic, not whether an empty
   // composer may be submitted.
-  send.disabled = over || !content;
+  // A wait on this chat outranks an empty composer: the button says how long
+  // rather than looking ready and refusing the press.
+  const waitLeft = sendWait.peer === state.active ? sendWaitRemaining() : 0;
+  send.disabled = over || !content || waitLeft > 0;
   send.setAttribute('aria-disabled', String(send.disabled));
+  const waitLabel = waitLeft > 0 ? t('Wait {seconds}s').replace('{seconds}', String(waitLeft)) : t('Send (Enter)');
+  send.title = waitLabel;
+  send.setAttribute('aria-label', waitLabel);
+  send.classList.toggle('send-waiting', waitLeft > 0);
+  let badge = send.querySelector('.send-wait');
+  if (waitLeft > 0) {
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'send-wait';
+      send.appendChild(badge);
+    }
+    badge.textContent = String(waitLeft);
+  } else if (badge) {
+    badge.remove();
+  }
   // The editor and the rest of the row step aside for the recording bar.
   for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {
     const el = $(id);
@@ -13251,6 +13300,9 @@ async function sendMessage() {
     pending.failed = true;
     pending.error = err.message;
     replaceRow(pending);
+    // A send Telegram would not take yet carries its wait, and the button is
+    // where a person looks next.
+    startSendWait(peer, err?.retryAfter);
   }
 }
 
@@ -13292,6 +13344,7 @@ async function retrySend(id) {
     row.pending = false;
     row.failed = true;
     replaceRow(row);
+    startSendWait(peer, err?.retryAfter);
   }
 }
 

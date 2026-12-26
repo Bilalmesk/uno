@@ -11029,10 +11029,7 @@ function messageMarkup(m, ctx) {
         ${keyboard && m.media_kind !== 'photo' ? bubbleTime(m) : ''}
         ${keyboard}
         ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
-          ${isDeletedPeer(peerOf(m.peer_key)) ? '' : msgActionButton('react', 'Add a reaction') + msgActionButton('reply', 'Reply')}
-          ${msgActionButton('forward', 'Forward')}
-          ${m.text && m.noforwards !== 'protected' ? msgActionButton('copy', 'Copy text') : ''}
-          <span class="msg-act-sep" aria-hidden="true"></span>
+          ${isDeletedPeer(peerOf(m.peer_key)) ? '' : msgActionButton('reply', 'Reply')}
           ${msgActionButton('menu', 'Message actions', ' aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"')}
         </div>`}
       </div>

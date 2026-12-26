@@ -22388,7 +22388,10 @@ function bindApp() {
       if (after) after();
     });
   }
-  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => renderMessages());
+  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => {
+    renderMessages();
+    renderAppearancePreview();
+  });
   localSwitch($('#filter-zalgo'), 'data-filter-zalgo', 'uno-filter-zalgo', () => renderMessages());
   localSwitch($('#no-stories'), 'data-no-stories', 'uno-no-stories', () => renderStoryShelf());
   const showPeerId = $('#show-peer-id');
@@ -22854,9 +22857,12 @@ boot();
 function renderAppearancePreview() {
   const body = $('#appearance-preview-body');
   if (!body) return;
+  // Sample dates are fixed local times, never copied from a live message.
+  // The preview and real bubbles share the same locale and seconds switch.
+  const sample = (minute, second) => esc(timeOf(new Date(2020, 0, 1, 12, minute, second).getTime() / 1000));
   body.innerHTML = `
-    <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">12:30</span></div></div>
-    <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">12:31</span></div></div>`;
+    <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">${sample(30, 14)}</span></div></div>
+    <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">${sample(31, 52)}</span></div></div>`;
 }
 
 // The scrollbar's thumb is transparent until something scrolls, so a list at

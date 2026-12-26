@@ -1,4 +1,4 @@
-name: Send wait account scope proof (not for merge)
+name: Send wait isolated negative controls (not for merge)
 on:
   push:
     branches: [dot/proof-send-wait-scope]
@@ -7,7 +7,11 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [shortens, wallclock, retirement]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,20 +21,44 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix test/ui --ignore-scripts
-      - name: Browser exact send wait fixture and old source red
+      - name: One isolated negative control
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "1a6a3ed328a3f5946673a21abf3f09717272e8aa"
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/send-wait-scope-proof.yml"
-          node --check web/static/app.js
-          node --check test/ui/send-wait.js
+          test "$(git rev-parse HEAD^^)" = "1a6a3ed328a3f5946673a21abf3f09717272e8aa"
+          for f in web/static/app.js test/ui/send-wait.js; do
+            test "$(git hash-object "$f")" = "$(git rev-parse HEAD^^:"$f")"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          mode=os.environ['MODE']
+          if mode=='shortens':
+              a='Math.max(sendWaits.get(key) || 0, until)'
+              assert s.count(a)==1
+              s=s.replace(a,'until')
+          elif mode=='wallclock':
+              start=s.index('function sendWaitRemaining(')
+              end=s.index('// The one guard every send path',start)
+              block=s[start:end]
+              assert block.count('performance.now()')==3
+              s=s[:start]+block.replace('performance.now()','Date.now()')+s[end:]
+          elif mode=='retirement':
+              a='function retireSendWaits() {\n  ++sendWaitGeneration;\n  sendWaits.clear();\n  if (sendWaitTimer) clearInterval(sendWaitTimer);\n  sendWaitTimer = 0;\n}'
+              assert s.count(a)==1
+              s=s.replace(a,'function retireSendWaits() {}')
+          p.write_text(s)
+          PY
           python3 test/ui/stub.py 8901 app >/tmp/stub.log 2>&1 &
           trap 'kill $! || true' EXIT
-          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/api/state && break; sleep .2; done
-          timeout 120 node test/ui/send-wait.js http://127.0.0.1:8901/
-          cp web/static/app.js /tmp/green.js
-          git show 5e2df5454b4a6deabe3fabdaa976d87d0e22c7e9:web/static/app.js >web/static/app.js
-          if timeout 100 node test/ui/send-wait.js http://127.0.0.1:8901/ >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/api/state >/dev/null && break; sleep .2; done
+          if timeout 120 node test/ui/send-wait.js http://127.0.0.1:8901/ >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
           cat /tmp/red.log
-          grep -E 'TimeoutError|account wait learned' /tmp/red.log
-          cp /tmp/green.js web/static/app.js
+          case "$MODE" in
+            shortens) grep -F 'late shorter account wait cannot shorten longer wait' /tmp/red.log;;
+            wallclock) grep -F 'wall-clock forward jump must not clear wait' /tmp/red.log;;
+            retirement) grep -F 'same-ID fresh session rejects retired reply and hold' /tmp/red.log;;
+          esac

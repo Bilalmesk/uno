@@ -11038,7 +11038,6 @@ function appendDOM(msgs) {
   // or the empty state is up otherwise leaves the old marker set, and the
   // composer stays hidden. The render path does this on the line after its own
   // write; every writer of #messages has to, which is the whole point.
-  paintMessageListState();
   state.memTo = state.messages.length;
   // Only trim while the reader is at the bottom: dropping rows above them
   // would move what they are reading.

@@ -160,9 +160,10 @@ func pinIDs(result tg.MessagesMessagesClass, key string, seen map[int]bool) (ids
 		if !ok || msg == nil || msg.ID <= 0 || msg.ID > 1<<31-1 {
 			continue
 		}
-		if last == 0 {
-			last = msg.ID
-		}
+		// The cursor is the last row of the page, which is the oldest message in
+		// it: the search answers newest first, so continuing from the first row
+		// would ask for the same page again.
+		last = msg.ID
 		if msgPeer, ok := PeerKey(msg.PeerID); !ok || msgPeer != key {
 			continue
 		}

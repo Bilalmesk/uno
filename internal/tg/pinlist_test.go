@@ -136,6 +136,8 @@ func TestPinsStopsWhenTheCursorStopsMoving(t *testing.T) {
 	}
 	api := &fakePinSearch{pages: []wire.MessagesMessagesClass{
 		&wire.MessagesChannelMessages{Count: 500, Messages: full},
+		// The same page again: the cursor did not move, so the walk must stop.
+		&wire.MessagesChannelMessages{Count: 500, Messages: full},
 	}}
 	list, err := m.pins(context.Background(), api, live(), "channel:10")
 	if err != nil {
@@ -144,8 +146,8 @@ func TestPinsStopsWhenTheCursorStopsMoving(t *testing.T) {
 	if list.Complete {
 		t.Fatalf("a page that could not move on was called complete: %+v", list)
 	}
-	if len(api.calls) != 1 {
-		t.Fatalf("calls = %d, want one: the same question is not asked twice", len(api.calls))
+	if len(api.calls) != 2 {
+		t.Fatalf("calls = %d, want two: the walk stops when the cursor stops moving", len(api.calls))
 	}
 	if list.Total != 500 {
 		t.Fatalf("total = %d, want the count Telegram gave", list.Total)

@@ -72,10 +72,13 @@ func (m *Manager) replySource(ctx context.Context, api replySourceRPC, current f
 	if !current() {
 		return store.ReplyPreview{}, ErrReplySourceOffline
 	}
-	// The generation this request starts in. A message a timer removes while
-	// the request is in flight records that removal against a newer generation,
-	// and the write below is refused rather than bringing the row back.
-	epoch := m.st.CollectRefillEpoch()
+	// Register before the remote read, including an absent source. A deletion
+	// can retire this identity even if there was never a cached row to remove.
+	read, err := m.st.BeginReplyRead(key, id)
+	if err != nil {
+		return store.ReplyPreview{}, err
+	}
+	defer m.st.EndReplyRead(read)
 	asked := []tg.InputMessageClass{&tg.InputMessageID{ID: id}}
 	var reply tg.MessagesMessagesClass
 	switch p := peer.(type) {
@@ -115,7 +118,7 @@ func (m *Manager) replySource(ctx context.Context, api replySourceRPC, current f
 	// the way every other server answer is, under the refill generation it was
 	// asked in. A row removed since then is skipped, and the answer is that the
 	// message is gone.
-	applied, err := m.st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error) error {
+	applied, err := m.st.ApplyReplyRead(read, func(write func(store.Message) error) error {
 		if !current() {
 			return ErrReplySourceOffline
 		}
@@ -138,7 +141,7 @@ func (m *Manager) replySource(ctx context.Context, api replySourceRPC, current f
 	if !current() {
 		return store.ReplyPreview{}, ErrReplySourceOffline
 	}
-	preview, ok, err := m.st.ReplyPreviewOf(ctx, key, id)
+	preview, ok, err := m.st.ReplyReadPreview(ctx, read)
 	if err != nil {
 		return store.ReplyPreview{}, err
 	}

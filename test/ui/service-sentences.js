@@ -92,14 +92,14 @@ const puppeteer = require('puppeteer-core');
     const before=await read();
     const expected=lang==='en' ? [
       'Ali joined by link','Ali added Bob and 2 others','Bob pinned a message','Someone joined the chat.',
-      'DUMMY-$&-{who} joined by link','DUMMY-$&-{who} added DUMMY-{count} and 1 others',
+      'DUMMY-$&-{who} joined by link','DUMMY-$&-{who} added DUMMY-{count} and one other',
       'Ali added Bob and 2 others','Ali left the chat','DUMMY-اسم added Bob','Ali removed someone',
       'Ali added 2 people','Bob left or was removed','You missed a call','Ali added Bob and 2 others','<img src=x onerror=alert(1)> joined by request'
     ] : [
-      'Ali انضم عبر رابط الدعوة','Ali أضاف Bob و2 آخرين','Bob ثبّت رسالة','انضم أحدهم إلى المحادثة.',
-      'DUMMY-$&-{who} انضم عبر رابط الدعوة','DUMMY-$&-{who} أضاف DUMMY-{count} و1 آخرين',
-      'Ali أضاف Bob و2 آخرين','Ali غادر المحادثة','DUMMY-اسم أضاف Bob','Ali أزال شخصًا ما',
-      'Ali أضاف 2 أشخاص','Bob غادر أو أُزيل','فاتتك مكالمة','Ali أضاف Bob و2 آخرين','<img src=x onerror=alert(1)> انضم بعد طلب الانضمام'
+      'Ali انضم عبر رابط الدعوة','Ali أضاف Bob وشخصين آخرين','Bob ثبّت رسالة','انضم أحدهم إلى المحادثة.',
+      'DUMMY-$&-{who} انضم عبر رابط الدعوة','DUMMY-$&-{who} أضاف DUMMY-{count} وشخص آخر',
+      'Ali أضاف Bob وشخصين آخرين','Ali غادر المحادثة','DUMMY-اسم أضاف Bob','Ali أزال شخصًا ما',
+      'Ali أضاف شخصين','Bob غادر أو أُزيل','فاتتك مكالمة','Ali أضاف Bob وشخصين آخرين','<img src=x onerror=alert(1)> انضم بعد طلب الانضمام'
     ];
     console.log(lang,'actual service rows',JSON.stringify(before));
     assert.equal(before.length,15);

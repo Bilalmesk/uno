@@ -51,3 +51,18 @@ jobs:
           if node test/ui/service-sentences.js http://127.0.0.1:8901/ >/tmp/count.log 2>&1; then cat /tmp/count.log; exit 1; fi
           cat /tmp/count.log
           grep -F 'en sentence 7' /tmp/count.log
+          git restore web/static/app.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          start=s.index('  const format = (template, values) =>',s.index('function serviceSentence('))
+          end=s.index('  const action =',start)
+          s=s[:start]+"""  const format = (template, values) => Object.entries(values).reduce((result, [key, value]) =>
+            result.replace('{' + key + '}', value), esc(t(template)));
+          """+s[end:]
+          p.write_text(s)
+          PY
+          if node test/ui/service-sentences.js http://127.0.0.1:8901/ >/tmp/token.log 2>&1; then cat /tmp/token.log; exit 1; fi
+          cat /tmp/token.log
+          grep -F 'en sentence 5' /tmp/token.log

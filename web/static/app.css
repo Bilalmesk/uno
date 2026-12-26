@@ -2067,10 +2067,11 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* message actions, formatting and quotes */
 .bubble { position: relative; }
 /* The message's own control. It is one pill clipped onto the bubble's top edge
-   at the corner that bubble belongs to, not a toolbar parked over the text:
-   the four actions a reader uses while reading (react, reply, forward, copy)
-   are one press, and the rarer ones live in the sheet the ellipsis opens, so
-   nothing is lost and the row is not six buttons wide. */
+   at the corner that bubble belongs to, not a toolbar parked over the text: it
+   carries the one action a reader takes while reading (reply) and the door to
+   everything else, which lives in the sheet the ellipsis opens. Two buttons at
+   30px are a target a thumb hits; the rest are one press further in, so nothing
+   is lost and the row is not six buttons wide. */
 .msg-actions { /* Two actions make a taller pill, so it starts one step higher: its
    bottom edge still sits inside the bubble, and stops short of the first line of
    text rather than over it. */

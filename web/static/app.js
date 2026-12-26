@@ -8170,6 +8170,10 @@ function bindVideoPlayer() {
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeVideoPlayer(); });
   dialog.addEventListener('keydown', (event) => {
     const target = event.target;
+    // Space belongs to a focused native button (Mute, Close, Retry, etc.).
+    // Let the browser activate that exact control rather than toggling video.
+    if ([' ', 'Spacebar'].includes(event.key) && target instanceof HTMLButtonElement &&
+        target === document.activeElement && dialog.contains(target)) return;
     if (target && target.matches && target.matches('select, input[type="range"]') &&
         !['Escape', ' ', 'Spacebar'].includes(event.key)) return;
     // The timeline is not mirrored, so neither are the keys that walk it.

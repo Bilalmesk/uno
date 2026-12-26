@@ -1,0 +1,37 @@
+name: pinned step actual ownership proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-pin-step-ownership']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse 3d918a3708b06fcae813644f1bf8febfb612d566:web/static/app.js)"
+          test "$(git hash-object test/ui/pin-step-ownership.js)" = "$(git rev-parse 3d918a3708b06fcae813644f1bf8febfb612d566:test/ui/pin-step-ownership.js)"
+          node --check web/static/app.js
+          python3 test/ui/stub.py 8968 app-pins >/tmp/stub.log 2>&1 & p1=$!
+          python3 test/ui/stub.py 8969 app-pins-paged >/tmp/stub2.log 2>&1 & p2=$!
+          python3 test/ui/stub.py 8920 app-paged >/tmp/stub3.log 2>&1 & p3=$!
+          trap 'kill "$p1" "$p2" "$p3" || true' EXIT
+          for port in 8968 8969 8920; do for i in {1..50}; do curl -fsS http://127.0.0.1:$port/ >/dev/null && break; sleep .2; done; done
+          node test/ui/pinned-bar.js http://127.0.0.1:8968/#peer=channel:901
+          node test/ui/pinned-bar-paged.js http://127.0.0.1:8969/#peer=channel:901
+          node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
+          node test/ui/pin-step-ownership.js
+          git show 86bb75582e8ddcc2a252333605b7ccdfefe25f7f:web/static/app.js >web/static/app.js
+          if node test/ui/pin-step-ownership.js http://127.0.0.1:8968/ retired >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          grep -F 'retired pin must not highlight unrelated peer message' /tmp/red.log

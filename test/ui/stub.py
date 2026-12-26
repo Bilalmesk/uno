@@ -26,11 +26,6 @@ MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
 # generate, and the seed that makes the run repeatable. See long_chat().
 LONG_CHAT_N = int(os.environ.get("LONG_CHAT", "10000"))
 LONG_CHAT_SEED = int(os.environ.get("LONG_CHAT_SEED", "1"))
-# The heavy chat: a long conversation whose first screen is photographs, so the
-# cost of opening a chat and decoding what is on it can be measured. See
-# heavy_chat().
-HEAVY_CHAT_N = int(os.environ.get("HEAVY_CHAT", "600"))
-HEAVY_CHAT_SEED = int(os.environ.get("HEAVY_CHAT_SEED", "1"))
 
 # premium is the account's own Telegram Premium flag, not Uno's local look.
 # /test/self-premium flips it so a harness can watch the same page both ways.
@@ -231,61 +226,6 @@ def long_chat(n, seed=1, peer_key="user:1"):
 
 
 LONG = long_chat(LONG_CHAT_N, LONG_CHAT_SEED) if MODE == 'app-long' else []
-
-
-def heavy_chat(n, seed=1, peer_key="user:1"):
-    """n messages, a third of them media, newest eight all photographs.
-
-    A fixture for what opening a chat costs when the screen is full of pictures:
-    the newest messages are 1600x1200 photographs that arrive as a small blurred
-    thumbnail first and a full decode when the page asks for it, so the swap a
-    person sees on a slow machine is exercised rather than assumed. Mixed in:
-    portrait photographs, a video card, a voice note and an audio file (the
-    narrow cards), a poll, and a photo Telegram has no bytes for, which draws
-    the missing-media card.
-
-    Deterministic like long_chat: seeded text, fixed epoch timestamps, the same
-    list on every machine. The pattern is by index rather than by draw, so the
-    mix of kinds is the same at any message count.
-    """
-    rnd = random.Random(seed)
-    t0 = 1735000000
-    rows = []
-    for i in range(1, n + 1):
-        ts = t0 + i * 60
-        text = LONG_CHAT_LINES[rnd.randrange(len(LONG_CHAT_LINES))]
-        out = i % 3 == 0
-        if i > n - 8 or i % 3 == 0:
-            # A real size, and the stripped preview the core sends first.
-            rows.append({**msg(i, ts, text, out=out, sender=peer_key), "media_kind": "photo",
-                         "media_json": json.dumps({"kind": "photo", "w": 1600, "h": 1200,
-                                                   "minithumb": MINI_JPEG})})
-        elif i % 7 == 0:
-            rows.append({**msg(i, ts, "", out=out, sender=peer_key), "media_kind": "photo",
-                         "media_json": json.dumps({"kind": "photo", "w": 800, "h": 1000,
-                                                   "minithumb": MINI_JPEG})})
-        elif i % 11 == 0:
-            rows.append({**msg(i, ts, "", out=out, sender=peer_key), "media_kind": "video",
-                         "media_json": json.dumps({"kind": "video", "mime": "video/mp4", "size": 18754,
-                                                   "w": 320, "h": 200, "duration": 12})})
-        elif i % 13 == 0:
-            rows.append({**msg(i, ts, "", out=out, sender=peer_key), "media_kind": "voice",
-                         "media_json": json.dumps({"kind": "voice", "mime": "audio/ogg",
-                                                   "size": 4000, "duration": 7})})
-        elif i % 17 == 0:
-            rows.append({**msg(i, ts, "", out=out, sender=peer_key), "media_kind": "audio",
-                         "media_json": json.dumps({"kind": "audio", "mime": "audio/mpeg", "size": 9000,
-                                                   "duration": 120, "name": "track.mp3"})})
-        elif i % 19 == 0:
-            rows.append({**_poll(i, POLL_OPEN), "msg_id": i, "ts": ts, "peer_key": peer_key})
-        elif i % 23 == 0:
-            # Telegram kept the message and lost the picture: the card that says so.
-            rows.append({**msg(i, ts, "", out=out, sender=peer_key), "media_kind": "photo",
-                         "media_json": json.dumps({"kind": "photo", "w": 1600, "h": 1200, "missing": True})})
-        else:
-            rows.append(msg(i, ts, text, out=out, sender=peer_key))
-    return rows
-
 
 # The quote jump's fixture: a long history served in pages, a reply whose
 # original sits two pages back, and a reply whose original does not exist at all.
@@ -667,11 +607,6 @@ POLL_MESSAGES = [_poll(810, POLL_OPEN), _poll(811, POLL_CHOSEN), _poll(812, POLL
                  _poll(824, POLL_HIDDEN_OPEN), _poll(825, POLL_HIDDEN_CLOSED)]
 VOTES = []
 
-# Built here rather than next to its generator: the heavy chat needs the
-# stripped preview and the poll shape, both of which are defined above this
-# point in the file.
-HEAVY = heavy_chat(HEAVY_CHAT_N, HEAVY_CHAT_SEED) if MODE == 'app-heavy' else []
-
 DICE_MESSAGES = [
   {**_media(490, "dice", {"emoticon": "\U0001F3B2", "value": 4}), "text": ""},
   {**_media(491, "dice", {"emoticon": "\U0001F3AF", "value": 3}), "text": ""},
@@ -913,7 +848,6 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
              'app-long': STATE_READY,
-             'app-heavy': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -935,12 +869,6 @@ class H(http.server.SimpleHTTPRequestHandler):
                     profile["member_count"] = count
             return self._json(profile)
         if p == '/api/dialogs':
-            if MODE == 'app-heavy':
-                newest = HEAVY[-1]
-                dialog = {"peer_key": "user:1", "pinned": False, "unread": 0,
-                          "top_message": newest["msg_id"], "folder": 0, "order_ts": newest["ts"]}
-                return self._json({"dialogs": [{"peer": P["user:1"], "dialog": dialog,
-                                                "last": newest}]})
             if MODE == 'app-long':
                 # One chat, its newest message on top, and the count the long
                 # fixture was asked for. The last row is built from the newest
@@ -1032,17 +960,6 @@ class H(http.server.SimpleHTTPRequestHandler):
             asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
             if asked == 'user:%d' % SELF["id"]:
                 msgs = [dict(SAVED_MESSAGE)]
-            if MODE == 'app-heavy':
-                # Same paging as app-long, over the media-heavy history.
-                query = parse_qs(urlparse(self.path).query)
-                before = int((query.get('before') or ['0'])[0] or 0)
-                limit = int((query.get('limit') or ['50'])[0] or 50)
-                rows = [m for m in HEAVY if not before or m["msg_id"] < before]
-                page = rows[-limit:]
-                next_before = page[0]["msg_id"] if len(rows) > len(page) else 0
-                return self._json({"messages": page, "peers": P, "next_before": next_before,
-                                   "read_outbox": HEAVY[-1]["msg_id"],
-                                   "read_inbox": HEAVY[-1]["msg_id"]})
             if MODE == 'app-long':
                 # Pages of 50 walked backwards by id, oldest first in the reply
                 # and a cursor, exactly as the core answers, so the page's own
@@ -1348,42 +1265,6 @@ class H(http.server.SimpleHTTPRequestHandler):
                 with open(os.path.join(HERE, 'clip.mp4'), 'rb') as f:
                     clip = f.read()
                 self._json({"mime": "video/mp4", "size": len(clip), "data": base64.b64encode(clip).decode()})
-                return
-            if MODE == 'app-heavy':
-                # The declared size for the full picture and a small one for the
-                # thumbnail, which is what the core does: the page paints the
-                # stripped preview, then pays for the real decode.
-                #
-                # Two knobs exist so a measurement can separate what a photo row
-                # costs into its parts. HEAVY_NO_BYTES answers every request with
-                # 404, so the boxes keep their declared size and nothing is ever
-                # decoded: that is layout and paint without the picture.
-                # HEAVY_HALF_PIXELS serves the same pictures at half the declared
-                # width and height, so the box is identical and only the decode
-                # shrinks: that is pixel count, with the number of images on
-                # screen held constant.
-                if os.environ.get("HEAVY_NO_BYTES") == "1":
-                    self.send_error(404, 'no bytes in this run')
-                    return
-                thumb = (query.get('thumb') or [''])[0] == '1'
-                for row in HEAVY:
-                    if str(row["msg_id"]) == msg_id:
-                        info = json.loads(row["media_json"] or "{}")
-                        if info.get("missing"):
-                            self.send_error(404, 'no such photo')
-                            return
-                        if thumb:
-                            w, h = 320, 200
-                        else:
-                            w = int(info.get("w") or 1600)
-                            h = int(info.get("h") or 1200)
-                        if os.environ.get("HEAVY_HALF_PIXELS") == "1":
-                            w, h = max(1, w // 2), max(1, h // 2)
-                        png = _make_png(w, h, detail=True)
-                        self._json({"mime": "image/png", "size": len(png),
-                                    "data": base64.b64encode(png).decode()})
-                        return
-                self.send_error(404, 'no such photo')
                 return
             w, h = 320, 200
             if MODE == 'app-protected':

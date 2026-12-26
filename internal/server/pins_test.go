@@ -13,14 +13,14 @@ import (
 )
 
 type fakePins struct {
-	ids  []int
+	list tg.PinList
 	err  error
 	peer string
 }
 
-func (f *fakePins) Pins(_ context.Context, peer string) ([]int, error) {
+func (f *fakePins) Pins(_ context.Context, peer string) (tg.PinList, error) {
 	f.peer = peer
-	return f.ids, f.err
+	return f.list, f.err
 }
 
 func pinsServer(t *testing.T, fake *fakePins) *Server {
@@ -40,18 +40,18 @@ func pinsServer(t *testing.T, fake *fakePins) *Server {
 // The list reaches the page as ids in Telegram's order, and a chat with nothing
 // pinned answers an empty list rather than an error.
 func TestPinsRouteAnswersIDs(t *testing.T) {
-	fake := &fakePins{ids: []int{900, 700}}
+	fake := &fakePins{list: tg.PinList{IDs: []int{900, 700}, Total: 2, Complete: true}}
 	s := pinsServer(t, fake)
 	r := httptest.NewRecorder()
 	s.mux.ServeHTTP(r, httptest.NewRequest("GET", "/api/pins?peer=channel:10", nil))
 	if r.Code != 200 || r.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("status %d, cache %q; body %s", r.Code, r.Header().Get("Cache-Control"), r.Body.String())
 	}
-	var body struct{ IDs []int }
+	var body tg.PinList
 	if err := json.Unmarshal(r.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.IDs) != 2 || body.IDs[0] != 900 || body.IDs[1] != 700 || fake.peer != "channel:10" {
+	if len(body.IDs) != 2 || body.IDs[0] != 900 || body.IDs[1] != 700 || !body.Complete || body.Total != 2 || fake.peer != "channel:10" {
 		t.Fatalf("body %+v, asked %q", body, fake.peer)
 	}
 

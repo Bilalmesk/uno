@@ -13,7 +13,7 @@ import (
 // direct call on mgr for the same reason as the rest: what the page shows for
 // an offline core or a chat it cannot read is a contract.
 type pinListSource interface {
-	Pins(context.Context, string) ([]int, error)
+	Pins(context.Context, string) (tg.PinList, error)
 }
 
 // handlePins answers a chat's pinned message ids, newest pin first.
@@ -30,7 +30,7 @@ func (s *Server) handlePins(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	ids, err := s.pins.Pins(ctx, peer)
+	list, err := s.pins.Pins(ctx, peer)
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, tg.ErrPinsOffline) {
@@ -39,8 +39,10 @@ func (s *Server) handlePins(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, err)
 		return
 	}
-	if ids == nil {
-		ids = []int{}
+	if list.IDs == nil {
+		list.IDs = []int{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ids": ids})
+	// Total and complete travel with the ids: the bar names a position, and a
+	// list cut short by the page guard must not be shown as the whole of it.
+	writeJSON(w, http.StatusOK, list)
 }

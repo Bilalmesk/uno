@@ -90,7 +90,7 @@ func pinIDs(result tg.MessagesMessagesClass) []int {
 		}
 		classes = page.Messages
 	default:
-		// MessagesNotModified carries no rows: the list is unchanged, and the
+		// MessagesMessagesNotModified carries no rows: the list is unchanged, and the
 		// caller already has what it asked for.
 		return nil
 	}

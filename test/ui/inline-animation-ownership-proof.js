@@ -77,18 +77,25 @@ function server(){
     cache:mediaCache.size,keys:[...mediaCache.keys()]
   }));
   const isCached=async path=>page.evaluate(path=>[...mediaCache.keys()].some(k=>k===path||k.endsWith('\n'+path)),path);
-  const live=async url=>page.evaluate(async url=>{
-    try{return (await (await fetch(url)).blob()).size>0;}catch(e){return false;}
-  },url);
+  // The product CSP allows blob: for media, not for fetch(). Test the real
+  // URL registry through a separate media element, which can load metadata
+  // only if its URL is still registered. It never plays or joins the chat.
+  const live=async url=>page.evaluate(url=>new Promise(resolve=>{
+    const v=document.createElement('video');v.preload='metadata';v.muted=true;
+    let done=false;const finish=ok=>{if(done)return;done=true;clearTimeout(timer);v.removeAttribute('src');v.load();resolve(ok);};
+    v.addEventListener('loadedmetadata',()=>finish(true),{once:true});
+    v.addEventListener('error',()=>finish(false),{once:true});
+    const timer=setTimeout(()=>finish(false),3000);v.src=url;v.load();
+  }),url);
   try{
     await page.goto('http://127.0.0.1:'+port+'/',{waitUntil:'domcontentloaded'});
     await page.waitForSelector('#chatlist [data-peer="user:1"]');
     await open('user:1');const idle=await show(701);
     await page.waitForFunction(sel=>document.querySelector(sel+' video').readyState>=2,{},card(701));
     await open('user:3');
-    const requestCount=fixture.requests.length;
+    const requestCount=fixture.requests.filter(r=>r.key==='user:1'&&r.id===701).length;
     await open('user:1');const reuse=await show(701);
-    check('cache hit reuses real clip URL without fetching',idle.src===reuse.src&&fixture.requests.length===requestCount&&await live(idle.src),{idle,reuse,requestCount});
+    check('cache hit reuses real clip URL without fetching',idle.src===reuse.src&&fixture.requests.filter(r=>r.key==='user:1'&&r.id===701).length===requestCount&&await live(idle.src),{idle,reuse,requestCount});
     await open('user:2');
     // Select the first actual animation cache entry from the initial visible
     // viewport, then retain this exact attached player during later eviction.
@@ -126,9 +133,9 @@ function server(){
 
     // Revisit the evicted idle clip and prove a new real request. Then retain
     // a cached old-account clip and a held completion for a different chat.
-    const beforeRevisit=fixture.requests.length;
+    const beforeRevisit=fixture.requests.filter(r=>r.key==='user:1'&&r.id===701).length;
     await open('user:1');const oldAccount=await show(701);
-    check('evicted idle clip refetches on revisit',oldAccount.src!==idle.src&&fixture.requests.length===beforeRevisit+1&&await live(oldAccount.src),oldAccount);
+    check('evicted idle clip refetches on revisit',oldAccount.src!==idle.src&&fixture.requests.filter(r=>r.key==='user:1'&&r.id===701).length===beforeRevisit+1&&await live(oldAccount.src),oldAccount);
     await open('user:4');
     for(let i=0;i<100&&!fixture.hasHeld();i++)await sleep(50);
     if(!fixture.hasHeld())throw Error('held synthetic animation request did not start');

@@ -1,0 +1,32 @@
+name: Inline animation blob lifetime proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-inline-animation-ownership']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Actual browser rendering and native blob registry baseline
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          if node test/ui/inline-animation-ownership-proof.js >/tmp/animation.log 2>&1; then cat /tmp/animation.log; exit 1; fi
+          cat /tmp/animation.log
+          grep -F 'ok cache hit reuses real clip URL' /tmp/animation.log
+          grep -F 'ok actual 48-entry cache evicts idle and still-connected clips' /tmp/animation.log
+          grep -F 'FAIL evicted idle clip URL is revoked' /tmp/animation.log
+          grep -F 'ok evicted active clip remains attached' /tmp/animation.log
+          grep -F 'FAIL last attached owner removal releases' /tmp/animation.log
+          grep -F 'FAIL account retirement revokes old cached animation URL' /tmp/animation.log
+          grep -F 'FAIL late old-account completion registers no surviving blob' /tmp/animation.log
+          grep -F 'FAIL same peer and id in new account refetches' /tmp/animation.log

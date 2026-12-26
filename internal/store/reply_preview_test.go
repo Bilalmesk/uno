@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
 
 // A quote is answered from the cache: the name and the first line of the
 // message being quoted travel with the page, so the interface never asks for a
@@ -93,5 +97,74 @@ func TestReplyPreviewSkipsAHiddenOriginal(t *testing.T) {
 	}
 	if preview, ok := after[10]; ok {
 		t.Fatalf("a hidden message still printed its first line in a quote: %+v", preview)
+	}
+}
+
+// One quote, asked for on its own: the cache answers with the name and the
+// first line, and a message this device does not hold is not invented.
+func TestReplyPreviewOfAnswersOneQuote(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "quote.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertPeer(Peer{Key: "user:2", Kind: KindUser, ID: 2, Title: "Karim"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 40, SenderKey: "user:2", Text: "the line that was quoted"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok, err := st.ReplyPreviewOf(context.Background(), "user:1", 40)
+	if err != nil || !ok {
+		t.Fatalf("preview = %+v, %v, %v; want the cached row", got, ok, err)
+	}
+	if got.Name != "Karim" || got.Text != "the line that was quoted" {
+		t.Fatalf("preview = %+v, want the name and the line", got)
+	}
+
+	if _, ok, err := st.ReplyPreviewOf(context.Background(), "user:1", 41); err != nil || ok {
+		t.Fatalf("an uncached id answered: ok=%v err=%v", ok, err)
+	}
+
+	// A message hidden on this device is hidden in a quote too.
+	if _, err := st.HideMessage("user:1", 40, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.ReplyPreviewOf(context.Background(), "user:1", 40); err != nil || ok {
+		t.Fatalf("a hidden message answered a quote: ok=%v err=%v", ok, err)
+	}
+}
+
+// A message this device holds and hides is not the same as one it does not
+// hold: the first is an answer a quote must not fetch, the second may be.
+func TestReplyPreviewHiddenTellsHeldAndHiddenFromAbsent(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 50, SenderKey: "user:2", Text: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 51, SenderKey: "user:2", Text: "hidden"}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.HideMessage("user:1", 51, true); err != nil || !ok {
+		t.Fatalf("hiding the message: ok=%v err=%v", ok, err)
+	}
+	for _, c := range []struct {
+		id   int
+		want bool
+		why  string
+	}{
+		{50, false, "a visible message is not hidden"},
+		{51, true, "a hidden message is"},
+		{52, false, "a message this device does not hold is not hidden"},
+	} {
+		got, hiddenErr := st.ReplyPreviewHidden(context.Background(), "user:1", c.id)
+		if hiddenErr != nil || got != c.want {
+			t.Fatalf("hidden(%d) = %v, %v; want %v: %s", c.id, got, hiddenErr, c.want, c.why)
+		}
 	}
 }

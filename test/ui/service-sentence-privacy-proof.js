@@ -28,7 +28,7 @@ const puppeteer = require('puppeteer-core');
       'user:3': peer('user:3', 'Bob'),
       'user:4': peer('user:4', 'Sara'),
       'user:5': peer('user:5', 'Karim'),
-      'user:6': peer('user:6', 'DUMMY-'user:5': peer('user:5', 'Karim'),-{who}'),
+      'user:6': peer('user:6', 'DUMMY-$&-{who}'),
       'user:7': peer('user:7', 'DUMMY-{count}'),
       'user:8': peer('user:8', 'DUMMY-اسم'),
     };

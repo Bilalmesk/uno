@@ -333,6 +333,7 @@ const AR = {
   '{name} and {count} others': '{name} و{count} آخرين',
   '{actor} removed {who}': '{actor} أزال {who}',
   '{name} pinned a message': '{name} ثبّت رسالة',
+  'Wait {seconds}s': 'انتظر {seconds} ثانية',
   'Someone left the chat.': 'غادر أحدهم المحادثة.',
   'A call started here.': 'بدأت مكالمة هنا.',
   'A call ended here.': 'انتهت مكالمة هنا.',
@@ -6299,6 +6300,18 @@ function emojiMatches(query) {
   if (!wanted) return null;
   return EMOJI.filter((char) => (emojiNames().get(char) || []).some((name) => name.includes(wanted)));
 }
+// The mark a category carries in the strip. A tab that is three words is a tab
+// from an engine's own panel; a mark beside the word is what makes the strip
+// read as part of this window. Each one is drawn in the same 16px box and
+// inherits the tab's colour, so the selected state is the only thing that has
+// to change.
+const EMOJI_TAB_MARKS = {
+  recent: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2"/><path d="M3.05 11a9 9 0 1 1 .5 4"/><path d="M3 4v4h4"/></svg>',
+  faces: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></svg>',
+  people: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.3-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.7-7 9-7 9z"/></svg>',
+  things: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.4l6.1-.8z"/></svg>',
+};
+
 function paintEmoji() {
   const searching = emojiQuery.trim().length > 0;
   const tabs = [{ id: 'recent', label: t('Recent'), items: emojiRecents() }]
@@ -6308,7 +6321,7 @@ function paintEmoji() {
   const strip = $('#emoji-tabs');
   strip.hidden = searching;
   strip.innerHTML = tabs.map((tab) =>
-    `<button type="button" role="tab" tabindex="${tab.id === emojiTab ? '0' : '-1'}" data-emoji-tab="${tab.id}" aria-controls="emoji-body" aria-selected="${String(tab.id === emojiTab)}">${esc(tab.label)}</button>`).join('');
+    `<button type="button" role="tab" tabindex="${tab.id === emojiTab ? '0' : '-1'}" data-emoji-tab="${tab.id}" aria-controls="emoji-body" aria-selected="${String(tab.id === emojiTab)}">${EMOJI_TAB_MARKS[tab.id] || ''}<span>${esc(tab.label)}</span></button>`).join('');
   const items = searching ? emojiMatches(emojiQuery) : (tabs.find((tab) => tab.id === emojiTab)?.items || []);
   $('#emoji-body').innerHTML = items.length
     ? items.map((char) => `<button type="button" tabindex="-1" data-emoji="${esc(char)}" aria-label="${esc((emojiNames().get(char) || []).slice(0, 3).join(', ') || char)}">${esc(tonedEmoji(char))}</button>`).join('')
@@ -13049,6 +13062,61 @@ function composerHasContent() {
   return $('#composer').value.trim().length > 0 || !!pendingAttachment;
 }
 
+// Telegram answers a send it will not take yet with a wait. The Send button
+// carries that wait: it counts down, says how long is left, and comes back on
+// its own. A failure that only marks the row leaves the next press to fail the
+// same way and never says how long, which is what slow mode looked like.
+// A wait belongs to one account and one chat. Two chats can be waiting at once
+// and neither may overwrite the other, and a wait an account was given does not
+// follow the person into another account - the same peer key means a different
+// chat there.
+const sendWaits = new Map();
+let sendWaitTimer = 0;
+
+function sendWaitKey(peer, account = signedInAccount()) {
+  return `${account || ''}|${typeof peer === 'string' ? peer : ''}`;
+}
+
+function sendWaitRemaining(peer = state.active, account = signedInAccount()) {
+  const entry = sendWaits.get(sendWaitKey(peer, account));
+  if (!entry) return 0;
+  const left = Math.max(0, Math.ceil((entry - Date.now()) / 1000));
+  if (left === 0) sendWaits.delete(sendWaitKey(peer, account));
+  return left;
+}
+
+function startSendWait(peer, seconds, account = signedInAccount()) {
+  const wait = Math.floor(Number(seconds) || 0);
+  if (!(wait > 0)) return;
+  sendWaits.set(sendWaitKey(peer, account), Date.now() + wait * 1000);
+  // One timer for every wait, retired when the last one expires: a timer per
+  // wait would keep the window awake for a chat nobody is looking at.
+  if (!sendWaitTimer) {
+    sendWaitTimer = setInterval(() => {
+      for (const [key, until] of sendWaits) {
+        if (until <= Date.now()) sendWaits.delete(key);
+      }
+      if (!sendWaits.size) {
+        clearInterval(sendWaitTimer);
+        sendWaitTimer = 0;
+      }
+      paintComposerControls();
+    }, 1000);
+  }
+  paintComposerControls();
+}
+
+// The one guard every send path asks before it clears a draft or adds a row.
+// Disabling the button is not enough: Enter, Ctrl+Enter and Retry do not go
+// through the button, and a wait that only greys a control is a wait the
+// keyboard walks straight past.
+function sendWaitBlocks(peer = state.active) {
+  const left = sendWaitRemaining(peer);
+  if (!left) return false;
+  toast(t('Wait {seconds}s').replace('{seconds}', String(left)), true);
+  return true;
+}
+
 function paintComposerControls() {
   const mic = $('#btn-mic');
   const send = $('#btn-send');
@@ -13078,8 +13146,32 @@ function paintComposerControls() {
   // Nothing to send is nothing to send, whether or not this build can record
   // a voice note: the capability decides the mic, not whether an empty
   // composer may be submitted.
-  send.disabled = over || !content;
+  // A wait on this chat outranks an empty composer: the button says how long
+  // rather than looking ready and refusing the press.
+  const waitLeft = sendWaitRemaining(state.active);
+  send.disabled = over || !content || waitLeft > 0;
   send.setAttribute('aria-disabled', String(send.disabled));
+  // The label a wait replaces is the one the send key would show, derived from
+  // the same preference the shortcut reads. Writing "Send (Enter)" here instead
+  // would make the button disagree with the key the person chose.
+  const mode = composerSendMode();
+  const idleLabel = over ? t('Message is too long') : t(mode === null ? 'Send message' :
+    mode === 'ctrl-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)');
+  const waitLabel = waitLeft > 0 ? t('Wait {seconds}s').replace('{seconds}', String(waitLeft)) : idleLabel;
+  send.title = waitLabel;
+  send.setAttribute('aria-label', waitLabel);
+  send.classList.toggle('send-waiting', waitLeft > 0);
+  let badge = send.querySelector('.send-wait');
+  if (waitLeft > 0) {
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'send-wait';
+      send.appendChild(badge);
+    }
+    badge.textContent = String(waitLeft);
+  } else if (badge) {
+    badge.remove();
+  }
   // The editor and the rest of the row step aside for the recording bar.
   for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {
     const el = $(id);
@@ -13222,6 +13314,8 @@ async function sendMessage() {
   }
   if (!text || !current || state.selectMode) return;
   if (messageTextUnits(text) > MESSAGE_UNIT_LIMIT) { toast(t('Message is too long'), true); return; }
+  // The draft stays where it is: a wait is not a reason to lose what was typed.
+  if (sendWaitBlocks(peer)) return;
   const replyTo = state.replyTo || 0;
   // The formatting the composer is showing travels with the message, in the
   // same UTF-16 offsets, so what arrives is what was on screen.
@@ -13310,6 +13404,9 @@ async function sendMessage() {
     pending.failed = true;
     pending.error = err.message;
     replaceRow(pending);
+    // A send Telegram would not take yet carries its wait, and the button is
+    // where a person looks next.
+    startSendWait(peer, err?.retryAfter);
   }
 }
 
@@ -13320,6 +13417,7 @@ async function retrySend(id) {
   const peer = row.peer_key;
   const current = textSendView(peer);
   if (!current) return;
+  if (sendWaitBlocks(peer)) return;
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   row.failed = false;
   row.pending = true;
@@ -13351,6 +13449,7 @@ async function retrySend(id) {
     row.pending = false;
     row.failed = true;
     replaceRow(row);
+    startSendWait(peer, err?.retryAfter);
   }
 }
 

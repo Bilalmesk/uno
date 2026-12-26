@@ -1641,6 +1641,24 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 @keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
 
+/* The Send button carries a wait Telegram asked for: the seconds sit on the
+   button itself, because that is where the next press would go. */
+.send.send-waiting {
+  position: relative;
+  opacity: 0.75;
+}
+
+.send .send-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+
 .send { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--composer-send, linear-gradient(135deg, var(--accent), var(--accent-2))); color: #fff; transition: transform .12s, filter .16s; }
 .send:hover { filter: brightness(1.07); }
 /* The counter only appears near the ceiling: a quiet number beside Send that
@@ -2166,8 +2184,10 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   position: absolute;
   inset-block-end: calc(100% + 8px);
   inset-inline-end: var(--composer-pad);
-  inline-size: min(320px, calc(100% - 2 * var(--composer-pad)));
-  max-block-size: min(364px, calc(100vh - 214px));
+  /* 352 rather than 320: eight columns of 40px cells is a target a thumb can
+     hit, and the extra width goes to the cells rather than to the padding. */
+  inline-size: min(352px, calc(100% - 2 * var(--composer-pad)));
+  max-block-size: min(404px, calc(100vh - 214px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2182,11 +2202,17 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .emoji-head input { inline-size: 100%; min-inline-size: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
 .emoji-head input::placeholder { color: var(--control-text, var(--text-2)); opacity: 1; }
 .emoji-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-block-end: 1px solid var(--line-soft); }
-.emoji-tabs button { padding: 7px 10px 9px; font-size: 12.5px; color: var(--text-2); border-radius: 8px 8px 0 0; border-block-end: 2px solid transparent; }
+.emoji-tabs button { display: flex; align-items: center; gap: 6px; padding: 7px 10px 9px; font-size: 12.5px;
+  color: var(--text-2); border-radius: 8px 8px 0 0; border-block-end: 2px solid transparent; }
+/* The mark is part of the label: it takes the tab's colour, so the selected
+   tab is the only state that has to be drawn, and it keeps its place in RTL
+   because the flex row follows the document direction. */
+.emoji-tabs button svg { inline-size: 15px; block-size: 15px; flex: none; stroke: currentColor; fill: none;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .emoji-tabs button:hover { color: var(--text); background: var(--fill-1); }
 .emoji-tabs button[aria-selected="true"] { color: var(--text); border-block-end-color: var(--accent); }
 .emoji-body { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; padding: 8px; overflow-y: auto; min-block-size: 0; }
-.emoji-body button { inline-size: 100%; block-size: 36px; border-radius: 9px; font-size: 22px; line-height: 1; display: grid; place-items: center; }
+.emoji-body button { inline-size: 100%; block-size: 40px; border-radius: 10px; font-size: 24px; line-height: 1; display: grid; place-items: center; }
 .emoji-body button:hover { background: var(--fill-2); }
 .emoji-empty { grid-column: 1 / -1; margin: 0; padding: 20px 10px; text-align: center; color: var(--text-2); font-size: 13px; }
 .emoji-foot { display: flex; gap: 4px; padding: 7px 8px; border-block-start: 1px solid var(--line-soft); }

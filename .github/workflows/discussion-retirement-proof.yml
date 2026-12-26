@@ -1,0 +1,50 @@
+name: 794 actual stale discussion navigation proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-794-discussion-retirement']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Actual trusted click, held reply and unrelated chat navigation
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8967 app-comments >/tmp/stub.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8967/ >/dev/null && break; sleep .2; done
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse 532157dff28a178e1478e169ea02ae8c89108b7a:web/static/app.js)"
+          if node test/ui/discussion-retirement-proof.js >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          grep -F 'POSITIVE trusted current discussion opens exact copy' /tmp/red.log
+          grep -F 'held discussion reply must not navigate after chat switch' /tmp/red.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          start=s.index('async function openComments(')
+          end=s.index('\n}',start)
+          f=s[start:end]
+          marker='  button.disabled = true;'
+          assert f.count(marker)==1
+          f=f.replace(marker, '''  const owner = signedInAccount(), scope = chatMenuScope(), load = state.chatLoad;
+          const current = () => row.isConnected && !accountView.changing && owner && owner === signedInAccount() && scope === chatMenuScope() && load === state.chatLoad && peer === state.active;
+          button.disabled = true;''')
+          marker='    if (!target ||'
+          assert f.count(marker)==1
+          f=f.replace(marker,'    if (!current()) return;\n'+marker)
+          f=f.replace('    toast(err.message, true);','    if (current()) toast(err.message, true);')
+          f=f.replace('    button.disabled = false;','    if (current()) button.disabled = false;')
+          p.write_text(s[:start]+f+s[end:])
+          PY
+          node test/ui/discussion-retirement-proof.js

@@ -1,0 +1,883 @@
+name: Exact combined Windows install proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-eleven-windows-install']
+permissions:
+  contents: read
+jobs:
+  shell:
+    name: Rust shell
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          persist-credentials: false
+      - name: Verify exact combined source checkout
+        shell: pwsh
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($actual -ne '6085b8c6d12b2325ece86b5d1584d7b08d79e9db' -or $tree -ne '4a0f3d94867511a1ef52c47b9d22261ae423ad50') { throw "wrong proof source $actual / $tree" }
+          Write-Host "combined source $actual tree $tree"
+      # Pinned, not `stable`: a build has to be reproducible from the commit,
+      # and `stable` moves under it.
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Test the shell
+        run: cargo test --locked --manifest-path shell/Cargo.toml
+      - name: Build the shell
+        run: cargo build --locked --release --manifest-path shell/Cargo.toml
+      # freeze-repair: calls-licence-in-portable-folder
+      - name: Bundle the portable folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item shell/target/release/uno-shell.exe dist/uno-shell.exe
+          # The MIT notice for the vendored call package travels beside the
+          # binary that carries its code, not only in the source tree.
+          Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          if (-not (Test-Path dist/LICENSE-calls.txt)) { Write-Error "the call package's MIT notice is missing from the portable folder"; exit 1 }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uno-shell
+          # The notice travels with the binary here too: an artifact that carries
+          # the executable and not its licence is the same gap one layer down.
+          path: |
+            dist/uno-shell.exe
+            dist/LICENSE-calls.txt
+          retention-days: 3
+
+
+
+  windows:
+    name: Windows core and installer
+    runs-on: windows-latest
+    # freeze-repair: advisory-gate-on-the-release-not-the-build
+    #
+    # This job used to wait for the advisory check, so a Windows build sat still
+    # for 275 s (measured, run 51431544033) while another runner compiled
+    # cargo-audit, and the whole release chain queued behind that wait. The gate
+    # moved to where it can still stop a release: `manifest` and `publish` both
+    # need `audit`, so an artifact built with a known advisory cannot reach a
+    # manifest or a release. What changed is that it is built and then withheld
+    # instead of not being built. scripts/test-audit-gate.sh proves both halves
+    # and runs in `changes`, so removing either gate is red on the next run.
+    needs: [shell]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          persist-credentials: false
+      - name: Verify exact combined source checkout
+        shell: pwsh
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($actual -ne '6085b8c6d12b2325ece86b5d1584d7b08d79e9db' -or $tree -ne '4a0f3d94867511a1ef52c47b9d22261ae423ad50') { throw "wrong proof source $actual / $tree" }
+          Write-Host "combined source $actual tree $tree"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      # A release must still be built with no build tags: neither the explicit
+      # emergency hold nor the manually tagged verification build is a shipping
+      # binary. Keep the original no-tags tripwire independent of its marker.
+      # freeze-repair: release-build-carries-no-tags
+      - name: The release build carries no build tags
+        run: python scripts/check-release-build-tags.py
+      - name: Build the core
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=6085b8c6d12b2325ece86b5d1584d7b08d79e9db" -o dist/uno.exe ./cmd/uno
+      # Explicit activation transition after the real-path STUN and native
+      # camera safeguards passed. Do not remove the binary check: shipping
+      # must carry the normal stamp and neither exceptional build stamp.
+      # freeze-repair: release-build-carries-no-tags
+      # freeze-repair: reviewed-normal-calls-activation
+      - name: The shipping binary is the normal calling build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=calls_on
+      - name: The shipping binary is not the emergency held build
+        run: python scripts/check-binary-marker.py --file dist/uno.exe --present uno-calls-build=normal-enabled --absent uno-calls-build=hold
+      # The notice is copied and hashed here, in the job that has a checkout and
+      # therefore a source to compare against; the installer job only downloads
+      # artifacts and could not read the repository even if it wanted to.
+      # freeze-repair: calls-licence-windows-payload
+      - name: The Windows payload carries the call package's notice
+        shell: pwsh
+        run: |
+          Copy-Item internal/remote/calls/LICENSE dist/LICENSE-calls.txt
+          $source = (Get-FileHash internal/remote/calls/LICENSE -Algorithm SHA256).Hash
+          $staged = (Get-FileHash dist/LICENSE-calls.txt -Algorithm SHA256).Hash
+          if ($source -ne $staged) { Write-Error "the staged notice is not the repository's"; exit 1 }
+          $source | Out-File -FilePath dist/LICENSE-calls.sha256 -Encoding ascii -NoNewline
+      - name: Test native download destinations
+        run: go test ./internal/nativeexport
+      - name: Verify and build the uninstall cleanup helper
+        shell: pwsh
+        run: |
+          go test ./cmd/uno-session-cleanup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/uno-session-cleanup.exe ./cmd/uno-session-cleanup
+      # The installer ships the shell as the program a user runs, so it has to
+      # be in dist/ before WiX runs.
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-shell
+          path: dist
+      # WiX v4 rather than v7: v7 requires accepting the Open Source
+      # Maintenance Fee EULA, which is a legal agreement for the account owner
+      # to make, not something CI should click through.
+      # The setup window is built before WiX runs: the bootstrapper embeds it.
+      - name: Build the setup window
+        run: dotnet build installer/ui/UnoSetup.csproj -c Release
+      # The bootstrapper embeds the setup window's program, so its output is
+      # listed here: the payload names below have to match what the build
+      # actually produced, and this is where a mismatch shows up.
+      - name: Show the setup window's files
+        shell: pwsh
+        run: Get-ChildItem -Recurse installer\ui\bin\Release | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 4.0.5
+      # The wizard dialogs and the launch-on-finish action live in extensions,
+      # which are not part of the wix tool itself and must match its version.
+      - name: Install WiX extensions
+        run: |
+          wix extension add -g WixToolset.UI.wixext/4.0.5
+          wix extension add -g WixToolset.Util.wixext/4.0.5
+      - name: Build the MSI
+        run: wix build packaging/uno.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -o dist/uno-0.1.80-x64.msi
+      # The bootstrapper is the file users are meant to take: one exe that
+      # installs the MSI and draws its own setup window.
+      - name: Install the bootstrapper extension
+        run: wix extension add -g WixToolset.Bal.wixext/4.0.5
+      - name: Build the bootstrapper
+        run: wix build packaging/bundle.wxs -ext WixToolset.Bal.wixext -o dist/Uno-Setup-0.1.80.exe
+      # The setup exe is what a person downloads, so its icon is the first thing
+      # they see. The released 0.1.60 bootstrapper did carry all nine frames, and
+      # a report that it did not is worth answering with bytes rather than a
+      # squint. This reads the icon group out of the built bootstrapper and fails
+      # when a frame is missing.
+      - name: The setup exe carries all nine icon frames
+        shell: pwsh
+        run: |
+          Add-Type @"
+          using System;
+          using System.Collections.Generic;
+          public class IconGroup {
+            static uint U32(byte[] d, int o) { return BitConverter.ToUInt32(d, o); }
+            static ushort U16(byte[] d, int o) { return BitConverter.ToUInt16(d, o); }
+            public static List<string> Frames(string path) {
+              byte[] d = System.IO.File.ReadAllBytes(path);
+              int pe = (int)U32(d, 0x3c);
+              int nsec = U16(d, pe + 6);
+              int optsz = U16(d, pe + 20);
+              int magic = U16(d, pe + 24);
+              int dd = pe + 24 + (magic == 0x10b ? 96 : 112);
+              uint rva = U32(d, dd + 16);
+              int baseOff = pe + 24 + optsz;
+              List<int[]> sects = new List<int[]>();
+              for (int i = 0; i < nsec; i++) {
+                int o = baseOff + 40 * i;
+                sects.Add(new int[] { (int)U32(d, o + 12), (int)U32(d, o + 8), (int)U32(d, o + 20) });
+              }
+              Func<uint, int> off = r => {
+                foreach (int[] s in sects) { if (r >= (uint)s[0] && r < (uint)(s[0] + s[1])) return s[2] + (int)(r - (uint)s[0]); }
+                throw new Exception("resource rva outside every section");
+              };
+              int root = off(rva);
+              List<string> found = new List<string>();
+              int named = U16(d, root + 12), ids = U16(d, root + 14);
+              for (int i = 0; i < named + ids; i++) {
+                int e = root + 16 + 8 * i;
+                uint name = U32(d, e), ptr = U32(d, e + 4);
+                if ((ptr & 0x80000000) == 0) continue;
+                if ((name & 0x7fffffff) != 14) continue;
+                int tdir = root + (int)(ptr & 0x7fffffff);
+                int n2 = U16(d, tdir + 12), i2 = U16(d, tdir + 14);
+                for (int k = 0; k < n2 + i2; k++) {
+                  int e2 = tdir + 16 + 8 * k;
+                  uint ptr2 = U32(d, e2 + 4);
+                  if ((ptr2 & 0x80000000) == 0) continue;
+                  int ndir = root + (int)(ptr2 & 0x7fffffff);
+                  int n3 = U16(d, ndir + 12), i3 = U16(d, ndir + 14);
+                  for (int m = 0; m < n3 + i3; m++) {
+                    int e3 = ndir + 16 + 8 * m;
+                    uint ptr3 = U32(d, e3 + 4);
+                    if ((ptr3 & 0x80000000) != 0) continue;
+                    int leaf = root + (int)ptr3;
+                    int data = off(U32(d, leaf));
+                    int count = U16(d, data + 4);
+                    for (int f = 0; f < count; f++) {
+                      int o = data + 6 + 14 * f;
+                      int w = d[o] == 0 ? 256 : d[o];
+                      int h = d[o + 1] == 0 ? 256 : d[o + 1];
+                      found.Add(w + "x" + h);
+                    }
+                  }
+                }
+              }
+              return found;
+            }
+          }
+          "@
+          $exe = Get-ChildItem dist\Uno-Setup-*.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error "no setup exe was built"; exit 1 }
+          $frames = [IconGroup]::Frames($exe.FullName)
+          Write-Host "setup icon frames: $($frames -join ', ')"
+          foreach ($want in @("16x16","20x20","24x24","32x32","40x40","48x48","64x64","128x128","256x256")) {
+            if ($frames -notcontains $want) { Write-Error "the setup exe has no $want icon frame"; exit 1 }
+          }
+          Write-Host "the setup exe carries all nine frames"
+
+      # An icon that Windows refuses looks like a generic window glyph, and the
+      # only way anyone noticed was a person squinting at a screenshot. This
+      # asks Windows for the icon it actually associates with the exe and
+      # compares it with the icon it gives a program that has none.
+      - name: The exe's icon is not the generic one
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          function IconPixels($path) {
+            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $path))
+            if (-not $icon) { return $null }
+            $bmp = $icon.ToBitmap()
+            $out = @()
+            for ($y = 0; $y -lt $bmp.Height; $y++) {
+              for ($x = 0; $x -lt $bmp.Width; $x++) { $out += $bmp.GetPixel($x, $y).ToArgb() }
+            }
+            return @{ Pixels = $out; Size = "$($bmp.Width)x$($bmp.Height)" }
+          }
+          $generic = IconPixels "dist\uno.exe"
+          $ours = IconPixels "dist\uno-shell.exe"
+          if (-not $ours) { Write-Error "Windows would not give an icon for the shell exe"; exit 1 }
+          Write-Host "generic reference: $($generic.Size), shell exe: $($ours.Size)"
+          $same = $true
+          for ($i = 0; $i -lt $ours.Pixels.Count; $i++) {
+            if ($ours.Pixels[$i] -ne $generic.Pixels[$i]) { $same = $false; break }
+          }
+          if ($same) { Write-Error "the shell exe carries the same icon Windows shows for a program with no icon: the icon group is not usable"; exit 1 }
+          Write-Host "the shell exe carries an icon Windows can read, and it is not the generic one"
+
+          # ExtractAssociatedIcon and the taskbar do not use the same call. The
+          # shell's own lookup is LoadImage against the exe's group, so that is
+          # asked directly: a zero handle here is exactly the generic button.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class R {
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string f, IntPtr h, uint flags);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadImageW(IntPtr h, IntPtr name, uint type, int cx, int cy, uint flags);
+            [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr h);
+          }
+          "@
+          $mod = [R]::LoadLibraryExW((Resolve-Path "dist\uno-shell.exe"), [IntPtr]::Zero, 0x00000002)
+          if ($mod -eq [IntPtr]::Zero) { Write-Error "the exe could not be opened as a data file"; exit 1 }
+          $bad = @()
+          foreach ($size in 16, 32, 48) {
+            $h = [R]::LoadImageW($mod, [IntPtr]1, 1, $size, $size, 0)
+            Write-Host "LoadImage ${size}px: $h"
+            if ($h -eq [IntPtr]::Zero) { $bad += $size }
+          }
+          [void][R]::FreeLibrary($mod)
+          if ($bad.Count -gt 0) { Write-Error "the exe's icon group cannot be loaded at $($bad -join ', ')px, which is what the taskbar asks for"; exit 1 }
+          Write-Host "the exe's icon group loads at the sizes the shell asks for"
+      - name: Record exact build payload hashes for this proof
+        shell: pwsh
+        run: |
+          $hashes = [ordered]@{}
+          foreach ($name in @("uno.exe","uno-shell.exe","uno-0.1.80-x64.msi","Uno-Setup-0.1.80.exe","LICENSE-calls.txt","LICENSE-calls.sha256")) {
+            $path = Join-Path dist $name
+            if (-not (Test-Path -LiteralPath $path)) { throw "missing build payload $name" }
+            $hashes[$name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            Write-Host "$name SHA256 $($hashes[$name])"
+          }
+          @{commit='6085b8c6d12b2325ece86b5d1584d7b08d79e9db';tree='4a0f3d94867511a1ef52c47b9d22261ae423ad50';hashes=$hashes} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath dist/proof-sha256.json -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: |
+            dist/uno.exe
+            dist/uno-0.1.80-x64.msi
+            dist/Uno-Setup-0.1.80.exe
+            dist/LICENSE-calls.txt
+            dist/LICENSE-calls.sha256
+            dist/proof-sha256.json
+          retention-days: 3
+
+
+  installer:
+    name: The setup exe installs on a clean runner
+    runs-on: windows-latest
+    needs: windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          persist-credentials: false
+      - name: Verify exact combined source checkout
+        shell: pwsh
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($actual -ne '6085b8c6d12b2325ece86b5d1584d7b08d79e9db' -or $tree -ne '4a0f3d94867511a1ef52c47b9d22261ae423ad50') { throw "wrong proof source $actual / $tree" }
+          Write-Host "combined source $actual tree $tree"
+      - name: Record actual hosted Windows environment
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          $admin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          Write-Host "OS=$($os.Caption); version=$($os.Version); build=$($os.BuildNumber); architecture=$($os.OSArchitecture); runner process admin role=$admin"
+          Write-Host "Disposable runner, per-user installer; not a claim of a non-admin token unless the role above is false."
+      # No if-no-files-found here: that is an upload-artifact input, and the
+      # download action already fails when nothing matches the name.
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - name: Verify temporary installer artifact belongs to exact source
+        shell: pwsh
+        run: |
+          $proof = Get-Content -LiteralPath dist/proof-sha256.json -Raw | ConvertFrom-Json -AsHashtable
+          if ($proof.commit -ne '6085b8c6d12b2325ece86b5d1584d7b08d79e9db' -or $proof.tree -ne '4a0f3d94867511a1ef52c47b9d22261ae423ad50') { throw "artifact source receipt mismatch" }
+          foreach ($name in @("uno.exe","uno-0.1.80-x64.msi","Uno-Setup-0.1.80.exe","LICENSE-calls.txt","LICENSE-calls.sha256")) {
+            $path = Join-Path dist $name
+            if (-not (Test-Path -LiteralPath $path)) { throw "missing artifact $name" }
+            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            if ($actual -ne $proof.hashes[$name]) { throw "artifact hash mismatch $name" }
+            Write-Host "verified artifact $name $actual"
+          }
+      # An installer nobody ran is a guess. This runs the bundle the same way a
+      # person would, then checks that the files are on disk and that Windows
+      # registered an uninstall entry.
+      - name: Install with the setup exe and check the result
+        shell: pwsh
+        run: |
+          $exe = "dist\Uno-Setup-0.1.80.exe"
+          if (-not (Test-Path $exe)) { Write-Error "the setup exe was not built"; exit 1 }
+          $log = "$env:TEMP\uno-bundle.log"
+          $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList "/quiet","/log",$log -Wait -PassThru
+          Write-Host "setup exit code: $($p.ExitCode)"
+          if (Test-Path $log) { Write-Host "--- bundle log ---"; Get-Content $log | Select-Object -Last 80 }
+          if ($p.ExitCode -ne 0) { Write-Error "the setup exe exited with $($p.ExitCode)"; exit 1 }
+          $dir = Join-Path $env:LOCALAPPDATA "Uno"
+          Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+          foreach ($f in @("uno-shell.exe", "uno.exe")) {
+            if (-not (Test-Path (Join-Path $dir $f))) { Write-Error "$f was not installed"; exit 1 }
+          }
+          # freeze-repair: calls-licence-installed
+          # The vendored call package is MIT, and its notice has to be on the
+          # machine beside the code, not only in the source tree. A release that
+          # installs the binaries and not the notice fails here.
+          $notice = Join-Path $dir "LICENSE-calls.txt"
+          if (-not (Test-Path $notice)) {
+            Write-Error "the call package's MIT notice was not installed"; exit 1
+          }
+          # Present is not the same as right: the installed copy has to be the
+          # repository's copy, byte for byte. A truncated or substituted notice
+          # is the failure a presence check cannot see.
+          # Compared with the digest the Windows job computed from the repository,
+          # shipped in the same artifact: this job has no checkout, so the expected
+          # value has to come to it rather than be looked up here.
+          if (-not (Test-Path "dist/LICENSE-calls.sha256")) {
+            Write-Error "the Windows artifact did not carry the expected digest"; exit 1
+          }
+          $installed = (Get-FileHash $notice -Algorithm SHA256).Hash
+          $expected = (Get-Content "dist/LICENSE-calls.sha256" -Raw).Trim()
+          if (-not $expected) { Write-Error "the expected digest is empty"; exit 1 }
+          if ($installed -ne $expected) {
+            Write-Error "the installed notice is not the repository's: $installed vs $expected"; exit 1
+          }
+          $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
+            Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName -like "Uno*" }
+          if (-not $entry) { Write-Error "no uninstall entry was registered"; exit 1 }
+          Write-Host "installed, files present, uninstall entry registered"
+      # The taskbar on Windows 11 takes its icon from the shortcut once one
+      # exists, so the shortcut's icon has to be checked as well as the exe's.
+      - name: Verify per-user installed payload hashes
+        shell: pwsh
+        run: |
+          $proof = Get-Content -LiteralPath dist/proof-sha256.json -Raw | ConvertFrom-Json -AsHashtable
+          $dir = Join-Path $env:LOCALAPPDATA Uno
+          foreach ($name in @("uno.exe","uno-shell.exe","LICENSE-calls.txt")) {
+            $path = Join-Path $dir $name
+            if (-not (Test-Path -LiteralPath $path)) { throw "installed payload missing $name" }
+            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            if ($actual -ne $proof.hashes[$name]) { throw "installed payload hash mismatch $name" }
+            Write-Host "verified installed $name $actual"
+          }
+      - name: The installed shortcut carries a real icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          function IconPixels($path) {
+            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $path))
+            if (-not $icon) { return $null }
+            $bmp = $icon.ToBitmap()
+            $out = @()
+            for ($y = 0; $y -lt $bmp.Height; $y++) {
+              for ($x = 0; $x -lt $bmp.Width; $x++) { $out += $bmp.GetPixel($x, $y).ToArgb() }
+            }
+            return @{ Pixels = $out }
+          }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lnk) { Write-Error "no Uno shortcut was installed"; exit 1 }
+          Write-Host "shortcut: $($lnk.FullName)"
+          $generic = IconPixels "dist\uno.exe"
+          $shortcut = IconPixels $lnk.FullName
+          if (-not $shortcut) { Write-Error "Windows would not give an icon for the shortcut"; exit 1 }
+          $same = $true
+          for ($i = 0; $i -lt $shortcut.Pixels.Count; $i++) {
+            if ($shortcut.Pixels[$i] -ne $generic.Pixels[$i]) { $same = $false; break }
+          }
+          if ($same) { Write-Error "the installed shortcut shows the generic application icon"; exit 1 }
+          Write-Host "the installed shortcut carries a real icon"
+
+      - name: What identity the shortcut carries
+        shell: pwsh
+        run: |
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lnk) { Write-Error "no Uno shortcut was installed"; exit 1 }
+          $shell = New-Object -ComObject Shell.Application
+          $item = $shell.Namespace($lnk.DirectoryName).ParseName($lnk.Name)
+          $aumid = [string]$item.ExtendedProperty('System.AppUserModel.ID')
+          Write-Host "shortcut: $($lnk.FullName)"
+          Write-Host "shortcut identity: '$aumid'"
+          # Compared byte for byte with what the shell sets on the process.
+          # "Bilal.Uno.Client" and "bilal.uno.client" are the same in intent and
+          # two different apps to Windows, so intent is not what is checked.
+          $expected = 'Bilal.Uno.Client'
+          $codes = [string]::Join(' ', ($aumid.ToCharArray() | ForEach-Object { [int]$_ }))
+          Write-Host "shortcut identity, character codes: $codes"
+          if ([string]::Equals($aumid, $expected, [System.StringComparison]::Ordinal)) {
+            Write-Host "shortcut identity matches the process identity exactly"
+          } else {
+            Write-Error "the shortcut carries '$aumid', which is not '$expected' character for character"
+            exit 1
+          }
+          $desktop = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter "Uno.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($desktop) {
+            $d = $shell.Namespace($desktop.DirectoryName).ParseName($desktop.Name)
+            $daumid = [string]$d.ExtendedProperty('System.AppUserModel.ID')
+            Write-Host "desktop shortcut identity: '$daumid'"
+            if (-not [string]::Equals($daumid, $expected, [System.StringComparison]::Ordinal)) {
+              Write-Error "the desktop shortcut carries '$daumid', which is not '$expected' character for character"
+              exit 1
+            }
+          } else {
+            Write-Host "no desktop shortcut was installed"
+          }
+
+      - name: Uninstall and check the data policy
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA "Uno"
+          $state = Join-Path $env:APPDATA "uno"
+          $root = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+          $entry = Get-ChildItem $root | Where-Object {
+            $props = Get-ItemProperty $_.PSPath
+            $props.DisplayName -eq "Uno" -and $props.BundleCachePath -and -not $props.SystemComponent
+          } | Select-Object -First 1
+          if (-not $entry) { throw "Uno setup did not register a visible uninstall entry" }
+          $cmd = (Get-ItemProperty $entry.PSPath).QuietUninstallString
+          if (-not $cmd) { $cmd = (Get-ItemProperty $entry.PSPath).UninstallString }
+          if (-not $cmd) { throw "Uno setup did not register an uninstall command" }
+          Write-Host "uninstall command: $cmd"
+
+          # What the state folder holds: a session (account access), settings and
+          # a cache. The policy is that the session goes and the rest stays.
+          New-Item -ItemType Directory -Force -Path $state | Out-Null
+          Set-Content -Path (Join-Path $state "session.bin") -Value "pretend session"
+          Set-Content -Path (Join-Path $state "session.json") -Value "{}"
+          Set-Content -Path (Join-Path $state "config.json") -Value '{"theme":"midnight"}'
+          $downloads = New-Item -ItemType Directory -Force -Path (Join-Path $state "downloads")
+          $marker = Join-Path $downloads.FullName "keep-me.txt"
+          Set-Content -Path $marker -Value "synthetic download"
+
+          $accountID = 'ab1234567890abcdef1234567890abcd'
+          $other = 'bb1234567890abcdef1234567890abcd'
+          $sessions = (New-Item -ItemType Directory -Force -Path (Join-Path $state "account-sessions")).FullName
+          $account = (New-Item -ItemType Directory -Force -Path (Join-Path $state "accounts/$accountID")).FullName
+          $keep = @((Join-Path $sessions "keep.bin"), (Join-Path $account "uno.db"), (Join-Path $account "config.json"))
+          $purge = @(
+            (Join-Path $sessions "$accountID.bin"),
+            (Join-Path $sessions "$accountID.bin.tmp"),
+            (Join-Path $sessions "$other.json"),
+            (Join-Path $sessions "$other.json.tmp"),
+            (Join-Path $state "session.bin.tmp"),
+            (Join-Path $state "session.json.tmp")
+          )
+          foreach ($file in $keep + $purge) { Set-Content -LiteralPath $file -Value 'synthetic' }
+
+          # freeze-repair: uninstall-precondition
+          # Both processes running, so the uninstall has to close them itself.
+          # This waits for the app rather than sleeping at it: a fixed sleep is
+          # either longer than the app needs or shorter than it needs, and it
+          # cannot tell the difference between an app that started and one that
+          # did not. The wait starts false - neither process is known to be
+          # running - and ends true, and reaching the ceiling is a failure rather
+          # than permission to carry on.
+          $shell = Start-Process -FilePath (Join-Path $dir "uno-shell.exe") -PassThru
+          Write-Host "started the app, pid $($shell.Id)"
+          $pollMs = 100
+          $startCeiling = [DateTime]::Now.AddSeconds(45)
+          $live = @()
+          while ([DateTime]::Now -lt $startCeiling) {
+            $live = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+            if (($live | Where-Object { $_.Name -eq 'uno-shell' }) -and ($live | Where-Object { $_.Name -eq 'uno' })) { break }
+            Start-Sleep -Milliseconds $pollMs
+          }
+
+          # Before uninstalling anything, prove there is something to close. A
+          # run where the app never finished starting also ends with zero
+          # surviving processes, and "the uninstall closed both" would then be a
+          # claim about a launch that never happened. Both are named, so the
+          # failure says which one is missing.
+          if (-not ($live | Where-Object { $_.Name -eq 'uno-shell' })) {
+            throw "the shell was not running within 45 s of starting it (polled every $pollMs ms), so nothing here would prove the uninstall closed it"
+          }
+          if (-not ($live | Where-Object { $_.Name -eq 'uno' })) {
+            throw "the shell's core was not running within 45 s of starting the shell (polled every $pollMs ms), so nothing here would prove the uninstall closed it"
+          }
+          Write-Host "before the uninstall: $(($live | ForEach-Object { "$($_.Name) pid $($_.Id)" }) -join ', ')"
+
+          # The uninstall command is the bundle itself with a quoted path, so
+          # it is run through cmd rather than split by hand.
+          $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $cmd -Wait -PassThru
+          # The instant the command returned, taken here rather than after the
+          # file checks below: the message about the wait is about this moment.
+          $uninstallReturned = [DateTime]::Now
+          Write-Host "uninstall exit code: $($proc.ExitCode)"
+
+          $ok = $true
+          if ($proc.ExitCode -ne 0) { Write-Error "quiet uninstall exited with $($proc.ExitCode)"; $ok = $false }
+          foreach ($f in @("uno-shell.exe", "uno.exe")) {
+            if (Test-Path (Join-Path $dir $f)) { Write-Error "$f survived uninstall"; $ok = $false }
+          }
+          if (Test-Path $entry.PSPath) { Write-Error "the Uno bundle entry survived uninstall"; $ok = $false }
+          $shortcuts = @(
+            (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Uno\Uno.lnk"),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) "Uno.lnk")
+          )
+          foreach ($shortcut in $shortcuts) {
+            if (Test-Path $shortcut) { Write-Error "an Uno shortcut survived uninstall"; $ok = $false }
+          }
+          if (-not (Test-Path $marker)) { Write-Error "the uninstaller deleted user data"; $ok = $false }
+          if (Test-Path (Join-Path $state "session.bin")) { Write-Error "the session survived the uninstall: that is account access left on the machine"; $ok = $false }
+          if (Test-Path (Join-Path $state "session.json")) { Write-Error "the session index survived the uninstall"; $ok = $false }
+          if (-not (Test-Path (Join-Path $state "config.json"))) { Write-Error "the settings were deleted by the uninstall"; $ok = $false }
+          foreach ($file in $purge) {
+            if (Test-Path -LiteralPath $file) { throw "an account session artifact survived uninstall" }
+          }
+          foreach ($file in $keep) {
+            if ((Get-Content -LiteralPath $file -Raw).Trim() -ne 'synthetic') { throw "uninstall changed unrelated account data" }
+          }
+          # A process that is gone and a process that has not finished going are
+          # different findings, and one sample cannot tell them apart. The
+          # uninstaller asks the running shell to quit through a helper that is
+          # itself uno-shell.exe and waits up to 20 seconds for it, so the check
+          # waits for the same window and prints how long it took.
+          # The uninstaller's courtesy quit is `uno-shell.exe --quit`, and it
+          # logs what it saw. Its exit code belongs to CloseApplication's
+          # decision, not to this check - a wedged app must not be able to block
+          # its own uninstall - but the information should not disappear with
+          # the process, so it is printed here either way.
+          $appLog = Join-Path $state "uno.log"
+          $quitLines = @()
+          if (Test-Path -LiteralPath $appLog) {
+            $quitLines = @(Select-String -LiteralPath $appLog -Pattern 'close: quit asked from outside' |
+              ForEach-Object { $_.Line })
+          }
+          if ($quitLines.Count -gt 0) {
+            Write-Host "the uninstaller's quit request logged: $($quitLines[-1])"
+          } else {
+            Write-Host "the uninstaller's quit helper left no line in $appLog; CloseApplication with TerminateProcess is the backstop that closed the app"
+          }
+
+          # Two different instants, and the message below is about the second:
+          # when the uninstall command returned. Subtracting StartTime measured
+          # the whole uninstall and reported it as a wait after the return.
+          $uninstallStarted = $proc.StartTime
+          $deadline = [DateTime]::Now.AddSeconds(30)
+          $left = @()
+          do {
+            $left = @(Get-Process -Name "uno-shell","uno" -ErrorAction SilentlyContinue)
+            if (-not $left) { break }
+            Start-Sleep -Milliseconds 250
+          } while ([DateTime]::Now -lt $deadline)
+          if ($left) {
+            foreach ($p in $left) {
+              $started = try { $p.StartTime.ToString('HH:mm:ss') } catch { 'unknown' }
+              $age = try { [int](([DateTime]::Now - $p.StartTime).TotalSeconds) } catch { -1 }
+              # A process started after the uninstall began is the quit helper,
+              # not the app that was supposed to be closed. Say which it is
+              # rather than leaving the next reader to guess.
+              $kind = if ($age -ge 0 -and $p.StartTime -ge $uninstallStarted) { 'started during the uninstall (the quit helper)' } else { 'was running before the uninstall' }
+              Write-Error "an Uno process is still running after the uninstall: $($p.Name) pid $($p.Id), started $started, $age s ago, $kind"
+            }
+            $ok = $false
+          } else {
+            $goneAt = [DateTime]::Now
+            # The granularity is printed with the number: the loop polls every
+            # 250 ms, so the figure is an upper bound on the wait rather than a
+            # measurement of it, and a reader who is not told that will read it as
+            # one - which already happened once on this PR.
+            Write-Host ("uninstall command returned at {0:HH:mm:ss.fff}, both Uno processes gone at {1:HH:mm:ss.fff}, {2} ms later (polled every 250 ms, so this is an upper bound)" -f `
+              $uninstallReturned, $goneAt, [int](($goneAt - $uninstallReturned).TotalMilliseconds))
+          }
+          if (-not $ok) { exit 1 }
+          Write-Host "the uninstall closed both processes, removed the session, and kept the settings"
+
+
+  launch:
+    name: The installed app starts and talks to its core
+    runs-on: windows-latest
+    needs: windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          persist-credentials: false
+      - name: Verify exact combined source checkout
+        shell: pwsh
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($actual -ne '6085b8c6d12b2325ece86b5d1584d7b08d79e9db' -or $tree -ne '4a0f3d94867511a1ef52c47b9d22261ae423ad50') { throw "wrong proof source $actual / $tree" }
+          Write-Host "combined source $actual tree $tree"
+      - name: Record actual hosted Windows environment
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          $admin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          Write-Host "OS=$($os.Caption); version=$($os.Version); build=$($os.BuildNumber); architecture=$($os.OSArchitecture); runner process admin role=$admin"
+          Write-Host "Disposable runner, per-user installer; not a claim of a non-admin token unless the role above is false."
+      - uses: actions/download-artifact@v4
+        with:
+          name: uno-windows-x64
+          path: dist
+      - name: Verify temporary installer artifact belongs to exact source
+        shell: pwsh
+        run: |
+          $proof = Get-Content -LiteralPath dist/proof-sha256.json -Raw | ConvertFrom-Json -AsHashtable
+          if ($proof.commit -ne '6085b8c6d12b2325ece86b5d1584d7b08d79e9db' -or $proof.tree -ne '4a0f3d94867511a1ef52c47b9d22261ae423ad50') { throw "artifact source receipt mismatch" }
+          foreach ($name in @("uno.exe","uno-0.1.80-x64.msi","Uno-Setup-0.1.80.exe","LICENSE-calls.txt","LICENSE-calls.sha256")) {
+            $path = Join-Path dist $name
+            if (-not (Test-Path -LiteralPath $path)) { throw "missing artifact $name" }
+            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            if ($actual -ne $proof.hashes[$name]) { throw "artifact hash mismatch $name" }
+            Write-Host "verified artifact $name $actual"
+          }
+      # Installing proves the installer. This proves the program: it is started
+      # the way a person starts it, and the log has to show a window, a page
+      # that reached the shell with its token, and a core that answered.
+      # The taskbar caches icons by path, so a runner image that has seen an
+      # earlier Uno can hand a correct build a stale, generic icon. Clearing it
+      # first makes this gate measure the build rather than the machine.
+      - name: Install quietly
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path "dist\Uno-Setup-0.1.80.exe") -ArgumentList "/quiet" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "install failed: $($p.ExitCode)"; exit 1 }
+      - name: Verify per-user installed payload hashes
+        shell: pwsh
+        run: |
+          $proof = Get-Content -LiteralPath dist/proof-sha256.json -Raw | ConvertFrom-Json -AsHashtable
+          $dir = Join-Path $env:LOCALAPPDATA Uno
+          foreach ($name in @("uno.exe","uno-shell.exe","LICENSE-calls.txt")) {
+            $path = Join-Path $dir $name
+            if (-not (Test-Path -LiteralPath $path)) { throw "installed payload missing $name" }
+            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            if ($actual -ne $proof.hashes[$name]) { throw "installed payload hash mismatch $name" }
+            Write-Host "verified installed $name $actual"
+          }
+      - name: Start the app and check it came up
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA "Uno"
+          $exe = Join-Path $dir "uno-shell.exe"
+          # The shell writes its own log under %APPDATA%\uno, not beside the
+          # installed files, so the check reads the file the shell actually uses.
+          $log = Join-Path $env:APPDATA "uno\uno.log"
+          if (Test-Path $log) { Remove-Item $log -Force }
+          # This start is a playback probe: the core exposes one embedded clip
+          # and logs what the page's player managed to do with it.
+          $env:UNO_MEDIA_PROBE = "1"
+          $proc = Start-Process -FilePath $exe -PassThru
+          $title = ""
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            $title = $proc.MainWindowTitle
+            if ($title) { break }
+          }
+          Write-Host "window title: '$title'"
+          # The window can appear before the core has answered, so the log is
+          # given time to carry the lines rather than read once and judged.
+          $text = ""
+          for ($i = 0; $i -lt 30; $i++) {
+            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+            if ($text -match "bridge: core replied") { break }
+            Start-Sleep -Seconds 1
+          }
+          # Playback: the page plays a clip the core serves over its loopback
+          # media server and seeks inside it. The check is on the result line,
+          # so a server that merely compiles does not pass it.
+          for ($i = 0; $i -lt 40; $i++) {
+            $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+            if ($text -match "media probe: result") { break }
+            Start-Sleep -Seconds 1
+          }
+          Write-Host "--- app log ---"
+          if (Test-Path $log) { Get-Content $log | Select-Object -Last 40 }
+          $ok = $true
+          if (-not $title) { Write-Error "the app started but never showed a window"; $ok = $false }
+          if ($text -notmatch "shell: core spawned") { Write-Error "the core was never started"; $ok = $false }
+          if ($text -notmatch "bridge: page token accepted") { Write-Error "the page never reached the shell with its token"; $ok = $false }
+          if ($text -match "without the page token") { Write-Error "the page talked to the shell without its token"; $ok = $false }
+          if ($text -notmatch "bridge: core replied") { Write-Error "the core never answered the page"; $ok = $false }
+          if ($text -notmatch "media probe: result seeked to") {
+            Write-Error "a video would not play and seek from the core's media server (no 'media probe: result seeked to' line)"; $ok = $false
+          }
+          # The identity the process gives Windows has to be the same string the
+          # shortcut carries, so both are checked against the same literal.
+          if ($text -notmatch 'identity: this process is Bilal\.Uno\.Client') {
+            Write-Error "the process identity is not exactly Bilal.Uno.Client"; $ok = $false
+          }
+          # What the window actually has, asked of Windows rather than guessed
+          # from a screenshot: the two icon slots and the class icon.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class I {
+            [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+            [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] public static extern IntPtr GetClassLongPtr(IntPtr h, int i);
+            [DllImport("user32.dll")] public static extern IntPtr LoadIconW(IntPtr h, IntPtr name);
+          }
+          "@
+          $h = $proc.MainWindowHandle
+          $big = [I]::SendMessageW($h, 0x007F, [IntPtr]1, [IntPtr]::Zero)
+          $small = [I]::SendMessageW($h, 0x007F, [IntPtr]0, [IntPtr]::Zero)
+          $classBig = [I]::GetClassLongPtr($h, -14)
+          $classSmall = [I]::GetClassLongPtr($h, -34)
+          Write-Host "WM_GETICON big=$big small=$small class-big=$classBig class-small=$classSmall"
+
+          # Passive installed-window geometry measurement. The only context
+          # change below is temporary on this observer thread to avoid DPI
+          # virtualization; no target settings, monitor scale or registry edits.
+          try {
+            Add-Type @"
+            using System;
+            using System.Runtime.InteropServices;
+            public class UnoProofDpi {
+              [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+              [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+              [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+              [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr ctx);
+              [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+              [DllImport("user32.dll", SetLastError=true)] public static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+              [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+            }
+          "@
+            $proc.Refresh()
+            $hwnd = $proc.MainWindowHandle
+            if ($hwnd -eq [IntPtr]::Zero) { throw "main HWND unavailable for actual measurement" }
+            $dpi = [UnoProofDpi]::GetDpiForWindow($hwnd)
+            $targetCtx = [UnoProofDpi]::GetWindowDpiAwarenessContext($hwnd)
+            $targetAware = [UnoProofDpi]::GetAwarenessFromDpiAwarenessContext($targetCtx)
+            $prior = [UnoProofDpi]::SetThreadDpiAwarenessContext([IntPtr](-4))
+            try {
+              $observerAware = [UnoProofDpi]::GetAwarenessFromDpiAwarenessContext([UnoProofDpi]::GetThreadDpiAwarenessContext())
+              $client = New-Object UnoProofDpi+RECT
+              $outer = New-Object UnoProofDpi+RECT
+              if (-not [UnoProofDpi]::GetClientRect($hwnd,[ref]$client)) { throw "GetClientRect failed" }
+              if (-not [UnoProofDpi]::GetWindowRect($hwnd,[ref]$outer)) { throw "GetWindowRect failed" }
+              $cw = $client.Right - $client.Left
+              $ch = $client.Bottom - $client.Top
+              $ow = $outer.Right - $outer.Left
+              $oh = $outer.Bottom - $outer.Top
+              Write-Host "INSTALLED HWND measurement: dpi=$dpi targetAwareness=$targetAware observerAwareness=$observerAware client=${cw}x${ch} outer=${ow}x${oh} observerPerMonitorV2=$($prior -ne [IntPtr]::Zero)"
+              if ($dpi -eq 120) { Write-Host "This startup happened at measured 120 DPI; it is not the complete redesign matrix." }
+              else { Write-Host "Actual startup DPI=$dpi, not a 120 DPI redesign test." }
+            } finally {
+              if ($prior -ne [IntPtr]::Zero) { [void][UnoProofDpi]::SetThreadDpiAwarenessContext($prior) }
+            }
+          } catch { Write-Warning "Installed HWND measurement unavailable: $_" }
+
+          # Identify the runtime actually descended from this installed shell,
+          # not just a registry version. Do not print process command lines.
+          try {
+            $all = @(Get-CimInstance Win32_Process)
+            $desc = [System.Collections.Generic.HashSet[uint32]]::new()
+            [void]$desc.Add([uint32]$proc.Id)
+            do {
+              $added = $false
+              foreach ($child in $all) {
+                if ($desc.Contains([uint32]$child.ParentProcessId) -and $desc.Add([uint32]$child.ProcessId)) { $added = $true }
+              }
+            } while ($added)
+            $runtimes = @($all | Where-Object { $_.Name -ieq 'msedgewebview2.exe' -and $desc.Contains([uint32]$_.ProcessId) } |
+              ForEach-Object { $_.ExecutablePath } | Where-Object { $_ } | Sort-Object -Unique)
+            if (-not $runtimes.Count) { Write-Warning "No readable WebView2 runtime executable descended from installed shell; runtime version unmeasured." }
+            foreach ($runtime in $runtimes) {
+              $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($runtime).ProductVersion
+              Write-Host "INSTALLED WebView2 runtime executable product version=$version"
+            }
+          } catch { Write-Warning "Installed runtime measurement unavailable: $_" }
+
+          # A picture of the packaged app itself, not a render of the web files:
+          # this is the only view that cannot lie about what a person sees. The
+          # whole screen is captured, which needs no window handle and no
+          # compiled helper inside the workflow.
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          try {
+            Add-Type -AssemblyName System.Windows.Forms
+            Add-Type -AssemblyName System.Drawing
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save("$PWD\shots\app.png")
+            Write-Host "screenshot saved: shots/app.png ($($bounds.Width) x $($bounds.Height))"
+          } catch {
+            Write-Host "screenshot failed: $_"
+          }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { exit 1 }
+          Write-Host "the window opened, the page carried its token, and the core answered"
+
+      - name: Asking the app to quit from outside closes it
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA "Uno\uno-shell.exe"
+          $log = Join-Path $env:APPDATA "uno\uno.log"
+          Get-Process -Name "uno-shell*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $proc = Start-Process -FilePath $exe -PassThru
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 1
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+          }
+          if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { Write-Error "the app never showed a window"; exit 1 }
+          Start-Sleep -Seconds 3
+          # Wait for the helper, never for the app: the helper is what has to
+          # mean the app is gone, because the installer waits for the helper
+          # and nothing else. PowerShell does not wait on a GUI program with &,
+          # which is why this is Start-Process -Wait.
+          $helper = Start-Process -FilePath $exe -ArgumentList '--quit' -Wait -PassThru
+          $code = $helper.ExitCode
+          $proc.Refresh()
+          if (-not $proc.HasExited) {
+            Write-Error "the app was still running the moment the quit helper returned (exit code $code)"
+            Stop-Process -Id $proc.Id -Force
+            exit 1
+          }
+          if ($code -ne 0) { Write-Error "the quit helper reported failure: $code"; exit 1 }
+          $text = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+          if ($text -notmatch "close: quitting, asked from outside") { Write-Error "the outside quit did not go through the close path"; exit 1 }
+          if ($text -notmatch "app gone: true") { Write-Error "the quit helper did not wait for the app to be gone"; exit 1 }
+          Write-Host "the app closed when another process asked it to"
+
+

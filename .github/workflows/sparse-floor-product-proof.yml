@@ -1,0 +1,39 @@
+name: 785 sparse unread product checks (not for merge)
+on:
+  push:
+    branches: ['dot/proof-785-sparse-floor-product']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Exact candidate new and existing UI harnesses
+        run: |
+          set -euo pipefail
+          test "$(git hash-object web/static/app.js)" = "$(git rev-parse fb04866b6887dbaac23bfc2103068df3d799e065:web/static/app.js)"
+          test "$(git hash-object test/ui/sparse-unread-floor.js)" = "$(git rev-parse fb04866b6887dbaac23bfc2103068df3d799e065:test/ui/sparse-unread-floor.js)"
+          node --check web/static/app.js
+          node test/ui/unread-floor-state.js
+          python3 test/ui/stub.py 8945 app-unread >/tmp/stub.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8945/ >/dev/null && break; sleep .2; done
+          node test/ui/sparse-unread-floor.js
+          node test/ui/unread-jump.js
+          node test/ui/unread-landing.js
+          node test/ui/unread-read-confirm.js
+          node test/ui/link-navigation.js
+          git show 29c482db8195640ad27c7da3aabd6362cbdf91ba:web/static/app.js >web/static/app.js
+          if node test/ui/sparse-unread-floor.js >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          grep -F 'en held sparse old reply' /tmp/red.log
+          grep -F 'confirmed read floor is never replaced by retired or unknown history' /tmp/red.log

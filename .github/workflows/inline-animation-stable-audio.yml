@@ -1,0 +1,96 @@
+name: 795 final audio synchronization and ownership proof (not for merge)
+on:
+  push:
+    branches: [dot/proof-795-stable-audio-final]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [candidate, baseline, refusal, retire, early_revoke, late_completion]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Exact source and isolated controls
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "cc0a2ce98c9c1cb30c00284b3856a71db0931334"
+          for f in web/static/app.js test/ui/inline-animation-ownership.js test/ui/run-all.sh test/ui/audio-playback.js; do
+            test "$(git hash-object "$f")" = "$(git rev-parse HEAD^:"$f")"
+          done
+          # The audio follow-up must not modify product/ownership fixture.
+          for f in web/static/app.js test/ui/inline-animation-ownership.js test/ui/run-all.sh; do
+            test "$(git hash-object "$f")" = "$(git rev-parse HEAD^^:"$f")"
+          done
+          if [ "$MODE" = candidate ] || [ "$MODE" = baseline ] || [ "$MODE" = refusal ]; then
+            if [ "$MODE" = baseline ]; then git show d3a5bd1b2c1469dbbb0868218f762a1f59e257d4:web/static/app.js >web/static/app.js; fi
+            if [ "$MODE" = refusal ]; then
+              python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text(); a='if (mayAutoplay && quick()) {'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'if (false) {'))
+          PY
+            fi
+            python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+            trap 'kill $! || true' EXIT
+            for i in {1..50}; do curl -fsS http://127.0.0.1:8907/api/state >/dev/null && break; sleep .2; done
+            if [ "$MODE" = refusal ]; then
+              if timeout 45 node test/ui/audio-playback.js http://127.0.0.1:8907/ >/tmp/refusal.log 2>&1; then cat /tmp/refusal.log; exit 1; fi
+              cat /tmp/refusal.log
+              grep -F 'TimeoutError: Waiting failed: 8000ms exceeded' /tmp/refusal.log
+              grep -F 'audio-playback.js:81:' /tmp/refusal.log
+              exit
+            fi
+            for n in 1 2 3 4 5; do
+              timeout 45 node test/ui/audio-playback.js http://127.0.0.1:8907/
+              echo "SYNCHRONIZED $MODE $n PASS"
+            done
+            if [ "$MODE" = candidate ]; then
+              timeout 240 node test/ui/inline-animation-ownership.js
+              timeout 120 node test/ui/gif-controls.js
+            fi
+            exit
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path('web/static/app.js')
+          s=p.read_text(); mode=os.environ['MODE']
+          if mode=='retire':
+              a='        retireInlineAnimationMedia();\n      }\n      state.status = payload;'
+              assert s.count(a)==1
+              s=s.replace(a,'      }\n      state.status = payload;')
+          elif mode=='early_revoke':
+              a=' || entry.animationOwners.size) return;'
+              assert s.count(a)==1
+              s=s.replace(a,') return;')
+          elif mode=='late_completion':
+              a='      if (entry.animationOwners && !animationHasOwner(entry)) return \'\';\n'
+              b='          if (!animationHasOwner(entry)) return \'\';\n'
+              c='      if (entry.animationOwners && (accountView.changing || !animationHasOwner(entry))) {\n        evictMediaEntry(key, entry);\n        src = \'\';\n      }\n'
+              for k in [a,b,c]:
+                  assert s.count(k)==1
+                  s=s.replace(k,'')
+          p.write_text(s)
+          PY
+          if timeout 240 node test/ui/inline-animation-ownership.js >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          case "$MODE" in
+            retire) grep -F 'FAIL account retirement revokes old cached animation URL' /tmp/red.log;;
+            early_revoke) grep -F 'FAIL evicted active clip remains attached, visible and playable' /tmp/red.log;;
+            late_completion) grep -F 'FAIL same-ID session retires bytes and discards late completion' /tmp/red.log;;
+          esac

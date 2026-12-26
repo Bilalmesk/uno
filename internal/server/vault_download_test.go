@@ -211,17 +211,24 @@ func TestVaultDownloadUsesTheChosenDownloadFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.PutVaultItem(store.VaultItem{
-		PeerKey: "channel:5", MsgID: 12, Quality: "576p", FileID: 7001, Size: 925000000,
-	}); err != nil {
-		t.Fatal(err)
+	// Two episodes, because queueing the same one twice is deliberately the same
+	// row: the second download is a different item, not a second copy.
+	for _, item := range []struct {
+		msgID  int
+		fileID int64
+	}{{12, 7001}, {13, 7002}} {
+		if err := st.PutVaultItem(store.VaultItem{
+			PeerKey: "channel:5", MsgID: item.msgID, Quality: "576p", FileID: item.fileID, Size: 925000000,
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := &Server{st: st, dir: dir}
-	queue := func(name string) store.Download {
+	queue := func(name string, msgID int, fileID int64) store.Download {
 		t.Helper()
 		w := httptest.NewRecorder()
 		s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download",
-			strings.NewReader(`{"peer":"channel:5","msg_id":12,"variant":"576p","file_id":7001,"name":"`+name+`"}`)))
+			strings.NewReader(fmt.Sprintf(`{"peer":"channel:5","msg_id":%d,"variant":"576p","file_id":%d,"name":%q}`, msgID, fileID, name))))
 		if w.Code != http.StatusOK {
 			t.Fatalf("queueing %s: status %d: %s", name, w.Code, w.Body.String())
 		}
@@ -239,7 +246,7 @@ func TestVaultDownloadUsesTheChosenDownloadFolder(t *testing.T) {
 	}
 
 	// No choice recorded: the app's own folder, as before.
-	if got := queue("Before"); !strings.HasPrefix(got.Path, filepath.Join(dir, "downloads")+string(filepath.Separator)) {
+	if got := queue("Before", 12, 7001); !strings.HasPrefix(got.Path, filepath.Join(dir, "downloads")+string(filepath.Separator)) {
 		t.Fatalf("path = %q, want the app's downloads folder", got.Path)
 	}
 
@@ -248,7 +255,7 @@ func TestVaultDownloadUsesTheChosenDownloadFolder(t *testing.T) {
 		[]byte(`{"always_ask":false,"folder":"`+chosen+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := queue("After"); !strings.HasPrefix(got.Path, chosen+string(filepath.Separator)) {
+	if got := queue("After", 13, 7002); !strings.HasPrefix(got.Path, chosen+string(filepath.Separator)) {
 		t.Fatalf("path = %q, want the chosen folder %q", got.Path, chosen)
 	}
 }

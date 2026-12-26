@@ -589,6 +589,8 @@ const AR = {
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Show folder unread counts': 'عرض عدد المحادثات غير المقروءة في المجلدات',
+  'Show unread counts and dots on folder buttons. Chat unread badges and folder rules stay unchanged.': 'اعرض عدد المحادثات غير المقروءة والنقاط على أزرار المجلدات. لا تتغير شارات المحادثات غير المقروءة أو قواعد المجلدات.',
   'Streamer mode': 'وضع البثّ',
   'Show peer ID in profile': 'إظهار معرّف المحادثة في الملف',
   'Show the chat\'s numeric Telegram ID at the bottom of its profile on this device. Useful when reporting a bug; off by default.':
@@ -2530,35 +2532,44 @@ function renderFolderChips() {
         || chips.find((chip) => chip.dataset.folder === state.folder))?.focus({ preventScroll: true });
     }
   }
+  paintFolderCounts(bar, synced);
+}
+
+// The display preference does not change membership, counts on chat rows,
+// focus, scroll or active folder. Repaint existing buttons without rebuilding.
+function paintFolderCounts(bar = $('#folders'), synced = state.chatFolders.filters) {
+  if (!bar) return;
+  const show = !document.documentElement.hasAttribute('data-hide-folder-counts');
   // Use the same membership rules as the list and count each unread chat
   // once. The count describes local synced chats, including while offline.
   // Every filter tab shows how many unread chats it holds, not only the custom
   // Telegram ones. An account with no custom folders still has All, Unread,
   // Groups and Channels, and those tabs were counted as if they did not exist:
   // the list carried unread badges on rows while the tab above it stayed silent.
-  const unread = state.dialogs.filter((d) => dialogUnread(d.dialog));
-  const byTab = new Map(synced.filter((f) => f.id > 0).map((f) => ['telegram:' + f.id, f]));
-  const now = Date.now() / 1000;
-  const numbers = new Intl.NumberFormat(document.documentElement.lang || 'en');
+  const unread = show ? state.dialogs.filter((d) => dialogUnread(d.dialog)) : [];
+  const byTab = show ? new Map(synced.filter((f) => f.id > 0).map((f) => ['telegram:' + f.id, f])) : null;
+  const now = show ? Date.now() / 1000 : 0;
+  const numbers = show ? new Intl.NumberFormat(document.documentElement.lang || 'en') : null;
   for (const chip of $$('.chip', bar)) {
     const tab = chip.dataset.folder;
     const active = tab === state.folder;
     chip.classList.toggle('active', active);
     chip.setAttribute('aria-pressed', String(active));
     const badge = chip.querySelector('.folder-badge');
-    const count = unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0);
+    const count = show ? unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0) : 0;
     // The badge keeps its column whether or not this folder has unreads: the
     // column is fixed so the labels end on one axis, and a hidden element would
     // take its space with it.
     badge.hidden = false;
     badge.style.visibility = count ? '' : 'hidden';
-    const display = count > 99 ? numbers.format(99) + '+' : numbers.format(count);
-    if (count && badge.textContent !== display) badge.textContent = display;
+    const display = count ? (count > 99 ? numbers.format(99) + '+' : numbers.format(count)) : '';
+    if (badge.textContent !== display) badge.textContent = display;
     chip.dataset.unread = count ? '1' : '0';
     const tip = chip.querySelector('.folder-tip');
     const tipText = count ? `${chip.title} · ${numbers.format(count)}` : chip.title;
     if (tip && tip.textContent !== tipText) tip.textContent = tipText;
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
+    else if (!show) chip.setAttribute('aria-label', chip.title);
     else chip.removeAttribute('aria-label');
   }
   scheduleCompactFolderTip();
@@ -21643,7 +21654,7 @@ function bindApp() {
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-bubble-radius', 'uno-no-tails',
-      'uno-translucent-deleted',
+      'uno-translucent-deleted', 'uno-folder-unread-counts',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
     if (accountView.changing || chatMenuScope() !== scope) return;
@@ -21863,6 +21874,28 @@ function bindApp() {
       if (after) after();
     });
   }
+  // The existing visible count is the default. Only the explicit saved off
+  // value hides it. Unlike other switches, this repaints the folder decoration
+  // alone, not the list, chat composer or unread state.
+  const folderCounts = $('#folder-unread-counts');
+  let folderCountsShown = true;
+  try { folderCountsShown = localStorage.getItem(profileKey('uno-folder-unread-counts')) !== '0'; }
+  catch (e) { /* default on */ }
+  const applyFolderCounts = () => {
+    folderCounts.checked = folderCountsShown;
+    document.documentElement.toggleAttribute('data-hide-folder-counts', !folderCountsShown);
+  };
+  applyFolderCounts();
+  folderCounts.addEventListener('change', () => {
+    if (!accountView.changing) {
+      folderCountsShown = folderCounts.checked;
+      try { localStorage.setItem(profileKey('uno-folder-unread-counts'), folderCountsShown ? '1' : '0'); }
+      catch (e) { /* this window keeps the choice */ }
+    }
+    applyFolderCounts();
+    paintFolderCounts();
+    syncCompactFolderTip();
+  });
   localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => renderMessages());
   localSwitch($('#filter-zalgo'), 'data-filter-zalgo', 'uno-filter-zalgo', () => renderMessages());
   localSwitch($('#no-stories'), 'data-no-stories', 'uno-no-stories', () => renderStoryShelf());

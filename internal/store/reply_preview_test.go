@@ -147,8 +147,11 @@ func TestReplyPreviewHiddenTellsHeldAndHiddenFromAbsent(t *testing.T) {
 	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 50, SenderKey: "user:2", Text: "kept"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 51, SenderKey: "user:2", Text: "hidden", Hidden: true}); err != nil {
+	if err := st.UpsertMessage(Message{PeerKey: "user:1", MsgID: 51, SenderKey: "user:2", Text: "hidden"}); err != nil {
 		t.Fatal(err)
+	}
+	if ok, err := st.HideMessage("user:1", 51, true); err != nil || !ok {
+		t.Fatalf("hiding the message: ok=%v err=%v", ok, err)
 	}
 	for _, c := range []struct {
 		id   int

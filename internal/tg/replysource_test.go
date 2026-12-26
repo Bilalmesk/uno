@@ -118,8 +118,11 @@ func TestReplySourceNeedsTheSessionItStartedWith(t *testing.T) {
 func TestReplySourceNeverFetchesAMessageThisDeviceHides(t *testing.T) {
 	m := replyManager(t)
 	if err := m.st.UpsertMessage(store.Message{PeerKey: "channel:30", MsgID: 40, SenderKey: "user:2", TS: 1000,
-		Text: "the line that was hidden", Hidden: true}); err != nil {
+		Text: "the line that was hidden"}); err != nil {
 		t.Fatal(err)
+	}
+	if ok, err := m.st.HideMessage("channel:30", 40, true); err != nil || !ok {
+		t.Fatalf("hiding the message: ok=%v err=%v", ok, err)
 	}
 	api := &fakeReplySource{reply: &wire.MessagesChannelMessages{
 		Messages: []wire.MessageClass{&wire.Message{ID: 40, PeerID: &wire.PeerChannel{ChannelID: 30}, Date: 1000, Message: "the line that was hidden"}},

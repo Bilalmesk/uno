@@ -11033,6 +11033,12 @@ function appendDOM(msgs) {
   for (const m of msgs) html += messageMarkup(m, ctx);
   state.msgCtx = ctx;
   box.appendChild(nodesFromHTML(html));
+  // An append changes what the list holds, so the state the list-level rules
+  // read has to be re-derived here too: a message arriving while the bot intro
+  // or the empty state is up otherwise leaves the old marker set, and the
+  // composer stays hidden. The render path does this on the line after its own
+  // write; every writer of #messages has to, which is the whole point.
+  paintMessageListState();
   state.memTo = state.messages.length;
   // Only trim while the reader is at the bottom: dropping rows above them
   // would move what they are reading.

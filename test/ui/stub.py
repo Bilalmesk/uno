@@ -89,6 +89,10 @@ P = {
   # Telegram Tips has not said how many subscribers it has in the dialog list;
   # its profile does. Opening the profile is what fills the header in.
   "channel:903": peer("channel", 903, "Telegram Tips", "telegramtips"),
+  # The discussion group under a channel post. A comment count opens this chat
+  # at the post's own copy of itself, so the fixture has to be a chat the page
+  # can actually open.
+  "channel:904": {**peer("channel", 904, "Uno Releases Chat", "unoreleaseschat"), "group": True},
 }
 
 # What a live profile answers that the dialog list did not, by peer.
@@ -723,6 +727,26 @@ REACTION_MESSAGES = MESSAGES + [
    "reactions": '[{"kind": "paid", "count": 5, "chosen": false}]'},
 ]
 
+# A channel post's comment count is a door; a forum topic's reply count is the
+# same number and is not. One of each here, plus a post with no counter at all,
+# so the harness can tell the three apart in the DOM rather than by reading the
+# code that decides.
+COMMENT_MESSAGES = [
+  {**msg(470, now - 300, "0.1.78 is on the releases page, with the hashes"),
+   "peer_key": "channel:901", "sender_key": "channel:901", "replies": 42, "comments": True},
+  {**msg(471, now - 240, "the forum thread about 0.1.78"),
+   "peer_key": "channel:901", "sender_key": "channel:901", "replies": 12},
+  {**msg(472, now - 180, "a post nobody has commented on yet"),
+   "peer_key": "channel:901", "sender_key": "channel:901"},
+  # A post whose comments are closed: the count is a door and pressing it is
+  # answered with a sentence rather than a failure.
+  {**msg(473, now - 120, "comments were closed on this one"),
+   "peer_key": "channel:901", "sender_key": "channel:901", "replies": 3, "comments": True},
+  # The discussion's own copy of post 470, which is what the landing reads.
+  {**msg(7001, now - 290, "0.1.78 is on the releases page, with the hashes"),
+   "peer_key": "channel:904", "sender_key": "channel:901"},
+]
+
 STATS = {"typing": 0, "emoji_asked": {}}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
@@ -847,6 +871,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
+             'app-comments': STATE_READY,
              'app-long': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
@@ -987,6 +1012,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(PROTECTED_MESSAGES)
             if MODE == 'app-placeholder':
                 msgs = list(PLACEHOLDER_MESSAGES)
+            if MODE == 'app-comments':
+                msgs = list(COMMENT_MESSAGES)
+                query = parse_qs(urlparse(self.path).query)
+                STATS.setdefault("history_asks", []).append({
+                    "peer": (query.get('peer') or [''])[0],
+                    "around": int((query.get('around') or ['0'])[0] or 0),
+                })
             if MODE == 'app-entities':
                 msgs = list(ENTITY_MESSAGES)
 
@@ -1182,6 +1214,21 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
         if p == '/api/storage/media': return self._json(CACHED_MEDIA)
+        if p == '/api/discussion':
+            # The core answers where a post's comments live, or says in words
+            # why there is nothing to open. Both are what the page has to show,
+            # so the fixture carries a post that opens and two that do not.
+            query = parse_qs(urlparse(self.path).query)
+            peer = (query.get('peer') or [''])[0]
+            msg_id = (query.get('id') or ['0'])[0]
+            STATS.setdefault("discussion_asks", []).append({"peer": peer, "id": msg_id})
+            if peer == 'channel:901' and msg_id == '470':
+                return self._json({"peer": "channel:904", "id": 7001})
+            if peer == 'channel:901' and msg_id == '473':
+                return self._json_error(404, "Comments are closed on this post.")
+            if peer == 'channel:901' and msg_id == '471':
+                return self._json_error(404, "This post has no discussion.")
+            return self._json_error(404, "This post has no discussion.")
         if p == '/api/stats': return self._json(STATS)
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
@@ -1241,7 +1288,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/_stats': return self._json({"sent_bodies": STATS.get("sent_bodies", []),
             "typing_posts": STATS["typing"],
             "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
-            "message_requests": STATS.get("message_requests", []), "drafts": STATS.get("drafts", [])})
+            "message_requests": STATS.get("message_requests", []), "drafts": STATS.get("drafts", []),
+            "discussion_asks": STATS.get("discussion_asks", []), "history_asks": STATS.get("history_asks", [])})
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.

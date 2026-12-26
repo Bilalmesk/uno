@@ -1,0 +1,68 @@
+name: Inline animation final positive and isolated controls (proof only)
+on:
+  push:
+    branches: [dot/proof-inline-animation-final]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [positive, retire, early_revoke, late_completion]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Exact source and isolated behaviors
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "6c6e080d94a9ba1dec383e1c66497abfdcea522d"
+          for f in web/static/app.js test/ui/inline-animation-ownership.js test/ui/run-all.sh; do
+            test "$(git hash-object "$f")" = "$(git rev-parse HEAD^:"$f")"
+          done
+          node --check web/static/app.js
+          node --check test/ui/inline-animation-ownership.js
+          if [ "$MODE" = positive ]; then
+            timeout 240 node test/ui/inline-animation-ownership.js
+            timeout 120 node test/ui/gif-controls.js
+            exit
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path('web/static/app.js')
+          s=p.read_text(); mode=os.environ['MODE']
+          if mode=='retire':
+              a='        retireInlineAnimationMedia();\n      }\n      state.status = payload;'
+              assert s.count(a)==1
+              s=s.replace(a,'      }\n      state.status = payload;')
+          elif mode=='early_revoke':
+              a=' || entry.animationOwners.size) return;'
+              assert s.count(a)==1
+              s=s.replace(a,') return;')
+          elif mode=='late_completion':
+              a='      if (entry.animationOwners && !animationHasOwner(entry)) return \'\';\n'
+              b='          if (!animationHasOwner(entry)) return \'\';\n'
+              c='      if (entry.animationOwners && (accountView.changing || !animationHasOwner(entry))) {\n        evictMediaEntry(key, entry);\n        src = \'\';\n      }\n'
+              for k in [a,b,c]:
+                  assert s.count(k)==1
+                  s=s.replace(k,'')
+          p.write_text(s)
+          PY
+          if timeout 240 node test/ui/inline-animation-ownership.js >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          case "$MODE" in
+            retire) grep -F 'FAIL account retirement revokes old cached animation URL' /tmp/red.log;;
+            early_revoke) grep -F 'FAIL evicted active clip remains attached, visible and playable' /tmp/red.log;;
+            late_completion) grep -F 'FAIL same-ID session retires bytes and discards late completion' /tmp/red.log;;
+          esac

@@ -127,7 +127,7 @@ Pushing a version tag such as `v0.1.76` starts the [build workflow](.github/work
 
 To check a download, compare its SHA-256 hash with the entry for that filename in `release-manifest.txt` on the same release. The manifest also identifies the commit and links to the build run.
 
-The toolchains (Go 1.26.12, Rust 1.100.1) and the two advisory tools are pinned, the shell builds with `--locked` from the committed `shell/Cargo.lock`, and the Windows build waits for the advisory check, so an installer is not built from a tree with a known advisory the core reaches.
+Uno pins Go 1.26.12, Rust 1.100.1 and both advisory tools. The shell builds with `--locked` from the committed `shell/Cargo.lock`. The [Windows build](.github/workflows/build.yml) can run alongside the advisory checks. The release manifest and automatic publication both require those checks to pass.
 
 ### Triage a Windows close check
 
@@ -162,7 +162,7 @@ This section matters more than any badge.
 | Message cache and queue | `<config dir>/uno/uno.db` |
 | Media, avatars, downloads | `<config dir>/uno/media`, `avatars`, `downloads` |
 
-`<config dir>` is `%AppData%` on Windows. The session file is as sensitive as a password: whoever has it can talk to Telegram as you. Signing out deletes the cache and the downloaded media, and keeps your settings.
+`<config dir>` is `%AppData%` on Windows. The session file is as sensitive as a password: whoever has it can talk to Telegram as you. When you sign out, Uno tries to clear the account’s message cache, Vault index, download queue and cached media. Your settings and files you already saved in the Vault downloads folder stay on disk.
 
 ## Layout
 

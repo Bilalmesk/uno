@@ -484,7 +484,7 @@ const AR = {
   'Vote for': 'صوّت لـ', 'Retract your vote': 'اسحب صوتك', 'Quiz': 'اختبار',
   'Multiple answers': 'إجابات متعددة', 'Display only': 'للعرض فقط',
   'Partial results': 'نتائج جزئية', 'Public': 'علني', 'Anonymous': 'مجهول',
-  'Closed': 'مغلق', 'votes': 'أصوات', '1 vote': 'صوت واحد',
+  'Closed': 'مغلق', 'Forum messages': 'رسائل المنتدى', 'votes': 'أصوات', '1 vote': 'صوت واحد',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -4845,6 +4845,25 @@ async function askForPins() {
     // Keep what the banner already knew.
   }
   renderPinnedBar();
+}
+
+// This window uses peer-wide history, not a confirmed topic root. Label the
+// view without inferring General or Closed from the topic list. No topic
+// request is needed until a reader can actually choose a scoped history.
+function renderTopicBar() {
+  const bar = $('#topic-bar');
+  if (!bar) return;
+  const peerKey = state.active || '';
+  const peer = state.peers?.[peerKey];
+  const show = Boolean(peerKey && peer?.forum && !accountView.changing &&
+    state.status?.state === 'ready');
+  bar.dataset.peer = peerKey;
+  bar.dataset.load = String(state.chatLoad);
+  bar.hidden = !show;
+  const name = $('#topic-bar-name');
+  const note = $('#topic-bar-state');
+  if (name) name.textContent = show ? t('Forum messages') : '';
+  if (note) { note.textContent = ''; note.hidden = true; }
 }
 
 function renderPinnedBar() {
@@ -11550,6 +11569,8 @@ function renderMessages(forceFrom) {
   // The banner shows what the chat pins, so it is redrawn with the window it
   // refers to rather than kept as its own piece of state.
   renderPinnedBar();
+  // The current history is peer-wide; the forum bar labels that view.
+  renderTopicBar();
   // A window that opened on a failure screen has no list to measure, so the way
   // out is decided here as well as on scroll.
   paintJumpVisibility();

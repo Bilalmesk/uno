@@ -2683,6 +2683,15 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .bubble .missing-text { color: var(--muted, rgba(255, 255, 255, .5)); font-style: italic; }
 
 
+/* The peer-wide forum history is labeled without naming an unverified topic.
+   One line directly under the chat header keeps the layout compact. */
+.topic-bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line); color: var(--text-2); }
+.topic-bar[hidden] { display: none; }
+.topic-bar-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-weight: 600; color: var(--text-1); }
+.topic-bar-state { flex: 0 0 auto; font-size: 12px; }
+
 /* The pinned message sits directly under the chat header, where Telegram
    Desktop puts it, and is one line high so it costs the history almost nothing. */
 .pinned-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 12px;

@@ -905,6 +905,12 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	}
 	if rh, ok := msg.ReplyTo.(*tg.MessageReplyHeader); ok {
 		sm.ReplyTo = rh.ReplyToMsgID
+		// The raw thread root, kept as Telegram sent it. It is not proof of a
+		// forum topic: reply_to_top_id is the root of any thread, an ordinary
+		// comment thread has one too, it is optional, and messageReplyHeader
+		// marks a forum topic with its own forum_topic flag, which this does not
+		// read. Nothing selects a topic from this field.
+		sm.ReplyToTop = rh.ReplyToTopID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
 	// The self-destruct timer travels with the media. It is recorded so a later

@@ -103,26 +103,24 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 			named[discKey] = true
 		}
 	}
-	for _, class := range result.Messages {
-		msg, ok := class.(*tg.Message)
-		if !ok || msg == nil || msg.ID <= 0 {
-			continue
-		}
-		discKey, ok := PeerKey(msg.PeerID)
-		// The post's own chat is not its discussion, and a copy without a
-		// destination is not one either.
-		if !ok || discKey == key {
-			continue
-		}
-		if len(named) > 0 && !named[discKey] {
-			continue
-		}
-		return DiscussionTarget{PeerKey: discKey, MsgID: msg.ID}, nil
+	// The reply lists the thread newest-first and ends with the post's own copy,
+	// the message Telegram auto-forwarded into the discussion. That last row is
+	// the landing: taking any other row would open the comments at a reply, and
+	// taking the first one would open them at the newest comment.
+	if len(result.Messages) == 0 {
+		return DiscussionTarget{}, ErrCommentsClosed
 	}
-	// The call worked and there is no copy of the post to land on: the post
-	// exists in a channel whose comments are closed, or the discussion holds
-	// nothing for it yet. Either way there is nothing to open.
-	return DiscussionTarget{}, ErrCommentsClosed
+	root, ok := result.Messages[len(result.Messages)-1].(*tg.Message)
+	if !ok || root == nil || root.ID <= 0 {
+		return DiscussionTarget{}, ErrCommentsClosed
+	}
+	discKey, ok := PeerKey(root.PeerID)
+	// The post's own chat is not its discussion, and a root the reply did not
+	// carry is not this post's copy.
+	if !ok || discKey == key || (len(named) > 0 && !named[discKey]) {
+		return DiscussionTarget{}, ErrCommentsClosed
+	}
+	return DiscussionTarget{PeerKey: discKey, MsgID: root.ID}, nil
 }
 
 // discussionError turns Telegram's refusals into those answers. The mapping

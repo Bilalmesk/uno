@@ -61,19 +61,16 @@ func TestDiscussionResolvesAPostToItsCopy(t *testing.T) {
 	}
 }
 
-// The destination comes from the reply and nowhere else: a message the reply
-// did not name as a chat it carried is not this post's copy, and a copy in the
-// post's own chat is not a discussion.
-func TestDiscussionOnlyAcceptsTheCopyTheReplyNames(t *testing.T) {
+// The landing is the last row of the reply: Telegram lists the thread
+// newest-first and ends it with the post's own auto-forwarded copy. Taking the
+// first row would open the comments at the newest reply.
+func TestDiscussionLandsOnTheThreadRoot(t *testing.T) {
 	m := discussionManager(t)
 	api := &fakeDiscussionRPC{reply: &wire.MessagesDiscussionMessage{
 		Messages: []wire.MessageClass{
-			// Another chat's message, which the reply did not carry.
-			&wire.Message{ID: 900, PeerID: &wire.PeerChannel{ChannelID: 77}},
-			// The post's own chat, which is not its discussion.
-			&wire.Message{ID: 901, PeerID: &wire.PeerChannel{ChannelID: 10}},
-			// The copy that belongs to the discussion the reply carried.
-			&wire.Message{ID: 555, PeerID: &wire.PeerChannel{ChannelID: 99}},
+			&wire.Message{ID: 7003, PeerID: &wire.PeerChannel{ChannelID: 99}},
+			&wire.Message{ID: 7002, PeerID: &wire.PeerChannel{ChannelID: 99}},
+			&wire.Message{ID: 7001, PeerID: &wire.PeerChannel{ChannelID: 99}},
 		},
 		Chats: []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true, Title: "News chat"}},
 	}}
@@ -81,17 +78,43 @@ func TestDiscussionOnlyAcceptsTheCopyTheReplyNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target.PeerKey != "channel:99" || target.MsgID != 555 {
-		t.Fatalf("target = %+v, want the copy in the chat the reply named", target)
+	if target.PeerKey != "channel:99" || target.MsgID != 7001 {
+		t.Fatalf("target = %+v, want the root 7001, not a reply", target)
 	}
+}
 
-	// A reply carrying one chat and a copy in a different one is not a target.
-	api.reply = &wire.MessagesDiscussionMessage{
-		Messages: []wire.MessageClass{&wire.Message{ID: 900, PeerID: &wire.PeerChannel{ChannelID: 77}}},
-		Chats:    []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
+// A root in a chat the reply did not carry, in the post's own chat, or no root
+// at all is nothing to open - never another row's destination.
+func TestDiscussionRejectsARootItCannotTrust(t *testing.T) {
+	cases := []struct {
+		name  string
+		reply *wire.MessagesDiscussionMessage
+	}{
+		{"root in a chat the reply did not carry", &wire.MessagesDiscussionMessage{
+			Messages: []wire.MessageClass{&wire.Message{ID: 7001, PeerID: &wire.PeerChannel{ChannelID: 77}}},
+			Chats:    []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
+		}},
+		{"root in the post's own chat", &wire.MessagesDiscussionMessage{
+			Messages: []wire.MessageClass{&wire.Message{ID: 7001, PeerID: &wire.PeerChannel{ChannelID: 10}}},
+			Chats:    []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
+		}},
+		{"the last row is not a message", &wire.MessagesDiscussionMessage{
+			Messages: []wire.MessageClass{&wire.MessageEmpty{ID: 7001}},
+			Chats:    []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
+		}},
+		{"no rows at all", &wire.MessagesDiscussionMessage{
+			Chats: []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
+		}},
 	}
-	if _, err := m.discussion(context.Background(), api, live(), "channel:10", 17); !errors.Is(err, ErrCommentsClosed) {
-		t.Fatalf("a copy the reply did not name was accepted: %v", err)
+	for _, c := range cases {
+		m := discussionManager(t)
+		target, err := m.discussion(context.Background(), &fakeDiscussionRPC{reply: c.reply}, live(), "channel:10", 17)
+		if !errors.Is(err, ErrCommentsClosed) {
+			t.Fatalf("%s: err = %v, want comments closed", c.name, err)
+		}
+		if target != (DiscussionTarget{}) {
+			t.Fatalf("%s: returned a target anyway: %+v", c.name, target)
+		}
 	}
 }
 

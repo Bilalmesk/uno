@@ -57,6 +57,10 @@ type Peer struct {
 	// BroadcastPost is the last full channel snapshot's posting capability.
 	// Nil means unknown, not denied. It is a UI hint, not authorization.
 	BroadcastPost *bool `json:"broadcast_post,omitempty"`
+	// Forum marks a group Telegram runs as a forum: its messages are topics, and
+	// the interface draws a topic list instead of one flat history. False when
+	// Telegram did not say, which is the ordinary case for a plain group.
+	Forum bool `json:"forum,omitempty"`
 	// Members is how many people are in a group or subscribed to a channel, as
 	// Telegram last said. Zero means it never said, which the header draws as
 	// the plain word rather than as "0 members".
@@ -488,6 +492,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "peers", "forum", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "peers", "is_group", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
@@ -750,8 +758,8 @@ func (s *Store) upsertPeer(p Peer) (bool, error) {
 	}
 	p.UpdatedAt = time.Now().Unix()
 	res, err := s.db.Exec(`
-INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post, members)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO peers (key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, photo_known, bot, self, verified, updated_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post, forum, members)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET
   access_hash = CASE WHEN excluded.access_hash != 0 THEN excluded.access_hash ELSE peers.access_hash END,
   title       = CASE WHEN excluded.title != '' THEN excluded.title ELSE peers.title END,
@@ -777,13 +785,14 @@ ON CONFLICT(key) DO UPDATE SET
   is_creator  = excluded.is_creator,
   join_request = excluded.join_request,
   broadcast_post = COALESCE(excluded.broadcast_post, peers.broadcast_post),
+  forum       = excluded.forum,
   -- A count of zero is Telegram not saying, not a group of nobody: it must not
   -- clear a count already known.
   members     = CASE WHEN excluded.members > 0 THEN excluded.members ELSE peers.members END,
   updated_at  = excluded.updated_at
 WHERE peers.is_deleted = 0`,
 		p.Key, p.Kind, p.ID, p.AccessHash, p.Title, p.Username, p.Phone,
-		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest), p.BroadcastPost, p.Members)
+		p.PhotoID, p.PhotoDC, boolInt(p.PhotoKnown), boolInt(p.Bot), boolInt(p.Self), boolInt(p.Verified), p.UpdatedAt, boolInt(p.Group), p.Contact, boolInt(p.Deleted), boolInt(p.Creator), boolInt(p.JoinRequest), p.BroadcastPost, boolInt(p.Forum), p.Members)
 	if err != nil {
 		return false, err
 	}
@@ -812,17 +821,17 @@ func (s *Store) GetPeer(key string) (Peer, error) {
 	return scanPeer(s.db.QueryRow(`SELECT `+peerColumns+` FROM peers WHERE key = ?`, key))
 }
 
-const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post, members"
+const peerColumns = "key, kind, id, access_hash, title, username, phone, photo_id, photo_dc, bot, self, verified, updated_at, status, status_at, is_group, is_contact, is_deleted, is_creator, join_request, broadcast_post, forum, members"
 
 func scanPeer(row interface{ Scan(...any) error }) (Peer, error) {
 	var p Peer
-	var bot, self, verified, group, deleted, creator, joinRequest int
+	var bot, self, verified, group, deleted, creator, joinRequest, forum int
 	if err := row.Scan(&p.Key, &p.Kind, &p.ID, &p.AccessHash, &p.Title, &p.Username, &p.Phone, &p.PhotoID, &p.PhotoDC,
-		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest, &p.BroadcastPost, &p.Members); err != nil {
+		&bot, &self, &verified, &p.UpdatedAt, &p.Status, &p.StatusAt, &group, &p.Contact, &deleted, &creator, &joinRequest, &p.BroadcastPost, &forum, &p.Members); err != nil {
 		return Peer{}, err
 	}
 	p.Bot, p.Self, p.Verified, p.Group, p.Deleted = bot == 1, self == 1, verified == 1, group == 1, deleted == 1
-	p.Creator, p.JoinRequest = creator == 1, joinRequest == 1
+	p.Creator, p.JoinRequest, p.Forum = creator == 1, joinRequest == 1, forum == 1
 	return p, nil
 }
 

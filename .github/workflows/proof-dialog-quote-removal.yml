@@ -1,0 +1,35 @@
+name: Isolated dialog quote read regression
+on:
+  push:
+    branches: [proof/dot33-quote-dialog-removal-10437b40]
+permissions:
+  contents: read
+jobs:
+  synthetic-dialog-removal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact source and synthetic test
+        run: |
+          git log -1 --oneline
+          test "$(git rev-parse HEAD^)" = '10437b40e638dc5cd0b84b5c61d0d5dabfd7f123'
+          git diff --stat HEAD^ HEAD
+          gofmt -w internal/tg/replysource_dialog_removal_proof_test.go
+          set +e
+          go test -race ./internal/tg -run '^TestReplyReadDialogRemovalFixture$' -count=1 -v > /tmp/dialog-proof.log 2>&1
+          status=$?
+          cat /tmp/dialog-proof.log
+          set -e
+          test "$status" = 1
+          test "$(grep -c 'committed dialog removal accepted an older held quote source' /tmp/dialog-proof.log)" = 4
+      - name: Candidate exact peer invalidation
+        run: |
+          cp proof-dialog-actions.txt internal/store/dialog_actions.go
+          gofmt -w internal/store/dialog_actions.go
+          go test -race ./internal/tg -run '^(TestReplyReadDialogRemovalFixture|TestReplySourceOrdinaryDeletionOwnership|TestReplySourceOwnershipCleanupAfterRPCExit|TestDialogClearHistoryCallsMatchingApiAndClearsCache|TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs)$' -count=1 -v

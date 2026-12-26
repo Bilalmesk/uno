@@ -87,6 +87,7 @@ func (s *Store) DeleteMessage(peerKey string, msgID int) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.retireReplyReadsLocked(peerKey, msgID)
 	if autoDelete {
 		s.recordAutoDeleteRemovalLocked(peerKey, msgID)
 	}
@@ -178,6 +179,7 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 		return err
 	}
 	defer tx.Rollback()
+	allIDs := ids
 	var removed []autoDeleteRemoval
 	for len(ids) > 0 {
 		n := min(len(ids), 128)
@@ -218,6 +220,7 @@ func (s *Store) DeleteCommonMessages(ids []int) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.retireCommonReplyReadsLocked(allIDs, "")
 	if len(removed) > 0 {
 		s.recordAutoDeleteRemovalsLocked(removed)
 	}
@@ -243,7 +246,41 @@ func maxInt(a, b int) int {
 func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 	s.refillMu.Lock()
 	defer s.refillMu.Unlock()
+	return s.markDeletedLocked(peerKey, msgID, at)
+}
 
+// MarkCommonDeleted resolves and applies an account-wide keep decision under
+// the same lock as an arriving quote. Absence cannot race an in-flight insert.
+// An ambiguous existing cache is left alone, as before; no remote read may
+// add yet another candidate to it.
+func (s *Store) MarkCommonDeleted(msgID int, at int64) (peer string, kept, ambiguous bool, err error) {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
+	peers, err := s.PeersForMessage(msgID)
+	if err != nil || len(peers) == 0 {
+		s.retireCommonReplyReadsLocked([]int{msgID}, "")
+		return "", false, false, err
+	}
+	if len(peers) > 1 {
+		s.retireCommonReplyReadsLocked([]int{msgID}, "")
+		return "", false, true, nil
+	}
+	peer = peers[0]
+	kept, err = s.markDeletedLocked(peer, msgID, at)
+	if err != nil {
+		return peer, false, false, err
+	}
+	// The only allowed canonical source is the exact row the keep decision
+	// retained; other common-sequence identities cannot use this old read.
+	except := ""
+	if kept {
+		except = peer
+	}
+	s.retireCommonReplyReadsLocked([]int{msgID}, except)
+	return peer, kept, false, nil
+}
+
+func (s *Store) markDeletedLocked(peerKey string, msgID int, at int64) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
@@ -267,6 +304,7 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 		if err := tx.Commit(); err != nil {
 			return false, err
 		}
+		s.keepReplyReadsLocked(peerKey, msgID)
 		return true, nil
 	}
 	var autoDelete bool
@@ -286,6 +324,7 @@ func (s *Store) MarkDeleted(peerKey string, msgID int, at int64) (bool, error) {
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
+	s.retireReplyReadsLocked(peerKey, msgID)
 	if autoDelete {
 		s.recordAutoDeleteRemovalLocked(peerKey, msgID)
 	}

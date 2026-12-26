@@ -43,7 +43,8 @@ async function focusedVideoControls(browser, base) {
     const playerState = () => page.evaluate(() => {
       const v=document.querySelector('#player-video');
       return {open:document.querySelector('#player').open,paused:v.paused,muted:v.muted,
-        playEvents:window.__focusedPlayerPlays||0,focus:document.activeElement?.id||'',
+        playEvents:window.__focusedPlayerPlays||0,playCalls:window.__focusedPlayerPlayCalls||0,
+        focus:document.activeElement?.id||'',
         source:v.getAttribute('src'),error:!document.querySelector('#player-error').hidden,
         lang:document.documentElement.lang,dir:document.documentElement.dir};
     });
@@ -66,6 +67,9 @@ async function focusedVideoControls(browser, base) {
         const v=document.querySelector('#player-video');
         v.pause(); v.currentTime=0;
         window.__focusedPlayerPlays=0;
+        window.__focusedPlayerPlayCalls=0;
+        const play=v.play.bind(v);
+        v.play=(...args)=>{window.__focusedPlayerPlayCalls++;return play(...args);};
         window.__focusedPlayerClicks=[];
         v.addEventListener('play',()=>window.__focusedPlayerPlays++);
         for(const id of ['player-mute','player-close','player-retry','player-toggle']) {
@@ -80,44 +84,58 @@ async function focusedVideoControls(browser, base) {
         await page.evaluate(()=>{
           const v=document.querySelector('#player-video');
           v.pause(); v.currentTime=0; v.muted=false; v.volume=1;
-          window.__focusedPlayerPlays=0; window.__focusedPlayerClicks=[];
+          window.__focusedPlayerPlays=0; window.__focusedPlayerPlayCalls=0; window.__focusedPlayerClicks=[];
         });
         await page.focus('#player-mute');
         await page.keyboard.press(key);
         await delay(100);
         const s=await playerState(), clicks=await page.evaluate(()=>window.__focusedPlayerClicks);
         check(lang+' focused Mute '+key+' silences paused video without playing',
-          s.open && s.paused && s.muted && s.playEvents===0 && s.focus==='player-mute' &&
+          s.open && s.paused && s.muted && s.playEvents===0 && s.playCalls===0 && s.focus==='player-mute' &&
           JSON.stringify(clicks)===JSON.stringify([['player-mute',true]]),{...s,clicks});
       }
+      await page.focus('#player-mute');
+      const legacy=await page.evaluate(()=>{
+        const v=document.querySelector('#player-video');
+        v.pause(); window.__focusedPlayerPlayCalls=0;
+        const e=new KeyboardEvent('keydown',{key:'Spacebar',bubbles:true,cancelable:true});
+        document.querySelector('#player-mute').dispatchEvent(e);
+        return {prevented:e.defaultPrevented,calls:window.__focusedPlayerPlayCalls};
+      });
+      check(lang+' legacy Spacebar is not consumed by stage on focused button',
+        !legacy.prevented && legacy.calls===0,legacy);
       await closeFallback();
 
-      for (const [failure,key] of [['nourl','Space'],['badurl','Enter']]) {
+      for (const [failure,key] of [['nourl','Space'],['nourl','Enter'],['badurl','Space'],['badurl','Enter']]) {
         mode=failure;
         await open();
         await awaitError();
         // Retry on the same failing deterministic source must allocate a new
         // request once, not call the stage's play action on a missing source.
         const prior=plays;
-        await page.evaluate(()=>{window.__focusedPlayerClicks=[];window.__focusedPlayerPlays=0;});
+        await page.evaluate(()=>{window.__focusedPlayerClicks=[];window.__focusedPlayerPlays=0;window.__focusedPlayerPlayCalls=0;});
         await page.focus('#player-retry');
         await page.keyboard.press(key);
         for(let i=0;i<30 && plays===prior;i++) await delay(50);
         await awaitError();
         const retry=await playerState(), clicks=await page.evaluate(()=>window.__focusedPlayerClicks);
-        check(lang+' focused Retry '+key+' requests exactly once',plays===prior+1 &&
-          retry.open && retry.error && retry.paused && retry.playEvents===0 &&
+        // A successful retry of an invalid URL legitimately makes one
+        // playback attempt for its new request, then fails. A missing URL
+        // must never call play. Neither case may add a stage toggle.
+        const expectedCalls=failure==='badurl'?1:0;
+        check(lang+' focused Retry '+key+' requests exactly once ('+failure+')',plays===prior+1 &&
+          retry.open && retry.error && retry.paused && retry.playCalls===expectedCalls &&
           JSON.stringify(clicks)===JSON.stringify([['player-retry',true]]),{...retry,requests:plays-prior,clicks});
 
-        await page.evaluate(()=>{window.__focusedPlayerClicks=[];window.__focusedPlayerPlays=0;});
+        await page.evaluate(()=>{window.__focusedPlayerClicks=[];window.__focusedPlayerPlays=0;window.__focusedPlayerPlayCalls=0;});
         await page.focus('#player-close');
         await page.keyboard.press(key);
         await delay(100);
         const closed=await playerState();
         const closeClicks=await page.evaluate(()=>window.__focusedPlayerClicks);
         const opener=await page.$eval(card,el=>document.activeElement===el);
-        check(lang+' focused Close '+key+' closes failed player and restores opener',
-          !closed.open && !closed.source && closed.paused && closed.playEvents===0 && opener &&
+        check(lang+' focused Close '+key+' closes failed player and restores opener ('+failure+')',
+          !closed.open && !closed.source && closed.paused && closed.playEvents===0 && closed.playCalls===0 && opener &&
           JSON.stringify(closeClicks)===JSON.stringify([['player-close',true]]),{...closed,opener,clicks:closeClicks});
         await closeFallback();
       }

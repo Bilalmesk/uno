@@ -206,7 +206,7 @@ func topicRows(result *tg.MessagesForumTopics, key string, seen map[int]bool) (t
 		if !ok {
 			return topics, topicCursor{}, false
 		}
-		if peerKey, ok := PeerKey(msg.Peer); !ok || peerKey != key {
+		if peerKey, ok := PeerKey(msg.PeerID); !ok || peerKey != key {
 			return topics, topicCursor{}, false
 		}
 		date = msg.Date

@@ -44,7 +44,7 @@ func topicRow(id int, channel int64, title string, unread int) *wire.ForumTopic 
 // topicMessage is the message a topic ends on, which is what the answer carries
 // and what the cursor's date comes from.
 func topicMessage(id int, channel int64, date int) *wire.Message {
-	return &wire.Message{ID: id, Date: date, Peer: &wire.PeerChannel{ChannelID: channel}}
+	return &wire.Message{ID: id, Date: date, PeerID: &wire.PeerChannel{ChannelID: channel}}
 }
 
 // witness is the answer's own proof of where a topic row ends: the message it

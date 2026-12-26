@@ -5,6 +5,87 @@ const puppeteer = require('puppeteer-core');
 // real bubble class and the real theme tokens, so a theme, a message size or a
 // message font chosen in this panel is drawn in the preview from the same rules
 // the conversation uses - which is what these cases check, one setting at a time.
+
+async function previewTimes(browser, base) {
+  const results=[];
+  const check=(name,ok,detail)=>{
+    results.push({name,ok});
+    console.log((ok?'ok ':'FAIL ')+name+' '+JSON.stringify(detail||''));
+  };
+  for(const lang of ['en','ar']) {
+    const context=await browser.createBrowserContext();
+    const page=await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors=[];
+    page.on('pageerror',err=>errors.push(err.message));
+    await page.evaluateOnNewDocument(lang=>localStorage.setItem('uno-lang',lang),lang);
+    const route=base.split('#')[0]+'#peer=user:1';
+    const openSettings=async()=>{
+      await page.click('#btn-settings');
+      await page.waitForSelector('#settings[open]');
+      await page.click('#settings-tab-appearance');
+      await page.waitForSelector('#appearance-preview-body .ap-time');
+    };
+    const closeSettings=()=>page.click('#settings-close');
+    const read=()=>page.evaluate(()=>{
+      const on=document.documentElement.hasAttribute('data-message-seconds');
+      const options={hour:'2-digit',minute:'2-digit',...(on?{second:'2-digit'}:{})};
+      const format=new Intl.DateTimeFormat(dateLocale(),options);
+      const times=[new Date(2020,0,1,12,30,14),new Date(2020,0,1,12,31,52)];
+      const preview=[...document.querySelectorAll('#appearance-preview-body .ap-time')].map(e=>e.textContent);
+      const expected=times.map(d=>format.format(d));
+      const shared=times.map(d=>timeOf(d.getTime()/1000));
+      // A real message row from the local synthetic fixture, not user data.
+      const row=[...document.querySelectorAll('#messages .msg[data-id]')].find(el=>
+        el.querySelector('.meta') && state.messages.some(m=>String(m.msg_id)===el.dataset.id && Number.isFinite(m.ts)));
+      const m=row && state.messages.find(m=>String(m.msg_id)===row.dataset.id);
+      const actualClock=row?.querySelector('.meta')?.textContent||'';
+      return {on,preview,expected,shared,actualClock,
+        actualExpected:m?format.format(new Date(m.ts*1000)):'',
+        locale:document.documentElement.lang,dir:document.documentElement.dir,
+        focused:document.activeElement?.id||'',
+        checked:document.querySelector('#message-seconds').checked,
+        hidden:document.querySelector('#appearance-preview-body').getAttribute('aria-hidden')};
+    });
+    const correct=(r,on)=>r.on===on && r.checked===on && r.locale===lang &&
+      r.dir===(lang==='ar'?'rtl':'ltr') && r.hidden==='true' &&
+      JSON.stringify(r.preview)===JSON.stringify(r.expected) &&
+      JSON.stringify(r.shared)===JSON.stringify(r.expected) &&
+      !!r.actualExpected && r.actualClock.endsWith(r.actualExpected);
+    try {
+      await page.goto(route,{waitUntil:'networkidle2'});
+      await page.waitForSelector('#messages .msg .meta');
+      await openSettings();
+      const before=await read();
+      check(lang+' preview seconds off uses same localized formatter as chat',correct(before,false),before);
+      // Inspect the same open Settings frame immediately after the native
+      // checkbox click, not after closing or calling the preview manually.
+      await page.click('#message-seconds');
+      const on=await read();
+      check(lang+' preview seconds on immediately matches chat formatter and focus',
+        correct(on,true)&&on.focused==='message-seconds'&&JSON.stringify(on.preview)!==JSON.stringify(before.preview),on);
+      await closeSettings();
+      await openSettings();
+      const reopened=await read();
+      check(lang+' reopened appearance retains seconds and exact dummy times',correct(reopened,true)&&
+        JSON.stringify(reopened.preview)===JSON.stringify(on.preview),reopened);
+      await closeSettings();
+      await page.reload({waitUntil:'networkidle2'});
+      await page.waitForSelector('#messages .msg .meta');
+      await openSettings();
+      const reloaded=await read();
+      check(lang+' persisted seconds after reload match preview and chat',correct(reloaded,true),reloaded);
+      await page.click('#message-seconds');
+      const off=await read();
+      check(lang+' turning seconds off immediately restores original sample format and focus',
+        correct(off,false)&&off.focused==='message-seconds'&&JSON.stringify(off.preview)===JSON.stringify(before.expected),off);
+      check(lang+' no page errors',errors.length===0,errors);
+      await closeSettings();
+    } finally { await context.close(); }
+  }
+  assert.deepEqual(results.filter(x=>!x.ok),[],'appearance preview timestamp parity');
+}
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -86,6 +167,8 @@ const puppeteer = require('puppeteer-core');
 
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('PASS appearance-preview: the preview follows the theme, the message size and the message font, and is a picture rather than a control');
+    await page.close();
+    await previewTimes(browser,process.argv[2] || 'http://127.0.0.1:8907/');
   } finally {
     await browser.close();
   }

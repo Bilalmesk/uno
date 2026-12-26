@@ -4905,7 +4905,7 @@ function renderPinnedBar() {
 // it. The jump is the same around-history landing the banner always used, so
 // nothing is marked read by stepping: the reader asked to see this message, not
 // to catch up on the chat.
-let pinStep = { token: 0, busy: false };
+let pinStep = { token: 0, pending: null };
 
 function stepPin(delta) {
   const list = pinsForThisChat();
@@ -4913,32 +4913,38 @@ function stepPin(delta) {
   const next = (list.index + delta + list.ids.length) % list.ids.length;
   list.index = next;
   renderPinnedBar();
-  const id = list.ids[next];
-  if (!Number.isSafeInteger(id) || id <= 0) return;
-  // One landing at a time. Two jumps that overlap merge their pages into the
-  // same window, and the older reply can arrive after the newer one and put the
-  // reader where they no longer are. The newest press owns the landing; a press
-  // while one is running waits for it rather than starting a second.
-  const token = ++pinStep.token;
-  const run = async () => {
-    pinStep.busy = true;
-    try {
-      await jumpToQuote(id);
-    } finally {
-      pinStep.busy = false;
-    }
-  };
-  if (pinStep.busy) {
-    // Wait for the running jump, then land the newest intent if it is still
-    // the newest one.
-    const wait = async () => {
-      while (pinStep.busy) await new Promise((r) => setTimeout(r, 30));
-      if (token === pinStep.token) await run();
-    };
-    void wait();
-    return;
-  }
-  void run();
+  jumpToPin(list.ids[next]);
+}
+
+// Capture ownership at the press, not when a queued request eventually starts.
+// A new list, chat, profile or session retires both running and waiting steps.
+function jumpToPin(id) {
+  if (!telegramCursor(id) || !signedInAccount() || !chatMenuScope() || accountView.changing ||
+      state.status?.state !== 'ready' || currentBannerPin() !== id) return;
+  const list = pinsForThisChat();
+  if (!list) return;
+  const owner = { token: ++pinStep.token, account: signedInAccount(), scope: chatMenuScope(),
+    peer: state.active, load: state.chatLoad, gen: list.gen };
+  const sameVisit = (a, b) => a && b && a.account === b.account && a.scope === b.scope &&
+    a.peer === b.peer && a.load === b.load && a.gen === b.gen;
+  const current = () => owner.token === pinStep.token && !accountView.changing &&
+    state.status?.state === 'ready' && sameVisit(owner, {
+      account: signedInAccount(), scope: chatMenuScope(), peer: state.active,
+      load: state.chatLoad, gen: pinsForThisChat()?.gen,
+    }) && currentBannerPin() === id;
+  const previous = pinStep.pending;
+  const task = { owner, promise: null };
+  task.promise = Promise.resolve().then(async () => {
+    if (!current()) return;
+    // Serialize only steps belonging to the same visit. A held old-account
+    // request cannot block a new reader, and a superseded jump cannot stage
+    // its stale rows or move the reader before this one gets a turn.
+    if (sameVisit(previous?.owner, owner)) await previous.promise;
+    if (current()) await jumpToQuote(id, current);
+  }).finally(() => {
+    if (pinStep.pending === task) pinStep.pending = null;
+  });
+  pinStep.pending = task;
 }
 
 // currentBannerPin is the message the banner is showing, which is the newest
@@ -10487,11 +10493,12 @@ function quoteHTML(m) {
 // it holds what it fetched until it knows the message is there. A failed jump
 // therefore changes nothing: no rows added, no window moved, one sentence said.
 // Landing on the exact message or saying it is gone are the only two outcomes.
-async function jumpToQuote(msgID) {
+async function jumpToQuote(msgID, stillCurrent = null) {
   if (!Number.isSafeInteger(msgID) || msgID <= 0) return;
   const load = state.chatLoad, key = state.active, scope = chatMenuScope();
   const current = () => state.chatLoad === load && state.active === key &&
-    chatMenuScope() === scope && !accountView.changing;
+    chatMenuScope() === scope && !accountView.changing && (!stillCurrent || stillCurrent());
+  if (!current()) return;
   if (state.messages.some((m) => m.msg_id === msgID && !hiddenTimedService(m))) return landOnMessage(msgID);
   const collected = [];
   let cursor = state.historyBefore ?? state.messages[0]?.msg_id ?? 0;
@@ -10551,8 +10558,18 @@ async function jumpToQuote(msgID) {
       : t('That message is not in this chat any more.'), true);
     return;
   }
-  state.messages = retained.concat(state.messages);
-  if (state.historyBefore !== null) state.historyBefore = cursor;
+  // A passive older page may have filled the window while a pin jump was
+  // waiting. Keep the current copy of those rows instead of inserting twins.
+  if (stillCurrent) {
+    const existing = new Set(state.messages.filter(m => m.peer_key === key).map(m => m.msg_id));
+    const added = retained.filter(m => !existing.has(m.msg_id) && existing.add(m.msg_id));
+    const rows = added.concat(state.messages);
+    state.messages = rows.filter(m => m.msg_id > 0).sort((a, b) => a.msg_id - b.msg_id)
+      .concat(rows.filter(m => m.msg_id <= 0));
+  } else {
+    state.messages = retained.concat(state.messages);
+  }
+  if (state.historyBefore !== null) state.historyBefore = stillCurrent ? Math.min(state.historyBefore, cursor) : cursor;
   // The pages are in memory now, so knowing that history ends here is true.
   if (exhausted) state.hasMore = false;
   landOnMessage(msgID);
@@ -22046,7 +22063,7 @@ function bindApp() {
   });
   $('#pinned-jump').addEventListener('click', () => {
     const id = currentBannerPin();
-    if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);
+    if (Number.isSafeInteger(id) && id > 0) jumpToPin(id);
   });
   $('#pinned-prev').addEventListener('click', () => stepPin(-1));
   $('#pinned-next').addEventListener('click', () => stepPin(1));

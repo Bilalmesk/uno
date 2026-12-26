@@ -39,3 +39,25 @@ jobs:
           grep -F 'expensive inverted regex did not fail open' /tmp/red.log
           grep -F 'scoped/shared budget was reset or skipped' /tmp/red.log
           grep -F 'insufficient deterministic budget did not fail open' /tmp/red.log
+          if go test -v ./internal/messagefilter -run '^TestIgnoreCaseLiteralUsesQuotedRE2Budget
+ -count=1 -timeout=90s >/tmp/fold-red.log 2>&1; then cat /tmp/fold-red.log; exit 1; fi
+          cat /tmp/fold-red.log
+          grep -F 'unperformed inverted folded literal hid a row' /tmp/fold-red.log
+      - name: Remove only applicability guard for actual behavioral negative
+        run: |
+          git restore internal/messagefilter/filter.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/messagefilter/filter.go')
+          s=p.read_text()
+          marker='if len(scoped) == 0 && len(shared) == 0 {'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'if false {'))
+          PY
+          if go test -v ./internal/messagefilter -run '^TestProjectionLimitRequiresApplicableRule
+ -count=1 -timeout=90s >/tmp/scope-red.log 2>&1; then cat /tmp/scope-red.log; exit 1; fi
+          cat /tmp/scope-red.log
+          grep -F 'FAIL: TestProjectionLimitRequiresApplicableRule/empty_enabled_policy' /tmp/scope-red.log
+          grep -F 'FAIL: TestProjectionLimitRequiresApplicableRule/disabled_rule' /tmp/scope-red.log
+          grep -F 'FAIL: TestProjectionLimitRequiresApplicableRule/different_peer' /tmp/scope-red.log
+          grep -F 'FAIL: TestProjectionLimitRequiresApplicableRule/broadcast_only_direct' /tmp/scope-red.log

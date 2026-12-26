@@ -18,7 +18,8 @@ const (
 	MaxPatternBytes = 256
 	MaxTextBytes    = 16 * 1024
 	// MaxRegexWork bounds the aggregate estimated RE2 work for one visible
-	// candidate, across applicable scoped and shared rules. It is a stable
+	// candidate, including case-insensitive literals compiled as quoted RE2,
+	// across applicable scoped and shared rules. It is a stable
 	// work-unit budget, not elapsed time or an instruction counter.
 	MaxRegexWork = 256 * 1024
 	maxIDBytes   = 64
@@ -231,6 +232,16 @@ func (m *Matcher) Evaluate(c Candidate) Result {
 	if m == nil || !m.enabled || !c.Ordinary || !c.Incoming || c.Deleted || c.Expiring || !validPeer(c.Peer) {
 		return Result{}
 	}
+	scoped := m.scoped[c.Peer]
+	var shared []compiledRule
+	if c.Broadcast || m.sharedInChats {
+		shared = m.shared
+	}
+	// No applicable enabled rule means no evaluation was required, even
+	// when the visible projection is incomplete or exceeds the text bound.
+	if len(scoped) == 0 && len(shared) == 0 {
+		return Result{}
+	}
 	if !c.VisibleComplete || len(c.VisibleText) > MaxTextBytes || !utf8.ValidString(c.VisibleText) {
 		return Result{Limited: true}
 	}
@@ -238,13 +249,11 @@ func (m *Matcher) Evaluate(c Candidate) Result {
 		return Result{}
 	}
 	remaining := MaxRegexWork
-	if result, stop := evaluateRules(m.scoped[c.Peer], c.VisibleText, &remaining); stop {
+	if result, stop := evaluateRules(scoped, c.VisibleText, &remaining); stop {
 		return result
 	}
-	if c.Broadcast || m.sharedInChats {
-		if result, stop := evaluateRules(m.shared, c.VisibleText, &remaining); stop {
-			return result
-		}
+	if result, stop := evaluateRules(shared, c.VisibleText, &remaining); stop {
+		return result
 	}
 	return Result{}
 }

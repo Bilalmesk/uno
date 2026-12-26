@@ -189,6 +189,8 @@ type Store struct {
 	// record. Both are guarded by refillMu.
 	removals   []autoDeleteRemoval
 	droppedGen uint64
+	// Active quote reads share refillMu, never a durable deletion tombstone.
+	replyReads map[*ReplyRead]struct{}
 
 	// keepMu guards the keep-edits setting. A write asks for it on every message,
 	// and reading it from the database there was one extra statement per write -

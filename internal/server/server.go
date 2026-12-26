@@ -71,6 +71,9 @@ type Server struct {
 	// reason as the rest: which status the page sees for "no discussion",
 	// "banned" and "offline" is a contract, not an implementation detail.
 	discussion discussionSource
+	// pins answers a chat's pinned message ids. A field for the same reason: an
+	// offline core and a chat with nothing pinned are different answers.
+	pins pinListSource
 	// translate is Telegram's own translation, through the account that is
 	// signed in. A field for the same reason as the rest: the route's answer to
 	// an offline core or a refusal is a sentence a person reads.
@@ -90,7 +93,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, pins: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -139,6 +142,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/delete", s.handleDelete)
 	s.mux.HandleFunc("POST /api/pin", s.handlePin)
 	s.mux.HandleFunc("GET /api/discussion", s.handleDiscussion)
+	s.mux.HandleFunc("GET /api/pins", s.handlePins)
 	s.mux.HandleFunc("POST /api/message/hide", s.handleHideMessage)
 	s.mux.HandleFunc("POST /api/react", s.handleReact)
 	s.mux.HandleFunc("POST /api/bot-button", s.handleBotButton)

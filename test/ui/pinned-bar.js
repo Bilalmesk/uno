@@ -96,7 +96,47 @@ const puppeteer = require('puppeteer-core');
     assert.equal(v.steppable, false, 'a chat with one pin offers no steps');
     assert.equal(v.count, '1', 'the count says one');
 
-    // Arabic: the position label reads in Arabic.
+    // A pin that changes while the page is open: the banner follows Telegram's
+    // own word rather than the list it read earlier.
+    await open('channel:901');
+    await page.waitForFunction(() => document.querySelector('#pinned-bar').dataset.count === '3');
+    const followed = await page.evaluate(async () => {
+      const before = document.querySelector('#pinned-bar').dataset.id;
+      // A held list reply, then the event that changes the newest pin.
+      const original = api;
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      api = async (path, options) => {
+        if (path.startsWith('/api/pins')) { await held; }
+        return original(path, options);
+      };
+      invalidatePins();
+      renderPinnedBar();
+      // The chat gains a pin, and Telegram says so. The re-read sees the new
+      // list; the reply held from before the change is the old one.
+      await fetch('/test/pin-change', { method: 'POST' });
+      applyDialogMeta({ peer_key: 'channel:901', pinned_message: 950 });
+      await new Promise((r) => setTimeout(r, 200));
+      release();
+      await new Promise((r) => setTimeout(r, 500));
+      api = original;
+      return { before, after: document.querySelector('#pinned-bar').dataset.id, count: document.querySelector('#pinned-bar').dataset.count };
+    });
+    assert.equal(followed.before, '900', 'the bar started on the pin the list gave');
+    assert.equal(followed.after, '950', 'a pin change moves the bar even when the old list arrives late');
+    assert.equal(followed.count, '4', 'the bar is stepping through the list as it is now');
+
+    // A list the core could not finish reading says so, and does not claim to
+    // be the whole of it.
+    await open('channel:902');
+    await page.waitForFunction(() => document.querySelector('#pinned-bar').dataset.complete === 'false');
+    v = await read();
+    assert.equal(v.label, 'Pinned message #1 of 7', 'a partial list names the total it could not reach');
+    assert.equal(await page.evaluate(() => document.querySelector('#pinned-bar').dataset.complete), 'false', 'and says it is not complete');
+
+    // Arabic: the position label reads in Arabic. The fixture goes back to
+    // three pins first, so this case does not depend on the one before it.
+    await page.evaluate(() => fetch('/test/pin-change?reset=1', { method: 'POST' }));
     await open('channel:901', 'ar');
     await page.waitForFunction(() => document.querySelector('#pinned-bar').dataset.count === '3');
     await page.click('#pinned-next');

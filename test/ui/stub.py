@@ -954,6 +954,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     key = row["peer"]["key"]
                     if key == "channel:901":
                         row["dialog"] = dict(row["dialog"], pinned_message=900, top_message=900, order_ts=now - 100)
+                    if key == "channel:902":
+                        row["dialog"] = dict(row["dialog"], pinned_message=900, top_message=900, order_ts=now - 200)
                     if key == "user:1":
                         row["dialog"] = dict(row["dialog"], pinned_message=412)
                     dialogs.append(row)
@@ -1248,7 +1250,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             peer = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
             STATS.setdefault("pin_asks", []).append(peer)
             if MODE == 'app-pins' and peer == 'channel:901':
+                if STATS.get('pins_changed'):
+                    # The chat pinned one more message: the newest is now 950.
+                    return self._json({"ids": [950, 900, 700, 400], "total": 4, "complete": True})
                 return self._json({"ids": [900, 700, 400], "total": 3, "complete": True})
+            if MODE == 'app-pins' and peer == 'channel:902':
+                # A chat with more pins than the guard read: the bar may step
+                # through what came back and must not call it the whole list.
+                return self._json({"ids": [900, 700], "total": 7, "complete": False})
             # Every other chat answers with the one pin its dialog reports, so a
             # mode that pins a single message keeps the banner it always had.
             pinned = 0
@@ -1420,6 +1429,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             return
         return super().do_GET()
     def do_POST(self):
+        if self.path.split('?')[0] == '/test/pin-change':
+            # A fixture affordance: the chat gains a pin, the way Telegram would
+            # report it, so a harness can prove the banner re-reads the list.
+            # ?reset=1 puts the fixture back for the next case.
+            if (parse_qs(urlparse(self.path).query).get('reset') or [''])[0] == '1':
+                STATS.pop('pins_changed', None)
+            else:
+                STATS['pins_changed'] = True
+            return self._json({"ok": True})
         global DOWNLOADS
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''

@@ -191,10 +191,10 @@ func TestMeasureVaultScan20k(t *testing.T) {
 		rowSum += c.done.Sub(c.end) // page rows committed by the scan itself
 		if i+1 < len(clocks) {
 			next := clocks[i+1].start
-			// The cursor commit and the scanPace gap both sit between the
+			// The cursor commit and the default scan pace both sit between the
 			// progress callback and the next request.
-			cursorSum += next.Sub(c.done) - scanPace
-			paceSum += scanPace
+			cursorSum += next.Sub(c.done) - defaultScanPace
+			paceSum += defaultScanPace
 			paceGaps++
 		}
 	}
@@ -204,7 +204,7 @@ func TestMeasureVaultScan20k(t *testing.T) {
 	perPage := elapsedB / time.Duration(pagesB)
 	t.Logf("B wall_clock=%.3fs pages=%d per_page=%dms", elapsedB.Seconds(), pagesB, perPage.Milliseconds())
 	t.Logf("B split pacing=%.3fs (%d gaps x %s, %.1f%%) rows_commit=%.3fs (%.1fms/page, %.1f%%) cursor_commit=%.3fs (%.2fms/page, %.1f%%) fetch_stub=%.3fs (%.2fms/page, %.1f%%) finish=%.3fs (%.1f%%)",
-		paceSum.Seconds(), paceGaps, scanPace, 100*paceSum.Seconds()/elapsedB.Seconds(),
+		paceSum.Seconds(), paceGaps, defaultScanPace, 100*paceSum.Seconds()/elapsedB.Seconds(),
 		rowSum.Seconds(), float64(rowSum.Milliseconds())/float64(pagesB), 100*rowSum.Seconds()/elapsedB.Seconds(),
 		cursorSum.Seconds(), float64(cursorSum.Milliseconds())/float64(pagesB), 100*cursorSum.Seconds()/elapsedB.Seconds(),
 		fetchSum.Seconds(), float64(fetchSum.Milliseconds())/float64(pagesB), 100*fetchSum.Seconds()/elapsedB.Seconds(),

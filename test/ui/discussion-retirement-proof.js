@@ -15,7 +15,7 @@ const puppeteer=require('puppeteer-core');
   }return req.continue();
  });
  const url='http://127.0.0.1:8967/';
- const openSource=async()=>{await page.goto(url+'#peer=channel:901',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>state.active==='channel:901'&&!!document.querySelector('#messages .msg[data-id="470"] .msg-comments'),{timeout:20000});};
+ const openSource=async()=>{await page.goto(url+'#peer=channel:901',{waitUntil:'domcontentloaded'});await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>state.active==='channel:901'&&!!document.querySelector('#messages .msg[data-id="470"] .msg-comments'),{timeout:20000});};
  const click=()=>page.click('#messages .msg[data-id="470"] .msg-comments');
  try{
   await openSource();await click();await page.waitForFunction(()=>state.active==='channel:904',{timeout:10000});

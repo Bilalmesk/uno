@@ -11,19 +11,28 @@ import (
 )
 
 type fakeReplySource struct {
-	reply    wire.MessagesMessagesClass
-	err      error
+	reply wire.MessagesMessagesClass
+	err   error
+	// during runs inside the request, which is how a hide, a delete or a newer
+	// edit lands while the answer is still on its way.
+	during   func()
 	channels int
 	plain    int
 }
 
 func (f *fakeReplySource) ChannelsGetMessages(_ context.Context, _ *wire.ChannelsGetMessagesRequest) (wire.MessagesMessagesClass, error) {
 	f.channels++
+	if f.during != nil {
+		f.during()
+	}
 	return f.reply, f.err
 }
 
 func (f *fakeReplySource) MessagesGetMessages(_ context.Context, _ []wire.InputMessageClass) (wire.MessagesMessagesClass, error) {
 	f.plain++
+	if f.during != nil {
+		f.during()
+	}
 	return f.reply, f.err
 }
 
@@ -132,5 +141,32 @@ func TestReplySourceNeverFetchesAMessageThisDeviceHides(t *testing.T) {
 	}
 	if api.channels+api.plain != 0 {
 		t.Fatalf("asked Telegram for a hidden message: %d reads", api.channels+api.plain)
+	}
+}
+
+// A message a timer removes while the request is in flight is not brought back
+// by the answer that was already on its way: the write belongs to the
+// generation the request started in, and a removal recorded after it is the
+// newer fact. The quote says the message is gone, and the row stays gone.
+func TestReplySourceDoesNotBringBackAMessageRemovedWhileItFetched(t *testing.T) {
+	m := replyManager(t)
+	if err := m.st.UpsertMessage(store.Message{PeerKey: "channel:30", MsgID: 40, SenderKey: "user:2", TS: 1000,
+		Text: "the message before the timer", AutoDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	api := &fakeReplySource{reply: &wire.MessagesChannelMessages{
+		Messages: []wire.MessageClass{&wire.Message{ID: 40, PeerID: &wire.PeerChannel{ChannelID: 30}, Date: 1000,
+			Message: "the stale answer"}},
+	}}
+	api.during = func() {
+		if err := m.st.DeleteMessage("channel:30", 40); err != nil {
+			t.Errorf("deleting the message: %v", err)
+		}
+	}
+	if _, err := m.replySource(context.Background(), api, live(), "channel:30", 40); !errors.Is(err, ErrReplySourceGone) {
+		t.Fatalf("err = %v, want the gone answer", err)
+	}
+	if _, err := m.st.GetMessage("channel:30", 40); err == nil {
+		t.Fatalf("the removed message was written back")
 	}
 }

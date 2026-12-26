@@ -176,8 +176,10 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     check('every action in the row is a tab stop once the message has focus',
       reached.every((act) => act && !act.startsWith('(')),
       reached.join(' → ') || 'nothing reached');
-    check('Reply and Forward are reachable from the keyboard',
-      reached.includes('reply') && reached.includes('forward'), reached.join(' → '));
+    // Reply and the door to the sheet are what the row carries now; Forward is
+    // one press further in, and step 8 checks it is still there.
+    check('Reply and the door to the rest are reachable from the keyboard',
+      reached.includes('reply') && reached.includes('menu'), reached.join(' → '));
 
     // 5. Reaching them is not enough: one of them has to work.
     const replyTab = await page.evaluate((msgId) => {
@@ -213,8 +215,8 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     //    message are one press, and the rest live in the sheet the ellipsis
     //    opens. What matters is that nothing fell off the way.
     const mine = await actionState(page, 602);
-    check('the row carries the reading actions and one door to the rest',
-      ['react', 'reply', 'forward', 'copy', 'menu'].every((act) => mine.buttons.includes(act)),
+    check('the row carries reply and one door to the rest',
+      ['reply', 'menu'].every((act) => mine.buttons.includes(act)) && mine.buttons.length === 2,
       mine.buttons.join(','));
 
     // 8. The sheet behind that door is the message menu, and it still holds

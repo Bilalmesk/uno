@@ -7293,7 +7293,7 @@ function applyCanPost(peer) {
     const review = pendingAttachment?.target.peer === peer.key &&
       (!pendingAttachment.sending || pendingAttachment.preparingLarge);
     const moveFocus = composer.contains(document.activeElement) || review ||
-      document.activeElement?.matches('#messages [data-act="reply"], #messages [data-act="react"], #messages button.reaction, #react-picker *, #message-menu *');
+      document.activeElement?.matches('#messages [data-act="reply"], #messages button.reaction, #react-picker *, #message-menu *');
     cancelDraftSave();
     if (pendingServerDraft?.peer === peer.key) cancelServerDraft();
     if (state.editing) cancelEdit();
@@ -7305,7 +7305,7 @@ function applyCanPost(peer) {
     if (voiceRecording) finishVoice(false);
     if (review) discardAttachment();
     $('#react-picker')?.remove();
-    for (const button of $$('#messages [data-act="reply"], #messages [data-act="react"]')) button.remove();
+    for (const button of $$('#messages [data-act="reply"]')) button.remove();
     for (const chip of $$('#messages button.reaction')) chip.disabled = true;
     composer.style.display = 'none';
     bar.hidden = true;

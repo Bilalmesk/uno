@@ -1,7 +1,6 @@
 package tg
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"

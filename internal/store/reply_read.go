@@ -96,6 +96,17 @@ func (s *Store) retireReplyReadsLocked(peer string, id int) {
 	}
 }
 
+// A committed dialog clear or removal retires all outstanding sources in that
+// peer, including sources absent from the cache. The active reader cap bounds
+// this scan; another peer or account is not affected.
+func (s *Store) retirePeerReplyReadsLocked(peer string) {
+	for read := range s.replyReads {
+		if read.peer == peer {
+			read.retired = true
+		}
+	}
+}
+
 func (s *Store) keepReplyReadsLocked(peer string, id int) {
 	for read := range s.replyReads {
 		if read.peer == peer && read.id == id {

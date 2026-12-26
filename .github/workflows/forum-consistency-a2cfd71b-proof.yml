@@ -1,0 +1,39 @@
+name: Forum pagination consistency proof
+on:
+  push:
+    branches: [dot/proof-forum-consistency-a2cfd71b]
+permissions:
+  contents: read
+jobs:
+  go-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify proof-only child and unchanged product
+        run: |
+          test "$(git rev-parse HEAD^)" = a2cfd71b6e6157c64281b5e28813777a3376a871 || { git fetch --depth=2 origin "$GITHUB_REF"; test "$(git rev-parse HEAD^)" = a2cfd71b6e6157c64281b5e28813777a3376a871; }
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 2
+          git diff --exit-code HEAD^ HEAD -- internal/tg/forum.go internal/tg/forum_test.go
+      - name: Existing positive tests
+        run: go test -race -v ./internal/tg -run '^TestTopics'
+      - name: Expected regressions
+        run: |
+          set -euo pipefail
+          for pair in 'SameCountReplacement:false complete across changed event count' 'PreviouslySeenDeletion:confirmed deleted topic retained' 'OrderChange:false complete under changed cursor ordering'; do
+            name="${pair%%:*}"; marker="${pair#*:}"
+            set +e
+            go test -race -v ./internal/tg -run "^TestForumConsistency${name}$" > /tmp/proof.log 2>&1
+            status=$?
+            set -e
+            cat /tmp/proof.log
+            test "$status" = 1
+            grep -F "$marker" /tmp/proof.log
+            grep -F -- "--- FAIL: TestForumConsistency${name}" /tmp/proof.log
+          done

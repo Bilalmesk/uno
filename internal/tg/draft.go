@@ -40,7 +40,7 @@ func (m *Manager) SaveDraft(ctx context.Context, peerKey, text string, entities 
 // saveDraft is SaveDraft against a named client, so a test can check the request
 // without a Telegram session.
 func (m *Manager) saveDraft(ctx context.Context, api draftRPC, peerKey, text string, entities []TextEntity) error {
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.resolveInputPeer(peerKey, true)
 	if err != nil {
 		return err
 	}

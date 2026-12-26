@@ -40,7 +40,7 @@ func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, cur
 	if err != nil || folderPeerKey(from, 0) != fromKey {
 		return nil, ErrMessageActionStale
 	}
-	to, err := m.inputPeer(toKey)
+	to, err := m.resolveInputPeer(toKey, true)
 	if err != nil || folderPeerKey(to, 0) != toKey {
 		return nil, ErrMessageActionStale
 	}
@@ -199,7 +199,7 @@ func (m *Manager) editMessage(ctx context.Context, api messageActionRPC, current
 	if !current() || id <= 0 || id > 1<<31-1 {
 		return empty, ErrMessageActionStale
 	}
-	peer, err := m.inputPeer(key)
+	peer, err := m.resolveInputPeer(key, true)
 	if err != nil || folderPeerKey(peer, 0) != key {
 		return empty, ErrMessageActionStale
 	}

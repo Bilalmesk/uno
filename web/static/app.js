@@ -3010,6 +3010,7 @@ function reactionsHTML(m) {
   // and it says why. Removing your own stays allowed, so a lapsed account can
   // always take it off.
   const premium = Boolean(state.status?.self?.premium);
+  const disabled = isDeletedPeer(peerOf(m.peer_key)) ? ' disabled' : '';
   const chips = list.map((r) => {
     const label = r.emoji || '⭐';
     const chosen = Boolean(r.chosen);
@@ -3018,7 +3019,7 @@ function reactionsHTML(m) {
       const why = allowed
         ? (chosen ? t('Remove your reaction') : t('React'))
         : t('Custom emoji reactions need Telegram Premium.');
-      const tag = allowed ? 'button type="button"' : 'span';
+      const tag = allowed ? 'button type="button"' + disabled : 'span';
       const attr = allowed ? ` data-react-doc="${r.doc_id}"` : ' aria-disabled="true"';
       // The pill draws the document it stands for, through the same route the
       // message body uses, and keeps the star only until it lands. Before this
@@ -3031,7 +3032,7 @@ function reactionsHTML(m) {
       // count rather than dropping the row, which is what used to happen.
       return `<span class="reaction paid${chosen ? ' mine' : ''}" title="${esc(t('Paid reaction'))}">⭐ <span>${r.count}</span></span>`;
     }
-    return `<button type="button" class="reaction${chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${chosen ? t('Remove your reaction') : t('React')}">${esc(label)} <span>${r.count}</span></button>`;
+    return `<button type="button"${disabled} class="reaction${chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${chosen ? t('Remove your reaction') : t('React')}">${esc(label)} <span>${r.count}</span></button>`;
   }).join('');
   return `<div class="reactions">${chips}</div>`;
 }
@@ -3103,7 +3104,7 @@ async function toggleReaction(msgID, emoji, chosen, docID = '') {
       const intent = lane.waiting;
       lane.waiting = null;
       // A chat or account that has moved on never dispatches a waiting click.
-      if (!current() || !state.messages.includes(m)) return;
+      if (!current() || isDeletedPeer(peerOf(peer)) || !state.messages.includes(m)) return;
       const before = m.reactions;
       try {
         await api('/api/react', {
@@ -3141,6 +3142,7 @@ async function toggleReaction(msgID, emoji, chosen, docID = '') {
 }
 
 function openReactionPicker(msgID) {
+  if (isDeletedPeer(peerOf(state.active))) return;
   const existing = $('#react-picker');
   if (existing) existing.remove();
   const row = $(`.msg[data-id="${msgID}"]`);
@@ -4698,7 +4700,8 @@ function messageLinkFor(message) {
 }
 
 function messageMenuActions(row, message) {
-  const actions = ['reply', 'react', 'forward'];
+  const readOnly = isDeletedPeer(peerOf(message.peer_key));
+  const actions = readOnly ? ['forward'] : ['reply', 'react', 'forward'];
   // Anything that takes bytes out of the app - copying text, copying a picture,
   // saving one - is offered unless the core has said this message is protected.
   // Offering it on an unknown is deliberate: the core is asked when the action
@@ -4718,7 +4721,7 @@ function messageMenuActions(row, message) {
   }
   // A media message's text is its caption, and Telegram edits captions through
   // the same messages.editMessage call as a plain text message.
-  if (message.out === true && !message.ttl &&
+  if (!readOnly && message.out === true && !message.ttl &&
       typeof message.text === 'string' && message.text.trim() && $('.bubble .body', row)) {
     actions.push('edit');
   }
@@ -6062,7 +6065,7 @@ function bindChatHeaderMenu() {
 // seconds, so a long message does not spam the API.
 let lastTypingAt = 0;
 function maybeSendTyping() {
-  if (!state.active || state.editing || state.active === savedMessagesKey()) return;
+  if (!state.active || state.editing || state.active === savedMessagesKey() || isDeletedPeer(peerOf(state.active))) return;
   const now = Date.now();
   if (now - lastTypingAt < 4000) return;
   lastTypingAt = now;
@@ -6118,7 +6121,7 @@ function queueServerDraft(peer, text, entities, allowed) {
     .then(() => {
       // Checked again when the write actually runs: a request queued behind a
       // slow save may have waited through an account switch or new typing.
-      if (allowed && !allowed()) return;
+      if ((allowed && !allowed()) || isDeletedPeer(peerOf(peer))) return;
       return api('/api/draft', { method: 'POST', body: JSON.stringify({ peer, text, entities: spans }) });
     });
   serverDraftQueue.set(peer, next);
@@ -6215,7 +6218,7 @@ function clearServerDraft(peer, sent) {
 
 function saveDraft() {
   cancelDraftSave();
-  if (!state.active || state.editing || draftSignOutPending) return;
+  if (!state.active || state.editing || draftSignOutPending || isDeletedPeer(peerOf(state.active))) return;
   const text = $('#composer').value;
   // An empty save is a navigation, not a draft the user wrote; only real text
   // counts as newer than a send that is still in flight.
@@ -6233,7 +6236,7 @@ function restoreDraft() {
   box.value = '';
   if (!state.active) return;
   try {
-    const text = localStorage.getItem(draftKey());
+    const text = !isDeletedPeer(peerOf(state.active)) && localStorage.getItem(draftKey());
     if (text) {
       box.value = text;
       box.style.height = 'auto';
@@ -6615,7 +6618,7 @@ async function sendSticker(docID) {
   const peer = state.active;
   const current = stickerCurrent;
   const load = stickerLoad;
-  if (!current?.()) return closeStickers();
+  if (!current?.() || isDeletedPeer(peerOf(peer))) return closeStickers();
   if (!stickerID(docID)) return;
   const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
   if (!button || button.disabled) return;
@@ -7117,7 +7120,12 @@ function showDeletedPeer(key, redrawDialogs = true) {
   const reply = messages.get(String(state.replyTo));
   if (fromDeletedPeer(reply)) renderReplyText(reply);
   for (const hit of $$('#palette-results .hit')) {
-    if (hit.dataset.peer !== key && hit.dataset.forwardTo !== key) continue;
+    if (hit.dataset.forwardTo === key) {
+      if (hit.contains(document.activeElement)) $('#palette-input').focus();
+      hit.remove();
+      continue;
+    }
+    if (hit.dataset.peer !== key) continue;
     const label = $('.hit-title', hit);
     if (label) label.textContent = title;
   }
@@ -7253,12 +7261,12 @@ function renderChatHead(peer) {
 // .composer is a flex box, and display wins over [hidden], so a hidden
 // attribute there would look right in the markup and change nothing on screen.
 function reconcileActivePosting(peer) {
-  if (!peer || peer.key !== state.active || !/^channel:/.test(peer.key) ||
+  if (!peer || peer.key !== state.active || (!/^channel:/.test(peer.key) && !isDeletedPeer(peer)) ||
       state.status?.state !== 'ready' || accountView.changing || channelJoin) return;
   const composer = document.querySelector('.composer');
   // Compare against the inline state owned by applyCanPost, not another
   // cache value or CSS visibility (e.g. selection mode or a bot's intro).
-  if (composer && (composer.style.display === 'none') !== (peer.broadcast_post === false)) applyCanPost(peer);
+  if (composer && (composer.style.display === 'none') !== (peer.broadcast_post === false || isDeletedPeer(peer))) applyCanPost(peer);
 }
 
 function applyCanPost(peer) {
@@ -7267,6 +7275,29 @@ function applyCanPost(peer) {
   if (!composer || !bar) return;
   // The join flow owns this bar while it previews a channel it has not joined.
   if (channelJoin) return;
+  if (isDeletedPeer(peer)) {
+    const review = pendingAttachment?.target.peer === peer.key &&
+      (!pendingAttachment.sending || pendingAttachment.preparingLarge);
+    const moveFocus = composer.contains(document.activeElement) || review ||
+      document.activeElement?.matches('#messages [data-act="reply"], #messages [data-act="react"], #messages button.reaction, #react-picker *, #message-menu *');
+    cancelDraftSave();
+    if (pendingServerDraft?.peer === peer.key) cancelServerDraft();
+    if (state.editing) cancelEdit();
+    state.replyTo = null;
+    $('#reply-bar').hidden = true;
+    closeEmoji();
+    closeStickers();
+    closeMessageMenu();
+    if (voiceRecording) finishVoice(false);
+    if (review) discardAttachment();
+    $('#react-picker')?.remove();
+    for (const button of $$('#messages [data-act="reply"], #messages [data-act="react"]')) button.remove();
+    for (const chip of $$('#messages button.reaction')) chip.disabled = true;
+    composer.style.display = 'none';
+    bar.hidden = true;
+    if (moveFocus) $('#messages').focus({ preventScroll: true });
+    return;
+  }
   const blocked = !!peer && peer.broadcast_post === false;
   composer.style.display = blocked ? 'none' : '';
   if (!blocked) {
@@ -10377,6 +10408,7 @@ function landOnMessage(msgID) {
 }
 
 function startReply(msgID) {
+  if (isDeletedPeer(peerOf(state.active))) return;
   const target = state.messages.find((x) => x.msg_id === msgID);
   if (!target) return;
   state.replyTo = target.msg_id;
@@ -10405,7 +10437,7 @@ function startForward(msgID) {
   renderSearchFilters();
   $('#palette-count').textContent = '';
   const rows = state.dialogs
-    .filter((d) => d.peer.key !== state.active)
+    .filter((d) => d.peer.key !== state.active && !isDeletedPeer(peerOf(d.peer.key)))
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
         <div class="hit-title">${esc(peerTitle(d.peer, t('Unnamed')))}</div>
         <div class="hit-text">${esc(d.peer.kind)}</div>
@@ -10441,7 +10473,7 @@ async function doForward(view, toKey) {
     selection.size === ids.length && ids.every(id => selection.has(id)));
   closeOverlays();
   if (!current()) return;
-  if (!destination || toKey === from || !sameSelection() || selected.size !== ids.length ||
+  if (!destination || isDeletedPeer(peerOf(toKey)) || toKey === from || !sameSelection() || selected.size !== ids.length ||
       messages.length !== ids.length || messages.some((m, i) => !selectableMessage(m) ||
         m.msg_id !== ids[i] || m.msg_id > 2147483647 || m.ttl || m.media_kind === 'service')) {
     toast(t('Select a message first'), true);
@@ -10486,7 +10518,7 @@ const pendingEdits = new Set();
 let editRevision = 0;
 
 function startEdit(msgID, target = state.messages.find(x => x.msg_id === msgID && x.peer_key === state.active)) {
-  if (!target || !target.text) return;
+  if (!target || !target.text || isDeletedPeer(peerOf(state.active))) return;
   editRevision++;
   state.editing = msgID;
   state.replyTo = null;
@@ -10520,6 +10552,7 @@ function cancelEdit() {
 }
 
 async function saveEdit() {
+  if (isDeletedPeer(peerOf(state.active))) return;
   const box = $('#composer');
   const raw = box.value;
   const text = raw.trim();
@@ -10982,8 +11015,7 @@ function messageMarkup(m, ctx) {
         ${keyboard && m.media_kind !== 'photo' ? bubbleTime(m) : ''}
         ${keyboard}
         ${media ? '' : `<div class="msg-actions" role="group" aria-label="${esc(t('Message actions'))}">
-          ${msgActionButton('react', 'Add a reaction')}
-          ${msgActionButton('reply', 'Reply')}
+          ${isDeletedPeer(peerOf(m.peer_key)) ? '' : msgActionButton('react', 'Add a reaction') + msgActionButton('reply', 'Reply')}
           ${msgActionButton('forward', 'Forward')}
           ${m.text && m.noforwards !== 'protected' ? msgActionButton('copy', 'Copy text') : ''}
           <span class="msg-act-sep" aria-hidden="true"></span>
@@ -12789,7 +12821,7 @@ async function startCurrentBot() {
 
 function textSendView(peer) {
   const account = signedInAccount(), scope = chatMenuScope(), load = state.chatLoad;
-  if (!peer || peer !== state.active || !account || accountView.changing) return null;
+  if (!peer || peer !== state.active || !account || accountView.changing || isDeletedPeer(peerOf(peer))) return null;
   return () => !accountView.changing && signedInAccount() === account && chatMenuScope() === scope &&
     state.active === peer && state.chatLoad === load;
 }
@@ -13781,6 +13813,11 @@ function bindAttachmentPreview() {
 }
 
 function attachmentTarget() {
+  return isDeletedPeer(peerOf(state.active)) ? null : attachmentView();
+}
+
+// A confirmed send can still settle into its original view after deletion.
+function attachmentView() {
   const account = state.status?.self?.id;
   if (accountView.changing || state.status?.state !== 'ready' || !account || !state.active ||
       state.searchTarget || state.selectMode) return null;
@@ -13788,7 +13825,11 @@ function attachmentTarget() {
 }
 
 function isAttachmentTarget(target) {
-  const current = attachmentTarget();
+  return !isDeletedPeer(peerOf(state.active)) && sameAttachmentView(target);
+}
+
+function sameAttachmentView(target) {
+  const current = attachmentView();
   return current && target && current.peer === target.peer &&
     current.account === target.account && current.scope === target.scope && current.chatLoad === target.chatLoad;
 }
@@ -14006,7 +14047,7 @@ async function sendAttachment() {
       ? await sendLargeAttachment(draft, $('#attachment-caption').value.trim(), transfer)
       : await api('/api/upload', { method: 'POST', body: form, ...transfer });
     if (pendingAttachment !== draft) return;
-    if (!isAttachmentTarget(draft.target)) { discardAttachment(); return; }
+    if (!sameAttachmentView(draft.target)) { discardAttachment(); return; }
     if ($('#composer').value === draft.originalDraft) {
       $('#composer').value = '';
       saveDraft();

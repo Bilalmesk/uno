@@ -147,7 +147,7 @@ func (m *Manager) AuthorizeLargeUpload(ctx context.Context, peer string, size in
 		return nil, err
 	}
 	grant := &LargeUpload{manager: m, client: client, account: id, peer: peer, size: size}
-	ip, err := m.messagePeer(peer)
+	ip, err := m.outgoingPeer(peer)
 	if err != nil {
 		return nil, fmt.Errorf("%w: unknown upload chat", ErrUploadNotSubmitted)
 	}

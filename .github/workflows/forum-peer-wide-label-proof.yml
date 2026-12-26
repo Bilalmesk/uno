@@ -1,0 +1,38 @@
+name: Forum peer-wide exact browser proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-forum-peer-wide-label']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "3cc43818d8a81f3f0ac976bbf968a4c287891e00"
+          test "$(git hash-object web/static/app.js)" = "18e584dc288918017edf0878c765b0c3cf2a3cb5"
+          test "$(git hash-object web/static/app.css)" = "b4d31530608c732710c77090bb07e50c59c2cc9f"
+          test "$(git hash-object test/ui/run-all.sh)" = "1a0dd7d856c2850558f983b60fa9db78b7889eeb"
+          test "$(git hash-object test/ui/topic-bar.js)" = "8c007ba95a14743453ec8d6dd2f84d0efe9183db"
+          node --check web/static/app.js
+          node --check test/ui/topic-bar.js
+          python3 test/ui/stub.py 8971 app-forum >/tmp/forum.log 2>&1 & p=$!
+          trap 'kill "$p" || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8971/ >/dev/null && break; sleep .2; done
+          curl -fsS http://127.0.0.1:8971/ >/dev/null
+          node test/ui/topic-bar.js http://127.0.0.1:8971/#peer=channel:901
+          git show c00148a91b7afa5937d9e3263380a08fbe2d2b9c:web/static/app.js >web/static/app.js
+          if node test/ui/topic-bar.js http://127.0.0.1:8971/#peer=channel:901 >/tmp/forum-red.log 2>&1; then cat /tmp/forum-red.log; exit 1; fi
+          cat /tmp/forum-red.log
+          grep -F 'FAIL  forum label does not claim General or Closed' /tmp/forum-red.log
+          grep -F 'FAIL  forum opens without requesting topic list' /tmp/forum-red.log

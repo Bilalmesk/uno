@@ -38,9 +38,28 @@ func TestPhotoPreviewIsNeverTheLargestWhenNothingFits320(t *testing.T) {
 			want: "x",
 		},
 		{
-			name: "one size only: it is the smallest that covers a row",
+			name: "one size only: the photograph is the best there is",
 			size: photo(&tg.PhotoSize{Type: "y", W: 1600, H: 1200, Size: 200000}),
 			want: "y",
+		},
+		{
+			// The band the two rules used to miss: 500 is past the 320 box and
+			// 400 is under the row, so neither rule took it and the row pulled
+			// the whole photograph.
+			name: "a portrait between the two rules: the tall size is the preview",
+			size: photo(
+				&tg.PhotoSize{Type: "m", W: 400, H: 500, Size: 14000},
+				&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000},
+			),
+			want: "m",
+		},
+		{
+			name: "a portrait with nothing wide enough: the largest smaller size",
+			size: photo(
+				&tg.PhotoSize{Type: "m", W: 320, H: 400, Size: 12000},
+				&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000},
+			),
+			want: "m",
 		},
 		{
 			name: "sizes narrower than a row: the widest is the best there is",
@@ -59,6 +78,49 @@ func TestPhotoPreviewIsNeverTheLargestWhenNothingFits320(t *testing.T) {
 			}
 			if info.PreviewType != c.want {
 				t.Fatalf("PreviewType = %q, want %q", info.PreviewType, c.want)
+			}
+		})
+	}
+}
+
+// The preview is one selector and the viewer's photograph is another. This
+// refactors both, so the case that would go wrong quietly is the viewer's: the
+// row must still open the largest size, with its own dimensions and bytes, in
+// whatever order Telegram lists them.
+func TestPhotoPreviewLeavesTheViewersPhotographAlone(t *testing.T) {
+	photo := func(sizes ...tg.PhotoSizeClass) *tg.MessageMediaPhoto {
+		return &tg.MessageMediaPhoto{Photo: &tg.Photo{ID: 1, Sizes: sizes}}
+	}
+	small := &tg.PhotoSize{Type: "s", W: 160, H: 120, Size: 900}
+	medium := &tg.PhotoSize{Type: "m", W: 320, H: 240, Size: 4000}
+	// A progressive size carries its byte count as a list of partial sizes; the
+	// last one is what the file weighs.
+	progressive := &tg.PhotoSizeProgressive{Type: "y", W: 1280, H: 960, Sizes: []int{20000, 92000}}
+	full := &tg.PhotoSize{Type: "x", W: 800, H: 600, Size: 40000}
+	cases := []struct {
+		name  string
+		size  *tg.MessageMediaPhoto
+		want  string
+		w, h  int
+		bytes int64
+	}{
+		{"listed small to large", photo(small, medium, full), "x", 800, 600, 40000},
+		{"listed large to small", photo(full, medium, small), "x", 800, 600, 40000},
+		{"a progressive size is the photograph", photo(small, medium, progressive), "y", 1280, 960, 92000},
+		{"a portrait and its tall preview", photo(
+			&tg.PhotoSize{Type: "m", W: 400, H: 500, Size: 14000},
+			&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000},
+		), "y", 800, 1000, 39000},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			kind, info := mediaFromTG(c.size)
+			if kind != "photo" {
+				t.Fatalf("kind = %q, want photo", kind)
+			}
+			if info.ThumbType != c.want || info.W != c.w || info.H != c.h || info.Size != c.bytes {
+				t.Fatalf("viewer's photograph = %s %dx%d %d bytes, want %s %dx%d %d",
+					info.ThumbType, info.W, info.H, info.Size, c.want, c.w, c.h, c.bytes)
 			}
 		})
 	}

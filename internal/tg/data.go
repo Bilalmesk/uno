@@ -1225,33 +1225,67 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			FileRef:    base64.StdEncoding.EncodeToString(ph.FileReference),
 			DC:         ph.DCID,
 		}
+		// The photograph itself: the largest size, which is what the viewer
+		// opens. Everything below picks a preview smaller than it, and falls
+		// back to it only when the photograph has no other size at all.
+		fullW, fullH, fullKind, fullBytes := 0, 0, "", int64(0)
+		for _, size := range ph.Sizes {
+			kind, w, h, bytes := downloadedPhotoSize(size)
+			if kind == "" {
+				continue
+			}
+			if w*h > fullW*fullH {
+				fullW, fullH, fullKind, fullBytes = w, h, kind, bytes
+			}
+		}
+		info.W, info.H, info.ThumbType, info.Size = fullW, fullH, fullKind, fullBytes
+		fullArea := fullW * fullH
 		previewArea := 0
 		// The smallest size that still covers a row, for the photos Telegram
 		// returns with nothing inside a 320 box: without it, fileLocation fell
 		// back to the largest size and a row decoded the full photograph.
 		coverKind, coverArea := "", 0
+		// And the largest size that is smaller than the photograph, for the
+		// portraits that fit neither rule: a tall size has a height past the 320
+		// box and a width under the row, so both tests above skip it and the row
+		// pulled the whole picture. A tall size is exactly what a tall row wants.
+		underKind, underArea := "", 0
 		for _, size := range ph.Sizes {
 			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
 				info.MiniThumb = stripped.Bytes
 			}
-			kind, w, h, bytes := downloadedPhotoSize(size)
+			kind, w, h, _ := downloadedPhotoSize(size)
 			if kind == "" {
 				continue
 			}
-			if w*h > info.W*info.H {
-				info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
-			}
 			// Prefer the largest preview bounded by 320px, which is cheap and
-			// sharp enough at a row's width.
+			// sharp enough at a row's width. A photograph that is itself inside
+			// that box is the cheap preview, so this test sees it too.
 			if w <= 320 && h <= 320 && w*h > previewArea {
 				info.PreviewType, previewArea = kind, w*h
+			}
+			// The covering fallbacks are for a row's worth of picture, and the
+			// photograph is not its own cover.
+			if w*h >= fullArea {
+				continue
 			}
 			if w >= rowPreviewWidth && (coverKind == "" || w*h < coverArea) {
 				coverKind, coverArea = kind, w*h
 			}
+			if w*h > underArea {
+				underKind, underArea = kind, w*h
+			}
 		}
 		if info.PreviewType == "" {
 			info.PreviewType = coverKind
+		}
+		if info.PreviewType == "" {
+			info.PreviewType = underKind
+		}
+		if info.PreviewType == "" {
+			// One size only, and it is the photograph. The row shows it, because
+			// there is nothing cheaper to show.
+			info.PreviewType = fullKind
 		}
 		// A photo is counted, not logged: a line per photo is two hundred lines
 		// in a channel with two hundred photographs, and this runs all day in
@@ -1465,10 +1499,15 @@ func unsupportedMediaName(media tg.MessageMediaClass) string {
 	return ""
 }
 
-// rowPreviewWidth is the widest a photo row draws a picture at, so a preview
-// narrower than this is a preview the row would have to upscale. It is the
-// number the fallback in the photo branch measures against.
-const rowPreviewWidth = 420
+// rowPreviewWidth is how wide a photo row draws a picture at the window's
+// default size, so a preview narrower than this is one the row would have to
+// upscale. The page does not tell the core its row width, so this is observed
+// rather than passed: 384 is the picture's width in the message column at the
+// default window, taken from the rendered row. It is a default, not a promise -
+// a wider window or a scaled display draws a wider row - and it is the best a
+// core that is never told the width can do. A size at or above it covers the
+// row; a size below it is still better than the photograph when nothing covers.
+const rowPreviewWidth = 384
 
 // photoSizeCounters answers one question about what Telegram sends: how many
 // photographs arrive with no size inside a 320 box, which is the path where a

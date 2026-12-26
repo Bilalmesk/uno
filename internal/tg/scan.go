@@ -21,9 +21,20 @@ import (
 // clients use 100; a bigger page is a bigger flood risk for no real gain.
 const scanPageSize = 100
 
-// scanPace is the gap between pages. Telegram's own clients do not fire history
-// reads back to back, and neither does this one.
-const scanPace = 250 * time.Millisecond
+// defaultScanPace is the gap between history pages. Telegram's own clients do
+// not fire history reads back to back, and neither does this one.
+const defaultScanPace = 250 * time.Millisecond
+
+// scanPace is the gap this manager waits between pages. A Manager built by New
+// leaves it zero and gets defaultScanPace; a test sets its own manager's gap so
+// it measures the work rather than the waiting, without touching anything the
+// other tests share.
+func (m *Manager) scanPace() time.Duration {
+	if m.pace <= 0 {
+		return defaultScanPace
+	}
+	return m.pace
+}
 
 // ErrVaultScanRetired reports that the account connection which admitted the scan changed.
 var ErrVaultScanRetired = errors.New("The account connection changed during this Vault scan. Start a new scan when signed in.")
@@ -93,14 +104,30 @@ type vaultHistoryFetch func(ctx context.Context, offsetID, minID int) ([]tg.Mess
 // The watermark is what makes a big channel usable: a 20,000-message channel is
 // read once, and opening it again asks only for what is newer.
 //
-// Two records move at different times, and the difference is the point. The
-// watermark has one writer, store.FinishVaultScan, called once after the loop
-// ends: a scan that stops on its deadline moves no watermark at all, so nothing
-// it did is claimed as finished. What a stopped scan keeps is the resume cursor,
-// saved per page under vault-scan-cursor:<peer>, which is the page it stopped
-// on; the next scan continues from there. A crash or a deadline therefore
-// repeats at most the page it was on, and a finished scan clears the cursor in
-// the same write that moves the watermark.
+// Two records move at different times, and the difference is the point.
+//
+// The watermark is written once, by store.FinishVaultScan, and only when the
+// loop has read the channel back to its beginning. It records the highest id the
+// scan sequence saw, marks the channel complete, and adds the rows the finishing
+// run parsed to the channel's running total - parsed rows, not items indexed,
+// which also counts what an earlier interrupted run found.
+//
+// A scan that stops on its deadline or an error never calls it: no watermark
+// moves and no completed-run rows are counted. That is not the same as throwing
+// the work away. Every Vault item the scan parsed is already stored, page by
+// page, and stays stored; what waits is the claim that the channel is read, and
+// the next scan carries the interrupted run's progress forward (below).
+//
+// The resume cursor is the record that moves while a scan runs: after every page
+// the loop rewrites vault-scan-cursor:<peer> with offset:minID:newest, which is
+// the page it stopped on and the highest id it has seen. The next scan starts
+// from that offset and takes its newest into the watermark it eventually writes,
+// so a run that was cut short is finished by the next one rather than repeated.
+// A crash or a deadline therefore repeats at most the page it was on.
+//
+// A finished scan clears the cursor in the same write that moves the watermark,
+// so a crash between the two cannot leave a cursor under a watermark that has
+// already moved past it.
 func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func(scanned int)) (int, error) {
 	return m.scanChannel(ctx, peerKey, m.vaultHistoryFetcher, progress)
 }
@@ -312,7 +339,7 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 		select {
 		case <-ctx.Done():
 			return scanned, ctx.Err()
-		case <-time.After(scanPace):
+		case <-time.After(m.scanPace()):
 		}
 	}
 

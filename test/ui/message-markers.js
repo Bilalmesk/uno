@@ -11,6 +11,14 @@
 // drawing - the list-level ones, and `selectable` after a mode change - has to
 // be re-derived at every write, and that is where they went missing.
 //
+// This guards the markers after the fact, not the write paths themselves. Before
+// adding an owner for a piece of state, read the callers of the path it is
+// written on: an enumeration of writers is not the same as an enumeration of
+// places the state can go stale, and a path that looks uncovered may be covered
+// by whoever calls it. The append case here was written on the other assumption
+// and passed on the tree with the fix removed, because appendMessage already
+// painted on the path it was meant to prove.
+//
 // So this walks the rendered DOM, asks each row, each bubble and the list what
 // they actually hold, and fails when a marker disagrees. It does not know how a
 // row was drawn, which is the point: a fifth write path fails here without

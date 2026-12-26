@@ -279,7 +279,7 @@ func TestRegexBudgetExactChargeAndLiteralWork(t *testing.T) {
 	if got, stop := evaluateRules(m.shared, text, &short); !stop || got != (Result{Limited: true}) {
 		t.Fatalf("insufficient deterministic budget did not fail open: %+v", got)
 	}
-	// Literal matching is unaffected by the regex allowance.
+	// Case-sensitive literal matching is unaffected by the RE2 allowance.
 	literal := []compiledRule{{id: "literal", literal: "aaaa"}}
 	none := 0
 	if got, stop := evaluateRules(literal, text, &none); !stop || got != (Result{Hidden: true, RuleID: "literal"}) {
@@ -320,5 +320,71 @@ func BenchmarkRegexBudgetLoadedWindow(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestProjectionLimitRequiresApplicableRule(t *testing.T) {
+	r := Rule{ID: "one", Pattern: "a", Enabled: true, Invert: true}
+	scoped := r
+	scoped.Peer = "user:8"
+	disabled := r
+	disabled.Enabled = false
+	for _, tc := range []struct {
+		name      string
+		policy    Policy
+		broadcast bool
+		limited   bool
+	}{
+		{"empty enabled policy", Policy{Enabled: true}, false, false},
+		{"disabled policy", Policy{SharedInChats: true, Rules: []Rule{r}}, false, false},
+		{"disabled rule", Policy{Enabled: true, SharedInChats: true, Rules: []Rule{disabled}}, false, false},
+		{"different peer", Policy{Enabled: true, Rules: []Rule{scoped}}, false, false},
+		{"broadcast only direct", Policy{Enabled: true, Rules: []Rule{r}}, false, false},
+		{"broadcast applicable", Policy{Enabled: true, Rules: []Rule{r}}, true, true},
+		{"shared opt-in applicable", Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}}, false, true},
+		{"exact peer applicable", Policy{Enabled: true, Rules: []Rule{{ID: "one", Peer: "user:9", Pattern: "a", Enabled: true}}}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := mustCompile(t, tc.policy)
+			for _, row := range []Candidate{
+				{Peer: "user:9", Ordinary: true, Incoming: true},
+				ordinary("user:9", strings.Repeat("x", MaxTextBytes+1)),
+				ordinary("user:9", string([]byte{0xff})),
+			} {
+				if tc.broadcast {
+					row.Peer = "channel:9"
+					row.Broadcast = true
+				}
+				if got := m.Evaluate(row); got != (Result{Limited: tc.limited}) {
+					t.Errorf("projection limit did not respect applicability: %+v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestIgnoreCaseLiteralUsesQuotedRE2Budget(t *testing.T) {
+	r := Rule{ID: "fold", Pattern: "K.*", Enabled: true, IgnoreCase: true}
+	m := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}})
+	// Kelvin sign is in the same Unicode simple-fold class as K. The dot
+	// and star must remain literal characters, not regex operators.
+	if got := m.Evaluate(ordinary("user:9", "K.*")); got != (Result{Hidden: true, RuleID: "fold"}) {
+		t.Fatalf("simple fold or quoted metacharacters changed: %+v", got)
+	}
+	if got := m.Evaluate(ordinary("user:9", "kanything")); got != (Result{}) {
+		t.Fatalf("case-insensitive literal treated as expression: %+v", got)
+	}
+	r.Invert = true
+	inverted := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}})
+	if got := inverted.Evaluate(ordinary("user:9", "K.*")); got != (Result{}) {
+		t.Fatalf("inverted simple fold changed: %+v", got)
+	}
+	if got := inverted.Evaluate(ordinary("user:9", "kanything")); got != (Result{Hidden: true, RuleID: "fold"}) {
+		t.Fatalf("inverted nonmatch changed: %+v", got)
+	}
+	r.Pattern = strings.Repeat("K", MaxPatternBytes)
+	long := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}})
+	if got := long.Evaluate(ordinary("user:9", strings.Repeat("x", MaxTextBytes))); got != (Result{Limited: true}) {
+		t.Fatalf("unperformed inverted folded literal hid a row: %+v", got)
 	}
 }

@@ -1225,6 +1225,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		// returns with nothing inside a 320 box: without it, fileLocation fell
 		// back to the largest size and a row decoded the full photograph.
 		coverKind, coverArea := "", 0
+
 		for _, size := range ph.Sizes {
 			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
 				info.MiniThumb = stripped.Bytes
@@ -1247,6 +1248,25 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		}
 		if info.PreviewType == "" {
 			info.PreviewType = coverKind
+		}
+		// The portraits that fit neither rule: a tall size has a height past the
+		// 320 box and a width under the row, so both tests above skip it and the
+		// row pulled the whole picture. The largest size that is still smaller
+		// than the photograph is a preview, and a tall row is what wants it.
+		// This is a second pass because the photograph's own area is only known
+		// once every size has been seen.
+		if info.PreviewType == "" {
+			underKind, underArea := "", 0
+			for _, size := range ph.Sizes {
+				kind, w, h, _ := downloadedPhotoSize(size)
+				if kind == "" || w*h >= info.W*info.H {
+					continue
+				}
+				if w*h > underArea {
+					underKind, underArea = kind, w*h
+				}
+			}
+			info.PreviewType = underKind
 		}
 		// A photo is counted, not logged: a line per photo is two hundred lines
 		// in a channel with two hundred photographs, and this runs all day in
@@ -1460,10 +1480,13 @@ func unsupportedMediaName(media tg.MessageMediaClass) string {
 	return ""
 }
 
-// rowPreviewWidth is the widest a photo row draws a picture at, so a preview
-// narrower than this is a preview the row would have to upscale. It is the
-// number the fallback in the photo branch measures against.
-const rowPreviewWidth = 420
+// rowPreviewWidth is how wide a photo row actually draws a picture, so a
+// preview narrower than this is one the row would have to upscale. The page
+// does not tell the core its row width, so this is measured rather than passed:
+// 384 is the picture's width in the message column at the app's default window,
+// taken from the rendered row. A size at or above it covers the row; a size
+// below it is still better than the photograph when nothing covers.
+const rowPreviewWidth = 384
 
 // photoSizeCounters answers one question about what Telegram sends: how many
 // photographs arrive with no size inside a 320 box, which is the path where a

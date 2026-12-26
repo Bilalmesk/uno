@@ -43,6 +43,30 @@ func TestPhotoPreviewIsNeverTheLargestWhenNothingFits320(t *testing.T) {
 			want: "y",
 		},
 		{
+			// The band the two rules used to miss: 500 is past the 320 box and
+			// 400 is under the row, so neither rule took it and the row pulled
+			// the whole photograph.
+			name: "a portrait between the two rules: the tall size is the preview",
+			size: photo(
+				&tg.PhotoSize{Type: "m", W: 400, H: 500, Size: 14000},
+				&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000},
+			),
+			want: "m",
+		},
+		{
+			name: "a portrait with nothing wide enough: the largest smaller size",
+			size: photo(
+				&tg.PhotoSize{Type: "m", W: 320, H: 400, Size: 12000},
+				&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000},
+			),
+			want: "m",
+		},
+		{
+			name: "one size only, and it is the photograph: no preview at all",
+			size: photo(&tg.PhotoSize{Type: "y", W: 800, H: 1000, Size: 39000}),
+			want: "",
+		},
+		{
 			name: "sizes narrower than a row: the widest is the best there is",
 			size: photo(
 				&tg.PhotoSize{Type: "s", W: 160, H: 120, Size: 900},

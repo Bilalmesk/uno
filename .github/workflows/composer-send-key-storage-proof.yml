@@ -1,0 +1,33 @@
+name: Composer send-key storage safety proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-composer-send-key-storage']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Actual storage-denial behavior and unsafe reread negative
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          node --check web/static/app.js
+          node test/ui/settings-shortcuts.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          marker='  return composerSendPreference.mode;'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker, '''  // Negative control: the prior unsafe repeated storage read and Enter fallback.
+            try { return localStorage.getItem(key) === 'ctrl-enter' ? 'ctrl-enter' : 'enter'; }
+            catch (e) { return 'enter'; }'''))
+          PY
+          if node test/ui/settings-shortcuts.js >/tmp/storage-red.log 2>&1; then cat /tmp/storage-red.log; exit 1; fi
+          cat /tmp/storage-red.log
+          grep -F 'FAIL inaccessible storage never changes confirmed alternate into plain send' /tmp/storage-red.log

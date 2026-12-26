@@ -195,3 +195,196 @@ func BenchmarkFilterLoadedWindow(b *testing.B) {
 		}
 	}
 }
+
+func TestRegexAggregateBudgetFailsOpen(t *testing.T) {
+	// Valid under the per-expression compile bound, but far too expensive
+	// against a maximum-size nonmatch. Inverting it must not turn an
+	// unperformed match into a hidden message.
+	m := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{
+		{ID: "expensive", Pattern: "[ab]{400}c", Mode: "regex", Enabled: true, Invert: true},
+	}})
+	row := ordinary("user:9", strings.Repeat("a", MaxTextBytes))
+	if got := m.Evaluate(row); got != (Result{Limited: true}) {
+		t.Fatalf("expensive inverted regex did not fail open: %+v", got)
+	}
+	if got := m.Evaluate(ordinary("user:9", "abc")); got.RuleID != "expensive" || !got.Hidden || got.Limited {
+		t.Fatalf("short exact inverted expression changed: %+v", got)
+	}
+	// An unaffordable earlier scoped rule cannot be skipped to allow a
+	// later shared literal to hide the row; that would change precedence.
+	precedence := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{
+		{ID: "scoped", Peer: "user:9", Pattern: "[ab]{400}c", Mode: "regex", Enabled: true},
+		{ID: "shared", Pattern: "a", Enabled: true},
+	}})
+	if got := precedence.Evaluate(row); got != (Result{Limited: true}) {
+		t.Fatalf("later shared rule bypassed exhausted scoped rule: %+v", got)
+	}
+	if got := precedence.Evaluate(ordinary("user:8", row.VisibleText)); got != (Result{Hidden: true, RuleID: "shared"}) {
+		t.Fatalf("unrelated scoped rule affected another peer: %+v", got)
+	}
+	// Ineligible rows are still skipped rather than evaluated or limited.
+	row.Incoming = false
+	if got := m.Evaluate(row); got != (Result{}) {
+		t.Fatalf("ineligible row consumed budget: %+v", got)
+	}
+}
+
+func TestRegexBudgetSharedAcrossScopedAndSharedRules(t *testing.T) {
+	rules := make([]Rule, MaxRules)
+	for i := range rules {
+		rules[i] = Rule{ID: fmt.Sprintf("rule-%d", i), Pattern: "[ab]+c", Mode: "regex", Enabled: true}
+		if i < MaxRules/2 {
+			rules[i].Peer = "user:9"
+		}
+	}
+	// All earlier regexes are nonmatches on an a-only candidate. The last
+	// inverted rule would hide if it is actually evaluated within budget.
+	rules[len(rules)-1].Invert = true
+	m := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: rules})
+	cost := m.shared[0].regexCost
+	allowedLength := MaxRegexWork/(MaxRules*cost) - 1
+	if allowedLength <= 0 || allowedLength+1 > MaxTextBytes {
+		t.Fatal("fixture did not reach the intended aggregate boundary")
+	}
+	within := ordinary("user:9", strings.Repeat("a", allowedLength))
+	if got := m.Evaluate(within); got.RuleID != rules[len(rules)-1].ID || !got.Hidden || got.Limited {
+		t.Fatalf("completed rules within budget: %+v", got)
+	}
+	over := ordinary("user:9", strings.Repeat("a", allowedLength+1))
+	if got := m.Evaluate(over); got != (Result{Limited: true}) {
+		t.Fatalf("scoped/shared budget was reset or skipped: %+v", got)
+	}
+	// Out-of-scope rules must not consume this candidate's work allowance.
+	if got := m.Evaluate(ordinary("user:8", over.VisibleText)); got.RuleID != rules[len(rules)-1].ID || !got.Hidden || got.Limited {
+		t.Fatalf("unrelated scoped rules consumed budget: %+v", got)
+	}
+	rules[0] = Rule{ID: "first", Peer: "user:9", Pattern: "a", Enabled: true}
+	early := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: rules})
+	if got := early.Evaluate(over); got != (Result{Hidden: true, RuleID: "first"}) {
+		t.Fatalf("verified earlier literal precedence changed: %+v", got)
+	}
+}
+
+func TestRegexBudgetExactChargeAndLiteralWork(t *testing.T) {
+	m := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{
+		{ID: "regex", Pattern: "^a+$", Mode: "regex", Enabled: true},
+	}})
+	rule := m.shared[0]
+	text := "aaaaa"
+	exact := rule.regexCost * (len(text) + 1)
+	if got, stop := evaluateRules(m.shared, text, &exact); !stop || got != (Result{Hidden: true, RuleID: "regex"}) || exact != 0 {
+		t.Fatalf("exact boundary did not evaluate the complete rule: %+v remaining=%d", got, exact)
+	}
+	short := rule.regexCost*(len(text)+1) - 1
+	if got, stop := evaluateRules(m.shared, text, &short); !stop || got != (Result{Limited: true}) {
+		t.Fatalf("insufficient deterministic budget did not fail open: %+v", got)
+	}
+	// Case-sensitive literal matching is unaffected by the RE2 allowance.
+	literal := []compiledRule{{id: "literal", literal: "aaaa"}}
+	none := 0
+	if got, stop := evaluateRules(literal, text, &none); !stop || got != (Result{Hidden: true, RuleID: "literal"}) {
+		t.Fatalf("literal was charged regex work: %+v", got)
+	}
+}
+
+func BenchmarkRegexBudgetLoadedWindow(b *testing.B) {
+	for _, tc := range []struct {
+		name, pattern string
+		count         int
+		wantLimited   bool
+	}{
+		{"over-bound", "[ab]{400}c", MaxRules, true},
+		{"within-bound", "[ab]{12}c", 1, false},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			rules := make([]Rule, tc.count)
+			for i := range rules {
+				rules[i] = Rule{ID: fmt.Sprintf("rule-%d", i), Pattern: tc.pattern, Mode: "regex", Enabled: true}
+			}
+			m, err := Compile(Policy{Enabled: true, SharedInChats: true, Rules: rules})
+			if err != nil {
+				b.Fatal(err)
+			}
+			length := MaxTextBytes
+			if !tc.wantLimited {
+				length = min(length, MaxRegexWork/m.shared[0].regexCost-1)
+			}
+			row := ordinary("user:9", strings.Repeat("a", length))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				for j := 0; j < 250; j++ {
+					if got := m.Evaluate(row); got.Hidden || got.Limited != tc.wantLimited {
+						b.Fatalf("unexpected bounded result: %+v", got)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestProjectionLimitRequiresApplicableRule(t *testing.T) {
+	r := Rule{ID: "one", Pattern: "a", Enabled: true, Invert: true}
+	scoped := r
+	scoped.Peer = "user:8"
+	disabled := r
+	disabled.Enabled = false
+	for _, tc := range []struct {
+		name      string
+		policy    Policy
+		broadcast bool
+		limited   bool
+	}{
+		{"empty enabled policy", Policy{Enabled: true}, false, false},
+		{"disabled policy", Policy{SharedInChats: true, Rules: []Rule{r}}, false, false},
+		{"disabled rule", Policy{Enabled: true, SharedInChats: true, Rules: []Rule{disabled}}, false, false},
+		{"different peer", Policy{Enabled: true, Rules: []Rule{scoped}}, false, false},
+		{"broadcast only direct", Policy{Enabled: true, Rules: []Rule{r}}, false, false},
+		{"broadcast applicable", Policy{Enabled: true, Rules: []Rule{r}}, true, true},
+		{"shared opt-in applicable", Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}}, false, true},
+		{"exact peer applicable", Policy{Enabled: true, Rules: []Rule{{ID: "one", Peer: "user:9", Pattern: "a", Enabled: true}}}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := mustCompile(t, tc.policy)
+			for _, row := range []Candidate{
+				{Peer: "user:9", Ordinary: true, Incoming: true},
+				ordinary("user:9", strings.Repeat("x", MaxTextBytes+1)),
+				ordinary("user:9", string([]byte{0xff})),
+			} {
+				if tc.broadcast {
+					row.Peer = "channel:9"
+					row.Broadcast = true
+				}
+				if got := m.Evaluate(row); got != (Result{Limited: tc.limited}) {
+					t.Errorf("projection limit did not respect applicability: %+v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestIgnoreCaseLiteralUsesQuotedRE2Budget(t *testing.T) {
+	r := Rule{ID: "fold", Pattern: "K.*", Enabled: true, IgnoreCase: true}
+	m := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}})
+	// Kelvin sign is in the same Unicode simple-fold class as K. The dot
+	// and star must remain literal characters, not regex operators.
+	if got := m.Evaluate(ordinary("user:9", "K.*")); got != (Result{Hidden: true, RuleID: "fold"}) {
+		t.Fatalf("simple fold or quoted metacharacters changed: %+v", got)
+	}
+	if got := m.Evaluate(ordinary("user:9", "kanything")); got != (Result{}) {
+		t.Fatalf("case-insensitive literal treated as expression: %+v", got)
+	}
+	r.Invert = true
+	inverted := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}})
+	if got := inverted.Evaluate(ordinary("user:9", "K.*")); got != (Result{}) {
+		t.Fatalf("inverted simple fold changed: %+v", got)
+	}
+	if got := inverted.Evaluate(ordinary("user:9", "kanything")); got != (Result{Hidden: true, RuleID: "fold"}) {
+		t.Fatalf("inverted nonmatch changed: %+v", got)
+	}
+	r.Pattern = strings.Repeat("K", MaxPatternBytes)
+	long := mustCompile(t, Policy{Enabled: true, SharedInChats: true, Rules: []Rule{r}})
+	if got := long.Evaluate(ordinary("user:9", strings.Repeat("x", MaxTextBytes))); got != (Result{Limited: true}) {
+		t.Fatalf("unperformed inverted folded literal hid a row: %+v", got)
+	}
+}

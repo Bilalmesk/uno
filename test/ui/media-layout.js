@@ -228,6 +228,67 @@ const { overflow } = require('./overflow');
       assert.match(caption.text, /أوقات الزيارة/);
       await page.close();
     }
+
+    // The row-anchored :has() optimization must preserve the exact visual
+    // conditions from the old selectors. Exercise the real renderer with
+    // dummy narrow rows, not stand-in HTML or a new relational selector.
+    for (const [width, lang] of [[320, 'en'], [320, 'ar'], [390, 'en'], [390, 'ar']]) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      await page.setViewport({ width, height: 780 });
+      await page.evaluateOnNewDocument(l => localStorage.setItem('uno-lang', l), lang);
+      await page.goto(process.argv[2], { waitUntil: 'networkidle2' });
+      await page.waitForSelector('.msg[data-id="411"]');
+      const rows = await page.evaluate(() => {
+        const peer = 'user:1', ts = 1700000000;
+        const m = (id, kind, info, text = '', reply = 0) => ({
+          msg_id: id, peer_key: peer, sender_key: peer, ts: ts + id, text,
+          media_kind: kind, media_json: JSON.stringify(info), reply_to: reply,
+          entities: '', noforwards: 'allowed', out: false,
+        });
+        state.messages = [
+          m(20001, 'voice', { duration: 22, size: 12345 }),
+          m(20002, 'audio', { duration: 100, size: 23456, name: 'A long sample audio check title.flac' }),
+          m(20003, 'poll', { poll: { question: 'Which remarkably long synthetic test question should we use?',
+            answers: [{ option: 'AQ==', text: 'First choice' }, { option: 'Ag==', text: 'Second choice' }] } }),
+          m(20004, '', {}, 'Reply to test item', 20001),
+          m(20005, 'geo', { location: { lat: 22 } }),
+          m(20006, 'contact', {}),
+          m(20007, 'poll', {}),
+          m(20008, 'unsupported', {}),
+          m(20009, '', {}),
+          m(20010, 'contact', { contact: { name: 'Dummy contact', phone: '+10000000000' } }),
+          m(20011, 'geo', { location: { lat: 0, long: 0 } }),
+          m(20012, 'file', { missing: true }),
+          m(20013, '', {}, 'Ordinary plain message'),
+        ];
+        state.pinBottom = true;
+        renderMessages(0);
+        return [...document.querySelectorAll('#messages .msg')].map(row => {
+          const bubble = row.querySelector('.bubble');
+          const wide = !!bubble.querySelector(':scope > :is(.audio-surface,.quote,.poll-card)');
+          const card = !!bubble.querySelector(':scope > :is(.missing-media,.service-card)');
+          const r = getComputedStyle(row), b = getComputedStyle(bubble);
+          return { id: Number(row.dataset.id), wide, card,
+            rowWide: row.classList.contains('has-wide'),
+            bubbleWide: bubble.classList.contains('has-wide') || bubble.classList.contains('has-quote'),
+            cardMarker: bubble.classList.contains('has-card'),
+            max: r.maxInlineSize, min: b.minInlineSize };
+        });
+      });
+      assert.equal(rows.length, 13);
+      for (const row of rows) {
+        assert.equal(row.rowWide, row.wide, `${width}/${lang} #${row.id}: row width marker matches drawn content`);
+        assert.equal(row.bubbleWide, row.wide, `${width}/${lang} #${row.id}: bubble width marker matches drawn content`);
+        assert.equal(row.cardMarker, row.card, `${width}/${lang} #${row.id}: card marker matches drawn fallback`);
+        assert.equal(row.max, row.wide ? '100%' : '92%', `${width}/${lang} #${row.id}: actual narrow row maximum`);
+        if (row.wide) assert.equal(row.min, '0px', `${width}/${lang} #${row.id}: actual bubble can shrink`);
+      }
+      assert.deepEqual(rows.filter(row => row.wide).map(row => row.id), [20001, 20002, 20003, 20004]);
+      assert.deepEqual(rows.filter(row => row.card).map(row => row.id), [20005, 20006, 20007, 20008, 20009, 20012]);
+      console.log(`PASS ${width}/${lang}: exact audio/poll/quote width and fallback card markers (13 rows)`);
+      await context.close();
+    }
     console.log('PASS media layout: photos edge to edge with the time on them, a voice shape, a video poster and length, no content types, times in order in Arabic, nothing overflowing.');
   } finally {
     await browser.close();

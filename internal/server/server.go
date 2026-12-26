@@ -71,6 +71,7 @@ type Server struct {
 	// signed in. A field for the same reason as the rest: the route's answer to
 	// an offline core or a refusal is a sentence a person reads.
 	translate    translateSource
+	shot         shotSource
 	draft        draftSaver
 	stories      storyManager
 	everywhere   everywhereSearchManager
@@ -85,7 +86,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, translate: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -112,6 +113,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/messages/oldest", s.handleOldestHistory)
 	s.mux.HandleFunc("POST /api/message-protection", s.handleMessageProtection)
 	s.mux.HandleFunc("POST /api/translate", s.handleTranslate)
+	s.mux.HandleFunc("POST /api/message-shot/verify", s.handleShotVerification)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
@@ -927,6 +929,19 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.mgr.SendText(ctx, req.Peer, req.Text, req.ReplyTo, req.Silent, req.Entities, req.Effect)
 	if err != nil {
+		// A send Telegram will not take for a while answers with the wait as a
+		// number the page can count down. Words alone leave the next press to
+		// fail the same way, which is what slow mode looked like.
+		if seconds, scope, ok := sendWait(err); ok {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error":       err.Error(),
+				"retry_after": seconds,
+				// The scope is what the page keys the wait on: a slow mode
+				// belongs to one chat, a flood wait to the account.
+				"wait_scope": scope,
+			})
+			return
+		}
 		if errors.Is(err, tg.ErrMessageTooLong) || errors.Is(err, tg.ErrMessageEmpty) || errors.Is(err, tg.ErrEntityInvalid) || errors.Is(err, tg.ErrEffectInvalid) {
 			fail(w, http.StatusBadRequest, err)
 			return
@@ -935,6 +950,36 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+// sendWait answers whether Telegram refused a send for a while, and for how
+// long. Three shapes reach here and only the first was handled before: the
+// manager's own WaitError, the client's raw flood wait, and slow mode - which
+// the pinned client reports as SLOWMODE_WAIT with the seconds in the argument,
+// not as a flood wait at all. All three mean the same thing to the person
+// waiting, so all three answer the same way, with the scope saying which one.
+func sendWait(err error) (int64, string, bool) {
+	ceil := func(d time.Duration) int64 {
+		seconds := int64(d / time.Second)
+		if d%time.Second != 0 {
+			seconds++
+		}
+		return seconds
+	}
+	var wait *tg.WaitError
+	if errors.As(err, &wait) && wait.D > 0 {
+		return ceil(wait.D), "account", true
+	}
+	var rpc *tgerr.Error
+	if errors.As(err, &rpc) && rpc != nil {
+		if strings.HasPrefix(rpc.Type, "SLOWMODE_WAIT") && rpc.Argument > 0 {
+			return int64(rpc.Argument), "peer", true
+		}
+	}
+	if d, ok := tgerr.AsFloodWait(err); ok && d > 0 {
+		return ceil(d), "account", true
+	}
+	return 0, "", false
 }
 
 func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {

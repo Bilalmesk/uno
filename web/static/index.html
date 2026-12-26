@@ -473,7 +473,7 @@
           <label><input type="checkbox" data-shot-option="reactions" /> Reactions</label>
           <label><input type="checkbox" data-shot-option="header" /> Chat header</label>
           <label><input type="checkbox" data-shot-option="colourful" /> Colourful replies</label>
-          <label><input type="checkbox" data-shot-option="spoilers" /> Reveal spoilers</label>
+          <label><input type="checkbox" data-shot-option="spoilers" disabled /> Spoilers stay hidden in shots</label>
           <label>Theme
             <select data-shot-theme>
               <option value="app">App theme</option>
@@ -635,8 +635,9 @@
              was filed. -->
         <div class="settings-nav-search">
           <input dir="auto" id="settings-search" type="search" autocomplete="off"
-                 placeholder="Search settings" aria-label="Search settings" aria-controls="settings-nav-list" />
+                 placeholder="Search settings" aria-label="Search settings" aria-controls="settings-nav-list settings-control-results" />
           <p class="settings-search-count" id="settings-search-count" role="status" aria-atomic="true"></p>
+          <div id="settings-control-results" class="settings-control-results" role="group" aria-label="Matching controls" hidden></div>
         </div>
         <div class="settings-nav-list" id="settings-nav-list" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
         <button type="button" class="settings-tab" role="tab" id="settings-tab-appearance" aria-controls="settings-panel-appearance" aria-selected="true" tabindex="0"><span class="settings-nav-icon" aria-hidden="true">◐</span><span>Appearance</span></button>
@@ -1012,15 +1013,25 @@
         </section>
 
         <section class="settings-card" id="settings-panel-shortcuts" role="tabpanel" aria-labelledby="settings-tab-shortcuts" tabindex="0" hidden>
+          <div id="shortcut-heading">
           <h4 class="settings-card-title" id="settings-shortcuts">Keyboard shortcuts</h4>
-          <p class="settings-note">Shortcuts available in Uno.</p>
+          <div class="setting-row" id="composer-send-key-setting">
+            <label for="composer-send-key"><strong>Send key</strong></label>
+            <select id="composer-send-key" aria-describedby="composer-send-key-status">
+              <option value="" disabled>Choose send key</option>
+              <option value="enter" selected>Enter sends</option>
+              <option value="ctrl-enter">Ctrl+Enter sends</option>
+            </select>
+          </div>
+          </div>
+          <p class="settings-note" id="composer-send-key-status" role="status" hidden></p>
           <p class="settings-note">The two search shortcuts work once Settings is closed: while a window like this one is open, Uno leaves the keyboard to it.</p>
           <div class="shortcut-scroll" id="shortcut-scroll"><dl class="shortcut-list" id="shortcut-list" tabindex="0" aria-label="Keyboard shortcuts">
             <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>K</kbd></dt><dd>Search all chats</dd></div>
             <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>Search inside the open chat</dd></div>
             <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Close the search, cancel a selection, or close what is open</dd></div>
-            <div class="shortcut-row"><dt><kbd>Enter</kbd></dt><dd>Send the message you have written</dd></div>
-            <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>Start a new line instead of sending</dd></div>
+            <div class="shortcut-row"><dt id="shortcut-send-keys"><kbd>Enter</kbd></dt><dd>Send the message you have written</dd></div>
+            <div class="shortcut-row"><dt id="shortcut-newline-keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>Start a new line instead of sending</dd></div>
             <div class="shortcut-row"><dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>Move through the chat list one chat at a time</dd></div>
             <div class="shortcut-row"><dt><kbd>Page Up</kbd> <kbd>Page Down</kbd></dt><dd>Move through the chat list a screen at a time</dd></div>
             <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>

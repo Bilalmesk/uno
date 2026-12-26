@@ -13,6 +13,139 @@ const dialog = '#player';
 const video = '#player-video';
 const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video ready|downloading metadata|Buffering video/i;
 
+
+async function focusedVideoControls(browser, base) {
+  // Independent fresh pages use actual locale selection and trusted keyboard
+  // events. Continue after failures so the original handler produces evidence
+  // for both locales and each native control, not only the first assertion.
+  const failures = [];
+  const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+  const check = (label, ok, detail) => {
+    console.log((ok ? 'ok ' : 'FAIL ') + label + ' ' + JSON.stringify(detail || ''));
+    if (!ok) failures.push(label);
+  };
+  for (const lang of ['en','ar']) {
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    await page.setViewport({width:1100,height:720});
+    await page.evaluateOnNewDocument(lang => localStorage.setItem('uno-lang',lang),lang);
+    let mode = '', plays=0;
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      if (new URL(req.url()).pathname !== '/api/play') return req.continue();
+      plays++;
+      if (mode === 'nourl') return req.respond({status:200,contentType:'application/json',body:'{}'});
+      if (mode === 'badurl') return req.respond({status:200,contentType:'application/json',
+        body:JSON.stringify({url:'http://127.0.0.1:1/gone.mp4'})});
+      return req.continue();
+    });
+    const playerState = () => page.evaluate(() => {
+      const v=document.querySelector('#player-video');
+      return {open:document.querySelector('#player').open,paused:v.paused,muted:v.muted,
+        playEvents:window.__focusedPlayerPlays||0,playCalls:window.__focusedPlayerPlayCalls||0,
+        focus:document.activeElement?.id||'',
+        source:v.getAttribute('src'),error:!document.querySelector('#player-error').hidden,
+        lang:document.documentElement.lang,dir:document.documentElement.dir};
+    });
+    const awaitError = () => page.waitForFunction(()=>document.querySelector('#player').open &&
+      !document.querySelector('#player-error').hidden);
+    const open = async () => {
+      await page.click(card);
+      await page.waitForSelector(dialog,{visible:true});
+    };
+    const closeFallback = async () => {
+      if ((await playerState()).open) await page.click('#player-close');
+      await page.waitForFunction(()=>!document.querySelector('#player').open);
+    };
+    try {
+      await page.goto(base,{waitUntil:'networkidle2'});
+      await page.waitForSelector(card,{visible:true});
+      await open();
+      await page.waitForFunction(()=>document.querySelector('#player-video').readyState>=2);
+      await page.evaluate(()=>{
+        const v=document.querySelector('#player-video');
+        v.pause(); v.currentTime=0;
+        window.__focusedPlayerPlays=0;
+        window.__focusedPlayerPlayCalls=0;
+        const play=v.play.bind(v);
+        v.play=(...args)=>{window.__focusedPlayerPlayCalls++;return play(...args);};
+        window.__focusedPlayerClicks=[];
+        v.addEventListener('play',()=>window.__focusedPlayerPlays++);
+        for(const id of ['player-mute','player-close','player-retry','player-toggle']) {
+          document.getElementById(id).addEventListener('click',e=>window.__focusedPlayerClicks.push([id,e.isTrusted]));
+        }
+      });
+      const localized=await playerState();
+      check(lang+' real locale loaded',localized.lang===lang && localized.dir===(lang==='ar'?'rtl':'ltr'),localized);
+      for (const key of ['Space','Enter']) {
+        // Both keys must act on Mute itself with exactly one trusted click.
+        // Reset between checks even after old-handler failure.
+        await page.evaluate(()=>{
+          const v=document.querySelector('#player-video');
+          v.pause(); v.currentTime=0; v.muted=false; v.volume=1;
+          window.__focusedPlayerPlays=0; window.__focusedPlayerPlayCalls=0; window.__focusedPlayerClicks=[];
+        });
+        await page.focus('#player-mute');
+        await page.keyboard.press(key);
+        await delay(100);
+        const s=await playerState(), clicks=await page.evaluate(()=>window.__focusedPlayerClicks);
+        check(lang+' focused Mute '+key+' silences paused video without playing',
+          s.open && s.paused && s.muted && s.playEvents===0 && s.playCalls===0 && s.focus==='player-mute' &&
+          JSON.stringify(clicks)===JSON.stringify([['player-mute',true]]),{...s,clicks});
+      }
+      await page.focus('#player-mute');
+      const legacy=await page.evaluate(()=>{
+        const v=document.querySelector('#player-video');
+        v.pause(); window.__focusedPlayerPlayCalls=0;
+        const e=new KeyboardEvent('keydown',{key:'Spacebar',bubbles:true,cancelable:true});
+        document.querySelector('#player-mute').dispatchEvent(e);
+        return {prevented:e.defaultPrevented,calls:window.__focusedPlayerPlayCalls};
+      });
+      check(lang+' legacy Spacebar is not consumed by stage on focused button',
+        !legacy.prevented && legacy.calls===0,legacy);
+      await closeFallback();
+
+      for (const [failure,key] of [['nourl','Space'],['nourl','Enter'],['badurl','Space'],['badurl','Enter']]) {
+        mode=failure;
+        await open();
+        await awaitError();
+        // Retry on the same failing deterministic source must allocate a new
+        // request once, not call the stage's play action on a missing source.
+        const prior=plays;
+        await page.evaluate(()=>{window.__focusedPlayerClicks=[];window.__focusedPlayerPlays=0;window.__focusedPlayerPlayCalls=0;});
+        await page.focus('#player-retry');
+        await page.keyboard.press(key);
+        for(let i=0;i<30 && plays===prior;i++) await delay(50);
+        await awaitError();
+        const retry=await playerState(), clicks=await page.evaluate(()=>window.__focusedPlayerClicks);
+        // A successful retry of an invalid URL legitimately makes one
+        // playback attempt for its new request, then fails. A missing URL
+        // must never call play. Neither case may add a stage toggle.
+        const expectedCalls=failure==='badurl'?1:0;
+        check(lang+' focused Retry '+key+' requests exactly once ('+failure+')',plays===prior+1 &&
+          retry.open && retry.error && retry.paused && retry.playCalls===expectedCalls &&
+          JSON.stringify(clicks)===JSON.stringify([['player-retry',true]]),{...retry,requests:plays-prior,clicks});
+
+        await page.evaluate(()=>{window.__focusedPlayerClicks=[];window.__focusedPlayerPlays=0;window.__focusedPlayerPlayCalls=0;});
+        await page.focus('#player-close');
+        await page.keyboard.press(key);
+        await delay(100);
+        const closed=await playerState();
+        const closeClicks=await page.evaluate(()=>window.__focusedPlayerClicks);
+        const opener=await page.$eval(card,el=>document.activeElement===el);
+        check(lang+' focused Close '+key+' closes failed player and restores opener ('+failure+')',
+          !closed.open && !closed.source && closed.paused && closed.playEvents===0 && closed.playCalls===0 && opener &&
+          JSON.stringify(closeClicks)===JSON.stringify([['player-close',true]]),{...closed,opener,clicks:closeClicks});
+        await closeFallback();
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  assert.deepEqual(failures,[], 'focused native player controls');
+}
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
@@ -20,6 +153,11 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'],
   });
   try {
+    const base=process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
+    if (process.env.UNO_FOCUSED_VIDEO_ONLY === '1') {
+      await focusedVideoControls(browser,base);
+      return;
+    }
     const page = await browser.newPage();
     await page.setViewport({ width: 1100, height: 720 });
     const errors = [];
@@ -297,6 +435,8 @@ const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video read
     assert.deepEqual(seen, [], 'no status sentence was ever shown: ' + seen.join(', '));
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(', '));
     console.log('Video player: opens on the click with the poster, plays with no status text, transport, keyboard, RTL, close and failure recovery passed.');
+    await page.close();
+    await focusedVideoControls(browser,base);
   } finally {
     await browser.close();
   }

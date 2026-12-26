@@ -17,7 +17,7 @@ import (
 var ErrPeerProfileUnavailable = errors.New("Chat profile is unavailable.")
 
 // PeerProfile is a display-only projection, never a raw Telegram envelope or
-// store.Peer. Live fields are not written to the database.
+// store.Peer. Only a confirmed positive member-count hint is persisted.
 type PeerProfile struct {
 	Peer     string `json:"peer"`
 	Kind     string `json:"kind"`
@@ -108,13 +108,19 @@ func cachedPeerProfile(peer store.Peer) PeerProfile {
 
 func (m *Manager) ChatPeerProfile(ctx context.Context, key string) (PeerProfile, error) {
 	m.mu.Lock()
-	client, self, ready := m.client, m.self, m.state == StateReady
+	client, self, ready, st := m.client, m.self, m.state == StateReady, m.st
 	m.mu.Unlock()
-	if !ready || self == nil || self.ID <= 0 {
+	if !ready || self == nil || self.ID <= 0 || st == nil || ctx.Err() != nil {
 		return PeerProfile{}, ErrPeerProfileUnavailable
 	}
-	peer, err := m.st.GetPeer(key)
-	if err != nil || peer.ID <= 0 || key != fmt.Sprintf("%s:%d", peer.Kind, peer.ID) {
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return ctx.Err() == nil && m.client == client && m.self == self &&
+			m.st == st && m.state == StateReady && m.logoutCleanup == 0
+	}
+	peer, err := st.GetPeer(key)
+	if err != nil || peer.ID <= 0 || key != fmt.Sprintf("%s:%d", peer.Kind, peer.ID) || !current() {
 		return PeerProfile{}, ErrPeerProfileUnavailable
 	}
 	cached := cachedPeerProfile(peer)
@@ -122,35 +128,50 @@ func (m *Manager) ChatPeerProfile(ctx context.Context, key string) (PeerProfile,
 	if client != nil && !peer.Deleted {
 		if live, ok := fetchPeerProfile(ctx, client.API(), peer, self.ID); ok {
 			result = live
-			// A live profile is the freshest word on how many people are in the
-			// chat, and the header reads that count from the peer row. Record it
-			// so the number survives the dialog closing. A cache write that
-			// fails costs the reader nothing but a stale hint, so it does not
-			// fail the profile they asked for.
-			// MemberCount is nil when the chat carries no count at all, and
-			// the store takes it as it comes: nil must not become zero here.
-			_ = m.st.SetPeerMembers(key, live.MemberCount)
+		}
+		if !current() {
+			return PeerProfile{}, ErrPeerProfileUnavailable
 		}
 		if peer.Kind == store.KindUser {
 			// Updates can confirm deletion while a full-profile lookup is in
 			// flight. The account's confirmed deletion wins over either the
 			// previous cached identity or an older response from Telegram.
-			current, err := m.st.GetPeer(key)
+			peerNow, err := st.GetPeer(key)
 			if err != nil {
 				return PeerProfile{}, ErrPeerProfileUnavailable
 			}
-			if current.Deleted {
-				result = cachedPeerProfile(current)
+			if peerNow.Deleted {
+				result = cachedPeerProfile(peerNow)
 			}
 		}
 	}
-	m.mu.Lock()
-	current := m.client == client && m.self == self && m.state == StateReady
-	m.mu.Unlock()
-	if !current || ctx.Err() != nil {
+	if result.Live && result.MemberCount != nil && *result.MemberCount > 0 {
+		// A confirmed positive hint persists for the header. A failed write
+		// costs only a stale hint. An already retired operation cannot enter
+		// the store; a write admitted before logout drains before its wipe.
+		admitted, _ := m.commitPeerProfileCount(current, func() error {
+			return st.SetPeerMembers(key, result.MemberCount)
+		})
+		if !admitted {
+			return PeerProfile{}, ErrPeerProfileUnavailable
+		}
+	}
+	if !current() {
 		return PeerProfile{}, ErrPeerProfileUnavailable
 	}
 	return result, nil
+}
+
+// This is the short local mutation boundary, not a network lease. As with pin
+// and Vault commits, logout retires the session first and drains admitted
+// writes before wiping. Never hold the manager mutex across SQLite.
+func (m *Manager) commitPeerProfileCount(current func() bool, write func() error) (bool, error) {
+	m.peerProfileCountCommitBarrier.RLock()
+	defer m.peerProfileCountCommitBarrier.RUnlock()
+	if !current() {
+		return false, nil
+	}
+	return true, write()
 }
 
 func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, selfID int64) (PeerProfile, bool) {

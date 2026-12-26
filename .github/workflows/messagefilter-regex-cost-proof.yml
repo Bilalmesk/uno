@@ -1,0 +1,21 @@
+name: Regex aggregate cost proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-messagefilter-regex-cost']
+permissions:
+  contents: read
+jobs:
+  cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Measure valid worst-case regex sample and literal baseline
+        run: |
+          go test -v ./internal/messagefilter -run '^TestRegexCostProof$' -count=1 -timeout=90s
+          go test ./internal/messagefilter -run '^$' -bench '^BenchmarkFilterLoadedWindow$' -benchtime=100ms -count=1

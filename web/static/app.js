@@ -782,6 +782,9 @@ const AR = {
   'Copy message link': 'نسخ رابط الرسالة',
   'view': 'مشاهدة', 'views': 'مشاهدة', 'comment': 'تعليق', 'comments': 'تعليق',
   'Open {count} comments': 'فتح {count} من التعليقات', 'Could not open the comments.': 'تعذّر فتح التعليقات.',
+  'Pinned message': 'رسالة مثبّتة', 'Pinned message #{n}': 'رسالة مثبّتة رقم {n}',
+  'Pinned message #{n} of {total}': 'رسالة مثبّتة رقم {n} من {total}',
+  'Previous pinned message': 'الرسالة المثبّتة السابقة', 'Next pinned message': 'الرسالة المثبّتة التالية',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
@@ -4792,9 +4795,64 @@ function pinnedPreview(message) {
   return t('Pinned message');
 }
 
+// pinList is the chat's pins as the core answered them, with the position the
+// bar is showing. A chat that pins more than one message can be stepped
+// through; a chat that pins one keeps the single banner it always had. The
+// list is fetched once per chat window and dropped when the chat changes, so
+// the bar never names a position from another chat's pins.
+let pinList = { peer: '', load: -1, ids: [], total: 0, complete: true, index: 0, asked: false, gen: 0 };
+
+function resetPinList() {
+  // The generation outlives the reset: a reply to the list that was asked for
+  // before this point belongs to a list nobody is showing any more.
+  pinList = { peer: state.active || '', load: state.chatLoad, ids: [], total: 0, complete: true, index: 0, asked: false, gen: (pinList.gen || 0) + 1 };
+}
+
+// invalidatePins forgets the list so the next render reads it again. Telegram
+// tells us a chat's pins changed - a new pin, an unpin, or a middle pin moving
+// with the newest one unchanged - and the banner has to stop trusting what it
+// read before that.
+function invalidatePins() {
+  if (pinList.peer !== (state.active || '') || pinList.load !== state.chatLoad) return;
+  pinList = { ...pinList, ids: [], total: 0, complete: true, index: 0, asked: false, gen: (pinList.gen || 0) + 1 };
+}
+
+function pinsForThisChat() {
+  return pinList.peer === state.active && pinList.load === state.chatLoad ? pinList : null;
+}
+
+// askForPins fills the list once per chat window. A failure leaves the banner
+// exactly as it was - the newest pin, which the core already holds - rather
+// than emptying it on a guess.
+async function askForPins() {
+  const key = state.active, load = state.chatLoad, scope = chatMenuScope();
+  if (!key || accountView.changing || state.status?.state !== 'ready' || !scope) return;
+  const list = pinsForThisChat();
+  if (!list || list.asked) return;
+  const gen = list.gen;
+  list.asked = true;
+  try {
+    const answer = await api(`/api/pins?peer=${encodeURIComponent(key)}`);
+    // The reply is only good for the list it was asked for: a chat switch, a
+    // changed window or a pin that changed while it was in flight all make it
+    // describe a list nobody is showing.
+    if (state.active !== key || state.chatLoad !== load || chatMenuScope() !== scope ||
+        accountView.changing || pinList.gen !== gen) return;
+    const ids = Array.isArray(answer?.ids) ? answer.ids.filter((id) => Number.isSafeInteger(id) && id > 0) : [];
+    const total = Number(answer?.total) || ids.length;
+    pinList = { peer: key, load, ids, total: Math.max(total, ids.length), complete: answer?.complete !== false && total <= ids.length, index: 0, asked: true, gen };
+  } catch (_) {
+    // Keep what the banner already knew.
+  }
+  renderPinnedBar();
+}
+
 function renderPinnedBar() {
   const bar = $('#pinned-bar');
   if (!bar) return;
+  // A new chat window is a different chat's pins: drop the old list before it
+  // can name a position from them.
+  if (pinList.peer !== (state.active || '') || pinList.load !== state.chatLoad) resetPinList();
   const id = activePinnedMessage();
   bar.dataset.peer = state.active || '';
   bar.dataset.load = String(state.chatLoad);
@@ -4804,17 +4862,93 @@ function renderPinnedBar() {
     $('#pinned-preview').textContent = '';
     return;
   }
-  const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
-  bar.dataset.id = String(id);
+  const list = pinsForThisChat();
+  // The position the bar is on: the list when it has been read, otherwise the
+  // one id the core reports, which is the newest pin.
+  let shown = id, position = 0, count = 1;
+  if (list && list.ids.length) {
+    if (list.index >= list.ids.length) list.index = 0;
+    position = list.index;
+    count = list.ids.length;
+    shown = list.ids[position];
+  }
+  const message = state.messages.find(m => m.msg_id === shown && m.peer_key === state.active);
+  bar.dataset.id = String(shown);
+  bar.dataset.position = String(position);
+  bar.dataset.count = String(count);
+  // A chat with one pin keeps the word it always had; a chat with more names
+  // the position the reader is on.
+  // A list that came back shorter than the chat's own count is named as such:
+  // the bar can step through what it read and must not present that as all of
+  // them.
+  const short = list && list.ids.length > 0 && !list.complete;
+  bar.dataset.complete = short ? 'false' : 'true';
+  if (position === 0 && !short) {
+    $('#pinned-label').textContent = t('Pinned');
+  } else if (short) {
+    $('#pinned-label').textContent = t('Pinned message #{n} of {total}')
+      .replace('{n}', String(position + 1)).replace('{total}', String(Math.max(list.total, count)));
+  } else {
+    $('#pinned-label').textContent = t('Pinned message #{n}').replace('{n}', String(position + 1));
+  }
   $('#pinned-preview').textContent = pinnedPreview(message);
+  const step = count > 1;
+  $('#pinned-prev').hidden = !step;
+  $('#pinned-next').hidden = !step;
   bar.hidden = false;
+  // The list is read once the banner is on screen for a chat that pins
+  // something, so a chat with one pin costs no request it did not already.
+  if (!list || !list.asked) void askForPins();
 }
 
+// stepPin moves the bar to another pin in the same chat and lands the reader on
+// it. The jump is the same around-history landing the banner always used, so
+// nothing is marked read by stepping: the reader asked to see this message, not
+// to catch up on the chat.
+let pinStep = { token: 0, busy: false };
+
+function stepPin(delta) {
+  const list = pinsForThisChat();
+  if (!list || list.ids.length < 2) return;
+  const next = (list.index + delta + list.ids.length) % list.ids.length;
+  list.index = next;
+  renderPinnedBar();
+  const id = list.ids[next];
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  // One landing at a time. Two jumps that overlap merge their pages into the
+  // same window, and the older reply can arrive after the newer one and put the
+  // reader where they no longer are. The newest press owns the landing; a press
+  // while one is running waits for it rather than starting a second.
+  const token = ++pinStep.token;
+  const run = async () => {
+    pinStep.busy = true;
+    try {
+      await jumpToQuote(id);
+    } finally {
+      pinStep.busy = false;
+    }
+  };
+  if (pinStep.busy) {
+    // Wait for the running jump, then land the newest intent if it is still
+    // the newest one.
+    const wait = async () => {
+      while (pinStep.busy) await new Promise((r) => setTimeout(r, 30));
+      if (token === pinStep.token) await run();
+    };
+    void wait();
+    return;
+  }
+  void run();
+}
+
+// currentBannerPin is the message the banner is showing, which is the newest
+// pin unless the reader has stepped to another one. The bar itself records it,
+// so a stepped pin can be unpinned as readily as the newest.
 function currentBannerPin() {
   const bar = $('#pinned-bar');
-  const id = activePinnedMessage();
+  const id = Number(bar.dataset.id);
   return !bar.hidden && !accountView.changing && bar.dataset.peer === state.active &&
-    bar.dataset.load === String(state.chatLoad) && Number(bar.dataset.id) === id ? id : 0;
+    bar.dataset.load === String(state.chatLoad) && Number.isSafeInteger(id) && id > 0 ? id : 0;
 }
 
 async function pinMessage(msgID, pin) {
@@ -4823,6 +4957,12 @@ async function pinMessage(msgID, pin) {
   const key = state.active, load = state.chatLoad, scope = chatMenuScope();
   try {
     await api('/api/pin', {method: 'POST', body: JSON.stringify({peer: key, id: msgID, pin})});
+    // The list changed by this account's own hand: read it again rather than
+    // stepping through a pin that is no longer there.
+    if (state.active === key && state.chatLoad === load) {
+      invalidatePins();
+      renderPinnedBar();
+    }
   } catch (err) {
     if (state.active === key && state.chatLoad === load && chatMenuScope() === scope && !accountView.changing) {
       toast(err.message, true);
@@ -17598,7 +17738,13 @@ function applyDialogMeta(payload) {
   }
   if (Object.hasOwn(payload, 'pinned_message')) {
     d.pinned_message = payload.pinned_message;
-    if (state.active === payload.peer_key) renderPinnedBar();
+    if (state.active === payload.peer_key) {
+      // Telegram's own word that this chat's pins changed. The newest pin can
+      // stay the same while a middle one moves, so the list is re-read whatever
+      // the value is.
+      invalidatePins();
+      renderPinnedBar();
+    }
   }
   // The core has confirmed the read cursor, which is the only thing that
   // makes the toast stale. A navigation that never loaded changes nothing.
@@ -21902,6 +22048,8 @@ function bindApp() {
     const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void jumpToQuote(id);
   });
+  $('#pinned-prev').addEventListener('click', () => stepPin(-1));
+  $('#pinned-next').addEventListener('click', () => stepPin(1));
   $('#pinned-unpin').addEventListener('click', () => {
     const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void pinMessage(id, false);

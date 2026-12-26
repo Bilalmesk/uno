@@ -1,0 +1,26 @@
+name: Composer send-key proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-composer-send-key']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Actual Settings and composer tests, original negative
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          node --check web/static/app.js
+          node test/ui/settings-shortcuts.js
+          git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js web/static/index.html
+          if node test/ui/settings-shortcuts.js >/tmp/send-key-red.log 2>&1; then cat /tmp/send-key-red.log; exit 1; fi
+          cat /tmp/send-key-red.log
+          grep -F 'FAIL default Ctrl+Enter does not send' /tmp/send-key-red.log

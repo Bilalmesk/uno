@@ -1331,6 +1331,16 @@ class H(http.server.SimpleHTTPRequestHandler):
                     {"id": 7, "title": "Off topic", "closed": True, "top": 700},
                 ], "total": 2, "complete": True})
             return self._json_error(409, "This chat is not a forum.")
+        if p == '/api/reply-source':
+            # The core answers a quote whose original is not on the page. A
+            # known id answers with the name and line; anything else is gone.
+            query = parse_qs(urlparse(self.path).query)
+            peer = (query.get('peer') or [''])[0]
+            msg_id = (query.get('id') or ['0'])[0]
+            STATS.setdefault("reply_source_asks", []).append({"peer": peer, "id": msg_id})
+            if msg_id in ('900', '900001', '910001', '910002'):
+                return self._json({"name": "Karim", "text": "the line from the message that was quoted"})
+            return self._json_error(404, "That message is no longer available.")
         if p == '/api/discussion':
             # The core answers where a post's comments live, or says in words
             # why there is nothing to open. Both are what the page has to show,
@@ -1407,7 +1417,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
             "message_requests": STATS.get("message_requests", []), "drafts": STATS.get("drafts", []),
             "discussion_asks": STATS.get("discussion_asks", []), "history_asks": STATS.get("history_asks", []),
-            "pin_asks": STATS.get("pin_asks", [])})
+            "pin_asks": STATS.get("pin_asks", []), "reply_source_asks": STATS.get("reply_source_asks", []),
+            "topic_asks": STATS.get("topic_asks", [])})
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.

@@ -10552,7 +10552,10 @@ function quoteHTML(m) {
       const line = preview.text || preview.kind || '';
       return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(clipText(line, 120))}</span></button>`;
     }
-    return `<button ${go}><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text">${esc(t('Press to load the original message'))}</span></button>`;
+    // The core did not send this quote's line with the page, so the row is
+    // drawn neutral and the line is fetched into it. It never asks a person to
+    // press: the row is the thing that loads, not the reader.
+    return `<button ${go} data-preview="pending"><span class="quote-name">${esc(t('Reply'))}</span><span class="quote-text"></span></button>`;
   }
   const who = target.out ? t('You') : peerTitle(peerOf(target.sender_key));
   return `<button ${go}><span class="quote-name">${esc(who)}</span><span class="quote-text">${esc(quoteText(target))}</span></button>`;
@@ -10687,6 +10690,82 @@ async function openComments(row, button) {
     toast(err.message, true);
   } finally {
     button.disabled = false;
+  }
+}
+
+// A quote whose original is not on the page asks for that one message and
+// paints the answer into the row it belongs to. The row shows the name and the
+// line when they arrive, and a quote that cannot be read keeps the neutral row
+// rather than a sentence telling the reader to press.
+//
+// One ask per quote per load: a chat loaded again is a new chance for a quote
+// that did not answer, and a page that is still on screen does not ask the same
+// question over and over. The asks are keyed by the account, the chat and the
+// load they belong to, so a key cannot outlive the page that made it.
+let quoteSourceAsks = { key: '', ids: new Map() };
+
+function quoteSourceKey(peer) {
+  return `${replyScope(peer)}|${state.chatLoad}`;
+}
+
+function queueQuoteSources() {
+  const box = $('#messages');
+  if (!box || !state.active || accountView.changing) return;
+  const peer = state.active;
+  const key = quoteSourceKey(peer);
+  if (quoteSourceAsks.key !== key) quoteSourceAsks = { key, ids: new Map() };
+  for (const quote of box.querySelectorAll('.quote[data-preview="pending"]')) {
+    const id = Number(quote.dataset.quote);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    const attempts = quoteSourceAsks.ids.get(id) || 0;
+    // Two tries at most: one for the ask, one for a reply that failed in a way
+    // worth trying again. A quote that still has nothing keeps its neutral row.
+    if (attempts >= 2) continue;
+    quoteSourceAsks.ids.set(id, attempts + 1);
+    void fetchQuoteSource(peer, id);
+  }
+}
+
+async function fetchQuoteSource(peer, id) {
+  const load = state.chatLoad, scope = chatMenuScope();
+  const live = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
+    !accountView.changing;
+  let preview = null;
+  try {
+    preview = await api(`/api/reply-source?peer=${encodeURIComponent(peer)}&id=${id}`);
+  } catch (_) {
+    // A quote that could not be read is asked once more, later, while this page
+    // is still the one on screen. The row stays neutral meanwhile.
+    if (!live()) return;
+    const key = quoteSourceKey(peer);
+    setTimeout(() => {
+      if (quoteSourceAsks.key === key && quoteSourceKey(peer) === key) queueQuoteSources();
+    }, 1500);
+    return;
+  }
+  if (!preview || !live()) return;
+  // The answer is admitted exactly the way a page's own answers are: a message
+  // hidden on this device refuses it, and what is drawn is what the admission
+  // kept - never the raw reply, which is how a held answer used to paint a line
+  // back onto a row the hide had just emptied.
+  const key = replyScope(peer);
+  mergeReplyPreviews(key, { [id]: preview });
+  paintQuoteSource(peer, id, state.replies?.[key]?.[id]);
+}
+
+function paintQuoteSource(peer, id, admitted) {
+  if (!admitted) return;
+  // A message that has arrived since the ask is the page's to draw: its own
+  // answer is the newer fact, and a held one must not overwrite it.
+  if ((state.messages || []).some((m) => m.msg_id === id && m.peer_key === peer)) return;
+  const who = admitted.out ? t('You') : (admitted.name || t('Reply'));
+  const line = admitted.text || admitted.kind || '';
+  for (const quote of document.querySelectorAll(`#messages .quote[data-quote="${id}"][data-preview="pending"]`)) {
+    const name = quote.querySelector('.quote-name');
+    const text = quote.querySelector('.quote-text');
+    if (name) name.textContent = who;
+    if (text) text.textContent = clipText(line, 120);
+    delete quote.dataset.preview;
   }
 }
 
@@ -11469,6 +11548,7 @@ function renderMessages(forceFrom) {
   paintJumpVisibility();
   // The waves that are not known yet are asked for after the paint, never before.
   queueVoiceWaves();
+  queueQuoteSources();
 }
 
 // appendDOM adds messages to the bottom and leaves everything above untouched.

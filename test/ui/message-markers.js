@@ -110,20 +110,31 @@ const BUBBLE_MARKERS = [
     // without redrawing it - so a message that lands there leaves the old
     // markers set and the composer hidden. The chat is found by asking the
     // stub, not by assuming which one is empty.
-    let heldKey = null;
-    for (const key of ['user:3', 'user:4', 'user:5', 'user:6', 'user:7', 'user:2']) {
-      await page.goto(url + '#peer=' + key, { waitUntil: 'domcontentloaded' });
-      await new Promise((done) => setTimeout(done, 600));
-      const held = await page.evaluate(() => {
-        const list = document.querySelector('#messages');
-        if (!list) return false;
-        const intro = Boolean(list.querySelector('#bot-intro'));
-        const empty = Boolean(list.querySelector(':scope > .hit-empty')) && !list.querySelector('.msg');
-        return intro || empty;
-      });
-      if (held) { heldKey = key; break; }
-    }
-    assert.ok(heldKey, 'no chat in the stub holds the intro or the empty state, so the append case cannot run');
+    // The shared stub gives every chat messages, so the empty state is served
+    // here: the answer is a real one from a server that has nothing in that
+    // chat, which is the state the bug needed, not a DOM arranged by hand.
+    const heldKey = 'user:2';
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      const tail = new URL(request.url());
+      if (tail.pathname === '/api/messages') {
+        return request.respond({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            peers: { [tail.searchParams.get('peer')]: { key: heldKey, kind: 'user', id: 2, title: 'Empty chat', bot: false, self: false } },
+            messages: [],
+          }),
+        });
+      }
+      return request.continue();
+    });
+    // Opened the way a person opens it: a hash change on a loaded page is not a
+    // navigation, so the chat is clicked rather than linked to.
+    await page.click('#chatlist [data-peer="' + heldKey + '"]');
+    await page.waitForSelector('#messages .hit-empty', { timeout: 20000 });
+    assert.ok(await page.evaluate(() => document.querySelector('#messages').classList.contains('hit-empty-state')),
+      'the empty chat did not put hit-empty-state on the list, so the case cannot run');
 
     const heldBefore = await survey();
     assert.deepEqual(heldBefore, [], `markers disagree before a message arrives:\n${heldBefore.join('\n')}`);

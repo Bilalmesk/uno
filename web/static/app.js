@@ -1918,6 +1918,9 @@ function requestError(message, body, status) {
   if (body && typeof body.retry_after === 'number' && body.retry_after > 0) {
     err.retryAfter = body.retry_after;
   }
+  // Only the send route interprets this field. Keep an invalid explicit
+  // scope distinguishable from an older 429 without the field.
+  if (body && Object.hasOwn(body, 'wait_scope')) err.waitScope = body.wait_scope;
   return err;
 }
 
@@ -13225,35 +13228,60 @@ function composerHasContent() {
 // carries that wait: it counts down, says how long is left, and comes back on
 // its own. A failure that only marks the row leaves the next press to fail the
 // same way and never says how long, which is what slow mode looked like.
-// A wait belongs to one account and one chat. Two chats can be waiting at once
-// and neither may overwrite the other, and a wait an account was given does not
-// follow the person into another account - the same peer key means a different
-// chat there.
+// Telegram names either an account-wide flood/manager wait or a peer's
+// slow-mode wait. Both can overlap; the longer remaining hold wins. The
+// document's session generation retires old replies even on same-ID sign-in.
 const sendWaits = new Map();
 let sendWaitTimer = 0;
+let sendWaitGeneration = 0;
 
-function sendWaitKey(peer, account = signedInAccount()) {
-  return `${account || ''}|${typeof peer === 'string' ? peer : ''}`;
+function retireSendWaits() {
+  ++sendWaitGeneration;
+  sendWaits.clear();
+  if (sendWaitTimer) clearInterval(sendWaitTimer);
+  sendWaitTimer = 0;
 }
 
-function sendWaitRemaining(peer = state.active, account = signedInAccount()) {
-  const entry = sendWaits.get(sendWaitKey(peer, account));
-  if (!entry) return 0;
-  const left = Math.max(0, Math.ceil((entry - Date.now()) / 1000));
-  if (left === 0) sendWaits.delete(sendWaitKey(peer, account));
-  return left;
+function sendWaitOwner() {
+  return { account: signedInAccount(), scope: chatMenuScope(), generation: sendWaitGeneration };
 }
 
-function startSendWait(peer, seconds, account = signedInAccount()) {
-  const wait = Math.floor(Number(seconds) || 0);
-  if (!(wait > 0)) return;
-  sendWaits.set(sendWaitKey(peer, account), Date.now() + wait * 1000);
-  // One timer for every wait, retired when the last one expires: a timer per
-  // wait would keep the window awake for a chat nobody is looking at.
+function sendWaitOwnerCurrent(owner) {
+  return Boolean(owner?.account) && !accountView.changing &&
+    owner.account === signedInAccount() && owner.scope === chatMenuScope() && owner.generation === sendWaitGeneration;
+}
+
+function sendWaitRemaining(peer = state.active) {
+  if (!signedInAccount()) return 0;
+  const now = performance.now();
+  let until = 0;
+  for (const key of ['account', 'peer:' + peer]) {
+    const entry = sendWaits.get(key);
+    if (!entry) continue;
+    if (entry <= now) sendWaits.delete(key);
+    else until = Math.max(until, entry);
+  }
+  return Math.max(0, Math.ceil((until - now) / 1000));
+}
+
+function startSendWait(peer, err, owner) {
+  if (!sendWaitOwnerCurrent(owner) || err?.status !== 429) return;
+  const wait = err.retryAfter;
+  if (!Number.isSafeInteger(wait) || wait <= 0 || wait > Math.floor(Number.MAX_SAFE_INTEGER / 2000)) return;
+  // The older route omitted the scope; keep its peer-only behavior. A
+  // malformed explicit scope, or a non-wait failure, establishes no hold.
+  const scope = err.waitScope === undefined ? 'peer' : err.waitScope;
+  if (scope !== 'peer' && scope !== 'account') return;
+  const key = scope === 'account' ? 'account' : 'peer:' + peer;
+  const until = performance.now() + wait * 1000;
+  sendWaits.set(key, Math.max(sendWaits.get(key) || 0, until));
+  // Monotonic elapsed time, not the system clock. There is one repaint timer
+  // no matter how many chats are waiting and never an automatic resend.
   if (!sendWaitTimer) {
     sendWaitTimer = setInterval(() => {
-      for (const [key, until] of sendWaits) {
-        if (until <= Date.now()) sendWaits.delete(key);
+      const now = performance.now();
+      for (const [key, expiry] of sendWaits) {
+        if (expiry <= now) sendWaits.delete(key);
       }
       if (!sendWaits.size) {
         clearInterval(sendWaitTimer);
@@ -13481,6 +13509,7 @@ async function sendMessage() {
   const entities = entitiesForOutgoing(composerFormatEntities(), raw, text);
   // The clear this send may earn belongs to the account, the scope and the
   // draft generation it started under. Captured now, carried into the clear.
+  const waitOwner = sendWaitOwner();
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   // The pending local autosave belongs to the text being sent. Letting it fire
   // against the emptied composer would save nothing and schedule an empty
@@ -13556,6 +13585,9 @@ async function sendMessage() {
     }
     touchDialog(peer, message);
   } catch (err) {
+    // The account's refusal remains relevant after switching chats, but not
+    // after switching or retiring the account/session that made the request.
+    startSendWait(peer, err, waitOwner);
     if (!current()) return;
     // The bubble stays where the user put it and says it did not go. Nothing
     // else is asked to explain it, and nothing tells them to reopen a chat.
@@ -13563,9 +13595,6 @@ async function sendMessage() {
     pending.failed = true;
     pending.error = err.message;
     replaceRow(pending);
-    // A send Telegram would not take yet carries its wait, and the button is
-    // where a person looks next.
-    startSendWait(peer, err?.retryAfter);
   }
 }
 
@@ -13577,6 +13606,7 @@ async function retrySend(id) {
   const current = textSendView(peer);
   if (!current) return;
   if (sendWaitBlocks(peer)) return;
+  const waitOwner = sendWaitOwner();
   const sendDraft = { account: signedInAccount(), scope: chatMenuScope(), generation: draftGeneration(peer) };
   row.failed = false;
   row.pending = true;
@@ -13604,11 +13634,11 @@ async function retrySend(id) {
     }
     touchDialog(peer, message);
   } catch (err) {
+    startSendWait(peer, err, waitOwner);
     if (!current()) return;
     row.pending = false;
     row.failed = true;
     replaceRow(row);
-    startSendWait(peer, err?.retryAfter);
   }
 }
 
@@ -17051,6 +17081,7 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        retireSendWaits();
         translator?.retire?.(); retireMessageShot();
       }
       state.status = payload;
@@ -22340,6 +22371,7 @@ function bindApp() {
     cancelServerDraft();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
+      retireSendWaits();
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();

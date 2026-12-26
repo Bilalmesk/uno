@@ -1,0 +1,30 @@
+name: Actual inline animation ownership (proof only)
+on:
+  push:
+    branches: [dot/proof-inline-animation-product]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Actual registered fixture and existing GIF controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "6cbc1002fb1ef2534fdd6d660846ab7380a25c9f"
+          for f in web/static/app.js test/ui/inline-animation-ownership.js test/ui/run-all.sh; do
+            test "$(git hash-object "$f")" = "$(git rev-parse HEAD^:"$f")"
+          done
+          node --check web/static/app.js
+          node --check test/ui/inline-animation-ownership.js
+          timeout 240 node test/ui/inline-animation-ownership.js
+          timeout 120 node test/ui/gif-controls.js

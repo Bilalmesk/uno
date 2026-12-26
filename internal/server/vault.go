@@ -114,6 +114,21 @@ func vaultScanPaused(r *http.Request, ctx context.Context, err error, checkpoint
 // handleVaultDownload queues one episode at one quality. It does not fetch
 // anything: the queue worker does that, one file at a time, so the window is
 // never waiting on a download.
+// vaultDownloadDir is where this device saves a Vault download: the folder the
+// person chose in Settings when they chose one, and the app's own downloads
+// folder otherwise.
+//
+// It is the same choice the shell applies to a video saved from a chat, read from
+// the file the shell writes, so a download does not land in one place from one
+// button and somewhere else from another. The choice is the folder: background
+// work cannot open a picker per file, so "always ask" does not change this.
+func (s *Server) vaultDownloadDir() string {
+	if folder, ok := download.Folder(s.dir); ok {
+		return folder
+	}
+	return filepath.Join(s.dir, "downloads")
+}
+
 func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Peer    string `json:"peer"`
@@ -140,7 +155,7 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, errors.New("Uno could not read this Vault item. Try again."))
 		return
 	}
-	dir := filepath.Join(s.dir, "downloads")
+	dir := s.vaultDownloadDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
@@ -261,7 +276,7 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	dir := filepath.Join(s.dir, "downloads")
+	dir := s.vaultDownloadDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

@@ -596,6 +596,10 @@ const AR = {
   'Always ask where to save': 'اسألني دائمًا عن مكان الحفظ',
   'Off saves videos to the folder below. On opens the Windows file picker each time.': 'عند الإيقاف تُحفظ المقاطع في المجلد أدناه. وعند التفعيل تظهر نافذة اختيار الملف في ويندوز كل مرة.',
   'Download folder': 'مجلد التنزيلات', 'Choose folder': 'اختر مجلدًا', 'Use default': 'استخدم المجلد الافتراضي',
+  'Applies when you save a video from a chat, and to Vault downloads. Nothing else downloads in the background.':
+    'ينطبق عند حفظ مقطع فيديو من محادثة، وعلى تنزيلات الخزنة. لا شيء آخر يُنزَّل في الخلفية.',
+  'Off saves to the folder below. On opens the Windows file picker each time; Vault downloads still go to the folder below.':
+    'عند الإيقاف تُحفظ في المجلد أدناه. وعند التشغيل يُفتح منتقي ملفات ويندوز في كل مرة؛ أما تنزيلات الخزنة فتُحفظ في المجلد أدناه.',
   'Downloads / Telegram Desktop': 'التنزيلات / Telegram Desktop', 'Custom folder': 'مجلد مخصص',
   'This video already has a file in the download folder. Uno did not replace it.': 'يوجد ملف لهذا الفيديو في مجلد التنزيل. لم يستبدله Uno.',
   'Could not load the desktop download settings. Try reopening this section.': 'تعذّر تحميل إعدادات التنزيل. حاول إعادة فتح هذا القسم.',

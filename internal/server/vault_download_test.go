@@ -199,3 +199,56 @@ func TestVaultDownloadCannotRebindActiveOrVerifiedJob(t *testing.T) {
 	}
 	check(store.DownloadDone)
 }
+
+// A Vault download lands in the folder this person chose in Settings, and in the
+// app's own downloads folder when they have not chosen one. It is the same
+// choice the shell applies to a video saved from a chat.
+func TestVaultDownloadUsesTheChosenDownloadFolder(t *testing.T) {
+	dir := t.TempDir()
+	chosen := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.PutVaultItem(store.VaultItem{
+		PeerKey: "channel:5", MsgID: 12, Quality: "576p", FileID: 7001, Size: 925000000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{st: st, dir: dir}
+	queue := func(name string) store.Download {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download",
+			strings.NewReader(`{"peer":"channel:5","msg_id":12,"variant":"576p","file_id":7001,"name":"`+name+`"}`)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("queueing %s: status %d: %s", name, w.Code, w.Body.String())
+		}
+		rows, err := st.Downloads()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if strings.Contains(row.Path, name) {
+				return row
+			}
+		}
+		t.Fatalf("no queue row for %s: %#v", name, rows)
+		return store.Download{}
+	}
+
+	// No choice recorded: the app's own folder, as before.
+	if got := queue("Before"); !strings.HasPrefix(got.Path, filepath.Join(dir, "downloads")+string(filepath.Separator)) {
+		t.Fatalf("path = %q, want the app's downloads folder", got.Path)
+	}
+
+	// A chosen folder is where the next one lands.
+	if err := os.WriteFile(filepath.Join(dir, download.PreferencesFile),
+		[]byte(`{"always_ask":false,"folder":"`+chosen+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := queue("After"); !strings.HasPrefix(got.Path, chosen+string(filepath.Separator)) {
+		t.Fatalf("path = %q, want the chosen folder %q", got.Path, chosen)
+	}
+}

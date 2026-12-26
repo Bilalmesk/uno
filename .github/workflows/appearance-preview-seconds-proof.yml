@@ -1,0 +1,31 @@
+name: Appearance preview timestamp proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-appearance-preview-seconds']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Existing preview harness plus timestamp locale parity; old source negative
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8907 app >/tmp/preview-server.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/ >/dev/null && break; sleep .2; done
+          node test/ui/appearance-preview.js http://127.0.0.1:8907/
+          git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js
+          if node test/ui/appearance-preview.js http://127.0.0.1:8907/ >/tmp/preview-red.log 2>&1; then cat /tmp/preview-red.log; exit 1; fi
+          cat /tmp/preview-red.log
+          for lang in en ar; do
+            grep -F "FAIL $lang preview seconds on immediately matches chat formatter and focus" /tmp/preview-red.log
+            grep -F "FAIL $lang reopened appearance retains seconds" /tmp/preview-red.log
+          done

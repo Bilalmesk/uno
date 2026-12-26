@@ -1,0 +1,162 @@
+name: Current eb9e4881 integrated release queue full proof (not for merge)
+on:
+  push:
+    branches: [dot/proof-queue-current-eb9e4881]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 48f6cab3488903851be53c1f7baabef802d2a866
+          persist-credentials: false
+      - name: Verify exact source tree, blobs and both retirement hooks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "48f6cab3488903851be53c1f7baabef802d2a866"
+          test "$(git rev-parse HEAD^{tree})" = "33d08a61b68c77196b301c28713013e53789cb62"
+          test "$(git hash-object test/ui/shell-layout.js)" = "26c8a5c7cf3ddb0accf9c3881a7edeed297546a8"
+          test "$(git ls-tree HEAD test/ui/shell-layout.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object web/static/shell-layout.js)" = "3d79bf65f89aadf709c6ac604860c4997c5c5c3c"
+          test "$(git ls-tree HEAD web/static/shell-layout.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/channel_join.go)" = "4f8650c3d091ca39d8889c57327e5573e727a3cf"
+          test "$(git ls-tree HEAD internal/tg/channel_join.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/channel_join_test.go)" = "37aace32a37cb0dd49361097f391c578eb791531"
+          test "$(git ls-tree HEAD internal/tg/channel_join_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/data.go)" = "fba45b00ffa3ca2000f7d3d153c317fc5c92c11e"
+          test "$(git ls-tree HEAD internal/tg/data.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object test/ui/audio-playback.js)" = "47922ef19eead98ba9ea633c349ff412aea8acb1"
+          test "$(git ls-tree HEAD test/ui/audio-playback.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object test/ui/run-all.sh)" = "1766767aea5b8e459a5be569813aa45cded8171a"
+          test "$(git ls-tree HEAD test/ui/run-all.sh | cut -d' ' -f1)" = "100755"
+          test "$(git hash-object web/static/app.js)" = "b316462b2370184d7bee7ca5e081695f1679de19"
+          test "$(git ls-tree HEAD web/static/app.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/forum.go)" = "855220b6061ddf1ab3119489b5d64cdb25563cfb"
+          test "$(git ls-tree HEAD internal/tg/forum.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/forum_test.go)" = "86f1459dbf88eb44eeb06298f042cc28e1b1b8d0"
+          test "$(git ls-tree HEAD internal/tg/forum_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/store/store.go)" = "f64c957eaac1af84c44f105e3c23d3ee1ad6d4e9"
+          test "$(git ls-tree HEAD internal/store/store.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/store/store_test.go)" = "5133c927a61e6cbb1e726a4b37df3b9f7a3de74e"
+          test "$(git ls-tree HEAD internal/store/store_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/manager.go)" = "77c3613e74d08eda70a05a5de144e9f438014610"
+          test "$(git ls-tree HEAD internal/tg/manager.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/scan.go)" = "20e0d941e16a7e742961de731fbe6fbfbf905e0f"
+          test "$(git ls-tree HEAD internal/tg/scan.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/scan_measure_20k_test.go)" = "7bf72b123d601007798e977db78a17ebaf3282a4"
+          test "$(git ls-tree HEAD internal/tg/scan_measure_20k_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/channel_join_refresh_test.go)" = "dd4bfd60a4df28da6480dec43b72b50e6f3b520c"
+          test "$(git ls-tree HEAD internal/tg/channel_join_refresh_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object test/ui/inline-animation-ownership.js)" = "ee4379467e5aa7cd9665fc29b72036db2fd372aa"
+          test "$(git ls-tree HEAD test/ui/inline-animation-ownership.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/reply_thread_test.go)" = "8e54f03604734c04a6dc9ba6cda14d443301b342"
+          test "$(git ls-tree HEAD internal/tg/reply_thread_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/scan_budget_test.go)" = "bb6c557538f56eafcc1c4b8a438456934643161f"
+          test "$(git ls-tree HEAD internal/tg/scan_budget_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object web/static/app.css)" = "b4d31530608c732710c77090bb07e50c59c2cc9f"
+          test "$(git hash-object internal/store/dialog_actions.go)" = "d7213aa88ee7a3f11ceae13584615a42f6756673"
+          test "$(git hash-object internal/store/reply_read.go)" = "a427d665445224b44abe36b9e29ebb0861c20e1c"
+          test "$(git hash-object internal/tg/replysource_dialog_removal_test.go)" = "888173d254dcc8fc4ff09585c0219b99f7c22070"
+          python3 - <<'PY'
+          from pathlib import Path
+          a=Path('web/static/app.js').read_text()
+          assert a.count('retireSendWaits();\n        translator?.retire?.(); retireMessageShot();\n        retireInlineAnimationMedia();')==1
+          assert a.count("const status = await api('/api/auth/logout', { method: 'POST' });\n      retireSendWaits();\n      retireInlineAnimationMedia();")==1
+          runner=Path('test/ui/run-all.sh').read_text()
+          for name in ('inline-animation-ownership.js','reply-preview.js','topic-bar.js','pin-step-ownership.js','send-wait.js','sparse-unread-floor.js'):
+              assert f'run node test/ui/{name}' in runner, name
+          assert "require('./reply-source-ownership.cjs')" in Path('test/ui/reply-preview.js').read_text()
+          PY
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Full combined Go race suite
+        run: go test -race -v ./...
+      - name: Local combined build, no artifact or publication
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=48f6cab3488903851be53c1f7baabef802d2a866" -o /tmp/uno-proof ./cmd/uno
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 48f6cab3488903851be53c1f7baabef802d2a866
+          persist-credentials: false
+      - name: Verify exact source tree, blobs and both retirement hooks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "48f6cab3488903851be53c1f7baabef802d2a866"
+          test "$(git rev-parse HEAD^{tree})" = "33d08a61b68c77196b301c28713013e53789cb62"
+          test "$(git hash-object test/ui/shell-layout.js)" = "26c8a5c7cf3ddb0accf9c3881a7edeed297546a8"
+          test "$(git ls-tree HEAD test/ui/shell-layout.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object web/static/shell-layout.js)" = "3d79bf65f89aadf709c6ac604860c4997c5c5c3c"
+          test "$(git ls-tree HEAD web/static/shell-layout.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/channel_join.go)" = "4f8650c3d091ca39d8889c57327e5573e727a3cf"
+          test "$(git ls-tree HEAD internal/tg/channel_join.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/channel_join_test.go)" = "37aace32a37cb0dd49361097f391c578eb791531"
+          test "$(git ls-tree HEAD internal/tg/channel_join_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/data.go)" = "fba45b00ffa3ca2000f7d3d153c317fc5c92c11e"
+          test "$(git ls-tree HEAD internal/tg/data.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object test/ui/audio-playback.js)" = "47922ef19eead98ba9ea633c349ff412aea8acb1"
+          test "$(git ls-tree HEAD test/ui/audio-playback.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object test/ui/run-all.sh)" = "1766767aea5b8e459a5be569813aa45cded8171a"
+          test "$(git ls-tree HEAD test/ui/run-all.sh | cut -d' ' -f1)" = "100755"
+          test "$(git hash-object web/static/app.js)" = "b316462b2370184d7bee7ca5e081695f1679de19"
+          test "$(git ls-tree HEAD web/static/app.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/forum.go)" = "855220b6061ddf1ab3119489b5d64cdb25563cfb"
+          test "$(git ls-tree HEAD internal/tg/forum.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/forum_test.go)" = "86f1459dbf88eb44eeb06298f042cc28e1b1b8d0"
+          test "$(git ls-tree HEAD internal/tg/forum_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/store/store.go)" = "f64c957eaac1af84c44f105e3c23d3ee1ad6d4e9"
+          test "$(git ls-tree HEAD internal/store/store.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/store/store_test.go)" = "5133c927a61e6cbb1e726a4b37df3b9f7a3de74e"
+          test "$(git ls-tree HEAD internal/store/store_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/manager.go)" = "77c3613e74d08eda70a05a5de144e9f438014610"
+          test "$(git ls-tree HEAD internal/tg/manager.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/scan.go)" = "20e0d941e16a7e742961de731fbe6fbfbf905e0f"
+          test "$(git ls-tree HEAD internal/tg/scan.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/scan_measure_20k_test.go)" = "7bf72b123d601007798e977db78a17ebaf3282a4"
+          test "$(git ls-tree HEAD internal/tg/scan_measure_20k_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/channel_join_refresh_test.go)" = "dd4bfd60a4df28da6480dec43b72b50e6f3b520c"
+          test "$(git ls-tree HEAD internal/tg/channel_join_refresh_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object test/ui/inline-animation-ownership.js)" = "ee4379467e5aa7cd9665fc29b72036db2fd372aa"
+          test "$(git ls-tree HEAD test/ui/inline-animation-ownership.js | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/reply_thread_test.go)" = "8e54f03604734c04a6dc9ba6cda14d443301b342"
+          test "$(git ls-tree HEAD internal/tg/reply_thread_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object internal/tg/scan_budget_test.go)" = "bb6c557538f56eafcc1c4b8a438456934643161f"
+          test "$(git ls-tree HEAD internal/tg/scan_budget_test.go | cut -d' ' -f1)" = "100644"
+          test "$(git hash-object web/static/app.css)" = "b4d31530608c732710c77090bb07e50c59c2cc9f"
+          test "$(git hash-object internal/store/dialog_actions.go)" = "d7213aa88ee7a3f11ceae13584615a42f6756673"
+          test "$(git hash-object internal/store/reply_read.go)" = "a427d665445224b44abe36b9e29ebb0861c20e1c"
+          test "$(git hash-object internal/tg/replysource_dialog_removal_test.go)" = "888173d254dcc8fc4ff09585c0219b99f7c22070"
+          python3 - <<'PY'
+          from pathlib import Path
+          a=Path('web/static/app.js').read_text()
+          assert a.count('retireSendWaits();\n        translator?.retire?.(); retireMessageShot();\n        retireInlineAnimationMedia();')==1
+          assert a.count("const status = await api('/api/auth/logout', { method: 'POST' });\n      retireSendWaits();\n      retireInlineAnimationMedia();")==1
+          runner=Path('test/ui/run-all.sh').read_text()
+          for name in ('inline-animation-ownership.js','reply-preview.js','topic-bar.js','pin-step-ownership.js','send-wait.js','sparse-unread-floor.js'):
+              assert f'run node test/ui/{name}' in runner, name
+          assert "require('./reply-source-ownership.cjs')" in Path('test/ui/reply-preview.js').read_text()
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser driver
+        run: npm ci --prefix test/ui --ignore-scripts
+      - name: All registered browser harnesses on this shard
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          SHOT_DIR: ${{ github.workspace }}/shots
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: 3
+        run: |
+          mkdir -p shots
+          bash test/ui/run-all.sh

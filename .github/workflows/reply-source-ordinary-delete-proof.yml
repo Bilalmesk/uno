@@ -1,0 +1,24 @@
+name: 807 ordinary deletion cache lifecycle probe (not for merge)
+on:
+  push:
+    branches: ['dot/proof-807-ordinary-delete']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object internal/tg/replysource.go)" = eee5792d3c20934bddb2d0b354b88e7ff3e93590
+          test "$(git hash-object internal/store/cache_refill.go)" = da6c985045470e17c084efd02b3d12ee32cb4200
+          test "$(git hash-object internal/store/mutations.go)" = c92b45379136f66c7337a4d0920791eb811aea86
+          gofmt -w internal/tg/replysource_ordinary_delete_proof_test.go
+          go test -v ./internal/tg -run '^TestProofReplySourceOrdinaryDeletion$' -count=1 -timeout=90s

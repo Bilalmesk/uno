@@ -1203,6 +1203,10 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			DC:         ph.DCID,
 		}
 		previewArea := 0
+		// The smallest size that still covers a row, for the photos Telegram
+		// returns with nothing inside a 320 box: without it, fileLocation fell
+		// back to the largest size and a row decoded the full photograph.
+		coverKind, coverArea := "", 0
 		for _, size := range ph.Sizes {
 			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
 				info.MiniThumb = stripped.Bytes
@@ -1214,12 +1218,19 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			if w*h > info.W*info.H {
 				info.W, info.H, info.ThumbType, info.Size = w, h, kind, bytes
 			}
-			// Prefer the largest preview bounded by 320px. If none
-			// exists, fileLocation uses the known full-size variant.
+			// Prefer the largest preview bounded by 320px, which is cheap and
+			// sharp enough at a row's width.
 			if w <= 320 && h <= 320 && w*h > previewArea {
 				info.PreviewType, previewArea = kind, w*h
 			}
+			if w >= rowPreviewWidth && (coverKind == "" || w*h < coverArea) {
+				coverKind, coverArea = kind, w*h
+			}
 		}
+		if info.PreviewType == "" {
+			info.PreviewType = coverKind
+		}
+		log.Printf("uno: photo sizes %s preview=%t", photoSizesSummary(ph.Sizes), info.PreviewType != "")
 		return "photo", info
 
 	case *tg.MessageMediaDocument:
@@ -1421,6 +1432,36 @@ func unsupportedMediaName(media tg.MessageMediaClass) string {
 		return "videostream"
 	}
 	return ""
+}
+
+// rowPreviewWidth is the widest a photo row draws a picture at, so a preview
+// narrower than this is a preview the row would have to upscale. It is the
+// number the fallback in the photo branch measures against.
+const rowPreviewWidth = 420
+
+// photoSizesSummary describes what Telegram offered for a photo: each size's
+// type, its dimensions and its byte count, and nothing else. No file name, no
+// file id, no chat or message identifier - the log line that carries this says
+// whether a preview exists, and must never be a place a person's photograph can
+// be identified from.
+func photoSizesSummary(sizes []tg.PhotoSizeClass) string {
+	parts := make([]string, 0, len(sizes))
+	for _, size := range sizes {
+		kind, w, h, bytes := downloadedPhotoSize(size)
+		if kind == "" {
+			// A stripped size is the inline blur, not a picture to fetch; it is
+			// named so a list that only has one is visible in the log.
+			if _, ok := size.(*tg.PhotoStrippedSize); ok {
+				parts = append(parts, "stripped")
+			}
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s:%dx%d:%d", kind, w, h, bytes))
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, ",")
 }
 
 func downloadedPhotoSize(size tg.PhotoSizeClass) (kind string, w, h int, bytes int64) {

@@ -357,12 +357,21 @@ func (m *Manager) onUserInfo(_ context.Context, e tg.Entities, update *tg.Update
 }
 
 func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
+	return m.resolveInputPeer(key, false)
+}
+
+// Only a confirmed deletion blocks writes. History and forwarding sources
+// still need the original access hash, even for a deleted private peer.
+func (m *Manager) resolveInputPeer(key string, outgoing bool) (tg.InputPeerClass, error) {
 	p, err := m.st.GetPeer(key)
 	if err != nil {
 		return nil, fmt.Errorf("unknown chat %s", key)
 	}
 	switch p.Kind {
 	case store.KindUser:
+		if outgoing && p.Deleted {
+			return nil, errors.New("cannot send to a deleted account")
+		}
 		return &tg.InputPeerUser{UserID: p.ID, AccessHash: p.AccessHash}, nil
 	case store.KindChat:
 		return &tg.InputPeerChat{ChatID: p.ID}, nil
@@ -376,13 +385,21 @@ func (m *Manager) inputPeer(key string) (tg.InputPeerClass, error) {
 // The shortcut must refer to this manager's signed-in account, never a stored
 // account from a different profile.
 func (m *Manager) messagePeer(key string) (tg.InputPeerClass, error) {
+	return m.resolveMessagePeer(key, false)
+}
+
+func (m *Manager) outgoingPeer(key string) (tg.InputPeerClass, error) {
+	return m.resolveMessagePeer(key, true)
+}
+
+func (m *Manager) resolveMessagePeer(key string, outgoing bool) (tg.InputPeerClass, error) {
 	m.mu.Lock()
 	self := m.self
 	m.mu.Unlock()
 	if self != nil && self.ID > 0 && key == fmt.Sprintf("user:%d", self.ID) {
 		return &tg.InputPeerSelf{}, nil
 	}
-	return m.inputPeer(key)
+	return m.resolveInputPeer(key, outgoing)
 }
 
 // reactionsToJSON turns Telegram's reaction counts into the shape the interface
@@ -453,7 +470,7 @@ func (m *Manager) SendReaction(ctx context.Context, peerKey string, msgID int, e
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	peer, err := m.inputPeer(peerKey)
+	peer, err := m.resolveInputPeer(peerKey, true)
 	if err != nil {
 		return err
 	}
@@ -1975,7 +1992,7 @@ func (m *Manager) SendText(ctx context.Context, peerKey string, text string, rep
 	if m.client == nil {
 		return store.Message{}, errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.messagePeer(peerKey)
+	ip, err := m.outgoingPeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}
@@ -2106,7 +2123,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 		return store.Message{}, ErrUploadOffline
 	}
 	// Saved Messages needs InputPeerSelf even before a local dialog exists.
-	ip, err := m.messagePeer(peerKey)
+	ip, err := m.outgoingPeer(peerKey)
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
@@ -2208,6 +2225,10 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 		}
 	}
 	if !canSend() {
+		return store.Message{}, ErrUploadNotSubmitted
+	}
+	// The recipient may have been deleted while the bytes were uploading.
+	if _, err := m.outgoingPeer(req.peer); err != nil {
 		return store.Message{}, ErrUploadNotSubmitted
 	}
 	// All uploader workers have returned. The final RPC is still outstanding.
@@ -2392,7 +2413,7 @@ func (m *Manager) SendTyping(ctx context.Context, peerKey string) error {
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
-	ip, err := m.inputPeer(peerKey)
+	ip, err := m.resolveInputPeer(peerKey, true)
 	if err != nil {
 		return err
 	}

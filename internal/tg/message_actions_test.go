@@ -208,3 +208,34 @@ func TestForwardNeedsActionMapping(t *testing.T) {
 	updates = append(updates, &tg.UpdateMessageID{RandomID: 44, ID: 23})
 	check(0)
 }
+
+func TestDeletedUserIsReadableButNotADestination(t *testing.T) {
+	m, f := replyFixture(t)
+	user := store.Peer{Key: "user:4", ID: 4, Kind: store.KindUser, Title: "Deleted Account", AccessHash: 99}
+	if err := m.st.UpsertPeer(user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.outgoingPeer(user.Key); err != nil {
+		t.Fatalf("title alone blocked send: %v", err)
+	}
+	user.Deleted = true
+	if _, err := m.st.MarkUserDeleted(user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.messagePeer(user.Key); err != nil {
+		t.Fatalf("history blocked: %v", err)
+	}
+	if _, err := m.outgoingPeer(user.Key); err == nil {
+		t.Fatal("deleted recipient accepted")
+	}
+	current := func() bool { return true }
+	if _, err := m.editMessage(t.Context(), f, current, user.Key, 11, "new", nil); err == nil || f.calls != 0 {
+		t.Fatalf("edit: %v, calls %d", err, f.calls)
+	}
+	if _, err := m.forwardMessages(t.Context(), f, current, "channel:7", user.Key, []int{11, 12}); err == nil || f.calls != 0 {
+		t.Fatalf("forward in: %v, calls %d", err, f.calls)
+	}
+	if _, err := m.forwardMessages(t.Context(), f, current, user.Key, "channel:7", []int{11, 12}); err != nil || f.calls != 1 {
+		t.Fatalf("forward out: %v, calls %d", err, f.calls)
+	}
+}

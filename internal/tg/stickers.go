@@ -301,7 +301,7 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 	if client == nil {
 		return store.Message{}, ErrUploadOffline
 	}
-	ip, err := m.messagePeer(peerKey)
+	ip, err := m.outgoingPeer(peerKey)
 	if err != nil {
 		return store.Message{}, err
 	}

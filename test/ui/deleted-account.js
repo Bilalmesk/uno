@@ -19,7 +19,9 @@ const puppeteer = require('puppeteer-core');
         const blank = { key: 'user:10', kind: 'user', title: '' };
         const sender = { key: 'user:11', kind: 'user', title: 'Synthetic Live Sender', photo_id: 73 };
         const group = { key: 'chat:19', kind: 'chat', title: 'Synthetic group' };
-        const people = [claimedOld, blank, sender, group];
+        const named = { key: 'user:12', kind: 'user', title: 'Deleted Account' };
+        const people = [claimedOld, blank, sender, group, named];
+        window.writes = [];
         const peers = Object.fromEntries(people.map(p => [p.key, p]));
         const msg = (peer, from, id, text, replyTo = 0) => ({
           peer_key: peer, sender_key: from, msg_id: id, text, reply_to: replyTo, ts: 1700000000 + id, out: false,
@@ -32,6 +34,10 @@ const puppeteer = require('puppeteer-core');
         ];
         window.fetch = (url, init) => {
           const p = new URL(url, location.href);
+          if (init?.method === 'POST' && /^\/api\/(send|edit|draft|upload|typing|forward)/.test(p.pathname)) {
+            window.writes.push([p.pathname, init.body]);
+            return Promise.resolve(Response.json({ messages: [{ peer_key: 'user:10', msg_id: 745 }] }));
+          }
           if (p.pathname === '/api/dialogs') return Promise.resolve(Response.json({
             dialogs: people.map(peer => ({
               peer: peer.key === sender.key && window.senderDeletedInDialog ? { ...peer, deleted: true } : peer,
@@ -70,6 +76,36 @@ const puppeteer = require('puppeteer-core');
       assert.ok(await page.$('.msg[data-id="740"] .avatar[data-deleted-avatar]'));
       assert.equal(await page.$eval('.msg[data-id="740"] .bubble', n => n.textContent.includes('Synthetic cached history')), true);
       assert.equal(await page.evaluate(() => window.avatarFixtureRequests.includes('user:9')), false);
+
+      await page.waitForFunction(() => !state.pendingHistory);
+      assert.equal(await page.$eval('.composer', el => el.getClientRects().length), 0);
+      assert.equal(await page.$('.msg[data-id="740"] [data-act="reply"]'), null);
+      assert.ok(await page.$('.msg[data-id="740"] [data-act="copy"]'));
+      const blocked = await page.evaluate(async () => {
+        startReply(740);
+        startEdit(740);
+        document.querySelector('#composer').value = 'Blocked';
+        await sendMessage();
+        await startVoice();
+        maybeSendTyping();
+        return [!!state.replyTo, !!state.editing, !!attachmentTarget(), !!textSendView(state.active), writes.length];
+      });
+      assert.deepEqual(blocked, [false, false, false, false, 0]);
+
+      // A stale destination must fail at click time. Its title alone was never evidence.
+      await page.evaluate(() => startForward(740));
+      await page.waitForSelector('[data-forward-to="user:12"]');
+      await page.evaluate(() => {
+        const button = document.querySelector('[data-forward-to="user:12"]');
+        __unoEvent('peer_deleted', { peer_key: 'user:12' });
+        button.click();
+        startForward(740);
+      });
+      assert.equal(await page.$('[data-forward-to="user:12"]'), null);
+      assert.equal(await page.evaluate(() => writes.length), 0);
+      await page.click('[data-forward-to="user:10"]');
+      assert.deepEqual(await page.evaluate(() => writes.map(([path, body]) => [path, JSON.parse(body)])),
+        [['/api/forward', { from: 'user:9', to: 'user:10', ids: [740] }]]);
 
       await page.keyboard.down('Control');
       await page.keyboard.press('k');
@@ -125,6 +161,26 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('.row[data-peer="user:11"] .row-name', n => n.textContent), expected);
       assert.equal(await page.$eval('.msg[data-id="801"] .sender', n => n.textContent), expected);
       assert.equal(await page.evaluate(() => window.unaffectedRow === document.querySelector('.msg[data-id="803"]')), true);
+      await page.evaluate(() => openPeer('user:10'));
+      await page.waitForFunction(() => !state.pendingHistory);
+      await page.focus('#composer');
+      await page.evaluate(() => {
+        writes.length = 0;
+        reviewAttachment(new File(['fixture'], 'fixture.txt'), attachmentTarget());
+      });
+      await page.waitForSelector('#attachment-review[open]');
+      await page.evaluate(async () => {
+        __unoEvent('peer_deleted', { peer_key: 'user:10' });
+        await sendAttachment();
+      });
+      assert.deepEqual(await page.evaluate(() => [
+        document.querySelector('#attachment-review').open, document.activeElement.id,
+        document.querySelector('.composer').getClientRects().length, writes.length,
+      ]), [false, 'messages', 0, 0]);
+      await page.evaluate(() => openPeer('chat:19'));
+      await page.waitForSelector('#composer', { visible: true });
+      assert.equal(await page.$eval('#composer', el => el.value), 'Synthetic unsent draft');
+      await page.evaluate(() => localStorage.removeItem(draftKey()));
       await page.close();
     }
     console.log('Deleted accounts: translated neutral identities, retained history, cached search, live update, and unchanged active/unknown peers passed.');

@@ -281,6 +281,12 @@ stop_fixture
 # whether anyone picked up, how long it ran.
 # Poll card: its own fixture, started and reaped by this shell like every other
 # one here, so the launcher's readiness receipt and reaping apply to it too.
+# A chat with more than one pin: the bar names its position and steps through
+# the pins; a chat with one pin keeps the single banner.
+start_fixture 8968 app-pins || exit 1
+run node test/ui/pinned-bar.js http://127.0.0.1:8968/#peer=channel:901
+stop_fixture
+
 # A channel post's comment count opens its discussion; a forum topic's reply
 # count is the same number and must not.
 start_fixture 8967 app-comments || exit 1

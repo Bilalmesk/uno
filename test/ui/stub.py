@@ -747,6 +747,14 @@ COMMENT_MESSAGES = [
    "peer_key": "channel:904", "sender_key": "channel:901"},
 ]
 
+# A chat that pins more than one message: the bar names a position and steps
+# through them, and every step lands on that pin's message.
+PIN_MESSAGES = [
+  {**msg(400, now - 900, "the first thing we pinned"), "peer_key": "channel:901", "sender_key": "channel:901"},
+  {**msg(700, now - 600, "the second thing we pinned"), "peer_key": "channel:901", "sender_key": "channel:901"},
+  {**msg(900, now - 300, "the newest thing we pinned"), "peer_key": "channel:901", "sender_key": "channel:901"},
+]
+
 STATS = {"typing": 0, "emoji_asked": {}}
 
 # The series view's fixtures: one series with two seasons, a hole at episode 3,
@@ -871,7 +879,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
-             'app-comments': STATE_READY,
+             'app-comments': STATE_READY, 'app-pins': STATE_READY,
              'app-long': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
@@ -936,6 +944,19 @@ class H(http.server.SimpleHTTPRequestHandler):
                 dialogs = [dict(DIALOGS[0])]
                 dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], top_message=422,
                                             order_ts=now - 5, pinned_message=PINNED_MESSAGE_ID)
+                return self._json({"dialogs": dialogs})
+            if MODE == 'app-pins':
+                # channel:901 pins three messages; user:1 pins one, so the
+                # single-pin bar keeps its old shape beside the steppable one.
+                dialogs = []
+                for row in DIALOGS:
+                    row = dict(row)
+                    key = row["peer"]["key"]
+                    if key == "channel:901":
+                        row["dialog"] = dict(row["dialog"], pinned_message=900, top_message=900, order_ts=now - 100)
+                    if key == "user:1":
+                        row["dialog"] = dict(row["dialog"], pinned_message=412)
+                    dialogs.append(row)
                 return self._json({"dialogs": dialogs})
             if MODE == 'app-unread':
                 # user:2 with a read floor at 600 and the top at 640: opening
@@ -1012,6 +1033,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(PROTECTED_MESSAGES)
             if MODE == 'app-placeholder':
                 msgs = list(PLACEHOLDER_MESSAGES)
+            if MODE == 'app-pins':
+                msgs = list(PIN_MESSAGES)
+                query = parse_qs(urlparse(self.path).query)
+                STATS.setdefault("history_asks", []).append({
+                    "peer": (query.get('peer') or [''])[0],
+                    "around": int((query.get('around') or ['0'])[0] or 0),
+                })
             if MODE == 'app-comments':
                 msgs = list(COMMENT_MESSAGES)
                 query = parse_qs(urlparse(self.path).query)
@@ -1214,6 +1242,21 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
         if p == '/api/storage/media': return self._json(CACHED_MEDIA)
+        if p == '/api/pins':
+            # Three pins in the channel, one in the private chat, and a chat
+            # with none at all - the three shapes the bar has to draw.
+            peer = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
+            STATS.setdefault("pin_asks", []).append(peer)
+            if MODE == 'app-pins' and peer == 'channel:901':
+                return self._json({"ids": [900, 700, 400], "total": 3, "complete": True})
+            # Every other chat answers with the one pin its dialog reports, so a
+            # mode that pins a single message keeps the banner it always had.
+            pinned = 0
+            for row in DIALOGS:
+                if row["peer"]["key"] == peer:
+                    pinned = row["dialog"].get("pinned_message", 0)
+            ids = [pinned] if pinned else []
+            return self._json({"ids": ids, "total": len(ids), "complete": True})
         if p == '/api/discussion':
             # The core answers where a post's comments live, or says in words
             # why there is nothing to open. Both are what the page has to show,
@@ -1289,7 +1332,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             "typing_posts": STATS["typing"],
             "partial_reads": STATS.get("partial_reads", []), "full_reads": STATS.get("full_reads", []),
             "message_requests": STATS.get("message_requests", []), "drafts": STATS.get("drafts", []),
-            "discussion_asks": STATS.get("discussion_asks", []), "history_asks": STATS.get("history_asks", [])})
+            "discussion_asks": STATS.get("discussion_asks", []), "history_asks": STATS.get("history_asks", []),
+            "pin_asks": STATS.get("pin_asks", [])})
         if p == '/api/media':
             # A real image, generated here, so <img> loads something and the
             # viewer has a photo to open.

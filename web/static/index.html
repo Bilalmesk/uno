@@ -286,8 +286,14 @@
         <div class="pinned-bar" id="pinned-bar" hidden>
           <button type="button" class="pinned-jump" id="pinned-jump" aria-label="Jump to the pinned message">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>
-            <span class="pinned-label">Pinned</span>
+            <span class="pinned-label" id="pinned-label">Pinned</span>
             <span class="pinned-preview" id="pinned-preview"></span>
+          </button>
+          <button type="button" class="icon-btn pinned-step" id="pinned-prev" aria-label="Previous pinned message" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
+          </button>
+          <button type="button" class="icon-btn pinned-step" id="pinned-next" aria-label="Next pinned message" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>
           </button>
           <button type="button" class="icon-btn pinned-unpin" id="pinned-unpin" title="Unpin" aria-label="Unpin the pinned message">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>

@@ -366,6 +366,7 @@ start_fixture 8907 || exit 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/appearance-preview.js http://127.0.0.1:8907/
 run node test/ui/gif-controls.js
+run node test/ui/inline-animation-ownership.js
 run node test/ui/audio-playback.js http://127.0.0.1:8907/
 run node test/ui/audio-scrub.js
 run node test/ui/audio-player.js
@@ -748,6 +749,11 @@ stop_fixture
 # The Storage panel names the cached media and clears it, and the confirm is the guard.
 start_fixture 8960 || exit 1
 run node test/ui/storage-clear.js http://127.0.0.1:8960/#peer=user:1
+stop_fixture
+
+# Isolated held unread refills; keep existing shard assignment unchanged.
+start_fixture 8945 app-unread || exit 1
+run node test/ui/sparse-unread-floor.js http://127.0.0.1:8945/
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

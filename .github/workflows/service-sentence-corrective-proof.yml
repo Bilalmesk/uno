@@ -1,0 +1,53 @@
+name: Service sentence corrective proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-service-sentence-fix']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual Chromium EN AR and isolated negatives
+        run: |
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8901 >/tmp/stub.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/ >/dev/null && break; sleep .2; done
+          node test/ui/service-sentences.js http://127.0.0.1:8901/
+          git restore --source=bafcf907240f73a5b2afe3fc695ca0e27a887914 web/static/app.js web/static/app.css
+          if node test/ui/service-sentences.js http://127.0.0.1:8901/ >/tmp/original.log 2>&1; then cat /tmp/original.log; exit 1; fi
+          cat /tmp/original.log
+          grep -F 'en sentence 5' /tmp/original.log
+          git restore web/static/app.js web/static/app.css
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.css')
+          s=p.read_text()
+          marker='[data-streamer] .service-identity { opacity: 0; }'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'[data-streamer] .service-identity { opacity: 1; }'))
+          PY
+          if node test/ui/service-sentences.js http://127.0.0.1:8901/ >/tmp/mask.log 2>&1; then cat /tmp/mask.log; exit 1; fi
+          cat /tmp/mask.log
+          grep -F 'en streamer mask 0' /tmp/mask.log
+          git restore web/static/app.css
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          marker='detail.targets.filter(key => canonical(key, true))'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'detail.targets.filter(key => canonical(key, true) && peerTitle(state.peers[key]))'))
+          PY
+          if node test/ui/service-sentences.js http://127.0.0.1:8901/ >/tmp/count.log 2>&1; then cat /tmp/count.log; exit 1; fi
+          cat /tmp/count.log
+          grep -F 'en sentence 7' /tmp/count.log

@@ -35,7 +35,6 @@ type ServiceInfo struct {
 	Action  string   `json:"action,omitempty"`
 	Via     string   `json:"via,omitempty"`
 	Targets []string `json:"targets,omitempty"`
-	Pinned  int64    `json:"pinned,omitempty"`
 }
 
 type MediaInfo struct {
@@ -1044,10 +1043,10 @@ func serviceInfo(a tg.MessageActionClass) *ServiceInfo {
 		}
 		return &ServiceInfo{Action: "removed", Targets: []string{key}}
 	case *tg.MessageActionPinMessage:
-		if v == nil {
-			return nil
-		}
-		return &ServiceInfo{Action: "pinned", Pinned: int64(v.MsgID)}
+		// The action names the message it pinned only through the row's reply
+		// header, which the page already has; what it cannot work out on its own
+		// is who did it, and that is the row's sender.
+		return &ServiceInfo{Action: "pinned"}
 	}
 	return nil
 }

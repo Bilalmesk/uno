@@ -375,3 +375,44 @@ func TestMessageKeepsTheForumTopicItBelongsTo(t *testing.T) {
 		t.Fatalf("Views = %d, want the copy applied", again.Views)
 	}
 }
+
+// The thread root is raw, so two states have to stay apart: a message that
+// carries none (General, or a row written before the column existed) is 0, and
+// nothing turns that 0 into a topic. A stale copy cannot move a root either.
+func TestReplyToTopIsRawAndOnlyMovesForward(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// A message with no thread root: 0, and it stays 0 - not the forum's General
+	// topic, which has no id of its own either but means something else.
+	if err := st.UpsertMessage(Message{PeerKey: "group:1", MsgID: 60, SenderKey: "group:1", TS: 100, Text: "plain"}); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := st.GetMessage("group:1", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.ReplyToTop != 0 {
+		t.Fatalf("a message with no thread root = %d, want 0", plain.ReplyToTop)
+	}
+	// A later copy that names a root is the newer fact.
+	if err := st.UpsertMessage(Message{PeerKey: "group:1", MsgID: 60, SenderKey: "group:1", TS: 100,
+		Text: "plain", EditTS: 200, ReplyToTop: 40}); err != nil {
+		t.Fatal(err)
+	}
+	// A stale copy - an older edit timestamp - that names a different root is
+	// not, so it cannot move the thread a message is in.
+	if err := st.UpsertMessage(Message{PeerKey: "group:1", MsgID: 60, SenderKey: "group:1", TS: 100,
+		Text: "plain", EditTS: 100, ReplyToTop: 99}); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := st.GetMessage("group:1", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.ReplyToTop != 40 {
+		t.Fatalf("thread root = %d after a stale copy naming 99, want the newer 40", moved.ReplyToTop)
+	}
+}

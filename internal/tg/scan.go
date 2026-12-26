@@ -23,7 +23,12 @@ const scanPageSize = 100
 
 // scanPace is the gap between pages. Telegram's own clients do not fire history
 // reads back to back, and neither does this one.
-const scanPace = 250 * time.Millisecond
+//
+// It is a variable for one reason: the CI budget test removes it to measure what
+// a 20,000-message scan costs, rather than measuring 200 pages of deliberate
+// waiting that no change to this code can shorten. Nothing outside a test writes
+// it.
+var scanPace = 250 * time.Millisecond
 
 // ErrVaultScanRetired reports that the account connection which admitted the scan changed.
 var ErrVaultScanRetired = errors.New("The account connection changed during this Vault scan. Start a new scan when signed in.")
@@ -93,14 +98,26 @@ type vaultHistoryFetch func(ctx context.Context, offsetID, minID int) ([]tg.Mess
 // The watermark is what makes a big channel usable: a 20,000-message channel is
 // read once, and opening it again asks only for what is newer.
 //
-// Two records move at different times, and the difference is the point. The
-// watermark has one writer, store.FinishVaultScan, called once after the loop
-// ends: a scan that stops on its deadline moves no watermark at all, so nothing
-// it did is claimed as finished. What a stopped scan keeps is the resume cursor,
-// saved per page under vault-scan-cursor:<peer>, which is the page it stopped
-// on; the next scan continues from there. A crash or a deadline therefore
-// repeats at most the page it was on, and a finished scan clears the cursor in
-// the same write that moves the watermark.
+// Two records move at different times, and the difference is the point.
+//
+// The watermark is written once, by store.FinishVaultScan, and only when the
+// loop has read the channel back to its beginning: it records the highest id the
+// scan sequence saw, adds the rows this run parsed to the channel's total, and
+// marks the channel complete.
+// A scan that stops on its deadline or an error never calls it, so it writes no
+// watermark and claims no rows; what it read is not lost either, because the
+// next scan carries it forward (below).
+//
+// The resume cursor is the record that moves while a scan runs: after every page
+// the loop rewrites vault-scan-cursor:<peer> with offset:minID:newest, which is
+// the page it stopped on and the highest id it has seen. The next scan starts
+// from that offset and takes its newest into the watermark it eventually writes,
+// so a run that was cut short is finished by the next one rather than repeated.
+// A crash or a deadline therefore repeats at most the page it was on.
+//
+// A finished scan clears the cursor in the same write that moves the watermark,
+// so a crash between the two cannot leave a cursor under a watermark that has
+// already moved past it.
 func (m *Manager) ScanChannel(ctx context.Context, peerKey string, progress func(scanned int)) (int, error) {
 	return m.scanChannel(ctx, peerKey, m.vaultHistoryFetcher, progress)
 }

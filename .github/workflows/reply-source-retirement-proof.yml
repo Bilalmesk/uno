@@ -1,0 +1,36 @@
+name: 803 reply-source synthetic retirement proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-803-reply-retirement']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object web/static/app.js)" = bd814b05b08cca84a49c73607b9049b699591c02
+          python3 test/ui/stub.py 8901 app >/tmp/stub.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/ >/dev/null && break; sleep .2; done
+          node test/ui/reply-source-retirement-proof.js
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -v ./internal/tg -run '^TestProofReplySourceHiddenOriginal$' -count=1

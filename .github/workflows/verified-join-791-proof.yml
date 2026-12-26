@@ -1,0 +1,38 @@
+name: Exact 791 verified join latency and retirement proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-791-verified-join']
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact targeted race checks, blocking refresh mutation, restore
+        run: |
+          set -euo pipefail
+          for f in internal/tg/channel_join.go internal/tg/channel_join_refresh_test.go internal/tg/channel_join_test.go internal/tg/data.go; do
+            test "$(git hash-object "$f")" = "$(git rev-parse "0a55f7f9b1e3bc176b44250eb890db8d213954ad:$f")"
+          done
+          go test -race ./internal/tg -run '^(TestVerifiedJoinBeforeDialogRefresh|TestPublicChannelJoinPendingIsExactAndNotReplayed|TestPublicChannelJoinEvidence)$' -count=1 -timeout=90s -v
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/tg/channel_join.go')
+          s=p.read_text()
+          marker='go m.refreshJoinedChannel(run, session, peerKey, target, snapshot)\n\treturn channelJoined, nil'
+          assert s.count(marker)==1
+          p.write_text(s.replace(marker,'go m.refreshJoinedChannel(run, session, peerKey, target, snapshot)\n\tm.background.Wait()\n\treturn channelJoined, nil'))
+          PY
+          if go test ./internal/tg -run '^TestVerifiedJoinBeforeDialogRefresh/current$' -count=1 -timeout=30s -v >/tmp/join-red.log 2>&1; then cat /tmp/join-red.log; exit 1; fi
+          cat /tmp/join-red.log
+          grep -F 'membership confirmation waited for the dialog read' /tmp/join-red.log
+          git checkout 0a55f7f9b1e3bc176b44250eb890db8d213954ad -- internal/tg/channel_join.go
+          go test ./internal/tg -run '^TestVerifiedJoinBeforeDialogRefresh$' -count=1 -timeout=60s -v

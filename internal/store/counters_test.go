@@ -108,3 +108,56 @@ func TestMessageCountersSurvivePartialCopies(t *testing.T) {
 		}
 	}
 }
+
+// The comments flag says what kind of count Replies holds, so it has to travel
+// with the count: it survives a copy that carries no counter, and a copy that
+// carries a counter decides it.
+func TestMessageCommentsFlagFollowsTheCount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "comments.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	m := Message{PeerKey: "channel:10", MsgID: 42, SenderKey: "channel:10", Text: "post"}
+	if err := st.UpsertMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.GetMessage("channel:10", 42); err != nil || got.Comments {
+		t.Fatalf("a post with no counter reports comments: %+v, %v", got, err)
+	}
+
+	m.Replies, m.Comments = 7, true
+	if err := st.UpsertMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetMessage("channel:10", 42)
+	if err != nil || got.Replies != 7 || !got.Comments {
+		t.Fatalf("comments flag stored: %+v, %v", got, err)
+	}
+
+	// A copy with no counter keeps both, so a bare edit cannot turn a post's
+	// comments into a forum topic's replies.
+	bare := got
+	bare.Text = "post, edited"
+	bare.EditTS = 10
+	bare.Replies, bare.Comments = 0, false
+	if err := st.UpsertMessage(bare); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.GetMessage("channel:10", 42)
+	if err != nil || got.Replies != 7 || !got.Comments {
+		t.Fatalf("a copy without a counter dropped the flag: %+v, %v", got, err)
+	}
+
+	// A copy that does carry a counter says what it is, so the same chat can
+	// hold a forum topic whose replies are not comments.
+	got.Replies, got.Comments = 9, false
+	if err := st.UpsertMessage(got); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := st.GetMessage("channel:10", 42); err != nil || fresh.Replies != 9 || fresh.Comments {
+		t.Fatalf("a counted copy did not clear the flag: %+v, %v", fresh, err)
+	}
+}

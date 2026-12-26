@@ -281,6 +281,12 @@ stop_fixture
 # whether anyone picked up, how long it ran.
 # Poll card: its own fixture, started and reaped by this shell like every other
 # one here, so the launcher's readiness receipt and reaping apply to it too.
+# A channel post's comment count opens its discussion; a forum topic's reply
+# count is the same number and must not.
+start_fixture 8967 app-comments || exit 1
+run node test/ui/channel-comments.js http://127.0.0.1:8967/#peer=channel:901
+stop_fixture
+
 start_fixture 8946 app-polls || exit 1
 run node test/ui/poll-card.js http://127.0.0.1:8946/#peer=user:1
 stop_fixture

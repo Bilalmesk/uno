@@ -2067,10 +2067,11 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* message actions, formatting and quotes */
 .bubble { position: relative; }
 /* The message's own control. It is one pill clipped onto the bubble's top edge
-   at the corner that bubble belongs to, not a toolbar parked over the text:
-   the four actions a reader uses while reading (react, reply, forward, copy)
-   are one press, and the rarer ones live in the sheet the ellipsis opens, so
-   nothing is lost and the row is not six buttons wide. */
+   at the corner that bubble belongs to, not a toolbar parked over the text: it
+   carries the one action a reader takes while reading (reply) and the door to
+   everything else, which lives in the sheet the ellipsis opens. Two buttons at
+   30px are a target a thumb hits; the rest are one press further in, so nothing
+   is lost and the row is not six buttons wide. */
 .msg-actions { /* Two actions make a taller pill, so it starts one step higher: its
    bottom edge still sits inside the bubble, and stops short of the first line of
    text rather than over it. */
@@ -2143,6 +2144,16 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .bubble .meta .edited { margin-inline-end: 5px; font-size: 10.5px; font-style: italic; }
 /* Channel post counters sit beside the time, quieter than it. */
 .bubble .meta .msg-views, .bubble .meta .msg-comments { margin-inline-end: 6px; font-size: 10.5px; }
+/* The comment count is a door, drawn as the text it replaced: no box, no fill,
+   and the underline only on hover so a post does not look like a link field. */
+.bubble .meta button.msg-comments {
+  font: inherit; font-size: 10.5px; padding: 0; margin-inline-end: 6px;
+  background: none; border: 0; color: inherit; cursor: pointer;
+  border-radius: 4px;
+}
+.bubble .meta button.msg-comments:hover { text-decoration: underline; }
+.bubble .meta button.msg-comments:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bubble .meta button.msg-comments:disabled { opacity: .55; cursor: default; }
 
 /* read ticks */
 .tick { margin-inline-end: 5px; letter-spacing: -1px; color: inherit; }

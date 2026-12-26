@@ -124,6 +124,12 @@ type Message struct {
 	// counter cannot erase what an earlier copy knew.
 	Views   int `json:"views,omitempty"`
 	Replies int `json:"replies,omitempty"`
+	// Comments marks the Replies count as a channel post's comments rather
+	// than a forum topic's replies. The two counts look identical and mean
+	// different things: one opens a discussion group, the other a thread in
+	// this chat, and a button that cannot tell them apart opens the wrong
+	// thing. False when Telegram did not say.
+	Comments bool `json:"comments,omitempty"`
 	// Forwards is how many times Telegram has counted this message forwarded,
 	// and FwdDate is when the post this one forwards was published - the
 	// header's own date, not the date this copy arrived. Both are only shown
@@ -596,6 +602,12 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	// A flag rather than a count, so it defaults to "Telegram did not say" and
+	// an older cache reads as a post whose comments are unknown.
+	if err := ensureColumn(db, "messages", "comments", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	st := &Store{db: db}
 	if err := st.foldSearchIndex(); err != nil {
 		db.Close()
@@ -1058,8 +1070,8 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 		m.ForwardName = ""
 	}
 	_, err = tx.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, forwards, fwd_date, noforwards, edit_history, prev_text, prev_ts)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, comments, forwards, fwd_date, noforwards, edit_history, prev_text, prev_ts)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -1104,6 +1116,9 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Delayed history can also carry fewer views than a live update.
   views = MAX(messages.views, excluded.views),
   replies = CASE WHEN excluded.replies > 0 THEN excluded.replies ELSE messages.replies END,
+  -- The flag follows the count it describes: a copy that carries a count says
+  -- what kind of count it is, and a copy that carries none leaves both alone.
+  comments = CASE WHEN excluded.replies > 0 THEN excluded.comments ELSE messages.comments END,
   -- A forward count is a server counter like views: it only grows. The
   -- forwarded post's own date is learned once and kept.
   forwards = MAX(messages.forwards, excluded.forwards),
@@ -1129,7 +1144,7 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   prev_text = excluded.prev_text,
   prev_ts = excluded.prev_ts
 `,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, m.Forwards, m.FwdDate, m.Noforwards, m.EditHistory, m.PrevText, m.PrevTS)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, boolInt(m.Comments), m.Forwards, m.FwdDate, m.Noforwards, m.EditHistory, m.PrevText, m.PrevTS)
 	if err != nil {
 		return false, err
 	}
@@ -1194,7 +1209,7 @@ WHERE peer_key = ? AND msg_id = ?`, m.DeletedAt, m.PeerKey, m.MsgID); err != nil
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, edit_history, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, forwards, fwd_date, noforwards, auto_delete, hidden`
+    views, replies, comments, forwards, fwd_date, noforwards, auto_delete, hidden`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -1272,7 +1287,8 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var protection Protection
 		var autoDelete int
 		var hidden int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden); err != nil {
+		var comments int
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
@@ -1280,6 +1296,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		m.Noforwards = protection
 		m.AutoDelete = autoDelete == 1
 		m.Hidden = hidden == 1
+		m.Comments = comments == 1
 		m.StampPhotoRevision()
 		out = append(out, m)
 	}
@@ -1294,16 +1311,18 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var protection Protection
 	var autoDelete int
 	var hidden int
+	var comments int
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden)
+		&m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden)
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.Noforwards = protection
 	m.AutoDelete = autoDelete == 1
 	m.Hidden = hidden == 1
+	m.Comments = comments == 1
 	m.StampPhotoRevision()
 	return m, err
 }

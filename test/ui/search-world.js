@@ -536,6 +536,75 @@ const puppeteer = require('puppeteer-core');
       `after a switch the new account's own wait had no countdown: ${JSON.stringify(switched)}`);
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
+    // An installed window can only reach the core through scoped IPC. An
+    // HTTP-only stub would let an accidental relative fetch pass unnoticed.
+    const desktop = await browser.newPage();
+    await desktop.evaluateOnNewDocument(() => {
+      const scope = 'a'.repeat(32);
+      window.remote = [];
+      window.direct = [];
+      const fetchPage = window.fetch;
+      window.fetch = (path, options) => {
+        if (String(path).startsWith('/api/search/')) {
+          direct.push(path);
+          return Promise.reject(new Error('No core on the packaged page origin'));
+        }
+        return fetchPage(path, options);
+      };
+      window.ipc = { postMessage(raw) {
+        const req = JSON.parse(raw);
+        const url = new URL(req.path, location.href);
+        const reply = (body, status = 200) => queueMicrotask(() =>
+          window.__unoReply(req.id, status, body, req.account_scope));
+        if (url.pathname === '/api/accounts/bootstrap') return reply({
+          active: 'primary', scope, profiles: [{ id: 'primary', label: 'Test' }],
+        });
+        if (url.pathname === '/api/state') return reply({ state: 'ready', self: { id: 90 }, configured: true });
+        if (url.pathname === '/api/dialogs') return reply({ dialogs: [] });
+        if (!url.pathname.startsWith('/api/search/')) return reply({});
+        remote.push([url.pathname, req.method, req.account_scope, url.searchParams.get('q')]);
+        if (url.searchParams.get('q') === 'wait') return reply({ retry_after: 60 }, 429);
+        if (url.searchParams.get('q') === 'held') { window.held = reply; return; }
+        if (url.pathname === '/api/search/public') return reply({
+          results: [{ kind: 'channel', id: 17, title: 'Desktop result', username: 'test_channel' }],
+        });
+        reply({ hits: [{ peer_key: 'user:9', msg_id: 45, text: 'Desktop hit' }] });
+      } };
+    });
+    await desktop.goto(TARGET.split('#')[0], { waitUntil: 'domcontentloaded' });
+    await desktop.waitForFunction(() => state.status?.state === 'ready');
+    const native = await desktop.evaluate(async () => {
+      openSearch();
+      setSearchScope('public');
+      beginWorldSearch('public & more');
+      await runWorldSearch();
+      const directory = state.worldSnapshot.results[0]?.id;
+      beginWorldSearch('held');
+      const sent = runWorldSearch();
+      beginWorldSearch('new');
+      window.held?.({ results: [{ kind: 'user', id: 22, title: 'Stale' }] });
+      await sent;
+      const stale = state.worldSnapshot.results.length;
+      beginWorldSearch('wait');
+      await runWorldSearch();
+      await runWorldSearch();
+      const wait = state.worldSnapshot.wait;
+      setSearchScope('everywhere');
+      beginEverywhereSearch('message');
+      await runEverywhereSearch();
+      const hit = state.everywhereSnapshot.hits[0]?.msg_id;
+      beginEverywhereSearch('wait');
+      await runEverywhereSearch();
+      await runEverywhereSearch();
+      return { directory, hit, stale, wait, otherWait: state.everywhereSnapshot.wait, remote, direct };
+    });
+    assert.deepEqual(native.direct, [], 'no desktop search used a direct fetch');
+    assert.deepEqual(native.remote, [
+      ...['public & more', 'held', 'wait'].map(q => ['/api/search/public', 'GET', 'a'.repeat(32), q]),
+      ...['message', 'wait'].map(q => ['/api/search/everywhere', 'GET', 'a'.repeat(32), q]),
+    ]);
+    assert.deepEqual([native.directory, native.hit, native.stale, native.wait, native.otherWait], [17, 45, 0, 60, 60]);
+    await desktop.close();
     console.log('PASS search world: local typing never asks Telegram, the groups stay apart, ' +
       'a cut list says it was cut, an empty answer says nothing matched, a rate limit shows its number, ' +
       'and a reassigned username is refused.');

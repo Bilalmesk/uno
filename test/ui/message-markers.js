@@ -18,7 +18,9 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
-// row or bubble marker -> what its content has to contain for it to be right
+// marker -> the content it stands for -> the element that carries the marker.
+// The third column is the part that matters: a marker asserted on the wrong
+// element is the same fault as the drift it is meant to catch.
 const BUBBLE_MARKERS = [
   ['kept-deletion', '.deleted-mark', '.msg'],
   ['has-quote', '.quote', '.bubble'],
@@ -28,7 +30,11 @@ const BUBBLE_MARKERS = [
   ['has-preview', '.page-preview:not(.page-pending):not(.page-sole)', '.bubble'],
   ['has-document', '.file[data-document]', '.bubble'],
   ['has-photo', '.shot', '.bubble'],
-  ['has-wide', '.audio-surface, .quote, .poll-card', '.bubble'],
+  // has-wide lives on the row for a quote and on the bubble for an audio
+  // surface or a poll card: the same marker, written in two places, so it is
+  // asserted in both. One entry for both would assert it where it is not.
+  ['has-wide', '.quote', '.msg'],
+  ['has-wide', '.audio-surface, .poll-card', '.bubble'],
 ];
 
 (async () => {

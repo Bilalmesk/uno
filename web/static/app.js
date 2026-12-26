@@ -231,7 +231,6 @@ const AR = {
   // that is what is printed on the keyboard; only the sentences are translated.
   'Keyboard shortcuts': 'اختصارات لوحة المفاتيح',
   'Send key': 'مفتاح الإرسال',
-  'Choose how Enter works in the message composer on this device.': 'اختر طريقة عمل Enter في محرر الرسائل على هذا الجهاز.',
   'Enter sends': 'Enter للإرسال',
   'Ctrl+Enter sends': 'Ctrl+Enter للإرسال',
   'Send (Ctrl+Enter)': 'إرسال (Ctrl+Enter)',

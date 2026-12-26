@@ -20,7 +20,7 @@ jobs:
           set -euo pipefail
           node --check web/static/app.js
           node test/ui/settings-shortcuts.js
-          git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js web/static/index.html
+          git checkout 76555100d6bd477cabcf16acaac801e892cb6839 -- web/static/app.js web/static/index.html web/static/app.css
           if node test/ui/settings-shortcuts.js >/tmp/send-key-red.log 2>&1; then cat /tmp/send-key-red.log; exit 1; fi
           cat /tmp/send-key-red.log
           grep -F 'FAIL default Ctrl+Enter does not send' /tmp/send-key-red.log

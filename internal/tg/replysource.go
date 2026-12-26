@@ -110,15 +110,20 @@ func (m *Manager) replySource(ctx context.Context, api replySourceRPC, current f
 	if found == nil {
 		return store.ReplyPreview{}, ErrReplySourceGone
 	}
-	m.absorbEntities(users, chats)
 	// Storing it is what makes the answer cheap next time: the row is the same
 	// row an arrival writes, so the page's own preview read finds it - written
 	// the way every other server answer is, under the refill generation it was
 	// asked in. A row removed since then is skipped, and the answer is that the
 	// message is gone.
-	cached := m.messageForCache(key, found)
 	applied, err := m.st.ApplyRefillIfCurrent(epoch, func(write func(store.Message) error) error {
-		return write(cached)
+		if !current() {
+			return ErrReplySourceOffline
+		}
+		m.absorbEntities(users, chats)
+		if !current() {
+			return ErrReplySourceOffline
+		}
+		return write(m.messageForCache(key, found))
 	})
 	if err != nil {
 		return store.ReplyPreview{}, err
@@ -130,12 +135,18 @@ func (m *Manager) replySource(ctx context.Context, api replySourceRPC, current f
 	// previews read it - not the message that was fetched. A hide, a timer that
 	// removed the row, or a newer edit that arrived while this request was in
 	// flight is the newer fact, and the quote answers with what is there now.
+	if !current() {
+		return store.ReplyPreview{}, ErrReplySourceOffline
+	}
 	preview, ok, err := m.st.ReplyPreviewOf(ctx, key, id)
 	if err != nil {
 		return store.ReplyPreview{}, err
 	}
 	if !ok {
 		return store.ReplyPreview{}, ErrReplySourceGone
+	}
+	if !current() {
+		return store.ReplyPreview{}, ErrReplySourceOffline
 	}
 	return preview, nil
 }

@@ -10477,7 +10477,7 @@ function quoteHTML(m) {
     // core sent its name and first line with the page, so the quote prints them
     // now: pressing it is a way back to the message, never the thing that makes
     // the quote readable.
-    const preview = state.replies?.[replyScope(m.peer_key)]?.[m.reply_to];
+    const preview = quoteSourceBlocked(m.peer_key, m.reply_to) ? null : state.replies?.[replyScope(m.peer_key)]?.[m.reply_to];
     if (preview) {
       const who = preview.out ? t('You') : (preview.name || t('Reply'));
       const line = preview.text || preview.kind || '';
@@ -10633,70 +10633,146 @@ async function openComments(row, button) {
 // that did not answer, and a page that is still on screen does not ask the same
 // question over and over. The asks are keyed by the account, the chat and the
 // load they belong to, so a key cannot outlive the page that made it.
-let quoteSourceAsks = { key: '', ids: new Map() };
+const QUOTE_SOURCE_LIMIT = 4;
+let quoteSourceInFlight = 0;
+let quoteSourceAsks = null;
 
 function quoteSourceKey(peer) {
-  return `${replyScope(peer)}|${state.chatLoad}`;
+  return JSON.stringify([signedInAccount(), chatMenuScope(), peer, state.chatLoad]);
+}
+
+function quoteSourceVisit(peer = state.active) {
+  if (!peer || peer !== state.active || !signedInAccount() || !chatMenuScope() ||
+      accountView.changing || state.status?.state !== 'ready') return null;
+  const key = quoteSourceKey(peer);
+  if (quoteSourceAsks?.key !== key) {
+    quoteSourceAsks = { key, peer, ids: new Map(), deleted: new Set(), hidden: new Set() };
+  }
+  return quoteSourceAsks;
+}
+
+function quoteSourceCurrent(view) {
+  return view === quoteSourceAsks && view.peer === state.active && !accountView.changing &&
+    state.status?.state === 'ready' && quoteSourceKey(view.peer) === view.key;
+}
+
+function quoteSourceBlocked(peer, id) {
+  return hiddenIdentity({peer_key: peer, msg_id: id}) ||
+    state.hiddenTimedServices.has(`${peer}/${id}`) ||
+    (quoteSourceAsks && quoteSourceCurrent(quoteSourceAsks) && quoteSourceAsks.peer === peer &&
+      (quoteSourceAsks.deleted.has(id) || quoteSourceAsks.hidden.has(id)));
+}
+
+// The accepted source changes independently of its quote. Retire an ask at
+// that moment, before merging a new page or removing an old source row.
+function retireQuoteSource(peer, id, deleted = false, clear = true, hidden = null) {
+  const view = quoteSourceVisit(peer);
+  if (!view || !telegramCursor(id)) return;
+  if (deleted) view.deleted.add(id);
+  if (hidden === true) view.hidden.add(id);
+  else if (hidden === false) view.hidden.delete(id);
+  const entry = view.ids.get(id);
+  if (entry) {
+    entry.revision++;
+    entry.attempts = 0;
+    entry.retryAt = 0;
+    entry.done = false;
+  }
+  if (clear) {
+    const key = replyScope(peer), bucket = state.replies?.[key];
+    if (bucket && Object.hasOwn(bucket, id)) {
+      const next = {...bucket};
+      delete next[id];
+      state.replies = {...state.replies, [key]: next};
+    }
+  }
+}
+
+// Repaint just the quote fields; an edit must not reload the surrounding
+// video, replace the focusable button, or move the history window.
+function refreshQuoteSourceRows(peer, id) {
+  if (peer !== state.active) return;
+  const targets = document.querySelectorAll(`#messages .quote[data-quote="${id}"]`);
+  for (const quote of targets) {
+    const row = quote.closest('.msg');
+    const message = state.messages.find(m => m.peer_key === peer && m.msg_id === Number(row?.dataset.id));
+    if (!message || message.reply_to !== id) continue;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = quoteHTML(message);
+    const fresh = tpl.content.firstElementChild;
+    if (!fresh) continue;
+    quote.replaceChildren(...fresh.childNodes);
+    if (fresh.dataset.preview) quote.dataset.preview = fresh.dataset.preview;
+    else delete quote.dataset.preview;
+  }
+  if (targets.length) queueQuoteSources();
 }
 
 function queueQuoteSources() {
-  const box = $('#messages');
-  if (!box || !state.active || accountView.changing) return;
-  const peer = state.active;
-  const key = quoteSourceKey(peer);
-  if (quoteSourceAsks.key !== key) quoteSourceAsks = { key, ids: new Map() };
+  const box = $('#messages'), view = quoteSourceVisit();
+  if (!box || !view) return;
+  const pending = new Set();
   for (const quote of box.querySelectorAll('.quote[data-preview="pending"]')) {
     const id = Number(quote.dataset.quote);
-    if (!Number.isSafeInteger(id) || id <= 0) continue;
-    const attempts = quoteSourceAsks.ids.get(id) || 0;
-    // Two tries at most: one for the ask, one for a reply that failed in a way
-    // worth trying again. A quote that still has nothing keeps its neutral row.
-    if (attempts >= 2) continue;
-    quoteSourceAsks.ids.set(id, attempts + 1);
-    void fetchQuoteSource(peer, id);
+    if (telegramCursor(id)) pending.add(id);
+  }
+  // The view is finite even when a long chat is scrolled. Keep the owners
+  // of live requests and currently visible targets; the preview cache itself
+  // handles a successful redraw, and a newly visited window may ask again.
+  const wanted = new Set(), loaded = new Set();
+  for (const m of state.messages) {
+    if (m.peer_key !== view.peer) continue;
+    if (m.reply_to) wanted.add(m.reply_to);
+    loaded.add(m.msg_id);
+  }
+  for (const [id, entry] of view.ids) {
+    if (!entry.busy && !pending.has(id) && !wanted.has(id)) view.ids.delete(id);
+  }
+  for (const id of pending) {
+    if (quoteSourceInFlight >= QUOTE_SOURCE_LIMIT) break;
+    if (quoteSourceBlocked(view.peer, id) || loaded.has(id)) continue;
+    let entry = view.ids.get(id);
+    if (!entry) {
+      entry = { revision: 0, attempts: 0, retryAt: 0, busy: false, done: false };
+      view.ids.set(id, entry);
+    }
+    if (entry.busy || entry.done || entry.attempts >= 2 || entry.retryAt > Date.now()) continue;
+    entry.busy = true;
+    entry.attempts++;
+    quoteSourceInFlight++;
+    void fetchQuoteSource(view, id, entry);
   }
 }
 
-async function fetchQuoteSource(peer, id) {
-  const load = state.chatLoad, scope = chatMenuScope();
-  const live = () => state.active === peer && state.chatLoad === load && chatMenuScope() === scope &&
-    !accountView.changing;
-  let preview = null;
+async function fetchQuoteSource(view, id, entry) {
+  const revision = entry.revision;
+  const current = () => quoteSourceCurrent(view) && view.ids.get(id) === entry &&
+    entry.revision === revision && !quoteSourceBlocked(view.peer, id) &&
+    state.messages.some(m => m.peer_key === view.peer && m.reply_to === id) &&
+    !state.messages.some(m => m.peer_key === view.peer && m.msg_id === id);
   try {
-    preview = await api(`/api/reply-source?peer=${encodeURIComponent(peer)}&id=${id}`);
-  } catch (_) {
-    // A quote that could not be read is asked once more, later, while this page
-    // is still the one on screen. The row stays neutral meanwhile.
-    if (!live()) return;
-    const key = quoteSourceKey(peer);
-    setTimeout(() => {
-      if (quoteSourceAsks.key === key && quoteSourceKey(peer) === key) queueQuoteSources();
-    }, 1500);
-    return;
-  }
-  if (!preview || !live()) return;
-  // The answer is admitted exactly the way a page's own answers are: a message
-  // hidden on this device refuses it, and what is drawn is what the admission
-  // kept - never the raw reply, which is how a held answer used to paint a line
-  // back onto a row the hide had just emptied.
-  const key = replyScope(peer);
-  mergeReplyPreviews(key, { [id]: preview });
-  paintQuoteSource(peer, id, state.replies?.[key]?.[id]);
-}
-
-function paintQuoteSource(peer, id, admitted) {
-  if (!admitted) return;
-  // A message that has arrived since the ask is the page's to draw: its own
-  // answer is the newer fact, and a held one must not overwrite it.
-  if ((state.messages || []).some((m) => m.msg_id === id && m.peer_key === peer)) return;
-  const who = admitted.out ? t('You') : (admitted.name || t('Reply'));
-  const line = admitted.text || admitted.kind || '';
-  for (const quote of document.querySelectorAll(`#messages .quote[data-quote="${id}"][data-preview="pending"]`)) {
-    const name = quote.querySelector('.quote-name');
-    const text = quote.querySelector('.quote-text');
-    if (name) name.textContent = who;
-    if (text) text.textContent = clipText(line, 120);
-    delete quote.dataset.preview;
+    const preview = await api(`/api/reply-source?peer=${encodeURIComponent(view.peer)}&id=${id}`);
+    if (!current()) return;
+    entry.done = true;
+    if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return;
+    const key = replyScope(view.peer);
+    mergeReplyPreviews(key, { [id]: preview });
+    if (current()) refreshQuoteSourceRows(view.peer, id);
+  } catch (err) {
+    if (!current()) return;
+    // A known refusal/gone response is final for this visit. A network or
+    // temporary server failure gets one delayed retry, never a redraw race.
+    const status = err?.status;
+    if (entry.attempts < 2 && (!status || status === 408 || status >= 500)) {
+      entry.retryAt = Date.now() + 1500;
+      setTimeout(() => { if (current()) queueQuoteSources(); }, 1550);
+    } else {
+      entry.done = true;
+    }
+  } finally {
+    entry.busy = false;
+    quoteSourceInFlight--;
+    queueQuoteSources();
   }
 }
 
@@ -10957,6 +11033,7 @@ async function hideMessage(message, hidden) {
         state.replies = { ...state.replies, [scopeKey]: next };
       }
     }
+    retireQuoteSource(peer, message.msg_id, false, true, hidden);
     if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
     renderMessages();
     toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
@@ -11505,6 +11582,7 @@ function appendDOM(msgs) {
   // Only trim while the reader is at the bottom: dropping rows above them
   // would move what they are reading.
   if (atBottom) trimTop(box);
+  queueQuoteSources();
   return true;
 }
 
@@ -11565,6 +11643,7 @@ function appendWindow(from, to) {
   state.memTo = to;
   box.appendChild(nodesFromHTML(html));
   trimTop(box);
+  queueQuoteSources();
 }
 
 // prependWindow draws state.messages[from, to) above the window. The bubble
@@ -11603,6 +11682,7 @@ function prependWindow(from, to) {
   paintMessageListState();
   paintOlderHistoryControl();
   restoreMessageAnchor(box, anchors);
+  queueQuoteSources();
 }
 
 // If the date, sender, ordering key and unread contribution are unchanged,
@@ -12163,6 +12243,7 @@ function mergeReplyPreviews(key, replies, covered = null, hiddenOnPage = null) {
     // A page produced before a local hide still carries the line that was
     // hidden. The hide is the newer fact, so the older answer is refused.
     if (hidden && hidden.has(Number(id))) continue;
+    if (key === replyScope(state.active) && quoteSourceBlocked(state.active, Number(id))) continue;
     // The page itself can say a message is hidden - the core marks the row and
     // may still send the line it used to print. A hidden message has no line to
     // print, so the answer that came with the row is refused like any other.
@@ -12207,11 +12288,21 @@ function applyPageReplies(key, data) {
   if (!key || key !== state.active) return false;
   const hiddenOnPage = new Set();
   for (const m of data.messages || []) {
-    if (m?.peer_key === key && m.hidden === true) hiddenOnPage.add(m.msg_id);
+    if (m?.peer_key !== key) continue;
+    if (m.hidden === true) hiddenOnPage.add(m.msg_id);
+    // An actual source row supersedes an earlier asynchronous preview.
+    if (m.hidden === true || quoteSourceAsks?.hidden.has(m.msg_id) ||
+        quoteSourceAsks?.ids.has(m.msg_id) || state.replies?.[replyScope(key)]?.[m.msg_id]) {
+      retireQuoteSource(key, m.msg_id, false, m.hidden !== true, m.hidden === true);
+    }
   }
   // A lookup that failed is not an answer: absence from it must not clear a
   // quote the reader can still see.
   const replies = data.replies ?? null;
+  // A page containing a newer answer supersedes a response started earlier.
+  for (const id of Object.keys(replies || {})) {
+    if (quoteSourceAsks?.ids.has(Number(id))) retireQuoteSource(key, Number(id), false, false);
+  }
   return mergeReplyPreviews(replyScope(key), replies, replies ? coveredReplyTargets(data.messages) : null, hiddenOnPage);
 }
 
@@ -17438,7 +17529,9 @@ function handleEvent(name, payload) {
       const edited = name === 'service_updated' || payload.edited === true;
       if (msg.peer_key === state.active) {
         state.pendingHistory?.push({ message: msg, edited });
+        retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
+        refreshQuoteSourceRows(msg.peer_key, msg.msg_id);
       }
       // Two numbers, so a delay names its side rather than being guessed at:
       // the core's lag from Telegram's own timestamp on the message, and the gap
@@ -17624,6 +17717,7 @@ function handleEvent(name, payload) {
           if ($('#notifications').open) openNotifications();
         }
         if (payload.peer_key === state.active) {
+          for (const id of ids) retireQuoteSource(state.active, id, true);
           state.messages = state.messages.filter((m) => !hiddenTimedService(m));
           renderMessages();
         }
@@ -17632,6 +17726,7 @@ function handleEvent(name, payload) {
       // A delete without a peer only applies to the common ID sequence.
       // Channels and supergroups can have an unrelated message with that ID.
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
+      for (const id of ids) retireQuoteSource(state.active, id, !payload.kept);
       state.pendingHistory?.push({ ids, kept: payload.kept });
       noteOlderDeletion(ids, payload.kept);
       if (payload.kept) {

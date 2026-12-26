@@ -1,0 +1,38 @@
+name: Exact dialog quote ownership regressions
+on:
+  push:
+    branches: [proof/dot33-dialog-quote-fix-5ab44430]
+permissions:
+  contents: read
+jobs:
+  exact-ownership:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact source and expanded tests
+        run: |
+          test "$(git rev-parse HEAD^)" = '5ab44430ce6806cd1bdc48811891b865ae2de8c8'
+          test -z "$(git diff --name-only HEAD^ HEAD -- internal)"
+          test "$(git hash-object internal/store/dialog_actions.go)" = d7213aa88ee7a3f11ceae13584615a42f6756673
+          test "$(git hash-object internal/store/reply_read.go)" = a427d665445224b44abe36b9e29ebb0861c20e1c
+          test "$(git hash-object internal/tg/replysource_dialog_removal_test.go)" = 888173d254dcc8fc4ff09585c0219b99f7c22070
+          test -z "$(gofmt -l internal/store/dialog_actions.go internal/store/reply_read.go internal/tg/replysource_dialog_removal_test.go)"
+          go test -race ./internal/tg -run '^(TestReplyReadDialogRemovalOwnership|TestReplySourceOrdinaryDeletionOwnership|TestReplySourceOwnershipCleanupAfterRPCExit|TestReplySourceOwnershipHeldRefill|TestReplySourceOwnershipRetirementWhileRefillWaits|TestDialogClearHistoryCallsMatchingApiAndClearsCache|TestDialogDeleteAndLeaveUseTheRightRpcAndDropOnlyConfirmedDialogs)$' -count=1 -v
+          go test -race ./internal/store -run 'ReplyRead|Dialog' -count=1
+      - name: Mutation baseline only restores original committed dialog paths
+        run: |
+          cp proof-original-dialog-actions.txt internal/store/dialog_actions.go
+          set +e
+          go test -race ./internal/tg -run '^TestReplyReadDialogRemovalOwnership$' -count=1 -v > /tmp/dialog-mut.log 2>&1
+          status=$?
+          cat /tmp/dialog-mut.log
+          set -e
+          test "$status" = 1
+          test "$(grep -c 'committed dialog removal accepted an older held quote source' /tmp/dialog-mut.log)" = 8

@@ -7063,9 +7063,17 @@ function peerTitle(peer, fallback = '') {
   return isDeletedPeer(peer) ? t('Deleted Account') : (peer?.title || fallback);
 }
 
+function memberCount(peer) {
+  return Number.isSafeInteger(peer?.members) && peer.members > 0 ? peer.members : 0;
+}
+
 function rememberPeer(peer) {
   const known = state.peers[peer.key];
   if (isDeletedPeer(known)) return known;
+  // A partial peer row may not know a count. Keep the positive count from
+  // this exact cached group/channel, not from a different peer or kind.
+  if ((peer.kind === 'chat' || peer.kind === 'channel') && known?.kind === peer.kind &&
+      memberCount(known) && !memberCount(peer)) peer = { ...peer, members: known.members };
   state.peers[peer.key] = peer;
   return peer;
 }
@@ -7076,7 +7084,11 @@ function rememberPeers(peers) {
   }
   // Accepted history pages carry the same peer metadata as dialogs. Its
   // cache may already have changed before the next dialog snapshot arrives.
-  if (peers[state.active]?.key === state.active) reconcileActivePosting(state.peers[state.active]);
+  if (peers[state.active]?.key === state.active) {
+    const peer = state.peers[state.active];
+    reconcileActivePosting(peer);
+    reconcileActiveMemberCount(peer);
+  }
 }
 
 function showDeletedPeer(key, redrawDialogs = true) {
@@ -7161,7 +7173,7 @@ function peerSubtitle(peer) {
   // A count outranks the username, the way Telegram's own header does: how
   // many people are here is the fact a person wants, and a channel that never
   // said falls back to the word rather than drawing "0 subscribers".
-  const count = Number(peer.members) > 0 ? Number(peer.members).toLocaleString(dateLocale()) : 0;
+  const count = memberCount(peer) ? memberCount(peer).toLocaleString(dateLocale()) : 0;
   if (peer.kind === 'channel') {
     if (count) {
       return (peer.group ? t('{n} members') : t('{n} subscribers')).replace('{n}', count);
@@ -7169,6 +7181,17 @@ function peerSubtitle(peer) {
     return peer.username ? '@' + peer.username : t('channel');
   }
   return count ? t('{n} members').replace('{n}', count) : t('group');
+}
+
+// Only update the subtitle of the already-open, ordinary chat. A preview
+// owns its own header; typing still outranks the count in peerSubtitle.
+function reconcileActiveMemberCount(peer) {
+  if (!peer || peer.key !== state.active || !signedInAccount() || accountView.changing || channelJoin ||
+      $('#btn-peer-profile').dataset.peer !== peer.key || !memberCount(peer) ||
+      !['chat', 'channel'].includes(peer.kind)) return;
+  const subtitle = $('#chat-sub');
+  const label = peerSubtitle(peer);
+  if (subtitle.textContent !== label) subtitle.textContent = label;
 }
 
 function paintOutgoingCallControls(peer) {
@@ -12904,6 +12927,7 @@ let voiceRecording = null;   // { startedAt, tick }
 // the device list at boot and again whenever it changes, so a machine with no
 // capture device shows no mic rather than a control that fails when pressed.
 let voiceInputPresent = false;
+let voiceInputProbeGeneration = 0;
 
 // The capture half. MediaRecorder over the default microphone, installed only
 // where the browser can actually record; the row still needs the core to report
@@ -13097,6 +13121,7 @@ function voiceCapable() {
 // Read once at boot and on every device change. A device list that cannot be
 // read counts as no microphone: the button's promise is that pressing it records.
 async function probeVoiceInput() {
+  const generation = ++voiceInputProbeGeneration;
   let present = false;
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
@@ -13104,7 +13129,9 @@ async function probeVoiceInput() {
   } catch (e) {
     present = false;
   }
-  if (present === voiceInputPresent) return;
+  // Device changes can overlap the boot probe or another change. A stale
+  // success or rejection must not repaint over the latest device report.
+  if (generation !== voiceInputProbeGeneration || present === voiceInputPresent) return;
   voiceInputPresent = present;
   paintComposerControls();
 }
@@ -17510,7 +17537,11 @@ function applyDialogs(data, changes = []) {
   // This accepted snapshot can grant or revoke posting in the chat already
   // open. Repaint only its composer/denial bar, never the draft or history.
   // applyCanPost leaves any active Join preview in charge of those controls.
-  if (postingPeer === state.active && seen.has(postingPeer)) reconcileActivePosting(state.peers[postingPeer]);
+  if (postingPeer === state.active && seen.has(postingPeer)) {
+    const peer = state.peers[postingPeer];
+    reconcileActivePosting(peer);
+    reconcileActiveMemberCount(peer);
+  }
   if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
 }
 

@@ -11048,6 +11048,7 @@ function appendDOM(msgs) {
   // or the empty state is up otherwise leaves the old marker set, and the
   // composer stays hidden. The render path does this on the line after its own
   // write; every writer of #messages has to, which is the whole point.
+  paintMessageListState();
   state.memTo = state.messages.length;
   // Only trim while the reader is at the bottom: dropping rows above them
   // would move what they are reading.
@@ -11143,6 +11144,11 @@ function prependWindow(from, to) {
     state.msgCtx = ctx;
   }
   trimBottom(box);
+  // A prepend changes what the list holds, so the state the list-level rules
+  // read has to be re-derived here too: loading older messages into a page that
+  // was showing the empty state otherwise leaves that marker set and the
+  // composer hidden. Same rule as the append path.
+  paintMessageListState();
   paintOlderHistoryControl();
   restoreMessageAnchor(box, anchors);
 }

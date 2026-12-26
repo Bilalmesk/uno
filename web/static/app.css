@@ -1203,6 +1203,8 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
    Only painted output is blurred; the text stays in the DOM for copy and
    accessibility, and nothing is sent to Telegram. */
 [data-streamer] :is(.row-name, .row-preview.typing, .chat-hover-title, .chat-head-text h3, .sender, .forward-origin bdi, .quote-name, .hit-title, .chat-row-menu-title bdi, .peer-profile-identity-text h4) { filter: blur(5px); }
+/* Service sentences carry identities separately; mask the name glyphs, not the action. */
+[data-streamer] .service-identity { opacity: 0; }
 [data-streamer] :is(.row-time, .chat-hover-time, .msg .meta, .peer-profile-rows dd, #chat-sub) { filter: blur(4px); }
 [data-streamer] :is(.avatar, .peer-profile-photo, .row-avatar) :is(img, svg) { filter: blur(6px); }
 [data-streamer] :is(.avatar, .peer-profile-photo) { filter: blur(5px); }

@@ -48,6 +48,7 @@ function serve() {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(obj));
   };
+  const sends = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const p = url.pathname;
@@ -56,6 +57,12 @@ function serve() {
         state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop',
         self: { id: 5012345678, first_name: 'Bilal', last_name: 'Meskine', username: 'bilalmesk', phone: '', photo_id: 0 },
       });
+    }
+    if (p === '/api/send' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', chunk => raw += chunk);
+      req.on('end', () => { sends.push(JSON.parse(raw)); json(res, {}); });
+      return;
     }
     if (p === '/api/dialogs') return json(res, { dialogs: DIALOGS, chat_folders: { filters: [] } });
     if (p === '/api/messages') {
@@ -76,7 +83,7 @@ function serve() {
     res.writeHead(200, { 'content-type': type });
     fs.createReadStream(file).pipe(res);
   });
-  return { server };
+  return { server, sends };
 }
 
 (async () => {
@@ -225,6 +232,102 @@ function serve() {
     await page.setViewport({ width: 1200, height: 900 });
     await sleep(250);
 
+    // The actual composer sends only to the synthetic local API. Verify
+    // absence of POST before each positive and preserve the same draft when
+    // changing the visible, labeled setting.
+    const setDraft = async (p, value) => p.evaluate(value => {
+      const box = document.querySelector('#composer');
+      box.value = value; box.focus(); box.setSelectionRange(value.length,value.length);
+      box.dispatchEvent(new Event('input',{bubbles:true}));
+    },value);
+    const draft = p => p.$eval('#composer',el=>el.value);
+    const sendCount = () => app.sends.length;
+    const waitSend = async (old, text, label) => {
+      for (let i=0; i<50 && sendCount()===old; i++) await sleep(50);
+      check(label,sendCount()===old+1 && app.sends.at(-1)?.peer==='user:1' && app.sends.at(-1)?.text===text,
+        JSON.stringify(app.sends.slice(old)));
+    };
+    const chord = async (p, modifier, key='Enter') => {
+      await p.keyboard.down(modifier); await p.keyboard.press(key); await p.keyboard.up(modifier);
+    };
+    const settings = async (p, mode) => {
+      if (!await p.$eval('#settings',d=>d.open)) await p.click('#btn-settings');
+      await p.click('#settings-tab-shortcuts');
+      const select = await p.$('#composer-send-key');
+      check('visible labeled Send key control', !!select && await p.$eval('#composer-send-key', s =>
+        !!s.labels.length && !s.hidden));
+      if (!select) throw Error('Send key control unavailable');
+      await p.select('#composer-send-key', mode);
+      const wire = await p.evaluate(() => ({
+        mode:localStorage.getItem(profileKey('uno-composer-send-key')),
+        send:document.querySelector('#shortcut-send-keys').textContent.trim(),
+        newline:document.querySelector('#shortcut-newline-keys').textContent.trim(),
+        title:document.querySelector('#btn-send').title,
+      }));
+      await p.click('#settings-close');
+      return wire;
+    };
+    await page.click('#settings-close');
+    await page.waitForFunction(()=>state.active==='user:1' && !!attachmentTarget());
+    await setDraft(page,'plain default');
+    let n = sendCount();
+    await chord(page,'Control');
+    await sleep(150);
+    check('default Ctrl+Enter does not send',sendCount()===n && (await draft(page))==='plain default');
+    await page.keyboard.press('Enter');
+    await waitSend(n,'plain default','default plain Enter actually sends');
+    await setDraft(page,'keep draft');
+    const mode = await settings(page,'ctrl-enter');
+    check('alternate persisted and matching dynamic shortcuts/title',
+      mode.mode==='ctrl-enter' && mode.send==='Ctrl + Enter' && mode.newline==='Enter or Shift + Enter' &&
+      mode.title==='Send (Ctrl+Enter)',JSON.stringify(mode));
+    check('changing setting keeps composer draft',(await draft(page))==='keep draft');
+    await page.focus('#composer');
+    await page.keyboard.press('End');
+    n=sendCount();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('next');
+    await chord(page,'Shift');
+    await page.keyboard.type('last');
+    check('alternate Enter and Shift+Enter insert actual newlines', (await draft(page))==='keep draft\nnext\nlast' && sendCount()===n);
+    await chord(page,'Control');
+    await waitSend(n,'keep draft\nnext\nlast','alternate Ctrl+Enter actually sends multiline');
+    await setDraft(page,'guarded');
+    n=sendCount();
+    for (const flags of [{isComposing:true},{keyCode:229},{repeat:true},{altKey:true},{metaKey:true},{ctrlKey:true,altKey:true}]) {
+      await page.evaluate(flags => {
+        const e=new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true,...flags});
+        if(flags.keyCode) Object.defineProperty(e,'keyCode',{value:flags.keyCode});
+        document.querySelector('#composer').dispatchEvent(e);
+      },flags);
+    }
+    await sleep(100);
+    check('alternate IME repeat Alt Meta AltGr chords never send',sendCount()===n && (await draft(page))==='guarded');
+    await setDraft(page,':smile');
+    await page.waitForFunction(()=>!document.querySelector('#shortcode-pop').hidden);
+    await page.keyboard.press('Enter');
+    check('shortcode Enter picks instead of sending in alternate',sendCount()===n && !(await draft(page)).includes(':smile'));
+    await setDraft(page,'formatted');
+    await page.evaluate(()=>document.querySelector('#composer').select());
+    await chord(page,'Control','b');
+    await chord(page,'Control');
+    await waitSend(n,'formatted','formatting remains on alternate send route');
+    check('formatted send has entities',Array.isArray(app.sends.at(-1)?.entities) && app.sends.at(-1).entities.length>0);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>state.active==='user:1' && !!attachmentTarget());
+    await setDraft(page,'after reload'); n=sendCount();
+    await page.keyboard.press('Enter');
+    await sleep(100);
+    check('alternate persists over reload',sendCount()===n && (await draft(page))==='after reload\n');
+    await page.click('#btn-send');
+    await waitSend(n,'after reload','explicit Send button unaffected');
+    await page.evaluate(()=>localStorage.setItem(profileKey('uno-composer-send-key'),'invalid'));
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>state.active==='user:1' && !!attachmentTarget());
+    await setDraft(page,'fallback'); n=sendCount();
+    await page.keyboard.press('Enter');
+    await waitSend(n,'fallback','malformed preference falls back to Enter');
+    await page.evaluate(()=>localStorage.removeItem(profileKey('uno-composer-send-key')));
     // The page has to be usable in Arabic too: translated, and mirrored.
     const arabic = await browser.newPage();
     arabic.setDefaultTimeout(8000);
@@ -253,6 +356,15 @@ function serve() {
       ar.translatedTitle && !ar.stillEnglish, JSON.stringify(ar));
     check('in Arabic the page is mirrored right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
     check('in Arabic the rows are still all there', ar.rows === 10, JSON.stringify(ar.rows));
+    const arMode=await settings(arabic,'ctrl-enter');
+    check('Arabic alternate keys/title localized',arMode.send==='Ctrl + Enter' && arMode.newline.includes('أو') &&
+      arMode.title==='إرسال (Ctrl+Enter)',JSON.stringify(arMode));
+    await setDraft(arabic,'رسالة');
+    n=sendCount();
+    await arabic.keyboard.press('Enter');
+    check('Arabic alternate plain Enter keeps draft',sendCount()===n && (await draft(arabic))==='رسالة\n');
+    await chord(arabic,'Control');
+    await waitSend(n,'رسالة','Arabic alternate Ctrl+Enter sends');
     await arabic.close();
 
     check('no page errors', errors.length === 0, errors.join(' | '));

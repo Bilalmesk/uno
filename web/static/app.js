@@ -230,6 +230,12 @@ const AR = {
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
   'Keyboard shortcuts': 'اختصارات لوحة المفاتيح',
+  'Send key': 'مفتاح الإرسال',
+  'Choose how Enter works in the message composer on this device.': 'اختر طريقة عمل Enter في محرر الرسائل على هذا الجهاز.',
+  'Enter sends': 'Enter للإرسال',
+  'Ctrl+Enter sends': 'Ctrl+Enter للإرسال',
+  'Send (Ctrl+Enter)': 'إرسال (Ctrl+Enter)',
+  'or': 'أو',
   'Shortcuts available in Uno.': 'الاختصارات المتاحة في أونو.',
   'More shortcuts below': 'مزيد من الاختصارات أدناه',
   'These are the keys Uno answers to today. Each one is what the app actually does, not a plan.': 'هذه هي المفاتيح التي يستجيب لها أونو اليوم. كل واحد منها هو ما يفعله التطبيق فعلاً، لا خطة.',
@@ -13062,6 +13068,27 @@ async function finishVoice(send) {
   $('#composer').focus();
 }
 
+// Keyboard preference is local to this profile. Only the explicit alternate
+// value changes the default; malformed or inaccessible storage stays plain Enter.
+function composerSendMode() {
+  try { return localStorage.getItem(profileKey('uno-composer-send-key')) === 'ctrl-enter' ? 'ctrl-enter' : 'enter'; }
+  catch (e) { return 'enter'; }
+}
+
+function paintComposerSendPreference() {
+  const mode = composerSendMode();
+  $('#composer-send-key').value = mode;
+  const key = text => Object.assign(document.createElement('kbd'), {textContent:text});
+  const send = $('#shortcut-send-keys'), newline = $('#shortcut-newline-keys');
+  if (mode === 'ctrl-enter') {
+    send.replaceChildren(key('Ctrl'), ' + ', key('Enter'));
+    newline.replaceChildren(key('Enter'), ' ' + t('or') + ' ', key('Shift'), ' + ', key('Enter'));
+  } else {
+    send.replaceChildren(key('Enter'));
+    newline.replaceChildren(key('Shift'), ' + ', key('Enter'));
+  }
+}
+
 // updateComposerCount shows the quiet counter only near the limit and marks
 // the overflow state the Send handler also refuses.
 function updateComposerCount() {
@@ -13075,7 +13102,7 @@ function updateComposerCount() {
   count.textContent = `${units.toLocaleString(dateLocale())} / ${MESSAGE_UNIT_LIMIT.toLocaleString(dateLocale())}`;
   const send = $('#btn-send');
   if (send) {
-    send.title = over ? t('Message is too long') : t('Send (Enter)');
+    send.title = over ? t('Message is too long') : t(composerSendMode() === 'ctrl-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)');
   }
   // The row owns the disabled state: it knows both the length limit and whether
   // there is anything to send.
@@ -20921,6 +20948,16 @@ function bindApp() {
     composer.focus();
   });
   composer.addEventListener('blur', closeShortcode);
+  paintComposerSendPreference();
+  $('#composer-send-key').addEventListener('change', event => {
+    const value = event.target.value === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
+    if (!accountView.changing) {
+      try { localStorage.setItem(profileKey('uno-composer-send-key'), value); } catch (e) { /* unchanged */ }
+    }
+    paintComposerSendPreference();
+    updateComposerCount();
+    updateShortcutOverflow();
+  });
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
     // The four formatting shortcuts. They come before anything else so a
@@ -20958,9 +20995,13 @@ function bindApp() {
         return;
       }
     }
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.altKey || e.metaKey || e.getModifierState('AltGraph')) return;
+    const ctrlMode = composerSendMode() === 'ctrl-enter';
+    // Plain Enter inserts a line in the alternate mode. Modified Enter
+    // never sends unless it is the explicitly selected Ctrl+Enter chord.
+    if (ctrlMode && !e.ctrlKey) return;
     e.preventDefault();
-    if (!e.repeat) sendMessage();
+    if (!e.repeat && e.ctrlKey === ctrlMode) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
   installVoiceCapture();

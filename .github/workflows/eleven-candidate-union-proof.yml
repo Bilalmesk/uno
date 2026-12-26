@@ -1,0 +1,58 @@
+name: Eleven-candidate combined integration proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-eleven-candidate-union']
+permissions:
+  contents: read
+jobs:
+  core:
+    name: Exact combined tree Linux core race
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          persist-credentials: false
+      - name: Verify exact combined source tree
+        run: |
+          test "$(git rev-parse HEAD)" = '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          test "$(git rev-parse HEAD^{tree})" = '4a0f3d94867511a1ef52c47b9d22261ae423ad50'
+          git rev-parse HEAD HEAD^{tree}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Test the combined core under race detector
+        run: go test -race -v ./...
+      - name: Build the combined core locally, no artifact or publication
+        run: go build -trimpath -ldflags "-s -w -X uno/internal/server.Commit=6085b8c6d12b2325ece86b5d1584d7b08d79e9db" -o /tmp/uno-proof ./cmd/uno
+  browser:
+    name: Exact combined interface shard ${{ matrix.shard }}/3
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          persist-credentials: false
+      - name: Verify exact combined source tree
+        run: |
+          test "$(git rev-parse HEAD)" = '6085b8c6d12b2325ece86b5d1584d7b08d79e9db'
+          test "$(git rev-parse HEAD^{tree})" = '4a0f3d94867511a1ef52c47b9d22261ae423ad50'
+          git rev-parse HEAD HEAD^{tree}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser driver
+        run: npm install --no-audit --no-fund puppeteer-core
+      - name: All registered harnesses on this shard
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          SHOT_DIR: ${{ github.workspace }}/shots
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: 3
+        run: |
+          mkdir -p shots
+          bash test/ui/run-all.sh

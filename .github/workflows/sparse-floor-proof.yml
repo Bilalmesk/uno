@@ -1,0 +1,51 @@
+name: 785 held sparse unread floor proof (not for merge)
+on:
+  push:
+    branches: ['dot/proof-785-sparse-floor']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Test exact main and disposable unresolved-boundary guard
+        run: |
+          set -euo pipefail
+          test "$(git hash-object web/static/app.js)" = 05b73158ab3754cc242a34d82f349dc3ea0d635c
+          python3 test/ui/stub.py 8945 app-unread >/tmp/stub.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8945/ >/dev/null && break; sleep .2; done
+          if node test/ui/sparse-floor-proof.js >/tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          cat /tmp/red.log
+          grep -F 'POSITIVE unchanged floor verified sparse anchor' /tmp/red.log
+          grep -F 'moved floor must not regress or present 503 as unread' /tmp/red.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          s=p.read_text()
+          marker='    const anchor = telegramCursor(data?.unread_anchor);'
+          assert s.count(marker)==1
+          # Proof-only conservative handling: no speculative boundary, no auto latest.
+          # Preserve the live cursor; allow explicit retry using the current row.
+          s=s.replace(marker, '''    const anchor = telegramCursor(data?.unread_anchor);
+              if (channelHistory && jumpView) {
+                const latest = telegramCursor(state.dialogs.find(d => d.peer.key === key)?.dialog?.read_inbox);
+                const confirmed = Math.max(latest, telegramCursor(state.readInbox));
+                const target = Math.max(jumpView.post, anchor);
+                if (confirmed >= target || (confirmed > telegramCursor(data.read_inbox) && confirmed > 0)) {
+                  state.readInbox = confirmed;
+                  state.readInboxKnown = true;
+                  return showUnresolvedUnread();
+                }
+              }''')
+          p.write_text(s)
+          PY
+          node test/ui/sparse-floor-proof.js

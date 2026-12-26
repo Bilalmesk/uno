@@ -181,12 +181,7 @@ type Manager struct {
 	// pin writes for the same chat land in the order they arrived without the
 	// store's busy timeout landing on every other caller. Guarded by mu.
 	pinGates map[string]*pinGate
-	// discussionPeers is the session's channel-to-discussion mapping, so a
-	// second post from the same channel lands without working out which chat in
-	// Telegram's reply is the discussion. Keys belong to one account's
-	// channels, so a stop clears it with the rest of the session state.
-	discussionPeers map[string]string
-	pinEpoch        uint64 // invalidates even queued offline pin commits on stop; guarded by mu
+	pinEpoch uint64 // invalidates even queued offline pin commits on stop; guarded by mu
 	// A sign-out wipe or profile close waits for pin commits already in the
 	// store. No general manager mutex is held during this drain.
 	pinCommitBarrier sync.RWMutex
@@ -971,7 +966,6 @@ func (m *Manager) stop(wait bool) bool {
 	m.vaultScanEpoch++
 	m.pinLookups = nil
 	m.joinReview = nil
-	m.discussionPeers = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()

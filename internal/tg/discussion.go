@@ -53,11 +53,18 @@ func (m *Manager) Discussion(ctx context.Context, peerKey string, msgID int) (Di
 	return m.discussion(ctx, client.API(), current, peerKey, msgID)
 }
 
-// discussion resolves the target and keeps the channel-to-discussion mapping
-// for the session. The per-post call stays one call, because the copy's id is
-// the landing and only Telegram knows it; what the cache saves is working out
-// which chat in the reply is the discussion, which does not change for a
-// channel between posts.
+// discussion resolves where a post's comments live.
+//
+// The reply is the only thing that names the destination: the discussion chat
+// comes back in it, and the id is the post's copy inside that chat. Nothing is
+// inferred from what an earlier post in the same channel said, because a stale
+// mapping would send a reader to another post's comments and the mistake would
+// look like a working button.
+//
+// The session is checked again after the call. A reply that arrives after the
+// account or the profile has moved on belongs to the session that asked, so its
+// chat objects are not absorbed into this one's cache and no target is built
+// from it.
 func (m *Manager) discussion(ctx context.Context, api discussionRPC, current func() bool, key string, id int) (DiscussionTarget, error) {
 	if id <= 0 || id > 1<<31-1 || !current() {
 		return DiscussionTarget{}, ErrMessageActionStale
@@ -69,10 +76,6 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 	if !current() {
 		return DiscussionTarget{}, ErrMessageActionStale
 	}
-	// A channel whose discussion is already known does not need the reply's
-	// chat list to name it again; a group's discussion is the group itself, and
-	// the id is all the landing needs.
-	known, cached := m.knownDiscussion(key)
 	result, err := api.MessagesGetDiscussionMessage(ctx, &tg.MessagesGetDiscussionMessageRequest{
 		Peer:  peer,
 		MsgID: id,
@@ -80,26 +83,41 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 	if err != nil {
 		return DiscussionTarget{}, discussionError(err)
 	}
+	if !current() {
+		return DiscussionTarget{}, ErrMessageActionStale
+	}
+	if result == nil {
+		return DiscussionTarget{}, ErrCommentsClosed
+	}
 	// The reply carries the discussion's channel object, which the page needs
 	// anyway to open it: absorbing it here is what gives the history an access
 	// hash to read with.
 	if m.st != nil && (len(result.Chats) > 0 || len(result.Users) > 0) {
 		m.absorbEntities(result.Users, result.Chats)
 	}
+	// Which chat the reply is allowed to name: the ones it carried, when it
+	// carried any. A message pointing anywhere else is not this post's copy.
+	named := make(map[string]bool, len(result.Chats))
+	for _, class := range result.Chats {
+		if discKey, ok := chatPeerKey(class); ok {
+			named[discKey] = true
+		}
+	}
 	for _, class := range result.Messages {
 		msg, ok := class.(*tg.Message)
-		if !ok || msg == nil {
+		if !ok || msg == nil || msg.ID <= 0 {
 			continue
 		}
-		// The copy's peer is the discussion, when Telegram says so. A reply
-		// without one falls back to the channel's known discussion.
-		if discKey, ok := PeerKey(msg.PeerID); ok && discKey != key {
-			m.rememberDiscussion(key, discKey)
-			return DiscussionTarget{PeerKey: discKey, MsgID: msg.ID}, nil
+		discKey, ok := PeerKey(msg.PeerID)
+		// The post's own chat is not its discussion, and a copy without a
+		// destination is not one either.
+		if !ok || discKey == key {
+			continue
 		}
-		if cached {
-			return DiscussionTarget{PeerKey: known, MsgID: msg.ID}, nil
+		if len(named) > 0 && !named[discKey] {
+			continue
 		}
+		return DiscussionTarget{PeerKey: discKey, MsgID: msg.ID}, nil
 	}
 	// The call worked and there is no copy of the post to land on: the post
 	// exists in a channel whose comments are closed, or the discussion holds
@@ -123,33 +141,19 @@ func discussionError(err error) error {
 	return humanError(err)
 }
 
-// knownDiscussion reads the session's channel-to-discussion mapping.
-func (m *Manager) knownDiscussion(channelKey string) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key, ok := m.discussionPeers[channelKey]
-	return key, ok && key != ""
-}
-
-// rememberDiscussion keeps the mapping for the rest of the session. It is a
-// hint, not a fact about the store: a channel that moves its discussion group
-// is corrected by the next reply, which names the chat it actually returned.
-func (m *Manager) rememberDiscussion(channelKey, discussionKey string) {
-	if channelKey == "" || discussionKey == "" || channelKey == discussionKey {
-		return
+// chatPeerKey names a chat object the way the store and the page do.
+func chatPeerKey(c tg.ChatClass) (string, bool) {
+	switch chat := c.(type) {
+	case *tg.Channel:
+		if chat == nil {
+			return "", false
+		}
+		return PeerKey(&tg.PeerChannel{ChannelID: chat.ID})
+	case *tg.Chat:
+		if chat == nil {
+			return "", false
+		}
+		return PeerKey(&tg.PeerChat{ChatID: chat.ID})
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.discussionPeers == nil {
-		m.discussionPeers = make(map[string]string)
-	}
-	m.discussionPeers[channelKey] = discussionKey
-}
-
-// forgetDiscussions drops the mapping, for a sign-out or a profile close: the
-// keys belong to one account's channels.
-func (m *Manager) forgetDiscussions() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.discussionPeers = nil
+	return "", false
 }

@@ -61,35 +61,67 @@ func TestDiscussionResolvesAPostToItsCopy(t *testing.T) {
 	}
 }
 
-// The channel-to-discussion mapping survives the call, so a later post in the
-// same channel lands on the discussion without the reply having to name it.
-func TestDiscussionRemembersTheChannelsDiscussion(t *testing.T) {
+// The destination comes from the reply and nowhere else: a message the reply
+// did not name as a chat it carried is not this post's copy, and a copy in the
+// post's own chat is not a discussion.
+func TestDiscussionOnlyAcceptsTheCopyTheReplyNames(t *testing.T) {
 	m := discussionManager(t)
 	api := &fakeDiscussionRPC{reply: &wire.MessagesDiscussionMessage{
-		Messages: []wire.MessageClass{&wire.Message{ID: 555, PeerID: &wire.PeerChannel{ChannelID: 99}}},
-		Chats:    []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true, Title: "News chat"}},
+		Messages: []wire.MessageClass{
+			// Another chat's message, which the reply did not carry.
+			&wire.Message{ID: 900, PeerID: &wire.PeerChannel{ChannelID: 77}},
+			// The post's own chat, which is not its discussion.
+			&wire.Message{ID: 901, PeerID: &wire.PeerChannel{ChannelID: 10}},
+			// The copy that belongs to the discussion the reply carried.
+			&wire.Message{ID: 555, PeerID: &wire.PeerChannel{ChannelID: 99}},
+		},
+		Chats: []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true, Title: "News chat"}},
 	}}
-	if _, err := m.discussion(context.Background(), api, live(), "channel:10", 17); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := m.knownDiscussion("channel:10"); !ok || got != "channel:99" {
-		t.Fatalf("mapping not kept: %q, %v", got, ok)
-	}
-
-	// A second post whose reply names only the channel itself still lands on
-	// the discussion the channel is known to have.
-	api.reply = &wire.MessagesDiscussionMessage{
-		Messages: []wire.MessageClass{&wire.Message{ID: 556, PeerID: &wire.PeerChannel{ChannelID: 10}}},
-	}
-	target, err := m.discussion(context.Background(), api, live(), "channel:10", 18)
+	target, err := m.discussion(context.Background(), api, live(), "channel:10", 17)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target.PeerKey != "channel:99" || target.MsgID != 556 {
-		t.Fatalf("second post target = %+v, want channel:99/556", target)
+	if target.PeerKey != "channel:99" || target.MsgID != 555 {
+		t.Fatalf("target = %+v, want the copy in the chat the reply named", target)
 	}
-	if len(api.calls) != 2 {
-		t.Fatalf("calls = %d, want one per post", len(api.calls))
+
+	// A reply carrying one chat and a copy in a different one is not a target.
+	api.reply = &wire.MessagesDiscussionMessage{
+		Messages: []wire.MessageClass{&wire.Message{ID: 900, PeerID: &wire.PeerChannel{ChannelID: 77}}},
+		Chats:    []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
+	}
+	if _, err := m.discussion(context.Background(), api, live(), "channel:10", 17); !errors.Is(err, ErrCommentsClosed) {
+		t.Fatalf("a copy the reply did not name was accepted: %v", err)
+	}
+}
+
+// A reply that arrives after the session moved on is not used at all: no chat
+// is absorbed into this account's cache and no target is built from it.
+func TestDiscussionDropsAReplyFromARetiredSession(t *testing.T) {
+	m := discussionManager(t)
+	calls := 0
+	current := func() bool {
+		calls++
+		return calls < 3 // true up to the call, false once its reply is back
+	}
+	api := &fakeDiscussionRPC{reply: &wire.MessagesDiscussionMessage{
+		Messages: []wire.MessageClass{&wire.Message{ID: 555, PeerID: &wire.PeerChannel{ChannelID: 99}}},
+		Chats:    []wire.ChatClass{&wire.Channel{ID: 99, AccessHash: 42, Megagroup: true}},
+	}}
+	if _, err := m.discussion(context.Background(), api, current, "channel:10", 17); !errors.Is(err, ErrMessageActionStale) {
+		t.Fatalf("err = %v, want a stale-session answer", err)
+	}
+	if _, err := m.st.GetPeer("channel:99"); err == nil {
+		t.Fatalf("a retired reply's chat was absorbed into this session")
+	}
+}
+
+// A reply with no body at all is nothing to open, not a crash.
+func TestDiscussionHandlesAnEmptyReply(t *testing.T) {
+	m := discussionManager(t)
+	api := &fakeDiscussionRPC{reply: nil}
+	if _, err := m.discussion(context.Background(), api, live(), "channel:10", 17); !errors.Is(err, ErrCommentsClosed) {
+		t.Fatalf("err = %v, want comments closed", err)
 	}
 }
 

@@ -12237,7 +12237,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     }).catch(() => { /* The normal history request can still succeed. */ });
 
   try {
-    const data = await api('/api/messages?' + params);
+    let data = await api('/api/messages?' + params);
     if (!current()) return false;
     allowPreview = false;
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
@@ -12247,8 +12247,42 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // Only the live refill can establish a gap. A nearby cached row alone
     // says nothing about which posts are missing between it and the cursor.
     const anchor = telegramCursor(data?.unread_anchor);
-    if (jumpView && anchor > jumpView.post &&
-        data.messages?.some(m => m.peer_key === key && m.msg_id === anchor)) {
+    const sparseLanding = jumpView && anchor > jumpView.post &&
+      data.messages?.some(m => m.peer_key === key && m.msg_id === anchor);
+    if (channelHistory && jumpView) {
+      // The load/session guard above still owns this visit. A read confirmed
+      // while its refill was in flight - or a newer marker in the refill
+      // itself - must not be replaced by an older window's cursor.
+      const dialog = state.dialogs.find(d => d.peer.key === key)?.dialog;
+      const dialogFloor = telegramCursor(dialog?.read_inbox);
+      const replyFloor = telegramCursor(data.read_inbox);
+      const replyKnown = (data.read_inbox_known === true && (data.read_inbox === 0 || replyFloor > 0)) ||
+        (data.read_inbox_known == null && replyFloor > 0);
+      const floor = Math.max(dialogFloor, state.readInboxKnown ? telegramCursor(state.readInbox) : 0,
+        replyKnown ? replyFloor : 0);
+      const known = floor > 0 || state.readInboxKnown || replyKnown;
+      if (known) {
+        // Only a confirmed marker advances the dialog cursor; this answer
+        // has no unread count. Retry must use the newer floor, not the old
+        // request, and the badge must keep its last confirmed count.
+        if (dialog && floor > dialogFloor) applyDialogMeta({ peer_key: key, read_inbox: floor });
+        data = { ...data, read_inbox: floor, read_inbox_known: true };
+      }
+      const landing = sparseLanding ? anchor : jumpView.post;
+      // A verified sparse refill proves a gap from the original request to
+      // its anchor, so an advanced floor still inside that gap can use it.
+      // A contradictory same-peer row in the gap cannot prove that absence.
+      const disputedGap = sparseLanding && data.messages.some(m => m.peer_key === key &&
+        telegramCursor(m.msg_id) >= jumpView.post && m.msg_id < anchor);
+      if (disputedGap || (known && landing <= floor)) {
+        if (known) {
+          state.readInbox = floor;
+          state.readInboxKnown = true;
+        }
+        return showUnresolvedUnread();
+      }
+    }
+    if (sparseLanding) {
       aroundID = anchor;
       jumpView.post = anchor;
       state.searchTarget = anchor;

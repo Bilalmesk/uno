@@ -287,6 +287,12 @@ start_fixture 8968 app-pins || exit 1
 run node test/ui/pinned-bar.js http://127.0.0.1:8968/#peer=channel:901
 stop_fixture
 
+# Two step presses in a row, each needing history pages: the landings are
+# serialized, so the window cannot take duplicate rows or land on the older pin.
+start_fixture 8969 app-pins-paged || exit 1
+run node test/ui/pinned-bar-paged.js http://127.0.0.1:8969/#peer=channel:901
+stop_fixture
+
 # A channel post's comment count opens its discussion; a forum topic's reply
 # count is the same number and must not.
 start_fixture 8967 app-comments || exit 1

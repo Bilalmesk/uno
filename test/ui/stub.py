@@ -879,7 +879,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-live': STATE_READY,
              'app-emoji-many': STATE_READY, 'app-reactions': STATE_READY,
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
-             'app-comments': STATE_READY, 'app-pins': STATE_READY,
+             'app-comments': STATE_READY, 'app-pins': STATE_READY, 'app-pins-paged': STATE_READY,
              'app-long': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
@@ -944,6 +944,16 @@ class H(http.server.SimpleHTTPRequestHandler):
                 dialogs = [dict(DIALOGS[0])]
                 dialogs[0]["dialog"] = dict(dialogs[0]["dialog"], top_message=422,
                                             order_ts=now - 5, pinned_message=PINNED_MESSAGE_ID)
+                return self._json({"dialogs": dialogs})
+            if MODE == 'app-pins-paged':
+                # Three pins, all of them older than the newest page, so every
+                # step has to walk back through the history to land.
+                dialogs = []
+                for row in DIALOGS:
+                    row = dict(row)
+                    if row["peer"]["key"] == "channel:901":
+                        row["dialog"] = dict(row["dialog"], pinned_message=700, top_message=422, order_ts=now - 5)
+                    dialogs.append(row)
                 return self._json({"dialogs": dialogs})
             if MODE == 'app-pins':
                 # channel:901 pins three messages; user:1 pins one, so the
@@ -1035,6 +1045,24 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = list(PROTECTED_MESSAGES)
             if MODE == 'app-placeholder':
                 msgs = list(PLACEHOLDER_MESSAGES)
+            if MODE == 'app-pins-paged':
+                # Pages of 50, oldest first in the reply, the shape the core
+                # answers with, so reaching a pin means walking back.
+                query = parse_qs(urlparse(self.path).query)
+                before = int((query.get('before') or ['0'])[0] or 0)
+                limit = int((query.get('limit') or ['50'])[0] or 50)
+                asked = (query.get('peer') or [''])[0] or 'user:1'
+                # The shared paged fixture belongs to user:1; this mode serves it
+                # for the chat that was asked, so a channel can hold the pins.
+                rows = [{**m, "peer_key": asked} for m in PAGED
+                        if not before or m["msg_id"] < before]
+                STATS.setdefault("history_asks", []).append({
+                    "peer": asked,
+                    "around": int((query.get('around') or ['0'])[0] or 0),
+                    "before": before,
+                })
+                return self._json({"messages": sorted(rows, key=lambda m: m["msg_id"])[-limit:],
+                                   "peers": P, "read_outbox": 422, "read_inbox": 422})
             if MODE == 'app-pins':
                 msgs = list(PIN_MESSAGES)
                 query = parse_qs(urlparse(self.path).query)
@@ -1254,6 +1282,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     # The chat pinned one more message: the newest is now 950.
                     return self._json({"ids": [950, 900, 700, 400], "total": 4, "complete": True})
                 return self._json({"ids": [900, 700, 400], "total": 3, "complete": True})
+            if MODE == 'app-pins-paged' and peer == 'channel:901':
+                return self._json({"ids": [700, 400, 305], "total": 3, "complete": True})
             if MODE == 'app-pins' and peer == 'channel:902':
                 # A chat with more pins than the guard read: the bar may step
                 # through what came back and must not call it the whole list.

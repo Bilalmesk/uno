@@ -1,0 +1,24 @@
+name: Service sentence privacy review (not for merge)
+on:
+  push:
+    branches: ['dot/proof-service-sentence-privacy']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual Chromium synthetic service rows
+        run: |
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8901 >/tmp/stub.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8901/ >/dev/null && break; sleep .2; done
+          node test/ui/service-sentence-privacy-proof.js http://127.0.0.1:8901/

@@ -30,11 +30,11 @@ const BUBBLE_MARKERS = [
   ['has-preview', '.page-preview:not(.page-pending):not(.page-sole)', '.bubble'],
   ['has-document', '.file[data-document]', '.bubble'],
   ['has-photo', '.shot', '.bubble'],
-  // has-wide lives on the row for a quote and on the bubble for an audio
-  // surface or a poll card: the same marker, written in two places, so it is
-  // asserted in both. One entry for both would assert it where it is not.
-  ['has-wide', '.quote', '.msg'],
-  ['has-wide', '.audio-surface, .poll-card', '.bubble'],
+  // has-wide is on the row whenever the row is wide for any reason - a quote,
+  // an audio surface, a poll card - so it is asserted on the row against all
+  // three. Narrowing it to the quote was red on clean main: a row holding an
+  // audio surface carries the marker with no quote in sight.
+  ['has-wide', '.quote, .audio-surface, .poll-card', '.msg'],
 ];
 
 (async () => {
@@ -104,7 +104,56 @@ const BUBBLE_MARKERS = [
     const afterMenu = await survey();
     assert.deepEqual(afterMenu, [], `markers disagree after a menu opened:\n${afterMenu.join('\n')}`);
 
-    console.log('Message markers agree with the list and its rows, before and after an interaction.');
+    // The sequence, which the survey above cannot see: a message arriving while
+    // the list shows the bot intro or the empty state. Both are markers derived
+    // from state outside the markup, and the arrival path appends to the list
+    // without redrawing it - so a message that lands there leaves the old
+    // markers set and the composer hidden. The chat is found by asking the
+    // stub, not by assuming which one is empty.
+    let heldKey = null;
+    for (const key of ['user:3', 'user:4', 'user:5', 'user:6', 'user:7', 'user:2']) {
+      await page.goto(url + '#peer=' + key, { waitUntil: 'domcontentloaded' });
+      await new Promise((done) => setTimeout(done, 600));
+      const held = await page.evaluate(() => {
+        const list = document.querySelector('#messages');
+        if (!list) return false;
+        const intro = Boolean(list.querySelector('#bot-intro'));
+        const empty = Boolean(list.querySelector(':scope > .hit-empty')) && !list.querySelector('.msg');
+        return intro || empty;
+      });
+      if (held) { heldKey = key; break; }
+    }
+    assert.ok(heldKey, 'no chat in the stub holds the intro or the empty state, so the append case cannot run');
+
+    const heldBefore = await survey();
+    assert.deepEqual(heldBefore, [], `markers disagree before a message arrives:\n${heldBefore.join('\n')}`);
+
+    const arrival = await page.evaluate(() => {
+      if (typeof appendMessage !== 'function') return { error: 'appendMessage is not reachable from the page' };
+      const key = state.active;
+      appendMessage({
+        msg_id: 990001, peer_key: key, sender_key: key, ts: Math.floor(Date.now() / 1000),
+        text: 'a message that arrives while the list has no rows in it',
+        media_kind: '', media_json: '', out: false, reply_to: 0, edit_ts: 0,
+      });
+      const list = document.querySelector('#messages');
+      return {
+        rows: list.querySelectorAll('.msg').length,
+        intro: Boolean(list.querySelector('#bot-intro')),
+        botIntro: list.dataset.botIntro || '',
+        emptyState: list.classList.contains('hit-empty-state'),
+      };
+    });
+    assert.ok(!arrival.error, arrival.error);
+    assert.equal(arrival.rows, 1, 'the arriving message did not reach the list');
+    assert.equal(arrival.intro, false, 'the intro is still in the list after a message arrived');
+    assert.equal(arrival.botIntro, '', `data-bot-intro=${arrival.botIntro} after the intro was removed`);
+    assert.equal(arrival.emptyState, false, 'hit-empty-state stayed set after the list got its first row');
+
+    const heldAfter = await survey();
+    assert.deepEqual(heldAfter, [], `markers disagree after a message arrived into the held state:\n${heldAfter.join('\n')}`);
+
+    console.log('Message markers agree with the list and its rows, before and after an interaction, and after a message arrives into a held state.');
   } finally {
     await browser.close();
   }

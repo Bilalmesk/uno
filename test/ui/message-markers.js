@@ -28,6 +28,7 @@ const BUBBLE_MARKERS = [
   ['has-preview', '.page-preview:not(.page-pending):not(.page-sole)', '.bubble'],
   ['has-document', '.file[data-document]', '.bubble'],
   ['has-photo', '.shot', '.bubble'],
+  ['has-wide', '.audio-surface, .quote, .poll-card', '.bubble'],
 ];
 
 (async () => {

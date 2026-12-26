@@ -13,6 +13,11 @@ const puppeteer = require('puppeteer-core');
     headless: true,
     args: ['--no-sandbox'],
   });
+  if (process.env.UNO_VOICE_PROBE_ONLY === '1') {
+    try { await runVoiceProbeOrdering(browser,process.argv[2]); }
+    finally { await browser.close(); }
+    return;
+  }
   const failures = [];
   try {
     const page = await browser.newPage();
@@ -268,6 +273,8 @@ const puppeteer = require('puppeteer-core');
     assert.equal((await row()).sendDisabled, true, 'restoring an empty draft leaves Send disabled');
 
     assert.deepEqual(errors, [], 'no page errors');
+    await page.close();
+    await runVoiceProbeOrdering(browser,process.argv[2]);
   } catch (error) {
     failures.push(error);
   } finally {
@@ -278,4 +285,133 @@ const puppeteer = require('puppeteer-core');
     process.exit(1);
   }
   console.log('Voice row: mic and Send drawn together with Send disabled while empty, the mic gated on core support and a recorder, the recording bar, Escape cancels, Enter sends, no dead button.');
-})();
+})().catch(error=>{ console.error(error.message); process.exitCode=1; });
+
+async function runVoiceProbeOrdering(browser,url) {
+  const context=await browser.createBrowserContext();
+  const page=await context.newPage();
+  page.setDefaultTimeout(10000);
+  await page.setViewport({width:1100,height:800});
+  // The boot and all devicechange probes use controlled promises from the
+  // first document script. No real device enumeration or capture is possible.
+  await page.evaluateOnNewDocument(()=>{
+    window.__voiceProbes=[];
+    window.__voiceNativeCapture=0;
+    // The runner's hardware cannot add a request to this controlled source.
+    // Synthetic devicechange still traverses the real app listener below.
+    navigator.mediaDevices.addEventListener('devicechange',e=>{
+      if(e.isTrusted) e.stopImmediatePropagation();
+    },true);
+    navigator.mediaDevices.enumerateDevices=()=>new Promise((resolve,reject)=>{
+      window.__voiceProbes.push({resolve,reject});
+    });
+    navigator.mediaDevices.getUserMedia=async()=>{
+      window.__voiceNativeCapture++;
+      throw new DOMException('fixture capture refused','NotAllowedError');
+    };
+  });
+  const failures=[];
+  const check=(name,ok,detail)=>{
+    console.log((ok?'ok ':'FAIL ')+name+' '+JSON.stringify(detail||''));
+    if(!ok) failures.push(name);
+  };
+  const state=()=>page.evaluate(()=>({
+    present:voiceInputPresent,mic:!document.querySelector('#btn-mic').hidden,
+    bar:!document.querySelector('#voice-bar').hidden,
+    recording:!!voiceRecording,paints:window.__voiceProbePaints,
+    started:window.__voiceProbeRecorder.started,cancelled:window.__voiceProbeRecorder.cancelled,
+    stopped:window.__voiceProbeRecorder.stopped,actualCapture:window.__voiceNativeCapture,
+    focus:document.activeElement?.id||'',
+  }));
+  // Exercise the installed devicechange listener, not a direct call to the
+  // helper. The listener invokes enumerateDevices synchronously before await.
+  const launch=()=>page.evaluate(()=>{
+    const index=window.__voiceProbes.length;
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    if(window.__voiceProbes.length!==index+1) throw Error('devicechange did not start exactly one probe');
+    return index;
+  });
+  const settle=(index,result)=>page.evaluate(async({index,result})=>{
+    const probe=window.__voiceProbes[index];
+    if(!probe || probe.done) throw Error('probe already settled or absent');
+    probe.done=true;
+    if(result==='reject') probe.reject(Error('synthetic device list denied'));
+    else probe.resolve(result==='audio'?[{kind:'audioinput',deviceId:'fake-mic'}]:
+      result==='camera'?[{kind:'videoinput',deviceId:'fake-camera'}]:[]);
+    await new Promise(resolve=>setTimeout(resolve,0));
+  },{index,result});
+  const current=async(result)=>{
+    const index=await launch();
+    await settle(index,result);
+    return state();
+  };
+  try {
+    await page.goto(url,{waitUntil:'networkidle2'});
+    await page.waitForFunction(()=>state.status?.state==='ready' && state.active==='user:1' &&
+      !!attachmentTarget() && window.__voiceProbes.length>=1);
+    await page.evaluate(()=>{
+      state.status=Object.assign({},state.status,{caps:{voice:true}});
+      window.__voiceProbeRecorder={started:0,cancelled:0,stopped:0};
+      voiceCapture={
+        start:async()=>{window.__voiceProbeRecorder.started++;},
+        cancel:async()=>{window.__voiceProbeRecorder.cancelled++;},
+        stop:async()=>{window.__voiceProbeRecorder.stopped++;},
+        destinationCurrent:()=>true,
+      };
+      updateComposerCount();
+      const original=paintComposerControls;
+      window.__voiceProbePaints=0;
+      paintComposerControls=()=>{window.__voiceProbePaints++;return original();};
+    });
+    const boot=0;
+    const fresh=await current('audio');
+    check('new devicechange audio wins while boot is pending',fresh.present && fresh.mic && fresh.paints===1,fresh);
+    await settle(boot,'empty');
+    const staleBoot=await state();
+    check('older boot empty cannot hide newer microphone or repaint',
+      staleBoot.present && staleBoot.mic && staleBoot.paints===fresh.paints,staleBoot);
+
+    // Start from an unavailable device, then reverse two later completions.
+    await current('empty');
+    const oldError=await launch();
+    const newerAudio=await current('audio');
+    await settle(oldError,'reject');
+    const staleError=await state();
+    check('older rejected probe cannot hide newer microphone or repaint',
+      newerAudio.present && staleError.present && staleError.mic && staleError.paints===newerAudio.paints,staleError);
+
+    const oldPositive=await launch();
+    const newerNone=await current('camera');
+    await settle(oldPositive,'audio');
+    const stalePositive=await state();
+    check('older positive probe cannot expose microphone after newer no-device',
+      !newerNone.present && !stalePositive.present && !stalePositive.mic &&
+      stalePositive.paints===newerNone.paints,stalePositive);
+
+    const audio=await current('audio');
+    const rejected=await current('reject');
+    check('latest rejected probe still removes microphone once',
+      audio.present && !rejected.present && !rejected.mic && rejected.paints===audio.paints+1,rejected);
+    const repeated=await current('empty');
+    check('unchanged latest no-device does not repaint',repeated.paints===rejected.paints,repeated);
+
+    await current('audio');
+    await page.click('#btn-mic');
+    await page.waitForFunction(()=>!!voiceRecording && !document.querySelector('#voice-bar').hidden);
+    const oldDuringRecording=await launch();
+    const latestSame=await current('audio');
+    await settle(oldDuringRecording,'empty');
+    const during=await state();
+    check('stale device report during recording does not repaint or cancel',
+      during.recording && during.bar && during.present && during.started===1 &&
+      during.cancelled===0 && during.stopped===0 && during.paints===latestSame.paints,during);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>!voiceRecording && document.querySelector('#voice-bar').hidden);
+    const afterCancel=await state();
+    check('Escape restores microphone and cancels only once after stale completion',
+      afterCancel.present && afterCancel.mic && !afterCancel.bar && !afterCancel.recording &&
+      afterCancel.cancelled===1 && afterCancel.stopped===0 && afterCancel.focus==='composer',afterCancel);
+    check('ordering fixture never permits actual capture',afterCancel.actualCapture===0,afterCancel);
+  } finally { await context.close(); }
+  assert.deepEqual(failures,[],'device probe ordering regressions');
+}

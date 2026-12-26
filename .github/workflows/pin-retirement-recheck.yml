@@ -1,0 +1,26 @@
+name: 799 independent pin retirement recheck (not for merge)
+on:
+  push:
+    branches: ['dot/proof-799-pin-retirement-recheck']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - run: |
+          set -euo pipefail
+          test "$(git hash-object web/static/app.js)" = e8497540a21a52e68cba5bce2476a251276e0c36
+          python3 test/ui/stub.py 8968 app-pins >/tmp/stub.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8968/ >/dev/null && break; sleep .2; done
+          node test/ui/pinned-bar.js http://127.0.0.1:8968/#peer=channel:901
+          node test/ui/pin-retirement-recheck.js

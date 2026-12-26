@@ -230,6 +230,16 @@ const AR = {
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
   'Keyboard shortcuts': 'اختصارات لوحة المفاتيح',
+  'Send key': 'مفتاح الإرسال',
+  'Enter sends': 'Enter للإرسال',
+  'Ctrl+Enter sends': 'Ctrl+Enter للإرسال',
+  'Send (Ctrl+Enter)': 'إرسال (Ctrl+Enter)',
+  'Choose send key': 'اختر مفتاح الإرسال',
+  'Send button': 'زر الإرسال',
+  'Send key could not be read. Choose a key or use the Send button.': 'تعذرت قراءة مفتاح الإرسال. اختر مفتاحًا أو استخدم زر الإرسال.',
+  'Send key could not be saved. The previous choice is unchanged.': 'تعذر حفظ مفتاح الإرسال. لم يتغير الاختيار السابق.',
+  'Send key could not be saved. Use the Send button or try again.': 'تعذر حفظ مفتاح الإرسال. استخدم زر الإرسال أو حاول مجددًا.',
+  'or': 'أو',
   'Shortcuts available in Uno.': 'الاختصارات المتاحة في أونو.',
   'More shortcuts below': 'مزيد من الاختصارات أدناه',
   'These are the keys Uno answers to today. Each one is what the app actually does, not a plan.': 'هذه هي المفاتيح التي يستجيب لها أونو اليوم. كل واحد منها هو ما يفعله التطبيق فعلاً، لا خطة.',
@@ -589,6 +599,8 @@ const AR = {
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Show folder unread counts': 'عرض عدد المحادثات غير المقروءة في المجلدات',
+  'Show unread counts and dots on folder buttons. Chat unread badges and folder rules stay unchanged.': 'اعرض عدد المحادثات غير المقروءة والنقاط على أزرار المجلدات. لا تتغير شارات المحادثات غير المقروءة أو قواعد المجلدات.',
   'Streamer mode': 'وضع البثّ',
   'Show peer ID in profile': 'إظهار معرّف المحادثة في الملف',
   'Show the chat\'s numeric Telegram ID at the bottom of its profile on this device. Useful when reporting a bug; off by default.':
@@ -808,6 +820,7 @@ Object.assign(AR, {
   'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
   '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
   'Search settings': 'ابحث في الإعدادات',
+  'Matching controls': 'عناصر التحكم المطابقة',
   'No settings match that.': 'لا توجد إعدادات تطابق ذلك.',
   '{n} matched but has no public username, so it cannot be opened here.': '{n} تطابقت لكن ليس لها اسم مستخدم عام، لذا لا يمكن فتحها من هنا.',
   'My chats': 'محادثاتي', 'Public Telegram': 'تيليجرام العام',
@@ -2530,35 +2543,44 @@ function renderFolderChips() {
         || chips.find((chip) => chip.dataset.folder === state.folder))?.focus({ preventScroll: true });
     }
   }
+  paintFolderCounts(bar, synced);
+}
+
+// The display preference does not change membership, counts on chat rows,
+// focus, scroll or active folder. Repaint existing buttons without rebuilding.
+function paintFolderCounts(bar = $('#folders'), synced = state.chatFolders.filters) {
+  if (!bar) return;
+  const show = !document.documentElement.hasAttribute('data-hide-folder-counts');
   // Use the same membership rules as the list and count each unread chat
   // once. The count describes local synced chats, including while offline.
   // Every filter tab shows how many unread chats it holds, not only the custom
   // Telegram ones. An account with no custom folders still has All, Unread,
   // Groups and Channels, and those tabs were counted as if they did not exist:
   // the list carried unread badges on rows while the tab above it stayed silent.
-  const unread = state.dialogs.filter((d) => dialogUnread(d.dialog));
-  const byTab = new Map(synced.filter((f) => f.id > 0).map((f) => ['telegram:' + f.id, f]));
-  const now = Date.now() / 1000;
-  const numbers = new Intl.NumberFormat(document.documentElement.lang || 'en');
+  const unread = show ? state.dialogs.filter((d) => dialogUnread(d.dialog)) : [];
+  const byTab = show ? new Map(synced.filter((f) => f.id > 0).map((f) => ['telegram:' + f.id, f])) : null;
+  const now = show ? Date.now() / 1000 : 0;
+  const numbers = show ? new Intl.NumberFormat(document.documentElement.lang || 'en') : null;
   for (const chip of $$('.chip', bar)) {
     const tab = chip.dataset.folder;
     const active = tab === state.folder;
     chip.classList.toggle('active', active);
     chip.setAttribute('aria-pressed', String(active));
     const badge = chip.querySelector('.folder-badge');
-    const count = unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0);
+    const count = show ? unread.reduce((n, d) => n + Number(!!matchesFolder(d, byTab.get(tab), now, tab)), 0) : 0;
     // The badge keeps its column whether or not this folder has unreads: the
     // column is fixed so the labels end on one axis, and a hidden element would
     // take its space with it.
     badge.hidden = false;
     badge.style.visibility = count ? '' : 'hidden';
-    const display = count > 99 ? numbers.format(99) + '+' : numbers.format(count);
-    if (count && badge.textContent !== display) badge.textContent = display;
+    const display = count ? (count > 99 ? numbers.format(99) + '+' : numbers.format(count)) : '';
+    if (badge.textContent !== display) badge.textContent = display;
     chip.dataset.unread = count ? '1' : '0';
     const tip = chip.querySelector('.folder-tip');
     const tipText = count ? `${chip.title} · ${numbers.format(count)}` : chip.title;
     if (tip && tip.textContent !== tipText) tip.textContent = tipText;
     if (count) chip.setAttribute('aria-label', `${chip.title} · ${t('Unread chats')}: ${numbers.format(count)}`);
+    else if (!show) chip.setAttribute('aria-label', chip.title);
     else chip.removeAttribute('aria-label');
   }
   scheduleCompactFolderTip();
@@ -7013,9 +7035,17 @@ function peerTitle(peer, fallback = '') {
   return isDeletedPeer(peer) ? t('Deleted Account') : (peer?.title || fallback);
 }
 
+function memberCount(peer) {
+  return Number.isSafeInteger(peer?.members) && peer.members > 0 ? peer.members : 0;
+}
+
 function rememberPeer(peer) {
   const known = state.peers[peer.key];
   if (isDeletedPeer(known)) return known;
+  // A partial peer row may not know a count. Keep the positive count from
+  // this exact cached group/channel, not from a different peer or kind.
+  if ((peer.kind === 'chat' || peer.kind === 'channel') && known?.kind === peer.kind &&
+      memberCount(known) && !memberCount(peer)) peer = { ...peer, members: known.members };
   state.peers[peer.key] = peer;
   return peer;
 }
@@ -7026,7 +7056,11 @@ function rememberPeers(peers) {
   }
   // Accepted history pages carry the same peer metadata as dialogs. Its
   // cache may already have changed before the next dialog snapshot arrives.
-  if (peers[state.active]?.key === state.active) reconcileActivePosting(state.peers[state.active]);
+  if (peers[state.active]?.key === state.active) {
+    const peer = state.peers[state.active];
+    reconcileActivePosting(peer);
+    reconcileActiveMemberCount(peer);
+  }
 }
 
 function showDeletedPeer(key, redrawDialogs = true) {
@@ -7111,7 +7145,7 @@ function peerSubtitle(peer) {
   // A count outranks the username, the way Telegram's own header does: how
   // many people are here is the fact a person wants, and a channel that never
   // said falls back to the word rather than drawing "0 subscribers".
-  const count = Number(peer.members) > 0 ? Number(peer.members).toLocaleString(dateLocale()) : 0;
+  const count = memberCount(peer) ? memberCount(peer).toLocaleString(dateLocale()) : 0;
   if (peer.kind === 'channel') {
     if (count) {
       return (peer.group ? t('{n} members') : t('{n} subscribers')).replace('{n}', count);
@@ -7119,6 +7153,17 @@ function peerSubtitle(peer) {
     return peer.username ? '@' + peer.username : t('channel');
   }
   return count ? t('{n} members').replace('{n}', count) : t('group');
+}
+
+// Only update the subtitle of the already-open, ordinary chat. A preview
+// owns its own header; typing still outranks the count in peerSubtitle.
+function reconcileActiveMemberCount(peer) {
+  if (!peer || peer.key !== state.active || !signedInAccount() || accountView.changing || channelJoin ||
+      $('#btn-peer-profile').dataset.peer !== peer.key || !memberCount(peer) ||
+      !['chat', 'channel'].includes(peer.kind)) return;
+  const subtitle = $('#chat-sub');
+  const label = peerSubtitle(peer);
+  if (subtitle.textContent !== label) subtitle.textContent = label;
 }
 
 function paintOutgoingCallControls(peer) {
@@ -8131,6 +8176,10 @@ function bindVideoPlayer() {
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeVideoPlayer(); });
   dialog.addEventListener('keydown', (event) => {
     const target = event.target;
+    // Space belongs to a focused native button (Mute, Close, Retry, etc.).
+    // Let the browser activate that exact control rather than toggling video.
+    if ([' ', 'Spacebar'].includes(event.key) && target instanceof HTMLButtonElement &&
+        target === document.activeElement && dialog.contains(target)) return;
     if (target && target.matches && target.matches('select, input[type="range"]') &&
         !['Escape', ' ', 'Spacebar'].includes(event.key)) return;
     // The timeline is not mirrored, so neither are the keys that walk it.
@@ -9319,6 +9368,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   let html = '';
   const cls = [];
   const rowCls = [];
+  let wide = false;
   // A link preview is drawn after the text, the way Telegram shows it, and a
   // preview that only repeats the message text is not drawn at all.
   let after = '';
@@ -9383,6 +9433,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       const facts = voice ? length : sub;
       const bars = voice ? waveSpan(peaks, false) : '';
       cls.push(' has-wide');
+      wide = true;
       html += `<div class="audio-surface">
         <button type="button" class="play ${voice ? 'voice' : 'audio-track'}" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}"
           data-kind="${esc(m.media_kind)}" data-seconds="${esc(String(info.duration || 0))}" aria-label="${esc(action)}"${facts ? ` aria-describedby="audio-facts-${m.msg_id}"` : ''}>
@@ -9430,13 +9481,20 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       <span class="dice-value"${value ? ' dir="ltr"' : ''}>${esc(result)}</span>
     </div>`;
   } else if (m.media_kind === 'poll' && pollInfoOf(m)) {
-    cls.push(' has-poll');
+    cls.push(' has-poll', ' has-wide');
+    wide = true;
     html += pollCardHTML(m, m.peer_key);
   } else if (m.media_kind === 'geo' || m.media_kind === 'contact' ||
     m.media_kind === 'poll' || m.media_kind === 'unsupported') {
     // Telegram sent it and Uno cannot draw it: that is Uno's limit, not the
     // sender withholding anything.
-    html += namedMediaHTML(m.media_kind, mediaInfoOf(m)) || unsupportedMediaHTML(m.media_kind, mediaInfoOf(m));
+    const info = mediaInfoOf(m);
+    const named = namedMediaHTML(m.media_kind, info);
+    if (named) html += named;
+    else {
+      cls.push(' has-card');
+      html += unsupportedMediaHTML(m.media_kind, info);
+    }
   } else if (m.media_kind) {
     const info = mediaInfoOf(m);
     const labels = { audio: 'Audio', round: 'Video message', gif: 'GIF', geo: 'Location',
@@ -9485,12 +9543,13 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
   } else if (!m.media_kind) {
     // Nothing arrived for this message: name what Telegram withheld instead of
     // leaving a line that tells nobody anything.
+    cls.push(' has-card');
     html += missingMediaHTML('');
   }
   if (cinemaPhoto) html += '</div></div></div>';
   html += after;
   if (!timeOverlaid && !keyboard) html += bubbleTime(m);
-  return { html, cls: cls.join(''), rowCls: rowCls.join('') };
+  return { html, cls: cls.join(''), rowCls: rowCls.join(''), wide };
 }
 
 // The picture's box is laid out from the page's own proportions before a byte
@@ -10827,7 +10886,7 @@ function messageMarkup(m, ctx) {
     const selected = state.selectMode && selectableMessage(m) && state.selection.has(m.msg_id);
     const bubble = bubbleContent(m, keyboard);
     const selectable = state.selectMode && selectableMessage(m);
-    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}${m.deleted ? ' kept-deletion' : ''}${bubble.rowCls}${m.reply_to ? ' has-wide' : ''}${selectable ? ' selectable' : ''}" data-id="${m.msg_id}">
+    html += `<div class="msg${selected ? ' selected' : ''}${m.hidden ? ' hidden-here' : ''}${m.msg_id === state.searchTarget ? ' linked' : ''}${m.out ? ' out' : ''}${grouped ? ' grouped' : ''}${album ? ' album' : ''}${album && album.first ? ' album-first' : ''}${album && album.last ? ' album-last' : ''}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}${m.deleted ? ' kept-deletion' : ''}${bubble.rowCls}${bubble.wide || m.reply_to ? ' has-wide' : ''}${selectable ? ' selectable' : ''}" data-id="${m.msg_id}">
       ${selectionCheckHTML(m)}
       ${!m.out && !grouped ? avatarHTML(m.sender_key || m.peer_key, senderName || peerTitle(peer)) : (!m.out ? '<div style="width:30px"></div>' : '')}
       <div class="bubble${media ? ' media' : ''}${video ? ' video-message' : ''}${m.reply_to ? ' has-quote' : ''}${bubble.cls}">
@@ -10982,7 +11041,7 @@ function renderMessages(forceFrom) {
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
     html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${esc(message)}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
-  translator?.retire?.();
+  translator?.retire?.(); retireMessageShot();
   box.innerHTML = olderHistoryControls() + html;
   paintMessageListState();
   paintOlderHistoryControl();
@@ -11049,7 +11108,7 @@ function trimTop(box) {
     const next = node.nextElementSibling;
     if (node.id !== 'load-more' && node.id !== 'history-older') {
       if (node.classList.contains('msg')) left--;
-      translator?.retire?.(node);
+      translator?.retire?.(node); retireMessageShot(node);
       node.remove();
     }
     node = next;
@@ -11068,7 +11127,7 @@ function trimBottom(box) {
   while (node && left > 0) {
     const prev = node.previousElementSibling;
     if (node.classList.contains('msg')) left--;
-    translator?.retire?.(node);
+    translator?.retire?.(node); retireMessageShot(node);
     node.remove();
     node = prev;
   }
@@ -11119,7 +11178,7 @@ function prependWindow(from, to) {
   const marker = $('#history-older', box) || $('#load-more', box);
   const at = head || (marker ? marker.nextSibling : box.firstChild);
   box.insertBefore(nodesFromHTML(html), at);
-  if (head) { translator?.retire?.(head); head.remove(); }
+  if (head) { translator?.retire?.(head); retireMessageShot(head); head.remove(); }
   state.memFrom = from;
   if (!head) {
     // A placeholder-only page can leave no old DOM window to extend.
@@ -11152,7 +11211,7 @@ function replaceStableMessageRow(box, idx, msg, previous) {
     // bubble, whose attachment may have been replaced even at the same ID.
     const revised = $('.msg', nodesFromHTML(messageMarkup(msg, ctxBefore(idx))));
     if (!revised) { renderMessages(); return; }
-    translator?.retire?.(row);
+    translator?.retire?.(row); retireMessageShot(row);
     row.replaceWith(revised);
     if (wasFocused && !restoreInlineFocus(box, focusedInline)) {
       const check = focus.matches('.select-check') && $('.select-check', revised);
@@ -11180,6 +11239,7 @@ function replaceRow(msg, previous) {
   replaceRowNodes(msg, previous);
   // The opener lives in this row, so this is the moment it can be lost.
   playerOpenerCheck();
+  reconcileMessageShot();
 }
 
 function replaceRowNodes(msg, previous) {
@@ -11205,7 +11265,7 @@ function replaceRowNodes(msg, previous) {
   const html = messageMarkup(msg, ctx);
   const above = last.previousElementSibling;
   if (above && above.classList.contains('divider')) above.remove();
-  translator?.retire?.(last);
+  translator?.retire?.(last); retireMessageShot(last);
   last.replaceWith(nodesFromHTML(html));
   state.msgCtx = ctx;
 }
@@ -11217,7 +11277,7 @@ function dropLastRow(id) {
   const last = box.lastElementChild;
   if (!last || !last.classList.contains('msg') || last.dataset.id !== String(id)) return false;
   const above = last.previousElementSibling;
-  translator?.retire?.(last);
+  translator?.retire?.(last); retireMessageShot(last);
   last.remove();
   // The divider above it is drawn again with whatever lands in its place.
   if (above && above.classList.contains('divider')) above.remove();
@@ -11540,7 +11600,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
-  translator?.retire?.();
+  translator?.retire?.(); retireMessageShot();
   sharedMedia?.close(false);
   endOutgoingCall();
   cancelDraftSave();
@@ -11895,7 +11955,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   closeScheduled();
   if (videoIntent) stopVideoWait(videoIntent);
   endOutgoingCall();
-  translator?.retire?.();
+  translator?.retire?.(); retireMessageShot();
   const load = ++state.chatLoad;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
@@ -12764,6 +12824,7 @@ let voiceRecording = null;   // { startedAt, tick }
 // the device list at boot and again whenever it changes, so a machine with no
 // capture device shows no mic rather than a control that fails when pressed.
 let voiceInputPresent = false;
+let voiceInputProbeGeneration = 0;
 
 // The capture half. MediaRecorder over the default microphone, installed only
 // where the browser can actually record; the row still needs the core to report
@@ -12957,6 +13018,7 @@ function voiceCapable() {
 // Read once at boot and on every device change. A device list that cannot be
 // read counts as no microphone: the button's promise is that pressing it records.
 async function probeVoiceInput() {
+  const generation = ++voiceInputProbeGeneration;
   let present = false;
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
@@ -12964,7 +13026,9 @@ async function probeVoiceInput() {
   } catch (e) {
     present = false;
   }
-  if (present === voiceInputPresent) return;
+  // Device changes can overlap the boot probe or another change. A stale
+  // success or rejection must not repaint over the latest device report.
+  if (generation !== voiceInputProbeGeneration || present === voiceInputPresent) return;
   voiceInputPresent = present;
   paintComposerControls();
 }
@@ -13062,6 +13126,53 @@ async function finishVoice(send) {
   $('#composer').focus();
 }
 
+// The keyboard promise is cached for this document and profile. A confirmed
+// choice must not flip to plain Enter because storage becomes inaccessible;
+// an unread preference is unknown, so neither shortcut can send until chosen.
+let composerSendPreference = {key:null, mode:null, error:''};
+function composerSendMode() {
+  const key = profileKey('uno-composer-send-key');
+  if (composerSendPreference.key !== key) {
+    let mode = null, error = '';
+    try { mode = localStorage.getItem(key) === 'ctrl-enter' ? 'ctrl-enter' : 'enter'; }
+    catch (e) { error = 'Send key could not be read. Choose a key or use the Send button.'; }
+    composerSendPreference = {key, mode, error};
+  }
+  return composerSendPreference.mode;
+}
+
+function setComposerSendMode(value) {
+  composerSendMode(); // establish the current profile's previous choice
+  if (accountView.changing || !['enter','ctrl-enter'].includes(value)) return;
+  try {
+    localStorage.setItem(composerSendPreference.key, value);
+    composerSendPreference.mode = value;
+    composerSendPreference.error = '';
+  } catch (e) {
+    composerSendPreference.error = composerSendPreference.mode === null
+      ? 'Send key could not be saved. Use the Send button or try again.'
+      : 'Send key could not be saved. The previous choice is unchanged.';
+  }
+}
+
+function paintComposerSendPreference() {
+  const mode = composerSendMode();
+  $('#composer-send-key').value = mode || '';
+  const note = $('#composer-send-key-status');
+  note.textContent = composerSendPreference.error ? t(composerSendPreference.error) : '';
+  note.hidden = !composerSendPreference.error;
+  const key = text => Object.assign(document.createElement('kbd'), {textContent:text});
+  const send = $('#shortcut-send-keys'), newline = $('#shortcut-newline-keys');
+  if (mode === 'enter') {
+    send.replaceChildren(key('Enter'));
+    newline.replaceChildren(key('Shift'), ' + ', key('Enter'));
+  } else {
+    if (mode === 'ctrl-enter') send.replaceChildren(key('Ctrl'), ' + ', key('Enter'));
+    else send.textContent = t('Send button');
+    newline.replaceChildren(key('Enter'), ' ' + t('or') + ' ', key('Shift'), ' + ', key('Enter'));
+  }
+}
+
 // updateComposerCount shows the quiet counter only near the limit and marks
 // the overflow state the Send handler also refuses.
 function updateComposerCount() {
@@ -13075,7 +13186,9 @@ function updateComposerCount() {
   count.textContent = `${units.toLocaleString(dateLocale())} / ${MESSAGE_UNIT_LIMIT.toLocaleString(dateLocale())}`;
   const send = $('#btn-send');
   if (send) {
-    send.title = over ? t('Message is too long') : t('Send (Enter)');
+    const mode = composerSendMode();
+    send.title = over ? t('Message is too long') : t(mode === null ? 'Send message' :
+      mode === 'ctrl-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)');
   }
   // The row owns the disabled state: it knows both the length limit and whether
   // there is anything to send.
@@ -14673,14 +14786,17 @@ Object.assign(AR, {
   'Shot options': 'خيارات اللقطة',
   'There is nothing to draw.': 'لا يوجد ما يُرسم.',
   'The shot is still being drawn.': 'ما زالت اللقطة قيد الرسم.',
-  'Shot saved.': 'حُفظت اللقطة.',
+  'Shot download requested.': 'طُلب تنزيل اللقطة',
+  'Could not request the shot download.': 'تعذر طلب تنزيل اللقطة.',
   '{count} messages': '{count} رسالة',
   'Background': 'الخلفية',
   'Date': 'التاريخ',
   'Reactions': 'التفاعلات',
   'Chat header': 'ترويسة المحادثة',
   'Colourful replies': 'أسماء ملوّنة',
-  'Reveal spoilers': 'إظهار المحتوى المخفي',
+  'Spoilers stay hidden in shots': 'يبقى المحتوى المخفي محجوبًا في اللقطات',
+  'Streamer mode hides identifying details.': 'يخفي وضع البث تفاصيل الهوية.',
+  'Could not confirm these messages for a shot.': 'تعذر التحقق من هذه الرسائل لإنشاء لقطة.',
   'Theme': 'السمة',
   'App theme': 'سمة التطبيق',
   'Light': 'فاتح',
@@ -15425,32 +15541,143 @@ function setSettingsTabAvailable(tab, available) {
   tab.hidden = !available;
 }
 
-// The search filters sections by their own names and by the labels of the
-// controls inside them, so a switch is found by what it says rather than by
-// where it was filed. The panel text is the index: it is the same words the
-// reader sees, so it cannot drift from them the way a hand-kept list would.
+// Index labels and stable action controls, never a field's value or a private
+// session/device row. A hidden panel is still searchable, but a hidden
+// conditional control within that panel is not a usable result.
+let settingsControlMatches = [];
+function settingsSearchText(value) {
+  return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+function settingsControlAvailable(node, panel) {
+  if (!node || !panel.contains(node)) return false;
+  for (let el = node; el && el !== panel; el = el.parentElement) {
+    if (el.hidden || el.inert || el.getAttribute('aria-hidden') === 'true' || el.style.display === 'none') return false;
+  }
+  return true;
+}
+
+function findSettingsControls(tab, panel, q) {
+  if (!q || !panel || tab.dataset.available === '0') return [];
+  const matches = [], seen = new Set();
+  const section = tab.querySelector('span:last-child')?.textContent.trim() || tab.textContent.trim();
+  const add = (control, label, anchor, context = '') => {
+    if (!control?.id || seen.has(control.id) || !label ||
+        control.closest('#sessions-list, #account') ||
+        (control.closest('#about') && !['review-support-report', 'copy-support-report'].includes(control.id)) ||
+        !settingsControlAvailable(control, panel) || !settingsControlAvailable(anchor, panel)) return;
+    seen.add(control.id);
+    const title = label.trim().replace(/\s+/g, ' ');
+    const alias = control.id.replace(/[-_]/g, ' ');
+    if (!settingsSearchText(title).includes(q) && !settingsSearchText(alias).includes(q)) return;
+    matches.push({ tab, panel, control, anchor, title, section, context });
+  };
+  for (const label of $$('label[for]', panel)) {
+    const control = document.getElementById(label.htmlFor);
+    if (!settingsControlAvailable(label, panel)) continue;
+    const title = (label.querySelector('strong') || label).textContent;
+    add(control, title, label.closest('.setting-row, .extra-row') || label);
+  }
+  for (const button of $$('button[id]', panel)) {
+    const row = button.closest('.setting-row');
+    const context = row?.querySelector('label strong, strong')?.textContent.trim() || '';
+    add(button, button.getAttribute('aria-label') || button.textContent, row || button, context);
+  }
+  return matches;
+}
+
+function revealSettingsControl(match) {
+  const { tab, panel, control, anchor } = match;
+  if (!$('#settings').open || tab.hidden || tab.dataset.available === '0' ||
+      !settingsControlAvailable(control, panel) || !settingsControlAvailable(anchor, panel)) return false;
+  if (tab.getAttribute('aria-selected') !== 'true') selectSettingsTab(tab.id);
+  if (panel.hidden || !settingsControlAvailable(control, panel)) return false;
+  $$('[data-settings-search-target]', $('#settings')).forEach(el => delete el.dataset.settingsSearchTarget);
+  anchor.dataset.settingsSearchTarget = '1';
+  anchor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // Focus does not activate a setting. A temporarily disabled control can
+  // still be found by its row, so its explanation remains available.
+  const target = control.disabled ? (anchor === control ? panel : anchor) : control;
+  if (target === anchor && target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  return true;
+}
+
+function paintSettingsControlMatches(matches) {
+  const same = matches.length === settingsControlMatches.length &&
+    matches.every((match, i) => {
+      const old = settingsControlMatches[i];
+      return match.control === old.control && match.title === old.title &&
+        match.section === old.section && match.context === old.context;
+    });
+  settingsControlMatches = matches;
+  const list = $('#settings-control-results');
+  if (!list || (same && list.children.length === matches.length && list.hidden === !matches.length)) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.settingControl : '';
+  list.replaceChildren();
+  list.hidden = matches.length === 0;
+  for (const match of matches) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'settings-control-result';
+    button.dataset.settingControl = match.control.id;
+    const label = document.createElement('span'), section = document.createElement('small');
+    label.textContent = match.title;
+    section.textContent = match.context && match.context !== match.title
+      ? match.section + ' · ' + match.context : match.section;
+    button.append(label, section);
+    button.addEventListener('click', () => revealSettingsControl(match));
+    list.append(button);
+  }
+  if (focused) {
+    const target = $$('.settings-control-result', list).find(button => button.dataset.settingControl === focused);
+    (target || $('#settings-search')).focus({ preventScroll: true });
+  }
+}
+
+// Conditional fields (for example a proxy's credential rows) can change
+// without a new query. Refresh only the direct results in the already shown
+// sections, never select a new section or request anything.
+function refreshSettingsControlMatches() {
+  const root = $('#settings');
+  const q = settingsSearchText($('#settings-search')?.value);
+  if (!root.open || !q) return;
+  const matches = $$('.settings-tab:not([hidden])', root).flatMap(tab =>
+    findSettingsControls(tab, document.getElementById(tab.getAttribute('aria-controls')), q));
+  paintSettingsControlMatches(matches);
+}
+
+// Keep the section search/count and tab navigation. Direct control matches
+// add a way to reach the exact setting without reading the whole section.
 function filterSettingsTabs(query) {
-  const tabs = $$('.settings-tab', $('#settings'));
-  const q = String(query || '').trim().toLowerCase();
+  const root = $('#settings');
+  const tabs = $$('.settings-tab', root);
+  const q = settingsSearchText(query);
+  const controls = [];
+  $$('[data-settings-search-target]', root).forEach(el => delete el.dataset.settingsSearchTarget);
   let shown = 0;
   for (const tab of tabs) {
     const available = tab.dataset.available !== '0';
     const panel = document.getElementById(tab.getAttribute('aria-controls'));
-    const haystack = (tab.textContent + ' ' + (panel ? panel.textContent : '')).toLowerCase();
-    const match = available && (!q || haystack.includes(q));
+    const direct = available ? findSettingsControls(tab, panel, q) : [];
+    const haystack = settingsSearchText(tab.textContent + ' ' + (panel ? panel.textContent : ''));
+    const match = available && (!q || direct.length > 0 || haystack.includes(q));
     tab.hidden = !match;
-    if (match) shown += 1;
+    if (match) {
+      shown += 1;
+      controls.push(...direct);
+    }
   }
   const count = $('#settings-search-count');
   if (count) {
     count.textContent = !q ? '' : (shown ? settingsMatchLabel(shown) : t('No settings match that.'));
   }
+  paintSettingsControlMatches(controls);
   if (!shown) {
     selectSettingsTab(null);
     return 0;
   }
-  // The selected section cannot stay selected while it is filtered out, or the
-  // page would show a panel with no row in the list to explain it.
+  // The selected section cannot stay selected while it is filtered out.
   const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
   if (!selected || selected.hidden) {
     const first = tabs.find(tab => !tab.hidden);
@@ -15468,6 +15695,9 @@ function bindSettingsTabs() {
   const search = $('#settings-search');
   if (search && !search.dataset.bound) {
     search.dataset.bound = '1';
+    new MutationObserver(records => {
+      if (records.some(record => !record.target.matches('[role="tabpanel"]'))) refreshSettingsControlMatches();
+    }).observe($('#settings .settings-body'), { subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden'] });
     search.addEventListener('input', () => filterSettingsTabs(search.value));
     search.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && search.value) {
@@ -15479,8 +15709,12 @@ function bindSettingsTabs() {
         return;
       }
       if (event.key === 'Enter') {
-        const first = $$('.settings-tab', $('#settings')).find(tab => !tab.hidden);
-        if (first) { event.preventDefault(); selectSettingsTab(first.id, true); }
+        const visible = $$('.settings-tab', $('#settings')).filter(tab => !tab.hidden);
+        // An unambiguous result goes straight to the control; broad section
+        // queries retain the existing tablist keyboard navigation.
+        if (visible.length === 1 && settingsControlMatches.length === 1 &&
+            revealSettingsControl(settingsControlMatches[0])) { event.preventDefault(); return; }
+        if (visible[0]) { event.preventDefault(); selectSettingsTab(visible[0].id, true); }
       }
     });
   }
@@ -16548,7 +16782,9 @@ function handleEvent(name, payload) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
-      if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) translator?.retire?.();
+      if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        translator?.retire?.(); retireMessageShot();
+      }
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
         sharedMedia?.close(false);
@@ -17112,7 +17348,11 @@ function applyDialogs(data, changes = []) {
   // This accepted snapshot can grant or revoke posting in the chat already
   // open. Repaint only its composer/denial bar, never the draft or history.
   // applyCanPost leaves any active Join preview in charge of those controls.
-  if (postingPeer === state.active && seen.has(postingPeer)) reconcileActivePosting(state.peers[postingPeer]);
+  if (postingPeer === state.active && seen.has(postingPeer)) {
+    const peer = state.peers[postingPeer];
+    reconcileActivePosting(peer);
+    reconcileActiveMemberCount(peer);
+  }
   if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
 }
 
@@ -18998,6 +19238,7 @@ async function saveViewerImage(target) {
   const row = state.messages.find(m => m.peer_key === message.peer_key && m.msg_id === message.msg_id);
   if (row) row.noforwards = verdict.state;
   if (shown) shown.noforwards = verdict.state;
+  reconcileMessageShot();
   const saved = await saveMessageImage(message,
     exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer: message.peer_key,
       revision: String(message.photo_revision || '') }),
@@ -19304,6 +19545,7 @@ async function messageProtection(message) {
     // Keep the page's own copy honest, so the next menu built for this row does
     // not have to ask again and cannot offer what the core has just refused.
     message.noforwards = state;
+    reconcileMessageShot();
     return { state, reason: (body && body.reason) || '' };
   } catch (err) {
     return unknown;
@@ -19601,74 +19843,205 @@ async function translateMessage(message, row) {
 /* ---------- message shot ---------- */
 
 let messageShot = null;
+let shotIntent = null;
 
 function bindMessageShot() {
   if (!window.createMessageShot) return;
   messageShot = window.createMessageShot({ t, toast, profileKey, locale: dateLocale });
   messageShot.bind();
+  // A tray or sidebar mask toggle also retires a pending exact-source proof.
+  // Observe only the visual-mask attribute, without taking the settings lane.
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => { if (shotIntent) retireMessageShot(); }).observe(
+      document.documentElement, { attributes: true, attributeFilter: ['data-streamer'] });
+  }
 }
 
-// shotPhoto fetches the picture a shot draws, and only when the core has said
-// this message may leave the app. A refusal is not an error: the shot then
-// carries the message's own label instead of its picture, which is what the
-// menu promised by offering the action at all.
-async function shotPhoto(message, allowed) {
-  if (!allowed || message.media_kind !== 'photo') return null;
-  const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
-    (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
+// Row retirement also invalidates a pending permission reply or PNG encode.
+// Unrelated rows do not disturb a shot of still-current messages.
+function retireMessageShot(row = null) {
+  if (!shotIntent || (row && !shotIntent.rows.includes(row))) return;
+  shotIntent = null;
+  messageShot?.close(false);
+}
+
+// Existing single-message export verification can update a held row's
+// protection in place, without a renderer replacement/event.
+function reconcileMessageShot() {
+  if (shotIntent && !shotIntent.current()) retireMessageShot();
+}
+
+const SHOT_KINDS = new Set(['', 'photo', 'file', 'video', 'audio', 'voice', 'round', 'gif', 'sticker']);
+const SHOT_STYLES = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'spoiler']);
+
+// No concealed glyph reaches the canvas, even if an old profile stored the
+// former reveal-spoilers option. Reject malformed/unsupported spans instead of
+// guessing where they end. Telegram offsets are UTF-16 code units.
+function shotVisibleText(text, raw) {
+  if (typeof text !== 'string' || text.length > 16384 || typeof raw !== 'string' || raw.length > 8192) return null;
+  if (raw === '' || raw === '[]') return text;
+  let spans;
+  try { spans = JSON.parse(raw); } catch { return null; }
+  if (!Array.isArray(spans) || !spans.length || spans.length > 64) return null;
+  const boundary = (at) => at === text.length || (at >= 0 && at < text.length && !(text.charCodeAt(at) >= 0xdc00 && text.charCodeAt(at) <= 0xdfff));
+  const hidden = new Uint8Array(text.length);
+  for (const e of spans) {
+    if (!e || !SHOT_STYLES.has(e.t) || Object.keys(e).length !== 3 ||
+        !Number.isSafeInteger(e.o) || !Number.isSafeInteger(e.l) || e.o < 0 ||
+        e.l <= 0 || e.o + e.l > text.length || !boundary(e.o) || !boundary(e.o + e.l)) return null;
+    if (e.t === 'spoiler') hidden.fill(1, e.o, e.o + e.l);
+  }
+  // The same fixed-size placeholder per hidden code unit avoids supplying
+  // the original word, even to the canvas measurement functions.
+  return text.split('').map((ch, i) => hidden[i] ? '█' : ch).join('');
+}
+
+function shotSource(message) {
+  if (!message || !Number.isSafeInteger(message.msg_id) || message.msg_id <= 0 ||
+      message.msg_id > 2147483647 || message.deleted || message.hidden || message.pending ||
+      message.failed || message.ttl || message.auto_delete || message.noforwards === 'protected' ||
+      !SHOT_KINDS.has(message.media_kind) || typeof message.text !== 'string' ||
+      typeof message.entities !== 'string' || typeof message.media_json !== 'string' ||
+      !Number.isSafeInteger(message.ts) || message.ts <= 0 ||
+      !Number.isSafeInteger(message.edit_ts) || message.edit_ts < 0 ||
+      !Number.isSafeInteger(message.reply_to) || message.reply_to < 0 ||
+      typeof message.out !== 'boolean' || typeof message.sender_key !== 'string' ||
+      typeof (message.reactions ?? '') !== 'string' || (message.reactions || '').length > 8192 ||
+      (message.media_kind === 'photo' && !message.photo_revision)) return null;
+  const visible = shotVisibleText(message.text, message.entities);
+  if (visible === null || (!message.media_kind && !visible.trim())) return null;
+  return {
+    text: message.text, entities: message.entities, edit_ts: message.edit_ts,
+    media_kind: message.media_kind, photo_revision: message.photo_revision || '',
+    sender_key: message.sender_key, ts: message.ts, out: message.out,
+    reactions: message.reactions || '', reply_to: message.reply_to,
+  };
+}
+
+function shotCapture(message, row) {
+  const source = shotSource(message);
+  if (!source || message.peer_key !== state.active || !row || !row.isConnected ||
+      !$('#messages').contains(row) || row.dataset.id !== String(message.msg_id)) return null;
+  // A locally translated or otherwise replaced body is not this source.
+  if (source.text && row.querySelector('.bubble .body')?.textContent !== source.text) return null;
+  return { id: message.msg_id, row, source, mediaJSON: message.media_json, policy: message.noforwards };
+}
+
+function shotCaptureCurrent(capture, peer) {
+  const { id, row, source } = capture;
+  if (!row.isConnected || !$('#messages').contains(row) || row.dataset.id !== String(id)) return false;
+  const message = state.messages.find(m => m.peer_key === peer && m.msg_id === id);
+  const next = shotSource(message);
+  return !!next && Object.keys(source).every(k => source[k] === next[k]) &&
+    message.media_json === capture.mediaJSON && message.noforwards === capture.policy &&
+    (!source.text || row.querySelector('.bubble .body')?.textContent === source.text);
+}
+
+async function confirmShot(intent) {
+  if (!intent.current()) return '';
+  try {
+    const body = await api('/api/message-shot/verify', {
+      method: 'POST', body: JSON.stringify({ peer: intent.peer,
+        ids: intent.captures.map(c => c.id),
+        sources: Object.fromEntries(intent.captures.map(c => [String(c.id), c.source])) }),
+    });
+    return intent.current() && /^[0-9a-f]{64}$/.test(body?.proof || '') ? body.proof : '';
+  } catch {
+    return '';
+  }
+}
+
+// A photo is fetched only after a positive exact-source proof, naming the
+// exact revision. A missing or oversized image can still have a media label.
+async function shotPhoto(intent, c) {
+  if (!intent.current() || !intent.proof || c.source.media_kind !== 'photo') return null;
+  const path = `/api/media-b64?peer=${encodeURIComponent(intent.peer)}&id=${c.id}&rev=${encodeURIComponent(c.source.photo_revision)}`;
   try {
     const body = await api(path);
-    const binary = atob((body && body.data) || '');
-    if (!binary.length) return null;
+    if (!intent.current() || typeof body?.data !== 'string' || body.data.length > 14 * 1024 * 1024) return null;
+    const binary = atob(body.data);
+    if (!binary.length || binary.length > 10 * 1024 * 1024) return null;
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return await createImageBitmap(new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' }));
-  } catch (err) {
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: body.mime || 'image/jpeg' }));
+    if (!intent.current() || bitmap.width * bitmap.height > 16 * 1024 * 1024 ||
+        bitmap.height > bitmap.width * 8) {
+      bitmap.close();
+      return null;
+    }
+    if (bitmap.width > 600) {
+      try {
+        return await createImageBitmap(bitmap, { resizeWidth: 600,
+          resizeHeight: Math.max(1, Math.round(bitmap.height * 600 / bitmap.width)) });
+      } finally { bitmap.close(); }
+    }
+    return bitmap;
+  } catch {
     return null;
   }
 }
 
-// shotSpoilers reads the hidden offsets the core kept with the message. A
-// message with none is drawn as it reads.
-function shotSpoilers(message) {
-  if (typeof message.entities !== 'string' || !message.entities) return [];
-  let parsed = null;
-  try { parsed = JSON.parse(message.entities); } catch (err) { return []; }
-  if (!Array.isArray(parsed)) return [];
-  return parsed
-    .filter((e) => e && e.t === 'spoiler' && Number.isInteger(e.o) && Number.isInteger(e.l))
-    .map((e) => ({ o: e.o, l: e.l }));
-}
-
-function shotReplyText(message) {
-  const quoted = state.messages.find((m) => m.msg_id === message.reply_to && m.peer_key === message.peer_key);
-  return quoted && typeof quoted.text === 'string' ? quoted.text.trim() : '';
-}
-
-// openMessageShot draws the chosen messages as one picture. The words are the
-// reader's own screen, so they are drawn; a picture is fetched only when the
-// core allows it, because that is the part that leaves the app as bytes.
-async function openMessageShot(chosen) {
+async function openMessageShot(chosen, selected = null) {
   if (!messageShot || !chosen || !chosen.length) return;
-  const peer = peerOf(state.active);
-  const states = await messageProtections(state.active, chosen);
+  retireMessageShot();
+  const scope = chatMenuScope(), account = signedInAccount(), peer = state.active, load = state.chatLoad;
+  const masked = document.documentElement.hasAttribute('data-streamer');
+  const refused = () => toast(t('Could not confirm these messages for a shot.'), true);
+  if (!scope || !account || !peer || state.coreExit || $('#app')?.hidden !== false ||
+      state.searchTarget || chosen.length > 10 ||
+      new Set(chosen.map(m => m.msg_id)).size !== chosen.length) { refused(); return; }
+  const captures = chosen.map(m => shotCapture(m, $(`#messages .msg[data-id="${m.msg_id}"]`)));
+  if (captures.some(c => !c)) { refused(); return; }
+  const intent = { captures, rows: captures.map(c => c.row), peer, proof: '' };
+  intent.current = () => shotIntent === intent && !accountView.changing && !state.coreExit &&
+    $('#app')?.hidden === false && state.status?.state === 'ready' &&
+    chatMenuScope() === scope && signedInAccount() === account && state.active === peer && state.chatLoad === load &&
+    document.documentElement.hasAttribute('data-streamer') === masked &&
+    !state.searchTarget && (!selected || (state.selectMode && state.selection === selected &&
+      selected.size === captures.length && captures.every(c => selected.has(c.id)))) &&
+    captures.every(c => shotCaptureCurrent(c, peer));
+  shotIntent = intent;
+  const closePhotos = (messages) => messages.forEach(m => m.photo?.close());
+  intent.proof = await confirmShot(intent);
+  if (!intent.proof) {
+    const show = intent.current();
+    if (shotIntent === intent) retireMessageShot();
+    if (show) refused();
+    return;
+  }
   const messages = [];
-  for (const m of chosen) {
-    const reply = shotReplyText(m);
+  for (const c of captures) {
+    const s = c.source;
+    if (!intent.current()) { closePhotos(messages); if (shotIntent === intent) retireMessageShot(); return; }
+    const photo = await shotPhoto(intent, c);
+    if (!intent.current()) { photo?.close(); closePhotos(messages); if (shotIntent === intent) retireMessageShot(); return; }
     messages.push({
-      id: m.msg_id,
-      out: m.out === true,
-      sender: m.out === true ? t('You') : (peerTitle(peerOf(m.sender_key)) || peerTitle(peer) || ''),
-      ts: m.ts,
-      text: m.text || '',
-      media: m.media_kind || '',
-      reactions: typeof m.reactions === 'string' ? m.reactions : '',
-      spoilers: shotSpoilers(m),
-      reply: reply ? { text: reply } : null,
-      photo: await shotPhoto(m, states.get(m.msg_id) === 'allowed'),
+      id: c.id, out: s.out,
+      sender: masked ? '' : (s.out ? t('You') : (peerTitle(peerOf(s.sender_key)) || peerTitle(peerOf(peer)) || '')),
+      ts: masked ? 0 : s.ts, text: shotVisibleText(s.text, s.entities), media: s.media_kind,
+      reactions: s.reactions,
+      // A cached reply ID cannot by itself establish a quote's actual peer,
+      // revision or protection. Show only the generic reply indicator.
+      reply: s.reply_to ? { text: t('Reply') } : null,
+      photo,
     });
   }
-  messageShot.open({ title: peerTitle(peer) || t('Saved Messages'), messages });
+  // Photo decoding may take time. Re-prove before showing any preview.
+  if (!intent.current() || await confirmShot(intent) !== intent.proof || !intent.current()) {
+    closePhotos(messages);
+    const show = intent.current();
+    if (shotIntent === intent) retireMessageShot();
+    if (show) refused();
+    return;
+  }
+  const title = masked ? '' : (peerTitle(peerOf(peer)) || t('Saved Messages'));
+  if (!messageShot.open({ title, messages, masked, current: intent.current,
+    authorize: async () => intent.current() && await confirmShot(intent) === intent.proof && intent.current(),
+    onClose: () => { if (shotIntent === intent) shotIntent = null; },
+  })) {
+    closePhotos(messages);
+    if (shotIntent === intent) shotIntent = null;
+  }
 }
 
 function bindSurfaceMenu() {
@@ -20921,6 +21294,13 @@ function bindApp() {
     composer.focus();
   });
   composer.addEventListener('blur', closeShortcode);
+  paintComposerSendPreference();
+  $('#composer-send-key').addEventListener('change', event => {
+    setComposerSendMode(event.target.value);
+    paintComposerSendPreference();
+    updateComposerCount();
+    updateShortcutOverflow();
+  });
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
     // The four formatting shortcuts. They come before anything else so a
@@ -20958,9 +21338,13 @@ function bindApp() {
         return;
       }
     }
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.altKey || e.metaKey || e.getModifierState('AltGraph')) return;
+    const mode = composerSendMode();
+    // Plain Enter inserts a line in the alternate or unread mode. Modified
+    // Enter never sends unless it is the explicitly selected Ctrl+Enter chord.
+    if (mode !== 'enter' && !e.ctrlKey) return;
     e.preventDefault();
-    if (!e.repeat) sendMessage();
+    if (mode !== null && !e.repeat && e.ctrlKey === (mode === 'ctrl-enter')) sendMessage();
   });
   $('#btn-send').addEventListener('click', sendMessage);
   installVoiceCapture();
@@ -21207,13 +21591,7 @@ function bindApp() {
     if (act === 'shot') {
       const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
       if (!chosen.length) { toast(t('Select a message first'), true); return; }
-      // One answer for the whole selection, for the same reason a copy asks
-      // once: the shot is one picture, and a member the core refuses cannot be
-      // quietly left out of it.
-      const verdict = await selectionExportVerdict(peer, chosen);
-      if (!current()) return;
-      if (!verdict.ok) { toast(verdict.reason, true); return; }
-      await openMessageShot(chosen);
+      await openMessageShot(chosen, selection);
       return;
     }
     if (act === 'copy') {
@@ -21643,7 +22021,7 @@ function bindApp() {
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-bubble-radius', 'uno-no-tails',
-      'uno-translucent-deleted',
+      'uno-translucent-deleted', 'uno-folder-unread-counts',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
     if (accountView.changing || chatMenuScope() !== scope) return;
@@ -21863,7 +22241,32 @@ function bindApp() {
       if (after) after();
     });
   }
-  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => renderMessages());
+  // The existing visible count is the default. Only the explicit saved off
+  // value hides it. Unlike other switches, this repaints the folder decoration
+  // alone, not the list, chat composer or unread state.
+  const folderCounts = $('#folder-unread-counts');
+  let folderCountsShown = true;
+  try { folderCountsShown = localStorage.getItem(profileKey('uno-folder-unread-counts')) !== '0'; }
+  catch (e) { /* default on */ }
+  const applyFolderCounts = () => {
+    folderCounts.checked = folderCountsShown;
+    document.documentElement.toggleAttribute('data-hide-folder-counts', !folderCountsShown);
+  };
+  applyFolderCounts();
+  folderCounts.addEventListener('change', () => {
+    if (!accountView.changing) {
+      folderCountsShown = folderCounts.checked;
+      try { localStorage.setItem(profileKey('uno-folder-unread-counts'), folderCountsShown ? '1' : '0'); }
+      catch (e) { /* this window keeps the choice */ }
+    }
+    applyFolderCounts();
+    paintFolderCounts();
+    syncCompactFolderTip();
+  });
+  localSwitch($('#message-seconds'), 'data-message-seconds', 'uno-message-seconds', () => {
+    renderMessages();
+    renderAppearancePreview();
+  });
   localSwitch($('#filter-zalgo'), 'data-filter-zalgo', 'uno-filter-zalgo', () => renderMessages());
   localSwitch($('#no-stories'), 'data-no-stories', 'uno-no-stories', () => renderStoryShelf());
   const showPeerId = $('#show-peer-id');
@@ -22090,7 +22493,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
-    translator?.retire?.();
+    translator?.retire?.(); retireMessageShot();
     hideCompactFolderTip();
     sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
@@ -22206,6 +22609,9 @@ function setBootStep(text) {
 }
 
 function bootFailed(err) {
+  // The independent preview overlay is outside #app. A core failure must
+  // retire its bytes and any held authorization before hiding the main pane.
+  retireMessageShot();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;
@@ -22326,9 +22732,12 @@ boot();
 function renderAppearancePreview() {
   const body = $('#appearance-preview-body');
   if (!body) return;
+  // Sample dates are fixed local times, never copied from a live message.
+  // The preview and real bubbles share the same locale and seconds switch.
+  const sample = (minute, second) => esc(timeOf(new Date(2020, 0, 1, 12, minute, second).getTime() / 1000));
   body.innerHTML = `
-    <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">12:30</span></div></div>
-    <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">12:31</span></div></div>`;
+    <div class="ap-row"><div class="bubble"><strong class="ap-name">${esc(t('Sara'))}</strong><span>${esc(t('This is how your messages look.'))}</span><span class="ap-time">${sample(30, 14)}</span></div></div>
+    <div class="ap-row ap-out"><div class="bubble out">${esc(t('And this is yours.'))}<span class="ap-time">${sample(31, 52)}</span></div></div>`;
 }
 
 // The scrollbar's thumb is transparent until something scrolls, so a list at

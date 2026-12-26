@@ -71,6 +71,11 @@ function serve(state) {
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'x' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/media-b64' && url.searchParams.get('id') === '601') {
+      // A real decoded synthetic 2×2 thumbnail makes the pointer test
+      // independent of the transient loading/fallback geometry.
+      return json(res, { mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM////ZwAAHu8E/KPItPcAAAAASUVORK5CYII=' });
+    }
     if (p === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(': open\n\n');
@@ -115,6 +120,32 @@ async function openMenu(page, id) {
   const box = row ? await row.boundingBox() : null;
   if (!box) return false;
   await page.mouse.click(box.x + Math.min(24, box.width / 2), box.y + Math.min(16, box.height / 2), { button: 'right' });
+  await sleep(250);
+  return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+}
+
+async function openCaptionMenu(page, id) {
+  const body = `.msg[data-id="${id}"] .bubble .body`;
+  await page.$eval(body, el => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  const point = await page.$eval(body, el => {
+    for (const rect of el.getClientRects()) {
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (hit === el || el.contains(hit)) return { x, y };
+    }
+    return null;
+  });
+  if (!point) return false;
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  await sleep(250);
+  return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+}
+
+async function openRowMenuByKeyboard(page, id) {
+  await page.$eval(`.msg[data-id="${id}"]`, row => { row.tabIndex = -1; row.focus({ preventScroll: true }); });
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('F10');
+  await page.keyboard.up('Shift');
   await sleep(250);
   return page.evaluate(() => !document.querySelector('#message-menu').hidden);
 }
@@ -464,7 +495,29 @@ async function open(browser, port, lang) {
             html:body.innerHTML, attachment:selector ? row.querySelector(selector) : null};
           return {html:body.innerHTML, attachment:!!window.savedTranslationFixture.attachment};
         }, candidate.selector);
-        await openMenu(targetPage, 601);
+        if (candidate.kind === 'photo') {
+          await targetPage.waitForFunction(() => {
+            const img = document.querySelector('.msg[data-id="601"] .shot img[data-media]');
+            return img && !img.hidden && img.naturalWidth === 2 && img.naturalHeight === 2;
+          });
+          // Right-click the actual rendered photo: the image has its own
+          // action and the message menu deliberately excludes that target.
+          const img = '.msg[data-id="601"] .shot img[data-media]';
+          await targetPage.$eval(img, el => el.scrollIntoView({ block: 'center' }));
+          const beforePhoto = state.asked.length;
+          await targetPage.click(img, { button: 'right' });
+          await sleep(100);
+          check(locale + ' decoded image does not open message caption menu',
+            await targetPage.$eval('#message-menu', el => el.hidden) && state.asked.length === beforePhoto);
+          await targetPage.keyboard.press('Escape');
+          const caption = await openCaptionMenu(targetPage, 601);
+          check(locale + ' actual caption pointer opens Translate', caption &&
+            (await menuActions(targetPage)).includes('translate'));
+          await targetPage.keyboard.press('Escape');
+          check(locale + ' actual row keyboard opens photo caption menu', await openRowMenuByKeyboard(targetPage, 601));
+        } else {
+          await openMenu(targetPage, 601);
+        }
         check(locale + ' offers ' + candidate.label, (await menuActions(targetPage)).includes('translate'));
         const before = state.asked.length;
         await targetPage.click('#message-menu [data-message-menu-action="translate"]');

@@ -3015,6 +3015,9 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .settings-card:last-child { margin-block-end: 0; }
 .shortcut-list { display: grid; gap: 0; margin: 6px 0 0; }
 #settings-panel-shortcuts { display: flex; flex-direction: column; min-block-size: 0; }
+#shortcut-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#shortcut-heading .settings-card-title { margin: 0; }
+#composer-send-key-setting { padding-block: 0; gap: 8px; border: 0; }
 /* The fade says there are more rows below the fold. It lives on the wrapper
    rather than on the list, because a mask on the scrolling element also masks
    the scrollbar it paints - which is how the previous version ended up with a
@@ -3735,6 +3738,12 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    colour that is legible on the panel instead of the dimmest one in the sheet. */
 .settings-search-count { margin: 5px 2px 0; color: var(--text-2); font-size: .92em; min-height: 1.1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-nav-list { display: contents; }
+.settings-control-results { display: grid; gap: 4px; max-block-size: min(136px, 24vh); overflow-y: auto; margin-block: 5px; }
+.settings-control-results[hidden] { display: none; }
+.settings-control-result { display: grid; gap: 2px; text-align: start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; overflow-wrap: anywhere; }
+.settings-control-result small { color: var(--text-2); font-size: .85em; }
+.settings-control-result:hover, .settings-control-result:focus-visible { border-color: var(--accent); }
+[data-settings-search-target] { outline: 2px solid var(--accent); outline-offset: -2px; scroll-margin-block: 8px; }
 /* Narrow layouts turn the section list into a strip along the top. The search
    takes a row of its own there: sharing the strip with the tabs squeezed the
    count into two lines and left it overlapping the row it was describing. */

@@ -17,6 +17,7 @@
   let max = storedMax;
   let drag = null;
   let frame = 0;
+  let ownsDividerFocus = document.activeElement === divider;
   let formatLocale, widthFormat;
   try {
     const saved = localStorage.getItem(key) || '';
@@ -57,12 +58,46 @@
     setWidth(previous.preference);
   }
 
+  // Hiding a focused separator at the one-pane breakpoint can leave BODY
+  // focused before the media-query callback runs. Remember only its actual
+  // focus ownership, not the last chat or the last pointer position.
+  divider.addEventListener('focus', () => { ownsDividerFocus = true; });
+  divider.addEventListener('blur', event => {
+    const next = event.relatedTarget;
+    if (desktop.matches || (next && next !== document.body && next !== document.documentElement)) {
+      ownsDividerFocus = false;
+    }
+  });
+  document.addEventListener('focusin', event => {
+    if (event.target !== divider && event.target !== document.body && event.target !== document.documentElement) {
+      ownsDividerFocus = false;
+    }
+  });
+
+  function handOffNarrowFocus() {
+    const active = document.activeElement;
+    if (!ownsDividerFocus && active !== divider) return;
+    ownsDividerFocus = false;
+    if (app.hidden || (active !== divider && active !== document.body && active !== document.documentElement)) return;
+    const candidates = app.classList.contains('reading')
+      ? ['#chat-back', '#messages'] : ['#btn-notifications', '#btn-me', '#btn-settings'];
+    for (const selector of candidates) {
+      const target = document.querySelector(selector);
+      if (target && !target.hidden && !target.disabled && target.tabIndex >= 0 && target.getClientRects().length) {
+        // Do not click or reopen anything: move keyboard focus only.
+        target.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }
+
   // Only viewport/sidebar resize recalculates bounds. Drag frames and list/history
   // scrolling do not measure layout. A smaller viewport clamps the displayed
   // value but does not overwrite the user's wider preference.
   function syncBounds() {
     if (!desktop.matches || !app.clientWidth) {
       cancelDrag();
+      if (!desktop.matches) handOffNarrowFocus();
       return;
     }
     const css = getComputedStyle(app);

@@ -7952,6 +7952,21 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
 function stopVideoWait(intent, status = '') {
   if (videoIntent !== intent) return;
   videoIntent = null;
+  // A round video that was already promoted keeps its player on screen: ending
+  // the wait there means putting the badge back and dropping the file, or the
+  // picture arrives after the person stopped it.
+  const roundPlayer = intent.roundPlayer;
+  const roundOpener = intent.roundOpener;
+  intent.roundPlayer = null;
+  intent.roundOpener = null;
+  if (roundPlayer && roundOpener) {
+    roundPlayer.pause();
+    roundPlayer.removeAttribute('src');
+    roundPlayer.load();
+    roundPlayer.replaceWith(roundOpener);
+    const surface = videoSurface(intent);
+    if (surface) surface.classList.remove('is-round');
+  }
   clearTimeout(intent.slowTimer);
   clearTimeout(intent.decoderTimer);
   const decoder = intent.decoder;
@@ -8591,6 +8606,12 @@ async function playVideo(btn) {
     if (round) {
       ui.classList.add('is-round');
       attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
+      // A round video is on screen before its bytes are, so the stop that ends
+      // the wait has to be able to put the badge back: without a handle on the
+      // player it is already showing, the wait can be stopped and the file still
+      // decodes behind it.
+      intent.roundPlayer = player;
+      intent.roundOpener = opener;
     } else {
       toggle.hidden = false;
     }
@@ -8647,6 +8668,9 @@ async function playVideo(btn) {
     // the one thing that looks like nothing is happening.
     promote();
     paintVideoWait(intent, ui);
+    // The wait is still this intent's to stop after the promotion: the player is
+    // on screen before its bytes are, and the stop on the card has to end it.
+    videoIntent = intent;
   } else {
     intent.phase = 'decode';
     intent.decoder = player;
@@ -22123,6 +22147,11 @@ function bindApp() {
     // preparing its video. Repaint the state on the current row, not the old DOM.
     new MutationObserver(() => {
       if (!videoIntent) return;
+      // A promoted round video owns its own player and its own stop: a re-render
+      // that takes the surface out of the document for a moment is not the
+      // person stopping the wait, and treating it as one left the stop on screen
+      // with nothing behind it.
+      if (videoIntent.roundPlayer) return;
       const ui = videoSurface(videoIntent);
       if (!ui || (videoIntent.decoder && !ui.contains(videoIntent.decoder))) stopVideoWait(videoIntent);
       else paintVideoWait(videoIntent, ui);

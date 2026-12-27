@@ -507,6 +507,36 @@ const sel = (id) => ({
       }, sel(601).surface);
       check('and the wait ends when the file can play', !settled.preparing && settled.busy === null, JSON.stringify(settled));
 
+      // Stopping the wait after the player is on screen puts the badge back and
+      // drops the file: the picture must not arrive after the person stopped it.
+      await switchTo('user:5');
+      await switchTo('chat:9');
+      await page.waitForSelector(sel(601).play, { timeout: 15000 });
+      holdClip = true;
+      await page.click(sel(601).play);
+      await sleep(400);
+      const beforeStop = await page.evaluate(() => {
+        const cancel = document.querySelector('#messages .msg[data-id="601"] .video-wait-cancel');
+        return { exists: Boolean(cancel), hidden: cancel ? cancel.hidden : null,
+          text: cancel ? cancel.textContent.trim() : '' };
+      });
+      check('the stop is on screen while the bytes are held', beforeStop.exists && !beforeStop.hidden, JSON.stringify(beforeStop));
+      await page.evaluate(() => document.querySelector('#messages .msg[data-id="601"] .video-wait-cancel').click());
+      await sleep(300);
+      const stopped = await page.evaluate((s) => ({
+        player: Boolean(document.querySelector(s)),
+        badge: Boolean(document.querySelector(`${'#messages .msg[data-id="601"]'} .play.video`)),
+        preparing: document.querySelector('#messages .msg[data-id="601"] .video-surface').classList.contains('is-preparing'),
+      }), sel(601).player);
+      check('stopping the wait puts the badge back and drops the file',
+        stopped.player === false && stopped.badge === true && stopped.preparing === false,
+        JSON.stringify(stopped));
+      holdClip = false;
+      releaseClips();
+      await sleep(500);
+      const afterStop = await page.evaluate((s) => Boolean(document.querySelector(s)), sel(601).player);
+      check('and the bytes that arrive afterwards decode nothing', afterStop === false, `player=${afterStop}`);
+
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));
       await context.close();
     }

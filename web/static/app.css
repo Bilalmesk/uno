@@ -3438,7 +3438,7 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .video-surface.is-preparing .poster img,
 .video-surface.is-preparing .player { filter: brightness(.75); }
 @keyframes video-wait-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .video-surface.is-preparing .play-ico::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .video-surface.is-preparing::after { animation: none; } }
 
 .video-feedback {
   display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-start;

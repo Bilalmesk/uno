@@ -77,7 +77,11 @@ func TestAClickIsNotRefusedByTheRules(t *testing.T) {
 // A thumbnail is never refused: a chat with no pictures is not what these rules
 // are for, and a card needs its preview to be a card.
 func TestAThumbnailIsNeverRefused(t *testing.T) {
-	m, calls := gateManager(t, "video", 12_000_000)
+	// A document with a thumb size, not a video: a video preview needs a live
+	// session before it fetches anything, which would make this a test of the
+	// session rather than of the gate. What is under test is that a thumbnail
+	// request is not refused and does reach the downloader.
+	m, calls := gateManager(t, "file", 12_000_000)
 	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
 		t.Fatal(err)
 	}

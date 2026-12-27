@@ -6,7 +6,14 @@
 // itself - an unknown size, a kind not switched on. A rule with no panel is the
 // app deciding for him, which is the shape of this feature that is not allowed.
 const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
 const puppeteer = require('puppeteer-core');
+
+// Where the two pictures go when someone wants them. The runner has no
+// /downloads, and a harness that fails because a screenshot directory is
+// missing is a harness testing the machine it runs on.
+const SHOTS = process.env.UI_SHOTS || os.tmpdir();
 
 const DEFAULTS = { photos: true, videos: true, files: false, voice: true, limit: '10' };
 // Only the kinds whose switch changes what the client does. Photos are fetched
@@ -89,7 +96,7 @@ const SWITCHES = ['videos', 'voice'];
         assert.ok(!/unknown size/i.test(shown.rule), 'the Arabic rule is not the English sentence');
       }
 
-      await page.screenshot({ path: `/downloads/auto-download-${lang}.png` });
+      await page.screenshot({ path: path.join(SHOTS, `auto-download-${lang}.png`) });
 
       // Changing a switch saves the whole rule set, and the panel says so.
       await press('#auto-download-voice');

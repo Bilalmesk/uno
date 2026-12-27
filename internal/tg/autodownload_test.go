@@ -69,10 +69,11 @@ func TestAutoDownloadGate(t *testing.T) {
 		{"a video inside the limit", def, AutoDownloadVideo, 9 * mb, true},
 		{"a video past the limit", def, AutoDownloadVideo, 11 * mb, false},
 		{"a file waits for a click by default", def, AutoDownloadFile, 1 * mb, false},
-		{"a file arrives when the row is on, at any size", AutoDownloadRules{Files: true, LimitMB: 10}, AutoDownloadFile, 500 * mb, true},
+		{"a file arrives when the row is on and inside the limit", AutoDownloadRules{Files: true, LimitMB: 10}, AutoDownloadFile, 4 * mb, true},
+		{"a file past the limit waits, even with its row on", AutoDownloadRules{Files: true, LimitMB: 10}, AutoDownloadFile, 500 * mb, false},
 		{"a voice note arrives", def, AutoDownloadVoice, 2 * mb, true},
 		{"photos off means no photo", AutoDownloadRules{Videos: true, Voice: true, LimitMB: 10}, AutoDownloadPhoto, 1 * mb, false},
-		{"a size Telegram did not give is allowed when the row is on", def, AutoDownloadPhoto, 0, true},
+		{"a size Telegram did not give is not a small size", def, AutoDownloadPhoto, 0, false},
 		{"a size Telegram did not give is still refused when the row is off", AutoDownloadRules{LimitMB: 10}, AutoDownloadPhoto, 0, false},
 		{"a kind no row names is never fetched", def, "sticker", 1 * mb, false},
 	} {

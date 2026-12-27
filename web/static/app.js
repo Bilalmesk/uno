@@ -609,6 +609,7 @@ const AR = {
   'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
+  'part done': 'منزّلة جزئيًا',
   'Reading the season…': 'جارٍ قراءة الموسم…',
   'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
   'not available': 'غير متاحة', 'Missing': 'الناقص',
@@ -19057,11 +19058,16 @@ async function vaultBulkPreview(button) {
     const episodes = Array.isArray(data.episodes) ? data.episodes : [];
     const saved = episodes.filter((e) => e.saved).length;
     const unavailable = episodes.filter((e) => e.unavailable).length;
+    // A row that is already here in part is queued again, but it costs only
+    // what is left, and saying so is the difference between a total the person
+    // can trust and one that counts the same bytes twice.
+    const partial = Number(data.partial) || episodes.filter((e) => e.partial).length;
     const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
     const facts = [
       `${Number(data.to_queue || 0)} ${t('to download')}`,
       Number(data.bytes || 0) > 0 ? bytes(Number(data.bytes)) : '',
       saved ? `${saved} ${t('already saved')}` : '',
+      partial ? `${partial} ${t('part done')}` : '',
       unavailable ? `${unavailable} ${t('not available')}` : '',
       missing ? `${t('Missing')}: ${missing}` : '',
     ].filter(Boolean);

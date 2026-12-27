@@ -57,3 +57,30 @@ func TestSummariseCountsWhatHappenedAndNamesTheFailures(t *testing.T) {
 		t.Fatalf("unavailable = %d, want 1", got.Unavailable)
 	}
 }
+
+// A season that is half here prices what is left, not the files added up: the
+// bytes already on disk were paid for by the first attempt.
+func TestAPartDoneEpisodeCostsWhatIsLeft(t *testing.T) {
+	episodes := []Episode{
+		{MsgID: 1, Episode: 1, Quality: "1080p", Size: 2000, FileID: 9, Done: 1500},
+		{MsgID: 2, Episode: 2, Quality: "1080p", Size: 3000, FileID: 9},
+		{MsgID: 3, Episode: 3, Quality: "1080p", Size: 1000, FileID: 9, Done: 1000},
+		{MsgID: 4, Episode: 4, Quality: "1080p", Size: 800, FileID: 9, Done: 4000},
+	}
+	lines, toQueue, bytes := Plan(episodes, nil, func(id int) string { return "m" + string(rune('0'+id)) })
+	if toQueue != 4 {
+		t.Fatalf("to queue = %d, want 4", toQueue)
+	}
+	if !lines[0].Partial || lines[0].Done != 1500 {
+		t.Fatalf("a half-done episode = partial %v done %d, want true and 1500", lines[0].Partial, lines[0].Done)
+	}
+	if lines[1].Partial || lines[1].Done != 0 {
+		t.Fatalf("an untouched episode = partial %v done %d, want false and 0", lines[1].Partial, lines[1].Done)
+	}
+	// A file that says it is finished costs nothing more, and a Done past the
+	// size is a bad number rather than a negative charge: 500 left of the first,
+	// 3000 for the untouched one, nothing for the other two.
+	if bytes != 500+3000 {
+		t.Fatalf("bytes = %d, want the remaining %d", bytes, 500+3000)
+	}
+}

@@ -14,6 +14,10 @@ type Episode struct {
 	Title   string `json:"title"`
 	Size    int64  `json:"size"`
 	FileID  int64  `json:"file_id"`
+	// Done is how much of this file is already on disk from an earlier attempt.
+	// It is what makes a season that is half downloaded price itself honestly:
+	// the total is what is still to fetch, not what the files add up to.
+	Done int64 `json:"done"`
 }
 
 // Line is one row of the answer.
@@ -27,6 +31,10 @@ type Line struct {
 	Unavailable bool   `json:"unavailable,omitempty"`
 	Queued      int64  `json:"queued_id,omitempty"`
 	Failed      bool   `json:"failed,omitempty"`
+	// Partial says this file is already here in part, and Done is how much of
+	// it. The person is told before they commit, and the total is the rest.
+	Partial bool  `json:"partial,omitempty"`
+	Done    int64 `json:"done,omitempty"`
 }
 
 // Plan marks what is already saved and what cannot be queued at all, and counts
@@ -45,7 +53,20 @@ func Plan(episodes []Episode, saved func(mediaID string) bool, mediaID func(msgI
 				line.Unavailable = true
 			} else {
 				toQueue++
-				bytes += e.Size
+				// A part-done file is queued again, but what it will cost is
+				// the part that is not here yet. Counting the whole size would
+				// charge the person twice for the same bytes and make the
+				// season look bigger the more of it they already have.
+				done := e.Done
+				if done < 0 {
+					done = 0
+				}
+				if done > e.Size {
+					done = e.Size
+				}
+				line.Partial = done > 0
+				line.Done = done
+				bytes += e.Size - done
 			}
 		}
 		lines = append(lines, line)

@@ -34,11 +34,14 @@ const puppeteer = require('puppeteer-core');
         return send({
           episodes: [
             { msg_id: 11, episode: 1, quality: '1080p', size: 1000, title: 'The Gift', saved: true },
-            { msg_id: 12, episode: 2, quality: '1080p', size: 2000, title: 'The Gift' },
+            // Episode 2 is half here from an earlier attempt: it is queued
+            // again, but it costs what is left, and the row says so before the
+            // person commits.
+            { msg_id: 12, episode: 2, quality: '1080p', size: 2000, title: 'The Gift', partial: true, done: 1500 },
             { msg_id: 13, episode: 4, quality: '1080p', size: 3000, title: 'The Gift' },
             { msg_id: 14, episode: 5, quality: '1080p', size: 0, title: 'The Gift', unavailable: true },
           ],
-          missing: [3], to_queue: 2, bytes: 5000,
+          missing: [3], to_queue: 2, bytes: 3500, partial: 1,
         });
       }
       if (u.pathname === '/api/vault/bulk' && req.method() === 'POST') {
@@ -91,8 +94,12 @@ const puppeteer = require('puppeteer-core');
     const facts = await page.$eval('.vault-bulk-facts', (el) => el.textContent);
     assert.match(facts, /2 to download/);
     assert.match(facts, /1 already saved/);
+    assert.match(facts, /1 part done/);
     assert.match(facts, /1 not available/);
     assert.match(facts, /Missing: E3/);
+    // 500 bytes left of the half-done episode plus 3000 for the untouched one:
+    // the total is the rest, not the files added up.
+    assert.match(facts, /3\.4 KB|3500|3,500/, `the total is what is left: ${facts}`);
     assert.equal(queued.length, 0, 'pricing queues nothing');
 
     await page.click('.vault-bulk-cancel');

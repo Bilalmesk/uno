@@ -256,10 +256,19 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved := map[string]bool{}
+	// What is already here, in bytes, for the episodes a previous attempt got
+	// part of the way through: the season prices the rest rather than the whole
+	// file, and the person is told which rows those are before they commit.
+	progress := map[string]int64{}
 	if queue, err := s.st.Downloads(); err == nil {
 		for _, dl := range queue {
+			key := dl.MediaID + "|" + dl.Variant
 			if dl.State == store.DownloadDone {
-				saved[dl.MediaID+"|"+dl.Variant] = true
+				saved[key] = true
+				continue
+			}
+			if dl.Offset > 0 {
+				progress[key] = dl.Offset
 			}
 		}
 	}
@@ -276,14 +285,21 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	planned := make([]bulkplan.Episode, 0, len(episodes))
 	for _, e := range episodes {
-		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Title: e.Title, Size: e.Size, FileID: e.FileID})
+		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Title: e.Title,
+			Size: e.Size, FileID: e.FileID, Done: progress[MediaID(req.Peer, e.MsgID)+"|"+req.Quality]})
 	}
 	lines, toQueue, queuedBytes := bulkplan.Plan(planned,
 		func(id string) bool { return saved[id+"|"+req.Quality] },
 		func(msgID int) string { return MediaID(req.Peer, msgID) })
+	partial := 0
+	for _, line := range lines {
+		if line.Partial {
+			partial++
+		}
+	}
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes,
+			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes, "partial": partial,
 		})
 		return
 	}

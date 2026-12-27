@@ -1,0 +1,33 @@
+name: Independent Storage panel ordering
+on:
+  push:
+    branches: [proof/dot33-storage-rules-db1541fd]
+permissions:
+  contents: read
+jobs:
+  synthetic-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD^)" = 'db1541fd5669265c2f4e1001b4464f2d9389b40f'
+          git diff --stat HEAD^ HEAD
+          npm ci --prefix test/ui --no-audit --no-fund
+          ready="$(mktemp -d)/ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8902 app >/tmp/storage-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          node test/ui/auto-download-settings.js 'http://127.0.0.1:8902/#peer=user:1'
+          node test/ui/storage-order-independent-proof.cjs

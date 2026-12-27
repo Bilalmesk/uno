@@ -1,0 +1,26 @@
+name: Dot33 independent repaired sticker ordering
+on:
+  push:
+    branches: ['dot33/proof-sticker-order-b48aad14']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify exact repaired source and test-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'b48aad147cf2adf1baeb9bffbea33a866705dc6d'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-sticker-reordered.yml' internal/tg/dot33_reordered_sticker_test.go | sort)
+          test "$(git rev-parse HEAD:internal/tg/stickers.go)" = 5ac89a116e6ecda07a6cd97a4de954a24e75f7d7
+          gofmt -w internal/tg/dot33_reordered_sticker_test.go
+          go test -race -v ./internal/tg -run 'TestDot33Sticker(DetailGeneration|HashChangeRetiresOldDocuments)$'

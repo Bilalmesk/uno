@@ -37,6 +37,7 @@ async function run(browser, lang, width) {
         if (view !== scope()) return reply(409,{error:'stale fixture'});
         if (path === '/api/state') return reply(200,{state:'ready',configured:true,self:{id:key()==='primary'?30:31,first_name:'Fixture'}});
         if (path === '/api/dialogs') return reply(200,{dialogs,chat_folders:{filters}});
+        if (path === '/api/proxy') return reply(200,{enabled:false,kind:'mtproxy',address:'',secret:'',username:'',password:''});
         if (path === '/api/accounts/select') {
           sessionStorage.fixtureActive = req.body.id;
           return reply(200,{reload:true});
@@ -143,7 +144,7 @@ async function run(browser, lang, width) {
     // Reset is scoped to the currently selected profile and restores side.
     await page.click('#btn-settings');
     await page.click('#settings-tab-advanced');
-    await page.waitForSelector('#reset-settings',{visible:true});
+    await page.waitForSelector('#reset-settings:not(:disabled)',{visible:true});
     await page.focus('#reset-settings');
     assert.equal(await focus(),'reset-settings','reset control receives keyboard focus');
     page.once('dialog', dialog=>dialog.accept());

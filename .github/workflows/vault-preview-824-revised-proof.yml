@@ -1,0 +1,40 @@
+name: Vault revised preview and unconfirmed duplicate proof
+on:
+  push:
+    branches: [dot/proof-vault-preview-824-9d47ff93]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify unchanged product
+        run: |
+          test "$(git rev-parse HEAD^)" = 9d47ff93bd91d8d999ef67160572cd7964aa8d4b
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 2
+          git diff --exit-code HEAD^ HEAD -- internal/server/vault.go internal/bulkplan/bulkplan.go internal/store/downloads.go web/static
+      - name: Existing plan and all ten revised prior controls
+        run: |
+          go test -race -v ./internal/bulkplan
+          go test -race -v ./internal/server -run '^TestVaultPreviewExactIdentityAndRecordedProgress$'
+      - name: Expected red synthetic regressions
+        if: always()
+        run: |
+          set -euo pipefail
+          for name in TestVaultBulkPreservesUnconfirmedDistinctProductions TestVaultPreviewCheckpointMustDescribeExactRecordedRow TestVaultBulkDoesNotReportProtectedOldRowAsReplacementQueued; do
+            set +e
+            go test -race -v ./internal/server -run "^$name$" > /tmp/proof.log 2>&1
+            status=$?
+            set -e
+            cat /tmp/proof.log
+            test "$status" = 1
+            grep -F -- "--- FAIL: $name" /tmp/proof.log
+          done

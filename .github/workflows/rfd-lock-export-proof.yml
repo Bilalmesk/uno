@@ -1,0 +1,22 @@
+name: Proof exact resolved rfd lock receipt
+on:
+  push:
+    branches: [dot/proof-rfd-upgrade-audit]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  receipt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52112910976
+          name: proof-rfd-resolved-lock
+          path: proof-lock
+      - run: |
+          find proof-lock -type f
+          echo '2787ff22143e48c2778d0f213217bd5f92fc514079dfcd0208395bf26a3f8652  proof-lock/Cargo.lock' | sha256sum -c
+          git hash-object proof-lock/Cargo.lock
+          base64 -w 1000 proof-lock/Cargo.lock | sed 's/^/LOCK_RECORD:/'

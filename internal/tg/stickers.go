@@ -501,6 +501,16 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 		if ctx.Err() == nil {
 			if fresh, ok := m.refreshSticker(ctx, docID); ok && fresh.FileRef != info.FileRef {
 				if ref, derr := base64.StdEncoding.DecodeString(fresh.FileRef); derr == nil {
+					// The refresh is a round trip of its own, and the world can
+					// move while it runs: the caller can cancel, and the session
+					// can drop or reconnect under a different client. Neither is
+					// a state to send from, so both are checked here, immediately
+					// before the retry rather than only before the refresh. The
+					// retry keeps the peer, the silent flag and the random id of
+					// the first attempt, so Telegram still sees one send.
+					if ctx.Err() != nil || m.connectedClient() != client {
+						return store.Message{}, humanError(err)
+					}
 					media = &tg.InputMediaDocument{
 						ID: &tg.InputDocument{ID: fresh.DocID, AccessHash: fresh.AccessHash, FileReference: ref},
 					}

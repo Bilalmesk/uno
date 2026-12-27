@@ -966,3 +966,97 @@ func TestAStaleInvalidDetailCannotRetireANewerPacksDocuments(t *testing.T) {
 		})
 	}
 }
+
+// The retry after a refresh is a second send to Telegram, so it may only happen
+// while the send it repeats is still wanted and still possible. The refresh is a
+// round trip of its own: the caller can cancel it, and the session can be retired
+// or replaced under it. Neither state may produce a second send, and both are
+// checked immediately before the retry rather than only before the refresh.
+func TestADeadReferenceIsNotRetriedOnceTheSendIsNoLongerWanted(t *testing.T) {
+	const id int64 = 5361600000000000091
+	const setID int64 = 201
+	type result struct {
+		sends int
+		err   error
+	}
+	run := func(t *testing.T, retire func(m *Manager, cancel context.CancelFunc)) result {
+		t.Helper()
+		var sends int
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+			return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				switch in.(type) {
+				case *tg.MessagesGetAllStickersRequest:
+					out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+						{ID: setID, AccessHash: 13, Title: "Cats", Count: 1},
+					}}
+					return nil
+				case *tg.MessagesGetStickerSetRequest:
+					// The refresh: held so the world can move under it.
+					close(entered)
+					<-release
+					doc := stickerDocument(id, "image/webp")
+					doc.FileReference = []byte("live")
+					out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+						Set:       tg.StickerSet{ID: setID, AccessHash: 13, Title: "Cats", Count: 1},
+						Documents: []tg.DocumentClass{doc},
+					}
+					return nil
+				case *tg.MessagesSendMediaRequest:
+					sends++
+					return &tgerr.Error{Code: 400, Type: "FILE_REFERENCE_EXPIRED", Message: "FILE_REFERENCE_EXPIRED"}
+				default:
+					return fmt.Errorf("unexpected RPC %T", in)
+				}
+			}
+		})
+		m := stickerTestManager(t, mock)
+		if err := m.st.UpsertPeer(store.Peer{Key: "user:32", ID: 32, Kind: store.KindUser, AccessHash: 17}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.StickerPacks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Stickers(t.Context(), setID); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errc := make(chan error, 1)
+		go func() {
+			_, err := m.SendSticker(ctx, "user:32", id, false)
+			errc <- err
+		}()
+		<-entered
+		retire(m, cancel)
+		close(release)
+		return result{sends: sends, err: <-errc}
+	}
+
+	t.Run("caller cancelled", func(t *testing.T) {
+		got := run(t, func(_ *Manager, cancel context.CancelFunc) { cancel() })
+		if got.sends != 1 {
+			t.Fatalf("sends = %d; want only the refused one, with no retry once the caller cancelled", got.sends)
+		}
+		if got.err == nil {
+			t.Fatal("the send reported success after the caller cancelled")
+		}
+	})
+
+	t.Run("session retired", func(t *testing.T) {
+		got := run(t, func(m *Manager, _ context.CancelFunc) {
+			// The session is retired while the refresh is held: the client the
+			// first attempt used is no longer the manager's.
+			m.mu.Lock()
+			m.client = nil
+			m.mu.Unlock()
+		})
+		if got.sends != 1 {
+			t.Fatalf("sends = %d; want only the refused one, with no retry on a retired session", got.sends)
+		}
+		if got.err == nil {
+			t.Fatal("the send reported success on a session that had been retired")
+		}
+	})
+}

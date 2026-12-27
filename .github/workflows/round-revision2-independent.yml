@@ -1,0 +1,21 @@
+name: Independent revised round cancellation proof
+on:
+  push:
+    branches: [proof/round-wait-831-revision2]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact product source
+        run: git diff --exit-code 026891434cdc7fd96eae34945d241c18d25b7a19 HEAD -- web internal
+      - name: Candidate actual Chromium
+        run: node test/ui/round-revision2-independent.js

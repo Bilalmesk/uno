@@ -28,6 +28,9 @@ const puppeteer = require('puppeteer-core');
   // Answers that can be held, so the harness decides when the core replies.
   let heldGet = null;
   let heldPost = null;
+  // Answers collected rather than replaced, for the case that queues two writes.
+  const heldAnswers = [];
+  let gets = 0;
   try {
     const page = await browser.newPage();
     const errors = [];
@@ -37,6 +40,7 @@ const puppeteer = require('puppeteer-core');
       const parsed = new URL(req.url());
       if (parsed.pathname !== '/api/playback') return req.continue();
       if (req.method() === 'GET') {
+        gets += 1;
         const place = stored && stored.position > 0 ? stored : { position: 0, duration: 0 };
         const answer = () => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(place) });
         if (heldGet) { heldGet(answer); return; }

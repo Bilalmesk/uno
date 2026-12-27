@@ -27,20 +27,72 @@ var subtitleLanguages = map[string]string{
 // name claims. An empty language is the honest answer for a name that does not
 // say: a language shown beside a file is a fact, and a guess would be a wrong
 // one on a real download.
+//
+// Only the metadata after the episode marker is read. A title is a title: "Ar"
+// is a name as readily as it is Arabic, and a film called "Ar Name" would carry
+// a language it does not have if the whole name were searched. Two different
+// tags in that metadata ("ar.en") contradict each other and say nothing.
 func subtitleFile(name string) (language string, isSubtitle bool) {
 	if name == "" || !subtitleExtensions[strings.ToLower(filepath.Ext(name))] {
 		return "", false
 	}
-	lower := strings.ToLower(name)
-	tokens := strings.FieldsFunc(lower, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	tokens := subtitleTokens(strings.TrimSuffix(name, filepath.Ext(name)))
+	language, _ = subtitleLanguageToken(tokens)
+	return language, true
+}
+
+// subtitleTokens splits a name into the words a language could be written in:
+// anything that is not a letter or a digit separates them.
+func subtitleTokens(base string) []string {
+	return strings.FieldsFunc(base, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
 	})
-	for _, token := range tokens {
-		if code, known := subtitleLanguages[token]; known {
-			return code, true
+}
+
+// subtitleLanguageToken reads the language from the metadata that follows the
+// last episode marker, and says which token carried it.
+func subtitleLanguageToken(tokens []string) (language string, at int) {
+	start := 0
+	for i, tok := range tokens {
+		if episodeToken(tok) {
+			start = i + 1
 		}
 	}
-	return "", true
+	at = -1
+	for i := start; i < len(tokens); i++ {
+		code, known := subtitleLanguages[strings.ToLower(tokens[i])]
+		if !known {
+			continue
+		}
+		if language != "" && language != code {
+			return "", -1 // two tags that disagree say nothing
+		}
+		language, at = code, i
+	}
+	return language, at
+}
+
+// episodeToken says whether this word is the episode marker (S01E06, E06) that
+// the metadata of a name follows.
+func episodeToken(tok string) bool {
+	lower := strings.ToLower(tok)
+	i := 0
+	if i < len(lower) && lower[i] == 's' {
+		i++
+		for i < len(lower) && lower[i] >= '0' && lower[i] <= '9' {
+			i++
+		}
+	}
+	if i >= len(lower) || lower[i] != 'e' {
+		return false
+	}
+	i++
+	digits := 0
+	for i < len(lower) && lower[i] >= '0' && lower[i] <= '9' {
+		i++
+		digits++
+	}
+	return digits > 0 && i == len(lower)
 }
 
 // subtitleEpisodeName is the name of the episode a subtitle belongs to, with the
@@ -50,22 +102,25 @@ func subtitleFile(name string) (language string, isSubtitle bool) {
 // is ever part of.
 func subtitleEpisodeName(name string) string {
 	base := strings.TrimSuffix(name, filepath.Ext(name))
+	tokens := subtitleTokens(base)
+	_, at := subtitleLanguageToken(tokens)
+	if at < 0 {
+		return base
+	}
+	word := tokens[at]
+	// Take the word out with one separator beside it, so the name keeps its
+	// shape: "Show.S01E06.ar" becomes "Show.S01E06", not "Show.S01E06.".
 	lower := strings.ToLower(base)
-	for i := 0; i < len(lower); {
-		if !isNameChar(lower[i]) {
-			i++
+	for i := 0; i+len(word) <= len(lower); i++ {
+		if lower[i:i+len(word)] != strings.ToLower(word) {
 			continue
 		}
-		j := i
-		for j < len(lower) && isNameChar(lower[j]) {
-			j++
-		}
-		if _, known := subtitleLanguages[lower[i:j]]; !known {
-			i = j
+		before := i == 0 || !isNameChar(lower[i-1])
+		after := i+len(word) == len(lower) || !isNameChar(lower[i+len(word)])
+		if !before || !after {
 			continue
 		}
-		// Take the word out with one separator beside it, so the name keeps its
-		// shape: "Show.S01E06.ar" becomes "Show.S01E06", not "Show.S01E06.".
+		j := i + len(word)
 		k := j
 		for k < len(base) && !isNameChar(lower[k]) {
 			k++

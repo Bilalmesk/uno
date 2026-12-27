@@ -20,6 +20,15 @@ func TestSubtitleFilesAreRecognisedByName(t *testing.T) {
 		{"The.Gift.S01E06.1080p.WEB-DL.mkv", "", false},
 		{"The.Gift.S01E06.srt.jpg", "", false},
 		{"", "", false},
+		// A title is a title: "Ar" is a name as readily as it is Arabic, so only
+		// the metadata after the episode marker is read.
+		{"DUMMY.Ar.Name.S01E06.srt", "", true},
+		// Two tags that disagree say nothing.
+		{"The.Gift.S01E06.ar.en.srt", "", true},
+		{"The.Gift.S01E06.zz.srt", "", true},
+		// With no episode marker the whole name is metadata, which is how a
+		// subtitle posted on its own is named.
+		{"Arabic subtitles.srt", "ar", true},
 	}
 	for _, c := range cases {
 		language, isSub := subtitleFile(c.name)
@@ -40,6 +49,7 @@ func TestASubtitlesLanguageDoesNotEnterTheSeriesName(t *testing.T) {
 		"The.Gift.S01E06.eng.vtt":    "The.Gift.S01E06",
 		"The.Gift.S01E06.1080p.srt":  "The.Gift.S01E06.1080p",
 		"The.Gift.S01E06.srt":        "The.Gift.S01E06",
+		"DUMMY.Ar.Name.S01E06.srt":   "DUMMY.Ar.Name.S01E06",
 	}
 	for name, want := range cases {
 		if got := subtitleEpisodeName(name); got != want {

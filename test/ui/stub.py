@@ -797,6 +797,35 @@ BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
 PENDING_STATES = []
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
+    # A subtitle file posted beside one episode, in the language its name says.
+    # The page marks that episode and counts it; a series without one says
+    # nothing rather than "0".
+    "subtitles": [
+        {"peer_key": "user:1", "msg_id": 902, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "ar",
+         "name": "The.Sniffer.S01E02.ar.srt", "size": 1200, "file_id": 7701},
+        {"peer_key": "user:1", "msg_id": 903, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "en",
+         "name": "The.Sniffer.S01E02.en.srt", "size": 1300, "file_id": 7702},
+        # A second Arabic file for the same episode: one language, said once.
+        {"peer_key": "user:1", "msg_id": 904, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "ar",
+         "name": "The.Sniffer.S01E02.arabic.ass", "size": 1400, "file_id": 7703},
+        {"peer_key": "user:1", "msg_id": 906, "series_key": "the-gift", "title": "The Gift",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "ar",
+         "name": "The.Gift.S01E02.ar.srt", "size": 1600, "file_id": 7705},
+        {"peer_key": "user:1", "msg_id": 907, "series_key": "the-gift", "title": "The Gift",
+         "season": 2, "episode": 4, "episode_end": 0, "language": "ar",
+         "name": "The.Gift.S02E04.ar.srt", "size": 1700, "file_id": 7706},
+        {"peer_key": "user:1", "msg_id": 908, "series_key": "the-gift", "title": "The Gift",
+         "season": 2, "episode": 5, "episode_end": 0, "language": "en",
+         "name": "The.Gift.S02E05.en.srt", "size": 1800, "file_id": 7707},
+        # A subtitle for an episode the Vault does not hold: it is not an episode
+        # with a subtitle, and counting it would promise a file nobody can watch.
+        {"peer_key": "user:1", "msg_id": 905, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 9, "episode_end": 0, "language": "ar",
+         "name": "The.Sniffer.S01E09.ar.srt", "size": 1500, "file_id": 7704},
+    ],
     "series": [
         {"key": "the-sniffer", "title": "The Sniffer", "year": 2013,
          # The Arabic name TMDB carries for this title, so the page read in
@@ -814,6 +843,18 @@ VAULT = {
             ]},
             {"season": 2, "qualities": ["1080p"], "missing": [], "episodes": [
                 {"episode": 1, "episode_end": 0, "msg_id": 601, "file_id": 9101, "quality": "1080p", "size": 700},
+            ]},
+        ]},
+        # One post carrying two episodes, with a subtitle that names only the
+        # first of them: the chip has to say which episode it covers.
+        {"key": "the-gift", "title": "The Gift", "year": 2024, "seasons": [
+            {"season": 1, "qualities": ["1080p"], "missing": [], "episodes": [
+                {"episode": 2, "episode_end": 3, "msg_id": 801, "file_id": 9301, "quality": "1080p", "size": 1400},
+            ]},
+            # A post carrying E4-E6 with Arabic on E4 and English on E5: the chip
+            # has to say which language belongs to which episode.
+            {"season": 2, "qualities": ["1080p"], "missing": [], "episodes": [
+                {"episode": 4, "episode_end": 6, "msg_id": 802, "file_id": 9302, "quality": "1080p", "size": 2100},
             ]},
         ]},
         {"key": "dune", "title": "Dune", "year": 2021, "seasons": [

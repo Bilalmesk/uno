@@ -8334,8 +8334,12 @@ function playerIntentTaken() {
   playerView.intentTaken = true;
   playerView.place = null;
   // Their own action is the truth about where they are, so a lookup still out
-  // no longer holds the place back from being written.
-  playerView.placeLookup = false;
+  // no longer holds the place back from being written - and it must not land
+  // after it either.
+  if (playerView.intent) {
+    playerView.intent.placeLookup = false;
+    playerView.intent.placeDead = true;
+  }
   const chip = playerNode('player-resumed');
   if (chip && !playerView.placeApplied) chip.hidden = true;
 }
@@ -8363,7 +8367,7 @@ function playerSavePlace(clear) {
   // out, and while nothing has played, the clock reads 0 and writing it would
   // erase the place they came back for before they ever saw it.
   if (!clear && !playerView.played) return;
-  if (!clear && playerView.placeLookup) return;
+  if (!clear && intent.placeLookup) return;
   // Writes go out one after another in the order they were issued, so a clear
   // issued after a save is applied after it and stays cleared. Two requests in
   // flight at once would let an earlier save land last and put the place back.
@@ -8472,7 +8476,11 @@ function openVideoPlayer(btn) {
   paintPlayer();
   // Where this video was left, asked for as the player opens so the seek lands
   // on the first frame rather than a second into the picture.
-  playerView.placeLookup = true;
+  // The lookup belongs to this player, not to the page: an answer to an earlier
+  // open must not clear the state of this one, or a save that should wait goes
+  // out and the place is written twice.
+  intent.placeLookup = true;
+  intent.placeDead = false;
   // A write queued for this same video is still on its way - a save issued as
   // the player closed, or a clear. Asking for the place before it lands answers
   // with the place from before it, so the lookup waits for its own writes.
@@ -8487,19 +8495,22 @@ function openVideoPlayer(btn) {
       // the one it replaces, so the player opens with no resume rather than with
       // an answer from before they started over.
       if (playerView.saveClears && playerView.saveClears.has(key)) {
-        playerView.placeLookup = false;
+        intent.placeLookup = false;
         return null;
       }
       return api(`/api/playback?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`, { scope });
     })
     .then((place) => {
-      playerView.placeLookup = false;
-      if (!live()) return;
+      intent.placeLookup = false;
+      // An answer for a player that is gone, or for a video that has already
+      // ended, is not a place to go back to: it would rewind a finished episode
+      // and claim a resume the person never asked for.
+      if (!live() || intent.placeDead) return;
       playerView.place = place && Number(place.position) > 0 ? place : null;
       const video = playerNode('player-video');
       if (playerView.place && video.readyState >= 1) playerApplyPlace(video);
     })
-    .catch(() => { playerView.placeLookup = false; /* no place to come back to */ });
+    .catch(() => { intent.placeLookup = false; /* no place to come back to */ });
   // The same predicate the card's own wait used: the conversation is still the
   // one this player was opened from, by the same rules the rest of the page
   // uses, so a player left open across a chat change cannot start a video.
@@ -8586,7 +8597,17 @@ function bindVideoPlayer() {
   video.addEventListener('loadedmetadata', () => { if (dialog.open) playerApplyPlace(video); });
   video.addEventListener('play', () => { playerView.played = true; });
   video.addEventListener('pause', () => { if (dialog.open) playerSavePlace(false); });
-  video.addEventListener('ended', () => { if (dialog.open) { playerForgetPlace(); playerSavePlace(true); } });
+  video.addEventListener('ended', () => {
+    if (!dialog.open) return;
+    // A finished video has no place to come back to, and an answer still on its
+    // way must not paint one over the end of it.
+    if (playerView.intent) {
+      playerView.intent.placeLookup = false;
+      playerView.intent.placeDead = true;
+    }
+    playerForgetPlace();
+    playerSavePlace(true);
+  });
   video.addEventListener('timeupdate', () => {
     if (!dialog.open) return;
     const now = performance.now();

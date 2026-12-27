@@ -1360,6 +1360,49 @@ function toast(text, bad) {
   setTimeout(() => el.remove(), 4700);
 }
 
+// A notice is worth showing only if it can be seen. A modal dialog is painted
+// in the browser's top layer, above every z-index the page has, so a toast in
+// the corner stack sat behind the player while a video was open - and behind
+// the photo viewer, and behind any confirm. The stack therefore moves into the
+// open dialog and returns to the page when the last one closes, which is the
+// one way to put a notice in the same layer as the thing covering it without
+// giving every dialog its own copy.
+const cornerStack = { home: null, order: new Map(), seq: 0 };
+
+function topOpenDialog() {
+  let top = null;
+  let at = -1;
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    const seq = cornerStack.order.get(dialog) ?? 0;
+    if (seq >= at) { at = seq; top = dialog; }
+  }
+  return top;
+}
+
+function placeCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack) return;
+  const host = topOpenDialog() || cornerStack.home;
+  if (host && stack.parentElement !== host) host.append(stack);
+}
+
+function bindCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack || cornerStack.home) return;
+  cornerStack.home = stack.parentElement;
+  for (const dialog of document.querySelectorAll('dialog')) cornerStack.order.set(dialog, 0);
+  // Only the open attribute matters, so the observer never runs on the message
+  // list: a render there is hundreds of mutations and none of them is a dialog.
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (!record.target.open) continue;
+      cornerStack.order.set(record.target, ++cornerStack.seq);
+    }
+    placeCornerStack();
+  }).observe(document.body, { attributes: true, attributeFilter: ['open'], subtree: true });
+  placeCornerStack();
+}
+
 // A message Telegram asked to be shown as a dialog. Nothing closes it on a
 // timer: it waits for a person, and Enter or Escape both dismiss it. Short
 // informational notices stay toasts so they never block the window.
@@ -8201,10 +8244,6 @@ function playerShowChrome(show = true) {
   const dialog = playerNode('player');
   if (!bar || !dialog) return;
   clearTimeout(playerView.hideTimer);
-  clearTimeout(playerView.sleepTimer);
-  playerView.sleepTimer = null;
-  playerView.sleepMinutes = 0;
-  paintSleepButton();
   bar.classList.toggle('is-hidden', !show);
   dialog.classList.toggle('is-idle', !show);
   if (show && !playerNode('player-video').paused) {
@@ -8264,6 +8303,9 @@ function closeVideoPlayer() {
   const video = playerNode('player-video');
   const opener = playerView.opener;
   clearTimeout(playerView.hideTimer);
+  // The timer belongs to this player. Closing it retires the timer with it,
+  // explicitly, rather than leaving it to whatever draws the chrome next.
+  setSleepTimer(0);
   playerView.intent = null;
   playerView.opener = null;
   playerView.painted = '';
@@ -8385,6 +8427,9 @@ function paintSleepButton() {
 // own function so the behaviour can be exercised without waiting a quarter of an
 // hour for it.
 function playerSleepNow() {
+  // A timer that outlived its player must not stop whatever is playing now: the
+  // callback answers to the player that set it.
+  if (playerView.sleepIntent !== playerView.intent) return;
   const video = playerNode('player-video');
   clearTimeout(playerView.sleepTimer);
   playerView.sleepTimer = null;
@@ -8400,6 +8445,7 @@ function setSleepTimer(minutes) {
   clearTimeout(playerView.sleepTimer);
   playerView.sleepTimer = null;
   playerView.sleepMinutes = minutes;
+  playerView.sleepIntent = minutes > 0 ? playerView.intent : null;
   if (minutes > 0) playerView.sleepTimer = setTimeout(playerSleepNow, minutes * 60000);
   paintSleepButton();
 }
@@ -8409,6 +8455,14 @@ function bindSleepTimer() {
   const menu = playerNode('player-sleep-menu');
   if (!button || !menu || menu.dataset.bound) return;
   menu.dataset.bound = '1';
+  // Closing the menu puts the focus back on the button that opened it, so the
+  // keys keep working after a choice and the selection is never dropped on the
+  // page behind the player.
+  const closeMenu = () => {
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    button.focus({ preventScroll: true });
+  };
   for (const minutes of [0, ...SLEEP_MINUTES]) {
     const option = document.createElement('button');
     option.type = 'button';
@@ -8417,8 +8471,7 @@ function bindSleepTimer() {
     option.textContent = sleepMenuLabel(minutes);
     option.addEventListener('click', () => {
       setSleepTimer(minutes);
-      menu.hidden = true;
-      button.setAttribute('aria-expanded', 'false');
+      closeMenu();
     });
     menu.append(option);
   }
@@ -8428,12 +8481,49 @@ function bindSleepTimer() {
     button.setAttribute('aria-expanded', String(open));
     if (open) menu.querySelector('button')?.focus({ preventScroll: true });
   });
+  // A menu with the focus inside it owns the keys: Up and Down walk its options
+  // instead of reaching the player's volume and seek, Enter picks the option
+  // under the focus, and Escape closes the menu rather than the whole player.
   menu.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    menu.hidden = true;
-    button.setAttribute('aria-expanded', 'false');
-    button.focus({ preventScroll: true });
+    const options = [...menu.querySelectorAll('button')];
+    const at = options.indexOf(document.activeElement);
+    const close = closeMenu;
+    switch (event.key) {
+      case 'Escape':
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        break;
+      case 'ArrowDown':
+        event.preventDefault();
+        event.stopPropagation();
+        options[(at + 1) % options.length]?.focus({ preventScroll: true });
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        event.stopPropagation();
+        options[(at - 1 + options.length) % options.length]?.focus({ preventScroll: true });
+        break;
+      case 'Home':
+        event.preventDefault();
+        event.stopPropagation();
+        options[0]?.focus({ preventScroll: true });
+        break;
+      case 'End':
+        event.preventDefault();
+        event.stopPropagation();
+        options[options.length - 1]?.focus({ preventScroll: true });
+        break;
+      case 'Enter':
+      case ' ':
+      case 'Spacebar':
+        event.preventDefault();
+        event.stopPropagation();
+        options[at]?.click();
+        break;
+      default:
+        break;
+    }
   });
   paintSleepButton();
 }
@@ -23667,6 +23757,7 @@ function showBootSupportUnavailable() {
 
 async function boot() {
   bindTitlebar();
+  bindCornerStack();
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
   const diag = $('#boot-diagnostics');

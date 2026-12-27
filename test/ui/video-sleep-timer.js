@@ -63,6 +63,39 @@ const puppeteer = require('puppeteer-core');
     assert.match(await page.evaluate(() => document.querySelector('#toasts').textContent),
       /Sleep timer stopped playback/, 'and it says why it stopped');
 
+    // Showing and hiding the chrome is not the timer's business: a pointer
+    // moving over the picture used to disarm it.
+    await page.click('#player-sleep');
+    await page.evaluate(() => [...document.querySelectorAll('#player-sleep-menu button')]
+      .find((b) => b.textContent.trim() === '15 minutes').click());
+    await page.evaluate(() => { playerShowChrome(false); playerShowChrome(true); });
+    assert.equal((await button()).armed, true, 'drawing the chrome does not disarm the timer');
+
+    // The menu owns the keys while the focus is inside it: Down walks the
+    // options, Escape closes the menu rather than the player, and the focus
+    // comes back to the button instead of being dropped on the page.
+    await page.click('#player-sleep');
+    const focusNow = () => page.evaluate(() => (document.activeElement ? document.activeElement.textContent.trim() : ''));
+    const started = await focusNow();
+    await page.keyboard.press('ArrowDown');
+    const keys = await page.evaluate(() => ({
+      open: !document.querySelector('#player-sleep-menu').hidden,
+      focus: document.activeElement ? document.activeElement.textContent.trim() : '',
+      volume: document.querySelector('#player-video').volume,
+    }));
+    assert.equal(keys.open, true, 'the menu stays open on ArrowDown');
+    assert.notEqual(keys.focus, started, `the focus walked the options: ${started} -> ${keys.focus}`);
+    assert.equal(keys.volume, 1, 'and the volume did not move');
+    await page.keyboard.press('Escape');
+    const afterEsc = await page.evaluate(() => ({
+      player: document.querySelector('#player').open,
+      menu: !document.querySelector('#player-sleep-menu').hidden,
+      focus: document.activeElement ? document.activeElement.id : '',
+    }));
+    assert.equal(afterEsc.menu, false, 'Escape closes the menu');
+    assert.equal(afterEsc.player, true, 'and not the player');
+    assert.equal(afterEsc.focus, 'player-sleep', 'with the focus back on the button');
+
     // Off clears an armed timer, and closing the player clears it too.
     await page.click('#player-sleep');
     await page.evaluate(() => [...document.querySelectorAll('#player-sleep-menu button')]

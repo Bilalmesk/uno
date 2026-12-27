@@ -1,0 +1,37 @@
+name: Dot33 folder position proof
+on:
+  push:
+    branches: [dot33/proof-folder-position-20261227]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Setup isolated browser fixture
+        run: |
+          npm install --no-save --ignore-scripts puppeteer-core
+          node --check web/static/app.js
+          node test/ui/arabic-strings.js
+          python3 -m http.server 8901 --bind 127.0.0.1 --directory web/static > /tmp/uno-folder-http.log 2>&1 &
+          echo "$!" > /tmp/uno-folder-http.pid
+      - name: Candidate real Chromium
+        run: node test/ui/folder-position.js http://127.0.0.1:8901/
+      - name: Baseline red control
+        run: |
+          git restore --source=878acfa231432179267ab676d07ba04705275d7a -- web/static/app.js web/static/app.css web/static/index.html
+          if node test/ui/folder-position.js http://127.0.0.1:8901/ > /tmp/baseline.log 2>&1; then
+            cat /tmp/baseline.log
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          cat /tmp/baseline.log
+          grep -q 'layout control exists and receives focus' /tmp/baseline.log
+          git restore --source=HEAD -- web/static/app.js web/static/app.css web/static/index.html
+      - name: Candidate restored
+        run: node test/ui/folder-position.js http://127.0.0.1:8901/

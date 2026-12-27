@@ -388,6 +388,7 @@ const AR = {
   'Default': 'افتراضي', 'Light': 'فاتح', 'Light medium': 'فاتح متوسط',
   'Medium': 'متوسط', 'Medium dark': 'متوسط غامق', 'Dark': 'غامق',
   'Folders': 'المجلدات', 'Expand folders': 'توسيع المجلدات', 'Collapse folders': 'طيّ المجلدات',
+  'Navigation': 'التنقل', 'Expand sidebar': 'توسيع الشريط الجانبي', 'Collapse sidebar': 'طيّ الشريط الجانبي',
   'Record a voice message': 'تسجيل رسالة صوتية', 'Cancel recording': 'إلغاء التسجيل',
   'The level cannot be read': 'لا يمكن قراءة المستوى',
   'Send the voice message': 'إرسال الرسالة الصوتية',
@@ -560,7 +561,7 @@ const AR = {
   'Remove the effect': 'إزالة التأثير',
   'Effect': 'تأثير',
   'Reset appearance': 'إعادة ضبط المظهر',
-  'Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.': 'استعد السمة الافتراضية ونص الرسائل وشكل الفقاعات وعرض الشريط الجانبي لهذا الملف الشخصي. تبقى إعدادات الخصوصية والتعديلات المحفوظة والمحادثات كما هي.',
+  'Restore the default theme, message text, bubble shape and folder layout for this profile. Privacy, saved edits and chats stay unchanged.': 'استعد السمة الافتراضية ونص الرسائل وشكل الفقاعات وتخطيط المجلدات لهذا الملف الشخصي. تبقى إعدادات الخصوصية والتعديلات المحفوظة والمحادثات كما هي.',
   'Reset the appearance of this profile to its defaults?': 'هل تريد إعادة مظهر هذا الملف الشخصي إلى الإعدادات الافتراضية؟',
   'Some appearance settings could not be reset. Try again.': 'تعذّرت إعادة ضبط بعض إعدادات المظهر. حاول مرة أخرى.',
   'Settings changed. Reopen this panel.': 'تغيّرت الإعدادات. أعد فتح هذه اللوحة.',
@@ -2362,14 +2363,47 @@ function revealStripItem(strip, item, { axis = 'both', inset = 0 } = {}) {
 
 // Moving or showing the strip must not hide the currently applied filter.
 function revealFolderChip(bar, chip = $$('.chip', bar).find(chip => chip.dataset.folder === state.folder)) {
-  // The list is one column in the sidebar, at both widths.
-  revealStripItem(bar, chip, { axis: 'vertical' });
+  revealStripItem(bar, chip, { axis: bar.parentElement.id === 'folder-top-slot' ? 'horizontal' : 'vertical' });
 }
 
-// The sidebar is one list at two widths. The header is the collapse control, and
-// the width is remembered per profile. A window that still holds the old
-// side-rail setting opens expanded: the strip above the chat list is gone, so
-// there is nothing left for that setting to mean.
+// One sidebar at two widths, independent of the folder list's placement.
+// Only the actual folder node moves, so filters, counts, and handlers are not
+// reconstructed and the account/profile and Telegram state stay untouched.
+function setFolderPosition(position, { remember = false } = {}) {
+  const top = position === 'top';
+  const app = $('#app'), bar = $('#folders'), slot = $('#folder-top-slot'), sidebar = $('#sidebar');
+  const host = top ? slot : sidebar;
+  const select = $('#folder-position');
+  if (remember && (accountView.changing || !signedInAccount())) {
+    select.value = app.dataset.folderPosition || 'side';
+    return;
+  }
+  closeFolderMenu(true);
+  hideCompactFolderTip();
+  const focused = bar.contains(document.activeElement) ? document.activeElement : null;
+  app.dataset.folderPosition = top ? 'top' : 'side';
+  select.value = app.dataset.folderPosition;
+  slot.hidden = !top;
+  $('.sidebar-section-head', sidebar).hidden = top;
+  sidebar.setAttribute('aria-label', top ? t('Navigation') : t('Folders'));
+  if (bar.parentElement !== host) {
+    if (top) slot.append(bar);
+    else sidebar.insertBefore(bar, $('.sidebar-spacer', sidebar));
+    bar.scrollLeft = 0;
+    bar.scrollTop = 0;
+  }
+  if (remember) {
+    try { localStorage.setItem(profileKey('uno-folder-position'), select.value); }
+    catch (e) { /* keep this window's choice */ }
+  }
+  setSidebarWidth(sidebar.dataset.width);
+  if (focused?.isConnected) {
+    focused.focus({ preventScroll: true });
+    revealFolderChip(bar, focused);
+  }
+}
+
+// The header is the collapse control; width is remembered per profile.
 function setSidebarWidth(width, { remember = false } = {}) {
   const compact = width === 'compact';
   const sidebar = $('#sidebar');
@@ -2381,7 +2415,9 @@ function setSidebarWidth(width, { remember = false } = {}) {
   const head = $('#btn-sidebar-collapse');
   if (head) {
     head.setAttribute('aria-expanded', String(!compact));
-    head.title = compact ? t('Expand folders') : t('Collapse folders');
+    head.title = app?.dataset.folderPosition === 'top'
+      ? (compact ? t('Expand sidebar') : t('Collapse sidebar'))
+      : (compact ? t('Expand folders') : t('Collapse folders'));
     head.setAttribute('aria-label', head.title);
   }
   if (remember) {
@@ -2618,7 +2654,7 @@ function compactFolderTipUnderPointer() {
 
 function syncCompactFolderTip() {
   const bar = $('#folders'), sidebar = $('#sidebar'), app = $('#app');
-  if (!bar || !sidebar || !app || sidebar.dataset.width !== 'compact' ||
+  if (!bar || !sidebar || !app || bar.parentElement !== sidebar || sidebar.dataset.width !== 'compact' ||
       app.hidden || accountView.changing || state.status?.state !== 'ready' ||
       bar.dataset.tipScope !== chatMenuScope() || bar.dataset.tipOwner !== signedInAccount() ||
       folderMenuTarget || !sidebar.getClientRects().length) {
@@ -2859,7 +2895,8 @@ function folderListKeydown(event) {
   const next = chips[to];
   if (!next) return;
   event.preventDefault();
-  next.focus();
+  next.focus({ preventScroll: true });
+  revealFolderChip(bar, next);
 }
 
 let folderMenuTarget = null;
@@ -3154,9 +3191,7 @@ function bindFolderMenu() {
       // Use its identity, not its DOM node, to return to the same folder.
       folderSettingsReturn = { id: target.chip.dataset.folder, scope: target.scope, account: signedInAccount() };
       openSettingsAndExtras();
-      // The position switch is gone with the strip: the sidebar's width is its own
-      // control, so this lands on the first control of the dialog that is left.
-      ($('#settings-close') || $('#settings')).focus();
+      $('#folder-position').focus();
     }
   });
   menu.addEventListener('keydown', event => {
@@ -23748,7 +23783,7 @@ function bindApp() {
     const scope = chatMenuScope();
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
-      'uno-wide-messages', 'uno-sidebar-width', 'uno-bubble-radius', 'uno-no-tails',
+      'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
       'uno-translucent-deleted', 'uno-folder-unread-counts',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
@@ -24043,11 +24078,12 @@ function bindApp() {
     try { return localStorage.getItem(profileKey('uno-sidebar-width')) === 'compact' ? 'compact' : 'expanded'; }
     catch (e) { return 'expanded'; }
   };
+  let folderPosition = 'side';
   try {
-    // The old position setting chose between two shapes, one of which no longer
-    // exists; the width is its replacement, so the stale key goes.
-    localStorage.removeItem(profileKey('uno-folder-position'));
-  } catch (e) { /* nothing to clear */ }
+    if (localStorage.getItem(profileKey('uno-folder-position')) === 'top') folderPosition = 'top';
+  } catch (e) { /* default */ }
+  setFolderPosition(folderPosition);
+  $('#folder-position').addEventListener('change', event => setFolderPosition(event.target.value, { remember: true }));
   // Below 520 the window decides the width, not the stored choice: the sidebar
   // renders compact there and the choice is left untouched, so crossing back
   // over the breakpoint puts what the person picked back on screen.

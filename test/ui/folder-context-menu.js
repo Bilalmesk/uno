@@ -79,9 +79,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$(open), null, 'an already active folder does not offer a redundant Open action');
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval('#settings', el => el.open), true);
-    // The position switch went with the strip; the sidebar's width is its own
-    // control, so Folder layout settings now lands on the dialog's close button.
-    assert.equal(await focused(), 'settings-close');
+    assert.equal(await focused(), 'folder-position');
     await page.keyboard.press('Escape');
     assert.equal(await page.$eval('#folders', el => el.parentElement.id), 'sidebar',
       'the folder list is still in the sidebar after a settings round trip');

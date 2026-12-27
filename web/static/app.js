@@ -19272,6 +19272,16 @@ function renderVault(data, scannedPosts) {
   // nothing when there are none: an empty "0 episodes have a subtitle" is a
   // number about a scan that has not looked, not about the channel.
   const subtitleRows = (data && data.subtitles) || [];
+  // Indexed once by series and season: the render asks per group, and walking
+  // the whole list for every group made a channel with many subtitle files cost
+  // three scans per episode.
+  const subtitleIndex = new Map();
+  for (const sub of subtitleRows) {
+    const key = `${sub.series_key}|${Number(sub.season)}`;
+    if (!subtitleIndex.has(key)) subtitleIndex.set(key, []);
+    subtitleIndex.get(key).push(sub);
+  }
+  const rowsFor = (key, season) => subtitleIndex.get(`${key}|${Number(season)}`) || [];
   // A subtitle covers an episode, and one episode can be covered by several
   // files: the languages are one list per episode, in one order, with no
   // language said twice because two files claim it.
@@ -19279,8 +19289,7 @@ function renderVault(data, scannedPosts) {
     const from = Number(episode) || 0;
     const to = Number(end) || from;
     const langs = [];
-    for (const sub of subtitleRows) {
-      if (sub.series_key !== key || Number(sub.season) !== Number(season)) continue;
+    for (const sub of rowsFor(key, season)) {
       const at = Number(sub.episode) || 0;
       if (at < from || at > to) continue;
       const code = String(sub.language || '');
@@ -19288,13 +19297,14 @@ function renderVault(data, scannedPosts) {
     }
     return langs;
   };
-  const hasSubtitle = (key, season, episode, end) => subtitleRows.some((sub) => {
-    if (sub.series_key !== key || Number(sub.season) !== Number(season)) return false;
+  const hasSubtitle = (key, season, episode, end) => {
     const from = Number(episode) || 0;
     const to = Number(end) || from;
-    const at = Number(sub.episode) || 0;
-    return at >= from && at <= to;
-  });
+    return rowsFor(key, season).some((sub) => {
+      const at = Number(sub.episode) || 0;
+      return at >= from && at <= to;
+    });
+  };
   // The number beside a series counts the episodes it actually holds: a
   // subtitle whose video is not in the Vault is not an episode with a subtitle,
   // and counting it would promise a file nobody can watch.

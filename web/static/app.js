@@ -1418,6 +1418,80 @@ function avatarHTML(key, title, cls = '') {
 const mediaCache = new Map();
 const mediaQueue = [];
 let mediaRequests = 0;
+// Each inline animation URL belongs to its cache entry and its attached
+// players. Normal row removal visits only the removed subtree, not all
+// cached or mounted animations. A retired session invalidates every owner.
+let inlineAnimationGeneration = 0;
+const animationEntries = new Set();
+const animationOwnerEntry = new WeakMap();
+let animationObserverBound = false;
+const animationRemovalObserver = new MutationObserver(records => {
+  for (const record of records) for (const node of record.removedNodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches('video[data-media]') && !node.isConnected) releaseAnimationOwner(node);
+    for (const video of node.querySelectorAll('video[data-media]')) {
+      if (!video.isConnected) releaseAnimationOwner(video);
+    }
+  }
+});
+function animationSessionCurrent(entry) {
+  return !entry.animationRetired && entry.animationGeneration === inlineAnimationGeneration &&
+    entry.animationAccount === signedInAccount() && entry.animationScope === chatMenuScope();
+}
+function animationHasOwner(entry) {
+  return animationSessionCurrent(entry) && [...entry.animationOwners.values()].some(current => current());
+}
+function finishAnimationEntry(entry) {
+  if (!entry.animationOwners || mediaCache.get(entry.key) === entry || entry.animationOwners.size) return;
+  if (entry.blobURL) { URL.revokeObjectURL(entry.blobURL); entry.blobURL = ''; }
+  if (entry.until || entry.animationRetired) animationEntries.delete(entry);
+}
+function evictMediaEntry(key, entry) {
+  if (mediaCache.get(key) === entry) mediaCache.delete(key);
+  finishAnimationEntry(entry);
+}
+function releaseAnimationOwner(video) {
+  const entry = animationOwnerEntry.get(video);
+  if (!entry) return;
+  animationOwnerEntry.delete(video);
+  entry.animationOwners.delete(video);
+  if (entry.blobURL && video.getAttribute('src') === entry.blobURL) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  finishAnimationEntry(entry);
+}
+function trackAnimationOwner(entry, animation) {
+  if (animationOwnerEntry.get(animation.video) !== entry) releaseAnimationOwner(animation.video);
+  animationOwnerEntry.set(animation.video, entry);
+  entry.animationOwners.set(animation.video, animation.current);
+  animationEntries.add(entry);
+  if (!animationObserverBound) {
+    animationObserverBound = true;
+    animationRemovalObserver.observe($('#messages'), {childList:true,subtree:true});
+  }
+}
+function retireInlineAnimationMedia() {
+  ++inlineAnimationGeneration;
+  animChoices.clear();
+  // A ready-to-ready state switch can leave old rows mounted until refreshed.
+  // They must not become eligible to fetch or paint the new account's bytes.
+  for (const card of $$('#messages .inline-anim')) {
+    card.dataset.animationRetired = '1';
+    const bar = $('.inline-anim-controls', card);
+    if (bar) bar.hidden = true;
+  }
+  for (const entry of animationEntries) {
+    entry.animationRetired = true;
+    evictMediaEntry(entry.key, entry);
+    for (const video of entry.animationOwners.keys()) {
+      video.hidden = true;
+      releaseAnimationOwner(video);
+    }
+    finishAnimationEntry(entry);
+  }
+}
 // Longer than the core's own 120 seconds, so a real 404 wins the race and a slow
 // download on a bad connection still finishes. This is the backstop for a reply
 // that never comes at all, not a download timeout.
@@ -1432,8 +1506,9 @@ const MEDIA_DECODE_MS = Number(globalThis.__unoMediaDecodeMs) > 0 ? Number(globa
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, key, entry, resolve } = mediaQueue.shift();
-    if (entry.startAllowed && !entry.startAllowed()) {
-      if (mediaCache.get(key) === entry) mediaCache.delete(key);
+    if (entry.animationOwners ? (accountView.changing || !animationHasOwner(entry)) : (entry.startAllowed && !entry.startAllowed())) {
+      entry.until = Date.now();
+      evictMediaEntry(key, entry);
       resolve('');
       continue;
     }
@@ -1442,6 +1517,7 @@ function drainMediaQueue() {
     (async () => {
       const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';
+      if (entry.animationOwners && !animationHasOwner(entry)) return '';
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
       // A gif and a video sticker arrive as video, so the queue hands back the
       // bytes for those as well. There is nothing to decode here: the element
@@ -1455,6 +1531,11 @@ function drainMediaQueue() {
         const binary = atob(reply.data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        if (entry.animationOwners) {
+          if (!animationHasOwner(entry)) return '';
+          entry.blobURL = URL.createObjectURL(new Blob([bytes], { type: mime }));
+          return entry.blobURL;
+        }
         return URL.createObjectURL(new Blob([bytes], { type: mime }));
       }
       const src = `data:${mime};base64,${reply.data}`;
@@ -1469,10 +1550,14 @@ function drainMediaQueue() {
       // Do not permanently cache a failure, but avoid hammering the pipe if
       // the same chat is redrawn. An explicit retry bypasses the cooldown.
       entry.until = src ? Infinity : Date.now() + 10000;
+      if (entry.animationOwners && (accountView.changing || !animationHasOwner(entry))) {
+        evictMediaEntry(key, entry);
+        src = '';
+      }
       resolve(src);
       for (const [key, candidate] of mediaCache) {
         if (mediaCache.size <= 48) break;
-        if (candidate.until) mediaCache.delete(key);
+        if (candidate.until) evictMediaEntry(key, candidate);
       }
     }).finally(() => {
       mediaRequests--;
@@ -1481,14 +1566,23 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null, scope = '') {
-  const key = scope ? `${scope}\n${path}` : path;
+function mediaSrc(path, retry = false, startAllowed = null, scope = '', animation = null) {
+  const key = animation ? `animation:${animation.generation}:${scope}:${animation.account}\n${path}` : scope ? `${scope}\n${path}` : path;
   const old = mediaCache.get(key);
-  if (old && (!old.startAllowed || old.startAllowed()) &&
+  if (old && (old.animationOwners ? animationSessionCurrent(old) : (!old.startAllowed || old.startAllowed())) &&
       (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+    if (animation) trackAnimationOwner(old, animation);
     return old.promise;
   }
-  const entry = { until: 0, startAllowed, scope };
+  if (old) evictMediaEntry(key, old);
+  const entry = { until: 0, startAllowed, scope, key };
+  if (animation) {
+    entry.animationOwners = new Map();
+    entry.animationGeneration = animation.generation;
+    entry.animationAccount = animation.account;
+    entry.animationScope = scope;
+    trackAnimationOwner(entry, animation);
+  }
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, key, entry, resolve });
     else mediaQueue.push({ path, key, entry, resolve });
@@ -1512,21 +1606,28 @@ async function showInlineImage(card, retry = false) {
     return;
   }
   const photo = card.classList.contains('shot');
-  const scope = photo ? chatMenuScope() : '';
-  const current = () => card.isConnected && (!photo ||
+  const video = $('video[data-media]', card);
+  const scope = photo || video ? chatMenuScope() : '';
+  const account = signedInAccount();
+  const generation = inlineAnimationGeneration;
+  const animationCurrent = () => card.isConnected && video?.isConnected &&
+    !card.dataset.animationRetired && scope && account && scope === chatMenuScope() &&
+    account === signedInAccount() && generation === inlineAnimationGeneration;
+  const current = () => video ? animationCurrent() : card.isConnected && (!photo ||
     (scope && !accountView.changing && scope === chatMenuScope()));
-  if (!current()) return;
+  if (!current() || (video && accountView.changing)) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
   const status = $('.inline-preview-status', card);
   const button = $('[data-retry-media]', card);
   if (status) status.textContent = t('Loading preview…');
   if (button) button.hidden = true;
-  const video = $('video[data-media]', card);
   const media = video || image;
-  const src = await mediaSrc(media.dataset.media, retry, photo ? current : null, scope);
+  const animation = video ? { video, current: animationCurrent, account, generation } : null;
+  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
   if (!current()) return;
-  if (!src) {
+  if (!src || (video && accountView.changing)) {
+    if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
     if (status) status.textContent = t('Preview unavailable');
     if (button) button.hidden = false;
@@ -1576,7 +1677,15 @@ function animControls(card, video) {
     if (remembered.rate) video.playbackRate = remembered.rate;
     if (remembered.paused) video.pause?.();
   }
-  const remember = () => animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  const generation = inlineAnimationGeneration;
+  const remember = () => {
+    // Releasing a detached player pauses it and resets the element's rate.
+    // Those teardown events are not a reader choice, nor can a retired
+    // session seed preferences into a fresh same-ID session.
+    if (!card.isConnected || !video.isConnected || card.dataset.animationRetired ||
+        generation !== inlineAnimationGeneration || !animationOwnerEntry.has(video)) return;
+    animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  };
   const paint = () => {
     const paused = video.paused;
     if (toggle) {
@@ -17631,6 +17740,7 @@ function handleEvent(name, payload) {
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
+        retireInlineAnimationMedia();
       }
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
@@ -17650,8 +17760,6 @@ function handleEvent(name, payload) {
         retireNotifications();
         retireStickers();
         clearTypingPeers();
-        // What a gif was paused at belongs to the account that paused it.
-        animChoices.clear();
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
@@ -22934,6 +23042,7 @@ function bindApp() {
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       retireSendWaits();
+      retireInlineAnimationMedia();
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();
@@ -23403,6 +23512,7 @@ async function chooseAccount(id) {
       // A fresh document drops old HTML, reply targets, in-flight requests,
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      retireInlineAnimationMedia();
       retireNotifications();
       retireStickers();
       clearTypingPeers();
@@ -23479,6 +23589,7 @@ function bootFailed(err) {
   // The independent preview overlay is outside #app. A core failure must
   // retire its bytes and any held authorization before hiding the main pane.
   retireMessageShot();
+  retireInlineAnimationMedia();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;

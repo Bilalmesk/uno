@@ -104,10 +104,12 @@ func TestSendStickerRefreshesADeadReferenceOnce(t *testing.T) {
 	const setID int64 = 91
 	var sends, listings int
 	ref := []byte("dead")
-	failSends := true
+	// The first send is refused for a dead reference; after that only an
+	// explicit failAll refuses one, which is the no-loop case below.
+	failAll := false
 	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
 		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
-			switch req := in.(type) {
+			switch in.(type) {
 			case *tg.MessagesGetAllStickersRequest:
 				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
 					{ID: setID, AccessHash: 9, Title: "Cats", Count: 1},
@@ -124,7 +126,7 @@ func TestSendStickerRefreshesADeadReferenceOnce(t *testing.T) {
 				return nil
 			case *tg.MessagesSendMediaRequest:
 				sends++
-				if failSends {
+				if failAll || sends == 1 {
 					return &tgerr.Error{Code: 400, Type: "FILE_REFERENCE_EXPIRED", Message: "FILE_REFERENCE_EXPIRED"}
 				}
 				out.(*tg.UpdatesBox).Updates = &tg.Updates{}
@@ -151,7 +153,6 @@ func TestSendStickerRefreshesADeadReferenceOnce(t *testing.T) {
 	// The reference the core holds is dead, and the pack now answers with a live
 	// one: the send is refused once, the pack is listed again, the retry goes.
 	ref = []byte("live")
-	failSends = false
 	if _, err := m.SendSticker(t.Context(), "user:32", id, false); err != nil {
 		t.Fatalf("the send did not survive a dead reference: %v", err)
 	}
@@ -165,7 +166,7 @@ func TestSendStickerRefreshesADeadReferenceOnce(t *testing.T) {
 	// Now the pack answers with the reference the core already holds. The send
 	// is refused and the refresh changes nothing, so there is no retry: the
 	// error is reported instead of looping on the same refusal.
-	failSends = true
+	failAll = true
 	if _, err := m.SendSticker(t.Context(), "user:32", id, false); err == nil {
 		t.Fatal("a send with an unchanged reference was retried; it must report the refusal")
 	}

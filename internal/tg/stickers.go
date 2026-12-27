@@ -303,7 +303,20 @@ func (m *Manager) refreshSticker(ctx context.Context, id int64) (MediaInfo, bool
 	if _, err := m.Stickers(ctx, setID); err != nil {
 		return MediaInfo{}, false
 	}
-	return m.stickerByID(id)
+	// The listing has to answer for the pack that was asked for, with a live
+	// reference. A list that came back for another set, or a document whose
+	// reference is empty, is not something to send with.
+	info, ok := m.stickerByID(id)
+	if !ok || info.FileRef == "" {
+		return MediaInfo{}, false
+	}
+	m.stickerMu.Lock()
+	owner := m.stickerSet[id]
+	m.stickerMu.Unlock()
+	if owner != setID {
+		return MediaInfo{}, false
+	}
+	return info, true
 }
 
 // SendSticker sends a sticker the account already owns, by document id. The
@@ -343,12 +356,14 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 		// error. List the pack again once, the way a stale preview is
 		// refreshed, and send again only if the reference actually changed -
 		// an unchanged one would loop on the same refusal.
-		if fresh, ok := m.refreshSticker(ctx, docID); ok && fresh.FileRef != info.FileRef {
-			if ref, derr := base64.StdEncoding.DecodeString(fresh.FileRef); derr == nil {
-				media = &tg.InputMediaDocument{
-					ID: &tg.InputDocument{ID: fresh.DocID, AccessHash: fresh.AccessHash, FileReference: ref},
+		if ctx.Err() == nil {
+			if fresh, ok := m.refreshSticker(ctx, docID); ok && fresh.FileRef != info.FileRef {
+				if ref, derr := base64.StdEncoding.DecodeString(fresh.FileRef); derr == nil {
+					media = &tg.InputMediaDocument{
+						ID: &tg.InputDocument{ID: fresh.DocID, AccessHash: fresh.AccessHash, FileReference: ref},
+					}
+					res, err = client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", randomID, silent))
 				}
-				res, err = client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", randomID, silent))
 			}
 		}
 	}

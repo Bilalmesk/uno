@@ -1,0 +1,26 @@
+name: Proof integrated sleep next only
+on:
+  push:
+    branches: [dot/proof-video-sleep-next-830]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git diff --exit-code 178b597d680795e29d9a3f8729947583f242d16c -- web internal
+          python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+          pid=$!
+          trap 'kill $pid' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/ >/dev/null && break; sleep .2; done
+          node test/ui/video-sleep-next-proof.js

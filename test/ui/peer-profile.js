@@ -393,8 +393,13 @@ const puppeteer = require('puppeteer-core');
       assert.doesNotMatch(await text(modal), /12025550199/, 'stranger phone cannot render even if malformed reply includes one');
       await showGifts('user:2');
       await giftReply({error:'owner PRIVATE-RAW-ERROR'},502);
-      await page.waitForFunction(() => document.querySelector('#peer-profile-gifts [role="status"]').textContent.trim() &&
-        !document.querySelector('#peer-profile-gifts [role="status"]').textContent.includes('…'));
+      // The failure is a sentence in the panel; the role="status" belongs to the
+      // waiting shape, which has no words of its own.
+      await page.waitForFunction(() => {
+        const panel = document.querySelector('#peer-profile-gifts');
+        const text = (panel?.textContent || '').trim();
+        return text.length > 0 && !text.includes('…');
+      });
       const giftError = await text(gifts);
       assert.doesNotMatch(giftError, /PRIVATE-RAW-ERROR|No gifts are shown|لا تظهر هدايا/);
       assert.match(giftError, lang === 'ar' ? /تعذّر تحميل/ : /could not be loaded/);

@@ -26,6 +26,7 @@ const CLIP = fs.readFileSync(path.join(__dirname, 'clip.mp4'));
 // The clip's bytes can be held, so the harness can look at the surface while
 // the file is on its way rather than after it has arrived.
 let holdClip = false;
+let badClip = false;
 const heldClips = [];
 let playCount = 0;
 const releaseClips = () => {
@@ -92,6 +93,12 @@ function serve() {
       return json(res, { url: `http://127.0.0.1:${res.req.socket.localPort}/clip.mp4?n=${playCount}`, mime: 'video/mp4', size: CLIP.length });
     }
     if (p === '/clip.mp4') {
+      if (badClip) {
+        // A URL that answers with bytes that are not a video: the player's own
+        // decode failure, not a network one.
+        res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': 12, 'Cache-Control': 'no-store' });
+        return res.end('not-a-video!');
+      }
       if (holdClip) { heldClips.push(res); return; }
       res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': CLIP.length, 'Cache-Control': 'no-store' });
       return res.end(CLIP);
@@ -569,6 +576,40 @@ const sel = (id) => ({
       check('a stopped wait leaves nothing behind and a retry builds one set',
         controls.frames === 1 && controls.strips === 1 && controls.mutes === 1 &&
         controls.toggles === 1 && controls.players === 1, JSON.stringify(controls));
+
+      // A file that cannot be decoded says so and takes its wait with it.
+      await switchTo('user:5');
+      await switchTo('chat:9');
+      await page.waitForSelector(sel(601).play, { timeout: 15000 });
+      badClip = true;
+      await page.click(sel(601).play);
+      // Polled rather than awaited: a wait that never retires should be reported
+      // as the finding it is, not as a timeout that hides the state.
+      let retired = false;
+      for (let i = 0; i < 60 && !retired; i += 1) {
+        retired = await page.evaluate(() => {
+          const row = document.querySelector('#messages .msg[data-id="601"]');
+          return Boolean(row) && !row.querySelector('.video-surface').classList.contains('is-preparing');
+        });
+        if (!retired) await sleep(250);
+      }
+      await sleep(200);
+      const broken = await page.evaluate(() => {
+        const row = document.querySelector('#messages .msg[data-id="601"]');
+        const surface = row.querySelector('.video-surface');
+        return {
+          preparing: surface.classList.contains('is-preparing'),
+          busy: surface.getAttribute('aria-busy'),
+          stop: !row.querySelector('.video-wait-cancel').hidden,
+          frames: row.querySelectorAll('.round-frame').length,
+          strips: row.querySelectorAll('.round-seek').length,
+          badge: Boolean(row.querySelector('.play.video')),
+        };
+      });
+      check('a file that cannot be decoded retires its wait and its controls',
+        broken.preparing === false && broken.busy === null && broken.stop === false &&
+        broken.frames === 0 && broken.strips === 0 && broken.badge === true, JSON.stringify(broken));
+      badClip = false;
 
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));
       await context.close();

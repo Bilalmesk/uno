@@ -8775,11 +8775,22 @@ async function playVideo(btn) {
     if (!promoted) { stopVideoWait(intent, text); return; }
     if (!visible()) return;
     const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    // A failure tears down exactly what a stop does: the frame, the strip, the
+    // mute and the toggle go with the player, and the wait is retired. Leaving
+    // the ring and the stop up over a file that cannot play is a wait that never
+    // ends, which is worse than the error it sits on.
     player.pause();
     player.removeAttribute('src');
     player.load();
-    player.replaceWith(opener);
+    const frame = player.closest('.round-frame');
+    if (frame) frame.replaceWith(opener);
+    else player.replaceWith(opener);
     toggle.remove();
+    if (videoIntent === intent) videoIntent = null;
+    intent.roundPlayer = null;
+    intent.roundOpener = null;
+    intent.roundToggle = null;
+    paintVideoWait({ ...intent, phase: 'idle', status: '' }, ui);
     setStatus(text);
     if (hadFocus) opener.focus({ preventScroll: true });
   };

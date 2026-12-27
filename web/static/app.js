@@ -610,6 +610,7 @@ const AR = {
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
+  'copies': 'نسخ', 'copy': 'نسخة',
   'Reading the season…': 'جارٍ قراءة الموسم…',
   'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
   'not available': 'غير متاحة', 'Missing': 'الناقص',

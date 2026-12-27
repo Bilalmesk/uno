@@ -400,5 +400,18 @@ ORDER BY season, episode, quality = ? DESC, quality = '' LIMIT 1`,
 	if err != nil {
 		return SeasonEpisode{}, seriesKey, season, false, err
 	}
+	// Two different files at the same episode and quality are two candidates,
+	// not one answer. A countdown that picks one of them chooses for the person
+	// between two things it cannot tell apart, so it offers nothing instead.
+	var ties int
+	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT msg_id) FROM vault_items
+WHERE peer_key = ? AND series_key = ? AND season = ? AND episode = ? AND quality = ?
+  AND (? = 0 OR year = 0 OR year = ?)`,
+		peerKey, seriesKey, nextSeason, next.Episode, next.Quality, year, year).Scan(&ties); err != nil {
+		return SeasonEpisode{}, seriesKey, season, false, err
+	}
+	if ties > 1 {
+		return SeasonEpisode{}, seriesKey, season, false, nil
+	}
 	return next, seriesKey, nextSeason, true, nil
 }

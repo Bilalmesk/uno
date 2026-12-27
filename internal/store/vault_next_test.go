@@ -92,6 +92,32 @@ func TestTheRunDoesNotCrossIntoAnotherYearOfTheSameTitle(t *testing.T) {
 	}
 }
 
+// Two different files at the same episode and quality cannot be told apart, so
+// the countdown offers neither rather than picking one for the person.
+func TestTwoCopiesOfTheNextEpisodeOfferNothing(t *testing.T) {
+	st := openTest(t)
+	for _, it := range []VaultItem{
+		{PeerKey: "chat:9", MsgID: 901, SeriesKey: "the gift", Title: "The Gift", Year: 2024, Season: 1, Episode: 1, Quality: "1080p", Size: 700, FileID: 31},
+		{PeerKey: "chat:9", MsgID: 902, SeriesKey: "the gift", Title: "The Gift", Year: 2024, Season: 1, Episode: 2, Quality: "1080p", Size: 700, FileID: 32},
+		{PeerKey: "chat:9", MsgID: 903, SeriesKey: "the gift", Title: "The Gift", Year: 2024, Season: 1, Episode: 2, Quality: "1080p", Size: 700, FileID: 33},
+	} {
+		if err := st.PutVaultItem(it); err != nil {
+			t.Fatalf("put %d: %v", it.MsgID, err)
+		}
+	}
+	if next, _, _, ok, err := st.NextEpisode("chat:9", 901); err != nil || ok {
+		t.Fatalf("two copies were resolved to one: %+v ok=%v err=%v", next, ok, err)
+	}
+	// One of them is enough to be the next episode again.
+	if _, err := st.db.Exec(`DELETE FROM vault_items WHERE peer_key = ? AND msg_id = ?`, "chat:9", 903); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	next, _, _, ok, err := st.NextEpisode("chat:9", 901)
+	if err != nil || !ok || next.MsgID != 902 {
+		t.Fatalf("the remaining copy was not offered: %+v ok=%v err=%v", next, ok, err)
+	}
+}
+
 // After the last episode of a season the run continues into the next one, and
 // after the last episode there is nothing to offer.
 func TestTheRunContinuesIntoTheNextSeasonAndThenStops(t *testing.T) {

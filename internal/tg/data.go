@@ -734,6 +734,24 @@ func (m *Manager) cacheDialogsPageUsing(res tg.MessagesDialogsClass, write func(
 	return m.cacheDialogsPageWithDialogWriter(res, write, m.st.UpsertDialog)
 }
 
+// Use the same read cursors and folder, mute and pin state for a full
+// list snapshot and a targeted refresh of a newly joined channel.
+func dialogFromTelegram(key string, d *tg.Dialog, order int64) store.Dialog {
+	return store.Dialog{
+		PeerKey:        key,
+		Pinned:         d.Pinned,
+		Unread:         d.UnreadCount,
+		UnreadMark:     d.UnreadMark,
+		UnreadMentions: d.UnreadMentionsCount,
+		MuteUntil:      muteUntil(d.NotifySettings),
+		TopMessage:     d.TopMessage,
+		ReadOutbox:     d.ReadOutboxMaxID,
+		ReadInbox:      d.ReadInboxMaxID,
+		Folder:         d.FolderID,
+		OrderTS:        order,
+	}
+}
+
 func (m *Manager) cacheDialogsPageWithDialogWriter(res tg.MessagesDialogsClass, write func(store.Message) error, upsertDialog func(store.Dialog) error) error {
 	var dialogs []tg.DialogClass
 	var messages []tg.MessageClass
@@ -809,19 +827,7 @@ func (m *Manager) cacheDialogsPageWithDialogWriter(res tg.MessagesDialogsClass, 
 		if lm, ok := latest[key]; ok {
 			order = int64(lm.date)
 		}
-		if err := upsertDialog(store.Dialog{
-			PeerKey:        key,
-			Pinned:         d.Pinned,
-			Unread:         d.UnreadCount,
-			UnreadMark:     d.UnreadMark,
-			UnreadMentions: d.UnreadMentionsCount,
-			MuteUntil:      muteUntil(d.NotifySettings),
-			TopMessage:     d.TopMessage,
-			ReadOutbox:     d.ReadOutboxMaxID,
-			ReadInbox:      d.ReadInboxMaxID,
-			Folder:         d.FolderID,
-			OrderTS:        order,
-		}); err != nil {
+		if err := upsertDialog(dialogFromTelegram(key, d, order)); err != nil {
 			return err
 		}
 	}

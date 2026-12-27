@@ -1,0 +1,25 @@
+name: Dot33 topic claims proof
+on:
+  push:
+    branches: [dot33/proof-topic-readonly-claims-20261227]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Synthetic real Chromium
+        run: |
+          npm ci --prefix test/ui --no-audit --no-fund
+          UNO_UI_FIXTURE_READY=/tmp/uno-topic-ready python3 test/ui/stub.py 8971 app-forum >/tmp/uno-topic.log 2>&1 &
+          for i in $(seq 1 50); do
+            test -s /tmp/uno-topic-ready && break
+            sleep .1
+          done
+          test -s /tmp/uno-topic-ready
+          node test/ui/dot33-topic-readonly-claims.js http://127.0.0.1:8971/

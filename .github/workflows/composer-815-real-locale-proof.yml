@@ -1,0 +1,48 @@
+name: Composer real locale and placement proof
+on:
+  push:
+    branches: [dot/proof-composer-menu-815-cb07ea43]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify unchanged source
+        run: |
+          test "$(git rev-parse HEAD^)" = cb07ea430c7d8747f760513d41fdaeb48f9bfe50
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 2
+          git diff --exit-code HEAD^ HEAD -- web/static
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Actual Chromium matrix
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          node test/ui/composer-real-locale-proof.js
+      - name: Exact main CSS comparison (even when candidate fails)
+        if: always()
+        run: |
+          set -euo pipefail
+          git show f815001db3ce4ad213cc39a5e96b3b780cec73c5:web/static/app.css > web/static/app.css
+          python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          set +e
+          node test/ui/composer-real-locale-proof.js > /tmp/old.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/old.log
+          test "$rc" = 1
+          grep -F 'VISUAL attach radius' /tmp/old.log

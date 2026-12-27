@@ -1,0 +1,58 @@
+name: Independent combined subtitle and round queue proof
+on:
+  push:
+    branches: [proof/combined-subtitle-round-4cf23ba6]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact combined source
+        run: |
+          test "$(git rev-parse HEAD^)" = "6a9a949dd55a3a7cddf8c6d32ea892f1d625a0bf"
+          git diff --exit-code HEAD^ HEAD -- web internal
+          test "$(git rev-parse HEAD^:web/static/app.js)" = "f68b54290caef2c71c15cc8155efa2f7192b5adf"
+      - name: Relevant core under race detector
+        run: go test -race -count=1 -v ./internal/store ./internal/tg ./internal/server ./internal/bulkplan -run 'Subtitle|Subtitled|WipedAccount|Scan|Vault|Bulk|Repost|Choice|Copy|Episode|Playback'
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact combined source
+        run: |
+          test "$(git rev-parse HEAD^)" = "6a9a949dd55a3a7cddf8c6d32ea892f1d625a0bf"
+          git diff --exit-code HEAD^ HEAD -- web internal
+          test "$(git rev-parse HEAD^:web/static/app.js)" = "f68b54290caef2c71c15cc8155efa2f7192b5adf"
+      - name: Focused round and Vault fixtures
+        run: |
+          ready="$(mktemp -d)/ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8908 app >/tmp/vault-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          node test/ui/subtitle-combined-independent.cjs
+          node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
+          node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1
+          node test/ui/round-combined-independent.js
+          node test/ui/round-seek.js

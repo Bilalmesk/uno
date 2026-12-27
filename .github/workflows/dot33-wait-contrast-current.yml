@@ -11,15 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify exact candidate
         run: |
-          test "$(git rev-parse HEAD^)" = 'e663aacfc513c0454b7bd0bf18053b88bdbbe9ba'
-          git diff --name-only HEAD^^ HEAD -- web internal | diff - <(printf '%s\n' web/static/app.css)
+          test "$(git rev-parse HEAD^)" = 'a2f491af0e42f9e7ee2d899ee46db450b38c399c'
+          git diff --name-only 6d69f7ac6c2a0d9870143c4f0a095b22a3b7fb54 HEAD -- web internal | diff - <(printf '%s\n' web/static/app.css)
           git log -1 --format='%H %T %P'
       - run: npm install --no-audit --no-fund puppeteer-core pngjs
       - name: Actual list and full-image waiting states

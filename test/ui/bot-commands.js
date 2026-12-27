@@ -8,7 +8,8 @@ const puppeteer = require('puppeteer-core');
   });
   try {
     for (const lang of ['en', 'ar']) {
-      const page = await browser.newPage();
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
       await page.setViewport({ width: lang === 'ar' ? 540 : 1120, height: 760 });
       await page.evaluateOnNewDocument(lang => localStorage.setItem('uno-lang', lang), lang);
       const peers = Object.fromEntries([
@@ -130,7 +131,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal(sends.length, 0);
       assert.deepEqual(errors, []);
       console.log(lang + ' bot command menu PASS: held scope, text-only, draft, empty/error, same-ID retirement, ordinary/Start');
-      await page.close();
+      await context.close();
     }
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

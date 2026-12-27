@@ -44,6 +44,28 @@ func TestAQualityThatRunsOutStillContinues(t *testing.T) {
 	}
 }
 
+// A post that covers a range of episodes is followed by the episode after the
+// range, not by one that is inside the file already being watched.
+func TestARangeIsFollowedByTheEpisodeAfterIt(t *testing.T) {
+	st := openTest(t)
+	for _, it := range []VaultItem{
+		{PeerKey: "chat:9", MsgID: 701, SeriesKey: "the-sniffer", Title: "The Sniffer", Season: 1, Episode: 1, EpisodeEnd: 3, Quality: "1080p", Size: 2100, FileID: 7},
+		{PeerKey: "chat:9", MsgID: 702, SeriesKey: "the-sniffer", Title: "The Sniffer", Season: 1, Episode: 2, Quality: "1080p", Size: 700, FileID: 8},
+		{PeerKey: "chat:9", MsgID: 704, SeriesKey: "the-sniffer", Title: "The Sniffer", Season: 1, Episode: 4, Quality: "1080p", Size: 700, FileID: 9},
+	} {
+		if err := st.PutVaultItem(it); err != nil {
+			t.Fatalf("put %d: %v", it.MsgID, err)
+		}
+	}
+	next, _, _, ok, err := st.NextEpisode("chat:9", 701)
+	if err != nil || !ok {
+		t.Fatalf("next: ok=%v err=%v", ok, err)
+	}
+	if next.MsgID != 704 || next.Episode != 4 {
+		t.Fatalf("next = %d (E%d), want 704 (E4) - E2 is inside the range", next.MsgID, next.Episode)
+	}
+}
+
 // After the last episode of a season the run continues into the next one, and
 // after the last episode there is nothing to offer.
 func TestTheRunContinuesIntoTheNextSeasonAndThenStops(t *testing.T) {

@@ -357,15 +357,22 @@ func (s *Store) MissingEpisodes(peerKey, seriesKey string) ([]SeasonGap, error) 
 // last one there is, has no next.
 func (s *Store) NextEpisode(peerKey string, msgID int) (SeasonEpisode, string, int, bool, error) {
 	var seriesKey, quality string
-	var season, episode int
-	err := s.db.QueryRow(`SELECT series_key, season, episode, quality FROM vault_items
+	var season, episode, episodeEnd int
+	err := s.db.QueryRow(`SELECT series_key, season, episode, episode_end, quality FROM vault_items
 WHERE peer_key = ? AND msg_id = ? AND episode > 0
-ORDER BY quality = '' LIMIT 1`, peerKey, msgID).Scan(&seriesKey, &season, &episode, &quality)
+ORDER BY quality = '' LIMIT 1`, peerKey, msgID).Scan(&seriesKey, &season, &episode, &episodeEnd, &quality)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SeasonEpisode{}, "", 0, false, nil
 	}
 	if err != nil {
 		return SeasonEpisode{}, "", 0, false, err
+	}
+	// One post can carry a range of episodes, so the episode after this one
+	// starts after the last episode this file holds: a file covering 1 to 3 is
+	// followed by 4, not by 2, which is inside the file already being watched.
+	last := episode
+	if episodeEnd > last {
+		last = episodeEnd
 	}
 	// The episode order comes first and the quality only breaks the tie within
 	// one episode: an episode posted at 720p while the rest of the season is
@@ -378,7 +385,7 @@ FROM vault_items
 WHERE peer_key = ? AND series_key = ? AND episode > 0
   AND (season > ? OR (season = ? AND episode > ?))
 ORDER BY season, episode, quality = ? DESC, quality = '' LIMIT 1`,
-		peerKey, seriesKey, season, season, episode, quality).
+		peerKey, seriesKey, season, season, last, quality).
 		Scan(&next.MsgID, &next.Episode, &next.EpisodeEnd, &next.Quality, &next.Title, &next.Size, &next.FileID, &nextSeason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SeasonEpisode{}, seriesKey, season, false, nil

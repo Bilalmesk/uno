@@ -140,6 +140,15 @@ async function run(browser, lang, width) {
     await Promise.all([page.waitForNavigation({waitUntil:'networkidle2'}),page.click('[data-profile="primary"]')]);
     await page.waitForSelector(chip('telegram:22'),{visible:true});
     assert.equal(await position(),'folder-top-slot','return to primary restored its own setting');
+    // Reset is scoped to the currently selected profile and restores side.
+    await page.click('#btn-settings');
+    await page.click('#settings-tab-advanced');
+    await page.waitForSelector('#reset-settings',{visible:true});
+    page.once('dialog', dialog=>dialog.accept());
+    await Promise.all([page.waitForNavigation({waitUntil:'networkidle2'}),page.click('#reset-settings')]);
+    await page.waitForSelector(chip('telegram:22'),{visible:true});
+    assert.equal(await position(),'sidebar','reset restores side');
+    assert.deepEqual(await page.evaluate(extra=>[localStorage.getItem('uno-folder-position'),localStorage.getItem('uno-profile:'+extra+':uno-folder-position')],extra),[null,'side'],'reset only removes current profile preference');
     assert.deepEqual(errors,[]);
     console.log('folder position PASS',lang,width,'DPR1.25 simulated');
   } finally { await context.close(); }

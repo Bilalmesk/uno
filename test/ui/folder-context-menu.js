@@ -108,14 +108,14 @@ const puppeteer = require('puppeteer-core');
     await contextKey();
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
-    assert.equal(await focused(), 'settings-close');
+    assert.equal(await focused(), 'folder-position');
     filters[1].title = 'Renamed projects';
     filters.splice(1, 0, ...Array.from({ length: 16 }, (_, i) => ({
       id: 50 + i, title: 'Extra folder ' + i, groups: true,
     })));
     await refreshFolders();
     await page.waitForFunction(sel => document.querySelector(sel)?.title === 'Renamed projects', {}, chip('telegram:9'));
-    assert.equal(await focused(), 'settings-close', 'refreshing folders leaves the open modal in control of focus');
+    assert.equal(await focused(), 'folder-position', 'refreshing folders leaves the open modal in control of focus');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#settings[open]', { hidden: true });
     assert.equal(await focused(), 'telegram:9', 'Escape restores the replacement button for the renamed folder');

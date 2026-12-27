@@ -692,8 +692,11 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 type messageHistorySource interface {
 	Status() tg.Status
 	HistoryPage(context.Context, string, int, int) (tg.MessagePage, error)
+	HistoryPageInTopic(context.Context, string, int, int, int) (tg.MessagePage, error)
 	HistoryAround(context.Context, string, int) ([]store.Message, error)
+	HistoryAroundInTopic(context.Context, string, int, int) ([]store.Message, error)
 	HistoryUnread(context.Context, string, int) ([]store.Message, int, error)
+	HistoryUnreadInTopic(context.Context, string, int, int) ([]store.Message, int, error)
 	HistoryAfter(context.Context, string, int, int) ([]store.Message, error)
 }
 
@@ -715,6 +718,22 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit == 0 {
 		limit = 50
+	}
+	// A topic is a conversation of its own inside a forum, and the store keys a
+	// row by peer: every cached answer below would mix the forum's topics. A
+	// topic request is therefore answered from Telegram, and never from the
+	// cache, which is the whole reason these routes take the topic at all.
+	topic, _ := strconv.Atoi(r.URL.Query().Get("topic"))
+	if raw := r.URL.Query().Get("topic"); raw != "" {
+		if topic <= 0 || topic > 1<<31-1 {
+			fail(w, http.StatusBadRequest, errors.New("topic must be a positive message id"))
+			return
+		}
+		if r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("after") != "" || r.URL.Query().Get("oldest_refill") == "1" {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "topic_needs_live"})
+			return
+		}
 	}
 
 	var msgs []store.Message
@@ -750,7 +769,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			fail(w, http.StatusBadRequest, errors.New("around must be a positive message id"))
 			return
 		}
-		msgs, err = s.st.MessagesAround(peer, id, 20)
+		if topic <= 0 {
+			msgs, err = s.st.MessagesAround(peer, id, 20)
+		}
 		linked := r.URL.Query().Get("linked") == "1"
 		verifyLinkedPeer := linked && r.URL.Query().Get("verify_access") == "1"
 		// An unread jump is not a linked post, and it used to be answered from the
@@ -760,13 +781,18 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		// unread opened on "Could not open the first unread message". A jump asks
 		// for the same refill a linked post gets.
 		jump := r.URL.Query().Get("refill") == "1"
-		if (linked || jump) && err == nil && (verifyLinkedPeer || jump || len(msgs) == 0) {
+		if topic > 0 || ((linked || jump) && err == nil && (verifyLinkedPeer || jump || len(msgs) == 0)) {
 			if history != nil && history.Status().State == tg.StateReady {
 				ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 				defer cancel()
-				if jump && !linked {
+				switch {
+				case topic > 0 && jump && !linked:
+					msgs, unreadAnchor, err = history.HistoryUnreadInTopic(ctx, peer, topic, id)
+				case topic > 0:
+					msgs, err = history.HistoryAroundInTopic(ctx, peer, topic, id)
+				case jump && !linked:
 					msgs, unreadAnchor, err = history.HistoryUnread(ctx, peer, id)
-				} else {
+				default:
 					msgs, err = history.HistoryAround(ctx, peer, id)
 				}
 				if errors.Is(err, tg.ErrHistoryRefillStale) {
@@ -793,13 +819,18 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 					fail(w, http.StatusBadGateway, err)
 					return
 				}
+			} else if topic > 0 {
+				fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before opening that topic."))
+				return
 			} else if verifyLinkedPeer {
 				fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before opening that private link."))
 				return
 			}
 		}
 		if err == nil && len(msgs) == 0 {
-			if linked {
+			if topic > 0 {
+				fail(w, http.StatusNotFound, errors.New("that message is not in that topic"))
+			} else if linked {
 				fail(w, http.StatusNotFound, errors.New("That Telegram message is not available in this account."))
 			} else {
 				fail(w, http.StatusNotFound, errors.New("that message is no longer in the cache"))
@@ -823,7 +854,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 				return
 			}
 		}
-	} else {
+	} else if topic <= 0 {
 		msgs, err = s.st.Messages(peer, before, limit)
 	}
 	if err != nil {
@@ -837,11 +868,21 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	refreshReason := ""
 	var nextBefore *int
 	rawAfterPresent := r.URL.Query().Get("after") != ""
+	if topic > 0 && rawAround == "" && !rawAfterPresent && (history == nil || history.Status().State != tg.StateReady) {
+		fail(w, http.StatusServiceUnavailable, errors.New("Reconnect to Telegram before opening that topic."))
+		return
+	}
 	if rawAround == "" && !rawAfterPresent && r.URL.Query().Get("cached") != "1" && history != nil && history.Status().State == tg.StateReady {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		started := time.Now()
-		fetched, ferr := history.HistoryPage(ctx, peer, before, limit)
+		var fetched tg.MessagePage
+		var ferr error
+		if topic > 0 {
+			fetched, ferr = history.HistoryPageInTopic(ctx, peer, topic, before, limit)
+		} else {
+			fetched, ferr = history.HistoryPage(ctx, peer, before, limit)
+		}
 		if ferr != nil && r.Context().Err() == nil {
 			// Support logs need the failure shape, not a chat identity,
 			// message cursor, or upstream text (even in debug mode).
@@ -855,6 +896,22 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		}
 		if ferr == nil {
 			msgs, nextBefore = fetched.Messages, &fetched.NextBefore
+		} else if topic > 0 {
+			// A topic's page cannot fall back to the cache: the cached rows of
+			// this peer belong to every topic of the forum at once, and showing
+			// them is the mixing this route exists to prevent.
+			if r.Context().Err() != nil {
+				return
+			}
+			if errors.Is(ferr, tg.ErrHistoryRefillStale) {
+				w.Header().Set("Cache-Control", "no-store")
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+					"code": "history_refill_stale", "error": tg.ErrHistoryRefillStale.Error(),
+				})
+				return
+			}
+			fail(w, http.StatusBadGateway, ferr)
+			return
 		} else if r.Context().Err() != nil {
 			// The reader switched chats. A second cache lookup would be discarded.
 			return

@@ -90,6 +90,7 @@ async function run(browser, lang, width) {
     await page.waitForSelector('#settings[open]',{hidden:true});
     await settle();
     assert.equal(await focus(),'telegram:22','return to exact invoking chip');
+    assert.equal(before.find(x=>x.tabindex===0).id,'telegram:22','applied folder owns the roving Tab stop before placement changes');
     assert.deepEqual(await snapshot(),before,'filter, counts, order and roving stop preserved');
     assert.ok(await page.evaluate(()=>window.folderNode===document.querySelector('#folders') &&
       window.folderButtons.every((el,i)=>el===window.folderNode.children[i]) && document.querySelectorAll('#folders').length===1));

@@ -2809,7 +2809,6 @@ function renderFolderChips() {
     // One row is in the Tab order and the arrows move between them, the same
     // pattern the emoji categories use: a list of twelve folders is not twelve
     // Tab stops before the chat list.
-    paintFolderTabs();
     if (focused) {
       const chips = $$('.chip', bar);
       (chips.find((chip) => chip.dataset.folder === focused)
@@ -2817,6 +2816,7 @@ function renderFolderChips() {
     }
   }
   paintFolderCounts(bar, synced);
+  paintFolderTabs();
 }
 
 // The display preference does not change membership, counts on chat rows,

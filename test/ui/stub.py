@@ -803,6 +803,9 @@ VAULT = {
                 {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "1080p", "size": 700},
                 {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "720p", "size": 400},
                 {"episode": 2, "episode_end": 0, "msg_id": 502, "file_id": 9002, "quality": "1080p", "size": 700},
+                # The same episode posted again at the same quality: one episode
+                # with two messages behind it, not two episodes.
+                {"episode": 2, "episode_end": 0, "msg_id": 512, "file_id": 9012, "quality": "1080p", "size": 700},
                 {"episode": 4, "episode_end": 0, "msg_id": 504, "file_id": 9004, "quality": "1080p", "size": 700},
             ]},
             {"season": 2, "qualities": ["1080p"], "missing": [], "episodes": [

@@ -189,6 +189,9 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/large-upload/send", s.handleLargeUploadSend)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	// Where a video was left, so closing the player or the app does not cost a place.
+	s.mux.HandleFunc("GET /api/playback", s.handlePlaybackPlace)
+	s.mux.HandleFunc("POST /api/playback", s.handlePlaybackPlace)
 	s.mux.HandleFunc("POST "+nativeexport.Path, s.handleVideoSave)
 	s.mux.HandleFunc("GET /api/vault/tmdb", s.handleTMDBSettings)
 	s.mux.HandleFunc("PUT /api/vault/tmdb", s.handleTMDBSettings)

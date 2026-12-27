@@ -4,10 +4,20 @@ Add-Type -AssemblyName UIAutomationTypes
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Collections.Generic;
 public static class NativeProbeWindow {
  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd,uint command);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd,out uint pid);
+ public delegate bool EnumProc(IntPtr h, IntPtr l);
+ [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc callback,IntPtr l);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int capacity);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder text,int capacity);
+ static string Title(IntPtr h) {var s=new StringBuilder(512);GetWindowText(h,s,s.Capacity);return s.ToString();}
+ public static IntPtr Find(uint pid,string title) {IntPtr found=IntPtr.Zero;EnumWindows((h,l)=>{uint actual;GetWindowThreadProcessId(h,out actual);if(actual!=pid||!IsWindowVisible(h)||!String.Equals(Title(h),title,StringComparison.Ordinal))return true;found=h;return false;},IntPtr.Zero);return found;}
+ public static string Describe(uint pid){var rows=new List<string>();EnumWindows((h,l)=>{uint actual;GetWindowThreadProcessId(h,out actual);if(actual!=pid)return true;var kind=new StringBuilder(128);GetClassName(h,kind,kind.Capacity);rows.Add(String.Format("hwnd={0} visible={1} owner={2} class={3} title={4}",h,IsWindowVisible(h),GetWindow(h,4),kind.ToString(),Title(h)));return true;},IntPtr.Zero);return String.Join(" | ",rows);}
+
 }
 "@
 $root = Join-Path $env:RUNNER_TEMP ("Uno RFD fixture " + [Guid]::NewGuid().ToString("N"))
@@ -24,19 +34,16 @@ Write-Host ("Interactive=" + [Environment]::UserInteractive + " probe PID=" + $p
 function Find-Top([string]$name, [int]$seconds=30) {
   $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
   do {
-    $idCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
-    $nameCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
-    $both = New-Object System.Windows.Automation.AndCondition($idCond,$nameCond)
-    $el = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children,$both)
-    if ($null -ne $el) {
-      $h = [IntPtr]$el.Current.NativeWindowHandle
-      [uint32]$ownerPid = 0
-      [void][NativeProbeWindow]::GetWindowThreadProcessId($h,[ref]$ownerPid)
-      if ($h -ne [IntPtr]::Zero -and [NativeProbeWindow]::IsWindowVisible($h) -and $ownerPid -eq $p.Id) {return $el}
+    $h=[NativeProbeWindow]::Find([uint32]$p.Id,$name)
+    if($h -ne [IntPtr]::Zero) {
+      $el=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+      if($null -ne $el -and $el.Current.ProcessId -eq $p.Id) {return $el}
     }
     if ($p.HasExited) {throw "Probe exited before native window '$name'"}
     Start-Sleep -Milliseconds 200
   } while ([DateTime]::UtcNow -lt $deadline)
+  Write-Host ('OWNED WINDOWS ' + [NativeProbeWindow]::Describe([uint32]$p.Id))
+  $stage=Join-Path $root 'receipt.stage'; if(Test-Path -LiteralPath $stage){Write-Host ('PROBE STAGE ' + (Get-Content -Raw -LiteralPath $stage))}else{Write-Host 'PROBE STAGE not reached'}
   throw "Exact probe-owned visible native window '$name' unavailable in hosted desktop"
 }
 function Find-Button($dialog,[string]$name) {

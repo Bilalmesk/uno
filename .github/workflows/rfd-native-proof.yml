@@ -12,13 +12,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: dtolnay/rust-toolchain@1.100.1
       - name: Exact product dependency and source
         shell: pwsh
         run: |
-          if ((git rev-parse HEAD^) -ne '3343a141ad52bf8f3b4887c23908261291a7f4fd') { throw 'Wrong product parent' }
-          git diff --exit-code HEAD^ HEAD -- shell/Cargo.toml shell/Cargo.lock shell/src web internal
+          if ((git rev-parse HEAD^^) -ne '3343a141ad52bf8f3b4887c23908261291a7f4fd') { throw 'Wrong product parent' }
+          git diff --exit-code HEAD^^ HEAD -- shell/Cargo.toml shell/Cargo.lock shell/src web internal
           if ($LASTEXITCODE -ne 0) { throw 'Product source changed' }
           cargo tree --locked --manifest-path shell/Cargo.toml -i rfd
           if ($LASTEXITCODE -ne 0) { throw 'Dependency resolution failed' }

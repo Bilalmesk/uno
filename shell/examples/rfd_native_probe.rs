@@ -25,24 +25,28 @@ fn main() {
         };
         for suffix in ["choose","cancel"] {
             let title = format!("Uno RFD proof open {suffix}");
+            std::fs::write(report.with_extension("stage"), &title).unwrap();
             let got = rfd::FileDialog::new().set_parent(&window).set_title(&title)
                 .set_directory(&root).set_file_name("picked.txt").add_filter("Text", &["txt"]).pick_file();
             record(&title, json!(path_result(got)));
         }
         for suffix in ["choose","cancel"] {
             let title = format!("Uno RFD proof save {suffix}");
+            std::fs::write(report.with_extension("stage"), &title).unwrap();
             let got = rfd::FileDialog::new().set_parent(&window).set_title(&title)
                 .set_directory(&root).set_file_name("Uno video 42.mp4").add_filter("Video", &["mp4"]).save_file();
             record(&title, json!(path_result(got)));
         }
         for suffix in ["choose","cancel"] {
             let title = format!("Uno RFD proof folder {suffix}");
+            std::fs::write(report.with_extension("stage"), &title).unwrap();
             let got = rfd::FileDialog::new().set_parent(&window).set_title(&title)
                 .set_directory(root.join("folder choice")).pick_folder();
             record(&title, json!(path_result(got)));
         }
         for answer in ["yes","no"] {
             let title = format!("Uno RFD proof message {answer}");
+            std::fs::write(report.with_extension("stage"), &title).unwrap();
             let got = rfd::MessageDialog::new().set_parent(&window).set_title(&title)
                 .set_description("Synthetic yes/no dependency check. No product state is affected.")
                 .set_buttons(rfd::MessageButtons::YesNo).show();

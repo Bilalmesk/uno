@@ -75,6 +75,8 @@ const state = {
   // The forum's topic list for the open chat window, asked for once per window.
   topicList: { peer: null, load: -1, list: null, asked: false, error: '' },
   topicGen: 0,
+  // Which account the chosen topics belong to, so a session change retires them.
+  topicAccount: null,
   folder: 'all',
   chatFocus: null,
   // peer key -> transient typing label and expiry for this session.
@@ -499,6 +501,7 @@ const AR = {
   'Choose a topic': 'اختر موضوعًا', 'Forum topics': 'مواضيع المنتدى', 'All topics': 'كل المواضيع',
   'No topics yet': 'لا توجد مواضيع بعد', 'Topic': 'الموضوع',
   'Topics could not be read': 'تعذّر قراءة المواضيع',
+  'Reading a topic is read-only for now': 'قراءة الموضوع للعرض فقط في الوقت الحالي',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -5180,6 +5183,23 @@ async function switchTopic(id) {
   await openPeer(key, 0, null, { topic: id, topicUnread: landing });
 }
 
+// A topic's history is read-only for now. The send path has no topic identity:
+// the composer would post the text to the forum's own thread while the reader is
+// looking at a topic, which is the one thing worse than not being able to write
+// there. The draft stays in the field, so choosing All topics gives it back.
+function paintTopicReadOnly() {
+  const topic = state.topicPeer === state.active ? state.topic : 0;
+  const locked = topic > 0 ||
+    Boolean(channelJoinCurrent(channelJoin) && !channelJoin.joined);
+  const composer = $('#composer');
+  const send = $('#btn-send');
+  if (composer) {
+    composer.disabled = locked;
+    composer.placeholder = topic > 0 ? t('Reading a topic is read-only for now') : t('Write a message');
+  }
+  if (send) send.disabled = locked;
+}
+
 // The topic list is read once per chat window, and only for a forum that is
 // actually on screen: a chat that is not a forum is not asked.
 async function askForTopics() {
@@ -5230,6 +5250,7 @@ function renderTopicBar() {
   if (name) name.textContent = chosen ? chosen.title : t('Forum messages');
   const noteText = !chosen ? '' : chosen.closed ? t('Closed') : chosen.unread > 0 ? String(chosen.unread) : '';
   if (note) { note.textContent = noteText; note.hidden = !noteText; }
+  paintTopicReadOnly();
   const open = $('#topic-bar-open');
   if (open) {
     open.dataset.topic = String(chosen ? chosen.id : 0);
@@ -5810,7 +5831,9 @@ function bindPopupMenuKeys(menu, close) {
       close(true);
       return;
     }
-    const items = $$('[role="menuitem"]', menu);
+    // The topic chooser marks its items as menuitemradio so a reader knows which
+    // topic is the current one; the roving focus has to see those too.
+    const items = $$('[role="menuitem"], [role="menuitemradio"]', menu);
     const index = items.indexOf(document.activeElement);
     let next;
     switch (event.key) {
@@ -18557,7 +18580,12 @@ function handleEvent(name, payload) {
           !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0 || hiddenTimedService(msg)) break;
       if (name !== 'message' && msg.media_kind !== 'service') break;
       const edited = name === 'service_updated' || payload.edited === true;
-      if (msg.peer_key === state.active) {
+      // A topic view shows one conversation. A live message for another root is
+      // not this topic's, and appending it would put a sibling's text in the
+      // window - the core's own read drops the same rows.
+      const topicHere = state.topicPeer === state.active ? state.topic : 0;
+      const inThisTopic = topicHere <= 0 || msg.reply_to_top === topicHere;
+      if (msg.peer_key === state.active && inThisTopic) {
         state.pendingHistory?.push({ message: msg, edited });
         retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
@@ -19149,6 +19177,17 @@ async function enterApp() {
     state.folder = 'all';
     applyChatFolders(null);
     resetCustomEmojiCache();
+  }
+  // A chosen topic is a position in one account's forum. A different account -
+  // including a new session that reuses the same peer and root ids - starts with
+  // no topic chosen, or the next open would ask for a root from the session
+  // before it.
+  if (state.topicAccount !== account) {
+    state.topicAccount = account;
+    state.topicsByPeer.clear();
+    state.topicList = { peer: null, load: -1, list: null, asked: false, error: '' };
+    state.topic = 0;
+    state.topicPeer = null;
   }
   $('#boot').hidden = true;
   $('#login').hidden = true;

@@ -384,7 +384,11 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		func(msgID int) string { return MediaID(req.Peer, msgID) })
 	partial := 0
 	conflicts := 0
+	// A choice is counted once per episode, not once per file: three uploads of
+	// one episode are one episode waiting for a decision, and counting the files
+	// would tell the person there are three episodes to choose between.
 	choices := 0
+	chosen := map[[2]int]bool{}
 	for _, line := range lines {
 		if line.Partial {
 			partial++
@@ -393,7 +397,11 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 			conflicts++
 		}
 		if line.Choice {
-			choices++
+			k := [2]int{line.Episode, line.EpisodeEnd}
+			if !chosen[k] {
+				chosen[k] = true
+				choices++
+			}
 		}
 	}
 	if r.Method == http.MethodGet {

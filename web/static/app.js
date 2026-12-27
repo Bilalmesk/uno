@@ -19139,11 +19139,21 @@ async function vaultBulkPreview(button) {
     const conflicts = Number(data.conflicts) || episodes.filter((e) => e.conflict).length;
     // An episode with two different files behind it is not queued by a season:
     // which copy the person wants is theirs to pick in the list.
-    const choices = Number(data.choices) || episodes.filter((e) => e.choice).length;
-    // A count of episodes waiting for a choice is a number to trust unless it
-    // says which ones: the list is what makes it checkable, and the person can
-    // go straight to the episode instead of scanning the season for it.
-    const choiceEpisodes = episodes.filter((e) => e.choice).map((e) => 'E' + Number(e.episode));
+    // A choice is one episode, not one file: three uploads of the same episode
+    // are one episode waiting for a decision, and listing it three times would
+    // tell the person there are three episodes to choose between.
+    const choiceEpisodes = [];
+    const chosenEpisodes = new Set();
+    for (const e of episodes) {
+      if (!e.choice) continue;
+      const start = Number(e.episode);
+      const end = Number(e.episode_end || 0);
+      const key = `${start}-${end}`;
+      if (chosenEpisodes.has(key)) continue;
+      chosenEpisodes.add(key);
+      choiceEpisodes.push('E' + start + (end > start ? '-' + end : ''));
+    }
+    const choices = Number(data.choices) || choiceEpisodes.length;
     const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
     const facts = [
       `${Number(data.to_queue || 0)} ${t('to download')}`,

@@ -1,6 +1,7 @@
 const {PNG}=require('pngjs');const assert=require('node:assert/strict');const puppeteer=require('puppeteer-core');
 
 async function sampleWaitContrast(page, selector, lang, theme, surface) {
+ assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme,'theme must be active');
  const session=await page.createCDPSession();
  try {
  for(const [forced,scheme] of [[false,'light'],[true,'light'],[true,'dark']]) {
@@ -28,7 +29,7 @@ async function statusState(page,selector) {
 
 
 (async()=>{const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:'new',args:['--no-sandbox','--disable-gpu']});try{
-for(const [lang,theme] of [['en','telegram-light'],['ar','telegram-dark'],['en','uno'],['ar','parchment']]){
+for(const [lang,theme] of [["en","telegram-light"],["ar","telegram-dark"],["en","uno"],["ar","parchment"],["en","graphite"],["ar","tideline"],["en","fern"],["ar","oled"],["en","warm-light"],["ar","uno-mint"],["en","cinema"]]){
 const page=await browser.newPage();page.setDefaultTimeout(18000);await page.setViewport({width:1100,height:700});await page.evaluateOnNewDocument((lang,theme)=>{localStorage.setItem('uno-lang',lang);localStorage.setItem('uno-theme',theme);localStorage.setItem('uno-theme-followed-default','1')},lang,theme);
 let held=null, count=0;await page.setRequestInterception(true);page.on('request',req=>{if(new URL(req.url()).pathname==='/api/sync'){count++;if(count===1){held=req;return;}return req.respond({status:503,contentType:'application/json',body:'{"error":"DUMMY-SYNC-FAIL"}'});}return req.continue();});
 await page.goto('http://127.0.0.1:8907/',{waitUntil:'domcontentloaded'});

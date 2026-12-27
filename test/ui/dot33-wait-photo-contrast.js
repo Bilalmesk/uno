@@ -3,6 +3,7 @@ const puppeteer = require('puppeteer-core');
 
 
 async function sampleWaitContrast(page, selector, lang, theme, surface) {
+ assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme,'theme must be active');
  const session=await page.createCDPSession();
  try {
  for(const [forced,scheme] of [[false,'light'],[true,'light'],[true,'dark']]) {
@@ -42,7 +43,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
     headless: 'new', args: ['--no-sandbox', '--disable-gpu'],
   });
   try {
-    for (const [lang, theme, width, height] of [['en', 'telegram-light', 920, 640], ['ar', 'telegram-dark', 350, 520], ['en','uno',920,640], ['ar','parchment',350,520]]) {
+    for (const [lang, theme, width, height] of [["en","telegram-light",920,640],["ar","telegram-dark",350,520],["en","uno",920,640],["ar","parchment",350,520],["en","graphite",920,640],["ar","tideline",350,520],["en","fern",920,640],["ar","oled",350,520],["en","warm-light",920,640],["ar","uno-mint",350,520],["en","cinema",920,640]]) {
       const page = await browser.newPage();
       page.setDefaultTimeout(7000);
       await page.setViewport({ width, height });

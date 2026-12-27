@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -296,6 +297,23 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 			}
 			name, size, fileID, hasFile := messageFile(msg)
 			if !hasFile {
+				continue
+			}
+			// A subtitle is its own message beside the episode, not a quality of
+			// the video: it is parsed the same way and recorded against the
+			// episode it names, so the Vault can say which episodes carry one.
+			if language, isSubtitle := subtitleFile(name); isSubtitle {
+				parsed := catalog.Parse(msg.Message, strings.TrimSuffix(name, filepath.Ext(name)))
+				if key := catalog.SeriesKey(parsed.Title); key != "" && parsed.Episode > 0 {
+					sub := store.VaultSubtitle{
+						PeerKey: peerKey, MsgID: id, SeriesKey: key, Title: parsed.Title,
+						Season: parsed.Season, Episode: parsed.Episode, EpisodeEnd: parsed.EpisodeEnd,
+						Language: language, Name: name, Size: size, FileID: fileID,
+					}
+					if err := m.vaultScanCommit(scope, func() error { return m.st.PutVaultSubtitle(sub) }); err != nil {
+						return scanned, err
+					}
+				}
 				continue
 			}
 			item, ok := catalog.Parse(msg.Message, name).VaultItemWithFile(peerKey, id, size, msg.Message, fileID)

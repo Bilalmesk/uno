@@ -1,0 +1,25 @@
+name: Dot33 exact current topic retirement (synthetic RPC)
+on:
+  push:
+    branches: ['dot33/proof-topic-retirement-current-20646809']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact previous 15 controls and lookup error
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '20646809ae1c4b197a073469b8b193004c6dce0b'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-topic-retirement-current.yml' internal/tg/dot33_topic_refill_retirement_test.go internal/tg/dot33_topic_window_retirement_test.go internal/tg/dot33_topic_projection_after_apply_test.go internal/tg/dot33_topic_projection_lookup_error_test.go | sort)
+          gofmt -w internal/tg/dot33_topic_refill_retirement_test.go internal/tg/dot33_topic_window_retirement_test.go internal/tg/dot33_topic_projection_after_apply_test.go internal/tg/dot33_topic_projection_lookup_error_test.go
+          go test -race -v ./internal/tg -run '^TestDot33Topic(RefillRetirement|WindowRetirement|ProjectionAfterApply|ProjectionLookupError)$'

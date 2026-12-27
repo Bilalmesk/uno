@@ -12657,21 +12657,26 @@ function jumpShouldShow() {
 // composer, or the notice that replaces it in a chat this account cannot post
 // in. Measuring it here keeps the control in one place in both states instead of
 // hiding it with the composer it used to live inside.
-function paintJumpBottom() {
-  const pane = $('#chat-pane');
-  if (!pane) return;
-  const panel = [$('.composer'), $('#channel-join')]
-    .filter((el) => el && !el.hidden && el.getClientRects().length)
-    .pop();
-  const height = panel ? Math.round(panel.getBoundingClientRect().height) : 0;
-  pane.style.setProperty('--bottom-panel', `${height}px`);
+// The bubble hangs off the top edge of whichever panel holds the bottom of the
+// conversation: the composer, or the notice that replaces it in a chat this
+// account cannot post in. Moving the row between those two parents keeps it
+// tracking the panel as it grows - a reply preview opening is the common case -
+// and it no longer disappears with the composer it used to live inside.
+function placeJumpRow() {
+  const row = $('.jump-row');
+  if (!row) return;
+  const composer = $('.composer');
+  const notice = $('#channel-join');
+  const shown = (el) => Boolean(el && !el.hidden && el.getClientRects().length);
+  const parent = shown(composer) ? composer : shown(notice) ? notice : composer;
+  if (parent && row.parentElement !== parent) parent.append(row);
 }
 
 function paintJumpVisibility() {
   const jump = $('#jump');
   if (!jump) return;
   jump.hidden = !jumpShouldShow();
-  paintJumpBottom();
+  placeJumpRow();
   paintJumpRow();
   if (!jump.hidden) paintJumpCount();
 }

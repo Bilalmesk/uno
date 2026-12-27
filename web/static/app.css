@@ -1469,17 +1469,16 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* The row exists only so the button can be its own size and centred: a flex
    item forced onto its own line would otherwise stretch the pill across the
    whole composer. */
-/* The bubble floats over the messages on its own, at the bottom of the
-   conversation and just above whatever holds the bottom of the pane - the
-   composer, or the notice that replaces it in a chat this account cannot post
-   in. It used to live inside the composer and hang off its top edge, which took
-   the control away with the composer: in a channel that only offered the
-   notice, the way back to the latest message did not exist. --bottom-panel is
-   the height of that panel, measured when it is painted. */
+/* The bubble floats over the messages on its own, hanging off the top edge of
+   the panel that holds the bottom of the conversation: the composer, or the
+   notice that replaces it in a chat this account cannot post in. The row is
+   moved between those two parents rather than measured, so it tracks the panel
+   as it grows - a reply preview opening is the common case - without a frame of
+   lag, and it is not taken away with the composer it used to live inside. */
 .jump-row {
-  position: absolute; inset-block-end: var(--bottom-panel, 0px); inset-inline: 0;
-  display: flex; justify-content: flex-end; padding-inline: var(--composer-pad, 18px);
-  padding-block-end: 8px; background: none; pointer-events: none; z-index: 39;
+  position: absolute; inset-block-end: 100%; inset-inline: 0;
+  display: flex; justify-content: center; padding-block-end: 8px;
+  background: none; pointer-events: none;
 }
 .jump-row > .jump { pointer-events: auto; }
 .jump-row.empty { display: none; }
@@ -1500,7 +1499,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .bot-link-start > div { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .bot-link-start p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
 
-.channel-join { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
+.channel-join { position: relative; flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
 .channel-join[hidden] { display: none; }
 .channel-join > div { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .channel-join p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }

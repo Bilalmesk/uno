@@ -52,3 +52,47 @@ func TestSubtitledEpisodesCountsEpisodes(t *testing.T) {
 		t.Fatalf("another channel counted %d subtitled episodes", other)
 	}
 }
+
+// A wiped account keeps no subtitles: the files were posted in a channel the
+// next person on this machine cannot even open, and their names alone say what
+// was watched there.
+func TestAWipedAccountKeepsNoSubtitleRecords(t *testing.T) {
+	st := openTest(t)
+	if err := st.PutVaultSubtitle(VaultSubtitle{PeerKey: "chat:9", MsgID: 42, SeriesKey: "the gift", Title: "The Gift", Season: 1, Episode: 6, Language: "ar", Name: "The.Gift.S01E06.ar.srt"}); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if err := st.WipeAccount(); err != nil {
+		t.Fatalf("wipe: %v", err)
+	}
+	subs, err := st.VaultSubtitles("chat:9")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(subs) != 0 {
+		t.Fatalf("a wiped account still lists %d subtitles: %+v", len(subs), subs)
+	}
+}
+
+// One message is one thing: when it is indexed as a video after it was read as
+// a subtitle, the subtitle row has to go or the episode stays listed as having
+// a subtitle that is no longer posted there.
+func TestAVideoReplacesTheSubtitleRecordedForItsMessage(t *testing.T) {
+	st := openTest(t)
+	if err := st.PutVaultSubtitle(VaultSubtitle{PeerKey: "chat:9", MsgID: 77, SeriesKey: "the gift", Title: "The Gift", Season: 1, Episode: 6, Language: "ar", Name: "The.Gift.S01E06.ar.srt"}); err != nil {
+		t.Fatalf("put subtitle: %v", err)
+	}
+	if err := st.DeleteVaultSubtitle("chat:9", 77); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	subs, _ := st.VaultSubtitles("chat:9")
+	if len(subs) != 0 {
+		t.Fatalf("the stale subtitle row is still there: %+v", subs)
+	}
+	n, err := st.SubtitledEpisodes("chat:9", "the gift")
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("the episode still counts as subtitled: %d", n)
+	}
+}

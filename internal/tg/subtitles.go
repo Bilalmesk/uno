@@ -42,3 +42,48 @@ func subtitleFile(name string) (language string, isSubtitle bool) {
 	}
 	return "", true
 }
+
+// subtitleEpisodeName is the name of the episode a subtitle belongs to, with the
+// language word taken out. The word is a property of the file, not of the series:
+// "The.Gift.S01E06.arabic" is the same series as "The.Gift.S01E06", and leaving
+// it in would file the Arabic subtitle under a series of its own that no video
+// is ever part of.
+func subtitleEpisodeName(name string) string {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	lower := strings.ToLower(base)
+	for i := 0; i < len(lower); {
+		if !isNameChar(lower[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(lower) && isNameChar(lower[j]) {
+			j++
+		}
+		if _, known := subtitleLanguages[lower[i:j]]; !known {
+			i = j
+			continue
+		}
+		// Take the word out with one separator beside it, so the name keeps its
+		// shape: "Show.S01E06.ar" becomes "Show.S01E06", not "Show.S01E06.".
+		k := j
+		for k < len(base) && !isNameChar(lower[k]) {
+			k++
+		}
+		if k > j {
+			return base[:i] + base[k:]
+		}
+		start := i
+		for start > 0 && !isNameChar(lower[start-1]) {
+			start--
+		}
+		return base[:start] + base[j:]
+	}
+	return base
+}
+
+// isNameChar is the same split the language lookup uses: a name is words
+// separated by anything that is not a letter or a digit.
+func isNameChar(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}

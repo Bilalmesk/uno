@@ -303,7 +303,7 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 			// the video: it is parsed the same way and recorded against the
 			// episode it names, so the Vault can say which episodes carry one.
 			if language, isSubtitle := subtitleFile(name); isSubtitle {
-				parsed := catalog.Parse(msg.Message, strings.TrimSuffix(name, filepath.Ext(name)))
+				parsed := catalog.Parse(msg.Message, subtitleEpisodeName(name))
 				if key := catalog.SeriesKey(parsed.Title); key != "" && parsed.Episode > 0 {
 					sub := store.VaultSubtitle{
 						PeerKey: peerKey, MsgID: id, SeriesKey: key, Title: parsed.Title,
@@ -324,6 +324,12 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 			// production identities; confirmed grouping belongs in the separate
 			// exact-document overlay, never in the scanner's source writes.
 			if err := m.vaultScanCommit(scope, func() error { return m.st.PutVaultItem(item) }); err != nil {
+				return scanned, err
+			}
+			// The same message can be re-posted or re-indexed as a video after
+			// it was read as a subtitle; the row that made it a subtitle is
+			// stale then, and would claim the episode still has one.
+			if err := m.vaultScanCommit(scope, func() error { return m.st.DeleteVaultSubtitle(peerKey, id) }); err != nil {
 				return scanned, err
 			}
 			scanned++

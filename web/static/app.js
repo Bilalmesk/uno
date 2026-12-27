@@ -7962,13 +7962,21 @@ function stopVideoWait(intent, status = '') {
   // picture arrives after the person stopped it.
   const roundPlayer = intent.roundPlayer;
   const roundOpener = intent.roundOpener;
+  const roundToggle = intent.roundToggle;
   intent.roundPlayer = null;
   intent.roundOpener = null;
+  intent.roundToggle = null;
   if (roundPlayer && roundOpener) {
     roundPlayer.pause();
     roundPlayer.removeAttribute('src');
     roundPlayer.load();
-    roundPlayer.replaceWith(roundOpener);
+    // The frame, the mute and the strip were built for this player: leaving
+    // them behind is what a cancel used to do, and a retry then built a second
+    // set beside the dead one.
+    const frame = roundPlayer.closest('.round-frame');
+    if (frame) frame.replaceWith(roundOpener);
+    else roundPlayer.replaceWith(roundOpener);
+    if (roundToggle) roundToggle.remove();
     const surface = videoSurface(intent);
     if (surface) surface.classList.remove('is-round');
   }
@@ -8750,6 +8758,7 @@ async function playVideo(btn) {
       // decodes behind it.
       intent.roundPlayer = player;
       intent.roundOpener = opener;
+      intent.roundToggle = toggle;
     } else {
       toggle.hidden = false;
     }
@@ -8796,6 +8805,10 @@ async function playVideo(btn) {
     // and the stop button would go away while the bytes were still coming.
     intent.phase = 'idle';
     paintVideoWait(intent, ui);
+    // The wait is over, so nothing is left for the stop to own: leaving the
+    // global pointing at a settled player is what made a later cancel tear down
+    // a video that was playing fine.
+    if (videoIntent === intent) videoIntent = null;
     if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
       player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
     }

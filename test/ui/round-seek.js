@@ -537,6 +537,39 @@ const sel = (id) => ({
       const afterStop = await page.evaluate((s) => Boolean(document.querySelector(s)), sel(601).player);
       check('and the bytes that arrive afterwards decode nothing', afterStop === false, `player=${afterStop}`);
 
+      // A stopped wait retires the controls it built, so the next attempt makes
+      // one set rather than a second one beside the dead one.
+      await switchTo('user:5');
+      await switchTo('chat:9');
+      await page.waitForSelector(sel(601).play, { timeout: 15000 });
+      holdClip = true;
+      await page.click(sel(601).play);
+      await sleep(300);
+      await page.evaluate(() => document.querySelector('#messages .msg[data-id="601"] .video-wait-cancel').click());
+      await sleep(200);
+      holdClip = false;
+      releaseClips();
+      await sleep(300);
+      await page.click(sel(601).play);
+      await page.waitForFunction((s) => {
+        const p = document.querySelector(s);
+        return p && p.readyState >= 3;
+      }, { timeout: 20000 }, sel(601).player);
+      await sleep(300);
+      const controls = await page.evaluate(() => {
+        const row = '#messages .msg[data-id="601"]';
+        return {
+          frames: document.querySelectorAll(row + ' .round-frame').length,
+          strips: document.querySelectorAll(row + ' .round-seek').length,
+          mutes: document.querySelectorAll(row + ' .round-mute').length,
+          toggles: document.querySelectorAll(row + ' .video-playback-toggle').length,
+          players: document.querySelectorAll(row + ' video.player').length,
+        };
+      });
+      check('a stopped wait leaves nothing behind and a retry builds one set',
+        controls.frames === 1 && controls.strips === 1 && controls.mutes === 1 &&
+        controls.toggles === 1 && controls.players === 1, JSON.stringify(controls));
+
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));
       await context.close();
     }

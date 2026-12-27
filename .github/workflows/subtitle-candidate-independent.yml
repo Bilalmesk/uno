@@ -1,0 +1,31 @@
+name: Independent subtitle candidate and partial labels
+on:
+  push:
+    branches: [proof/dot33-subtitle-9f9f18de]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD^)" = '9f9f18deefc9eb398bd8e032b3b02bba71840c34'
+          npm ci --prefix test/ui --no-audit --no-fund
+          ready="$(mktemp -d)/ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8908 app >/tmp/vault-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          node test/ui/subtitle-independent-proof.cjs

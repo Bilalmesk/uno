@@ -25,6 +25,18 @@ const historyFloodAttempts = 3
 func (m *Manager) historyRead(ctx context.Context, rpc historyReadRPC, req *tg.MessagesGetHistoryRequest,
 	current func() bool,
 ) (tg.MessagesMessagesClass, error) {
+	return m.historyReadCall(ctx, func(c context.Context) (tg.MessagesMessagesClass, error) {
+		return readHistoryResponse(c, rpc, req, current)
+	}, current)
+}
+
+// historyReadCall is the same gate in front of any history call. A forum topic
+// is read with a different request - messages.getReplies carries the topic root
+// where getHistory carries an offset on the chat - and it meets the same
+// throttle, so it goes through the same gate rather than beside it.
+func (m *Manager) historyReadCall(ctx context.Context, call func(context.Context) (tg.MessagesMessagesClass, error),
+	current func() bool,
+) (tg.MessagesMessagesClass, error) {
 	scope := m.vaultScope() // account epoch, shared with the account-wipe barrier
 	var lastWait *WaitError
 	for attempt := 0; attempt < historyFloodAttempts; attempt++ {
@@ -46,7 +58,7 @@ func (m *Manager) historyRead(ctx context.Context, rpc historyReadRPC, req *tg.M
 			}
 			return nil, errStaleLinkRead
 		}
-		res, err := readHistoryResponse(ctx, rpc, req, current)
+		res, err := call(ctx)
 		if err == nil {
 			return res, nil
 		}

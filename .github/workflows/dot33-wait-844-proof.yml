@@ -1,0 +1,48 @@
+name: Dot33 wait indicator exact product and baseline
+on:
+  push:
+    branches: ['dot33/proof-wait-844-current']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact ready PR
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'a59eedd039df5dda9af0bc571882a381d2b2c466'
+          test "$(git rev-parse HEAD^^)" = '164879c12cd0ee28c48c2198681ec257aaa4a867'
+          git diff --name-only HEAD^ HEAD | diff - <(printf '%s\n' '.github/workflows/dot33-wait-844-proof.yml')
+          npm ci --prefix test/ui --no-audit --no-fund
+      - name: Candidate passes - pre-fix visible-cue assertion fails
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$d/ready" python3 test/ui/stub.py 8907 app >"$d/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$d"; git restore web/static/app.css' EXIT
+          for i in {1..100}; do
+            test -s "$d/ready" && break
+            kill -0 "$pid"
+            sleep .1
+          done
+          test "$(cat "$d/ready")" = "$pid 8907"
+          url='http://127.0.0.1:8907/#peer=user:1'
+          timeout 180 node test/ui/waiting-contrast.js "$url"
+          git show HEAD^^:web/static/app.css > web/static/app.css
+          if timeout 180 node test/ui/waiting-contrast.js "$url" >"$d/negative" 2>&1; then
+            cat "$d/negative"; echo 'baseline unexpectedly passed'; exit 1
+          fi
+          cat "$d/negative"
+          grep -F 'waiting indicator must contrast with the actual backdrop' "$d/negative"
+          git restore web/static/app.css
+          timeout 180 node test/ui/waiting-contrast.js "$url"

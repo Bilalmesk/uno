@@ -50,6 +50,8 @@ func TestASubtitlesLanguageDoesNotEnterTheSeriesName(t *testing.T) {
 		"The.Gift.S01E06.1080p.srt":  "The.Gift.S01E06.1080p",
 		"The.Gift.S01E06.srt":        "The.Gift.S01E06",
 		"DUMMY.Ar.Name.S01E06.srt":   "DUMMY.Ar.Name.S01E06",
+		// The tag at the end goes, the title's own word stays.
+		"DUMMY.Ar.Name.S01E06.ar.srt": "DUMMY.Ar.Name.S01E06",
 	}
 	for name, want := range cases {
 		if got := subtitleEpisodeName(name); got != want {

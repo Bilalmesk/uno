@@ -1098,11 +1098,16 @@ function describeRequest(path) {
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body, onUploadProgress, deadlineMs = 0) {
+  // scopeFor is the account scope a caller captured when it queued the work.
+  // Without it the scope is read here, at send time, which is the wrong account
+  // for anything that was queued while another one was open.
+  request(path, method, body, onUploadProgress, deadlineMs = 0, scopeFor = null) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
-      const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
-        ? accountView.snapshot?.scope || '' : '';
+      const scope = typeof scopeFor === 'string'
+        ? scopeFor
+        : path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
+          ? accountView.snapshot?.scope || '' : '';
       const entry = { resolve, reject, scope, path, onUploadProgress, timer: 0 };
       this.pending.set(id, entry);
       if (deadlineMs > 0) {
@@ -1179,7 +1184,7 @@ const SINGLE_UPLOAD = 64 * 1024 * 1024;
 const MAX_LARGE_UPLOAD = 8000 * 512 * 1024;
 const MAX_UPLOAD_CHUNK = 2 * 1024 * 1024;
 
-async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
+async function api(path, { beforeUpload, onUploadProgress, scope, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
@@ -1207,7 +1212,8 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
     }
-    return bridge.request(path, method, body, onUploadProgress, options.deadlineMs || 0);
+    return bridge.request(path, method, body, onUploadProgress, options.deadlineMs || 0,
+      typeof scope === 'string' ? scope : null);
   }
 
   if (options.body instanceof FormData) beforeUpload?.();
@@ -8327,6 +8333,9 @@ function playerApplyPlace(video) {
 function playerIntentTaken() {
   playerView.intentTaken = true;
   playerView.place = null;
+  // Their own action is the truth about where they are, so a lookup still out
+  // no longer holds the place back from being written.
+  playerView.placeLookup = false;
   const chip = playerNode('player-resumed');
   if (chip && !playerView.placeApplied) chip.hidden = true;
 }
@@ -8349,12 +8358,23 @@ function playerSavePlace(clear) {
   const duration = Number.isFinite(video.duration) ? video.duration : 0;
   const position = clear ? 0 : (Number.isFinite(video.currentTime) ? video.currentTime : 0);
   if (!clear && !(duration > 0)) return;
+  // A place is only worth writing once the person has watched something. The
+  // lookup is what tells the player where the last place was; while it is still
+  // out, and while nothing has played, the clock reads 0 and writing it would
+  // erase the place they came back for before they ever saw it.
+  if (!clear && !playerView.played) return;
+  if (!clear && playerView.placeLookup) return;
   // Writes go out one after another in the order they were issued, so a clear
   // issued after a save is applied after it and stays cleared. Two requests in
   // flight at once would let an earlier save land last and put the place back.
   const body = JSON.stringify({ peer: intent.peer, id: Number(intent.id), position, duration });
+  // The write is queued, so it is sent after the player may already belong to
+  // another account. It carries the scope it was queued under, and the key it
+  // belongs to, so the next resume of this same video can wait for it.
+  const scope = intent.scope || '';
+  playerView.saveKey = intent.key;
   playerView.saveChain = (playerView.saveChain || Promise.resolve())
-    .then(() => api('/api/playback', { method: 'POST', body }))
+    .then(() => api('/api/playback', { method: 'POST', body, scope }))
     .catch(() => { /* a place not saved is a smaller loss than a failed close */ });
 }
 
@@ -8406,6 +8426,7 @@ function openVideoPlayer(btn) {
   playerView.dragging = false;
   playerView.savedAt = 0;
   playerView.intentTaken = false;
+  playerView.played = false;
   playerForgetPlace();
   const backdrop = playerNode('player-backdrop');
   if (thumb && thumb.complete && thumb.naturalWidth) {
@@ -8439,14 +8460,25 @@ function openVideoPlayer(btn) {
   paintPlayer();
   // Where this video was left, asked for as the player opens so the seek lands
   // on the first frame rather than a second into the picture.
-  api(`/api/playback?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
+  playerView.placeLookup = true;
+  // A write queued for this same video is still on its way - a save issued as
+  // the player closed, or a clear. Asking for the place before it lands answers
+  // with the place from before it, so the lookup waits for its own writes.
+  const queued = playerView.saveKey === key ? playerView.saveChain : null;
+  const queuedOrElapsed = queued
+    ? Promise.race([queued, new Promise((resolve) => setTimeout(resolve, 5000))])
+    : Promise.resolve();
+  queuedOrElapsed
+    .catch(() => { /* the lookup is not the place's keeper */ })
+    .then(() => api(`/api/playback?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`, { scope }))
     .then((place) => {
+      playerView.placeLookup = false;
       if (!live()) return;
       playerView.place = place && Number(place.position) > 0 ? place : null;
       const video = playerNode('player-video');
       if (playerView.place && video.readyState >= 1) playerApplyPlace(video);
     })
-    .catch(() => { /* no place to come back to */ });
+    .catch(() => { playerView.placeLookup = false; /* no place to come back to */ });
   // The same predicate the card's own wait used: the conversation is still the
   // one this player was opened from, by the same rules the rest of the page
   // uses, so a player left open across a chat change cannot start a video.
@@ -8531,6 +8563,7 @@ function bindVideoPlayer() {
     playerNode('player-poster').hidden = true;
   });
   video.addEventListener('loadedmetadata', () => { if (dialog.open) playerApplyPlace(video); });
+  video.addEventListener('play', () => { playerView.played = true; });
   video.addEventListener('pause', () => { if (dialog.open) playerSavePlace(false); });
   video.addEventListener('ended', () => { if (dialog.open) { playerForgetPlace(); playerSavePlace(true); } });
   video.addEventListener('timeupdate', () => {

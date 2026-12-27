@@ -28,6 +28,9 @@ const puppeteer = require('puppeteer-core');
   // Answers that can be held, so the harness decides when the core replies.
   let heldGet = null;
   let heldPost = null;
+  // Answers collected rather than replaced, for the case that queues two writes.
+  const heldAnswers = [];
+  let gets = 0;
   try {
     const page = await browser.newPage();
     const errors = [];
@@ -37,6 +40,7 @@ const puppeteer = require('puppeteer-core');
       const parsed = new URL(req.url());
       if (parsed.pathname !== '/api/playback') return req.continue();
       if (req.method() === 'GET') {
+        gets += 1;
         const place = stored && stored.position > 0 ? stored : { position: 0, duration: 0 };
         const answer = () => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(place) });
         if (heldGet) { heldGet(answer); return; }
@@ -165,6 +169,53 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
     assert.equal(places[places.length - 1].position, 0, `the clear is the last write: ${JSON.stringify(places)}`);
     assert.equal(stored, null, 'and the place is not restored by the earlier save');
+
+    // Closing while the lookup is still out keeps the stored place: nothing has
+    // played yet, so the clock reads 0 and writing it would erase the place the
+    // person came back for before they ever saw it.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    // The close above queues its own write; it has to land before this case
+    // starts counting, or its 0 would be read as this case's.
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+    stored = { position: 754, duration: 1800 };
+    places.length = 0;
+    let releaseClose = null;
+    heldGet = (answer) => { releaseClose = answer; };
+    await page.click('.msg[data-id="412"] .play.video');
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await stubClock();
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 150)));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    heldGet = null;
+    if (releaseClose) releaseClose();
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+    assert.deepEqual(places, [], `closing before the place arrived writes nothing: ${JSON.stringify(places)}`);
+    assert.deepEqual(stored, { position: 754, duration: 1800 }, 'and the stored place is untouched');
+
+    // The lookup for this same video waits for its own queued writes: asking
+    // first would answer with the place from before the write that is on its way.
+    places.length = 0;
+    gets = 0;
+    heldPost = (answer) => { heldAnswers.push(answer); };
+    await page.click('.msg[data-id="412"] .play.video');
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await stubClock();
+    await page.waitForFunction(() => window.__fakeTime > 0, { timeout: 5000 });
+    const getsBeforeQueue = gets;
+    await page.evaluate(() => { window.__fakeTime = 800; document.querySelector('#player-video').dispatchEvent(new Event('pause')); });
+    await until(() => places.length >= 1);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    await page.click('.msg[data-id="412"] .play.video');
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+    assert.equal(gets, getsBeforeQueue, `the lookup waits for the queued write: ${gets} vs ${getsBeforeQueue}`);
+    heldPost = null;
+    heldAnswers.splice(0).forEach((answer) => answer());
+    await page.waitForFunction(() => window.__fakeTime >= 800, { timeout: 5000 });
+    assert.equal(await clock(), 800, 'and then answers with the place the write carried');
 
     assert.deepEqual(errors, []);
     console.log('Video resume: written, resumed, said out loud, forgotten when it should be, and never overriding what the person did.');

@@ -39,12 +39,19 @@ const puppeteer = require('puppeteer-core');
             // person commits.
             { msg_id: 12, episode: 2, quality: '1080p', size: 2000, title: 'The Gift', partial: true, done: 1500 },
             { msg_id: 13, episode: 4, quality: '1080p', size: 3000, title: 'The Gift', conflict: true },
-            // Episode 6 has two different files behind it: the season leaves it
-            // to the person rather than picking a copy for them.
+            // Episode 6 has three different files behind it: the season leaves it
+            // to the person rather than picking a copy for them. It is one
+            // episode waiting for a choice, not three.
             { msg_id: 15, episode: 6, quality: '1080p', size: 1200, title: 'The Gift', choice: true },
+            { msg_id: 16, episode: 6, quality: '1080p', size: 1300, title: 'The Gift', choice: true },
+            { msg_id: 17, episode: 6, quality: '1080p', size: 1400, title: 'The Gift', choice: true },
+            { msg_id: 18, episode: 7, quality: '1080p', size: 1500, title: 'The Gift', choice: true },
+            // A range posted twice is still one entry in the list, and it says so.
+            { msg_id: 19, episode: 8, episode_end: 9, quality: '1080p', size: 1600, title: 'The Gift', choice: true },
+            { msg_id: 20, episode: 8, episode_end: 9, quality: '1080p', size: 1700, title: 'The Gift', choice: true },
             { msg_id: 14, episode: 5, quality: '1080p', size: 0, title: 'The Gift', unavailable: true },
           ],
-          missing: [3], to_queue: 3, bytes: 3500, partial: 1, conflicts: 1, choices: 1,
+          missing: [3], to_queue: 3, bytes: 3500, partial: 1, conflicts: 1, choices: 3,
         });
       }
       if (u.pathname === '/api/vault/bulk' && req.method() === 'POST') {
@@ -99,7 +106,7 @@ const puppeteer = require('puppeteer-core');
     assert.match(facts, /1 already saved/);
     assert.match(facts, /1 part done/);
     assert.match(facts, /1 conflict/);
-    assert.match(facts, /1 to choose/);
+    assert.match(facts, /3 to choose: E6, E7, E8-9/, 'the count is episodes, and names them: ' + facts);
     // The total is an estimate from the checkpoint on disk, and it says so.
     assert.match(facts, /estimated from what is already here/);
     assert.match(facts, /1 not available/);
@@ -108,6 +115,25 @@ const puppeteer = require('puppeteer-core');
     // the total is the rest, not the files added up.
     assert.match(facts, /3\.4 KB|3500|3,500/, `the total is what is left: ${facts}`);
     assert.equal(queued.length, 0, 'pricing queues nothing');
+
+    // The same answer in Arabic: the counts are Arabic, and the episodes
+    // waiting for a choice are named there too, not just counted.
+    const arabic = await page.evaluate(() => {
+      const lang = LANG;
+      const dir = document.documentElement.dir;
+      LANG = 'ar';
+      document.documentElement.dir = 'rtl';
+      document.querySelector('.vault-bulk-cancel').click();
+      document.querySelector('.vault-bulk').click();
+      return new Promise((resolve) => setTimeout(() => {
+        const text = document.querySelector('.vault-bulk-facts')?.textContent || '';
+        LANG = lang;
+        document.documentElement.dir = dir;
+        resolve(text);
+      }, 400));
+    });
+    assert.match(arabic, /بانتظار اختيارك: E6, E7, E8-9/, 'the Arabic answer names the episodes too: ' + arabic);
+    assert.match(arabic, /3 للتنزيل/, 'the Arabic total is a count in Arabic: ' + arabic);
 
     await page.click('.vault-bulk-cancel');
     assert.equal(await page.$eval('.vault-bulk-panel', (el) => el.hidden), true, 'cancel closes it and queues nothing');

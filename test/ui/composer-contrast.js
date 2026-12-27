@@ -27,6 +27,7 @@ function contrast(a, b) {
   try {
     for (const [width, height, lang, theme, deviceScaleFactor] of [
       [960, 600, 'en', 'telegram-light', 1],
+      [768, 480, 'ar', 'telegram-dark', 1.25],
       [320, 420, 'ar', 'telegram-light', 1],
       [360, 460, 'ar', 'telegram-dark', 2],
       [320, 460, 'en', 'telegram-dark', 2],
@@ -180,10 +181,39 @@ function contrast(a, b) {
       // Tab from the effect button reaches it, and clearing it puts the row
       // back the way the steps below expect to find it.
       if (effectInRow) {
-        await page.click('#btn-effect');
+        const title = lang === 'ar' ? 'تأثير الرسالة' : 'Message effect';
+        assert.equal(await page.$eval('#btn-effect', el => el.title), title, 'effect trigger title is localized on boot');
+        assert.equal(await page.$eval('#btn-effect', el => el.getAttribute('aria-label')), title);
+        assert.equal(await page.$eval('#effect-pop', el => el.getAttribute('aria-label')), title);
+        assert.equal(await page.$eval('#effect-pop-title', el => el.textContent), title);
+        assert.equal(await page.$eval('#effect-chip', el => el.title), lang === 'ar' ? 'إزالة التأثير' : 'Remove the effect');
+        assert.equal(await page.$eval('#effect-chip-label', el => el.textContent), lang === 'ar' ? 'تأثير' : 'Effect');
+        const before = await page.$eval('#composer', el => el.value);
+        await page.focus('#btn-effect');
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('#effect-body button[data-effect]');
+        assert.equal(await page.$eval('#btn-effect', el => el.getAttribute('aria-expanded')), 'true');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'effect-pop');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.$eval('#effect-pop', el => el.hidden), true, 'Escape closes the effect picker');
+        assert.equal(await page.$eval('#btn-effect', el => el.getAttribute('aria-expanded')), 'false');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-effect', 'Escape restores effect trigger focus');
+        assert.equal(await page.$eval('#effect-chip', el => el.hidden), true, 'Escape does not select an effect');
+        await page.keyboard.press('Enter');
         await page.waitForSelector('#effect-body button[data-effect]');
         await page.click('#effect-body button[data-effect]');
         assert.equal(await page.$eval('#effect-chip', el => el.hidden), false, 'choosing an effect shows the chip');
+        const selected = await page.$eval('#effect-chip-emoji', el => el.textContent);
+        await page.focus('#btn-effect');
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('#effect-body button[data-effect]');
+        await page.focus('#effect-body button[data-effect]');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.$eval('#effect-pop', el => el.hidden), true, 'Escape from an effect item dismisses');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-effect');
+        assert.equal(await page.$eval('#effect-chip-emoji', el => el.textContent), selected, 'Escape preserves the selected effect');
+        assert.equal(await page.$eval('#composer', el => el.value), before, 'Escape preserves the draft');
+        assert.deepEqual(uploads, [], 'effect picker never sends or uploads');
         await page.focus('#btn-effect');
         await page.keyboard.press('Tab');
         assert.equal(await page.evaluate(() => document.activeElement.id), 'effect-chip',

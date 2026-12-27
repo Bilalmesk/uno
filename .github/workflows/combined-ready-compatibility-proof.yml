@@ -1,0 +1,70 @@
+name: Combined ready changes synthetic compatibility
+on:
+  push:
+    branches: [proof/dot33-combined-800-790-791-817-827-cc4a09a4]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact combined source identity and full Go race checks
+        run: |
+          test "$(git rev-parse HEAD^)" = '743978690314f24fdb4dca3ce3e172386f0dc38f'
+          test "$(git rev-parse HEAD^^{tree})" = '5e045f837faab11604e2b9eba10b186d43093b31'
+          test -z "$(git diff --name-only HEAD^ HEAD -- internal web test)"
+          go test -race -v ./...
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact combined browser checks
+        run: |
+          test "$(git rev-parse HEAD^)" = '743978690314f24fdb4dca3ce3e172386f0dc38f'
+          test "$(git rev-parse HEAD^^{tree})" = '5e045f837faab11604e2b9eba10b186d43093b31'
+          test -z "$(git diff --name-only HEAD^ HEAD -- internal web test)"
+          sudo mkdir -p /downloads
+          sudo chown "$(id -u):$(id -g)" /downloads
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check web/static/app.js
+          node --check web/static/shell-layout.js
+          python3 test/ui/test_fixture_runner.py
+          node test/ui/inline-animation-ownership.js
+          pids=""
+          trap 'kill $pids 2>/dev/null || true' EXIT
+          start() {
+            ready="$(mktemp -d)/ready"
+            UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py "$1" app >"/tmp/uno-$1.log" 2>&1 &
+            pid=$!
+            pids="$pids $pid"
+            for i in $(seq 1 50); do
+              if test -s "$ready" && kill -0 "$pid"; then return; fi
+              sleep 0.2
+            done
+            cat "/tmp/uno-$1.log"
+            return 1
+          }
+          start 8901
+          node test/ui/shell-layout.js 'http://127.0.0.1:8901/#peer=user:1'
+          start 8902
+          node test/ui/composer-contrast.js 'http://127.0.0.1:8902/#peer=user:1'
+          start 8907
+          node test/ui/audio-playback.js 'http://127.0.0.1:8907/'
+          start 8908
+          node test/ui/vault.js 'http://127.0.0.1:8908/#peer=user:1'
+          node test/ui/vault-bulk.js 'http://127.0.0.1:8908/#peer=user:1'

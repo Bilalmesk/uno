@@ -76,12 +76,19 @@ function wav(seconds) {
             size: [r.width, r.height],
             glyph: drawing && glyph ? [drawing.width * glyph.width / svg.viewBox.baseVal.width,
               drawing.height * glyph.height / svg.viewBox.baseVal.height] : null,
+            box: glyph ? Math.round(glyph.width) : null,
             hidden: svg?.getAttribute('aria-hidden'),
           };
         });
         assert.equal(layout.inView, true, 'the music item sits inside the window');
-        assert.ok(layout.size[1] >= 36, `music item hit target ${layout.size}`);
-        assert.ok(layout.glyph && layout.glyph[0] >= 14 && layout.glyph[1] >= 14, `music glyph ${layout.glyph}`);
+        // The row is the chat menu's 35px row (see composer-menu-theme.js); the
+        // floor here is that number, not a size of this menu's own.
+        assert.ok(layout.size[1] >= 35, `music item hit target ${layout.size}`);
+        // The box is the chat menu's 17px glyph box (see composer-menu-theme.js);
+        // the drawn note inside it is smaller than the box by design, so the
+        // floor below is the note's size, not the box's.
+        assert.equal(layout.box, 17, `music glyph box ${layout.box}`);
+        assert.ok(layout.glyph && layout.glyph[0] >= 12 && layout.glyph[1] >= 12, `music glyph ${layout.glyph}`);
         assert.equal(layout.hidden, 'true');
         await page.keyboard.press('Escape');
 

@@ -1,0 +1,44 @@
+name: Proof video resume fixture scheduling only
+on:
+  push:
+    branches: [dot/proof-video-resume-835-fixture]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git diff --exit-code 85a027c79f77a4d8c2d19d40aed7f34e9af99385 -- web internal test/ui/video-resume.js
+          git diff --exit-code cc4a09a45fbf904097d4cc3d841d8177193bdf0c 85a027c79f77a4d8c2d19d40aed7f34e9af99385 -- test/ui/video-resume.js
+          python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+          pid=$!
+          trap 'kill $pid' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/ >/dev/null && break; sleep .2; done
+          exercise() {
+            echo "SOURCE $1"
+            git diff --exit-code "$1" -- web internal
+            for run in 1 2; do
+              set +e
+              node test/ui/video-resume-scheduling-proof.js http://127.0.0.1:8907/#peer=user:1 >"/tmp/original-$run.log" 2>&1
+              status=$?
+              set -e
+              cat "/tmp/original-$run.log"
+              test "$status" -ne 0
+              grep -q 'the chip says the video was resumed' "/tmp/original-$run.log"
+              RESUME_FIX=1 node test/ui/video-resume-scheduling-proof.js http://127.0.0.1:8907/#peer=user:1
+            done
+            node test/ui/video-resume-wait-fixed-proof.js http://127.0.0.1:8907/#peer=user:1
+          }
+          exercise 85a027c79f77a4d8c2d19d40aed7f34e9af99385
+          git checkout cc4a09a45fbf904097d4cc3d841d8177193bdf0c -- web/static/app.js web/static/app.css web/static/index.html
+          exercise cc4a09a45fbf904097d4cc3d841d8177193bdf0c

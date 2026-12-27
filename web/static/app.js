@@ -23576,9 +23576,12 @@ function bindAccounts() {
   $('#account-switch-add').addEventListener('click', () => chooseAccount(null));
 }
 
+// The splash says what is happening with a shape, not a sentence: "Loading your
+// chats…" is the phrase the app is built away from. The words stay on the
+// shape's label for a screen reader. A failure is not a wait, and bootFailed
+// says it in full.
 function setBootStep(text) {
-  const el = $('#boot-step');
-  if (el) el.textContent = text;
+  setWaiting($('#boot-step'), text);
 }
 
 function bootFailed(err) {

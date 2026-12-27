@@ -1,0 +1,53 @@
+name: dot33 isolated unread replay proof
+on:
+  push:
+    branches: ['proof/dot33-unread-clear-reload-c6235801']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact source and focused tests
+        run: |
+          test "$(git rev-parse HEAD^)" = "c62358019dd333a99d32f6acae0c473df131c53a"
+          git checkout --detach HEAD^
+          go test -race -v ./internal/store -run 'Test(ReadingAChatClearsItsCountAndAReloadKeepsItClear|AReloadAfterAReadDoesNotBringTheCountBack|APageBehindTheReadDropsItsCount|ReadingAChatClearsItsMentions)$'
+      - name: Mutate each guard independently and verify expected specific failures
+        shell: bash
+        run: |
+          set -eu
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("internal/store/dialog_actions.go")
+          s=p.read_text()
+          old="unread_mark=0, unread_mentions=0, read_inbox=?2"
+          assert s.count(old)==1
+          p.write_text(s.replace(old, "unread_mark=0, read_inbox=?2"))
+          PY
+          if go test -race -v ./internal/store -run '^TestReadingAChatClearsItsCountAndAReloadKeepsItClear$' > /tmp/red1 2>&1; then cat /tmp/red1; exit 1; fi
+          cat /tmp/red1
+          grep -F 'after reading the chat: unread 0 mentions 2' /tmp/red1
+          git restore internal/store/dialog_actions.go
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path("internal/store/store.go")
+          s=p.read_text()
+          pat=r"WHEN excluded\.read_inbox < dialogs\.read_inbox\s+AND excluded\.top_message <= dialogs\.read_inbox\s+THEN dialogs\.unread(?:_mentions)?\n"
+          s,n=re.subn(pat,"",s)
+          assert n == 2, n
+          p.write_text(s)
+          PY
+          if go test -race -v ./internal/store -run '^TestReadingAChatClearsItsCountAndAReloadKeepsItClear$' > /tmp/red2 2>&1; then cat /tmp/red2; exit 1; fi
+          cat /tmp/red2
+          grep -F 'after the reload: unread 5 mentions 2' /tmp/red2
+          git restore internal/store/store.go
+          git diff --exit-code

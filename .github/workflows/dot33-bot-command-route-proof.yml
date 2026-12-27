@@ -1,0 +1,26 @@
+name: Dot33 exact bot command HTTP route (synthetic)
+on:
+  push:
+    branches: ['dot33/proof-bot-command-route-20261227']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact route and manager fake-only tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '7af351ab4fb7b72fed401da0bc7cafa0ff9d6b24'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' 'internal/tg/bot_commands.go' 'internal/tg/bot_commands_test.go' 'internal/server/bot_commands.go' 'internal/server/bot_commands_test.go' 'internal/server/server.go' '.github/workflows/dot33-bot-command-route-proof.yml' | sort)
+          test -z "$(gofmt -l internal/tg/bot_commands.go internal/tg/bot_commands_test.go internal/server/bot_commands.go internal/server/bot_commands_test.go internal/server/server.go)"
+          go test -race -v ./internal/tg ./internal/server -run '^TestDot33BotCommands'
+          git diff --exit-code

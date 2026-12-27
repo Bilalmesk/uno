@@ -3338,6 +3338,7 @@ function replaceReaction(list, emoji, docID, on) {
 }
 
 async function toggleReaction(msgID, emoji, chosen, docID = '') {
+  if (topicReadOnly()) return;
   const peer = state.active;
   const current = textSendView(peer);
   const m = state.messages.find(x => x.msg_id === msgID && x.peer_key === peer);
@@ -3396,7 +3397,7 @@ async function toggleReaction(msgID, emoji, chosen, docID = '') {
 }
 
 function openReactionPicker(msgID) {
-  if (isDeletedPeer(peerOf(state.active))) return;
+  if (isDeletedPeer(peerOf(state.active)) || topicReadOnly()) return;
   const existing = $('#react-picker');
   if (existing) existing.remove();
   const row = $(`.msg[data-id="${msgID}"]`);
@@ -5005,6 +5006,14 @@ function messageMenuActions(row, message) {
   const peer = peerOf(message.peer_key);
   if (message.out === true) actions.push(isStandInID(message.msg_id) ? 'delete_here' : 'delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
+  // Reading a topic offers what reads and what exports, and nothing that writes
+  // back to the chat: the entries above refuse too, and this keeps the menu from
+  // offering a control the app will decline to use.
+  if (topicReadOnly()) {
+    const reads = ['forward', 'shot', 'save_media', 'copy_text', 'copy_image', 'copy_link',
+      'details', 'select', 'hide', 'unhide'];
+    return actions.filter((action) => reads.includes(action));
+  }
   return actions;
 }
 
@@ -5236,9 +5245,16 @@ function topicReadBlocked(peer) {
   return state.topicPeer === peer && state.topic > 0;
 }
 
+// A selected topic is read-only in this slice, and that rule is asked here by
+// every entry that would write - not only by the composer, which a reaction, a
+// pin or an edit would otherwise step around.
+function topicReadOnly() {
+  return state.topicPeer === state.active && state.topic > 0;
+}
+
 function paintTopicReadOnly() {
   const topic = state.topicPeer === state.active ? state.topic : 0;
-  const locked = topic > 0 ||
+  const locked = topicReadOnly() ||
     Boolean(channelJoinCurrent(channelJoin) && !channelJoin.joined);
   const composer = $('#composer');
   if (composer) {

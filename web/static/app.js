@@ -1359,6 +1359,49 @@ function toast(text, bad) {
   setTimeout(() => el.remove(), 4700);
 }
 
+// A notice is worth showing only if it can be seen. A modal dialog is painted
+// in the browser's top layer, above every z-index the page has, so a toast in
+// the corner stack sat behind the player while a video was open - and behind
+// the photo viewer, and behind any confirm. The stack therefore moves into the
+// open dialog and returns to the page when the last one closes, which is the
+// one way to put a notice in the same layer as the thing covering it without
+// giving every dialog its own copy.
+const cornerStack = { home: null, order: new Map(), seq: 0 };
+
+function topOpenDialog() {
+  let top = null;
+  let at = -1;
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    const seq = cornerStack.order.get(dialog) ?? 0;
+    if (seq >= at) { at = seq; top = dialog; }
+  }
+  return top;
+}
+
+function placeCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack) return;
+  const host = topOpenDialog() || cornerStack.home;
+  if (host && stack.parentElement !== host) host.append(stack);
+}
+
+function bindCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack || cornerStack.home) return;
+  cornerStack.home = stack.parentElement;
+  for (const dialog of document.querySelectorAll('dialog')) cornerStack.order.set(dialog, 0);
+  // Only the open attribute matters, so the observer never runs on the message
+  // list: a render there is hundreds of mutations and none of them is a dialog.
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (!record.target.open) continue;
+      cornerStack.order.set(record.target, ++cornerStack.seq);
+    }
+    placeCornerStack();
+  }).observe(document.body, { attributes: true, attributeFilter: ['open'], subtree: true });
+  placeCornerStack();
+}
+
 // A message Telegram asked to be shown as a dialog. Nothing closes it on a
 // timer: it waits for a person, and Enter or Escape both dismiss it. Short
 // informational notices stay toasts so they never block the window.
@@ -23676,6 +23719,7 @@ function showBootSupportUnavailable() {
 
 async function boot() {
   bindTitlebar();
+  bindCornerStack();
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
   const diag = $('#boot-diagnostics');

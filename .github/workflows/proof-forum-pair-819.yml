@@ -1,0 +1,23 @@
+name: Independent forum pair projection and migration
+on:
+  push:
+    branches: [proof/dot33-forum-marker-81ef0443]
+permissions:
+  contents: read
+jobs:
+  synthetic-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          test "$(git rev-parse HEAD^)" = '81ef04435dc88325000986317b25474fdf295bca'
+          git diff --stat HEAD^ HEAD
+          gofmt -w internal/tg/forum_marker_independent_proof_test.go internal/store/forum_marker_migration_independent_proof_test.go
+          go test -race ./internal/tg ./internal/store -run 'TestForumMarker.*Independent|TestForumTopic' -count=1 -v

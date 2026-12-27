@@ -44,6 +44,10 @@ type Download struct {
 	UpdatedAt int64  `json:"updated_at"`
 
 	VaultGeneration int64 `json:"-"` // exclusive running claim; manual retries may reset Attempts
+	// HasCheckpoint says a durable checkpoint exists for this row: the evidence
+	// that the offset is reusable bytes rather than a number left behind by an
+	// earlier attempt at a different file.
+	HasCheckpoint bool `json:"-"`
 }
 
 // EnqueueDownload puts one file in the queue, or updates the queued copy of it.
@@ -160,7 +164,8 @@ func (s *Store) SetDownloadState(id int64, state, lastError string, retryAt int6
 // Downloads returns the queue, most important first.
 func (s *Store) Downloads() ([]Download, error) {
 	rows, err := s.db.Query(`
-SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at
+SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at,
+       COALESCE(length(vault_checkpoint), 0) > 0
 FROM downloads ORDER BY priority DESC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -169,7 +174,7 @@ FROM downloads ORDER BY priority DESC, id ASC`)
 	var out []Download
 	for rows.Next() {
 		var d Download
-		if err := rows.Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt, &d.HasCheckpoint); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

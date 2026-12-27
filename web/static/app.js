@@ -611,6 +611,7 @@ const AR = {
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
   'copies': 'نسخ', 'copy': 'نسخة',
+  'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
   'Reading the season…': 'جارٍ قراءة الموسم…',
   'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
   'not available': 'غير متاحة', 'Missing': 'الناقص',
@@ -19105,19 +19106,27 @@ async function vaultBulkPreview(button) {
     // what is left, and saying so is the difference between a total the person
     // can trust and one that counts the same bytes twice.
     const partial = Number(data.partial) || episodes.filter((e) => e.partial).length;
+    // A row an earlier attempt left that cannot be trusted for this file is a
+    // state, not a cost: it is named, and its size stays out of the total
+    // because what the download can reuse is not known until it revalidates.
+    const conflicts = Number(data.conflicts) || episodes.filter((e) => e.conflict).length;
     const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
     const facts = [
       `${Number(data.to_queue || 0)} ${t('to download')}`,
       Number(data.bytes || 0) > 0 ? bytes(Number(data.bytes)) : '',
       saved ? `${saved} ${t('already saved')}` : '',
       partial ? `${partial} ${t('part done')}` : '',
+      conflicts ? `${conflicts} ${t('conflict')}` : '',
       unavailable ? `${unavailable} ${t('not available')}` : '',
       missing ? `${t('Missing')}: ${missing}` : '',
     ].filter(Boolean);
     panel.replaceChildren();
     const line = document.createElement('p');
     line.className = 'vault-bulk-facts';
-    line.textContent = facts.join(' · ');
+    // The total for a part-done season is an estimate from the checkpoint on
+    // disk; the download revalidates it before reusing a byte, so it is
+    // labelled rather than presented as final.
+    line.textContent = facts.join(' · ') + (partial ? ' · ' + t('estimated from what is already here') : '');
     const confirm = document.createElement('button');
     confirm.type = 'button';
     confirm.className = 'ghost vault-bulk-confirm';

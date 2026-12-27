@@ -24,6 +24,11 @@ type Episode struct {
 	// Copies is how many messages held this episode before they were collapsed
 	// into this one.
 	Copies int `json:"copies,omitempty"`
+	// Conflict says an earlier attempt left something for this episode that
+	// cannot be trusted for this file. It is reported as its own state rather
+	// than priced: a number built on bytes the download may not be able to reuse
+	// is a number that will be wrong in the direction people notice.
+	Conflict bool `json:"conflict,omitempty"`
 }
 
 // Collapse folds the same episode back to one row. A channel that posts an
@@ -82,6 +87,10 @@ type Line struct {
 	// it. The person is told before they commit, and the total is the rest.
 	Partial bool  `json:"partial,omitempty"`
 	Done    int64 `json:"done,omitempty"`
+	// Conflict says an earlier attempt left something for this episode that
+	// cannot be trusted for this file, so its cost is unknown rather than
+	// guessed.
+	Conflict bool `json:"conflict,omitempty"`
 }
 
 // Plan marks what is already saved and what cannot be queued at all, and counts
@@ -113,7 +122,12 @@ func Plan(episodes []Episode, saved func(mediaID string) bool, mediaID func(msgI
 				}
 				line.Partial = done > 0
 				line.Done = done
-				bytes += e.Size - done
+				line.Conflict = e.Conflict
+				// A conflict is not priced: what the download will reuse is not
+				// known until the worker revalidates it.
+				if !e.Conflict {
+					bytes += e.Size - done
+				}
 			}
 		}
 		lines = append(lines, line)

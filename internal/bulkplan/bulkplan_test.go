@@ -120,3 +120,23 @@ func TestTheSameEpisodePostedTwiceCollapses(t *testing.T) {
 		t.Fatalf("plan = %d to queue, %d bytes, want 3 and 8000", toQueue, bytes)
 	}
 }
+
+// A row that exists but cannot be trusted for this file is a state, not a cost:
+// pricing it would put a number in front of the person that the download may
+// not be able to keep.
+func TestAConflictIsReportedRatherThanPriced(t *testing.T) {
+	episodes := []Episode{
+		{MsgID: 1, Episode: 1, Quality: "1080p", Size: 1000, FileID: 9, Conflict: true},
+		{MsgID: 2, Episode: 2, Quality: "1080p", Size: 2000, FileID: 9},
+	}
+	lines, toQueue, bytes := Plan(episodes, nil, func(id int) string { return "m" })
+	if !lines[0].Conflict {
+		t.Fatal("the conflicted episode was not reported as one")
+	}
+	if toQueue != 2 {
+		t.Fatalf("to queue = %d, want 2: a conflict is still something to fetch", toQueue)
+	}
+	if bytes != 2000 {
+		t.Fatalf("bytes = %d, want only the episode whose cost is known (2000)", bytes)
+	}
+}

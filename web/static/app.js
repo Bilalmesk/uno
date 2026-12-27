@@ -5170,17 +5170,18 @@ function wireTopicBar() {
 }
 
 // switchTopic is a new conversation, not a scroll position: the window is read
-// again for that topic root, and a topic with unread lands on its own first
-// unread. The topic's count is the only floor a topic has - the chat's read
-// marker is the forum's, and another topic's message is not this one's unread.
+// again for that topic root and opens on its newest message. It does not claim a
+// first unread. The topic's count is a number the list gives us, but where its
+// first unread sits needs a read floor for the topic, and this client has only
+// the forum's - the chat's marker. Guessing it from the count puts a divider on
+// a message that is not the first one missed, which is worse than no divider at
+// all, so the landing waits for that floor.
 async function switchTopic(id) {
   const key = state.active;
   if (!key) return;
   if (id > 0) state.topicsByPeer.set(key, id);
   else state.topicsByPeer.delete(key);
-  const topic = id > 0 ? topicFromList(key, id) : null;
-  const landing = topic && topic.unread > 0 && topic.top > 0 ? Math.max(1, topic.top - topic.unread + 1) : 0;
-  await openPeer(key, 0, null, { topic: id, topicUnread: landing });
+  await openPeer(key, 0, null, { topic: id });
 }
 
 // A topic's history is read-only for now. The send path has no topic identity:
@@ -11951,6 +11952,11 @@ function newMsgCtx() {
 // side at all, so it never gets one.
 function unreadBoundary(m, ctx) {
   if (!ctx.unreadEligible || m.peer_key !== state.active || telegramCursor(m.msg_id) <= state.readInbox) return false;
+  // A topic view has no read floor of its own: the marker this would use is the
+  // forum's, so a divider drawn from it points at a message that is not this
+  // topic's first unread. The topic's count stays in the bar; the line waits for
+  // the floor.
+  if (state.topicPeer === m.peer_key && state.topic > 0) return false;
   // Saved Messages is the account's own chat and has no unread side, and it is
   // recognised the same way the rest of the page recognises it: the self flag
   // or the account's own key, because a row for it can arrive without the flag.
@@ -13307,11 +13313,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.topicPeer = key;
   const unreadAtOpen = rowAtOpen.unread > 0 || rowAtOpen.unread_mark;
   let unreadJump = null;
-  if (!around && !linked && !opts.latest && opts.topicUnread > 0) {
-    // A topic switch lands on the topic's own first unread: the chat's read
-    // marker is the forum's, and it cannot say where a topic was left.
-    unreadJump = opts.topicUnread;
-  } else if (!around && !linked && !opts.latest) {
+  if (!around && !linked && !opts.latest) {
     const floor = telegramCursor(rowAtOpen.read_inbox);
     const top = telegramCursor(rowAtOpen.top_message);
     if (top && floor < top && unreadAtOpen && (channelHistory || !unreadJumpFailed.has(key))) {
@@ -13345,9 +13347,6 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // post identity, and the reader can leave the context freely.
   const jumpView = unreadJump !== null && !openingPost ? {
     peer: key, post: unreadJump, load: 0, account: linkAccount, scope, verifyAccess: false,
-    // A topic landing's floor is the topic's own count, so the chat's read
-    // marker cannot contradict it.
-    topic: topic > 0,
   } : null;
   discardAttachment();
   if (state.selectMode) stopSelect();
@@ -13477,7 +13476,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     const anchor = telegramCursor(data?.unread_anchor);
     const sparseLanding = jumpView && anchor > jumpView.post &&
       data.messages?.some(m => m.peer_key === key && m.msg_id === anchor);
-    if (channelHistory && jumpView && !jumpView.topic) {
+    if (channelHistory && jumpView) {
       // The load/session guard above still owns this visit. A read confirmed
       // while its refill was in flight - or a newer marker in the refill
       // itself - must not be replaced by an older window's cursor.

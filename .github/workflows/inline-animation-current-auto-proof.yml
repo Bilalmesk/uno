@@ -1,0 +1,55 @@
+name: Current inline animation and auto-request proof
+on:
+  push:
+    branches: [dot/proof-800-current-auto-policy-1c9bf55b]
+permissions:
+  contents: read
+jobs:
+  animation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source tree and policy retained
+        run: |
+          test "$(git rev-parse HEAD^)" = 415ad8e8f7c7d4620616e7c2c81800d7899e3b13
+          test "$(git rev-parse HEAD^^{tree})" = 3a193350d91eb7e6e8fdcbd99674fb22f49bc2b0
+          git diff --exit-code HEAD^ HEAD -- web/static test/ui/run-all.sh test/ui/inline-animation-ownership.js test/ui/audio-playback.js
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Exact existing ownership and actual automatic-classification probes
+        run: |
+          node test/ui/inline-animation-ownership.js
+          node test/ui/inline-animation-auto-proof.js
+          node test/ui/auto-manual-media-policy-proof.js
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source tree retained
+        run: |
+          test "$(git rev-parse HEAD^)" = 415ad8e8f7c7d4620616e7c2c81800d7899e3b13
+          test "$(git rev-parse HEAD^^{tree})" = 3a193350d91eb7e6e8fdcbd99674fb22f49bc2b0
+          git diff --exit-code HEAD^ HEAD -- web/static
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Existing GIF and audio media fixtures
+        run: |
+          set -euo pipefail
+          node test/ui/gif-controls.js
+          ORDER=desc python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          node test/ui/audio-playback.js http://127.0.0.1:8902/#peer=user:1

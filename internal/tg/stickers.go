@@ -442,23 +442,37 @@ func (m *Manager) refreshSticker(ctx context.Context, id int64) (MediaInfo, bool
 	if setID == 0 {
 		return MediaInfo{}, false
 	}
-	if _, err := m.Stickers(ctx, setID); err != nil {
+	list, err := m.Stickers(ctx, setID)
+	if err != nil {
 		return MediaInfo{}, false
 	}
-	// The listing has to answer for the pack that was asked for, with a live
-	// reference. A list that came back for another set, or a document whose
-	// reference is empty, is not something to send with.
-	info, ok := m.stickerByID(id)
-	if !ok || info.FileRef == "" {
+	// The document has to be in the answer this refresh actually received. A
+	// partial answer that leaves it out says nothing about it, and the cache is
+	// not a substitute: another detail can have changed it while this one was in
+	// flight.
+	var fresh MediaInfo
+	found := false
+	for _, info := range list {
+		if info.DocID == id {
+			fresh, found = info, true
+			break
+		}
+	}
+	if !found || fresh.FileRef == "" {
 		return MediaInfo{}, false
 	}
+	// It also has to still be this pack's document in the core, and still the
+	// document the core holds: a newer answer that replaced it makes this one
+	// superseded, and a superseded reference is not something to send with. Both
+	// are read under the lock a detail writes under.
 	m.stickerMu.Lock()
 	owner := m.stickerSet[id]
+	cached, held := m.stickers[id]
 	m.stickerMu.Unlock()
-	if owner != setID {
+	if owner != setID || !held || cached.FileRef != fresh.FileRef {
 		return MediaInfo{}, false
 	}
-	return info, true
+	return fresh, true
 }
 
 // SendSticker sends a sticker the account already owns, by document id. The

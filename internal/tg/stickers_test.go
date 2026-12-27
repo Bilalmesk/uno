@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -970,8 +971,8 @@ func TestAStaleInvalidDetailCannotRetireANewerPacksDocuments(t *testing.T) {
 // The retry after a refresh is a second send to Telegram, so it may only happen
 // while the send it repeats is still wanted and still possible. The refresh is a
 // round trip of its own: the caller can cancel it, and the session can be retired
-// or replaced under it. Neither state may produce a second send, and both are
-// checked immediately before the retry rather than only before the refresh.
+// under it. Neither state may produce a second send, and both are checked
+// immediately before the retry rather than only before the refresh.
 func TestADeadReferenceIsNotRetriedOnceTheSendIsNoLongerWanted(t *testing.T) {
 	const id int64 = 5361600000000000091
 	const setID int64 = 201
@@ -979,11 +980,13 @@ func TestADeadReferenceIsNotRetriedOnceTheSendIsNoLongerWanted(t *testing.T) {
 		sends int
 		err   error
 	}
-	run := func(t *testing.T, retire func(m *Manager, cancel context.CancelFunc)) result {
+	run := func(t *testing.T, move func(m *Manager, cancel context.CancelFunc)) result {
 		t.Helper()
-		var sends int
+		var sends atomic.Int32
+		var listings atomic.Int32
 		entered := make(chan struct{})
 		release := make(chan struct{})
+		var once sync.Once
 		mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
 			return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
 				switch in.(type) {
@@ -993,8 +996,17 @@ func TestADeadReferenceIsNotRetriedOnceTheSendIsNoLongerWanted(t *testing.T) {
 					}}
 					return nil
 				case *tg.MessagesGetStickerSetRequest:
-					// The refresh: held so the world can move under it.
-					close(entered)
+					if listings.Add(1) == 1 {
+						// The initial detail, answered at once: the reference it
+						// gives is the dead one the send is refused for.
+						out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+							Set:       tg.StickerSet{ID: setID, AccessHash: 13, Title: "Cats", Count: 1},
+							Documents: []tg.DocumentClass{stickerDocument(id, "image/webp")},
+						}
+						return nil
+					}
+					// The refresh, held so the world can move under it.
+					once.Do(func() { close(entered) })
 					<-release
 					doc := stickerDocument(id, "image/webp")
 					doc.FileReference = []byte("live")
@@ -1004,8 +1016,14 @@ func TestADeadReferenceIsNotRetriedOnceTheSendIsNoLongerWanted(t *testing.T) {
 					}
 					return nil
 				case *tg.MessagesSendMediaRequest:
-					sends++
-					return &tgerr.Error{Code: 400, Type: "FILE_REFERENCE_EXPIRED", Message: "FILE_REFERENCE_EXPIRED"}
+					// Only the first attempt is refused. A second send would
+					// succeed, so a retry that must not happen shows up as a
+					// success instead of as another error.
+					if sends.Add(1) == 1 {
+						return &tgerr.Error{Code: 400, Type: "FILE_REFERENCE_EXPIRED", Message: "FILE_REFERENCE_EXPIRED"}
+					}
+					out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+					return nil
 				default:
 					return fmt.Errorf("unexpected RPC %T", in)
 				}
@@ -1028,10 +1046,22 @@ func TestADeadReferenceIsNotRetriedOnceTheSendIsNoLongerWanted(t *testing.T) {
 			_, err := m.SendSticker(ctx, "user:32", id, false)
 			errc <- err
 		}()
-		<-entered
-		retire(m, cancel)
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the send never reached the refresh")
+		}
+		move(m, cancel)
 		close(release)
-		return result{sends: sends, err: <-errc}
+		var err error
+		select {
+		case err = <-errc:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the send did not return after the refresh was released")
+		}
+		// The count is read only after the send has returned, so a second send
+		// cannot slip past it.
+		return result{sends: int(sends.Load()), err: err}
 	}
 
 	t.Run("caller cancelled", func(t *testing.T) {

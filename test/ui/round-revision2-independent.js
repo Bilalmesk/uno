@@ -161,8 +161,8 @@ await page.evaluate(s=>document.querySelector(s).pause(),q.player);w=await waitS
 if(w.controls.strips!==1||w.controls.mutes!==1||w.controls.frames!==1||w.controls.toggles!==1){findings++;console.log('FINDING',lang,'retry duplicated round controls',JSON.stringify(w));}
 await page.evaluate(s=>[...document.querySelectorAll(s)].at(-1).focus(),q.strip);await page.keyboard.press(lang==='ar'?'ArrowLeft':'ArrowRight');await sleep(150);
 let v=await page.evaluate(s=>({at:document.querySelector(s).currentTime,paused:document.querySelector(s).paused}),q.player);
-check(v.at>0&&v.paused,lang+' trusted keyboard seeking intact',v);
-const q2=sel(603);await page.focus(q2.play);await page.keyboard.press('Enter');await page.waitForFunction(s=>document.querySelector(s)?.readyState>=2,{},q2.player);let prior=await waitState();if(!prior.video){findings++;console.log('FINDING',lang,'opening second round dismantled settled first player',JSON.stringify(prior));}
+if(!(v.at>0&&v.paused)){findings++;console.log('FINDING',lang,'retry keyboard seek targets stale control',JSON.stringify(v));}else check(true,lang+' trusted keyboard seeking intact',v);
+const q2=sel(603);await page.focus(q2.play);await page.keyboard.press('Enter');try{await page.waitForFunction(s=>document.querySelector(s)?.readyState>=2,{},q2.player);}catch(e){console.log('FINDING',lang,'second round not ready',String(e));findings++;}let prior=await waitState();if(!prior.video){findings++;console.log('FINDING',lang,'opening second round dismantled settled first player',JSON.stringify(prior));}
 await page.click('#chatlist .row[data-peer="user:5"]');await page.waitForFunction(()=>!!document.querySelector('#messages .msg[data-id="701"]'));
 await page.click('#chatlist .row[data-peer="chat:9"]');await page.waitForSelector(q.play);w=await waitState();check(!w.waiting&&!w.busy&&!w.cancel&&!w.video,lang+' navigation restores idle card',w);
 check(errors.length===0,lang+' no page errors',errors);await ctx.close();

@@ -1,0 +1,60 @@
+name: Independent current media panel and loading ownership checks
+on:
+  push:
+    branches: [proof/current-media-panel-51bfc0c3]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [round-subtitle, loading-animation]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact combined source
+        run: |
+          test "$(git rev-parse HEAD^)" = "de10e1882bec8d993069fa9bea6968ec78fe1b57"
+          git diff --exit-code HEAD^ HEAD -- web internal
+          test "$(git rev-parse HEAD^:web/static/app.js)" = "a19a0fb397867d80471e8c8d47cb9ecfce374e43"
+      - name: Targeted bilingual browser fixtures
+        env:
+          LANE: ${{ matrix.lane }}
+        run: |
+          ready="$(mktemp -d)/ready"
+          port=8908
+          if test "$LANE" = loading-animation; then port=8907; fi
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py "$port" app >/tmp/vault-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          export SHOT_DIR="$(mktemp -d)"
+          set +e
+          if test "$LANE" = round-subtitle; then
+            node test/ui/subtitle-current12-independent.cjs; a=$?
+            node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1; b=$?
+            node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1; c=$?
+            node test/ui/round-current12-independent.js; d=$?
+            node test/ui/round-seek.js; e=$?
+            echo "Focused status subtitle=$a vault=$b bulk=$c round-independent=$d round-owner=$e"
+            test "$a$b$c$d$e" = 00000
+          else
+            node test/ui/list-current12-independent.js; a=$?
+            node test/ui/photo-current12-independent.js; b=$?
+            node test/ui/inline-animation-ownership.js; c=$?
+            echo "Focused status list=$a photo=$b animation=$c"
+            test "$a$b$c" = 000
+          fi

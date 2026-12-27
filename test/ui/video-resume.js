@@ -25,6 +25,9 @@ const puppeteer = require('puppeteer-core');
     return false;
   };
   let stored = null;
+  // Answers that can be held, so the harness decides when the core replies.
+  let heldGet = null;
+  let heldPost = null;
   try {
     const page = await browser.newPage();
     const errors = [];
@@ -35,12 +38,16 @@ const puppeteer = require('puppeteer-core');
       if (parsed.pathname !== '/api/playback') return req.continue();
       if (req.method() === 'GET') {
         const place = stored && stored.position > 0 ? stored : { position: 0, duration: 0 };
-        return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(place) });
+        const answer = () => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(place) });
+        if (heldGet) { heldGet(answer); return; }
+        return answer();
       }
       const body = JSON.parse(req.postData() || '{}');
       places.push(body);
       stored = body.position > 0 ? { position: body.position, duration: body.duration } : null;
-      return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: true }) });
+      const answer = () => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: true }) });
+      if (heldPost) { heldPost(answer); return; }
+      return answer();
     });
     await page.goto(url, { waitUntil: 'networkidle2' });
     await page.waitForSelector('.msg');
@@ -116,8 +123,51 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await clock(), 0, 'the last ten seconds of a video are not a place to come back to');
     assert.equal((await chip()).hidden, true, 'and no chip claims otherwise');
 
+    // A late answer never overrides what the person did while it was in flight.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    stored = { position: 754, duration: 1800 };
+    let releaseGet = null;
+    heldGet = (answer) => { releaseGet = answer; };
+    await page.click('.msg[data-id="412"] .play.video');
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await stubClock();
+    await page.evaluate(() => { window.__fakeTime = 5; });
+    await page.evaluate(() => document.querySelector('#player').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+    heldGet = null;
+    if (releaseGet) releaseGet();
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+    const afterSeek = { at: await clock(), chip: await chip() };
+    assert.equal(afterSeek.at, 10, `the seek stands when the late answer arrives: ${JSON.stringify(afterSeek)}`);
+    assert.equal(afterSeek.chip.hidden, true, 'and no resume chip claims a place the person did not take');
+
+    // A clear issued after a save is applied after it, even while the save is
+    // still in flight: the last thing the person did is the place that stays.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    // A real place, so the chip is on screen and Start over is a press a
+    // person could actually make.
+    stored = { position: 754, duration: 1800 };
+    places.length = 0;
+    let releasePost = null;
+    heldPost = (answer) => { releasePost = answer; };
+    await page.click('.msg[data-id="412"] .play.video');
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await stubClock();
+    await page.waitForFunction(() => !document.querySelector('#player-resumed').hidden);
+    await page.evaluate(() => { window.__fakeTime = 754; document.querySelector('#player-video').dispatchEvent(new Event('pause')); });
+    await until(() => places.length === 1);
+    heldPost = null;
+    await page.click('#player-start-over');
+    if (releasePost) releasePost();
+    await until(() => places.length >= 2);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    assert.equal(places[places.length - 1].position, 0, `the clear is the last write: ${JSON.stringify(places)}`);
+    assert.equal(stored, null, 'and the place is not restored by the earlier save');
+
     assert.deepEqual(errors, []);
-    console.log('Video resume: the place is written, resumed, said out loud, and forgotten when it should be.');
+    console.log('Video resume: written, resumed, said out loud, forgotten when it should be, and never overriding what the person did.');
   } finally {
     await browser.close();
   }

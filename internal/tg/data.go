@@ -2795,7 +2795,11 @@ func (m *Manager) mediaFileRevision(ctx context.Context, peerKey string, msgID i
 	// Thumbnails are never refused: a chat with no pictures is not what these
 	// rules are for, and a card needs its preview to be a card.
 	if auto && !thumb {
-		if kind := autoDownloadKind(msg.MediaKind); kind != "" && !m.AutoDownload().Allows(kind, info.Size) {
+		// Every automatic fetch is asked about, including the kinds no rule
+		// names: an empty kind answers false in Allows, so a media type the
+		// panel does not know stays click-to-fetch instead of slipping past the
+		// gate as the one unbounded case.
+		if !m.AutoDownload().Allows(autoDownloadKind(msg.MediaKind), info.Size) {
 			return "", "", ErrAutoDownloadRefused
 		}
 	}

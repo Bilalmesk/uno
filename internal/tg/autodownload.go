@@ -94,11 +94,12 @@ const (
 // Allows is the gate the download path asks before it fetches media nobody
 // clicked on.
 //
-// A size of zero means Telegram did not say how big the thing is. That is
-// allowed when its row is on, for the same reason an unknown posting right
-// keeps the composer: refusing on missing information takes away something the
-// person can plainly use. The limit is inclusive, so a file exactly at it is
-// inside.
+// A size of zero means Telegram did not say how big the thing is, and an
+// unknown size is not a small size: nothing is fetched automatically on a guess
+// about how much of the disk it will spend. Every kind pays the limit, files
+// and voice included - a rule that stopped short of the limit for a kind was a
+// promise about bounded fetches that did not hold. The limit is inclusive, so a
+// file exactly at it is inside.
 func (r AutoDownloadRules) Allows(kind string, sizeBytes int64) bool {
 	switch kind {
 	case AutoDownloadPhoto:
@@ -110,22 +111,27 @@ func (r AutoDownloadRules) Allows(kind string, sizeBytes int64) bool {
 			return false
 		}
 	case AutoDownloadFile:
-		return r.Files
+		if !r.Files {
+			return false
+		}
 	case AutoDownloadVoice:
-		return r.Voice
+		if !r.Voice {
+			return false
+		}
 	default:
 		// A kind no row names is not fetched automatically.
 		return false
 	}
 	if sizeBytes <= 0 {
-		return true
+		return false
 	}
 	return sizeBytes <= int64(r.LimitMB)*1_000_000
 }
 
 // autoDownloadKind maps a message's media kind to the rule that governs it. An
-// empty answer means no rule names this kind, and the gate leaves it alone
-// rather than refusing something the panel never offered to control.
+// empty answer means no rule names this kind, and a kind no rule names is not
+// fetched automatically: the panel did not offer to control it, so it stays
+// click-to-fetch rather than becoming the one thing nothing bounds.
 func autoDownloadKind(mediaKind string) string {
 	switch mediaKind {
 	case "photo":

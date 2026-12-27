@@ -18,7 +18,11 @@ func gateManager(t *testing.T, kind string, size int64) (*Manager, *int) {
 	t.Helper()
 	m := ghostManager(t)
 	m.dir = t.TempDir()
-	info := MediaInfo{Kind: kind, DocID: 333, AccessHash: 444, DC: 2, Size: size, Mime: "video/mp4", Name: "clip.mp4"}
+	// A video with a preview carries a thumb size on the wire, and without one
+	// a thumbnail request is answered from the preview rules rather than by
+	// fetching the whole file - which would make this fixture test the preview
+	// rule instead of the auto-download gate.
+	info := MediaInfo{Kind: kind, DocID: 333, AccessHash: 444, DC: 2, Size: size, Mime: "video/mp4", Name: "clip.mp4", ThumbType: "m"}
 	raw, err := json.Marshal(info)
 	if err != nil {
 		t.Fatal(err)
@@ -110,5 +114,56 @@ func TestFilesWaitForAClickByDefault(t *testing.T) {
 	}
 	if *calls != 0 {
 		t.Fatalf("the downloader was asked %d times, want 0", *calls)
+	}
+}
+
+// An unknown size is not a small size. Nothing is fetched automatically when
+// Telegram did not say how big it is, whatever the kind's row says.
+func TestAnUnknownSizeIsNotFetchedAutomatically(t *testing.T) {
+	m, calls := gateManager(t, "video", 0)
+	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, false, ""); !errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatalf("an unknown-size video answered %v, want the rules to refuse it", err)
+	}
+	if *calls != 0 {
+		t.Fatalf("the downloader was asked %d times for a file of unknown size", *calls)
+	}
+	// And a click is still a person asking for it.
+	if _, _, err := m.MediaFile(context.Background(), "channel:901", 5, false); errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatal("a click was refused because the size is unknown")
+	}
+}
+
+// A kind no rule names stays click-to-fetch: the panel never offered to control
+// it, so it cannot become the one automatic fetch nothing bounds.
+func TestAKindWithNoRuleIsNotFetchedAutomatically(t *testing.T) {
+	m, calls := gateManager(t, "sticker", 12_000)
+	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, false, ""); !errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatalf("a kind with no rule answered %v, want the rules to refuse it", err)
+	}
+	if *calls != 0 {
+		t.Fatalf("the downloader was asked %d times for a kind with no rule", *calls)
+	}
+}
+
+// Files and voice pay the byte limit too: the promise is a bounded fetch for
+// every kind that fetches, not a limit that stops short of two of them.
+func TestFilesAndVoicePayTheByteLimit(t *testing.T) {
+	for _, kind := range []string{"file", "voice"} {
+		m, calls := gateManager(t, kind, 12_000_000)
+		if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, false, ""); !errors.Is(err, ErrAutoDownloadRefused) {
+			t.Fatalf("%s: a 12 MB %s answered %v against a 10 MB limit, want a refusal", kind, kind, err)
+		}
+		if *calls != 0 {
+			t.Fatalf("%s: the downloader was asked %d times past the limit", kind, *calls)
+		}
 	}
 }

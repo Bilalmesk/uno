@@ -1,0 +1,25 @@
+name: Independent loading skeleton accessibility proof
+on:
+  push:
+    branches: [proof/wait-shapes-835-independent]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact product source
+        run: git diff --exit-code ef7d6c4f340be105dec9fd61d1aa8168f556ddbc HEAD -- web internal
+      - name: Actual EN AR list and full photograph
+        run: |
+          python3 test/ui/stub.py 8907 app > /tmp/waitstub.log 2>&1 &
+          for i in $(seq 1 60); do curl -f -s http://127.0.0.1:8907/ >/dev/null && break; sleep 1; done
+          node test/ui/wait-shapes-list-independent.js
+          node test/ui/wait-shapes-photo-independent.js

@@ -1,0 +1,30 @@
+name: Proof explicit next episode only
+on:
+  push:
+    branches: [dot/proof-next-episode-explicit-only]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git diff --stat 9d5f8bc0eb945fb58ced5ad6c550a174cd7e1fca
+          git diff --exit-code 9d5f8bc0eb945fb58ced5ad6c550a174cd7e1fca -- internal web/static/app.css web/static/index.html
+          python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+          pid=$!
+          trap 'kill $pid' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/ >/dev/null && break; sleep .2; done
+          node test/ui/video-next-explicit-proof.js http://127.0.0.1:8907/#peer=user:1
+          node test/ui/video-sleep-next-proof.js
+          node test/ui/video-resume-bound.js http://127.0.0.1:8907/#peer=user:1
+          node test/ui/video-sleep-timer.js http://127.0.0.1:8907/#peer=user:1

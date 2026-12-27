@@ -1,0 +1,29 @@
+name: Dot33 bot command formatting (synthetic)
+on:
+  push:
+    branches: ['dot33/proof-bot-command-format-20261227']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Format and return source for exact handoff
+        run: |
+          set -euo pipefail
+          gofmt -w internal/tg/bot_commands.go internal/tg/bot_commands_test.go
+          echo FORMAT_PRODUCT_BEGIN
+          cat internal/tg/bot_commands.go
+          echo FORMAT_PRODUCT_END
+          echo FORMAT_TEST_BEGIN
+          cat internal/tg/bot_commands_test.go
+          echo FORMAT_TEST_END
+          go test -race -v ./internal/tg -run '^TestDot33BotCommands'

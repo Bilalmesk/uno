@@ -3439,6 +3439,12 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .video-surface.is-preparing .player { filter: brightness(.75); }
 @keyframes video-wait-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .video-surface.is-preparing::after { animation: none; } }
+/* A wait is a shape, not a sentence: a dim bar where the answer will be. */
+.waiting-shape { display: inline-block; block-size: 10px; inline-size: 96px; border-radius: 6px;
+  background: linear-gradient(90deg, rgb(255 255 255 / .06), rgb(255 255 255 / .18), rgb(255 255 255 / .06));
+  background-size: 200% 100%; animation: waiting-shape 1.5s ease-in-out infinite; vertical-align: middle; }
+@keyframes waiting-shape { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .waiting-shape { animation: none; } }
 /* A sleep timer for a series watched at night: the player stops itself, so a
    run that would otherwise play on does not play to an empty room. */
 .player-sleep-wrap { position: relative; flex: none; }

@@ -108,6 +108,18 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       assert.equal(await page.evaluate(() => viewerMenuModel()?.actions.includes('save')), false);
       assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
         ? 'الصورة بالحجم الكامل غير متاحة' : 'Full image unavailable');
+      // The wait's name must not outlive the wait: a status still called
+      // "Loading full image…" over a picture that has failed is what a screen
+      // reader announces, and it contradicts the sentence on the screen.
+      const failedStatus = await page.$eval('#viewer-status', el => ({
+        label: el.getAttribute('aria-label') || '',
+        shapeLabel: (el.querySelector('.waiting-shape') || { getAttribute: () => '' }).getAttribute('aria-label') || '',
+        role: el.getAttribute('role') || '',
+        shape: Boolean(el.querySelector('.waiting-shape')),
+      }));
+      assert.equal(failedStatus.label, '', `the failed status carries no loading name: ${JSON.stringify(failedStatus)}`);
+      assert.equal(failedStatus.shapeLabel, '', 'and no loading shape is left behind');
+      assert.equal(failedStatus.shape, false, 'the shape is gone with the wait');
       assert.equal(await page.$eval('#viewer-name', el => el.textContent), caption);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'viewer-close');
       const geometry = await page.$eval('#viewer', el => {
@@ -154,8 +166,17 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       await page.focus(opener(903));
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'loading');
-      assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
-        ? 'جارٍ تحميل الصورة بالحجم الكامل…' : 'Loading full image…');
+      // A wait is a shape, not a sentence: the words stay for screen readers.
+      const waiting = await page.$eval('#viewer-status', el => ({
+        shape: Boolean(el.querySelector('.waiting-shape')),
+        label: (el.querySelector('.waiting-shape') || el).getAttribute('aria-label') || '',
+        text: el.textContent.trim(),
+        status: el.getAttribute('role') || '',
+      }));
+      assert.equal(waiting.shape, true, 'the viewer shows a waiting shape, not words: ' + JSON.stringify(waiting));
+      assert.equal(waiting.text, '', 'and no sentence is drawn');
+      assert.equal(waiting.label, lang === 'ar' ? 'جارٍ تحميل الصورة بالحجم الكامل…' : 'Loading full image…',
+        'the sentence is still there for a screen reader');
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(opener(903), el => el === document.activeElement), true);
       await scrollReady(904);

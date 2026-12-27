@@ -127,6 +127,17 @@ func TestTheSameEpisodePostedTwiceCollapses(t *testing.T) {
 	if choices != 2 {
 		t.Fatalf("the plan reports %d choices, want 2", choices)
 	}
+	// A range keeps its end through the plan, so a count of episodes waiting on
+	// a choice can name the range rather than half of it.
+	ranged := false
+	for _, line := range lines {
+		if line.Episode == 3 && line.EpisodeEnd == 4 {
+			ranged = true
+		}
+	}
+	if !ranged {
+		t.Fatalf("the range E3-4 lost its end in the plan: %+v", lines)
+	}
 }
 
 // Two rows for the same episode are still one episode for the list when they are

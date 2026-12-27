@@ -114,8 +114,11 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 // header naming a different root is another topic's message, and a message with
 // no header at all is not part of any topic.
 func topicMember(msg *tg.Message, topic int) bool {
-	raw, ok := msg.GetReplyTo()
-	if !ok || raw == nil {
+	// The field is read rather than GetReplyTo: that accessor answers only when
+	// the reply flag bit is set, so a header carried without it would read as no
+	// header at all and the topic's own message would be dropped.
+	raw := msg.ReplyTo
+	if raw == nil {
 		return false
 	}
 	// The interface does not carry the field: reply_to_top_id lives on the

@@ -247,6 +247,12 @@ type Manager struct {
 	// was retired - or retired and installed again - cannot write afterwards.
 	stickerGenSeq uint64
 	stickerGen    map[int64]uint64
+	// stickerDetailSeq numbers the pack-document requests in the order they
+	// were admitted, and stickerDetailApplied holds the newest one written per
+	// pack. Two details for one pack can be in flight at once, and the older
+	// answer must not replace the documents the newer one wrote.
+	stickerDetailSeq     uint64
+	stickerDetailApplied map[int64]uint64
 
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.

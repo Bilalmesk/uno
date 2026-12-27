@@ -579,3 +579,154 @@ func TestACompleteDetailAnswerDropsTheDocumentsItOmits(t *testing.T) {
 		t.Fatalf("document %d belongs to pack %d; want %d", otherDoc, owner, otherSet)
 	}
 }
+
+// Two details for the same pack can be in flight at once, and both answers are
+// legitimate snapshots: the older one is just not current any more. It must not
+// replace the documents the newer answer wrote - the picker would then draw, and
+// a send could reach, a sticker the pack no longer holds.
+func TestAHeldOlderDetailCannotReplaceNewerDocuments(t *testing.T) {
+	const oldDoc, newDoc int64 = 5361600000000000051, 5361600000000000052
+	const setID int64 = 161
+	var details atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 10, Title: "Cats", Count: 1},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				id := newDoc
+				if details.Add(1) == 1 {
+					close(entered)
+					<-release
+					id = oldDoc
+				}
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 10, Title: "Cats", Count: 1},
+					Documents: []tg.DocumentClass{stickerDocument(id, "image/webp")},
+				}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	ctx := t.Context()
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	type answer struct {
+		stickers []MediaInfo
+		err      error
+	}
+	older := make(chan answer, 1)
+	go func() {
+		stickers, err := m.Stickers(ctx, setID)
+		older <- answer{stickers, err}
+	}()
+	<-entered
+	// The newer answer for the same pack lands while the older one is held.
+	fresh, err := m.Stickers(ctx, setID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fresh) != 1 || fresh[0].DocID != newDoc {
+		t.Fatalf("the newer detail answered %+v; want the document it returned", fresh)
+	}
+	if _, ok := m.stickerByID(newDoc); !ok {
+		t.Fatal("the newer answer's document is not in the core")
+	}
+	close(release)
+	got := <-older
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if len(got.stickers) != 1 || got.stickers[0].DocID != oldDoc {
+		t.Fatalf("the older detail answered %+v; its own caller still gets what it asked for", got.stickers)
+	}
+	if _, ok := m.stickerByID(oldDoc); ok {
+		t.Fatal("a held older detail answer replaced the newer documents in the core")
+	}
+	if _, ok := m.stickerByID(newDoc); !ok {
+		t.Fatal("the newer answer's document left the core when the older one landed")
+	}
+}
+
+// A pack id can come back with a different access hash: the account replaced the
+// set under the same id. The documents cached for the old one belong to a pack
+// that no longer exists, so the list drops them with it rather than only moving
+// the eligibility number.
+func TestAChangedAccessHashDropsThePacksCachedDocuments(t *testing.T) {
+	const oldDoc, newDoc int64 = 5361600000000000061, 5361600000000000062
+	const setID int64 = 171
+	var hash atomic.Int64
+	hash.Store(7)
+	var docs atomic.Value
+	docs.Store([]tg.DocumentClass{stickerDocument(oldDoc, "image/webp")})
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch req := in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: hash.Load(), Title: "Cats", Count: 1},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				set, ok := req.Stickerset.(*tg.InputStickerSetID)
+				if !ok || set.AccessHash != hash.Load() {
+					return fmt.Errorf("asked for %#v; want the hash the current list reported", req.Stickerset)
+				}
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: hash.Load(), Title: "Cats", Count: 1},
+					Documents: docs.Load().([]tg.DocumentClass),
+				}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	ctx := t.Context()
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.stickerByID(oldDoc); !ok {
+		t.Fatal("the listed pack's document is not in the core")
+	}
+
+	// The account replaces the set under the same id.
+	hash.Store(8)
+	docs.Store([]tg.DocumentClass{stickerDocument(newDoc, "image/webp")})
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.stickerByID(oldDoc); ok {
+		t.Fatal("a changed access hash left the old pack's document in the core")
+	}
+	m.stickerMu.Lock()
+	got := m.stickerPacks[setID]
+	m.stickerMu.Unlock()
+	if got != 8 {
+		t.Fatalf("pack %d access hash = %d; want the new one, 8", setID, got)
+	}
+	// The replaced pack lists normally, and its own document is what is cached.
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.stickerByID(newDoc); !ok {
+		t.Fatal("the replaced pack's document is not in the core")
+	}
+	if _, ok := m.stickerByID(oldDoc); ok {
+		t.Fatal("the old pack's document came back with the new pack's listing")
+	}
+}

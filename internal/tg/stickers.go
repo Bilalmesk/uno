@@ -152,12 +152,17 @@ func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 		}
 	}
 	// A pack that is new to the map, or whose access hash moved, is a different
-	// pack from the one an in-flight detail request asked about.
+	// pack from the one an in-flight detail request asked about. A new one only
+	// moves its eligibility number; a moved access hash is a different pack
+	// under the same id, so the documents cached for the old one go too.
 	for setID, hash := range eligible {
-		if old, was := m.stickerPacks[setID]; was && old == hash {
-			continue
+		old, was := m.stickerPacks[setID]
+		switch {
+		case !was:
+			m.bumpStickerGen(setID)
+		case old != hash:
+			m.retireStickerPack(setID)
 		}
-		m.bumpStickerGen(setID)
 	}
 	m.stickerPacks = eligible
 	m.stickerMu.Unlock()
@@ -222,6 +227,14 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	if client == nil {
 		return nil, ErrUploadOffline
 	}
+	// The request also takes a ticket. Two details for the same pack can be in
+	// flight at once (a preview refreshing while the picker reloads), and the
+	// newer answer is the pack's current documents: the older one must not
+	// replace them when it finally lands.
+	m.stickerMu.Lock()
+	m.stickerDetailSeq++
+	ticket := m.stickerDetailSeq
+	m.stickerMu.Unlock()
 	res, err := client.API().MessagesGetStickerSet(ctx, &tg.MessagesGetStickerSetRequest{
 		Stickerset: &tg.InputStickerSetID{ID: setID, AccessHash: hash},
 		Hash:       0,
@@ -232,27 +245,6 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	set, ok := res.(*tg.MessagesStickerSet)
 	if !ok || set == nil {
 		return nil, fmt.Errorf("Telegram answered the sticker pack with %T", res)
-	}
-	// The answer has to be the pack that was asked for, and it has to still be
-	// the one this request was admitted for: a pack a list retired, or retired
-	// and installed again, while this answer was in flight is not the pack the
-	// documents belong to, and writing them would reverse the newer state.
-	m.stickerMu.Lock()
-	current, still := m.stickerPacks[setID]
-	if !still || current != hash || m.stickerGen[setID] != gen {
-		m.stickerMu.Unlock()
-		return nil, fmt.Errorf("pack %d changed while its stickers were loading, open it again", setID)
-	}
-	m.stickerMu.Unlock()
-	// The answer also has to be a sticker pack at all: one archived, turned into
-	// a custom-emoji set or dropped between the list and this call is not
-	// something to draw or send from.
-	if set.Set.ID != setID || set.Set.Archived || set.Set.Emojis || set.Set.Masks {
-		m.stickerMu.Lock()
-		m.retireStickerPack(setID)
-		delete(m.stickerPacks, setID)
-		m.stickerMu.Unlock()
-		return nil, fmt.Errorf("pack %d is no longer an installed sticker pack", setID)
 	}
 	out := make([]MediaInfo, 0, len(set.Documents))
 	resolved := make(map[int64]MediaInfo, len(set.Documents))
@@ -274,7 +266,33 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	if len(resolved) != len(set.Documents) || (set.Set.Count > 0 && len(resolved) != set.Set.Count) {
 		complete = false
 	}
+	// Everything from here to the end of the write is one critical section: the
+	// state the answer was admitted under is checked, and the documents are
+	// written, without unlocking in between. A list that ran between the two
+	// would otherwise be able to retire this pack after the check had passed.
 	m.stickerMu.Lock()
+	current, still := m.stickerPacks[setID]
+	if !still || current != hash || m.stickerGen[setID] != gen {
+		m.stickerMu.Unlock()
+		return nil, fmt.Errorf("pack %d changed while its stickers were loading, open it again", setID)
+	}
+	// The answer also has to be a sticker pack at all: one archived, turned into
+	// a custom-emoji set or dropped between the list and this call is not
+	// something to draw or send from.
+	if set.Set.ID != setID || set.Set.Archived || set.Set.Emojis || set.Set.Masks {
+		m.retireStickerPack(setID)
+		delete(m.stickerPacks, setID)
+		m.stickerMu.Unlock()
+		return nil, fmt.Errorf("pack %d is no longer an installed sticker pack", setID)
+	}
+	if ticket < m.stickerDetailApplied[setID] {
+		// A newer answer for this same pack has already been written, so this
+		// one describes the pack as it was before that answer. Its caller still
+		// gets what it asked for; the core keeps the newer documents.
+		m.stickerMu.Unlock()
+		return out, nil
+	}
+	m.stickerDetailApplied[setID] = ticket
 	if m.stickers == nil {
 		m.stickers = make(map[int64]MediaInfo, len(resolved))
 	}

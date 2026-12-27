@@ -815,6 +815,7 @@ const AR = {
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   'Preparing video…': 'جارٍ تجهيز الفيديو…',
+  'Resumed from {time}': 'متابعة من {time}', 'Start over': 'من البداية',
   'Sleep timer': 'مؤقت النوم', 'Off': 'إيقاف', '{n} minutes': '{n} دقيقة',
   'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
@@ -1100,11 +1101,16 @@ function describeRequest(path) {
 const bridge = {
   seq: (globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] || 0) * 1000000,
   pending: new Map(),
-  request(path, method, body, onUploadProgress, deadlineMs = 0) {
+  // scopeFor is the account scope a caller captured when it queued the work.
+  // Without it the scope is read here, at send time, which is the wrong account
+  // for anything that was queued while another one was open.
+  request(path, method, body, onUploadProgress, deadlineMs = 0, scopeFor = null) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
-      const scope = path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
-        ? accountView.snapshot?.scope || '' : '';
+      const scope = typeof scopeFor === 'string'
+        ? scopeFor
+        : path.startsWith('/api/') && path !== '/api/accounts/bootstrap'
+          ? accountView.snapshot?.scope || '' : '';
       const entry = { resolve, reject, scope, path, onUploadProgress, timer: 0 };
       this.pending.set(id, entry);
       if (deadlineMs > 0) {
@@ -1181,7 +1187,7 @@ const SINGLE_UPLOAD = 64 * 1024 * 1024;
 const MAX_LARGE_UPLOAD = 8000 * 512 * 1024;
 const MAX_UPLOAD_CHUNK = 2 * 1024 * 1024;
 
-async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
+async function api(path, { beforeUpload, onUploadProgress, scope, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   if (useBridge()) {
     let body = null;
@@ -1209,7 +1215,8 @@ async function api(path, { beforeUpload, onUploadProgress, ...options } = {}) {
     if (typeof options.body === 'string') {
       try { body = JSON.parse(options.body); } catch (e) { body = null; }
     }
-    return bridge.request(path, method, body, onUploadProgress, options.deadlineMs || 0);
+    return bridge.request(path, method, body, onUploadProgress, options.deadlineMs || 0,
+      typeof scope === 'string' ? scope : null);
   }
 
   if (options.body instanceof FormData) beforeUpload?.();
@@ -8296,6 +8303,7 @@ function playerStep(seconds) {
   const video = playerNode('player-video');
   const duration = Number.isFinite(video.duration) ? video.duration : 0;
   if (!duration) return;
+  playerIntentTaken();
   video.currentTime = Math.max(0, Math.min(duration, (video.currentTime || 0) + seconds));
   paintPlayer();
   playerShowChrome(true);
@@ -8323,12 +8331,105 @@ function playerFail(text) {
   playerShowChrome(false);
 }
 
+// Where a video was left. The core keeps it, so it outlives the window: a
+// player that only remembers inside one session loses the place exactly when it
+// matters - closing the app and coming back to it.
+function playerApplyPlace(video) {
+  const place = playerView.place;
+  if (!place || playerView.placeApplied) return;
+  // A place is a convenience, never an override: if the person has already
+  // seeked, played or started over before the answer arrived, their intent wins
+  // and the late answer is dropped rather than jumping the picture.
+  if (playerView.intentTaken) return;
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  if (!(Number(place.position) >= 3)) return;
+  if (duration > 0 && Number(place.position) >= duration - 10) return;
+  playerView.placeApplied = true;
+  try { video.currentTime = Number(place.position); } catch (_) { return; }
+  // A jump forward without a word looks like a broken player, so the place is
+  // said out loud next to the clock, with one press to start from the top.
+  const chip = playerNode('player-resumed');
+  const text = playerNode('player-resumed-text');
+  if (!chip || !text) return;
+  text.textContent = t('Resumed from {time}').replace('{time}', playerTime(Number(place.position)));
+  playerNode('player-start-over').textContent = t('Start over');
+  chip.hidden = false;
+}
+
+// Called by anything the person does to the transport: it ends the question of
+// where the video was left, so a slow answer cannot undo their action.
+function playerIntentTaken() {
+  playerView.intentTaken = true;
+  playerView.place = null;
+  // Their own action is the truth about where they are, so a lookup still out
+  // no longer holds the place back from being written - and it must not land
+  // after it either.
+  if (playerView.intent) {
+    playerView.intent.placeLookup = false;
+    playerView.intent.placeDead = true;
+  }
+  const chip = playerNode('player-resumed');
+  if (chip && !playerView.placeApplied) chip.hidden = true;
+}
+
+function playerForgetPlace() {
+  const chip = playerNode('player-resumed');
+  if (chip) chip.hidden = true;
+  playerView.placeApplied = false;
+  playerView.place = null;
+}
+
+// Saves are throttled while playing and taken again on pause and on close: the
+// place that matters is the last one, and writing it every second would be a
+// write per second on a device that has better uses for them.
+function playerSavePlace(clear) {
+  const dialog = playerNode('player');
+  const video = playerNode('player-video');
+  const intent = playerView.intent;
+  if (!dialog || !dialog.open || !video || !intent) return;
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  const position = clear ? 0 : (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+  if (!clear && !(duration > 0)) return;
+  // A place is only worth writing once the person has watched something. The
+  // lookup is what tells the player where the last place was; while it is still
+  // out, and while nothing has played, the clock reads 0 and writing it would
+  // erase the place they came back for before they ever saw it.
+  if (!clear && !playerView.played) return;
+  if (!clear && intent.placeLookup) return;
+  // Writes go out one after another in the order they were issued, so a clear
+  // issued after a save is applied after it and stays cleared. Two requests in
+  // flight at once would let an earlier save land last and put the place back.
+  const body = JSON.stringify({ peer: intent.peer, id: Number(intent.id), position, duration });
+  // The write is queued, so it is sent after the player may already belong to
+  // another account. It carries the scope it was queued under, and the key it
+  // belongs to, so the next resume of this same video can wait for it.
+  const scope = intent.scope || '';
+  playerView.saveKey = intent.key;
+  // A clear is the person saying "start from the top", and a lookup that comes
+  // back later must not read past it to the place it replaces. A save carries
+  // their own place, so reading it back is what they asked for.
+  const clears = playerView.saveClears || (playerView.saveClears = new Map());
+  if (clear) clears.set(intent.key, (clears.get(intent.key) || 0) + 1);
+  const clearLanded = () => {
+    if (!clear) return;
+    const left = (clears.get(intent.key) || 1) - 1;
+    if (left > 0) clears.set(intent.key, left);
+    else clears.delete(intent.key);
+  };
+  playerView.saveChain = (playerView.saveChain || Promise.resolve())
+    .then(() => api('/api/playback', { method: 'POST', body, scope }))
+    .catch(() => { /* a place not saved is a smaller loss than a failed close */ })
+    .then(clearLanded, clearLanded);
+}
+
 function closeVideoPlayer() {
   const dialog = playerNode('player');
   if (!dialog || !dialog.open) return;
   const video = playerNode('player-video');
   const opener = playerView.opener;
   clearTimeout(playerView.hideTimer);
+  playerSavePlace(false);
+  playerForgetPlace();
   // The timer belongs to this player. Closing it retires the timer with it,
   // explicitly, rather than leaving it to whatever draws the chrome next.
   setSleepTimer(0);
@@ -8370,6 +8471,10 @@ function openVideoPlayer(btn) {
   playerView.intent = intent;
   playerView.painted = '';
   playerView.dragging = false;
+  playerView.savedAt = 0;
+  playerView.intentTaken = false;
+  playerView.played = false;
+  playerForgetPlace();
   const backdrop = playerNode('player-backdrop');
   if (thumb && thumb.complete && thumb.naturalWidth) {
     const source = thumb.currentSrc || thumb.src;
@@ -8400,6 +8505,43 @@ function openVideoPlayer(btn) {
   stage.focus({ preventScroll: true });
   playerShowChrome(true);
   paintPlayer();
+  // Where this video was left, asked for as the player opens so the seek lands
+  // on the first frame rather than a second into the picture.
+  // The lookup belongs to this player, not to the page: an answer to an earlier
+  // open must not clear the state of this one, or a save that should wait goes
+  // out and the place is written twice.
+  intent.placeLookup = true;
+  intent.placeDead = false;
+  // A write queued for this same video is still on its way - a save issued as
+  // the player closed, or a clear. Asking for the place before it lands answers
+  // with the place from before it, so the lookup waits for its own writes.
+  const queued = playerView.saveKey === key ? playerView.saveChain : null;
+  const queuedOrElapsed = queued
+    ? Promise.race([queued, new Promise((resolve) => setTimeout(resolve, 5000))])
+    : Promise.resolve();
+  queuedOrElapsed
+    .catch(() => { /* the lookup is not the place's keeper */ })
+    .then(() => {
+      // A clear of theirs still on its way is not read past: the stored place is
+      // the one it replaces, so the player opens with no resume rather than with
+      // an answer from before they started over.
+      if (playerView.saveClears && playerView.saveClears.has(key)) {
+        intent.placeLookup = false;
+        return null;
+      }
+      return api(`/api/playback?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`, { scope });
+    })
+    .then((place) => {
+      intent.placeLookup = false;
+      // An answer for a player that is gone, or for a video that has already
+      // ended, is not a place to go back to: it would rewind a finished episode
+      // and claim a resume the person never asked for.
+      if (!live() || intent.placeDead) return;
+      playerView.place = place && Number(place.position) > 0 ? place : null;
+      const video = playerNode('player-video');
+      if (playerView.place && video.readyState >= 1) playerApplyPlace(video);
+    })
+    .catch(() => { intent.placeLookup = false; /* no place to come back to */ });
   // The same predicate the card's own wait used: the conversation is still the
   // one this player was opened from, by the same rules the rest of the page
   // uses, so a player left open across a chat change cannot start a video.
@@ -8601,6 +8743,7 @@ function bindVideoPlayer() {
   });
   const commitSeek = () => {
     if (!playerView.dragging) return;
+    playerIntentTaken();
     playerView.dragging = false;
     video.currentTime = Number(seek.value) || 0;
     paintPlayer();
@@ -8611,6 +8754,35 @@ function bindVideoPlayer() {
   video.addEventListener('loadeddata', () => {
     if (!dialog.open) return;
     playerNode('player-poster').hidden = true;
+  });
+  video.addEventListener('loadedmetadata', () => { if (dialog.open) playerApplyPlace(video); });
+  video.addEventListener('play', () => { playerView.played = true; });
+  video.addEventListener('pause', () => { if (dialog.open) playerSavePlace(false); });
+  video.addEventListener('ended', () => {
+    if (!dialog.open) return;
+    // A finished video has no place to come back to, and an answer still on its
+    // way must not paint one over the end of it.
+    if (playerView.intent) {
+      playerView.intent.placeLookup = false;
+      playerView.intent.placeDead = true;
+    }
+    playerForgetPlace();
+    playerSavePlace(true);
+  });
+  video.addEventListener('timeupdate', () => {
+    if (!dialog.open) return;
+    const now = performance.now();
+    if (now - (playerView.savedAt || 0) < 5000) return;
+    playerView.savedAt = now;
+    playerSavePlace(false);
+  });
+  playerNode('player-start-over').addEventListener('click', () => {
+    playerIntentTaken();
+    video.currentTime = 0;
+    playerForgetPlace();
+    playerSavePlace(true);
+    paintPlayer();
+    playerShowChrome(true);
   });
   for (const name of ['timeupdate', 'progress', 'durationchange', 'seeked', 'loadedmetadata']) {
     video.addEventListener(name, () => { if (dialog.open) paintPlayer(); });

@@ -1,0 +1,24 @@
+name: Proof rfd requirement and package version
+on:
+  push:
+    branches: [dot/proof-rfd-manifest-version]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          sed -i 's/rfd = "=0.18.0"/rfd = "0.18"/' shell/Cargo.toml
+          cargo metadata --locked --manifest-path shell/Cargo.toml --format-version 1 > /tmp/rfd-meta.json
+          sha256sum shell/Cargo.lock
+          echo '2787ff22143e48c2778d0f213217bd5f92fc514079dfcd0208395bf26a3f8652  shell/Cargo.lock' | sha256sum -c
+          git diff --exit-code -- shell/Cargo.lock
+          go test -race ./test -run TestEveryFileThatCarriesTheVersionAgrees -v

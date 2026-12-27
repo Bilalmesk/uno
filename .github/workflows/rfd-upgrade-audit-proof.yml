@@ -1,0 +1,51 @@
+name: Proof rfd all-target audit and Windows build
+on:
+  push:
+    branches: [dot/proof-rfd-upgrade-audit]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          cargo update --manifest-path shell/Cargo.toml -p rfd --precise 0.18.0
+          sha256sum shell/Cargo.lock
+          cargo tree --locked --manifest-path shell/Cargo.toml --target all > /tmp/all-deps.txt
+          grep -E 'rfd v|ashpd v|zbus v|libdbus|dbus v' /tmp/all-deps.txt || true
+          grep -q 'name = "rfd"' shell/Cargo.lock
+          ! grep -q 'name = "zbus"' shell/Cargo.lock
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+      - run: |
+          command -v cargo-audit >/dev/null || cargo install cargo-audit --locked --version 0.23.0
+          cargo audit --file shell/Cargo.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proof-rfd-resolved-lock
+          path: shell/Cargo.lock
+          retention-days: 3
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - shell: pwsh
+        run: |
+          cargo update --manifest-path shell/Cargo.toml -p rfd --precise 0.18.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash shell/Cargo.lock -Algorithm SHA256
+          cargo tree --locked --manifest-path shell/Cargo.toml --target x86_64-pc-windows-msvc | Select-String 'rfd v|ashpd v|zbus v|windows-core v|webview2-com v'
+          cargo test --locked --manifest-path shell/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path shell/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -62,6 +62,36 @@ func TestAConfirmedMatchIsNeverOverwrittenByAGuess(t *testing.T) {
 	}
 }
 
+// The kind is part of what was confirmed. A guess that decides a film is a
+// series must not relabel it, and a real confirmation afterwards still does.
+func TestAConfirmedKindIsNeverRelabelledByAGuess(t *testing.T) {
+	st := openTest(t)
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 100, Title: "DUMMY Film", MediaKind: "movie", LocalTitle: "اسم فيلم", Confirmed: true}); err != nil {
+		t.Fatalf("set confirmed film: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 999, Title: "DUMMY Series", MediaKind: "tv"}); err != nil {
+		t.Fatalf("set guess: %v", err)
+	}
+	got, ok, _ := st.MatchOf("the-sniffer")
+	if !ok {
+		t.Fatal("the match disappeared")
+	}
+	if got.MediaKind != "movie" || got.TMDbID != 100 || got.Title != "DUMMY Film" {
+		t.Fatalf("the guess relabelled the confirmed film: %+v", got)
+	}
+	if got.LocalTitle != "اسم فيلم" {
+		t.Fatalf("the confirmed name was dropped by a guess: %+v", got)
+	}
+	// An explicit confirmation of a series does replace it, kind included.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 200, Title: "DUMMY Series", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("re-confirm: %v", err)
+	}
+	got, _, _ = st.MatchOf("the-sniffer")
+	if got.MediaKind != "tv" || got.TMDbID != 200 {
+		t.Fatalf("a real confirmation did not replace the kind: %+v", got)
+	}
+}
+
 // The holes in a season are what a person wants to see: "episode 5 is missing",
 // not just a list of what exists.
 func TestMissingEpisodesFindsTheHoles(t *testing.T) {
@@ -247,5 +277,110 @@ func TestAScanThatStoppedAtItsDeadlineLeavesAResumeCursor(t *testing.T) {
 	}
 	if leftover != "" {
 		t.Fatalf("a finished scan left a cursor behind: %q", leftover)
+	}
+}
+
+// The Arabic name of a title is kept beside the title, not instead of it: a
+// series page read in Arabic reads in Arabic, and the name a person types into
+// a search box is still the English one.
+func TestTheArabicTitleSitsBesideTheTitle(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 42, Title: "The Sniffer",
+		LocalTitle: "الشمّام", Year: 2013, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	m, ok, err := st.MatchOf("the-sniffer")
+	if err != nil || !ok {
+		t.Fatalf("match missing: %v %v", ok, err)
+	}
+	if m.Title != "The Sniffer" || m.LocalTitle != "الشمّام" {
+		t.Fatalf("match = %q / %q, want the English title and the Arabic name", m.Title, m.LocalTitle)
+	}
+
+	// A later write that carries no Arabic name - a re-match that found none -
+	// cannot erase the one that is already known.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 42, Title: "The Sniffer", Year: 2013}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err = st.MatchOf("the-sniffer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.LocalTitle != "الشمّام" {
+		t.Fatalf("the Arabic name was erased by a write that did not carry one: %q", m.LocalTitle)
+	}
+}
+
+// An Arabic name belongs to the title it was fetched for. Confirming the same
+// series as something else must not carry the previous match's Arabic name onto
+// the new one, and a fresh translation must still be taken.
+func TestAnArabicNameDoesNotFollowANewMatch(t *testing.T) {
+	st := openTest(t)
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY A", LocalTitle: "اسم أ", Year: 2020, Confirmed: true}); err != nil {
+		t.Fatalf("first match: %v", err)
+	}
+	// A new identity confirmed without a translation: the old name is not this
+	// title's name, so it goes.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 101, Title: "DUMMY B", Year: 2021, Confirmed: true}); err != nil {
+		t.Fatalf("second match: %v", err)
+	}
+	m, _, err := st.MatchOf("the-gift")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if m.TMDbID != 101 || m.Title != "DUMMY B" {
+		t.Fatalf("match = %d %q, want the new identity", m.TMDbID, m.Title)
+	}
+	if m.LocalTitle != "" {
+		t.Fatalf("local title = %q, want it cleared with the identity it belonged to", m.LocalTitle)
+	}
+
+	// Re-confirming the same identity without a translation keeps the name it
+	// already has: nothing moved, so nothing is lost.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 101, Title: "DUMMY B", LocalTitle: "اسم ب", Confirmed: true}); err != nil {
+		t.Fatalf("third match: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 101, Title: "DUMMY B", Confirmed: true}); err != nil {
+		t.Fatalf("fourth match: %v", err)
+	}
+	m, _, _ = st.MatchOf("the-gift")
+	if m.LocalTitle != "اسم ب" {
+		t.Fatalf("local title = %q, want the name kept for the same identity", m.LocalTitle)
+	}
+}
+
+// TMDb numbers a film and a series in the same space, so the same number with a
+// different kind is a different title: an Arabic name fetched for one must not
+// stay on the other.
+func TestAnArabicNameDoesNotSurviveADifferentKind(t *testing.T) {
+	st := openTest(t)
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Film", LocalTitle: "اسم فيلم", MediaKind: "movie", Year: 2020, Confirmed: true}); err != nil {
+		t.Fatalf("film: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Series", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("series: %v", err)
+	}
+	m, _, _ := st.MatchOf("the-gift")
+	if m.MediaKind != "tv" || m.Title != "DUMMY Series" {
+		t.Fatalf("match = %q %q, want the series", m.MediaKind, m.Title)
+	}
+	if m.LocalTitle != "" {
+		t.Fatalf("local title = %q, want it cleared: the name belonged to the film", m.LocalTitle)
+	}
+	// The same identity and kind keeps the name it has.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Series", LocalTitle: "اسم مسلسل", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("translation: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Series", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("reconfirm: %v", err)
+	}
+	m, _, _ = st.MatchOf("the-gift")
+	if m.LocalTitle != "اسم مسلسل" {
+		t.Fatalf("local title = %q, want the series' own name kept", m.LocalTitle)
 	}
 }

@@ -611,6 +611,7 @@ const AR = {
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
   'copies': 'نسخ', 'copy': 'نسخة',
+  'Matched': 'مطابَق',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
   'to choose': 'لاختيارك',
   'Reading the season…': 'جارٍ قراءة الموسم…',
@@ -19243,7 +19244,7 @@ function renderVault(data, scannedPosts) {
         <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
       ${(arabic ? arabic === originalTitle : displayTitle === originalTitle) ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
-      ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
+      ${s.match?.confirmed && s.match.title ? `<p class="vault-match">${esc(t('Matched'))}: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
       ${(s.seasons || []).map((season) => `
         <div class="vault-season" data-season="${Number(season.season)}">
           <span class="vault-season-name">${season.season ? esc(t('Season')) + ' ' + Number(season.season) : esc(t('Film'))}</span>

@@ -232,8 +232,15 @@ ON CONFLICT(series_key) DO UPDATE SET
   tmdb_id    = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.tmdb_id ELSE excluded.tmdb_id END,
   imdb_id    = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.imdb_id ELSE excluded.imdb_id END,
   title      = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.title ELSE excluded.title END,
-  local_title = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.local_title
-                     WHEN excluded.local_title != '' THEN excluded.local_title ELSE vault_matches.local_title END,
+  -- An Arabic name belongs to the title it was fetched for. Keeping the old one
+  -- when the same series is confirmed as something else would put the previous
+  -- match's name on this one, so it survives only when the identity did not
+  -- move; a fresh translation always wins.
+  local_title = CASE
+    WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.local_title
+    WHEN excluded.local_title != '' THEN excluded.local_title
+    WHEN vault_matches.tmdb_id = excluded.tmdb_id AND vault_matches.imdb_id = excluded.imdb_id THEN vault_matches.local_title
+    ELSE '' END,
   year       = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.year ELSE excluded.year END,
   confirmed  = MAX(vault_matches.confirmed, excluded.confirmed),
   updated_at = excluded.updated_at`,

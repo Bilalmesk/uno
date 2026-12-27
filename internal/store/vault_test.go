@@ -285,3 +285,41 @@ func TestTheArabicTitleSitsBesideTheTitle(t *testing.T) {
 		t.Fatalf("the Arabic name was erased by a write that did not carry one: %q", m.LocalTitle)
 	}
 }
+
+// An Arabic name belongs to the title it was fetched for. Confirming the same
+// series as something else must not carry the previous match's Arabic name onto
+// the new one, and a fresh translation must still be taken.
+func TestAnArabicNameDoesNotFollowANewMatch(t *testing.T) {
+	st := openTest(t)
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY A", LocalTitle: "اسم أ", Year: 2020, Confirmed: true}); err != nil {
+		t.Fatalf("first match: %v", err)
+	}
+	// A new identity confirmed without a translation: the old name is not this
+	// title's name, so it goes.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 101, Title: "DUMMY B", Year: 2021, Confirmed: true}); err != nil {
+		t.Fatalf("second match: %v", err)
+	}
+	m, _, err := st.MatchOf("the-gift")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if m.TMDbID != 101 || m.Title != "DUMMY B" {
+		t.Fatalf("match = %d %q, want the new identity", m.TMDbID, m.Title)
+	}
+	if m.LocalTitle != "" {
+		t.Fatalf("local title = %q, want it cleared with the identity it belonged to", m.LocalTitle)
+	}
+
+	// Re-confirming the same identity without a translation keeps the name it
+	// already has: nothing moved, so nothing is lost.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 101, Title: "DUMMY B", LocalTitle: "اسم ب", Confirmed: true}); err != nil {
+		t.Fatalf("third match: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 101, Title: "DUMMY B", Confirmed: true}); err != nil {
+		t.Fatalf("fourth match: %v", err)
+	}
+	m, _, _ = st.MatchOf("the-gift")
+	if m.LocalTitle != "اسم ب" {
+		t.Fatalf("local title = %q, want the name kept for the same identity", m.LocalTitle)
+	}
+}

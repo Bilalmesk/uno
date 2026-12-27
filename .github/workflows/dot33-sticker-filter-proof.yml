@@ -1,0 +1,62 @@
+name: dot33 standalone sticker filter proof
+on:
+  push:
+    branches: ['proof/dot33-sticker-filter-aae24082']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact source synthetic middleware only
+        run: |
+          test "$(git rev-parse HEAD^)" = "aae24082a3100b7152946c8755c1519963a37a22"
+          git checkout --detach HEAD^
+          cat > internal/tg/dot33_sticker_filter_proof_test.go <<'GO'
+          package tg
+          import (
+            "context"
+            "fmt"
+            "testing"
+            "github.com/gotd/td/bin"
+            "github.com/gotd/td/telegram"
+            "github.com/gotd/td/tg"
+          )
+          func TestDot33StickerPackRetirement(t *testing.T) {
+           var archived, removed bool
+           const id,sid=int64(902),int64(91)
+           lists:=0
+           mock:=telegram.MiddlewareFunc(func(_ tg.Invoker)telegram.InvokeFunc{return func(_ context.Context,in bin.Encoder,out bin.Decoder)error{
+            switch in.(type){
+            case *tg.MessagesGetAllStickersRequest:
+             if removed {out.(*tg.MessagesAllStickersBox).AllStickers=&tg.MessagesAllStickers{};return nil}
+             out.(*tg.MessagesAllStickersBox).AllStickers=&tg.MessagesAllStickers{Sets:[]tg.StickerSet{{ID:sid,AccessHash:9,Count:1,Archived:archived}}}
+            case *tg.MessagesGetStickerSetRequest:
+             lists++;out.(*tg.MessagesStickerSetBox).StickerSet=&tg.MessagesStickerSet{Set:tg.StickerSet{ID:sid,AccessHash:9,Count:1,Archived:archived},Documents:[]tg.DocumentClass{stickerDocument(id,"image/webp")}}
+            default:return fmt.Errorf("unexpected RPC %T",in)
+            };return nil
+           }})
+           m:=stickerTestManager(t,mock)
+           if _,err:=m.StickerPacks(t.Context());err!=nil{t.Fatal(err)}
+           if _,err:=m.Stickers(t.Context(),sid);err!=nil{t.Fatal(err)}
+           archived=true
+           packs,err:=m.StickerPacks(t.Context());if err!=nil||len(packs)!=0{t.Fatalf("archive strip %v %v",packs,err)}
+           got,err:=m.Stickers(t.Context(),sid)
+           t.Logf("archived cached pack list=%d docs=%d error=%v",lists,len(got),err)
+           if err==nil||lists!=1{t.Errorf("retired pack still admitted")}
+           removed=true
+           if packs,err=m.StickerPacks(t.Context());err!=nil||len(packs)!=0{t.Fatalf("removed strip %v %v",packs,err)}
+           before:=lists;got,err=m.Stickers(t.Context(),sid)
+           t.Logf("removed cached pack list=%d docs=%d err=%v",lists,len(got),err)
+           if err==nil||lists!=before{t.Errorf("removed pack still admitted")}
+          }
+          
+          GO
+          go test -race -v ./internal/tg -run 'Test(StickerPacksSkipsEmptySetsAndKeepsTelegramsOrder|Dot33StickerPackRetirement)$'

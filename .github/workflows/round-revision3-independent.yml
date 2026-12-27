@@ -1,0 +1,21 @@
+name: Independent round lifecycle revision 3
+on:
+  push:
+    branches: [proof/round-wait-831-revision3]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact product source
+        run: git diff --exit-code 143f16e79c8b2da7f5f79578f0906e605fbe33b8 HEAD -- web internal
+      - name: Candidate actual Chromium
+        run: node test/ui/round-revision3-independent.js

@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/store"
 )
@@ -431,6 +432,49 @@ func (m *Manager) downloadSticker(ctx context.Context, info MediaInfo, path stri
 	return nil
 }
 
+// refreshSticker lists the pack a sticker belongs to again, so the document it
+// answers with carries a live file reference. It reports false when the pack is
+// unknown or the listing fails: the caller has an error of its own to report.
+func (m *Manager) refreshSticker(ctx context.Context, id int64) (MediaInfo, bool) {
+	m.stickerMu.Lock()
+	setID := m.stickerSet[id]
+	m.stickerMu.Unlock()
+	if setID == 0 {
+		return MediaInfo{}, false
+	}
+	list, err := m.Stickers(ctx, setID)
+	if err != nil {
+		return MediaInfo{}, false
+	}
+	// The document has to be in the answer this refresh actually received. A
+	// partial answer that leaves it out says nothing about it, and the cache is
+	// not a substitute: another detail can have changed it while this one was in
+	// flight.
+	var fresh MediaInfo
+	found := false
+	for _, info := range list {
+		if info.DocID == id {
+			fresh, found = info, true
+			break
+		}
+	}
+	if !found || fresh.FileRef == "" {
+		return MediaInfo{}, false
+	}
+	// It also has to still be this pack's document in the core, and still the
+	// document the core holds: a newer answer that replaced it makes this one
+	// superseded, and a superseded reference is not something to send with. Both
+	// are read under the lock a detail writes under.
+	m.stickerMu.Lock()
+	owner := m.stickerSet[id]
+	cached, held := m.stickers[id]
+	m.stickerMu.Unlock()
+	if owner != setID || !held || cached.FileRef != fresh.FileRef {
+		return MediaInfo{}, false
+	}
+	return fresh, true
+}
+
 // SendSticker sends a sticker the account already owns, by document id. The
 // document is the one Telegram holds: nothing is uploaded, so the request is a
 // reference to it, and the reference has to be the current one. That is why a
@@ -462,6 +506,33 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 	randomID := m.beginStandInSend()
 	defer m.endStandInSend(randomID)
 	res, err := client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", randomID, silent))
+	if err != nil && tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID") {
+		// A file reference ages: a session that listed a pack yesterday sends
+		// from it today holding a dead one, and the send fails with the raw
+		// error. List the pack again once, the way a stale preview is
+		// refreshed, and send again only if the reference actually changed -
+		// an unchanged one would loop on the same refusal.
+		if ctx.Err() == nil {
+			if fresh, ok := m.refreshSticker(ctx, docID); ok && fresh.FileRef != info.FileRef {
+				if ref, derr := base64.StdEncoding.DecodeString(fresh.FileRef); derr == nil {
+					// The refresh is a round trip of its own, and the world can
+					// move while it runs: the caller can cancel, and the session
+					// can drop or reconnect under a different client. Neither is
+					// a state to send from, so both are checked here, immediately
+					// before the retry rather than only before the refresh. The
+					// retry keeps the peer, the silent flag and the random id of
+					// the first attempt, so Telegram still sees one send.
+					if ctx.Err() != nil || m.connectedClient() != client {
+						return store.Message{}, humanError(err)
+					}
+					media = &tg.InputMediaDocument{
+						ID: &tg.InputDocument{ID: fresh.DocID, AccessHash: fresh.AccessHash, FileReference: ref},
+					}
+					res, err = client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", randomID, silent))
+				}
+			}
+		}
+	}
 	if err != nil {
 		return store.Message{}, humanError(err)
 	}

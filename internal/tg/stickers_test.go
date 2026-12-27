@@ -9,10 +9,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/store"
 )
@@ -143,6 +145,90 @@ func TestAnArchivedPackLeavesTheCoreWithTheNextList(t *testing.T) {
 	}
 	if _, ok := m.stickerByID(id); ok {
 		t.Fatal("the archived pack's document stayed in the core")
+	}
+}
+
+// A file reference ages. A session that listed a pack yesterday sends from it
+// today holding a dead one, and the send fails with the raw error rather than
+// doing anything about it. The pack is listed again once and the send retried
+// with the live reference - and a refresh that answers with the same reference
+// is not retried at all, or a dead one would loop.
+func TestSendStickerRefreshesADeadReferenceOnce(t *testing.T) {
+	const id int64 = 5361600000000000009
+	const setID int64 = 91
+	var sends, listings int
+	ref := []byte("dead")
+	// The first send is refused for a dead reference; after that only an
+	// explicit failAll refuses one, which is the no-loop case below.
+	failAll := false
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 9, Title: "Cats", Count: 1},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				listings++
+				doc := stickerDocument(id, "image/webp")
+				doc.FileReference = ref
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 9, Title: "Cats", Count: 1},
+					Documents: []tg.DocumentClass{doc},
+				}
+				return nil
+			case *tg.MessagesSendMediaRequest:
+				sends++
+				if failAll || sends == 1 {
+					return &tgerr.Error{Code: 400, Type: "FILE_REFERENCE_EXPIRED", Message: "FILE_REFERENCE_EXPIRED"}
+				}
+				out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	if err := m.st.UpsertPeer(store.Peer{Key: "user:32", ID: 32, Kind: store.KindUser, AccessHash: 17}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StickerPacks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stickers(t.Context(), setID); err != nil {
+		t.Fatal(err)
+	}
+	if listings != 1 {
+		t.Fatalf("pack listings = %d before the send; want 1", listings)
+	}
+
+	// The reference the core holds is dead, and the pack now answers with a live
+	// one: the send is refused once, the pack is listed again, the retry goes.
+	ref = []byte("live")
+	if _, err := m.SendSticker(t.Context(), "user:32", id, false); err != nil {
+		t.Fatalf("the send did not survive a dead reference: %v", err)
+	}
+	if sends != 2 {
+		t.Fatalf("sends = %d; want the refused one and exactly one retry", sends)
+	}
+	if listings != 2 {
+		t.Fatalf("pack listings = %d; want the first and exactly one refresh", listings)
+	}
+
+	// Now the pack answers with the reference the core already holds. The send
+	// is refused and the refresh changes nothing, so there is no retry: the
+	// error is reported instead of looping on the same refusal.
+	failAll = true
+	if _, err := m.SendSticker(t.Context(), "user:32", id, false); err == nil {
+		t.Fatal("a send with an unchanged reference was retried; it must report the refusal")
+	}
+	if sends != 3 {
+		t.Fatalf("sends = %d; want exactly one more, with no retry after it", sends)
+	}
+	if listings != 3 {
+		t.Fatalf("pack listings = %d; want exactly one refresh", listings)
 	}
 }
 
@@ -880,4 +966,127 @@ func TestAStaleInvalidDetailCannotRetireANewerPacksDocuments(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The retry after a refresh is a second send to Telegram, so it may only happen
+// while the send it repeats is still wanted and still possible. The refresh is a
+// round trip of its own: the caller can cancel it, and the session can be retired
+// under it. Neither state may produce a second send, and both are checked
+// immediately before the retry rather than only before the refresh.
+func TestADeadReferenceIsNotRetriedOnceTheSendIsNoLongerWanted(t *testing.T) {
+	const id int64 = 5361600000000000091
+	const setID int64 = 201
+	type result struct {
+		sends int
+		err   error
+	}
+	run := func(t *testing.T, move func(m *Manager, cancel context.CancelFunc)) result {
+		t.Helper()
+		var sends atomic.Int32
+		var listings atomic.Int32
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+			return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+				switch in.(type) {
+				case *tg.MessagesGetAllStickersRequest:
+					out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+						{ID: setID, AccessHash: 13, Title: "Cats", Count: 1},
+					}}
+					return nil
+				case *tg.MessagesGetStickerSetRequest:
+					if listings.Add(1) == 1 {
+						// The initial detail, answered at once: the reference it
+						// gives is the dead one the send is refused for.
+						out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+							Set:       tg.StickerSet{ID: setID, AccessHash: 13, Title: "Cats", Count: 1},
+							Documents: []tg.DocumentClass{stickerDocument(id, "image/webp")},
+						}
+						return nil
+					}
+					// The refresh, held so the world can move under it.
+					once.Do(func() { close(entered) })
+					<-release
+					doc := stickerDocument(id, "image/webp")
+					doc.FileReference = []byte("live")
+					out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+						Set:       tg.StickerSet{ID: setID, AccessHash: 13, Title: "Cats", Count: 1},
+						Documents: []tg.DocumentClass{doc},
+					}
+					return nil
+				case *tg.MessagesSendMediaRequest:
+					// Only the first attempt is refused. A second send would
+					// succeed, so a retry that must not happen shows up as a
+					// success instead of as another error.
+					if sends.Add(1) == 1 {
+						return &tgerr.Error{Code: 400, Type: "FILE_REFERENCE_EXPIRED", Message: "FILE_REFERENCE_EXPIRED"}
+					}
+					out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+					return nil
+				default:
+					return fmt.Errorf("unexpected RPC %T", in)
+				}
+			}
+		})
+		m := stickerTestManager(t, mock)
+		if err := m.st.UpsertPeer(store.Peer{Key: "user:32", ID: 32, Kind: store.KindUser, AccessHash: 17}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.StickerPacks(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Stickers(t.Context(), setID); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errc := make(chan error, 1)
+		go func() {
+			_, err := m.SendSticker(ctx, "user:32", id, false)
+			errc <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the send never reached the refresh")
+		}
+		move(m, cancel)
+		close(release)
+		var err error
+		select {
+		case err = <-errc:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the send did not return after the refresh was released")
+		}
+		// The count is read only after the send has returned, so a second send
+		// cannot slip past it.
+		return result{sends: int(sends.Load()), err: err}
+	}
+
+	t.Run("caller cancelled", func(t *testing.T) {
+		got := run(t, func(_ *Manager, cancel context.CancelFunc) { cancel() })
+		if got.sends != 1 {
+			t.Fatalf("sends = %d; want only the refused one, with no retry once the caller cancelled", got.sends)
+		}
+		if got.err == nil {
+			t.Fatal("the send reported success after the caller cancelled")
+		}
+	})
+
+	t.Run("session retired", func(t *testing.T) {
+		got := run(t, func(m *Manager, _ context.CancelFunc) {
+			// The session is retired while the refresh is held: the client the
+			// first attempt used is no longer the manager's.
+			m.mu.Lock()
+			m.client = nil
+			m.mu.Unlock()
+		})
+		if got.sends != 1 {
+			t.Fatalf("sends = %d; want only the refused one, with no retry on a retired session", got.sends)
+		}
+		if got.err == nil {
+			t.Fatal("the send reported success on a session that had been retired")
+		}
+	})
 }

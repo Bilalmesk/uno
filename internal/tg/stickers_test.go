@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gotd/td/bin"
@@ -271,5 +273,309 @@ func TestStickerPreviewRefusesAnAnimatedStickerWithNoThumb(t *testing.T) {
 	_, _, err := m.StickerPreview(t.Context(), 102)
 	if !errors.Is(err, ErrNoStickerPreview) {
 		t.Fatalf("err = %v; want ErrNoStickerPreview: a .tgs does not draw in an <img>", err)
+	}
+}
+
+// The two orderings below are the lifecycle risks Dot named on #839. A sticker
+// answer is a snapshot of the pack at the moment Telegram built it, and the
+// account can change while it is in flight: a list that retires a pack, a list
+// that drops one pack and gains another, a pack retired and installed again.
+// Each test holds one answer in the middleware while a newer truth is written,
+// then releases it: the older answer must not reverse the newer state.
+
+// A detail answer that comes back after a list retired its pack must not put
+// that pack's documents back. The retirement is the newer state, and the
+// documents of a pack the account has put away are neither drawn nor sendable.
+func TestAHeldDetailAnswerCannotReviveARetiredPack(t *testing.T) {
+	const id int64 = 5361600000000000021
+	const setID int64 = 121
+	var archived atomic.Bool
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 5, Title: "Cats", Count: 1, Archived: archived.Load()},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				once.Do(func() { close(entered) })
+				<-release
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 5, Title: "Cats", Count: 1},
+					Documents: []tg.DocumentClass{stickerDocument(id, "image/webp")},
+				}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	ctx := t.Context()
+	if err := m.st.UpsertPeer(store.Peer{Key: "user:32", ID: 32, Kind: store.KindUser, AccessHash: 17}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The pack's documents are requested, and the answer is held.
+	errc := make(chan error, 1)
+	go func() {
+		_, err := m.Stickers(ctx, setID)
+		errc <- err
+	}()
+	<-entered
+	// The account archives the pack while the answer is in flight, and the list
+	// that says so is written.
+	archived.Store(true)
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-errc; err == nil {
+		t.Fatal("a held detail answer for a retired pack was accepted")
+	}
+	if _, ok := m.stickerByID(id); ok {
+		t.Fatal("a held detail answer put a retired pack's document back in the core")
+	}
+	if _, err := m.SendSticker(ctx, "user:32", id, false); !errors.Is(err, ErrStickerNotLoaded) {
+		t.Fatalf("err = %v; want ErrStickerNotLoaded: the pack is retired, so its document is not sendable", err)
+	}
+}
+
+// Two lists can be in flight at once. The one admitted first can answer last,
+// and it then describes an older account: writing it would put back a pack the
+// newer list dropped. The older caller still gets the answer it asked for.
+func TestAHeldOlderListDoesNotUndoANewerOne(t *testing.T) {
+	const dropped, kept int64 = 131, 132
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			if _, ok := in.(*tg.MessagesGetAllStickersRequest); !ok {
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: dropped, AccessHash: 1, Title: "Before", Count: 2},
+				}}
+				return nil
+			}
+			out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+				{ID: kept, AccessHash: 2, Title: "After", Count: 1},
+			}}
+			return nil
+		}
+	})
+	m := stickerTestManager(t, mock)
+	ctx := t.Context()
+
+	type answer struct {
+		packs []StickerPack
+		err   error
+	}
+	first := make(chan answer, 1)
+	go func() {
+		packs, err := m.StickerPacks(ctx)
+		first <- answer{packs, err}
+	}()
+	<-entered
+	// The newer list answers and is written while the older one is held.
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	got := <-first
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if len(got.packs) != 1 || got.packs[0].Title != "Before" {
+		t.Fatalf("the older list answered %+v; its own caller still gets what it asked for", got.packs)
+	}
+	m.stickerMu.Lock()
+	defer m.stickerMu.Unlock()
+	if _, back := m.stickerPacks[dropped]; back {
+		t.Fatal("a held older list put back the pack the newer list dropped")
+	}
+	if hash, ok := m.stickerPacks[kept]; !ok || hash != 2 {
+		t.Fatalf("pack %d access hash = %d (found %v); want the newer list's 2", kept, hash, ok)
+	}
+}
+
+// A pack can be retired and installed again while a detail answer for it is in
+// flight. The answer then describes the pack as it was before both moves, so it
+// is not evidence about the pack that is installed now - even though the pack is
+// eligible again under the same access hash.
+func TestAHeldDetailCannotWriteAfterItsPackIsRetiredAndReinstalled(t *testing.T) {
+	const oldDoc, newDoc int64 = 5361600000000000031, 5361600000000000032
+	const setID int64 = 141
+	var archived atomic.Bool
+	var details atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 6, Title: "Cats", Count: 1, Archived: archived.Load()},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				if details.Add(1) == 1 {
+					close(entered)
+					<-release
+					out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+						Set:       tg.StickerSet{ID: setID, AccessHash: 6, Title: "Cats", Count: 1},
+						Documents: []tg.DocumentClass{stickerDocument(oldDoc, "image/webp")},
+					}
+					return nil
+				}
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 6, Title: "Cats", Count: 1},
+					Documents: []tg.DocumentClass{stickerDocument(newDoc, "image/webp")},
+				}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	ctx := t.Context()
+	if err := m.st.UpsertPeer(store.Peer{Key: "user:32", ID: 32, Kind: store.KindUser, AccessHash: 17}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	go func() {
+		_, err := m.Stickers(ctx, setID)
+		errc <- err
+	}()
+	<-entered
+	// The pack is put away and installed again, and the access hash does not
+	// move: only the two lists say the pack is a different one now.
+	archived.Store(true)
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	archived.Store(false)
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-errc; err == nil {
+		t.Fatal("a detail answer admitted before its pack was retired and reinstalled was accepted")
+	}
+	if _, ok := m.stickerByID(oldDoc); ok {
+		t.Fatal("a held detail answer cached a document from before the pack was reinstalled")
+	}
+	if _, err := m.SendSticker(ctx, "user:32", oldDoc, false); !errors.Is(err, ErrStickerNotLoaded) {
+		t.Fatalf("err = %v; want ErrStickerNotLoaded: that document is not in the pack any more", err)
+	}
+	// The pack itself is still listable, and it answers with what it holds now.
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		t.Fatalf("the reinstalled pack could not be listed: %v", err)
+	}
+	if _, ok := m.stickerByID(newDoc); !ok {
+		t.Fatal("the reinstalled pack's own document is not in the core")
+	}
+}
+
+// A complete detail answer is the whole truth about its pack, so a document it
+// leaves out was removed from the pack and must leave the core with it.
+// Otherwise the picker draws, and a send can reach, a sticker the pack no
+// longer holds. An answer this process cannot read whole removes nothing, and
+// no other pack is touched either way.
+func TestACompleteDetailAnswerDropsTheDocumentsItOmits(t *testing.T) {
+	const keptDoc, droppedDoc, otherDoc int64 = 5361600000000000041, 5361600000000000042, 5361600000000000043
+	const setID, otherSet int64 = 151, 152
+	docs := []tg.DocumentClass{stickerDocument(droppedDoc, "image/webp"), stickerDocument(keptDoc, "image/webp")}
+	count := 2
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch req := in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 8, Title: "Cats", Count: 2},
+					{ID: otherSet, AccessHash: 9, Title: "Dogs", Count: 1},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				set, ok := req.Stickerset.(*tg.InputStickerSetID)
+				if !ok {
+					return fmt.Errorf("asked for %#v", req.Stickerset)
+				}
+				if set.ID == otherSet {
+					out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+						Set:       tg.StickerSet{ID: otherSet, AccessHash: 9, Title: "Dogs", Count: 1},
+						Documents: []tg.DocumentClass{stickerDocument(otherDoc, "image/webp")},
+					}
+					return nil
+				}
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 8, Title: "Cats", Count: count},
+					Documents: docs,
+				}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	ctx := t.Context()
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{setID, otherSet} {
+		if _, err := m.Stickers(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []int64{droppedDoc, keptDoc, otherDoc} {
+		if _, ok := m.stickerByID(id); !ok {
+			t.Fatalf("document %d is not in the core after its pack was listed", id)
+		}
+	}
+
+	// An answer carrying an entry that is not a document cannot be read whole,
+	// so it is not evidence that anything was removed.
+	docs = []tg.DocumentClass{stickerDocument(keptDoc, "image/webp"), &tg.DocumentEmpty{ID: droppedDoc}}
+	count = 2
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.stickerByID(droppedDoc); !ok {
+		t.Fatal("an incomplete answer removed a document from the core")
+	}
+
+	// The pack really does lose the document, and a complete answer says so.
+	docs = []tg.DocumentClass{stickerDocument(keptDoc, "image/webp")}
+	count = 1
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.stickerByID(droppedDoc); ok {
+		t.Fatal("a complete answer that omitted a document left it in the core")
+	}
+	if _, ok := m.stickerByID(keptDoc); !ok {
+		t.Fatal("the answer's own document is not in the core")
+	}
+	if _, ok := m.stickerByID(otherDoc); !ok {
+		t.Fatal("replacing one pack's documents dropped another pack's")
+	}
+	if owner := m.stickerSet[otherDoc]; owner != otherSet {
+		t.Fatalf("document %d belongs to pack %d; want %d", otherDoc, owner, otherSet)
 	}
 }

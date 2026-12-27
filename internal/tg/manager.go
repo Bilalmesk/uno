@@ -235,6 +235,18 @@ type Manager struct {
 	stickers     map[int64]MediaInfo
 	stickerSet   map[int64]int64
 	stickerPacks map[int64]int64
+	// stickerSeq numbers the pack listings in the order they were admitted,
+	// and stickerApplied is the newest one whose answer has been written. An
+	// answer that comes back after a newer list has already been written is
+	// stale: writing it would put back a pack that newer list dropped.
+	stickerSeq     uint64
+	stickerApplied uint64
+	// stickerGenSeq numbers the eligibility changes, and stickerGen holds the
+	// number a pack last moved at. A detail answer carries the number its pack
+	// had when the request was made, so an answer that was held while the pack
+	// was retired - or retired and installed again - cannot write afterwards.
+	stickerGenSeq uint64
+	stickerGen    map[int64]uint64
 
 	// synthMu guards synth, which maps a random id to the local message
 	// standing in for it until Telegram's copy arrives.

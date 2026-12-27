@@ -94,6 +94,13 @@ func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 	if client == nil {
 		return nil, ErrUploadOffline
 	}
+	// The listing takes a ticket when it starts, and only the newest ticket is
+	// written: two lists can be in flight at once (the picker refreshing while a
+	// page loads a pack), and the slower answer is the older truth.
+	m.stickerMu.Lock()
+	m.stickerSeq++
+	seq := m.stickerSeq
+	m.stickerMu.Unlock()
 	res, err := client.API().MessagesGetAllStickers(ctx, 0)
 	if err != nil {
 		return nil, humanError(err)
@@ -127,6 +134,14 @@ func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 		out = append(out, StickerPack{ID: s.ID, Title: s.Title, Count: s.Count})
 	}
 	m.stickerMu.Lock()
+	if seq < m.stickerApplied {
+		// A newer list answered first and has already been written. This answer
+		// describes an older state of the account, so its caller still gets it
+		// but the core keeps what the newer list said.
+		m.stickerMu.Unlock()
+		return out, nil
+	}
+	m.stickerApplied = seq
 	// A successful list is the whole truth about what is installed, so it
 	// replaces the map rather than adding to it - and the documents of a pack
 	// that is no longer in it are retired with it. Otherwise a pack archived
@@ -135,6 +150,14 @@ func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 		if _, still := eligible[setID]; !still {
 			m.retireStickerPack(setID)
 		}
+	}
+	// A pack that is new to the map, or whose access hash moved, is a different
+	// pack from the one an in-flight detail request asked about.
+	for setID, hash := range eligible {
+		if old, was := m.stickerPacks[setID]; was && old == hash {
+			continue
+		}
+		m.bumpStickerGen(setID)
 	}
 	m.stickerPacks = eligible
 	m.stickerMu.Unlock()
@@ -151,6 +174,18 @@ func (m *Manager) retireStickerPack(setID int64) {
 		delete(m.stickerSet, docID)
 		delete(m.stickers, docID)
 	}
+	m.bumpStickerGen(setID)
+}
+
+// bumpStickerGen records that a pack's eligibility moved, so a detail answer
+// admitted before the move is refused when it comes back. The caller holds
+// stickerMu.
+func (m *Manager) bumpStickerGen(setID int64) {
+	if m.stickerGen == nil {
+		m.stickerGen = make(map[int64]uint64, 4)
+	}
+	m.stickerGenSeq++
+	m.stickerGen[setID] = m.stickerGenSeq
 }
 
 // Stickers loads one pack's documents and remembers them, so a preview and a
@@ -160,8 +195,14 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	if setID <= 0 {
 		return nil, errors.New("no sticker pack was named")
 	}
+	// The request is admitted with the pack's access hash and its eligibility
+	// number. Both are checked again under stickerMu just before anything is
+	// written, because an answer can come back after a list retired this pack,
+	// or retired it and installed it again: the documents of the pack that was
+	// asked for are then not the documents of the pack that is installed now.
 	m.stickerMu.Lock()
 	hash, known := m.stickerPacks[setID]
+	gen := m.stickerGen[setID]
 	m.stickerMu.Unlock()
 	if !known {
 		// A page open before the core restarted names a pack this process has
@@ -171,6 +212,7 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 		}
 		m.stickerMu.Lock()
 		hash, known = m.stickerPacks[setID]
+		gen = m.stickerGen[setID]
 		m.stickerMu.Unlock()
 		if !known {
 			return nil, errors.New("that sticker pack is not installed")
@@ -192,8 +234,19 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 		return nil, fmt.Errorf("Telegram answered the sticker pack with %T", res)
 	}
 	// The answer has to be the pack that was asked for, and it has to still be
-	// one: a pack archived, turned into a custom-emoji set or dropped between
-	// the list and this call is not something to draw or send from.
+	// the one this request was admitted for: a pack a list retired, or retired
+	// and installed again, while this answer was in flight is not the pack the
+	// documents belong to, and writing them would reverse the newer state.
+	m.stickerMu.Lock()
+	current, still := m.stickerPacks[setID]
+	if !still || current != hash || m.stickerGen[setID] != gen {
+		m.stickerMu.Unlock()
+		return nil, fmt.Errorf("pack %d changed while its stickers were loading, open it again", setID)
+	}
+	m.stickerMu.Unlock()
+	// The answer also has to be a sticker pack at all: one archived, turned into
+	// a custom-emoji set or dropped between the list and this call is not
+	// something to draw or send from.
 	if set.Set.ID != setID || set.Set.Archived || set.Set.Emojis || set.Set.Masks {
 		m.stickerMu.Lock()
 		m.retireStickerPack(setID)
@@ -203,14 +256,23 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	}
 	out := make([]MediaInfo, 0, len(set.Documents))
 	resolved := make(map[int64]MediaInfo, len(set.Documents))
+	complete := len(set.Documents) > 0
 	for _, d := range set.Documents {
 		doc, ok := d.(*tg.Document)
 		if !ok || doc == nil || doc.ID == 0 {
+			// An entry that is not a document (Telegram answers documentEmpty
+			// for a document it no longer holds) makes the answer one this
+			// process cannot read whole, so it may not be used to remove
+			// anything.
+			complete = false
 			continue
 		}
 		info := stickerInfo(doc)
 		resolved[doc.ID] = info
 		out = append(out, info)
+	}
+	if len(resolved) != len(set.Documents) || (set.Set.Count > 0 && len(resolved) != set.Set.Count) {
+		complete = false
 	}
 	m.stickerMu.Lock()
 	if m.stickers == nil {
@@ -222,6 +284,22 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	if len(m.stickers)+len(resolved) > stickerCacheLimit {
 		m.stickers = make(map[int64]MediaInfo, len(resolved))
 		m.stickerSet = make(map[int64]int64, len(resolved))
+	}
+	if complete {
+		// A complete answer is the whole truth about this pack, so the pack's
+		// documents become exactly these: one the answer leaves out was removed
+		// from the pack, and keeping it would draw and send a sticker the pack
+		// no longer holds. Other packs are untouched.
+		for docID, owner := range m.stickerSet {
+			if owner != setID {
+				continue
+			}
+			if _, kept := resolved[docID]; kept {
+				continue
+			}
+			delete(m.stickerSet, docID)
+			delete(m.stickers, docID)
+		}
 	}
 	for id, info := range resolved {
 		m.stickers[id] = info

@@ -556,6 +556,9 @@ const AR = {
   'Could not count the cached media.': 'تعذّر عدّ الوسائط المخزّنة.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Message effect': 'تأثير الرسالة',
+  'Remove the effect': 'إزالة التأثير',
+  'Effect': 'تأثير',
   'Reset appearance': 'إعادة ضبط المظهر',
   'Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.': 'استعد السمة الافتراضية ونص الرسائل وشكل الفقاعات وعرض الشريط الجانبي لهذا الملف الشخصي. تبقى إعدادات الخصوصية والتعديلات المحفوظة والمحادثات كما هي.',
   'Reset the appearance of this profile to its defaults?': 'هل تريد إعادة مظهر هذا الملف الشخصي إلى الإعدادات الافتراضية؟',
@@ -23103,6 +23106,11 @@ function bindApp() {
         closeStickers(true);
         return;
       }
+      if (!$('#effect-pop').hidden) {
+        e.preventDefault();
+        closeEffect(true);
+        return;
+      }
       if (state.editing) cancelEdit();
       closeOverlays();
     }
@@ -23492,9 +23500,6 @@ Object.assign(AR, {
 	'Test address': 'اختبار العنوان',
 	'Client identity': 'هوية العميل',
 	'Connection proxy': 'وكيل الاتصال',
-	'Message effect': 'تأثير الرسالة',
-	'Remove the effect': 'إزالة التأثير',
-	'Effect': 'تأثير',
 	'Android client': 'عميل أندرويد',
 	'Uno': 'Uno',
 	'Direct': 'مباشر',

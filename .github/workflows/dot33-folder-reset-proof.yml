@@ -1,0 +1,53 @@
+name: Dot33 combined folder and reset proof
+on:
+  push:
+    branches: [dot33/proof-folder-reset-combined-20261227]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Setup isolated fixtures
+        run: |
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check web/static/app.js
+          node test/ui/arabic-strings.js
+          for port in 8901 8960 8961; do
+            UNO_UI_FIXTURE_READY=/tmp/uno-ready-$port python3 test/ui/stub.py $port app >/tmp/uno-http-$port.log 2>&1 &
+          done
+          for i in $(seq 1 50); do
+            test -s /tmp/uno-ready-8901 && test -s /tmp/uno-ready-8960 && test -s /tmp/uno-ready-8961 && break
+            sleep .1
+          done
+          test -s /tmp/uno-ready-8901 && test -s /tmp/uno-ready-8960 && test -s /tmp/uno-ready-8961
+      - name: Baseline actual Chromium
+        run: |
+          git fetch --no-tags --depth=1 origin 7af351ab4fb7b72fed401da0bc7cafa0ff9d6b24
+          git restore --source=7af351ab4fb7b72fed401da0bc7cafa0ff9d6b24 -- web/static/index.html web/static/app.js web/static/app.css
+          if node test/ui/folder-position.js http://127.0.0.1:8901/ >/tmp/baseline-folder.log 2>&1; then cat /tmp/baseline-folder.log; exit 1; fi
+          cat /tmp/baseline-folder.log
+          grep -q 'layout control exists and receives focus' /tmp/baseline-folder.log
+          node test/ui/reset-proxy-isolation.js http://127.0.0.1:8960/ --expect-baseline
+          git restore --source=HEAD -- web/static/index.html web/static/app.js web/static/app.css
+      - name: Combined candidate actual Chromium
+        run: |
+          node test/ui/folder-position.js http://127.0.0.1:8901/
+          node test/ui/reset-proxy-isolation.js http://127.0.0.1:8960/
+      - name: Adjacent folder, reset and proxy controls
+        run: |
+          node test/ui/folder-context-menu.js http://127.0.0.1:8901/
+          node test/ui/folder-presentation.js http://127.0.0.1:8901/
+          node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
+          node test/ui/folder-count.js http://127.0.0.1:8901/
+          node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
+          node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
+          node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
+          node test/ui/proxy-settings.js http://127.0.0.1:8961/#peer=user:1
+      - name: Retained canonical waiting-contrast
+        run: node test/ui/waiting-contrast.js http://127.0.0.1:8901/#peer=user:1

@@ -240,6 +240,7 @@ run node test/ui/folder-presentation.js http://127.0.0.1:8901/
 run node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
 run node test/ui/folder-count.js http://127.0.0.1:8901/
 run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
+run node test/ui/folder-position.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
 # Every marker on the message list and its rows must match what is on screen: the
@@ -733,6 +734,7 @@ run node test/ui/mixed-direction.js
 run node test/ui/chat-row-legibility.js
 # Reset settings puts the preferences back and leaves the chats, files and sign-in alone.
 start_fixture 8960 || exit 1
+run node test/ui/reset-proxy-isolation.js http://127.0.0.1:8960/
 run node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 

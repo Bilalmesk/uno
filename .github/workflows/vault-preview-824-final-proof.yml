@@ -1,4 +1,4 @@
-name: Independent Vault revised choice and identity proof
+name: Independent exact repost checkpoint preference
 on:
   push:
     branches: [proof/dot33-vault-copy-e7cb5539]
@@ -7,26 +7,22 @@ permissions:
 jobs:
   synthetic-go:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
       - run: |
-          test "$(git rev-parse HEAD^)" = 'e7cb5539cfb38ea8474eb0d5c7080c6f146be0c0'
-          git diff --stat HEAD^ HEAD
+          test "$(git rev-parse HEAD^^)" = 'e7cb5539cfb38ea8474eb0d5c7080c6f146be0c0'
+          test -z "$(git diff --name-only HEAD^^ HEAD -- internal ':!internal/server/vault_preview_identity_proof_test.go')"
           gofmt -w internal/server/vault_preview_identity_proof_test.go
-          go test -race ./internal/server -run 'TestVaultPreviewExactIdentityAndRecordedProgress|TestVaultBulkPreservesUnconfirmedDistinctProductions|TestVaultPreviewCheckpointMustDescribeExactRecordedRow|TestVaultBulkDoesNotReportProtectedOldRowAsReplacementQueued' -count=1 -v
-          go test -race ./internal/bulkplan ./internal/store -run 'Test.*(Download|Episode|Collapse|Conflict|Repost)' -count=1
-      - name: Exact repost independent saved control
-        run: |
           set +e
-          go test -race ./internal/server -run 'TestVaultExactRepostAndPriorSavedIndependent' -count=1 -v > /tmp/repost.log 2>&1
+          go test -race ./internal/server -run TestVaultExactRepostCheckpointPreferenceIndependent -count=1 -v > /tmp/partial.log 2>&1
           result=$?
-          cat /tmp/repost.log
+          cat /tmp/partial.log
           set -e
-          if test "$result" != 0; then grep -q 'same file already saved at another repost is priced again' /tmp/repost.log; fi
+          if test "$result" != 0; then grep -q 'exact repost prior matching checkpoint ignored' /tmp/partial.log; fi

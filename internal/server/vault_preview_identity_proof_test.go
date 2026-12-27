@@ -216,3 +216,25 @@ func TestVaultExactRepostAndPriorSavedIndependent(t *testing.T) {
   })
  }
 }
+
+func TestVaultExactRepostCheckpointPreferenceIndependent(t *testing.T) {
+ for _,claimMsg:=range []int{12,13}{
+  t.Run(fmt.Sprint(claimMsg),func(t *testing.T){
+   dir:=t.TempDir();st,err:=store.Open(filepath.Join(dir,"vault.sqlite"));if err!=nil{t.Fatal(err)};defer st.Close()
+   const size=int64(2*download.PartSize)
+   const prefix=int64(download.PartSize)
+   for _,id:=range []int{12,13}{if err=st.PutVaultItem(store.VaultItem{PeerKey:"channel:5",MsgID:id,SeriesKey:"same-title",Title:"Same Title",Season:1,Episode:1,Quality:"576p",FileID:100,Size:size});err!=nil{t.Fatal(err)}}
+   path:=filepath.Join(dir,"fixture.part");data:=bytes.Repeat([]byte{0x7a},download.PartSize);if err=os.WriteFile(path,data,0o600);err!=nil{t.Fatal(err)}
+   id,err:=st.EnqueueDownload(store.Download{MediaID:MediaID("channel:5",claimMsg),PeerKey:"channel:5",MsgID:claimMsg,Variant:"576p",FileID:100,Size:size,Path:path});if err!=nil{t.Fatal(err)}
+   claim,ok,err:=st.ClaimNextDownload(1);if err!=nil||!ok||claim.ID!=id{t.Fatalf("claim %+v %t %v",claim,ok,err)}
+   digest:=sha256.Sum256(data);if err=st.SaveDownloadCheckpoint(claim,store.DownloadCheckpoint{DocumentID:100,Size:size,PartSize:download.PartSize,Prefix:prefix,Digest:digest[:]});err!=nil{t.Fatal(err)}
+   before,err:=st.Downloads();if err!=nil{t.Fatal(err)}
+   s:=&Server{st:st,dir:dir};w:=httptest.NewRecorder();s.handleVaultBulk(w,httptest.NewRequest(http.MethodGet,"/api/vault/bulk?peer=channel:5&series=same-title&season=1&quality=576p",nil))
+   var p struct{Episodes []bulkplan.Line;Bytes int64;Duplicates int;ToQueue int `json:"to_queue"`};if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&p)!=nil||len(p.Episodes)!=1||p.Duplicates!=1{t.Fatalf("GET %d %s",w.Code,w.Body.String())}
+   after,err:=st.Downloads();if err!=nil||!reflect.DeepEqual(before,after){t.Fatal("queue changed")}
+   got,err:=os.ReadFile(path);if err!=nil||!bytes.Equal(got,data){t.Fatal("fixture changed")}
+   t.Logf("exact repost matching checkpoint msg=%d, GET %s; original bytes/queue unchanged",claimMsg,w.Body.String())
+   if p.Bytes!=size-prefix||!p.Episodes[0].Partial||p.Episodes[0].Done!=prefix||p.Episodes[0].MsgID!=claimMsg {t.Fatal("exact repost prior matching checkpoint ignored")}
+  })
+ }
+}

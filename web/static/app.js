@@ -556,6 +556,9 @@ const AR = {
   'Could not count the cached media.': 'تعذّر عدّ الوسائط المخزّنة.',
   'Exact read time': 'وقت القراءة الدقيق',
   'Telegram account setting. Apply your Last Seen rules to exact read times in private chats. Read receipts and typing are unchanged.': 'إعداد في حساب تيليجرام. يطبّق قواعد آخر ظهور على أوقات القراءة الدقيقة في المحادثات الخاصة. إشعارات القراءة والكتابة لا تتغيّر.',
+  'Message effect': 'تأثير الرسالة',
+  'Remove the effect': 'إزالة التأثير',
+  'Effect': 'تأثير',
   'Reset appearance': 'إعادة ضبط المظهر',
   'Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.': 'استعد السمة الافتراضية ونص الرسائل وشكل الفقاعات وعرض الشريط الجانبي لهذا الملف الشخصي. تبقى إعدادات الخصوصية والتعديلات المحفوظة والمحادثات كما هي.',
   'Reset the appearance of this profile to its defaults?': 'هل تريد إعادة مظهر هذا الملف الشخصي إلى الإعدادات الافتراضية؟',
@@ -613,9 +616,9 @@ const AR = {
   'copies': 'نسخ', 'copy': 'نسخة',
   'Matched': 'مطابَق',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
-  'to choose': 'لاختيارك',
+  'to choose': 'بانتظار اختيارك', 'missing': 'مفقودة',
   'Reading the season…': 'جارٍ قراءة الموسم…',
-  'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
+  'to download': 'للتنزيل', 'already saved': 'محفوظة مسبقًا',
   'not available': 'غير متاحة', 'Missing': 'الناقص',
   'Queue them': 'أضفها إلى قائمة التنزيل', 'queued': 'في قائمة التنزيل',
   'could not be queued': 'تعذّرت إضافتها',
@@ -1342,6 +1345,31 @@ function bytes(n) {
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 
+// A wait is a shape, not a sentence. A waiting sentence reads as a web page,
+// which is the thing the app is built away from; a dim bar in the space the
+// answer will fill says the same thing without words. The label stays for
+// screen readers, which have no shape to read.
+const WAITING_SHAPE = '<span class="waiting-shape"></span>';
+
+function setWaiting(el, label) {
+  if (!el) return;
+  el.innerHTML = WAITING_SHAPE;
+  // The role and the name belong to the shape, not to the box around it. On the
+  // box they outlive the wait: the failure that replaces the shape with its own
+  // sentence would leave a status named "Loading ..." over a picture that has
+  // already failed, which is what a screen reader would read out.
+  el.removeAttribute('role');
+  el.removeAttribute('aria-label');
+  const shape = el.firstElementChild;
+  if (!shape) return;
+  shape.setAttribute('role', 'status');
+  if (label) shape.setAttribute('aria-label', label);
+}
+
+function waitingMarkup(label) {
+  return `<span class="waiting-shape" role="status" aria-label="${esc(label || '')}"></span>`;
+}
+
 const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
@@ -1476,6 +1504,80 @@ function avatarHTML(key, title, cls = '') {
 const mediaCache = new Map();
 const mediaQueue = [];
 let mediaRequests = 0;
+// Each inline animation URL belongs to its cache entry and its attached
+// players. Normal row removal visits only the removed subtree, not all
+// cached or mounted animations. A retired session invalidates every owner.
+let inlineAnimationGeneration = 0;
+const animationEntries = new Set();
+const animationOwnerEntry = new WeakMap();
+let animationObserverBound = false;
+const animationRemovalObserver = new MutationObserver(records => {
+  for (const record of records) for (const node of record.removedNodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.matches('video[data-media]') && !node.isConnected) releaseAnimationOwner(node);
+    for (const video of node.querySelectorAll('video[data-media]')) {
+      if (!video.isConnected) releaseAnimationOwner(video);
+    }
+  }
+});
+function animationSessionCurrent(entry) {
+  return !entry.animationRetired && entry.animationGeneration === inlineAnimationGeneration &&
+    entry.animationAccount === signedInAccount() && entry.animationScope === chatMenuScope();
+}
+function animationHasOwner(entry) {
+  return animationSessionCurrent(entry) && [...entry.animationOwners.values()].some(current => current());
+}
+function finishAnimationEntry(entry) {
+  if (!entry.animationOwners || mediaCache.get(entry.key) === entry || entry.animationOwners.size) return;
+  if (entry.blobURL) { URL.revokeObjectURL(entry.blobURL); entry.blobURL = ''; }
+  if (entry.until || entry.animationRetired) animationEntries.delete(entry);
+}
+function evictMediaEntry(key, entry) {
+  if (mediaCache.get(key) === entry) mediaCache.delete(key);
+  finishAnimationEntry(entry);
+}
+function releaseAnimationOwner(video) {
+  const entry = animationOwnerEntry.get(video);
+  if (!entry) return;
+  animationOwnerEntry.delete(video);
+  entry.animationOwners.delete(video);
+  if (entry.blobURL && video.getAttribute('src') === entry.blobURL) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  finishAnimationEntry(entry);
+}
+function trackAnimationOwner(entry, animation) {
+  if (animationOwnerEntry.get(animation.video) !== entry) releaseAnimationOwner(animation.video);
+  animationOwnerEntry.set(animation.video, entry);
+  entry.animationOwners.set(animation.video, animation.current);
+  animationEntries.add(entry);
+  if (!animationObserverBound) {
+    animationObserverBound = true;
+    animationRemovalObserver.observe($('#messages'), {childList:true,subtree:true});
+  }
+}
+function retireInlineAnimationMedia() {
+  ++inlineAnimationGeneration;
+  animChoices.clear();
+  // A ready-to-ready state switch can leave old rows mounted until refreshed.
+  // They must not become eligible to fetch or paint the new account's bytes.
+  for (const card of $$('#messages .inline-anim')) {
+    card.dataset.animationRetired = '1';
+    const bar = $('.inline-anim-controls', card);
+    if (bar) bar.hidden = true;
+  }
+  for (const entry of animationEntries) {
+    entry.animationRetired = true;
+    evictMediaEntry(entry.key, entry);
+    for (const video of entry.animationOwners.keys()) {
+      video.hidden = true;
+      releaseAnimationOwner(video);
+    }
+    finishAnimationEntry(entry);
+  }
+}
 // Longer than the core's own 120 seconds, so a real 404 wins the race and a slow
 // download on a bad connection still finishes. This is the backstop for a reply
 // that never comes at all, not a download timeout.
@@ -1490,8 +1592,9 @@ const MEDIA_DECODE_MS = Number(globalThis.__unoMediaDecodeMs) > 0 ? Number(globa
 function drainMediaQueue() {
   while (mediaRequests < 2 && mediaQueue.length) {
     const { path, key, entry, resolve } = mediaQueue.shift();
-    if (entry.startAllowed && !entry.startAllowed()) {
-      if (mediaCache.get(key) === entry) mediaCache.delete(key);
+    if (entry.animationOwners ? (accountView.changing || !animationHasOwner(entry)) : (entry.startAllowed && !entry.startAllowed())) {
+      entry.until = Date.now();
+      evictMediaEntry(key, entry);
       resolve('');
       continue;
     }
@@ -1500,6 +1603,7 @@ function drainMediaQueue() {
     (async () => {
       const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
       if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';
+      if (entry.animationOwners && !animationHasOwner(entry)) return '';
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
       // A gif and a video sticker arrive as video, so the queue hands back the
       // bytes for those as well. There is nothing to decode here: the element
@@ -1513,6 +1617,11 @@ function drainMediaQueue() {
         const binary = atob(reply.data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        if (entry.animationOwners) {
+          if (!animationHasOwner(entry)) return '';
+          entry.blobURL = URL.createObjectURL(new Blob([bytes], { type: mime }));
+          return entry.blobURL;
+        }
         return URL.createObjectURL(new Blob([bytes], { type: mime }));
       }
       const src = `data:${mime};base64,${reply.data}`;
@@ -1527,10 +1636,14 @@ function drainMediaQueue() {
       // Do not permanently cache a failure, but avoid hammering the pipe if
       // the same chat is redrawn. An explicit retry bypasses the cooldown.
       entry.until = src ? Infinity : Date.now() + 10000;
+      if (entry.animationOwners && (accountView.changing || !animationHasOwner(entry))) {
+        evictMediaEntry(key, entry);
+        src = '';
+      }
       resolve(src);
       for (const [key, candidate] of mediaCache) {
         if (mediaCache.size <= 48) break;
-        if (candidate.until) mediaCache.delete(key);
+        if (candidate.until) evictMediaEntry(key, candidate);
       }
     }).finally(() => {
       mediaRequests--;
@@ -1539,14 +1652,23 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null, scope = '') {
-  const key = scope ? `${scope}\n${path}` : path;
+function mediaSrc(path, retry = false, startAllowed = null, scope = '', animation = null) {
+  const key = animation ? `animation:${animation.generation}:${scope}:${animation.account}\n${path}` : scope ? `${scope}\n${path}` : path;
   const old = mediaCache.get(key);
-  if (old && (!old.startAllowed || old.startAllowed()) &&
+  if (old && (old.animationOwners ? animationSessionCurrent(old) : (!old.startAllowed || old.startAllowed())) &&
       (!old.until || old.until === Infinity || (!retry && old.until > Date.now()))) {
+    if (animation) trackAnimationOwner(old, animation);
     return old.promise;
   }
-  const entry = { until: 0, startAllowed, scope };
+  if (old) evictMediaEntry(key, old);
+  const entry = { until: 0, startAllowed, scope, key };
+  if (animation) {
+    entry.animationOwners = new Map();
+    entry.animationGeneration = animation.generation;
+    entry.animationAccount = animation.account;
+    entry.animationScope = scope;
+    trackAnimationOwner(entry, animation);
+  }
   entry.promise = new Promise((resolve) => {
     if (retry) mediaQueue.unshift({ path, key, entry, resolve });
     else mediaQueue.push({ path, key, entry, resolve });
@@ -1570,21 +1692,28 @@ async function showInlineImage(card, retry = false) {
     return;
   }
   const photo = card.classList.contains('shot');
-  const scope = photo ? chatMenuScope() : '';
-  const current = () => card.isConnected && (!photo ||
+  const video = $('video[data-media]', card);
+  const scope = photo || video ? chatMenuScope() : '';
+  const account = signedInAccount();
+  const generation = inlineAnimationGeneration;
+  const animationCurrent = () => card.isConnected && video?.isConnected &&
+    !card.dataset.animationRetired && scope && account && scope === chatMenuScope() &&
+    account === signedInAccount() && generation === inlineAnimationGeneration;
+  const current = () => video ? animationCurrent() : card.isConnected && (!photo ||
     (scope && !accountView.changing && scope === chatMenuScope()));
-  if (!current()) return;
+  if (!current() || (video && accountView.changing)) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
   const status = $('.inline-preview-status', card);
   const button = $('[data-retry-media]', card);
-  if (status) status.textContent = t('Loading preview…');
+  setWaiting(status, t('Loading preview…'));
   if (button) button.hidden = true;
-  const video = $('video[data-media]', card);
   const media = video || image;
-  const src = await mediaSrc(media.dataset.media, retry, photo ? current : null, scope);
+  const animation = video ? { video, current: animationCurrent, account, generation } : null;
+  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
   if (!current()) return;
-  if (!src) {
+  if (!src || (video && accountView.changing)) {
+    if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
     if (status) status.textContent = t('Preview unavailable');
     if (button) button.hidden = false;
@@ -1634,7 +1763,15 @@ function animControls(card, video) {
     if (remembered.rate) video.playbackRate = remembered.rate;
     if (remembered.paused) video.pause?.();
   }
-  const remember = () => animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  const generation = inlineAnimationGeneration;
+  const remember = () => {
+    // Releasing a detached player pauses it and resets the element's rate.
+    // Those teardown events are not a reader choice, nor can a retired
+    // session seed preferences into a fresh same-ID session.
+    if (!card.isConnected || !video.isConnected || card.dataset.animationRetired ||
+        generation !== inlineAnimationGeneration || !animationOwnerEntry.has(video)) return;
+    animChoices.set(key, { paused: video.paused, rate: video.playbackRate });
+  };
   const paint = () => {
     const paused = video.paused;
     if (toggle) {
@@ -5584,7 +5721,7 @@ async function refreshScheduled(view) {
   list.replaceChildren();
   list.hidden = true;
   button.setAttribute('aria-disabled', 'true');
-  status.textContent = t('Loading scheduled messages…');
+  setWaiting(status, t('Loading scheduled messages…'));
   const request = view.request = new AbortController();
   try {
     const data = await withTimeout(api('/api/scheduled?peer=' + encodeURIComponent(view.target.peer),
@@ -5700,7 +5837,7 @@ async function refreshMembers(view) {
   list.hidden = true;
   count.textContent = '';
   button.setAttribute('aria-disabled', 'true');
-  status.textContent = t('Loading members…');
+  setWaiting(status, t('Loading members…'));
   const request = view.request = new AbortController();
   try {
     const data = await withTimeout(api('/api/members?peer=' + encodeURIComponent(view.target.peer),
@@ -5819,7 +5956,7 @@ async function refreshJoinRequests(view) {
   list.hidden = true;
   count.textContent = '';
   button.setAttribute('aria-disabled', 'true');
-  status.textContent = t('Loading join requests…');
+  setWaiting(status, t('Loading join requests…'));
   const request = view.request = new AbortController();
   try {
     const data = await withTimeout(api('/api/join-requests?peer=' + encodeURIComponent(view.target.peer) +
@@ -6829,7 +6966,7 @@ async function openStickerSet(id) {
   paintStickerPacks();
   stickerStatus('');
   const body = $('#sticker-body');
-  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  setWaiting(body, t('Loading stickers…'));
   let docs = [];
   try {
     const reply = await api(`/api/sticker-set?set=${id}`);
@@ -6848,7 +6985,7 @@ async function openStickers() {
   const current = beginStickerLoad();
   stickerStatus('');
   const body = $('#sticker-body');
-  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  setWaiting(body, t('Loading stickers…'));
   try {
     const reply = await api('/api/stickers');
     if (!current()) return;
@@ -7594,7 +7731,7 @@ function bindProfileGiftPreview(panel, owner) {
     const status = $('.profile-gifts-status', panel);
     const list = $('.profile-gifts-list', panel);
     const failed = 'Profile gifts could not be loaded. Reopen this profile to try again.';
-    status.textContent = t('Loading profile gifts…');
+    setWaiting(status, t('Loading profile gifts…'));
     try {
       const data = await withTimeout(api('/api/peer-profile/gifts?peer=' + encodeURIComponent(target.peer),
         {cache: 'no-store'}), 8500);
@@ -9649,7 +9786,7 @@ function inlineImage(m, kind) {
     ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" />` : ''}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
-      <span class="inline-preview-status" role="status">${esc(missing ? t('This photo is not on this device.') : t('Loading preview…'))}</span>
+      <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
       <button type="button" data-retry-media${missing ? '' : ' hidden'}>${esc(t('Retry preview'))}</button>
     </div>
     ${photo ? `<span class="meta shot-time">${tickFor(m)}</span>` : ''}
@@ -10338,7 +10475,9 @@ function pagePreviewHTML(m) {
     // A preview Telegram is still generating is a loading state, not a
     // message that lost something: the real preview replaces it when it lands.
     // It carries no address yet, so there is nothing to press.
-    return { html: `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`, card: false };
+    // A preview Telegram is still making is a dim shape in the card, not the
+    // word "loading" in the middle of a conversation.
+    return { html: `<div class="page-preview page-pending"><span class="page-site">${waitingMarkup(t('Loading preview…'))}</span></div>`, card: false };
   }
   // The core sends the page's facts flat, the way it sends a photo's; a nested
   // shape is read too so a card is never empty because two halves of this
@@ -11986,16 +12125,18 @@ function renderMessages(forceFrom) {
     // chat is genuinely empty, and a failure that says what went wrong and
     // offers a retry. A bot link panel takes precedence over all three.
     const failed = state.chatEmpty === 'failed';
+    const waiting = !failed && state.historyBefore <= 0 && state.chatEmpty !== 'empty';
     const message = failed
       ? chatHistoryFailure()
       : state.historyBefore > 0 ? t('No messages in this part of the history.')
-        : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
+        : state.chatEmpty === 'empty' ? t('No messages here yet.') : '';
     // The reason is a sentence the reader can see, not a tooltip: a failure that
     // only explains itself on hover explains itself to nobody.
     const detail = failed && state.chatDetail
       ? `<span class="hit-empty-detail">${esc(state.chatDetail)}</span>` : '';
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
-    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${esc(message)}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
+    const body = waiting ? waitingMarkup(t('Loading…')) : esc(message);
+    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${body}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   translator?.retire?.(); retireMessageShot();
   box.innerHTML = olderHistoryControls() + html;
@@ -13014,7 +13155,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   if (focusLatestHistory) box.focus({ preventScroll: true });
   const loading = setTimeout(() => {
     if (current() && !box.childElementCount) {
-      box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Loading…'))}</div>`;
+      // A shape in the space the history will fill, not the word "loading"
+      // where the messages belong.
+      box.innerHTML = `<div class="hit-empty" role="status">${waitingMarkup(t('Loading…'))}</div>`;
       paintMessageListState();
     }
   }, 150);
@@ -16251,7 +16394,7 @@ async function loadMyProfile(target) {
   target.loading = true;
   const status = $('#my-profile-status');
   const retry = $('#my-profile-retry');
-  status.textContent = t('Loading your Telegram profile…');
+  setWaiting(status, t('Loading your Telegram profile…'));
   // Retry disappears during loading. Keep keyboard focus inside the dialog.
   if (document.activeElement === retry) status.focus();
   myProfilePaint(target);
@@ -17073,7 +17216,7 @@ async function renderAutoDownloadSettings(current) {
     });
   };
   live(false);
-  if (status) status.textContent = t('Loading the download rules…');
+  setWaiting(status, t('Loading the download rules…'));
   try {
     // A previous visit can have sent a write that has not committed yet.
     // Waiting before GET also preserves its queued explicit changes.
@@ -17300,7 +17443,7 @@ async function loadDownloadPreferences() {
   downloadPreferences.busy = true;
   paintDownloadPreferences();
   const status = $('#download-preferences-status');
-  status.textContent = t('Loading…');
+  setWaiting(status, t('Loading…'));
   try {
     // Its native route is read only after the user selects Downloads, not
     // while opening unrelated settings or preparing a support report.
@@ -18029,7 +18172,7 @@ async function renderEffectList() {
     paintEffectList();
     return;
   }
-  body.textContent = t('Loading…');
+  setWaiting(body, t('Loading…'));
   try {
     const data = await api('/api/effects');
     effectList = Array.isArray(data?.effects) ? data.effects : [];
@@ -18073,6 +18216,7 @@ function handleEvent(name, payload) {
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
+        retireInlineAnimationMedia();
       }
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
@@ -18092,8 +18236,6 @@ function handleEvent(name, payload) {
         retireNotifications();
         retireStickers();
         clearTypingPeers();
-        // What a gif was paused at belongs to the account that paused it.
-        animChoices.clear();
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
@@ -18421,7 +18563,11 @@ function showListBanner(text, retryable) {
   const banner = $('#list-banner');
   banner.hidden = false;
   banner.classList.toggle('error', !!retryable);
-  $('#list-banner-text').textContent = text;
+  // A wait is a shape; only a failure is a sentence, because a failure has to
+  // say what went wrong and offer the way on. A retryable failure is still a
+  // failure: showing it as a wait would take away the reason it gives.
+  if (text) $('#list-banner-text').textContent = text;
+  else setWaiting($('#list-banner-text'), t('Loading your chats…'));
   $('#list-retry').hidden = !retryable;
 }
 
@@ -18708,7 +18854,7 @@ async function loadChats(attempt = 1) {
   const scope = chatMenuScope();
   const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
   if (!current()) return;
-  showListBanner(attempt === 1 ? t('Loading your chats…') : t('Still loading your chats…'), false);
+  showListBanner('', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
     if (!await fetchDialogSnapshot(current)) return;
@@ -19372,7 +19518,7 @@ async function openVault(peer) {
   if (scanButton) scanButton.textContent = t('Scan channel');
   renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
-  $('#vault-sub').textContent = t('Loading the Vault index…');
+  setWaiting($('#vault-sub'), t('Loading the Vault index…'));
   $('#vault-body').innerHTML = '';
   $('#vault-downloads').innerHTML = '';
   await refreshVault();
@@ -19434,6 +19580,24 @@ function vaultQualityCopies(variants) {
   return Array.from(byQuality.values());
 }
 
+// Arabic counts a noun by the number in front of it, and the dual is not "2
+// نسخ": two copies are نسختان, three to ten are نسخ, and eleven upwards are a
+// single نسخة. The count is the one thing in this row a person reads as a
+// number, so it is the one place the two-form table would be noticed.
+const VAULT_COPY_FORMS = {
+  en: { one: '1 copy', other: '{n} copies' },
+  ar: { one: 'نسخة واحدة', two: 'نسختان', few: '{n} نسخ', many: '{n} نسخة', other: '{n} نسخة' },
+};
+
+function vaultCopyCount(count) {
+  // The same source of truth as t(), so the count and the word beside it can
+  // never disagree about which language the row is in.
+  const lang = LANG === 'ar' ? 'ar' : 'en';
+  const forms = VAULT_COPY_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', String(count));
+}
+
 function vaultEpisodeButtons(variants, episode, originalTitle, season, seriesKey) {
   return vaultQualityCopies(variants).map((copies) => {
     const v = copies[0];
@@ -19463,7 +19627,7 @@ function vaultEpisodeButtons(variants, episode, originalTitle, season, seriesKey
     // Each copy says which one it is, so the list is a list of two things
     // rather than the same thing printed twice.
     const list = copies.slice(1).map((copy, at) => button(copy, ' vault-ep-copy', `${t('copy')} ${at + 2}`)).join('');
-    return `${main}<button type="button" class="vault-ep-copies" aria-expanded="false" aria-controls="${id}">${copies.length} ${esc(t('copies'))}</button>
+    return `${main}<button type="button" class="vault-ep-copies" aria-expanded="false" aria-controls="${id}">${esc(vaultCopyCount(copies.length))}</button>
       <div class="vault-ep-copy-list" id="${id}" hidden>${list}</div>`;
   }).join('');
 }
@@ -19559,7 +19723,21 @@ async function vaultBulkPreview(button) {
     const conflicts = Number(data.conflicts) || episodes.filter((e) => e.conflict).length;
     // An episode with two different files behind it is not queued by a season:
     // which copy the person wants is theirs to pick in the list.
-    const choices = Number(data.choices) || episodes.filter((e) => e.choice).length;
+    // A choice is one episode, not one file: three uploads of the same episode
+    // are one episode waiting for a decision, and listing it three times would
+    // tell the person there are three episodes to choose between.
+    const choiceEpisodes = [];
+    const chosenEpisodes = new Set();
+    for (const e of episodes) {
+      if (!e.choice) continue;
+      const start = Number(e.episode);
+      const end = Number(e.episode_end || 0);
+      const key = `${start}-${end}`;
+      if (chosenEpisodes.has(key)) continue;
+      chosenEpisodes.add(key);
+      choiceEpisodes.push('E' + start + (end > start ? '-' + end : ''));
+    }
+    const choices = Number(data.choices) || choiceEpisodes.length;
     const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
     const facts = [
       `${Number(data.to_queue || 0)} ${t('to download')}`,
@@ -19567,7 +19745,7 @@ async function vaultBulkPreview(button) {
       saved ? `${saved} ${t('already saved')}` : '',
       partial ? `${partial} ${t('part done')}` : '',
       conflicts ? `${conflicts} ${t('conflict')}` : '',
-      choices ? `${choices} ${t('to choose')}` : '',
+      choices ? `${choices} ${t('to choose')}${choiceEpisodes.length ? ': ' + choiceEpisodes.join(', ') : ''}` : '',
       unavailable ? `${unavailable} ${t('not available')}` : '',
       missing ? `${t('Missing')}: ${missing}` : '',
     ].filter(Boolean);
@@ -19695,7 +19873,7 @@ function renderVault(data, scannedPosts) {
                 <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
               </div>`;
             }).join('')}
-            ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}
+            ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} ${esc(t('missing'))}</span>`).join('')}
           </div>
         </div>`).join('')}
     </section>`;
@@ -20337,7 +20515,7 @@ async function loadViewerImage(target, retry = false) {
   }
   box.dataset.state = 'loading';
   feedback.hidden = Boolean(preview) && !retry;
-  status.textContent = t('Loading full image…');
+  setWaiting(status, t('Loading full image…'));
   retryButton.hidden = !retry;
   retryButton.setAttribute('aria-disabled', 'true');
   const waiting = preview && !retry ? setTimeout(() => {
@@ -23451,6 +23629,7 @@ function bindApp() {
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
       retireSendWaits();
+      retireInlineAnimationMedia();
       clearProfileFormats();
       clearStoriesView();
       retireNotifications();
@@ -23776,6 +23955,11 @@ function bindApp() {
         closeStickers(true);
         return;
       }
+      if (!$('#effect-pop').hidden) {
+        e.preventDefault();
+        closeEffect(true);
+        return;
+      }
       if (state.editing) cancelEdit();
       closeOverlays();
     }
@@ -23920,6 +24104,7 @@ async function chooseAccount(id) {
       // A fresh document drops old HTML, reply targets, in-flight requests,
       // search/results, and avatars. Don't open the old account's deep link.
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      retireInlineAnimationMedia();
       retireNotifications();
       retireStickers();
       clearTypingPeers();
@@ -23987,15 +24172,19 @@ function bindAccounts() {
   $('#account-switch-add').addEventListener('click', () => chooseAccount(null));
 }
 
+// The splash says what is happening with a shape, not a sentence: "Loading your
+// chats…" is the phrase the app is built away from. The words stay on the
+// shape's label for a screen reader. A failure is not a wait, and bootFailed
+// says it in full.
 function setBootStep(text) {
-  const el = $('#boot-step');
-  if (el) el.textContent = text;
+  setWaiting($('#boot-step'), text);
 }
 
 function bootFailed(err) {
   // The independent preview overlay is outside #app. A core failure must
   // retire its bytes and any held authorization before hiding the main pane.
   retireMessageShot();
+  retireInlineAnimationMedia();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;
@@ -24166,9 +24355,6 @@ Object.assign(AR, {
 	'Test address': 'اختبار العنوان',
 	'Client identity': 'هوية العميل',
 	'Connection proxy': 'وكيل الاتصال',
-	'Message effect': 'تأثير الرسالة',
-	'Remove the effect': 'إزالة التأثير',
-	'Effect': 'تأثير',
 	'Android client': 'عميل أندرويد',
 	'Uno': 'Uno',
 	'Direct': 'مباشر',

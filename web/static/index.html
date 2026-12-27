@@ -41,7 +41,9 @@
   </div>
   <div id="boot" class="boot">
     <div class="boot-mark"></div>
-    <p id="boot-step" class="boot-step">Starting Uno…</p>
+    <!-- A wait is a shape: the splash shows a dim bar where a sentence used to
+         say which step was running. A failure still speaks, below. -->
+    <p id="boot-step" class="boot-step" role="status"><span class="waiting-shape"></span></p>
     <div id="boot-error" class="boot-error" hidden>
       <p id="boot-error-text"></p>
       <div class="boot-actions">

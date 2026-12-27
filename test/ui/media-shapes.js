@@ -228,7 +228,10 @@ function serve() {
           dataURL: img ? (img.getAttribute('src') || '').startsWith('data:') : false,
           hidden: img ? img.hidden : null,
           filter: img && !img.hidden ? getComputedStyle(img).filter : 'hidden',
-          status: status ? (status.textContent || '').trim() : '',
+          // The wait is a shape; the words are on the shape's own label, which
+          // is what a screen reader reads.
+          status: status ? ((status.querySelector('.waiting-shape') || status).getAttribute('aria-label') || (status.textContent || '').trim()) : '',
+          shape: Boolean(status && status.querySelector('.waiting-shape')),
         };
       });
     }
@@ -236,7 +239,8 @@ function serve() {
       !!opening && opening.open && opening.preview === 'thumb' && opening.dataURL && !opening.hidden &&
       /blur\(/.test(opening.filter), JSON.stringify(opening));
     check('the viewer says the picture itself is still on its way',
-      !!opening && opening.state === 'loading' && opening.status !== '', JSON.stringify(opening));
+      !!opening && opening.state === 'loading' && opening.status !== '' && opening.shape,
+      JSON.stringify(opening));
 
     // A picture of it, because the point is what the opened photo looks like
     // while the picture itself is still coming.

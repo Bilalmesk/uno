@@ -47,10 +47,14 @@ const puppeteer = require('puppeteer-core');
       // Anything with real box and text of its own counts as a labelled card.
       const labelled = [...(bubble?.querySelectorAll('*') || [])].find(el =>
         !el.matches('.meta, .sender') && boxed(el) && (el.textContent || '').trim().length > 0);
+      // A wait is a shape rather than a sentence, so a card waiting for its
+      // preview draws a box with no words in it and that is still a card.
+      const shape = [...(bubble?.querySelectorAll('.waiting-shape') || [])].some(boxed);
       return {
         id: Number(row.dataset.id),
         media: media ? media.tagName.toLowerCase() : '',
         label: labelled ? labelled.textContent.trim().slice(0, 40) : '',
+        shape,
         height: row.getBoundingClientRect().height,
       };
     }));
@@ -64,7 +68,7 @@ const puppeteer = require('puppeteer-core');
       const row = byId.get(Number(id));
       assert.ok(row, `${what} is missing from the list entirely`);
       assert.ok(row.height > 8, `${what} drew a row with no height`);
-      assert.ok(row.media || row.label, `${what} drew a bubble with nothing in it`);
+      assert.ok(row.media || row.label || row.shape, `${what} drew a bubble with nothing in it`);
     }
     // The classes that must actually be a rendered picture or player, not a label.
     for (const [id, what] of [[470, 'photo'], [471, 'sticker']]) {

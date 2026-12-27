@@ -6,7 +6,7 @@ try{for(const locale of ['en','ar']){
  p.on('pageerror',e=>errors.push(String(e)));await p.setRequestInterception(true);
  const reply=(req,body)=>req.respond({status:200,contentType:'application/json',body:JSON.stringify(body)});
  const commit=entry=>{stored=entry.payload.position>=3&&entry.payload.position<1790?{position:entry.payload.position,duration:1800}:null;return reply(entry.req,{saved:true})};
- p.on('request',req=>{if(new URL(req.url()).pathname!='/api/playback')return req.continue();if(req.method()==='GET'){reads.push(stored);return reply(req,stored||{position:0,duration:0})}const entry={req,payload:JSON.parse(req.postData())};writes.push(entry.payload);if(hold&&!held&&entry.payload.position>=3){held=entry;return}return commit(entry)});
+ p.on('request',req=>{if(new URL(req.url()).pathname!='/api/playback')return req.continue();if(req.method()==='GET'){const snapshot=stored||{position:0,duration:0};reads.push(stored);return setTimeout(()=>reply(req,snapshot),750)}const entry={req,payload:JSON.parse(req.postData())};writes.push(entry.payload);if(hold&&!held&&entry.payload.position>=3){held=entry;return}return commit(entry)});
  await p.goto('http://127.0.0.1:8907/#peer=user:1',{waitUntil:'networkidle2'});
  const open=async()=>{await p.click('.msg[data-id="412"] .play.video');await p.waitForFunction(()=>document.querySelector('#player').open&&document.querySelector('#player-video').readyState>=2);await p.evaluate(()=>{const v=document.querySelector('#player-video');v.pause();if(!v.dataset.proofClock){v.dataset.proofClock='1';v.addEventListener('play',()=>v.pause())}window.__time=0;Object.defineProperty(v,'duration',{configurable:true,get:()=>1800});Object.defineProperty(v,'currentTime',{configurable:true,get:()=>window.__time,set:x=>{window.__time=Number(x)||0}});});await sleep(150)};
  const close=async()=>{await p.keyboard.press('Escape');await p.waitForFunction(()=>!document.querySelector('#player').open)};
@@ -17,7 +17,7 @@ try{for(const locale of ['en','ar']){
  await p.evaluate(()=>document.querySelector('#player-video').dispatchEvent(new Event('pause')));await wait(()=>held,'held save');
  await p.click('#player-start-over');await close();const before=reads.length;
  await open();await sleep(250);const prematureBeforeTimeout=reads.length-before;
- await sleep(5200);
+ await sleep(6200);
  const afterTimeout=reads.length-before;const visible=await p.evaluate(()=>!document.querySelector('#player-resumed').hidden);const at=await p.evaluate(()=>window.__time);
  hold=false;await commit(held);await wait(()=>stored===null,'clear drained');
  console.log(JSON.stringify({locale,prematureBeforeTimeout,afterTimeout,at,visible,stored,errors}));

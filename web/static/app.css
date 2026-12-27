@@ -3422,6 +3422,19 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   padding: 3px 7px; border-radius: 6px;
   font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.3; color: #fff; background: rgb(12 16 23 / .9);
 }
+/* Waiting is shown, not said: a ring on the play badge and a dimmed poster
+   while the core fetches the file, so nothing in the conversation has to spell
+   out that a video is being prepared. */
+.video-surface.is-preparing .play-ico::after {
+  content: ""; position: absolute; inset: -4px; border-radius: inherit;
+  border: 2px solid rgb(255 255 255 / .3); border-block-start-color: #fff;
+  animation: video-wait-spin .9s linear infinite;
+}
+.video-surface.is-preparing .play-ico { position: relative; }
+.video-surface.is-preparing .poster img { filter: brightness(.75); }
+@keyframes video-wait-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .video-surface.is-preparing .play-ico::after { animation: none; } }
+
 .video-feedback {
   display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-start;
   gap: 4px 8px; padding: 6px 8px;

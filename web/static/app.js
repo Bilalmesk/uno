@@ -813,12 +813,8 @@ const AR = {
   'Seek in the video': 'التقدّم داخل الفيديو',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
-  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
-  'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
-  'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
+  'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
-  'Buffering video…': 'جارٍ تخزين الفيديو مؤقتًا…',
-  'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
@@ -7901,6 +7897,11 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
   if (status.textContent !== intent.status) status.textContent = intent.status;
   const waiting = intent.phase === 'prepare' || intent.phase === 'decode';
   cancel.hidden = !waiting;
+  // The card carries the wait as a state, so the stylesheet can draw it: a ring
+  // on the badge and a dimmed poster say "working" without a sentence.
+  ui.classList.toggle('is-preparing', waiting);
+  if (waiting) ui.setAttribute('aria-busy', 'true');
+  else ui.removeAttribute('aria-busy');
   if (waiting) btn?.setAttribute('aria-disabled', 'true');
   else btn?.removeAttribute('aria-disabled');
 }
@@ -8482,17 +8483,15 @@ async function playVideo(btn) {
       .finally(() => videoRequests.delete(key));
     videoRequests.set(key, job);
   }
+  // Nothing is said while the file is fetched. The card shows that it is
+  // working - a ring on the play badge and a dimmed poster - because a sentence
+  // where the picture belongs is the thing being taken out.
   const intent = {
     peer, id, scope, key, load: state.chatLoad, phase: 'prepare', started: performance.now(),
-    allowAutoplay: document.hasFocus(), status: t('Preparing video…'),
+    allowAutoplay: document.hasFocus(), status: '',
   };
   videoIntent = intent;
   paintVideoWait(intent);
-  intent.slowTimer = setTimeout(() => {
-    if (videoIntent !== intent) return;
-    intent.status = t('Getting the video from Telegram. Large videos can take a while.');
-    paintVideoWait(intent);
-  }, VIDEO_FAST_START_MS);
   let source;
   try {
     source = playbackURL((await job)?.url);
@@ -8551,7 +8550,6 @@ async function playVideo(btn) {
       attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
     } else {
       toggle.hidden = false;
-      setStatus(t('Video ready. Press Play in the player.'));
     }
     return true;
   };
@@ -8583,24 +8581,22 @@ async function playVideo(btn) {
   player.addEventListener('play', updateToggle);
   player.addEventListener('pause', updateToggle);
   player.addEventListener('ended', updateToggle);
-  player.addEventListener('waiting', () => { if (visible() && !player.paused) setStatus(t('Buffering video…')); });
+  // A stall is not announced either: the picture itself is the answer, and a
+  // sentence over it is the thing being taken out of this path.
   player.addEventListener('playing', () => { if (visible()) setStatus(''); });
   player.addEventListener('loadeddata', () => { if (!round) promote(); }, { once: true });
   player.addEventListener('canplay', () => {
     if (!promote() || !visible()) return;
     clearTimeout(openTimer);
     toggle.hidden = false;
-    setStatus(t('Video ready. Press Play in the player.'));
     if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
       player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
     }
   }, { once: true });
   if (round) {
-    setStatus(t('Opening video player…'));
     promote();
   } else {
     intent.phase = 'decode';
-    intent.status = t('Opening video player…');
     intent.decoder = player;
     paintVideoWait(intent, ui);
     opener.after(player);

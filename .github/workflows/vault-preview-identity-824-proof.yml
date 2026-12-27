@@ -1,0 +1,42 @@
+name: Vault preview identity and read-only proof
+on:
+  push:
+    branches: [dot/proof-vault-preview-identity-824]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify unchanged product
+        run: |
+          test "$(git rev-parse HEAD^)" = 6ed9205f63b74f82c910df01bbc3d6f81f767267
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 3
+          git diff --exit-code HEAD^ HEAD -- internal/server/vault.go internal/bulkplan/bulkplan.go
+      - name: Existing plan and exact controls
+        run: |
+          go test -race -v ./internal/bulkplan -run '^TestAPartDoneEpisodeCostsWhatIsLeft$'
+          go test -race -v ./internal/server -run '^TestVaultPreviewExactIdentityAndRecordedProgress/(matching.*|zero_offset)$'
+      - name: Expected red synthetic preview regressions
+        run: |
+          set -euo pipefail
+          set +e
+          go test -race -v ./internal/server -run '^TestVaultPreviewExactIdentityAndRecordedProgress$' > /tmp/server.log 2>&1
+          server=$?
+          go test -race -v ./internal/bulkplan -run '^TestPreviewDoesNotCreditImpossibleOffset$' > /tmp/plan.log 2>&1
+          plan=$?
+          set -e
+          cat /tmp/server.log /tmp/plan.log
+          test "$server" = 1
+          test "$plan" = 1
+          grep -F -- '--- FAIL: TestVaultPreviewExactIdentityAndRecordedProgress/same_post_changed_file_partial' /tmp/server.log
+          grep -F -- '--- FAIL: TestVaultPreviewExactIdentityAndRecordedProgress/same_file_changed_size_done' /tmp/server.log
+          grep -F -- '--- FAIL: TestPreviewDoesNotCreditImpossibleOffset' /tmp/plan.log

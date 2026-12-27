@@ -12,12 +12,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
-          test "$(git rev-parse HEAD^)" = '89e587e7bd352e8f7671d79c789e80d49b703d4d'
+          test "$(git rev-parse HEAD^^)" = '89e587e7bd352e8f7671d79c789e80d49b703d4d'
+          sudo mkdir -p /downloads
+          sudo chown "$(id -u):$(id -g)" /downloads
           npm ci --prefix test/ui --no-audit --no-fund
           ready="$(mktemp -d)/ready"
           UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8908 app >/tmp/vault-proof.log 2>&1 &

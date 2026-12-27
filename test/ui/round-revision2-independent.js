@@ -77,7 +77,7 @@ function serve() {
     }
     if (p === '/api/play') {
       requests++;
-      const answer = () => json(res, mode === 'bad' ? {url:'invalid'} : {url:`http://127.0.0.1:${res.req.socket.localPort}/clip.mp4`,mime:'video/mp4',size:CLIP.length});
+      const answer = () => json(res, mode === 'bad' ? {url:'invalid'} : {url:`http://127.0.0.1:${res.req.socket.localPort}/clip.mp4?attempt=${requests}`,mime:'video/mp4',size:CLIP.length});
       if (mode==='held') { pending.push(answer); return; }
       return answer();
     }
@@ -154,14 +154,15 @@ console.log(lang,'HELD MEDIA AFTER API',JSON.stringify(w),'media pending',mediaP
 check(w.ready===0&&w.waiting&&w.busy==='true'&&w.cancel&&w.ring==='""',lang+' held bytes busy/ring/cancel retained',w);
 await page.focus(cancel);await page.keyboard.press('Enter');await sleep(150);let canceled=await waitState();check(!canceled.video&&!canceled.waiting&&!canceled.busy&&!canceled.cancel,lang+' held first bytes cancel now retires player',canceled);if(canceled.controls.strips||canceled.controls.mutes||canceled.controls.frames||canceled.controls.toggles){findings++;console.log('FINDING',lang,'cancel retains dead round controls',JSON.stringify(canceled));}
 clipHold=false;mediaPending.splice(0).forEach(f=>f());
-if(!canceled.video){await page.click(q.play);}
-await page.waitForFunction(s=>document.querySelector(s).readyState>=2,{},q.player);
+if(!canceled.video){let hit=await page.evaluate(s=>{let el=document.querySelector(s),r=el.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {isOpener:h===el||el.contains(h),hit:h?.className,rect:r.toJSON()};},q.play);console.log('RETRY-HIT',lang,JSON.stringify(hit));await page.focus(q.play);await page.keyboard.press('Enter');}
+let recovered=true;try{await page.waitForFunction(s=>document.querySelector(s)?.readyState>=2,{},q.player);}catch(e){recovered=false;console.log('FINDING',lang,'trusted retry not decoded',JSON.stringify(await waitState()),'requests',requests);findings++;}
+if(!recovered){await page.click('#chatlist .row[data-peer="user:5"]');await page.waitForFunction(()=>!!document.querySelector('#messages .msg[data-id="701"]'));await page.click('#chatlist .row[data-peer="chat:9"]');await page.waitForSelector(q.play);await page.focus(q.play);await page.keyboard.press('Enter');await page.waitForFunction(s=>document.querySelector(s)?.readyState>=2,{},q.player);}
 await page.evaluate(s=>document.querySelector(s).pause(),q.player);w=await waitState();check(!w.waiting&&!w.busy&&!w.cancel&&w.video&&w.strip,lang+' decoded player usable',w);
 if(w.controls.strips!==1||w.controls.mutes!==1||w.controls.frames!==1||w.controls.toggles!==1){findings++;console.log('FINDING',lang,'retry duplicated round controls',JSON.stringify(w));}
 await page.evaluate(s=>[...document.querySelectorAll(s)].at(-1).focus(),q.strip);await page.keyboard.press(lang==='ar'?'ArrowLeft':'ArrowRight');await sleep(150);
 let v=await page.evaluate(s=>({at:document.querySelector(s).currentTime,paused:document.querySelector(s).paused}),q.player);
 check(v.at>0&&v.paused,lang+' trusted keyboard seeking intact',v);
-const q2=sel(603);await page.click(q2.play);await page.waitForFunction(s=>document.querySelector(s)?.readyState>=2,{},q2.player);let prior=await waitState();if(!prior.video){findings++;console.log('FINDING',lang,'opening second round dismantled settled first player',JSON.stringify(prior));}
+const q2=sel(603);await page.focus(q2.play);await page.keyboard.press('Enter');await page.waitForFunction(s=>document.querySelector(s)?.readyState>=2,{},q2.player);let prior=await waitState();if(!prior.video){findings++;console.log('FINDING',lang,'opening second round dismantled settled first player',JSON.stringify(prior));}
 await page.click('#chatlist .row[data-peer="user:5"]');await page.waitForFunction(()=>!!document.querySelector('#messages .msg[data-id="701"]'));
 await page.click('#chatlist .row[data-peer="chat:9"]');await page.waitForSelector(q.play);w=await waitState();check(!w.waiting&&!w.busy&&!w.cancel&&!w.video,lang+' navigation restores idle card',w);
 check(errors.length===0,lang+' no page errors',errors);await ctx.close();

@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -198,4 +199,129 @@ func TestVaultDownloadCannotRebindActiveOrVerifiedJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(store.DownloadDone)
+}
+
+// A Vault download lands in the folder this person chose in Settings, and in the
+// app's own downloads folder when they have not chosen one. It is the same
+// choice the shell applies to a video saved from a chat.
+func TestVaultDownloadUsesTheChosenDownloadFolder(t *testing.T) {
+	dir := t.TempDir()
+	chosen := filepath.Join(t.TempDir(), "Chosen Folder")
+	if err := os.MkdirAll(chosen, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(dir, "vault.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Two episodes, because queueing the same one twice is deliberately the same
+	// row: the second download is a different item, not a second copy.
+	for _, item := range []struct {
+		msgID  int
+		fileID int64
+	}{{12, 7001}, {13, 7002}} {
+		if err := st.PutVaultItem(store.VaultItem{
+			PeerKey: "channel:5", MsgID: item.msgID, Quality: "576p", FileID: item.fileID, Size: 925000000,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{st: st, dir: dir}
+	queue := func(name string, msgID int, fileID int64) store.Download {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download",
+			strings.NewReader(fmt.Sprintf(`{"peer":"channel:5","msg_id":%d,"variant":"576p","file_id":%d,"name":%q}`, msgID, fileID, name))))
+		if w.Code != http.StatusOK {
+			t.Fatalf("queueing %s: status %d: %s", name, w.Code, w.Body.String())
+		}
+		rows, err := st.Downloads()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if strings.Contains(row.Path, name) {
+				return row
+			}
+		}
+		t.Fatalf("no queue row for %s: %#v", name, rows)
+		return store.Download{}
+	}
+
+	// No choice recorded: the app's own folder, as before.
+	if got := queue("Before", 12, 7001); !strings.HasPrefix(got.Path, filepath.Join(dir, "downloads")+string(filepath.Separator)) {
+		t.Fatalf("path = %q, want the app's downloads folder", got.Path)
+	}
+
+	// A chosen folder is where the next one lands.
+	// Encoded rather than pasted in: a Windows path's backslashes are a JSON
+	// escape waiting to happen.
+	raw, err := json.Marshal(map[string]any{"always_ask": false, "folder": chosen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, download.PreferencesFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after := queue("After", 13, 7002)
+	if !strings.HasPrefix(after.Path, chosen+string(filepath.Separator)) {
+		t.Fatalf("path = %q, want the chosen folder %q", after.Path, chosen)
+	}
+
+	// A row already queued keeps the destination it was queued with. Changing the
+	// preference does not move a download that is already on its way.
+	if err := st.PutVaultItem(store.VaultItem{
+		PeerKey: "channel:5", MsgID: 14, Quality: "576p", FileID: 7003, Size: 925000000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	frozen := queue("Frozen", 14, 7003)
+	back, err := json.Marshal(map[string]any{"always_ask": true, "folder": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, download.PreferencesFile), back, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.Downloads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if strings.Contains(row.Path, "Frozen") && row.Path != frozen.Path {
+			t.Fatalf("a queued download moved from %q to %q", frozen.Path, row.Path)
+		}
+	}
+
+	// A chosen folder that is gone is a clear failure, not a quiet change of
+	// destination: nothing new is queued and the request says why.
+	if err := st.PutVaultItem(store.VaultItem{
+		PeerKey: "channel:5", MsgID: 15, Quality: "576p", FileID: 7004, Size: 925000000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "Gone Folder")
+	missing, err := json.Marshal(map[string]any{"always_ask": false, "folder": gone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, download.PreferencesFile), missing, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.handleVaultDownload(w, httptest.NewRequest(http.MethodPost, "/api/vault/download",
+		strings.NewReader(`{"peer":"channel:5","msg_id":15,"variant":"576p","file_id":7004,"name":"Refused"}`)))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no longer available") {
+		t.Fatalf("status %d: %s, want a conflict saying the folder is gone", w.Code, w.Body.String())
+	}
+	rows, err = st.Downloads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if strings.Contains(row.Path, "Refused") {
+			t.Fatalf("a download was queued into a folder that is gone: %#v", row)
+		}
+	}
 }

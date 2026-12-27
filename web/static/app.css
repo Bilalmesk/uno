@@ -1829,6 +1829,16 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .setting-row:last-of-type { border-bottom: none; }
 .setting-row strong { font-size: 13.5px; }
 .setting-row p { margin: 3px 0 0; font-size: 12.3px; color: var(--muted); line-height: 1.45; }
+/* What arrives without being asked: four switches and a number, sized so the
+   sentence beside them stays the widest thing in the row. The switches wrap
+   rather than shrink, because a two-line list is readable and a squashed one
+   is not. */
+.auto-download-switches { display: flex; flex-wrap: wrap; gap: 6px 14px; max-inline-size: 260px; justify-content: flex-end; flex: none; }
+.auto-download-switches label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.auto-download-switches input { inline-size: 15px; block-size: 15px; accent-color: var(--accent); margin: 0; }
+.auto-download-limit { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.auto-download-limit input { inline-size: 74px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; color: var(--text); text-align: end; }
+.auto-download-limit span { font-size: 12.5px; color: var(--muted); }
 .account-setting-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }
 .setting-row select { background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; }
 .ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-2); font-size: 13px; transition: background .15s, color .15s; }

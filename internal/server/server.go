@@ -83,6 +83,7 @@ type Server struct {
 	// translate is Telegram's own translation, through the account that is
 	// signed in. A field for the same reason as the rest: the route's answer to
 	// an offline core or a refusal is a sentence a person reads.
+	botCommands  botCommandsSource
 	translate    translateSource
 	shot         shotSource
 	draft        draftSaver
@@ -99,7 +100,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -135,6 +136,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/peer-profile/report", s.handlePeerReport)
 	s.mux.HandleFunc("POST /api/peer-profile/contact", s.handlePeerContactAdd)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
+	s.mux.HandleFunc("GET /api/bot/commands", s.handleBotCommands)
 	s.mux.HandleFunc("POST /api/bot/start", s.handleBotStart)
 	s.mux.HandleFunc("POST /api/send", s.handleSend)
 	s.mux.HandleFunc("POST /api/read", s.handleRead)

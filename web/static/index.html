@@ -352,7 +352,13 @@
             <span id="reply-text"></span>
             <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
+          <section id="bot-commands-panel" class="bot-commands-panel" aria-labelledby="bot-commands-title" hidden>
+            <div class="bot-commands-head"><strong id="bot-commands-title">Bot commands</strong><button type="button" class="btn-ghost" id="bot-commands-close">Close</button></div>
+            <p id="bot-commands-status" role="status" tabindex="-1"></p>
+            <div id="bot-commands-list" class="bot-commands-list"></div>
+          </section>
           <div class="composer-pill">
+          <button type="button" class="composer-tool bot-commands-trigger" id="btn-bot-commands" aria-controls="bot-commands-panel" aria-expanded="false" aria-label="Bot commands" hidden>Commands</button>
           <button type="button" class="icon-btn composer-tool" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
           </button>

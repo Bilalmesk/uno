@@ -98,6 +98,21 @@ type Dialog struct {
 }
 
 // Message is one cached message.
+// ForumTopicMark is the tri-state answer a reply header gives about a message
+// being in a forum topic. Unknown is the zero value on purpose: a row that
+// predates the column, or a copy that arrived without a header, must not read
+// as "no topic".
+type ForumTopicMark int
+
+const (
+	// ForumTopicUnknown means nothing has told us either way.
+	ForumTopicUnknown ForumTopicMark = 0
+	// ForumTopicYes means the header carried forum_topic=true.
+	ForumTopicYes ForumTopicMark = 1
+	// ForumTopicNo means the header carried forum_topic=false.
+	ForumTopicNo ForumTopicMark = 2
+)
+
 type Message struct {
 	PeerKey   string `json:"peer_key"`
 	MsgID     int    `json:"msg_id"`
@@ -126,8 +141,24 @@ type Message struct {
 	// and a row written before this column existed has 0 - which is unknown, not
 	// the forum's General topic. A confirmed topic identity is a separate
 	// decision with its own known-state.
-	ReplyToTop int   `json:"reply_to_top,omitempty"`
-	EditTS     int64 `json:"edit_ts"`
+	ReplyToTop int `json:"reply_to_top,omitempty"`
+	// ForumTopic is what this message's reply header said about the message
+	// being in a forum topic: yes, no, or unknown.
+	//
+	// It is tri-state because the two states Telegram can express are not the
+	// two states a row can be in. A header that carries forum_topic=false is a
+	// message that is not a topic; a row written before this column existed, or
+	// one whose copy arrived without a header at all, is unknown - and a boolean
+	// defaulting to "no" would silently call every ordinary comment thread a
+	// non-topic. Nothing renders unknown as the forum's General topic: a message
+	// with an unknown marker gets no topic attribution and no navigation.
+	ForumTopic ForumTopicMark `json:"forum_topic,omitempty"`
+	// ForumTopicRoot is the thread root that came in the same reply header as
+	// ForumTopic. The two are one observation: a marker without its root, or a
+	// root from a different copy, is not an answer about which topic a message
+	// is in, so they are written together and read together.
+	ForumTopicRoot int   `json:"forum_topic_root,omitempty"`
+	EditTS         int64 `json:"edit_ts"`
 	// Nil means this cached revision predates explicit Telegram edit visibility.
 	EditHide *bool `json:"edit_hide,omitempty"`
 	// Reactions is the JSON form of the reaction counts on this message.
@@ -266,6 +297,12 @@ CREATE TABLE IF NOT EXISTS messages (
   out        INTEGER NOT NULL DEFAULT 0,
   reply_to   INTEGER NOT NULL DEFAULT 0,
   reply_to_top INTEGER NOT NULL DEFAULT 0,
+  -- 0 unknown, 1 yes, 2 no: the reply header's own forum_topic flag, kept as a
+  -- tri-state because a row without it is not a message that is not a topic.
+  forum_topic INTEGER NOT NULL DEFAULT 0,
+  -- The root that arrived in the same header as forum_topic, 0 when that header
+  -- named none. Written as a pair with the marker so the two cannot drift.
+  forum_topic_root INTEGER NOT NULL DEFAULT 0,
   edit_ts    INTEGER NOT NULL DEFAULT 0,
   edit_hide  INTEGER,
   -- Hidden on this device: the row stays, Telegram is never told, and the
@@ -582,6 +619,14 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := ensureColumn(db, "messages", "reply_to_top", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "forum_topic", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "messages", "forum_topic_root", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -1096,8 +1141,8 @@ FROM messages WHERE peer_key = ? AND msg_id = ?`, m.PeerKey, m.MsgID).Scan(
 		m.ForwardName = ""
 	}
 	_, err = tx.Exec(`
-INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, comments, forwards, fwd_date, noforwards, edit_history, prev_text, prev_ts, reply_to_top)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO messages (peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, ttl, inline_buttons, auto_delete, forwarded, forward_key, forward_name, views, replies, comments, forwards, fwd_date, noforwards, edit_history, prev_text, prev_ts, reply_to_top, forum_topic, forum_topic_root)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- Telegram sends the same message more than once and not every copy carries
   -- every field: a dialog refresh or a bare update can arrive without the media,
@@ -1175,9 +1220,20 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
   -- in.
   reply_to_top = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.reply_to_top
                       WHEN excluded.reply_to_top > 0 THEN excluded.reply_to_top
-                      ELSE messages.reply_to_top END
+                      ELSE messages.reply_to_top END,
+  -- The marker and its root are one observation, so they move together or not
+  -- at all. The newest known answer wins - a later header that says no replaces
+  -- an earlier yes, and a later yes replaces an earlier no - but the root always
+  -- comes from the copy that gave the marker, never from an older one. A stale
+  -- copy changes neither, and a copy with no header changes neither.
+  forum_topic = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.forum_topic
+                     WHEN excluded.forum_topic > 0 THEN excluded.forum_topic
+                     ELSE messages.forum_topic END,
+  forum_topic_root = CASE WHEN excluded.edit_ts < messages.edit_ts THEN messages.forum_topic_root
+                          WHEN excluded.forum_topic > 0 THEN excluded.forum_topic_root
+                          ELSE messages.forum_topic_root END
 `,
-		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, boolInt(m.Comments), m.Forwards, m.FwdDate, m.Noforwards, m.EditHistory, m.PrevText, m.PrevTS, m.ReplyToTop)
+		m.PeerKey, m.MsgID, m.SenderKey, m.TS, m.Text, m.MediaKind, m.MediaJSON, m.Entities, boolInt(m.Out), m.ReplyTo, m.EditTS, m.EditHide, m.Reactions, m.TTL, m.InlineButtons, boolInt(m.AutoDelete), boolInt(m.Forwarded || m.ForwardKey != "" || m.ForwardName != ""), m.ForwardKey, m.ForwardName, m.Views, m.Replies, boolInt(m.Comments), m.Forwards, m.FwdDate, m.Noforwards, m.EditHistory, m.PrevText, m.PrevTS, m.ReplyToTop, int(m.ForumTopic), m.ForumTopicRoot)
 	if err != nil {
 		return false, err
 	}
@@ -1242,7 +1298,7 @@ WHERE peer_key = ? AND msg_id = ?`, m.DeletedAt, m.PeerKey, m.MsgID); err != nil
 const messageColumns = `peer_key, msg_id, sender_key, ts, text, media_kind, media_json, entities, out, reply_to, edit_ts, edit_hide, reactions, deleted, deleted_at, ttl, prev_text, prev_ts, edit_history, inline_buttons,
     forwarded, forward_key, CASE WHEN forward_key = '' THEN forward_name
                       ELSE COALESCE((SELECT title FROM peers WHERE key = forward_key), '') END,
-    views, replies, comments, forwards, fwd_date, noforwards, auto_delete, hidden, reply_to_top`
+    views, replies, comments, forwards, fwd_date, noforwards, auto_delete, hidden, reply_to_top, forum_topic, forum_topic_root`
 
 func (s *Store) Messages(peerKey string, before int, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {
@@ -1321,13 +1377,17 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var autoDelete int
 		var hidden int
 		var comments int
-		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden, &m.ReplyToTop); err != nil {
+		var forumTopic int
+		var forumTopicRoot int
+		if err := rows.Scan(&m.PeerKey, &m.MsgID, &m.SenderKey, &m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions, &deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName, &m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden, &m.ReplyToTop, &forumTopic, &forumTopicRoot); err != nil {
 			return nil, err
 		}
 		m.Out = isOut == 1
 		m.Deleted = deleted == 1
 		m.Noforwards = protection
 		m.AutoDelete = autoDelete == 1
+		m.ForumTopic = ForumTopicMark(forumTopic)
+		m.ForumTopicRoot = forumTopicRoot
 		m.Hidden = hidden == 1
 		m.Comments = comments == 1
 		m.StampPhotoRevision()
@@ -1337,6 +1397,22 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 }
 
 // GetMessage returns a single cached message.
+// TopicID is the forum topic this message is in, and whether it is known to be
+// in one at all.
+//
+// It answers only for a message whose header said yes, and only from the root
+// that arrived in that same header: a message marked no is not in a topic, a
+// message with an unknown marker is not something to guess about, and a marker
+// whose root came from another copy is not an answer at all. Callers that point a window at a topic take the false branch and
+// refuse rather than falling back to the forum's General topic, which is what a
+// default would quietly do.
+func (m Message) TopicID() (int, bool) {
+	if m.ForumTopic != ForumTopicYes || m.ForumTopicRoot <= 0 {
+		return 0, false
+	}
+	return m.ForumTopicRoot, true
+}
+
 func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var m Message
 	var isOut int
@@ -1345,11 +1421,15 @@ func (s *Store) GetMessage(peerKey string, msgID int) (Message, error) {
 	var autoDelete int
 	var hidden int
 	var comments int
+	var forumTopic int
+	var forumTopicRoot int
 	err := s.db.QueryRow(`SELECT `+messageColumns+`
 FROM messages WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID).Scan(&m.PeerKey, &m.MsgID, &m.SenderKey,
 		&m.TS, &m.Text, &m.MediaKind, &m.MediaJSON, &m.Entities, &isOut, &m.ReplyTo, &m.EditTS, &m.EditHide, &m.Reactions,
 		&deleted, &m.DeletedAt, &m.TTL, &m.PrevText, &m.PrevTS, &m.EditHistory, &m.InlineButtons, &m.Forwarded, &m.ForwardKey, &m.ForwardName,
-		&m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden, &m.ReplyToTop)
+		&m.Views, &m.Replies, &comments, &m.Forwards, &m.FwdDate, &protection, &autoDelete, &hidden, &m.ReplyToTop, &forumTopic, &forumTopicRoot)
+	m.ForumTopic = ForumTopicMark(forumTopic)
+	m.ForumTopicRoot = forumTopicRoot
 	m.Out = isOut == 1
 	m.Deleted = deleted == 1
 	m.Noforwards = protection

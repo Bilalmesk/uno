@@ -10,15 +10,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
       - name: Exact source synthetic middleware only
         run: |
-          test "$(git rev-parse HEAD^)" = "8dd5feb3c3ac4c53b1ccaf8f0ef5df65fff298e7"
-          git checkout --detach HEAD^
+          test "$(git rev-parse HEAD^^)" = "8dd5feb3c3ac4c53b1ccaf8f0ef5df65fff298e7"
+          git checkout --detach HEAD^^
+          # Owner test has an unused switch binding; change only this binding in the disposable checkout.
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('internal/tg/stickers_test.go')
+          s=p.read_text()
+          start=s.index('func TestSendStickerRefreshesADeadReferenceOnce')
+          end=s.index('func TestStickersCachesDocumentsSoASendNeedsNoHash')
+          t=s[start:end]
+          assert t.count('switch req := in.(type)') == 1
+          p.write_text(s[:start]+t.replace('switch req := in.(type)', 'switch in.(type)')+s[end:])
+          PY
           cat > internal/tg/dot33_sticker_proof_test.go <<'GO'
           package tg
           

@@ -910,6 +910,15 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 				})
 				return
 			}
+			// A topic page that repeated its boundary is a stall, and the reader
+			// is told to try again rather than being shown the end of the topic.
+			if errors.Is(ferr, tg.ErrTopicPageStalled) {
+				w.Header().Set("Cache-Control", "no-store")
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+					"code": "topic_page_stalled", "error": tg.ErrTopicPageStalled.Error(),
+				})
+				return
+			}
 			fail(w, http.StatusBadGateway, ferr)
 			return
 		} else if r.Context().Err() != nil {

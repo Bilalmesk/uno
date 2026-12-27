@@ -17,6 +17,12 @@ import (
 // This is the read a topic switch is built on. The topic list and the bar are
 // already on main; nothing here draws anything.
 
+// ErrTopicPageStalled says the answer came back with this topic's rows but none
+// older than the boundary it was asked for. It is not the end of the topic: an
+// empty answer is. A caller that reads a stalled page as terminal strands every
+// older message behind the boundary row.
+var ErrTopicPageStalled = errors.New("this topic page made no progress")
+
 // topicReadRPC is the one call a topic page needs. It is a separate interface
 // from historyReadRPC so a peer-wide reader does not have to implement it.
 type topicReadRPC interface {
@@ -70,6 +76,7 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 	// both on screen. admitted keeps the exact ids, in wire order.
 	var admitted []int
 	var cursor int
+	scoped := 0
 	applied, err := m.st.ApplyRefillIfCurrentAdmitted(refill, func(write func(store.Message) (bool, error)) error {
 		if ctx.Err() != nil || !current() {
 			return errStaleLinkRead
@@ -89,8 +96,10 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 				continue
 			}
 			if before > 0 && msg.ID >= before {
+				scoped++
 				continue
 			}
+			scoped++
 			// The cursor is the page's progress through the wire, not through
 			// what it chose to draw: a scoped message the store refused is still
 			// a row this page moved past, and stopping there would strand the
@@ -120,8 +129,10 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 				continue
 			}
 			if before > 0 && svc.ID >= before {
+				scoped++
 				continue
 			}
+			scoped++
 			if cursor == 0 || svc.ID < cursor {
 				cursor = svc.ID
 			}
@@ -136,6 +147,10 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 	}
 	if ctx.Err() != nil || !current() {
 		return MessagePage{}, errStaleLinkRead
+	}
+	// A page with this topic's rows and no movement is a stall, not the end.
+	if scoped > 0 && cursor == 0 {
+		return MessagePage{}, ErrTopicPageStalled
 	}
 	// The page is the store's rows for the ids this answer admitted, in the
 	// order the answer carried them. A row removed between the write and this

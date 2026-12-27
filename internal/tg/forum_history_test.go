@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -120,7 +121,7 @@ func TestATopicPageLeavesOutAMessageRemovedWhileItLoaded(t *testing.T) {
 	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
 		// The removal lands while the page is in flight, which is exactly the
 		// race the guarded write exists for.
-		if err := st.DeleteCommonMessages([]int{480}); err != nil {
+		if err := st.DeleteMessage(key, 480); err != nil {
 			t.Fatal(err)
 		}
 		return &tg.MessagesChannelMessages{
@@ -138,8 +139,65 @@ func TestATopicPageLeavesOutAMessageRemovedWhileItLoaded(t *testing.T) {
 	if len(page.Messages) != 0 {
 		t.Fatalf("page = %+v; want the removed message left out", page.Messages)
 	}
-	if page.NextBefore != 0 {
-		t.Fatalf("NextBefore = %d; want no cursor from a row the store refused", page.NextBefore)
+	// The cursor is this page's progress through the wire, not through what it
+	// chose to draw: the refused row was still a place the page reached, and
+	// stopping at zero would make the reader load it again for ever.
+	if page.NextBefore != 480 {
+		t.Fatalf("NextBefore = %d; want 480, the boundary this page moved past", page.NextBefore)
+	}
+}
+
+// A page that comes back with this topic's rows and no movement is a stall, not
+// the end of the topic: reading it as terminal strands every older message
+// behind the boundary row.
+func TestATopicPageThatRepeatsItsBoundaryIsAStall(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 500, PeerID: peer, Message: "the boundary row again",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 500, 50, func() bool { return true })
+	if !errors.Is(err, ErrTopicPageStalled) {
+		t.Fatalf("err = %v page = %+v; want a stall rather than a terminal page", err, page)
+	}
+}
+
+// An answer with no rows of this topic at all is the end of the topic, and says
+// so by being empty rather than by stalling.
+func TestATopicPageWithNoRowsOfThisTopicEnds(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 490, PeerID: peer, Message: "another topic",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: 43, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 500, 50, func() bool { return true })
+	if err != nil {
+		t.Fatalf("err = %v; an answer with no rows of this topic ends the topic", err)
+	}
+	if len(page.Messages) != 0 || page.NextBefore != 0 {
+		t.Fatalf("page = %+v cursor = %d; want an empty terminal page", page.Messages, page.NextBefore)
 	}
 }
 

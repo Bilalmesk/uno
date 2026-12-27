@@ -176,7 +176,7 @@ func TestATopicWindowDoesNotAnchorOnARemovedMessage(t *testing.T) {
 	}
 	peer := &tg.PeerChannel{ChannelID: 9}
 	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
-		if err := st.DeleteCommonMessages([]int{500}); err != nil {
+		if err := st.DeleteMessage(key, 500); err != nil {
 			t.Fatal(err)
 		}
 		return &tg.MessagesChannelMessages{

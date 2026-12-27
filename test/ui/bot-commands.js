@@ -122,6 +122,7 @@ const puppeteer = require('puppeteer-core');
       });
       await held.shift()();
       assert.ok(await closed(), 'same-ID relogin retained old command menu');
+      assert.equal(await page.$eval('#btn-bot-commands', el => el.hidden), true, 'same-ID relogin admitted old visit');
       assert.equal(await page.$eval('#bot-commands-list', el => el.childElementCount), 0);
       await open('user:9');
       assert.equal(await page.$eval('#btn-bot-commands', el => el.hidden), true);

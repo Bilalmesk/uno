@@ -2088,7 +2088,7 @@ function renderLogin(status) {
   // rather than in a render that may never run while the app is signed out.
   if (status?.state !== 'ready') {
     retireChosenTopics();
-    closeBotCommands();
+    retireBotCommands();
   }
   if (emojiCurrent && !emojiCurrent()) closeEmoji();
   const login = $('#login');
@@ -14140,10 +14140,20 @@ let botLinkView = null;
 // A direct bot's command menu is not a reply keyboard or a Start action.
 // Its metadata is read only when the reader explicitly opens the menu.
 let botCommandsView = null;
+let botCommandsMinimumLoad = 0;
+
+function retireBotCommands() {
+  // A fresh ready status with the same numeric user ID must have a fresh chat
+  // visit before this control can read that account’s bot metadata again.
+  botCommandsMinimumLoad = state.chatLoad + 1;
+  closeBotCommands();
+  const button = $('#btn-bot-commands');
+  if (button) button.hidden = true;
+}
 
 function botCommandTarget() {
   const account = signedInAccount(), peer = peerOf(state.active);
-  if (!account || accountView.changing || state.searchTarget || topicReadOnly() ||
+  if (!account || accountView.changing || state.chatLoad < botCommandsMinimumLoad || state.searchTarget || topicReadOnly() ||
       state.editing || state.selectMode || voiceRecording || botLinkView ||
       peer?.kind !== 'user' || !peer.bot || peer.self || isDeletedPeer(peer) ||
       peer.key === savedMessagesKey() || !state.messages.length ||
@@ -18764,6 +18774,7 @@ function handleEvent(name, payload) {
       }
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
         clearStoriesView();

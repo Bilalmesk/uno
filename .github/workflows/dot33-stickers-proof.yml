@@ -10,15 +10,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
       - name: Exact source synthetic middleware only
         run: |
-          test "$(git rev-parse HEAD^)" = "76282d91c5095daa52d1a3af10e5552a413bc5fa"
-          git checkout --detach HEAD^
+          test "$(git rev-parse HEAD^^)" = "76282d91c5095daa52d1a3af10e5552a413bc5fa"
+          git checkout --detach HEAD^^
           cat > internal/tg/dot33_sticker_proof_test.go <<'GO'
           package tg
           
@@ -76,7 +76,7 @@ jobs:
              _,err:=m.SendSticker(t.Context(),"user:32",id,false)
              t.Logf("mode=%s sends=%d lists=%d ids=%v refs=%q success=%v",mode,sends,lists,ids,refs,err==nil)
              if mode=="removed" { if _,ok:=m.stickerByID(id);ok{t.Errorf("omitted document still cached")}}
-   wantS,wantL:=1,2;wantSuccess:=false
+             wantS,wantL:=1,2;wantSuccess:=false
              if mode=="changed"||mode=="invalid"||mode=="retry-refused"{wantS=2;wantSuccess=mode!="retry-refused"}
              if mode=="other-error"{wantL=1}
              if sends!=wantS||lists!=wantL||(err==nil)!=wantSuccess{t.Errorf("unexpected send/list/success")}

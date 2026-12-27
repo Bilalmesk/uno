@@ -1,0 +1,62 @@
+name: Dot33 current divider integration proof (never release)
+on:
+  push:
+    branches: ['dot33/proof-divider-current-631a']
+permissions:
+  contents: read
+jobs:
+  divider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify current exact integration source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '631a6945cfd280aafcf9a105aba0b9ed4092c166'
+          test "$(git rev-parse HEAD:test/ui/shell-layout.js)" = '26c8a5c7cf3ddb0accf9c3881a7edeed297546a8'
+          test "$(git rev-parse HEAD:web/static/shell-layout.js)" = '3d79bf65f89aadf709c6ac604860c4997c5c5c3c'
+          git diff --name-only HEAD^ HEAD | sort > /tmp/changed
+          printf '%s\n' '.github/workflows/dot33-divider-current.yml' test/ui/shell-layout.js web/static/shell-layout.js | sort | diff - /tmp/changed
+          git log -1 --format='%H %T %P'
+      - name: Current integration and pre-fix control
+        shell: bash
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          npm ci --prefix test/ui --no-audit --no-fund
+          mkdir -p shots
+          export SHOT_DIR="$PWD/shots"
+          d=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$d/ready" python3 test/ui/stub.py 8901 app >"$d/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$d"; git restore web/static/shell-layout.js' EXIT
+          for i in {1..100}; do
+            test -f "$d/ready" && break
+            kill -0 "$pid"
+            sleep .1
+          done
+          test "$(cat "$d/ready")" = "$pid 8901"
+          url='http://127.0.0.1:8901/#peer=user:1'
+          timeout 180 node test/ui/shell-layout.js "$url"
+          timeout 180 node test/ui/sidebar.js "$url"
+          timeout 180 node test/ui/desktop-shortcuts.js "$url"
+          git show HEAD^:web/static/shell-layout.js > web/static/shell-layout.js
+          if timeout 180 node test/ui/shell-layout.js "$url" >"$d/negative" 2>&1; then
+            cat "$d/negative"
+            echo 'ERROR: baseline unexpectedly passed'
+            exit 1
+          fi
+          cat "$d/negative"
+          grep -F 'divider focus handoff at narrow breakpoint' "$d/negative"
+          git restore web/static/shell-layout.js
+          timeout 180 node test/ui/shell-layout.js "$url"
+          echo 'Current source: divider, sidebar, shortcuts and exact baseline red / restored candidate green'

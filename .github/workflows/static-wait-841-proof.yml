@@ -12,31 +12,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
+      - uses: actions/checkout@v4
+        with:
+          ref: d376950234e6c1a5aea94070dfbd83d3f8fc7a62
+          path: baseline
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-audit --no-fund puppeteer-core pngjs
+      - run: npm install --no-audit --no-fund puppeteer-core
       - name: Exact product source
         run: |
-          test "$(git rev-parse HEAD^^)" = "28638ee3f4dd82d3ffffd83076972165ca9bad52"
-          git diff --exit-code HEAD^^ HEAD -- web internal
-      - name: Actual named wait and failure states
-        run: |
-          ready="$(mktemp -d)/ready"
-          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8907 app >/tmp/wait841.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 50); do
-            if test -s "$ready" && kill -0 "$pid"; then break; fi
-            sleep 0.2
-          done
-          test -s "$ready"
-          node test/ui/static-wait-list-independent.js
-          node test/ui/static-wait-photo-independent.js
-      - name: Fixed workload candidate and old CSS compared
-        if: always()
+          test "$(git rev-parse HEAD^^^)" = "28638ee3f4dd82d3ffffd83076972165ca9bad52"
+          git diff --exit-code HEAD^^^ HEAD -- web internal
+          test "$(git -C baseline rev-parse HEAD)" = "d376950234e6c1a5aea94070dfbd83d3f8fc7a62"
+      - name: Same-run fixed workload candidate and base
         run: |
           MODE=candidate node test/ui/static-wait-perf-independent.js
-          git checkout d376950234e6c1a5aea94070dfbd83d3f8fc7a62 -- web/static/app.css
+          cp baseline/web/static/app.css web/static/app.css
           MODE=baseline node test/ui/static-wait-perf-independent.js

@@ -1,0 +1,49 @@
+name: Real player corner notice paint and focus proof
+on:
+  push:
+    branches: [dot/proof-corner-stack-828-real-player-v2]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact product unchanged
+        run: |
+          test "$(git rev-parse HEAD^)" = fa1d277571a2d6efb73cd66ac957e86da953f2b2
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 2
+          git diff --exit-code HEAD^ HEAD -- web/static
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Actual EN AR media matrix and existing fixture
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8907 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8907/ && break; sleep .2; done
+          node test/ui/corner-stack-real-media-proof.js
+          node test/ui/corner-stack-top.js http://127.0.0.1:8907/#peer=user:1
+      - name: Exact previous product mutation
+        if: always()
+        run: |
+          set -euo pipefail
+          git show ccab49ff6ff520c5c65f5eae2368f0c84d8b20a3:web/static/app.js > web/static/app.js
+          python3 test/ui/stub.py 8907 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8907/ && break; sleep .2; done
+          set +e
+          node test/ui/corner-stack-real-media-proof.js > /tmp/old.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/old.log
+          test "$rc" = 1
+          grep -F 'notice painted player' /tmp/old.log | grep -F FAIL

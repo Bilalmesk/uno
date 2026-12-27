@@ -154,8 +154,16 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       await page.focus(opener(903));
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'loading');
-      assert.equal(await page.$eval('#viewer-status', el => el.textContent), lang === 'ar'
-        ? 'جارٍ تحميل الصورة بالحجم الكامل…' : 'Loading full image…');
+      // A wait is a shape, not a sentence: the words stay for screen readers.
+      const waiting = await page.$eval('#viewer-status', el => ({
+        shape: Boolean(el.querySelector('.waiting-shape')),
+        label: el.getAttribute('aria-label') || '',
+        text: el.textContent.trim(),
+      }));
+      assert.equal(waiting.shape, true, 'the viewer shows a waiting shape, not words: ' + JSON.stringify(waiting));
+      assert.equal(waiting.text, '', 'and no sentence is drawn');
+      assert.equal(waiting.label, lang === 'ar' ? 'جارٍ تحميل الصورة بالحجم الكامل…' : 'Loading full image…',
+        'the sentence is still there for a screen reader');
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(opener(903), el => el === document.activeElement), true);
       await scrollReady(904);

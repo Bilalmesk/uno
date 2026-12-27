@@ -1331,6 +1331,23 @@ function bytes(n) {
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 
+// A wait is a shape, not a sentence. A waiting sentence reads as a web page,
+// which is the thing the app is built away from; a dim bar in the space the
+// answer will fill says the same thing without words. The label stays for
+// screen readers, which have no shape to read.
+const WAITING_SHAPE = '<span class="waiting-shape"></span>';
+
+function setWaiting(el, label) {
+  if (!el) return;
+  el.innerHTML = WAITING_SHAPE;
+  el.setAttribute('role', 'status');
+  if (label) el.setAttribute('aria-label', label);
+}
+
+function waitingMarkup(label) {
+  return `<span class="waiting-shape" role="status" aria-label="${esc(label || '')}"></span>`;
+}
+
 const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
@@ -1524,7 +1541,7 @@ async function showInlineImage(card, retry = false) {
   const image = $('img[data-media]', card);
   const status = $('.inline-preview-status', card);
   const button = $('[data-retry-media]', card);
-  if (status) status.textContent = t('Loading preview…');
+  setWaiting(status, t('Loading preview…'));
   if (button) button.hidden = true;
   const video = $('video[data-media]', card);
   const media = video || image;
@@ -5530,7 +5547,7 @@ async function refreshScheduled(view) {
   list.replaceChildren();
   list.hidden = true;
   button.setAttribute('aria-disabled', 'true');
-  status.textContent = t('Loading scheduled messages…');
+  setWaiting(status, t('Loading scheduled messages…'));
   const request = view.request = new AbortController();
   try {
     const data = await withTimeout(api('/api/scheduled?peer=' + encodeURIComponent(view.target.peer),
@@ -5646,7 +5663,7 @@ async function refreshMembers(view) {
   list.hidden = true;
   count.textContent = '';
   button.setAttribute('aria-disabled', 'true');
-  status.textContent = t('Loading members…');
+  setWaiting(status, t('Loading members…'));
   const request = view.request = new AbortController();
   try {
     const data = await withTimeout(api('/api/members?peer=' + encodeURIComponent(view.target.peer),
@@ -5765,7 +5782,7 @@ async function refreshJoinRequests(view) {
   list.hidden = true;
   count.textContent = '';
   button.setAttribute('aria-disabled', 'true');
-  status.textContent = t('Loading join requests…');
+  setWaiting(status, t('Loading join requests…'));
   const request = view.request = new AbortController();
   try {
     const data = await withTimeout(api('/api/join-requests?peer=' + encodeURIComponent(view.target.peer) +
@@ -6775,7 +6792,7 @@ async function openStickerSet(id) {
   paintStickerPacks();
   stickerStatus('');
   const body = $('#sticker-body');
-  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  setWaiting(body, t('Loading stickers…'));
   let docs = [];
   try {
     const reply = await api(`/api/sticker-set?set=${id}`);
@@ -6794,7 +6811,7 @@ async function openStickers() {
   const current = beginStickerLoad();
   stickerStatus('');
   const body = $('#sticker-body');
-  body.innerHTML = `<p class="sticker-empty">${esc(t('Loading stickers…'))}</p>`;
+  setWaiting(body, t('Loading stickers…'));
   try {
     const reply = await api('/api/stickers');
     if (!current()) return;
@@ -7540,7 +7557,7 @@ function bindProfileGiftPreview(panel, owner) {
     const status = $('.profile-gifts-status', panel);
     const list = $('.profile-gifts-list', panel);
     const failed = 'Profile gifts could not be loaded. Reopen this profile to try again.';
-    status.textContent = t('Loading profile gifts…');
+    setWaiting(status, t('Loading profile gifts…'));
     try {
       const data = await withTimeout(api('/api/peer-profile/gifts?peer=' + encodeURIComponent(target.peer),
         {cache: 'no-store'}), 8500);
@@ -9221,7 +9238,7 @@ function inlineImage(m, kind) {
     ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" />` : ''}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
-      <span class="inline-preview-status" role="status">${esc(missing ? t('This photo is not on this device.') : t('Loading preview…'))}</span>
+      <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
       <button type="button" data-retry-media${missing ? '' : ' hidden'}>${esc(t('Retry preview'))}</button>
     </div>
     ${photo ? `<span class="meta shot-time">${tickFor(m)}</span>` : ''}
@@ -9910,7 +9927,9 @@ function pagePreviewHTML(m) {
     // A preview Telegram is still generating is a loading state, not a
     // message that lost something: the real preview replaces it when it lands.
     // It carries no address yet, so there is nothing to press.
-    return { html: `<div class="page-preview page-pending"><span class="page-site">${esc(t('Loading preview…'))}</span></div>`, card: false };
+    // A preview Telegram is still making is a dim shape in the card, not the
+    // word "loading" in the middle of a conversation.
+    return { html: `<div class="page-preview page-pending"><span class="page-site">${waitingMarkup(t('Loading preview…'))}</span></div>`, card: false };
   }
   // The core sends the page's facts flat, the way it sends a photo's; a nested
   // shape is read too so a card is never empty because two halves of this
@@ -11558,16 +11577,18 @@ function renderMessages(forceFrom) {
     // chat is genuinely empty, and a failure that says what went wrong and
     // offers a retry. A bot link panel takes precedence over all three.
     const failed = state.chatEmpty === 'failed';
+    const waiting = !failed && state.historyBefore <= 0 && state.chatEmpty !== 'empty';
     const message = failed
       ? chatHistoryFailure()
       : state.historyBefore > 0 ? t('No messages in this part of the history.')
-        : state.chatEmpty === 'empty' ? t('No messages here yet.') : t('Loading…');
+        : state.chatEmpty === 'empty' ? t('No messages here yet.') : '';
     // The reason is a sentence the reader can see, not a tooltip: a failure that
     // only explains itself on hover explains itself to nobody.
     const detail = failed && state.chatDetail
       ? `<span class="hit-empty-detail">${esc(state.chatDetail)}</span>` : '';
     const kind = failed ? 'failed' : state.chatEmpty === 'empty' ? 'empty' : 'loading';
-    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${esc(message)}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
+    const body = waiting ? waitingMarkup(t('Loading…')) : esc(message);
+    html = botIntroMarkup() || `<div class="hit-empty hit-empty-${kind}" role="status">${body}${detail}${failed ? ` <button type="button" class="btn-ghost" id="chat-retry">${esc(t('Try again'))}</button>` : ''}</div>`;
   }
   translator?.retire?.(); retireMessageShot();
   box.innerHTML = olderHistoryControls() + html;
@@ -12586,7 +12607,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   if (focusLatestHistory) box.focus({ preventScroll: true });
   const loading = setTimeout(() => {
     if (current() && !box.childElementCount) {
-      box.innerHTML = `<div class="hit-empty" role="status">${esc(t('Loading…'))}</div>`;
+      // A shape in the space the history will fill, not the word "loading"
+      // where the messages belong.
+      box.innerHTML = `<div class="hit-empty" role="status">${waitingMarkup(t('Loading…'))}</div>`;
       paintMessageListState();
     }
   }, 150);
@@ -15823,7 +15846,7 @@ async function loadMyProfile(target) {
   target.loading = true;
   const status = $('#my-profile-status');
   const retry = $('#my-profile-retry');
-  status.textContent = t('Loading your Telegram profile…');
+  setWaiting(status, t('Loading your Telegram profile…'));
   // Retry disappears during loading. Keep keyboard focus inside the dialog.
   if (document.activeElement === retry) status.focus();
   myProfilePaint(target);
@@ -16645,7 +16668,7 @@ async function renderAutoDownloadSettings(current) {
     });
   };
   live(false);
-  if (status) status.textContent = t('Loading the download rules…');
+  setWaiting(status, t('Loading the download rules…'));
   try {
     // A previous visit can have sent a write that has not committed yet.
     // Waiting before GET also preserves its queued explicit changes.
@@ -16872,7 +16895,7 @@ async function loadDownloadPreferences() {
   downloadPreferences.busy = true;
   paintDownloadPreferences();
   const status = $('#download-preferences-status');
-  status.textContent = t('Loading…');
+  setWaiting(status, t('Loading…'));
   try {
     // Its native route is read only after the user selects Downloads, not
     // while opening unrelated settings or preparing a support report.
@@ -17601,7 +17624,7 @@ async function renderEffectList() {
     paintEffectList();
     return;
   }
-  body.textContent = t('Loading…');
+  setWaiting(body, t('Loading…'));
   try {
     const data = await api('/api/effects');
     effectList = Array.isArray(data?.effects) ? data.effects : [];
@@ -17993,7 +18016,10 @@ function showListBanner(text, retryable) {
   const banner = $('#list-banner');
   banner.hidden = false;
   banner.classList.toggle('error', !!retryable);
-  $('#list-banner-text').textContent = text;
+  // A wait is a shape; only a failure is a sentence, because a failure has to
+  // say what went wrong and offer the way on.
+  if (retryable || !text) setWaiting($('#list-banner-text'), text);
+  else $('#list-banner-text').textContent = text;
   $('#list-retry').hidden = !retryable;
 }
 
@@ -18280,7 +18306,7 @@ async function loadChats(attempt = 1) {
   const scope = chatMenuScope();
   const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
   if (!current()) return;
-  showListBanner(attempt === 1 ? t('Loading your chats…') : t('Still loading your chats…'), false);
+  showListBanner('', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
     if (!await fetchDialogSnapshot(current)) return;
@@ -18944,7 +18970,7 @@ async function openVault(peer) {
   if (scanButton) scanButton.textContent = t('Scan channel');
   renderVaultIndex();
   $('#vault-title').textContent = t('Vault Studio');
-  $('#vault-sub').textContent = t('Loading the Vault index…');
+  setWaiting($('#vault-sub'), t('Loading the Vault index…'));
   $('#vault-body').innerHTML = '';
   $('#vault-downloads').innerHTML = '';
   await refreshVault();
@@ -19900,7 +19926,7 @@ async function loadViewerImage(target, retry = false) {
   }
   box.dataset.state = 'loading';
   feedback.hidden = Boolean(preview) && !retry;
-  status.textContent = t('Loading full image…');
+  setWaiting(status, t('Loading full image…'));
   retryButton.hidden = !retry;
   retryButton.setAttribute('aria-disabled', 'true');
   const waiting = preview && !retry ? setTimeout(() => {

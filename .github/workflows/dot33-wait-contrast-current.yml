@@ -1,0 +1,39 @@
+name: Dot33 wait contrast current source (proof only)
+on:
+  push:
+    branches: ['dot33/proof-wait-841-contrast-current']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = '6d69f7ac6c2a0d9870143c4f0a095b22a3b7fb54'
+          git diff --exit-code HEAD^ HEAD -- web internal
+          git log -1 --format='%H %T %P'
+      - run: npm install --no-audit --no-fund puppeteer-core pngjs
+      - name: Actual list and full-image waiting states
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$d/ready" python3 test/ui/stub.py 8907 app >"$d/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$d"' EXIT
+          for i in {1..100}; do
+            test -s "$d/ready" && break
+            kill -0 "$pid"
+            sleep .1
+          done
+          test "$(cat "$d/ready")" = "$pid 8907"
+          node test/ui/dot33-wait-list-contrast.js
+          node test/ui/dot33-wait-photo-contrast.js

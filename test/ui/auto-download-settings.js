@@ -183,6 +183,42 @@ const SWITCHES = ['videos', 'voice'];
       const stored = await page.evaluate(async () => (await fetch('/api/auto-download')).json());
       assert.equal(stored.voice, true, `${lang}: the last choice is the one the core holds`);
 
+      // The first write commits late, not just responds late. A fresh visit
+      // must wait for that write and its queued explicit change before GET.
+      await page.evaluate(async () => {
+        await fetch('/api/debug/auto-download', { method: 'POST', body: JSON.stringify({ post_delays: [], fail_get: false, hold_get_ms: 0 }) });
+        await fetch('/api/auto-download', { method: 'POST', body: JSON.stringify({ photos: false, videos: true, files: true, voice: true, limit_mb: 29 }) });
+        await fetch('/api/debug/auto-download', { method: 'POST', body: JSON.stringify({ post_delays: [1400, 50, 50] }) });
+      });
+      posts.length = 0;
+      await press('#settings-tab-appearance');
+      await press('#settings-tab-storage');
+      await page.waitForFunction(() => document.querySelector('#auto-download-videos').disabled === false);
+      await press('#auto-download-voice');
+      await page.waitForFunction(() => document.querySelector('#auto-download-voice').checked === false);
+      await page.$eval('#auto-download-limit', node => { node.value = '31'; node.dispatchEvent(new Event('change', { bubbles: true })); });
+      for (let attempt = 0; !posts.length && attempt < 40; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+      assert.equal(posts.length, 1, `${lang}: one write in flight, newer explicit limit queued`);
+      await press('#settings-tab-appearance');
+      await press('#settings-tab-storage');
+      await new Promise(resolve => setTimeout(resolve, 200));
+      assert.equal(await page.$eval('#auto-download-videos', node => node.disabled), true, `${lang}: reopened visit waits for prior write drain`);
+      await press('#auto-download-videos');
+      assert.equal(posts.length, 1, `${lang}: no stale full-set save during reopening`);
+      await page.waitForFunction(() => document.querySelector('#auto-download-videos').disabled === false, { timeout: 6000 });
+      assert.equal(posts.length, 2, `${lang}: accepted earlier queued intent settled before fresh read`);
+      assert.equal(await page.$eval('#auto-download-voice', node => node.checked), false, `${lang}: fresh read includes previous accepted voice change`);
+      assert.equal(await page.$eval('#auto-download-limit', node => node.value), '31', `${lang}: queued explicit limit survives leaving`);
+      await press('#auto-download-videos');
+      await page.waitForFunction(lang => document.querySelector('#auto-download-status').textContent === (lang === 'ar' ? 'تم الحفظ' : 'Saved'), {}, lang);
+      const expected = { photos: false, videos: false, files: true, voice: false, limit_mb: 31 };
+      assert.deepEqual(await page.evaluate(async () => (await fetch('/api/auto-download')).json()), expected, `${lang}: latest stored choices plus unseen kinds`);
+      await press('#settings-tab-appearance');
+      await press('#settings-tab-storage');
+      await page.waitForFunction(() => document.querySelector('#auto-download-videos').disabled === false);
+      assert.equal(await page.$eval('#auto-download-videos', node => node.checked), false, `${lang}: latest video choice survives reread`);
+      assert.equal(await page.$eval('#auto-download-voice', node => node.checked), false, `${lang}: latest voice choice survives reread`);
+
       await page.close();
     }
   } catch (error) {

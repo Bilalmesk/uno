@@ -911,6 +911,19 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 		// marks a forum topic with its own forum_topic flag, which this does not
 		// read. Nothing selects a topic from this field.
 		sm.ReplyToTop = rh.ReplyToTopID
+		// The one thing that says this message is in a forum topic is the
+		// header's own flag, so it is recorded as the tri-state it is: yes and
+		// no are what Telegram said, and a copy that carries no header leaves
+		// the row unknown rather than calling an ordinary thread a non-topic.
+		if rh.ForumTopic {
+			sm.ForumTopic = store.ForumTopicYes
+		} else {
+			sm.ForumTopic = store.ForumTopicNo
+		}
+		// The root travels with the marker: both are what this one header said,
+		// and a marker paired with a root from another copy would name a topic
+		// nobody observed.
+		sm.ForumTopicRoot = rh.ReplyToTopID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
 	// The self-destruct timer travels with the media. It is recorded so a later

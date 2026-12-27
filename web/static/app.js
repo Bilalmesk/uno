@@ -814,7 +814,8 @@ const AR = {
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   'Preparing video…': 'جارٍ تجهيز الفيديو…',
-  'Resumed from {time}': 'متابعة من {time}', 'Start over': 'من البداية', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
+  'Resumed from {time}': 'متابعة من {time}', 'Start over': 'من البداية',
+  'Play next': 'شغّل التالية', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
@@ -8253,6 +8254,85 @@ function playerFail(text) {
   playerShowChrome(false);
 }
 
+// The episode after this one. When one ends, the next is offered with a short
+// countdown rather than started: a run that takes over the screen without being
+// asked is worse than one that asks, and the countdown is the answer to someone
+// who has walked away from the keyboard.
+function playerClearNext() {
+  clearInterval(playerView.nextTimer);
+  playerView.nextTimer = null;
+  playerView.next = null;
+  const bar = playerNode('player-next');
+  if (bar) bar.hidden = true;
+}
+
+async function playerOfferNext() {
+  const intent = playerView.intent;
+  if (!intent) return;
+  let data = null;
+  try {
+    data = await api(`/api/playback/next?peer=${encodeURIComponent(intent.peer)}&id=${encodeURIComponent(intent.id)}`);
+  } catch (_) {
+    return;
+  }
+  const next = data && data.next;
+  if (!next || playerView.intent !== intent) return;
+  const bar = playerNode('player-next');
+  const play = playerNode('player-next-play');
+  if (!bar || !play) return;
+  playerView.next = next;
+  const season = Number(next.season || 0);
+  const episode = Number(next.episode || 0);
+  const end = Number(next.episode_end || 0);
+  const episodeName = episode > 0 ? 'E' + episode + (end > episode ? '-' + end : '') : '';
+  playerNode('player-next-label').textContent = [
+    season > 0 ? t('Season') + ' ' + season : '', episodeName,
+  ].filter(Boolean).join(' · ');
+  playerNode('player-next-title').textContent = next.series || next.title || '';
+  const cancel = playerNode('player-next-cancel');
+  cancel.textContent = t('Cancel');
+  bar.hidden = false;
+  let left = 5;
+  const countdown = () => { play.textContent = nextCountdownLabel(left); };
+  countdown();
+  playerView.nextTimer = setInterval(() => {
+    left -= 1;
+    if (left <= 0) { playerPlayNext(); return; }
+    countdown();
+  }, 1000);
+}
+
+// Arabic counts the seconds by the number in front of them, and a countdown
+// that says "5 ثانية" is the first thing an Arabic reader notices is wrong.
+const NEXT_SECONDS_FORMS = {
+  en: { one: 'Playing next in 1s', other: 'Playing next in {n}s' },
+  ar: {
+    one: 'الحلقة التالية بعد ثانية واحدة',
+    two: 'الحلقة التالية بعد ثانيتين',
+    few: 'الحلقة التالية بعد {n} ثوانٍ',
+    many: 'الحلقة التالية بعد {n} ثانية',
+    other: 'الحلقة التالية بعد {n} ثانية',
+  },
+};
+
+function nextCountdownLabel(seconds) {
+  const lang = LANG === 'ar' ? 'ar' : 'en';
+  const forms = NEXT_SECONDS_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(seconds)] || forms.other;
+  return form.replace('{n}', String(seconds));
+}
+
+function playerPlayNext() {
+  const next = playerView.next;
+  const intent = playerView.intent;
+  if (!next || !intent) return;
+  const peer = intent.peer;
+  const id = String(next.id);
+  playerClearNext();
+  closeVideoPlayer();
+  openPlayerFor({ peer, id, opener: null, format: '' });
+}
+
 // Where a video was left. The core keeps it, so it outlives the window: a
 // player that only remembers inside one session loses the place exactly when it
 // matters - closing the app and coming back to it.
@@ -8305,6 +8385,7 @@ function closeVideoPlayer() {
   clearTimeout(playerView.hideTimer);
   playerSavePlace(false);
   playerForgetPlace();
+  playerClearNext();
   playerView.intent = null;
   playerView.opener = null;
   playerView.painted = '';
@@ -8351,6 +8432,7 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   playerView.dragging = false;
   playerView.savedAt = 0;
   playerForgetPlace();
+  playerClearNext();
   const backdrop = playerNode('player-backdrop');
   if (thumb && thumb.complete && thumb.naturalWidth) {
     const source = thumb.currentSrc || thumb.src;
@@ -8477,7 +8559,14 @@ function bindVideoPlayer() {
   });
   video.addEventListener('loadedmetadata', () => { if (dialog.open) playerApplyPlace(video); });
   video.addEventListener('pause', () => { if (dialog.open) playerSavePlace(false); });
-  video.addEventListener('ended', () => { if (dialog.open) { playerForgetPlace(); playerSavePlace(true); } });
+  video.addEventListener('ended', () => {
+    if (!dialog.open) return;
+    playerForgetPlace();
+    playerSavePlace(true);
+    void playerOfferNext();
+  });
+  playerNode('player-next-play').addEventListener('click', () => playerPlayNext());
+  playerNode('player-next-cancel').addEventListener('click', () => playerClearNext());
   video.addEventListener('timeupdate', () => {
     if (!dialog.open) return;
     const now = performance.now();

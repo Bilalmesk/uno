@@ -1435,6 +1435,17 @@
           <button type="button" id="player-fullscreen" class="player-btn" aria-label="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5"/></svg></button>
         </div>
       </div>
+      <!-- When an episode ends, the one after it is offered here rather than
+           started: a run that takes over the screen unasked is worse than one
+           that asks. -->
+      <div id="player-next" class="player-next" hidden>
+        <div class="player-next-facts">
+          <span id="player-next-label" class="player-next-label"></span>
+          <span id="player-next-title" class="player-next-title"></span>
+        </div>
+        <button type="button" id="player-next-play" class="ghost player-next-play"></button>
+        <button type="button" id="player-next-cancel" class="player-btn player-next-cancel"></button>
+      </div>
     </div>
   </dialog>
   <dialog id="story-ghost-confirm" class="modal story-ghost-confirm" aria-labelledby="story-ghost-title" aria-describedby="story-ghost-note" aria-modal="true">

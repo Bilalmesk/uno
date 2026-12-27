@@ -1,0 +1,98 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// When an episode ends, the one after it is offered with a short countdown and
+// one press to start it now. The offer is the point: a player that takes over
+// the screen the moment a file ends is worse than one that asks, and a next
+// episode nobody can cancel is worse than no offer at all.
+(async () => {
+  const url = process.argv[2] || 'http://127.0.0.1:8908/#peer=user:1';
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required'],
+    headless: 'new', defaultViewport: { width: 1100, height: 760 },
+  });
+  const plays = [];
+  let nextAnswer = { next: { id: 413, episode: 2, episode_end: 0, season: 1, quality: '1080p', title: 'The Gift', series: 'The Gift' } };
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      const parsed = new URL(req.url());
+      if (parsed.pathname === '/api/play') plays.push(parsed.searchParams.get('id'));
+      if (parsed.pathname === '/api/playback/next') {
+        return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(nextAnswer) });
+      }
+      if (parsed.pathname === '/api/playback') {
+        return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ position: 0, duration: 0 }) });
+      }
+      return req.continue();
+    });
+    await page.goto(url, { waitUntil: 'networkidle2' });
+    await page.waitForSelector('.msg');
+
+    const openPlayer = async () => {
+      await page.click('.msg[data-id="412"] .play.video');
+      await page.waitForFunction(() => document.querySelector('#player').open);
+      await page.evaluate(() => {
+        const video = document.querySelector('#player-video');
+        video.pause();
+        video.dispatchEvent(new Event('ended'));
+      });
+    };
+    const bar = () => page.evaluate(() => {
+      const el = document.querySelector('#player-next');
+      return {
+        hidden: el.hidden,
+        label: document.querySelector('#player-next-label').textContent.trim(),
+        title: document.querySelector('#player-next-title').textContent.trim(),
+        play: document.querySelector('#player-next-play').textContent.trim(),
+      };
+    });
+
+    // A next episode is offered, named, and counted down.
+    await openPlayer();
+    await page.waitForFunction(() => !document.querySelector('#player-next').hidden);
+    const offered = await bar();
+    assert.equal(offered.label, 'Season 1 · E2', `the offer names the episode: ${offered.label}`);
+    assert.equal(offered.title, 'The Gift', 'and the series it belongs to');
+    assert.match(offered.play, /Playing next in 5s/, `and says what will happen: ${offered.play}`);
+
+    // Cancelling closes the offer and starts nothing.
+    await page.click('#player-next-cancel');
+    assert.equal((await bar()).hidden, true, 'cancel closes the offer');
+    assert.equal(plays.length, 1, 'and nothing else was opened');
+
+    // Pressing play starts the next episode in the same player.
+    await page.evaluate(() => document.querySelector('#player-video').dispatchEvent(new Event('ended')));
+    await page.waitForFunction(() => !document.querySelector('#player-next').hidden);
+    await page.click('#player-next-play');
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    assert.ok(plays.includes('413'), `the next episode was asked for: ${JSON.stringify(plays)}`);
+    assert.equal((await bar()).hidden, true, 'and the offer goes away when it is taken');
+
+    // Left alone, the countdown takes the run on by itself - which is the point
+    // of the offer for someone who has walked away from the keyboard.
+    await page.evaluate(() => document.querySelector('#player-video').dispatchEvent(new Event('ended')));
+    await page.waitForFunction(() => !document.querySelector('#player-next').hidden);
+    await page.waitForFunction(() => document.querySelector('#player-next').hidden, { timeout: 9000 });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    assert.ok(plays.filter((id) => id === '413').length >= 2, `the countdown started the next episode: ${JSON.stringify(plays)}`);
+
+    // A video with nothing after it gets no offer at all.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    nextAnswer = { next: null };
+    await openPlayer();
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+    assert.equal((await bar()).hidden, true, 'the last episode offers nothing');
+
+    assert.deepEqual(errors, []);
+    console.log('Next episode: offered, named, cancellable, taken, and absent at the end of a season.');
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => { console.error(error); process.exit(1); });

@@ -2849,6 +2849,13 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-ep-source { color: var(--muted); }
 .vault-ep-hdr { font-weight: 650; }
 .vault-ep-size { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* An episode that has a subtitle file beside it says so, and which language the
+   file's own name claims. Nothing is drawn when there is none. */
+.vault-sub { align-self: center; padding: 2px 7px; border-radius: 6px; font-size: 11px;
+  color: var(--text-dim, #9fb2c9); background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); white-space: nowrap; }
+.vault-sub-count { margin: 2px 0 6px; font-size: 12px; color: var(--text-dim, #9fb2c9); }
+
 .vault-missing { font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px dashed var(--line); color: var(--muted); }
 .vault-downloads-title { padding: 10px 18px 6px; font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--line-soft); }
 .vault-downloads { max-height: 40%; overflow-y: auto; padding: 0 18px 16px; }
@@ -3422,6 +3429,23 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   padding: 3px 7px; border-radius: 6px;
   font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.3; color: #fff; background: rgb(12 16 23 / .9);
 }
+/* Waiting is shown, not said: a ring where the badge sits and a dimmed poster
+   while the file is fetched, so nothing in the conversation has to spell out
+   that a video is being prepared. The ring belongs to the surface and not to
+   the badge, because a round video swaps the badge for its player as soon as
+   the file has a URL - and the bytes are not there yet at that moment. */
+.video-surface.is-preparing::after {
+  content: ""; position: absolute; inset-block-start: 50%; inset-inline-start: 50%;
+  width: 40px; height: 40px; margin-block-start: -20px; margin-inline-start: -20px;
+  border-radius: 50%; border: 2px solid rgb(255 255 255 / .3);
+  border-block-start-color: #fff; animation: video-wait-spin .9s linear infinite;
+  pointer-events: none;
+}
+.video-surface.is-preparing { position: relative; }
+.video-surface.is-preparing .poster img,
+.video-surface.is-preparing .player { filter: brightness(.75); }
+@keyframes video-wait-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .video-surface.is-preparing::after { animation: none; } }
 /* A wait is a shape, not a sentence: a dim bar where the answer will be. */
 .waiting-shape { display: inline-block; block-size: 10px; inline-size: 96px; border-radius: 6px;
   background: linear-gradient(90deg, rgb(255 255 255 / .06), rgb(255 255 255 / .18), rgb(255 255 255 / .06));
@@ -4165,6 +4189,19 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .player-spacer { flex: 1 1 auto; }
 .player-time { font-size: 12.5px; font-variant-numeric: tabular-nums; color: #f2f6fa; white-space: nowrap;
   text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+/* The episode after this one, offered where the picture ends rather than
+   somewhere else in the window: the choice belongs to the moment. */
+.player-next { position: absolute; inset-block-end: 76px; inset-inline-end: 18px; z-index: 6;
+  display: flex; align-items: center; gap: 10px; max-inline-size: min(440px, calc(100% - 36px));
+  padding: 10px 12px; border-radius: 12px; background: rgba(18, 23, 32, .94);
+  border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.player-next[hidden] { display: none; }
+.player-next-facts { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
+.player-next-label { color: #9fb2c9; font-size: 11.5px; white-space: nowrap; }
+.player-next-title { color: #f2f6fa; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-next-play { flex: none; font-size: 12.5px; padding: 6px 10px; }
+.player-next-cancel { flex: none; }
+
 /* Where the video was left, said out loud next to the clock: a player that
    jumps forward without a word looks broken, and one button takes it back. */
 .player-resumed { display: inline-flex; align-items: center; gap: 4px; flex: none; min-inline-size: 0;

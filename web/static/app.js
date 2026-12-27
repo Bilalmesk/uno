@@ -610,7 +610,8 @@ const AR = {
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
-  'copies': 'نسخ', 'copy': 'نسخة', 'Subtitle': 'ترجمة', 'episodes with a subtitle': 'حلقات مع ترجمة',
+  'copies': 'نسخ', 'copy': 'نسخة', 'Subtitle': 'ترجمة',
+  'episodes have a subtitle named in a file': 'حلقات ترجمتها مذكورة في ملف',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
   'to choose': 'لاختيارك',
   'Reading the season…': 'جارٍ قراءة الموسم…',
@@ -19340,7 +19341,7 @@ function renderVault(data, scannedPosts) {
         <h4><bdi dir="auto" class="vault-series-title">${esc(displayTitle)}</bdi>${s.year ? ` <bdi class="vault-year">${Number(s.year)}</bdi>` : ''}</h4>
         <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
-      ${subtitledSeries.get(s.key) ? `<p class="vault-sub-count">${Number(subtitledSeries.get(s.key))} ${esc(t('episodes with a subtitle'))}</p>` : ''}
+      ${subtitledSeries.get(s.key) ? `<p class="vault-sub-count">${Number(subtitledSeries.get(s.key))} ${esc(t('episodes have a subtitle named in a file'))}</p>` : ''}
       ${displayTitle === originalTitle ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
       ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
       ${(s.seasons || []).map((season) => `

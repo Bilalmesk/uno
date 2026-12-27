@@ -845,7 +845,7 @@ Object.assign(AR, {
   'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
   'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
   'Download on its own': 'التنزيل التلقائي',
-  'Only what Telegram says the size of, and only under the size limit, arrives without a click. A file of unknown size waits, and so does a kind not switched on here. Thumbnails are never held back.': 'لا ينزل تلقائيًا إلا ما يخبرنا تلغرام بحجمه، وفي حدود الحد الأقصى للحجم. الملف مجهول الحجم ينتظر، وكذلك أي نوع غير مفعّل هنا. الصور المصغّرة لا تُحجب أبدًا.',
+  'Only what Telegram says the size of, and only under the size limit, arrives without a click. Photos and files always wait for a click. A file of unknown size waits. Thumbnails are never held back.': 'لا ينزل تلقائيًا إلا ما يخبرنا تلغرام بحجمه، وفي حدود الحد الأقصى للحجم. الصور والملفات تنتظر النقر دائمًا. والملف مجهول الحجم ينتظر. الصور المصغّرة لا تُحجب أبدًا.',
   'Photos': 'الصور', 'Videos': 'الفيديوهات', 'Files': 'الملفات', 'Voice notes': 'الرسائل الصوتية',
   'Size limit': 'الحد الأقصى للحجم',
   'Nothing larger than this arrives on its own. A click always fetches what you asked for.': 'لا ينزل تلقائيًا شيء أكبر من هذا. والنقر يجلب دائمًا ما طلبته.',
@@ -16522,30 +16522,35 @@ function ltrIsolate(text) {
 // does not arrive by itself - an unknown size, a kind not switched on - because
 // a rule nobody can read is still the app deciding.
 async function renderAutoDownloadSettings(current) {
+  // Two switches, and only the two that change what the client does. Photos
+  // are fetched inline as previews and files are fetched when someone clicks
+  // one, so a switch for either would promise a control it does not have -
+  // #821 carries the photo half as its own work.
   const boxes = {
-    photos: $('#auto-download-photos'),
     videos: $('#auto-download-videos'),
-    files: $('#auto-download-files'),
     voice: $('#auto-download-voice'),
   };
-  if (!boxes.photos) return;
+  if (!boxes.videos) return;
   const label = (selector, text) => {
     const node = $(selector);
     if (node) node.textContent = t(text);
   };
   label('#auto-download-title', 'Download on its own');
-  label('#auto-download-rule', 'Only what Telegram says the size of, and only under the size limit, arrives without a click. A file of unknown size waits, and so does a kind not switched on here. Thumbnails are never held back.');
-  label('#auto-download-photos-label', 'Photos');
+  label('#auto-download-rule', 'Only what Telegram says the size of, and only under the size limit, arrives without a click. Photos and files always wait for a click. A file of unknown size waits. Thumbnails are never held back.');
   label('#auto-download-videos-label', 'Videos');
-  label('#auto-download-files-label', 'Files');
   label('#auto-download-voice-label', 'Voice notes');
   label('#auto-download-limit-title', 'Size limit');
   label('#auto-download-limit-hint', 'Nothing larger than this arrives on its own. A click always fetches what you asked for.');
   label('#auto-download-limit-unit', 'MB');
   const limit = $('#auto-download-limit');
   const status = $('#auto-download-status');
+  // The rules the core reported, kept whole: the two kinds with no switch are
+  // written back unchanged rather than sent as off by a panel that cannot see
+  // them.
+  let storedRules = null;
   const fill = (rules) => {
     const known = rules || {};
+    storedRules = { ...(storedRules || {}), ...known };
     for (const [kind, box] of Object.entries(boxes)) {
       if (box) box.checked = Boolean(known[kind]);
     }
@@ -16564,9 +16569,9 @@ async function renderAutoDownloadSettings(current) {
   }
   const save = async () => {
     const next = {
-      photos: Boolean(boxes.photos && boxes.photos.checked),
+      photos: storedRules && storedRules.photos !== undefined ? Boolean(storedRules.photos) : true,
       videos: Boolean(boxes.videos && boxes.videos.checked),
-      files: Boolean(boxes.files && boxes.files.checked),
+      files: storedRules && storedRules.files !== undefined ? Boolean(storedRules.files) : false,
       voice: Boolean(boxes.voice && boxes.voice.checked),
       limit_mb: Number(limit && limit.value) || 0,
     };

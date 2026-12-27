@@ -1,0 +1,76 @@
+name: Composer attachment target floor proof
+on:
+  push:
+    branches: [dot/proof-attach-floor-820-5b9eee3b]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact product and restored pre-815 audio test
+        run: |
+          test "$(git rev-parse HEAD^)" = 5b9eee3b4f6b85215846890cd6a0e1aac3eb6f4c
+          test "$(git rev-parse HEAD^^{tree})" = aba92a27bfe6a79dce95ce084cb4bf38b1844afa
+          test "$(git hash-object test/ui/audio-send.js)" = 39daf980c4b6fd9469cdc022bd942a12dc5b4499
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Actual targeted positives
+        run: |
+          set -euo pipefail
+          ORDER=desc python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          node test/ui/composer-menu-theme.js http://127.0.0.1:8902/#peer=user:1
+          node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
+          node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
+      - name: Original CSS and isolated glyph mutation
+        run: |
+          set -euo pipefail
+          cp web/static/app.css /tmp/candidate.css
+          ORDER=desc python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          git show c94ed35788cb837579e46328391386b9e93a771d:web/static/app.css > web/static/app.css
+          set +e
+          node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1 > /tmp/row-red.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/row-red.log
+          test "$status" = 1
+          grep -F 'music item hit target' /tmp/row-red.log
+          set +e
+          node test/ui/composer-menu-theme.js http://127.0.0.1:8902/#peer=user:1 > /tmp/theme-red.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/theme-red.log
+          test "$status" = 1
+          grep -F 'attachment desktop row floor 35' /tmp/theme-red.log
+          cp /tmp/candidate.css web/static/app.css
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.css')
+          css=p.read_text()
+          before='.attach-menu button svg { inline-size: 20px; block-size: 20px;'
+          after='.attach-menu button svg { inline-size: 17px; block-size: 17px;'
+          assert css.count(before)==1
+          p.write_text(css.replace(before,after))
+          PY
+          set +e
+          node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1 > /tmp/glyph-red.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/glyph-red.log
+          test "$status" = 1
+          grep -F 'music glyph' /tmp/glyph-red.log
+          cp /tmp/candidate.css web/static/app.css
+          node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1

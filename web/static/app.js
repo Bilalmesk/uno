@@ -844,6 +844,16 @@ Object.assign(AR, {
   'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
   'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
   'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
+  'Download on its own': 'التنزيل التلقائي',
+  'Only what Telegram says the size of, and only under the size limit, arrives without a click. A file of unknown size waits, and so does a kind not switched on here. Thumbnails are never held back.': 'لا ينزل تلقائيًا إلا ما يخبرنا تلغرام بحجمه، وفي حدود الحد الأقصى للحجم. الملف مجهول الحجم ينتظر، وكذلك أي نوع غير مفعّل هنا. الصور المصغّرة لا تُحجب أبدًا.',
+  'Photos': 'الصور', 'Videos': 'الفيديوهات', 'Files': 'الملفات', 'Voice notes': 'الرسائل الصوتية',
+  'Size limit': 'الحد الأقصى للحجم',
+  'Nothing larger than this arrives on its own. A click always fetches what you asked for.': 'لا ينزل تلقائيًا شيء أكبر من هذا. والنقر يجلب دائمًا ما طلبته.',
+  'MB': 'م.ب',
+  'Could not read the download rules.': 'تعذّرت قراءة قواعد التنزيل.',
+  'Could not save the download rules.': 'تعذّر حفظ قواعد التنزيل.',
+  'The size limit has to be at least 1 MB.': 'يجب أن يكون الحد الأقصى للحجم ميغابايت واحدًا على الأقل.',
+  'Saved': 'تم الحفظ',
   '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
   'Search settings': 'ابحث في الإعدادات',
   'Matching controls': 'عناصر التحكم المطابقة',
@@ -16506,6 +16516,79 @@ function ltrIsolate(text) {
   return '\u2066' + text + '\u2069';
 }
 
+// What arrives without being asked is a rule the person can read and change,
+// not a constant that decides for them, so the panel reads it from the core and
+// writes it back when they touch it. The sentence above the switches says what
+// does not arrive by itself - an unknown size, a kind not switched on - because
+// a rule nobody can read is still the app deciding.
+async function renderAutoDownloadSettings(current) {
+  const boxes = {
+    photos: $('#auto-download-photos'),
+    videos: $('#auto-download-videos'),
+    files: $('#auto-download-files'),
+    voice: $('#auto-download-voice'),
+  };
+  if (!boxes.photos) return;
+  const label = (selector, text) => {
+    const node = $(selector);
+    if (node) node.textContent = t(text);
+  };
+  label('#auto-download-title', 'Download on its own');
+  label('#auto-download-rule', 'Only what Telegram says the size of, and only under the size limit, arrives without a click. A file of unknown size waits, and so does a kind not switched on here. Thumbnails are never held back.');
+  label('#auto-download-photos-label', 'Photos');
+  label('#auto-download-videos-label', 'Videos');
+  label('#auto-download-files-label', 'Files');
+  label('#auto-download-voice-label', 'Voice notes');
+  label('#auto-download-limit-title', 'Size limit');
+  label('#auto-download-limit-hint', 'Nothing larger than this arrives on its own. A click always fetches what you asked for.');
+  label('#auto-download-limit-unit', 'MB');
+  const limit = $('#auto-download-limit');
+  const status = $('#auto-download-status');
+  const fill = (rules) => {
+    const known = rules || {};
+    for (const [kind, box] of Object.entries(boxes)) {
+      if (box) box.checked = Boolean(known[kind]);
+    }
+    // A number being typed is not replaced under the cursor.
+    if (limit && document.activeElement !== limit) {
+      limit.value = String(Number(known.limit_mb) || 10);
+    }
+  };
+  try {
+    const rules = await api('/api/auto-download');
+    if (!current()) return;
+    fill(rules);
+  } catch {
+    if (!current()) return;
+    if (status) status.textContent = t('Could not read the download rules.');
+  }
+  const save = async () => {
+    const next = {
+      photos: Boolean(boxes.photos && boxes.photos.checked),
+      videos: Boolean(boxes.videos && boxes.videos.checked),
+      files: Boolean(boxes.files && boxes.files.checked),
+      voice: Boolean(boxes.voice && boxes.voice.checked),
+      limit_mb: Number(limit && limit.value) || 0,
+    };
+    if (!(next.limit_mb > 0)) {
+      if (status) status.textContent = t('The size limit has to be at least 1 MB.');
+      return;
+    }
+    try {
+      const saved = await api('/api/auto-download', { method: 'POST', body: JSON.stringify(next) });
+      fill(saved || next);
+      if (status) status.textContent = t('Saved');
+    } catch {
+      if (status) status.textContent = t('Could not save the download rules.');
+    }
+  };
+  // Assigned rather than added, so opening the panel twice does not save twice.
+  for (const box of Object.values(boxes)) {
+    if (box) box.onchange = save;
+  }
+  if (limit) limit.onchange = save;
+}
+
 let storageRequest;
 async function renderStorageSettings() {
   const request = storageRequest = Symbol();
@@ -16531,6 +16614,7 @@ async function renderStorageSettings() {
   const mediaClear = $('#storage-media-clear');
   const mediaHint = $('#storage-media-hint');
   if (mediaHint) mediaHint.textContent = t('Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.');
+  void renderAutoDownloadSettings(current);
   if (media) media.textContent = t('Counting…');
   if (mediaClear) {
     mediaClear.disabled = true;

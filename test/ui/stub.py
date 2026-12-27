@@ -783,6 +783,9 @@ KEEP = {"keep_deleted": False, "keep_edits": False}
 PREMIUM = {"enabled": False}
 # The media the core fetched. Clearing it answers with what it freed and leaves
 # nothing behind, so a harness can prove the readout follows the real state.
+# What the client fetches without being asked, as it starts: photos, videos and
+# voice notes arrive, files wait for a click, nothing above ten megabytes.
+AUTO_DOWNLOAD = {"photos": True, "videos": True, "files": False, "voice": True, "limit_mb": 10}
 CACHED_MEDIA = {"bytes": 48234496, "files": 37}
 # What /api/bot-button answers. alert is Telegram's own flag, not a guess from
 # the text.
@@ -1295,6 +1298,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/keep': return self._json(KEEP)
         if p == '/api/premium': return self._json(PREMIUM)
         if p == '/api/storage/media': return self._json(CACHED_MEDIA)
+        if p == '/api/auto-download':
+            STATS.setdefault("auto_download_reads", 0)
+            STATS["auto_download_reads"] += 1
+            return self._json(AUTO_DOWNLOAD)
         if p == '/api/pins':
             # Three pins in the channel, one in the private chat, and a chat
             # with none at all - the three shapes the bar has to draw.
@@ -1648,6 +1655,17 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/premium':
             PREMIUM.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in PREMIUM})
             return self._json(PREMIUM)
+        if route == '/api/auto-download':
+            posted = json.loads(raw or b'{}')
+            STATS.setdefault("auto_download_posts", []).append(posted)
+            AUTO_DOWNLOAD.update({
+                "photos": bool(posted.get("photos")),
+                "videos": bool(posted.get("videos")),
+                "files": bool(posted.get("files")),
+                "voice": bool(posted.get("voice")),
+                "limit_mb": int(posted.get("limit_mb") or AUTO_DOWNLOAD["limit_mb"]),
+            })
+            return self._json(AUTO_DOWNLOAD)
         if route == '/api/storage/media/clear':
             freed = dict(CACHED_MEDIA)
             CACHED_MEDIA.update({"bytes": 0, "files": 0})

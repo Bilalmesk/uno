@@ -613,8 +613,8 @@ const AR = {
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
-  'copies': 'نسخ', 'copy': 'نسخة',
-  'Matched': 'مطابَق',
+  'copies': 'نسخ', 'copy': 'نسخة', 'Subtitle': 'ترجمة', 'Matched': 'مطابَق',
+  'episodes have a subtitle named in a file': 'حلقات ترجمتها مذكورة في ملف', 'Possible': 'محتملة', 'only': 'فقط',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
   'to choose': 'بانتظار اختيارك', 'missing': 'مفقودة',
   'Reading the season…': 'جارٍ قراءة الموسم…',
@@ -817,16 +817,14 @@ const AR = {
   'Seek in the video': 'التقدّم داخل الفيديو',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
-  'Preparing video…': 'جارٍ تجهيز الفيديو…',
+  // The sentences this branch took out of the wait ("Preparing video…",
+  // "Getting the video…", "Video ready…") stay out: the wait is a shape now.
   'Resumed from {time}': 'متابعة من {time}', 'Start over': 'من البداية',
   'Play next': 'شغّل التالية',
   'Sleep timer': 'مؤقت النوم', 'Off': 'إيقاف', '{n} minutes': '{n} دقيقة',
-  'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
-  'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
-  'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
+  'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل',
+  'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
-  'Buffering video…': 'جارٍ تخزين الفيديو مؤقتًا…',
-  'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
@@ -8092,6 +8090,11 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
   if (status.textContent !== intent.status) status.textContent = intent.status;
   const waiting = intent.phase === 'prepare' || intent.phase === 'decode';
   cancel.hidden = !waiting;
+  // The card carries the wait as a state, so the stylesheet can draw it: a ring
+  // on the badge and a dimmed poster say "working" without a sentence.
+  ui.classList.toggle('is-preparing', waiting);
+  if (waiting) ui.setAttribute('aria-busy', 'true');
+  else ui.removeAttribute('aria-busy');
   if (waiting) btn?.setAttribute('aria-disabled', 'true');
   else btn?.removeAttribute('aria-disabled');
 }
@@ -8099,6 +8102,29 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
 function stopVideoWait(intent, status = '') {
   if (videoIntent !== intent) return;
   videoIntent = null;
+  // A round video that was already promoted keeps its player on screen: ending
+  // the wait there means putting the badge back and dropping the file, or the
+  // picture arrives after the person stopped it.
+  const roundPlayer = intent.roundPlayer;
+  const roundOpener = intent.roundOpener;
+  const roundToggle = intent.roundToggle;
+  intent.roundPlayer = null;
+  intent.roundOpener = null;
+  intent.roundToggle = null;
+  if (roundPlayer && roundOpener) {
+    roundPlayer.pause();
+    roundPlayer.removeAttribute('src');
+    roundPlayer.load();
+    // The frame, the mute and the strip were built for this player: leaving
+    // them behind is what a cancel used to do, and a retry then built a second
+    // set beside the dead one.
+    const frame = roundPlayer.closest('.round-frame');
+    if (frame) frame.replaceWith(roundOpener);
+    else roundPlayer.replaceWith(roundOpener);
+    if (roundToggle) roundToggle.remove();
+    const surface = videoSurface(intent);
+    if (surface) surface.classList.remove('is-round');
+  }
   clearTimeout(intent.slowTimer);
   clearTimeout(intent.decoderTimer);
   const decoder = intent.decoder;
@@ -9047,17 +9073,15 @@ async function playVideo(btn) {
       .finally(() => videoRequests.delete(key));
     videoRequests.set(key, job);
   }
+  // Nothing is said while the file is fetched. The card shows that it is
+  // working - a ring on the play badge and a dimmed poster - because a sentence
+  // where the picture belongs is the thing being taken out.
   const intent = {
     peer, id, scope, key, load: state.chatLoad, phase: 'prepare', started: performance.now(),
-    allowAutoplay: document.hasFocus(), status: t('Preparing video…'),
+    allowAutoplay: document.hasFocus(), status: '',
   };
   videoIntent = intent;
   paintVideoWait(intent);
-  intent.slowTimer = setTimeout(() => {
-    if (videoIntent !== intent) return;
-    intent.status = t('Getting the video from Telegram. Large videos can take a while.');
-    paintVideoWait(intent);
-  }, VIDEO_FAST_START_MS);
   let source;
   try {
     source = playbackURL((await job)?.url);
@@ -9114,9 +9138,15 @@ async function playVideo(btn) {
     if (round) {
       ui.classList.add('is-round');
       attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
+      // A round video is on screen before its bytes are, so the stop that ends
+      // the wait has to be able to put the badge back: without a handle on the
+      // player it is already showing, the wait can be stopped and the file still
+      // decodes behind it.
+      intent.roundPlayer = player;
+      intent.roundOpener = opener;
+      intent.roundToggle = toggle;
     } else {
       toggle.hidden = false;
-      setStatus(t('Video ready. Press Play in the player.'));
     }
     return true;
   };
@@ -9131,11 +9161,22 @@ async function playVideo(btn) {
     if (!promoted) { stopVideoWait(intent, text); return; }
     if (!visible()) return;
     const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    // A failure tears down exactly what a stop does: the frame, the strip, the
+    // mute and the toggle go with the player, and the wait is retired. Leaving
+    // the ring and the stop up over a file that cannot play is a wait that never
+    // ends, which is worse than the error it sits on.
     player.pause();
     player.removeAttribute('src');
     player.load();
-    player.replaceWith(opener);
+    const frame = player.closest('.round-frame');
+    if (frame) frame.replaceWith(opener);
+    else player.replaceWith(opener);
     toggle.remove();
+    if (videoIntent === intent) videoIntent = null;
+    intent.roundPlayer = null;
+    intent.roundOpener = null;
+    intent.roundToggle = null;
+    paintVideoWait({ ...intent, phase: 'idle', status: '' }, ui);
     setStatus(text);
     if (hadFocus) opener.focus({ preventScroll: true });
   };
@@ -9148,24 +9189,38 @@ async function playVideo(btn) {
   player.addEventListener('play', updateToggle);
   player.addEventListener('pause', updateToggle);
   player.addEventListener('ended', updateToggle);
-  player.addEventListener('waiting', () => { if (visible() && !player.paused) setStatus(t('Buffering video…')); });
+  // A stall is not announced either: the picture itself is the answer, and a
+  // sentence over it is the thing being taken out of this path.
   player.addEventListener('playing', () => { if (visible()) setStatus(''); });
   player.addEventListener('loadeddata', () => { if (!round) promote(); }, { once: true });
   player.addEventListener('canplay', () => {
     if (!promote() || !visible()) return;
     clearTimeout(openTimer);
     toggle.hidden = false;
-    setStatus(t('Video ready. Press Play in the player.'));
+    // The wait ends when the file can play, not when its URL arrived. A round
+    // video is promoted the moment the URL is known, so without this the ring
+    // and the stop button would go away while the bytes were still coming.
+    intent.phase = 'idle';
+    paintVideoWait(intent, ui);
+    // The wait is over, so nothing is left for the stop to own: leaving the
+    // global pointing at a settled player is what made a later cancel tear down
+    // a video that was playing fine.
+    if (videoIntent === intent) videoIntent = null;
     if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
       player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
     }
   }, { once: true });
   if (round) {
-    setStatus(t('Opening video player…'));
+    // The surface keeps saying it is working through the promotion: the player
+    // is on screen before its first frame, and a still picture with no ring is
+    // the one thing that looks like nothing is happening.
     promote();
+    paintVideoWait(intent, ui);
+    // The wait is still this intent's to stop after the promotion: the player is
+    // on screen before its bytes are, and the stop on the card has to end it.
+    videoIntent = intent;
   } else {
     intent.phase = 'decode';
-    intent.status = t('Opening video player…');
     intent.decoder = player;
     paintVideoWait(intent, ui);
     opener.after(player);
@@ -19831,6 +19886,110 @@ function renderVault(data, scannedPosts) {
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
+  // Which episodes carry a subtitle file, and how many per series. The page says
+  // nothing when there are none: an empty "0 episodes have a subtitle" is a
+  // number about a scan that has not looked, not about the channel.
+  const subtitleRows = (data && data.subtitles) || [];
+  // Indexed once by series and season: the render asks per group, and walking
+  // the whole list for every group made a channel with many subtitle files cost
+  // three scans per episode.
+  const subtitleIndex = new Map();
+  for (const sub of subtitleRows) {
+    const key = `${sub.series_key}|${Number(sub.season)}`;
+    if (!subtitleIndex.has(key)) subtitleIndex.set(key, []);
+    subtitleIndex.get(key).push(sub);
+  }
+  const rowsFor = (key, season) => subtitleIndex.get(`${key}|${Number(season)}`) || [];
+  // A subtitle covers an episode, and one episode can be covered by several
+  // files: the languages are one list per episode, in one order, with no
+  // language said twice because two files claim it.
+  const languagesFor = (key, season, episode, end) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    const langs = [];
+    for (const sub of rowsFor(key, season)) {
+      const at = Number(sub.episode) || 0;
+      if (at < from || at > to) continue;
+      const code = String(sub.language || '');
+      if (code && !langs.includes(code)) langs.push(code);
+    }
+    return langs;
+  };
+  // What the chip beside an episode says. It is a label, not a sentence: the
+  // languages it can offer, and one word when the claim needs qualifying - the
+  // file names only part of a group ("E2 only"), or two files claim the same
+  // episode and the Vault cannot tell which is the match ("Possible").
+  const subtitleChip = (key, season, episode, end, variants) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    const rows = rowsFor(key, season).filter((sub) => {
+      const at = Number(sub.episode) || 0;
+      return at >= from && at <= to;
+    });
+    if (!rows.length) return '';
+    const langsOf = (list) => {
+      const langs = [];
+      for (const sub of list) {
+        const code = String(sub.language || '');
+        if (code && !langs.includes(code)) langs.push(code);
+      }
+      return langs.join(', ') || t('Subtitle');
+    };
+    const perEpisode = new Map();
+    for (const sub of rows) {
+      const at = Number(sub.episode) || 0;
+      if (!perEpisode.has(at)) perEpisode.set(at, []);
+      perEpisode.get(at).push(sub);
+    }
+    const covered = [...perEpisode.keys()].sort((a, b) => a - b);
+    const span = to - from + 1;
+    // A post carrying several episodes whose files name only some of them says
+    // which, episode by episode: "E4 ar · E5 en", not one language list that
+    // would credit the Arabic to E5 and the English to E4.
+    if (span > 1 && covered.length < span) {
+      if (covered.length === 1) return `E${covered[0]} ${t('only')} · ${langsOf(perEpisode.get(covered[0]))}`;
+      return covered.map((at) => `E${at} ${langsOf(perEpisode.get(at))}`).join(' · ');
+    }
+    const tail = langsOf(rows);
+    // Two files naming the same episode, or two videos claiming it, are a
+    // candidate rather than a match: one word says so.
+    const files = [...perEpisode.values()].some((list) => new Set(list.map((sub) => Number(sub.msg_id) || 0)).size > 1);
+    const videos = new Set((variants || []).map((v) => Number(v.msg_id) || 0)).size > 1;
+    return files || videos ? `${t('Possible')} · ${tail}` : tail;
+  };
+  const hasSubtitle = (key, season, episode, end) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    return rowsFor(key, season).some((sub) => {
+      const at = Number(sub.episode) || 0;
+      return at >= from && at <= to;
+    });
+  };
+  // The number beside a series counts the episodes it actually holds: a
+  // subtitle whose video is not in the Vault is not an episode with a subtitle,
+  // and counting it would promise a file nobody can watch.
+  const subtitledSeries = new Map();
+  for (const entry of series) {
+    // Episodes, not groups: a file naming E4 of an E4-E6 post covers one episode,
+    // and counting the post would say three.
+    const covered = new Set();
+    for (const season of entry.seasons || []) {
+      const rows = rowsFor(entry.key, season.season);
+      if (!rows.length) continue;
+      const episodes = new Set();
+      for (const variants of vaultEpisodeGroups(season.episodes)) {
+        const e = variants[0];
+        const from = Number(e.episode) || 0;
+        const to = Number(e.episode_end) || from;
+        for (let at = from; at <= to; at += 1) episodes.add(at);
+      }
+      for (const sub of rows) {
+        const at = Number(sub.episode) || 0;
+        if (episodes.has(at)) covered.add(`${season.season}|${at}`);
+      }
+    }
+    if (covered.size > 0) subtitledSeries.set(entry.key, covered.size);
+  }
   // A pause is not an error and not a finished scan: say it paused, keep the
   // rows that were saved, and leave Resume as the only way on. No retry is
   // started from here and no request goes to Telegram for it.
@@ -19858,6 +20017,7 @@ function renderVault(data, scannedPosts) {
         <h4><bdi dir="auto" class="vault-series-title">${esc(displayTitle)}</bdi>${s.year ? ` <bdi class="vault-year">${Number(s.year)}</bdi>` : ''}</h4>
         <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
+      ${subtitledSeries.get(s.key) ? `<p class="vault-sub-count">${Number(subtitledSeries.get(s.key))} ${esc(t('episodes have a subtitle named in a file'))}</p>` : ''}
       ${(arabic ? arabic === originalTitle : displayTitle === originalTitle) ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
       ${s.match?.confirmed && s.match.title ? `<p class="vault-match">${esc(t('Matched'))}: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
       ${(s.seasons || []).map((season) => `
@@ -19871,6 +20031,8 @@ function renderVault(data, scannedPosts) {
               return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
                 <bdi class="vault-episode-number">${episode}</bdi>
                 <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
+                ${(() => { const chip = subtitleChip(s.key, season.season, e.episode, e.episode_end, variants); return chip
+                  ? `<span class="vault-sub" title="${esc(chip)}">${esc(chip)}</span>` : ''; })()}
               </div>`;
             }).join('')}
             ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} ${esc(t('missing'))}</span>`).join('')}
@@ -22690,6 +22852,11 @@ function bindApp() {
     // preparing its video. Repaint the state on the current row, not the old DOM.
     new MutationObserver(() => {
       if (!videoIntent) return;
+      // A promoted round video owns its own player and its own stop: a re-render
+      // that takes the surface out of the document for a moment is not the
+      // person stopping the wait, and treating it as one left the stop on screen
+      // with nothing behind it.
+      if (videoIntent.roundPlayer) return;
       const ui = videoSurface(videoIntent);
       if (!ui || (videoIntent.decoder && !ui.contains(videoIntent.decoder))) stopVideoWait(videoIntent);
       else paintVideoWait(videoIntent, ui);

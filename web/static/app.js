@@ -8260,6 +8260,9 @@ function playerFail(text) {
 // asked is worse than one that asks, and the countdown is the answer to someone
 // who has walked away from the keyboard.
 function playerClearNext() {
+  // Every clear retires the offers asked for before it, so an answer that comes
+  // back after the person seeked or started over cannot raise one.
+  playerView.offerGeneration = (playerView.offerGeneration || 0) + 1;
   clearInterval(playerView.nextTimer);
   playerView.nextTimer = null;
   playerView.next = null;
@@ -8273,6 +8276,7 @@ async function playerOfferNext() {
   // One offer at a time: a second one must take over the first, or the first
   // countdown keeps running untracked and opens an episode nobody asked for.
   playerClearNext();
+  const generation = playerView.offerGeneration;
   let data = null;
   try {
     data = await api(`/api/playback/next?peer=${encodeURIComponent(intent.peer)}&id=${encodeURIComponent(intent.id)}`);
@@ -8280,7 +8284,9 @@ async function playerOfferNext() {
     return;
   }
   const next = data && data.next;
-  if (!next || playerView.intent !== intent) return;
+  // The generation is what makes a held answer harmless: anything the person
+  // did while it was in flight has retired it.
+  if (!next || playerView.intent !== intent || playerView.offerGeneration !== generation) return;
   const bar = playerNode('player-next');
   const play = playerNode('player-next-play');
   if (!bar || !play) return;

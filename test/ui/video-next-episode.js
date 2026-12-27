@@ -14,6 +14,15 @@ const puppeteer = require('puppeteer-core');
   });
   const plays = [];
   let nextAnswer = { next: { id: 413, episode: 2, episode_end: 0, season: 1, quality: '1080p', title: 'The Gift', series: 'The Gift' } };
+  // The next-episode answer can be held, so a reply that arrives after the
+  // person has taken the transport back is tested as it really happens.
+  let holdNext = false;
+  let heldNext = null;
+  const releaseHeldNext = () => {
+    const held = heldNext;
+    heldNext = null;
+    if (held) held.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(nextAnswer) });
+  };
   try {
     const page = await browser.newPage();
     const errors = [];
@@ -23,6 +32,7 @@ const puppeteer = require('puppeteer-core');
       const parsed = new URL(req.url());
       if (parsed.pathname === '/api/play') plays.push(parsed.searchParams.get('id'));
       if (parsed.pathname === '/api/playback/next') {
+        if (holdNext) { heldNext = req; return; }
         return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(nextAnswer) });
       }
       if (parsed.pathname === '/api/playback') {
@@ -75,8 +85,14 @@ const puppeteer = require('puppeteer-core');
     assert.equal((await bar()).hidden, true, 'and the offer goes away when it is taken');
 
     // Left alone, the countdown takes the run on by itself - which is the point
-    // of the offer for someone who has walked away from the keyboard.
-    await page.evaluate(() => document.querySelector('#player-video').dispatchEvent(new Event('ended')));
+    // of the offer for someone who has walked away from the keyboard. The clip
+    // is paused first so its own end cannot raise a second offer under the
+    // countdown being measured.
+    await page.evaluate(() => {
+      const video = document.querySelector('#player-video');
+      video.pause();
+      video.dispatchEvent(new Event('ended'));
+    });
     await page.waitForFunction(() => !document.querySelector('#player-next').hidden);
     await page.waitForFunction(() => document.querySelector('#player-next').hidden, { timeout: 9000 });
     await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
@@ -100,6 +116,23 @@ const puppeteer = require('puppeteer-core');
     assert.equal((await bar()).hidden, true, 'a seek back closes the offer');
     await page.evaluate(() => new Promise((r) => setTimeout(r, 6000)));
     assert.equal(plays.length, beforeSeek, `and nothing is opened behind their back: ${JSON.stringify(plays)}`);
+
+    // An answer that arrives after a seek is dropped. The offer here is asked
+    // for while the episode ends and the answer is held back until after the
+    // person steps back into it: the same person, the same episode, so only the
+    // fact that they touched the transport can keep the offer down.
+    holdNext = true;
+    await page.evaluate(() => {
+      const video = document.querySelector('#player-video');
+      video.pause();
+      video.dispatchEvent(new Event('ended'));
+    });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+    await page.evaluate(() => document.querySelector('#player').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    holdNext = false;
+    releaseHeldNext();
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 600)));
+    assert.equal((await bar()).hidden, true, 'a held answer cannot raise an offer after a seek');
 
     // A video with nothing after it gets no offer at all.
     await page.keyboard.press('Escape');

@@ -1340,8 +1340,16 @@ const WAITING_SHAPE = '<span class="waiting-shape"></span>';
 function setWaiting(el, label) {
   if (!el) return;
   el.innerHTML = WAITING_SHAPE;
-  el.setAttribute('role', 'status');
-  if (label) el.setAttribute('aria-label', label);
+  // The role and the name belong to the shape, not to the box around it. On the
+  // box they outlive the wait: the failure that replaces the shape with its own
+  // sentence would leave a status named "Loading ..." over a picture that has
+  // already failed, which is what a screen reader would read out.
+  el.removeAttribute('role');
+  el.removeAttribute('aria-label');
+  const shape = el.firstElementChild;
+  if (!shape) return;
+  shape.setAttribute('role', 'status');
+  if (label) shape.setAttribute('aria-label', label);
 }
 
 function waitingMarkup(label) {
@@ -1373,6 +1381,49 @@ function toast(text, bad) {
   $('#toasts').append(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 4200);
   setTimeout(() => el.remove(), 4700);
+}
+
+// A notice is worth showing only if it can be seen. A modal dialog is painted
+// in the browser's top layer, above every z-index the page has, so a toast in
+// the corner stack sat behind the player while a video was open - and behind
+// the photo viewer, and behind any confirm. The stack therefore moves into the
+// open dialog and returns to the page when the last one closes, which is the
+// one way to put a notice in the same layer as the thing covering it without
+// giving every dialog its own copy.
+const cornerStack = { home: null, order: new Map(), seq: 0 };
+
+function topOpenDialog() {
+  let top = null;
+  let at = -1;
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    const seq = cornerStack.order.get(dialog) ?? 0;
+    if (seq >= at) { at = seq; top = dialog; }
+  }
+  return top;
+}
+
+function placeCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack) return;
+  const host = topOpenDialog() || cornerStack.home;
+  if (host && stack.parentElement !== host) host.append(stack);
+}
+
+function bindCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack || cornerStack.home) return;
+  cornerStack.home = stack.parentElement;
+  for (const dialog of document.querySelectorAll('dialog')) cornerStack.order.set(dialog, 0);
+  // Only the open attribute matters, so the observer never runs on the message
+  // list: a render there is hundreds of mutations and none of them is a dialog.
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (!record.target.open) continue;
+      cornerStack.order.set(record.target, ++cornerStack.seq);
+    }
+    placeCornerStack();
+  }).observe(document.body, { attributes: true, attributeFilter: ['open'], subtree: true });
+  placeCornerStack();
 }
 
 // A message Telegram asked to be shown as a dialog. Nothing closes it on a
@@ -18017,9 +18068,10 @@ function showListBanner(text, retryable) {
   banner.hidden = false;
   banner.classList.toggle('error', !!retryable);
   // A wait is a shape; only a failure is a sentence, because a failure has to
-  // say what went wrong and offer the way on.
-  if (retryable || !text) setWaiting($('#list-banner-text'), text);
-  else $('#list-banner-text').textContent = text;
+  // say what went wrong and offer the way on. A retryable failure is still a
+  // failure: showing it as a wait would take away the reason it gives.
+  if (text) $('#list-banner-text').textContent = text;
+  else setWaiting($('#list-banner-text'), t('Loading your chats…'));
   $('#list-retry').hidden = !retryable;
 }
 
@@ -23608,6 +23660,7 @@ function showBootSupportUnavailable() {
 
 async function boot() {
   bindTitlebar();
+  bindCornerStack();
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
   const diag = $('#boot-diagnostics');

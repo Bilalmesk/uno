@@ -386,7 +386,11 @@ run node test/ui/audio-player.js
 run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
+<<<<<<< HEAD
 run node test/ui/boot-splash.js http://127.0.0.1:8907/#peer=user:1
+=======
+run node test/ui/corner-stack-top.js http://127.0.0.1:8907/#peer=user:1
+>>>>>>> origin/main
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/overflow.test.js

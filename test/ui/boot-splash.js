@@ -28,7 +28,7 @@ const puppeteer = require('puppeteer-core');
       return {
         text: (step?.textContent || '').trim(),
         shape: Boolean(shape) && shape.getBoundingClientRect().width > 0,
-        label: step?.getAttribute('aria-label') || '',
+        label: (step?.querySelector('.waiting-shape') || step)?.getAttribute('aria-label') || '',
         logo: Boolean(document.querySelector('#boot .brand-mark, #boot img, #boot svg')),
       };
     });
@@ -54,7 +54,38 @@ const puppeteer = require('puppeteer-core');
     const failure = await failing.evaluate(() => document.querySelector('#boot-error-text').textContent.trim());
     assert.ok(failure.length > 0, 'a failed start says what happened');
 
-    console.log('Boot splash: a shape while waiting, words for the fault.');
+    // A retryable failure is still a failure: the list banner has to say what
+    // went wrong and offer the retry, not draw a wait over the reason.
+    const refused = await browser.newPage();
+    await refused.setRequestInterception(true);
+    refused.on('request', (req) => {
+      if (new URL(req.url()).pathname === '/api/dialogs') {
+        return req.respond({ status: 500, contentType: 'application/json', body: '{"error":"the core is not running"}' });
+      }
+      return req.continue();
+    });
+    await refused.goto(url, { waitUntil: 'domcontentloaded' });
+    await refused.waitForFunction(() => {
+      const banner = document.querySelector('#list-banner');
+      return banner && !banner.hidden && (document.querySelector('#list-banner-text')?.textContent || '').trim().length > 0;
+    }, { timeout: 25000 });
+    const banner = await refused.evaluate(() => {
+      const box = document.querySelector('#list-banner');
+      const text = document.querySelector('#list-banner-text');
+      return {
+        text: (text?.textContent || '').trim(),
+        shape: Boolean(text?.querySelector('.waiting-shape')),
+        error: box.classList.contains('error'),
+        retry: !document.querySelector('#list-retry').hidden,
+        label: (text?.querySelector('.waiting-shape') || text)?.getAttribute('aria-label') || '',
+      };
+    });
+    assert.equal(banner.shape, false, `a failed load draws no wait: ${JSON.stringify(banner)}`);
+    assert.ok(banner.text.length > 0, 'it says what went wrong');
+    assert.equal(banner.error, true, 'and is marked as an error');
+    assert.equal(banner.retry, true, 'with the way to try again');
+
+    console.log('Boot splash: a shape while waiting, words for the fault, and a failed load that says why.');
   } finally {
     await browser.close();
   }

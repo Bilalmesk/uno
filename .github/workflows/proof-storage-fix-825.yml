@@ -1,0 +1,42 @@
+name: Independent Storage cross-visit fix verification
+on:
+  push:
+    branches: [proof/dot33-storage-fix-74b5c835]
+permissions:
+  contents: read
+jobs:
+  synthetic-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD^)" = '74b5c8352a732ce775e03ef2dc0bc443c205577d'
+          test "$(git rev-parse HEAD^^)" = '1c9bf55b12e8441305d68d7f41bd1f9e23abfebf'
+          git diff --stat HEAD^ HEAD
+          npm ci --prefix test/ui --no-audit --no-fund
+          ready="$(mktemp -d)/ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8902 app >/tmp/storage-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          node test/ui/auto-download-settings.js 'http://127.0.0.1:8902/#peer=user:1'
+          node test/ui/storage-fix-independent-proof.cjs
+          git show HEAD^^:web/static/app.js > web/static/app.js
+          set +e
+          node test/ui/storage-fix-independent-proof.cjs > /tmp/storage-mutation.log 2>&1
+          result=$?
+          set -e
+          cat /tmp/storage-mutation.log
+          test "$result" = 1
+          grep -q 'cross-visit predecessor not awaited' /tmp/storage-mutation.log

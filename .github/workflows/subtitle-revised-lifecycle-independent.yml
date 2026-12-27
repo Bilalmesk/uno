@@ -1,0 +1,43 @@
+name: Independent revised subtitle lifecycle and association
+on:
+  push:
+    branches: [proof/dot33-subtitle-feddca1e]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD^)" = 'feddca1ebc7fa4cfcac51aff3180b0919a4471ca'
+          gofmt -w internal/tg/subtitle_scan_independent_test.go internal/store/subtitle_wipe_independent_test.go
+          go test -race ./internal/store -run TestSubtitleWipeIndependent -count=1 -v
+          set +e
+          go test -race ./internal/tg -run 'TestSubtitleScanReobservationIndependent|TestSubtitleLanguageIndependent' -count=1 -v > /tmp/sub-proof.log 2>&1
+          result=$?
+          cat /tmp/sub-proof.log
+          set -e
+          if test "$result" != 0; then grep -Eq 'observed no-media message kept stale subtitle metadata|language or stem incorrect' /tmp/sub-proof.log; fi
+      - run: |
+          npm ci --prefix test/ui --no-audit --no-fund
+          ready="$(mktemp -d)/ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8908 app >/tmp/vault-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          node test/ui/subtitle-independent-proof.cjs

@@ -97,8 +97,8 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#folders :focus', (el) => el.dataset.folder), 'all');
     assert.equal(await page.$eval('#folders', (el) => el.parentElement.id), 'sidebar',
       'the folder list stays in the sidebar');
-    // The sidebar is the only host now: the position switch and the rail it
-    // moved between are gone, so this is a placement check, not a matrix.
+    // Side is the default. The same folder list can move to the top slot;
+    // folder-position.js exercises the placement and profile-local persistence matrix.
     const positions = () => page.evaluate(() => {
       const bar = document.querySelector('#folders');
       const chips = [...bar.querySelectorAll('.chip')].slice(0, 2).map((el) => el.getBoundingClientRect().y);
@@ -115,9 +115,14 @@ const puppeteer = require('puppeteer-core');
     const inSide = await positions();
     assert.equal(inSide.host, 'sidebar', 'the folder list lives in the sidebar');
     assert.ok(inSide.onLeft && inSide.vertical, 'folders stack down the left sidebar');
-    assert.equal(await page.$$('#folder-position').then((els) => els.length), 0,
-      'the folder position switch went with the strip');
-    assert.equal(await page.$$('#folder-rail').then((els) => els.length), 0, 'there is no second folder host');
+    assert.equal(await page.$$('#folder-position').then((els) => els.length), 1, 'one folder placement selector');
+    assert.deepEqual(await page.$eval('#folder-position', (el) => ({
+      value: el.value, options: [...el.options].map(o => o.value),
+      label: [...el.labels].map(l => l.textContent.trim()).join(' '),
+    })), { value: 'side', options: ['side', 'top'], label: 'Chat folder position' });
+    assert.equal(await page.$eval('#folder-top-slot', el => el.hidden && !el.children.length), true,
+      'the unused top slot is hidden and empty');
+    assert.equal(await page.$$('#folder-rail').then((els) => els.length), 0, 'the old duplicate rail is absent');
     assert.equal(await page.$$('#folders').then((els) => els.length), 1);
     await page.focus('#folders [data-folder="telegram:12"]');
     await page.keyboard.press('Enter');

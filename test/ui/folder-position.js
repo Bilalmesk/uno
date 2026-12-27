@@ -144,8 +144,10 @@ async function run(browser, lang, width) {
     await page.click('#btn-settings');
     await page.click('#settings-tab-advanced');
     await page.waitForSelector('#reset-settings',{visible:true});
+    await page.focus('#reset-settings');
+    assert.equal(await focus(),'reset-settings','reset control receives keyboard focus');
     page.once('dialog', dialog=>dialog.accept());
-    await Promise.all([page.waitForNavigation({waitUntil:'networkidle2'}),page.click('#reset-settings')]);
+    await Promise.all([page.waitForNavigation({waitUntil:'networkidle2'}),page.keyboard.press('Enter')]);
     await page.waitForSelector(chip('telegram:22'),{visible:true});
     assert.equal(await position(),'sidebar','reset restores side');
     assert.deepEqual(await page.evaluate(extra=>[localStorage.getItem('uno-folder-position'),localStorage.getItem('uno-profile:'+extra+':uno-folder-position')],extra),[null,'side'],'reset only removes current profile preference');

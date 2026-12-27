@@ -229,3 +229,35 @@ func TestATopicWindowLeavesWhenTheSessionMovesWhileItApplies(t *testing.T) {
 		t.Fatalf("window = %+v anchor = %d; want nothing from an account that moved", rows, anchorID)
 	}
 }
+
+// The window is what the reader lands on, so it is the store's row and not the
+// wire copy: a newer edit already on this device must not be replaced by the
+// older text the answer still carries.
+func TestATopicWindowShowsTheStoreRowNotTheWireCopy(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: key, MsgID: 500, Text: "the newer edit", EditTS: 222}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 500, PeerID: peer, Message: "the older text the wire still carries",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	rows, anchorID, err := m.topicWindow(t.Context(), fixture, key, topic, 500, false, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if anchorID != 500 || len(rows) != 1 || rows[0].Text != "the newer edit" {
+		t.Fatalf("window = %+v anchor = %d; want the store's newer edit at 500", rows, anchorID)
+	}
+}

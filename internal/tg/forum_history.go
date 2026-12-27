@@ -62,13 +62,19 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 		return MessagePage{}, err
 	}
 	msgs, users, chats := unpackMessages(res)
+	services := unpackServices(res)
 	var page MessagePage
+	// The page is projected from the store after the guarded writes, not handed
+	// back as the wire copies: this device can already hold a newer edit of the
+	// same message, or a deletion that was kept, and the wire row would undo
+	// both on screen. admitted keeps the exact ids, in wire order.
+	var admitted []int
+	var cursor int
 	applied, err := m.st.ApplyRefillIfCurrentAdmitted(refill, func(write func(store.Message) (bool, error)) error {
 		if ctx.Err() != nil || !current() {
 			return errStaleLinkRead
 		}
 		m.absorbEntities(users, chats)
-		cursor := 0
 		for _, msg := range msgs {
 			if msg == nil {
 				continue
@@ -85,23 +91,41 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 			if before > 0 && msg.ID >= before {
 				continue
 			}
-			row := m.messageForCache(peerKey, msg)
-			// Only a row the store admitted is part of the page: a message
-			// removed since this page started is skipped there, and handing it
-			// back would show what the store just refused.
-			admitted, err := write(row)
-			if err != nil {
-				return err
-			}
-			if !admitted {
-				continue
-			}
-			page.Messages = append(page.Messages, row)
+			// The cursor is the page's progress through the wire, not through
+			// what it chose to draw: a scoped message the store refused is still
+			// a row this page moved past, and stopping there would strand the
+			// older messages behind it.
 			if cursor == 0 || msg.ID < cursor {
 				cursor = msg.ID
 			}
+			// Only a row the store admitted is part of the page: a message
+			// removed since this page started is skipped there, and handing it
+			// back would show what the store just refused.
+			ok, err := write(m.messageForCache(peerKey, msg))
+			if err != nil {
+				return err
+			}
+			if ok {
+				admitted = append(admitted, msg.ID)
+			}
 		}
-		page.NextBefore = cursor
+		// A service message is not drawn, but it is still this topic's message
+		// and still a place the page has reached: it moves the cursor and no
+		// more.
+		for _, svc := range services {
+			if svc == nil || !topicMemberOf(svc.ReplyTo, topic) {
+				continue
+			}
+			if key, ok := PeerKey(svc.PeerID); !ok || key != peerKey {
+				continue
+			}
+			if before > 0 && svc.ID >= before {
+				continue
+			}
+			if cursor == 0 || svc.ID < cursor {
+				cursor = svc.ID
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -113,6 +137,17 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 	if ctx.Err() != nil || !current() {
 		return MessagePage{}, errStaleLinkRead
 	}
+	// The page is the store's rows for the ids this answer admitted, in the
+	// order the answer carried them. A row removed between the write and this
+	// read is simply not on the page.
+	for _, id := range admitted {
+		row, err := m.st.GetMessage(peerKey, id)
+		if err != nil {
+			continue
+		}
+		page.Messages = append(page.Messages, row)
+	}
+	page.NextBefore = cursor
 	return page, nil
 }
 
@@ -124,7 +159,12 @@ func topicMember(msg *tg.Message, topic int) bool {
 	// The field is read rather than GetReplyTo: that accessor answers only when
 	// the reply flag bit is set, so a header carried without it would read as no
 	// header at all and the topic's own message would be dropped.
-	raw := msg.ReplyTo
+	return topicMemberOf(msg.ReplyTo, topic)
+}
+
+// topicMemberOf is the same rule for any row that carries a reply header,
+// including the service messages a topic's history can contain.
+func topicMemberOf(raw tg.MessageReplyHeaderClass, topic int) bool {
 	if raw == nil {
 		return false
 	}

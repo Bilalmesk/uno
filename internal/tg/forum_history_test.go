@@ -142,3 +142,67 @@ func TestATopicPageLeavesOutAMessageRemovedWhileItLoaded(t *testing.T) {
 		t.Fatalf("NextBefore = %d; want no cursor from a row the store refused", page.NextBefore)
 	}
 }
+
+// The page is the store's rows for the ids the answer admitted, not the wire
+// copies: this device can already hold a newer edit of the same message, and a
+// page that returned the wire row would put the older text back on screen.
+func TestATopicPageShowsTheStoreRowNotTheWireCopy(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: key, MsgID: 470, Text: "the newer edit", EditTS: 222}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 470, PeerID: peer, Message: "the older text the wire still carries",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 0, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].Text != "the newer edit" {
+		t.Fatalf("page = %+v; want the store's newer edit, not the wire copy", page.Messages)
+	}
+}
+
+// A service message is not drawn, but it is still this topic's row and still a
+// place the page has reached: a page whose only scoped row is a service message
+// has to move its cursor, or every older message behind it is stranded.
+func TestATopicPageCursorMovesPastAServiceMessageItDoesNotDraw(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.MessageService{ID: 480, PeerID: peer,
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 500, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 0 {
+		t.Fatalf("page = %+v; a service message is not drawn", page.Messages)
+	}
+	if page.NextBefore != 480 {
+		t.Fatalf("NextBefore = %d; want the cursor to move past the service message to 480", page.NextBefore)
+	}
+}

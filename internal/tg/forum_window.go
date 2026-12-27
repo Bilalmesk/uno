@@ -77,7 +77,10 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 		live = make(map[int]bool, len(msgs))
 	}
 	found := false
-	var rows []store.Message
+	// The window is projected from the store after the guarded writes, for the
+	// same reason the page is: the wire row can be older than what this device
+	// holds, and the window is what the reader lands on.
+	var admittedIDs []int
 	applied, err := m.st.ApplyRefillIfCurrentAdmitted(refill, func(write func(store.Message) (bool, error)) error {
 		if !current() {
 			return errStaleLinkRead
@@ -105,7 +108,7 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 			if !admitted {
 				continue
 			}
-			rows = append(rows, row)
+			admittedIDs = append(admittedIDs, msg.ID)
 			if unread {
 				live[msg.ID] = true
 			}
@@ -124,6 +127,14 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 	// account it left, whatever the guarded writes admitted.
 	if ctx.Err() != nil || !current() {
 		return nil, 0, errStaleLinkRead
+	}
+	var rows []store.Message
+	for _, admittedID := range admittedIDs {
+		row, err := m.st.GetMessage(peerKey, admittedID)
+		if err != nil {
+			continue
+		}
+		rows = append(rows, row)
 	}
 	sparse := unread && !found
 	if sparse {

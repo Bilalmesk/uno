@@ -277,6 +277,9 @@ const cardOf = (page, id) => page.evaluate((msgId) => {
     target: card.getAttribute('target') || '',
     rel: card.getAttribute('rel') || '',
     site: card.querySelector('.page-site')?.textContent?.trim() || '',
+    // A waiting card draws a shape instead of words; the words live on the
+    // shape's label so a screen reader still hears them.
+    waiting: card.querySelector('.page-site .waiting-shape')?.getAttribute('aria-label') || '',
     title: card.querySelector('.page-title')?.textContent?.trim() || '',
     description: card.querySelector('.page-desc')?.textContent?.trim() || '',
     hasMedia: !!media && !media.hidden,
@@ -424,9 +427,11 @@ const shoot = async (page, name) => {
       bare && JSON.stringify({ site: bare?.site, media: bare?.hasMedia, sole: bare?.sole }));
 
     const pending = await cardOf(page, 8105);
-    check('a preview Telegram is still making is a quiet line, not a dead link',
-      pending?.tag !== 'a' && /Loading preview/.test(pending?.site || ''),
-      pending && JSON.stringify({ tag: pending.tag, site: pending.site }));
+    // Quiet means quiet: a shape in the card rather than the word "loading"
+    // inside a conversation.
+    check('a preview Telegram is still making is a quiet shape, not a dead link',
+      pending?.tag !== 'a' && pending?.site === '' && /Loading preview/.test(pending?.waiting || ''),
+      pending && JSON.stringify({ tag: pending.tag, site: pending.site, waiting: pending.waiting }));
 
     const sent = await cardOf(page, 8106);
     check('a link I sent gets the same card', sent?.href === 'https://flixprime.example/show/season-3' && sent?.hasMedia === true,

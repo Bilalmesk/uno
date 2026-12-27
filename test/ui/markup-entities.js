@@ -142,10 +142,14 @@ const puppeteer = require('puppeteer-core');
 
     const pending = await page.$eval('.msg[data-id="7705"]', (row) => ({
       loading: row.querySelector('.page-pending')?.textContent.trim() || '',
+      shape: Boolean(row.querySelector('.page-pending .waiting-shape')),
+      label: row.querySelector('.page-pending .waiting-shape')?.getAttribute('aria-label') || '',
       withheld: Boolean(row.querySelector('.missing-media')),
       text: row.querySelector('.body')?.textContent || '',
     }));
-    assert.equal(pending.loading, 'Loading preview…', 'a preview still being made shows a loading state');
+    assert.equal(pending.shape, true, 'a preview still being made is a waiting shape, not a sentence');
+    assert.equal(pending.loading, '', 'and no words are drawn in the card');
+    assert.equal(pending.label, 'Loading preview…', 'the words stay for a screen reader');
     assert.equal(pending.withheld, false, 'a pending preview is not a message Telegram withheld');
     assert.match(pending.text, /still being made/, 'the text still renders beside a pending preview');
 

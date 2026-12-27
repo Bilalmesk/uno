@@ -29,6 +29,12 @@ async function testPage(browser, lang) {
     assert.equal(await page.$eval('html', (el) => el.dir), lang === 'ar' ? 'rtl' : 'ltr');
     const expect = (en, ar, selector = '#vault-sub') => page.waitForFunction((expected, selector) =>
       document.querySelector(selector)?.textContent === expected, {}, lang === 'ar' ? ar : en, selector);
+    // The index is fetched with a shape rather than a sentence: a wait is drawn,
+    // not written, so the panel's own words start when it has an answer.
+    const expectWaiting = (selector = '#vault-sub') => page.waitForFunction((sel) => {
+      const el = document.querySelector(sel);
+      return !!el && !!el.querySelector('.waiting-shape') && el.textContent.trim() === '';
+    }, {}, selector);
     const send = async (index, path, body, status = 200) => {
       await page.waitForFunction((n) => window.fixtureSubtitle.length > n, {}, index);
       const actual = await page.evaluate(({ index, body, status }) => {
@@ -47,7 +53,7 @@ async function testPage(browser, lang) {
     };
     const vault = '/api/vault', scanPath = '/api/vault/scan';
     await open();
-    await expect('Loading the Vault index…', 'جارٍ تحميل فهرس الخزنة…');
+    await expectWaiting();
     await send(0, vault, { series: [] });
     await expect('Nothing indexed here yet. Select Scan channel.', 'لم تُفهرس أي منشورات هنا بعد. اختر «فحص القناة».');
     await expect('No series in this index yet.', 'لا توجد مسلسلات في هذا الفهرس بعد.', '#vault-body .vault-empty');
@@ -128,7 +134,7 @@ async function testPage(browser, lang) {
     await expect('Resume scan', 'استئناف الفحص', '#vault-scan');
     await page.evaluate(() => { void openVault('channel:777'); });
     await expect('Scan channel', 'فحص القناة', '#vault-scan');
-    await expect('Loading the Vault index…', 'جارٍ تحميل فهرس الخزنة…');
+    await expectWaiting();
     await send(19, vault, { series: [], scan: { complete: true, watermark_id: 0 } });
     await expect('Last scan finished. Indexed series: 0.', 'اكتمل آخر فحص. عدد المسلسلات المفهرسة: 0.');
     await send(18, vault, { error: rawError }, 500);

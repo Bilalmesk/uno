@@ -167,3 +167,44 @@ func TestFilesAndVoicePayTheByteLimit(t *testing.T) {
 		}
 	}
 }
+
+// A refused automatic fetch writes nothing: no file, no partial, no row that a
+// later reader could mistake for media this client actually holds.
+func TestARefusalWritesNothing(t *testing.T) {
+	m, calls := gateManager(t, "video", 12_000_000)
+	if err := m.SetAutoDownload(DefaultAutoDownload()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.MediaFileAuto(context.Background(), "channel:901", 5, false, ""); !errors.Is(err, ErrAutoDownloadRefused) {
+		t.Fatalf("a 12 MB video against a 10 MB limit answered %v, want a refusal", err)
+	}
+	if *calls != 0 {
+		t.Fatalf("the downloader was asked %d times for a refused fetch", *calls)
+	}
+	entries, err := os.ReadDir(filepath.Join(m.dir, "media"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("a refused fetch left %d entries in the media directory", len(entries))
+	}
+}
+
+// The rules are the account's own: they are stored in that account's database,
+// and a second account is not handed the first one's answer.
+func TestTheRulesAreTheAccountsOwn(t *testing.T) {
+	first, _ := gateManager(t, "video", 4_000_000)
+	second, _ := gateManager(t, "video", 4_000_000)
+	rules := DefaultAutoDownload()
+	rules.LimitMB = 25
+	rules.Files = true
+	if err := first.SetAutoDownload(rules); err != nil {
+		t.Fatal(err)
+	}
+	if got := second.AutoDownload(); got != DefaultAutoDownload() {
+		t.Fatalf("a second account inherited %+v, want the defaults %+v", got, DefaultAutoDownload())
+	}
+	if got := first.AutoDownload(); got.LimitMB != 25 || !got.Files {
+		t.Fatalf("the first account lost its own rules: %+v", got)
+	}
+}

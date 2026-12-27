@@ -288,3 +288,92 @@ func TestATopicPageShowsARepeatedRowOnce(t *testing.T) {
 		t.Fatalf("page = %+v; want the repeated row once", page.Messages)
 	}
 }
+
+// A direct reply to the topic's root carries the root as its reply target and no
+// top id. It is in the topic, and a filter that only read the top id dropped it.
+func TestATopicAcceptsADirectReplyToItsRoot(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 481, PeerID: peer, Message: "a direct reply to the root",
+					ReplyTo: &tg.MessageReplyHeader{ForumTopic: true, ReplyToMsgID: topic}},
+			},
+			Count: 1,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 0, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].MsgID != 481 {
+		t.Fatalf("page = %+v; want the direct reply to the root in the topic", page.Messages)
+	}
+}
+
+// A reply in a chat that is not a forum can carry the same number as a topic
+// root. Without the forum flag it is an ordinary thread reply, not a member.
+func TestATopicRejectsANonForumReplyWithTheSameNumber(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 482, PeerID: peer, Message: "an ordinary thread reply",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic}},
+			},
+			Count: 1,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 0, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 0 {
+		t.Fatalf("page = %+v; want a non-forum reply kept out of the topic", page.Messages)
+	}
+}
+
+// A message id that is not a message is not a place in the topic either, and it
+// cannot become the cursor.
+func TestATopicPageDropsANegativeMessageID(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: -2, PeerID: peer, Message: "not a message",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+				&tg.Message{ID: 483, PeerID: peer, Message: "a real one",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 2,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 0, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].MsgID != 483 {
+		t.Fatalf("page = %+v; want only the real message", page.Messages)
+	}
+	if page.NextBefore != 483 {
+		t.Fatalf("NextBefore = %d; want 483, never the negative id", page.NextBefore)
+	}
+}

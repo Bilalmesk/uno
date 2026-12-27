@@ -84,7 +84,7 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 		}
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
-			if msg == nil {
+			if msg == nil || msg.ID <= 0 {
 				continue
 			}
 			if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {

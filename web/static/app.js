@@ -13344,7 +13344,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // The topic is resolved before anything below can ask about it: the unread
   // landing and the window both depend on which conversation this is, and a
   // forum's topics are separate conversations.
-  const topic = topicForPeer(key, opts.topic);
+  // A window opened around a specific message does not inherit the remembered
+  // topic: the id can be a search hit or a linked message from another
+  // conversation in the same forum, and asking for it inside this topic is how a
+  // sibling's message ends up out of scope or a jump lands on the wrong root.
+  const topic = Number.isSafeInteger(opts.topic) ? opts.topic
+    : around > 0 ? 0 : topicForPeer(key);
   state.topic = topic;
   state.topicPeer = key;
   const unreadAtOpen = rowAtOpen.unread > 0 || rowAtOpen.unread_mark;

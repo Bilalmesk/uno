@@ -85,7 +85,7 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 		}
 		m.absorbEntities(users, chats)
 		for _, msg := range msgs {
-			if msg == nil {
+			if msg == nil || msg.ID <= 0 {
 				continue
 			}
 			// The answer has to belong to this chat and to this topic. A reply
@@ -127,7 +127,7 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 		// and still a place the page has reached: it moves the cursor and no
 		// more.
 		for _, svc := range services {
-			if svc == nil || !topicMemberOf(svc.ReplyTo, topic) {
+			if svc == nil || svc.ID <= 0 || !topicMemberOf(svc.ReplyTo, topic) {
 				continue
 			}
 			if key, ok := PeerKey(svc.PeerID); !ok || key != peerKey {
@@ -195,16 +195,25 @@ func topicMember(msg *tg.Message, topic int) bool {
 // topicMemberOf is the same rule for any row that carries a reply header,
 // including the service messages a topic's history can contain.
 func topicMemberOf(raw tg.MessageReplyHeaderClass, topic int) bool {
-	if raw == nil {
-		return false
-	}
 	// The interface does not carry the field: reply_to_top_id lives on the
 	// ordinary header, and a header of any other shape is not a topic's.
 	hdr, ok := raw.(*tg.MessageReplyHeader)
 	if !ok || hdr == nil {
 		return false
 	}
-	return hdr.ReplyToTopID == topic
+	// A topic's message carries the forum flag. Without it the header is an
+	// ordinary thread reply in a chat that is not a forum, and matching numbers
+	// there say nothing about topics.
+	if !hdr.ForumTopic {
+		return false
+	}
+	if hdr.ReplyToTopID == topic {
+		return true
+	}
+	// A direct reply to the topic's root carries the root as its reply target
+	// and no top id. It is in the topic, and a filter that only read the top id
+	// dropped it.
+	return hdr.ReplyToTopID == 0 && hdr.ReplyToMsgID == topic
 }
 
 // readTopicResponse is readHistoryResponse for the topic call: the same

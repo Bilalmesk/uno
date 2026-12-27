@@ -1,0 +1,30 @@
+name: Vault folder native benign proof
+on:
+  push:
+    branches: [dot/proof-vault-folder-6013d0dc]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify exact source and run real host tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 6013d0dc051b48d2ed7bb193c7afab969826033d
+          test "$(git diff --name-only HEAD^ HEAD | wc -l | tr -d ' ')" = 2
+          go test -v ./internal/download -run 'TestFolderReads|TestUsableFolder'
+          go test -v ./internal/server -run 'TestVaultDownloadUsesTheChosenDownloadFolder|TestVaultFolderCrossPlatformBulkAndFrozenPaths|TestVaultDownloadCannotRebindActiveOrVerifiedJob'

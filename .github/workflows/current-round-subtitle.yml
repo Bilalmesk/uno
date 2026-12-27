@@ -1,0 +1,44 @@
+name: Independent current round and subtitle panel checks
+on:
+  push:
+    branches: [proof/current-round-subtitle-70c3f661]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact combined source
+        run: |
+          test "$(git rev-parse HEAD^)" = "2701812fa577dede5e32ce7ea7c5b0567aa3fb76"
+          git diff --exit-code HEAD^ HEAD -- web internal
+          test "$(git rev-parse HEAD^:web/static/app.js)" = "411f93bb63d653a67c9bf05dcb83daa392d68c49"
+      - name: Targeted bilingual round and subtitle fixtures
+        run: |
+          ready="$(mktemp -d)/ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8908 app >/tmp/vault-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          export SHOT_DIR="$(mktemp -d)"
+          set +e
+          node test/ui/subtitle-current-independent.cjs; a=$?
+          node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1; b=$?
+          node test/ui/vault-bulk.js http://127.0.0.1:8908/#peer=user:1; c=$?
+          node test/ui/round-current-independent.js; d=$?
+          node test/ui/round-seek.js; e=$?
+          echo "Focused status subtitle=$a vault=$b bulk=$c round-independent=$d round-owner=$e"
+          test "$a$b$c$d$e" = 00000

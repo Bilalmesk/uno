@@ -14,6 +14,7 @@ import (
 
 	"uno/internal/bulkplan"
 	"uno/internal/download"
+	"uno/internal/secret"
 	"uno/internal/store"
 	"uno/internal/tg"
 )
@@ -531,6 +532,33 @@ func (s *Server) handleDownloadAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"download": dl})
 }
 
+// arabicTitle is the series' own Arabic name, so a Vault page read in Arabic
+// reads in Arabic. It is an enrichment, not part of the match: a missing
+// credential, a rate limit or a network that is not there leaves the title
+// empty and the page falls back to the name it already has. Nothing about the
+// match fails because a translation could not be fetched.
+func (s *Server) arabicTitle(ctx context.Context, tmdbID int64, kind string) string {
+	if tmdbID <= 0 || (kind != "tv" && kind != "movie") {
+		return ""
+	}
+	s.tmdbMu.Lock()
+	credential, configured, err := secret.Load(s.dir, tmdbSecret)
+	s.tmdbMu.Unlock()
+	if err != nil || !configured {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	names, err := s.tmdb.Details(ctx, string(credential), kind, tmdbID, "ar")
+	if err != nil {
+		return ""
+	}
+	if names.Local != "" {
+		return names.Local
+	}
+	return names.Title
+}
+
 // handleVaultMatch records what a series really is. The parser's guess is not
 // enough; this is the person's decision, and it is never recomputed.
 func (s *Server) handleVaultMatch(w http.ResponseWriter, r *http.Request) {
@@ -539,6 +567,7 @@ func (s *Server) handleVaultMatch(w http.ResponseWriter, r *http.Request) {
 		TMDbID    int64  `json:"tmdb_id"`
 		IMDbID    string `json:"imdb_id"`
 		Title     string `json:"title"`
+		Kind      string `json:"kind"`
 		Year      int    `json:"year"`
 	}
 	if err := decode(r, &body); err != nil {
@@ -551,7 +580,8 @@ func (s *Server) handleVaultMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.st.SetMatch(store.VaultMatch{
 		SeriesKey: body.SeriesKey, TMDbID: body.TMDbID, IMDbID: body.IMDbID,
-		Title: body.Title, Year: body.Year, Confirmed: true,
+		Title: body.Title, LocalTitle: s.arabicTitle(r.Context(), body.TMDbID, body.Kind),
+		MediaKind: body.Kind, Year: body.Year, Confirmed: true,
 	}); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

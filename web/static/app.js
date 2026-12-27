@@ -610,8 +610,8 @@ const AR = {
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
-  'copies': 'نسخ', 'copy': 'نسخة', 'Subtitle': 'ترجمة',
-  'episodes have a subtitle named in a file': 'حلقات ترجمتها مذكورة في ملف',
+  'copies': 'نسخ', 'copy': 'نسخة', 'Subtitle': 'ترجمة', 'Matched': 'مطابَق',
+  'episodes have a subtitle named in a file': 'حلقات ترجمتها مذكورة في ملف', 'Possible': 'محتملة',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
   'to choose': 'لاختيارك',
   'Reading the season…': 'جارٍ قراءة الموسم…',
@@ -814,7 +814,9 @@ const AR = {
   'Seek in the video': 'التقدّم داخل الفيديو',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
-  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
+  'Preparing video…': 'جارٍ تجهيز الفيديو…',
+  'Sleep timer': 'مؤقت النوم', 'Off': 'إيقاف', '{n} minutes': '{n} دقيقة',
+  'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
@@ -8302,6 +8304,9 @@ function closeVideoPlayer() {
   const video = playerNode('player-video');
   const opener = playerView.opener;
   clearTimeout(playerView.hideTimer);
+  // The timer belongs to this player. Closing it retires the timer with it,
+  // explicitly, rather than leaving it to whatever draws the chrome next.
+  setSleepTimer(0);
   playerView.intent = null;
   playerView.opener = null;
   playerView.painted = '';
@@ -8395,6 +8400,135 @@ function openVideoPlayer(btn) {
   }).catch(() => { if (live()) playerFail(t('Video could not be played. Try again.')); });
 }
 
+// A sleep timer: minutes, then the player stops itself. It is cleared when the
+// player closes, because a timer that outlived the window would stop the next
+// video for no reason the person could see.
+const SLEEP_MINUTES = [15, 30, 45, 60];
+
+function sleepMenuLabel(minutes) {
+  if (!minutes) return t('Off');
+  return t('{n} minutes').replace('{n}', String(minutes));
+}
+
+function paintSleepButton() {
+  const button = playerNode('player-sleep');
+  const menu = playerNode('player-sleep-menu');
+  if (!button || !menu) return;
+  const minutes = playerView.sleepMinutes || 0;
+  button.classList.toggle('is-set', minutes > 0);
+  button.setAttribute('aria-label', minutes > 0
+    ? `${t('Sleep timer')}: ${sleepMenuLabel(minutes)}`
+    : t('Sleep timer'));
+  for (const option of menu.querySelectorAll('button')) {
+    option.setAttribute('aria-checked', String(Number(option.dataset.minutes) === minutes));
+  }
+}
+
+// What the timer does when it fires: stop, say so, and forget itself. It is its
+// own function so the behaviour can be exercised without waiting a quarter of an
+// hour for it.
+function playerSleepNow() {
+  // A timer that outlived its player must not stop whatever is playing now: the
+  // callback answers to the player that set it.
+  if (playerView.sleepIntent !== playerView.intent) return;
+  const video = playerNode('player-video');
+  clearTimeout(playerView.sleepTimer);
+  playerView.sleepTimer = null;
+  playerView.sleepMinutes = 0;
+  paintSleepButton();
+  if (!video) return;
+  video.pause();
+  if (typeof playerClearNext === 'function') playerClearNext();
+  toast(t('Sleep timer stopped playback'));
+}
+
+function setSleepTimer(minutes) {
+  clearTimeout(playerView.sleepTimer);
+  playerView.sleepTimer = null;
+  playerView.sleepMinutes = minutes;
+  playerView.sleepIntent = minutes > 0 ? playerView.intent : null;
+  if (minutes > 0) playerView.sleepTimer = setTimeout(playerSleepNow, minutes * 60000);
+  paintSleepButton();
+}
+
+function bindSleepTimer() {
+  const button = playerNode('player-sleep');
+  const menu = playerNode('player-sleep-menu');
+  if (!button || !menu || menu.dataset.bound) return;
+  menu.dataset.bound = '1';
+  // Closing the menu puts the focus back on the button that opened it, so the
+  // keys keep working after a choice and the selection is never dropped on the
+  // page behind the player.
+  const closeMenu = () => {
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    button.focus({ preventScroll: true });
+  };
+  for (const minutes of [0, ...SLEEP_MINUTES]) {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.setAttribute('role', 'menuitemradio');
+    option.dataset.minutes = String(minutes);
+    option.textContent = sleepMenuLabel(minutes);
+    option.addEventListener('click', () => {
+      setSleepTimer(minutes);
+      closeMenu();
+    });
+    menu.append(option);
+  }
+  button.addEventListener('click', () => {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('button')?.focus({ preventScroll: true });
+  });
+  // A menu with the focus inside it owns the keys: Up and Down walk its options
+  // instead of reaching the player's volume and seek, Enter picks the option
+  // under the focus, and Escape closes the menu rather than the whole player.
+  menu.addEventListener('keydown', (event) => {
+    const options = [...menu.querySelectorAll('button')];
+    const at = options.indexOf(document.activeElement);
+    const close = closeMenu;
+    switch (event.key) {
+      case 'Escape':
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        break;
+      case 'ArrowDown':
+        event.preventDefault();
+        event.stopPropagation();
+        options[(at + 1) % options.length]?.focus({ preventScroll: true });
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        event.stopPropagation();
+        options[(at - 1 + options.length) % options.length]?.focus({ preventScroll: true });
+        break;
+      case 'Home':
+        event.preventDefault();
+        event.stopPropagation();
+        options[0]?.focus({ preventScroll: true });
+        break;
+      case 'End':
+        event.preventDefault();
+        event.stopPropagation();
+        options[options.length - 1]?.focus({ preventScroll: true });
+        break;
+      case 'Enter':
+      case ' ':
+      case 'Spacebar':
+        event.preventDefault();
+        event.stopPropagation();
+        options[at]?.click();
+        break;
+      default:
+        break;
+    }
+  });
+  paintSleepButton();
+}
+
 function bindVideoPlayer() {
   const dialog = playerNode('player');
   if (!dialog || dialog.dataset.bound) return;
@@ -8402,6 +8536,7 @@ function bindVideoPlayer() {
   const video = playerNode('player-video');
   const seek = playerNode('player-seek');
   const speed = playerNode('player-speed');
+  bindSleepTimer();
   for (const rate of PLAYER_SPEEDS) {
     const option = document.createElement('option');
     option.value = String(rate);
@@ -19298,6 +19433,34 @@ function renderVault(data, scannedPosts) {
     }
     return langs;
   };
+  // What the chip beside an episode says. It is a label, not a sentence: the
+  // languages it can offer, and one word when the claim needs qualifying - the
+  // file names only part of a group ("E2 only"), or two files claim the same
+  // episode and the Vault cannot tell which is the match ("Possible").
+  const subtitleChip = (key, season, episode, end) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    const rows = rowsFor(key, season).filter((sub) => {
+      const at = Number(sub.episode) || 0;
+      return at >= from && at <= to;
+    });
+    if (!rows.length) return '';
+    const langs = [];
+    const perEpisode = new Map();
+    for (const sub of rows) {
+      const code = String(sub.language || '');
+      if (code && !langs.includes(code)) langs.push(code);
+      const at = Number(sub.episode) || 0;
+      if (!perEpisode.has(at)) perEpisode.set(at, new Set());
+      perEpisode.get(at).add(Number(sub.msg_id) || 0);
+    }
+    const tail = langs.join(', ') || t('Subtitle');
+    const covered = [...perEpisode.keys()].sort((a, b) => a - b);
+    const whole = to === from || covered.length === to - from + 1;
+    if (!whole) return `E${covered[0]} only · ${tail}`;
+    const ambiguous = [...perEpisode.values()].some((files) => files.size > 1);
+    return ambiguous ? `${t('Possible')} · ${tail}` : tail;
+  };
   const hasSubtitle = (key, season, episode, end) => {
     const from = Number(episode) || 0;
     const to = Number(end) || from;
@@ -19334,7 +19497,13 @@ function renderVault(data, scannedPosts) {
   }
   body.innerHTML = series.map((s) => {
     const originalTitle = s.title || s.key;
-    const displayTitle = vaultDisplayTitle(originalTitle);
+    // A series page read in Arabic reads in Arabic. The Arabic name comes from
+    // the match's own record of what TMDB calls this title in Arabic; when none
+    // is known the page shows the title it has rather than inventing one, and
+    // the English name stays under "Original title" either way.
+    const localTitle = s.match?.local_title || '';
+    const arabic = LANG === 'ar' && localTitle ? localTitle : '';
+    const displayTitle = arabic || vaultDisplayTitle(originalTitle);
     return `
     <section class="vault-series" data-key="${esc(s.key)}">
       <div class="vault-series-head">
@@ -19342,8 +19511,8 @@ function renderVault(data, scannedPosts) {
         <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
       ${subtitledSeries.get(s.key) ? `<p class="vault-sub-count">${Number(subtitledSeries.get(s.key))} ${esc(t('episodes have a subtitle named in a file'))}</p>` : ''}
-      ${displayTitle === originalTitle ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
-      ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
+      ${(arabic ? arabic === originalTitle : displayTitle === originalTitle) ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
+      ${s.match?.confirmed && s.match.title ? `<p class="vault-match">${esc(t('Matched'))}: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
       ${(s.seasons || []).map((season) => `
         <div class="vault-season" data-season="${Number(season.season)}">
           <span class="vault-season-name">${season.season ? esc(t('Season')) + ' ' + Number(season.season) : esc(t('Film'))}</span>
@@ -19352,12 +19521,11 @@ function renderVault(data, scannedPosts) {
             ${Array.from(vaultEpisodeGroups(season.episodes), (variants) => {
               const e = variants[0];
               const episode = e.episode ? `E${Number(e.episode)}${e.episode_end > e.episode ? '–' + Number(e.episode_end) : ''}` : esc(t('Film'));
-              const langs = languagesFor(s.key, season.season, e.episode, e.episode_end);
               return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
                 <bdi class="vault-episode-number">${episode}</bdi>
                 <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
-                ${hasSubtitle(s.key, season.season, e.episode, e.episode_end)
-                  ? `<span class="vault-sub" title="${esc(langs.length ? langs.join(', ') : t('Subtitle'))}">${esc(langs.length ? langs.join(', ') : t('Subtitle'))}</span>` : ''}
+                ${(() => { const chip = subtitleChip(s.key, season.season, e.episode, e.episode_end); return chip
+                  ? `<span class="vault-sub" title="${esc(chip)}">${esc(chip)}</span>` : ''; })()}
               </div>`;
             }).join('')}
             ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}
@@ -19614,6 +19782,9 @@ function showTMDBLookup(button) {
           try {
             await api('/api/vault/match', { method: 'POST', body: JSON.stringify({
               series_key: series.key, tmdb_id: match.id, title: match.title, year: match.year || 0,
+              // Which kind the id belongs to, so the core can ask TMDB for this
+              // title's Arabic name without guessing.
+              kind: kind && kind.value === 'movie' ? 'movie' : 'tv',
             }) });
             if (current()) {
               await refreshVault();

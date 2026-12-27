@@ -46,12 +46,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('the series panel opens', open);
 
   const series = await page.$$eval('.vault-series', (els) => els.map((e) => e.dataset.key));
-  check('both series render', series.length === 2, JSON.stringify(series));
+  check('every series renders', series.length === 3 && series.includes('the-sniffer') && series.includes('the-gift'),
+    JSON.stringify(series));
   const title = await page.$eval('.vault-series h4', (el) => el.textContent.trim()).catch(() => '');
   check('the first series shows its title', /The Sniffer/.test(title), title);
 
   const seasons = await page.$$eval('.vault-season', (els) => els.length);
-  check('its two seasons are listed', seasons === 3, String(seasons));
+  check('every season is listed', seasons === 4, String(seasons));
+
+  // The series page read in Arabic reads in Arabic, and the English name stays
+  // one press away rather than being lost.
+  const arabicTitle = await page.evaluate(() => {
+    const previousLang = LANG, previousDir = document.documentElement.dir;
+    LANG = 'ar';
+    document.documentElement.dir = 'rtl';
+    renderVault(vaultState.data);
+    const head = document.querySelector('.vault-series .vault-series-title')?.textContent.trim() || '';
+    const original = document.querySelector('.vault-series .vault-original bdi')?.textContent.trim() || '';
+    LANG = previousLang;
+    document.documentElement.dir = previousDir;
+    renderVault(vaultState.data);
+    return { head, original };
+  });
+  check('an Arabic page shows the Arabic title', arabicTitle.head === 'الشمّام', JSON.stringify(arabicTitle));
+  check('the English title is still there', arabicTitle.original === 'The Sniffer', JSON.stringify(arabicTitle));
 
   const missing = await page.$$eval('.vault-missing', (els) => els.map((e) => e.textContent.trim()));
   check('the hole in the season is named', missing.length === 1 && /E3/.test(missing[0]), JSON.stringify(missing));
@@ -59,7 +77,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // The copies behind a quality are buttons too, so the count of qualities
   // leaves them out: one button per quality, whatever is behind it.
   const chips = await page.$$eval('.vault-ep:not(.vault-ep-copy)', (els) => els.map((e) => e.textContent.trim()));
-  check('episodes show with their quality', chips.length === 6, JSON.stringify(chips));
+  check('episodes show with their quality', chips.length === 7, JSON.stringify(chips));
 
   const facts = await page.$$eval('.vault-ep:not(.vault-ep-copy)', (buttons) => buttons.map((el) => ({
     source: el.querySelector('.vault-ep-source')?.textContent || '',
@@ -108,19 +126,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   const sniffer = subs.find((s) => s.key === 'the-sniffer');
   const dune = subs.find((s) => s.key === 'dune');
+  const gift = subs.find((s) => s.key === 'the-gift');
   check('an episode with a subtitle is marked, and the series counts it once',
     sniffer && sniffer.marked.length === 1 && sniffer.marked[0].episode === 'E2' &&
     /1 episodes have a subtitle named in a file/.test(sniffer.count) && /ar, en/.test(sniffer.marked[0].chip),
     JSON.stringify(sniffer));
+  // A file that names one episode of a two-episode post says which one it is.
+  check('a subtitle covering part of a post names the episode it covers',
+    gift && gift.marked.length === 1 && gift.marked[0].chip === 'E2 only · ar', JSON.stringify(gift));
   check('a series with no subtitle says nothing about subtitles',
     dune && !dune.count && dune.marked.length === 0, JSON.stringify(dune));
   // The count is the episodes the Vault holds, not the files that mention one:
   // the fixture has a subtitle for an episode that was never posted.
   check('a subtitle for an episode the Vault does not hold is not counted',
     /1 episodes have a subtitle named in a file/.test(sniffer.count), JSON.stringify(sniffer.count));
-  // Two Arabic files for one episode are one language, said once.
-  check('a language is named once however many files carry it',
-    sniffer.marked[0].chip === 'ar, en', JSON.stringify(sniffer.marked[0].chip));
+  // Two Arabic files for one episode are one language, said once - and two
+  // files claiming the same episode are a candidate, not a match, so the chip
+  // says one word about it rather than a sentence.
+  check('a language is named once, and two files make the claim possible',
+    sniffer.marked[0].chip === 'Possible · ar, en', JSON.stringify(sniffer.marked[0].chip));
 
   const requests = () => page.evaluate(() => window.vaultFixtureRequests.slice());
   const beforePreview = await requests();

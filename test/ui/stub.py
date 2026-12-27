@@ -811,6 +811,9 @@ VAULT = {
         {"peer_key": "user:1", "msg_id": 904, "series_key": "the-sniffer", "title": "The Sniffer",
          "season": 1, "episode": 2, "episode_end": 0, "language": "ar",
          "name": "The.Sniffer.S01E02.arabic.ass", "size": 1400, "file_id": 7703},
+        {"peer_key": "user:1", "msg_id": 906, "series_key": "the-gift", "title": "The Gift",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "ar",
+         "name": "The.Gift.S01E02.ar.srt", "size": 1600, "file_id": 7705},
         # A subtitle for an episode the Vault does not hold: it is not an episode
         # with a subtitle, and counting it would promise a file nobody can watch.
         {"peer_key": "user:1", "msg_id": 905, "series_key": "the-sniffer", "title": "The Sniffer",
@@ -818,7 +821,11 @@ VAULT = {
          "name": "The.Sniffer.S01E09.ar.srt", "size": 1500, "file_id": 7704},
     ],
     "series": [
-        {"key": "the-sniffer", "title": "The Sniffer", "year": 2013, "seasons": [
+        {"key": "the-sniffer", "title": "The Sniffer", "year": 2013,
+         # The Arabic name TMDB carries for this title, so the page read in
+         # Arabic reads in Arabic while the English name stays available.
+         "match": {"confirmed": True, "title": "The Sniffer", "local_title": "الشمّام", "year": 2013},
+         "seasons": [
             {"season": 1, "qualities": ["1080p", "720p"], "missing": [3], "episodes": [
                 {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "1080p", "size": 700},
                 {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "720p", "size": 400},
@@ -830,6 +837,13 @@ VAULT = {
             ]},
             {"season": 2, "qualities": ["1080p"], "missing": [], "episodes": [
                 {"episode": 1, "episode_end": 0, "msg_id": 601, "file_id": 9101, "quality": "1080p", "size": 700},
+            ]},
+        ]},
+        # One post carrying two episodes, with a subtitle that names only the
+        # first of them: the chip has to say which episode it covers.
+        {"key": "the-gift", "title": "The Gift", "year": 2024, "seasons": [
+            {"season": 1, "qualities": ["1080p"], "missing": [], "episodes": [
+                {"episode": 2, "episode_end": 3, "msg_id": 801, "file_id": 9301, "quality": "1080p", "size": 1400},
             ]},
         ]},
         {"key": "dune", "title": "Dune", "year": 2021, "seasons": [

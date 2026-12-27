@@ -23,6 +23,18 @@ const puppeteer = require('puppeteer-core');
 
 const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
 const CLIP = fs.readFileSync(path.join(__dirname, 'clip.mp4'));
+// The clip's bytes can be held, so the harness can look at the surface while
+// the file is on its way rather than after it has arrived.
+let holdClip = false;
+const heldClips = [];
+let playCount = 0;
+const releaseClips = () => {
+  const held = heldClips.splice(0);
+  for (const res of held) {
+    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': CLIP.length, 'Cache-Control': 'no-store' });
+    res.end(CLIP);
+  }
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const GROUP = { key: 'chat:9', kind: 'group', id: 9, access_hash: 0, title: 'Team Chat', photo_id: 0, photo_dc: 0, members: 3, updated_at: 0 };
@@ -74,10 +86,14 @@ function serve() {
       });
     }
     if (p === '/api/play') {
-      return json(res, { url: `http://127.0.0.1:${res.req.socket.localPort}/clip.mp4`, mime: 'video/mp4', size: CLIP.length });
+      // A fresh address each time, so the browser cannot answer from its cache
+      // and hide the very wait this harness holds the bytes to measure.
+      playCount += 1;
+      return json(res, { url: `http://127.0.0.1:${res.req.socket.localPort}/clip.mp4?n=${playCount}`, mime: 'video/mp4', size: CLIP.length });
     }
     if (p === '/clip.mp4') {
-      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': CLIP.length });
+      if (holdClip) { heldClips.push(res); return; }
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': CLIP.length, 'Cache-Control': 'no-store' });
       return res.end(CLIP);
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
@@ -454,6 +470,42 @@ const sel = (id) => ({
       await sleep(150);
       const afterEnd = await state(601);
       check('a clip that finished starts over on the next play', afterEnd.current < 0.4, `current=${afterEnd.current.toFixed(2)}`);
+
+      // Waiting is a shape, not a sentence: while the bytes are still coming
+      // the surface says it is working, and the ring and the stop stay on it
+      // even after a round video has swapped its badge for its player.
+      await switchTo('user:5');
+      await switchTo('chat:9');
+      await page.waitForSelector(sel(601).play, { timeout: 15000 });
+      holdClip = true;
+      await page.click(sel(601).play);
+      await sleep(400);
+      const waiting = await page.evaluate((s) => {
+        const surface = document.querySelector(s);
+        const cancel = surface && surface.querySelector('.video-wait-cancel');
+        const ring = getComputedStyle(surface, '::after');
+        return {
+          preparing: surface.classList.contains('is-preparing'),
+          busy: surface.getAttribute('aria-busy'),
+          ring: ring.content !== 'none' && ring.content !== '',
+          cancel: !!cancel && !cancel.hidden,
+        };
+      }, sel(601).surface);
+      check('a round video says it is working while its bytes are still coming',
+        waiting.preparing && waiting.busy === 'true' && waiting.ring && waiting.cancel,
+        JSON.stringify(waiting));
+      holdClip = false;
+      releaseClips();
+      await page.waitForFunction((s) => {
+        const p = document.querySelector(s);
+        return p && p.readyState >= 3;
+      }, { timeout: 20000 }, sel(601).player);
+      await sleep(250);
+      const settled = await page.evaluate((s) => {
+        const surface = document.querySelector(s);
+        return { preparing: surface.classList.contains('is-preparing'), busy: surface.getAttribute('aria-busy') };
+      }, sel(601).surface);
+      check('and the wait ends when the file can play', !settled.preparing && settled.busy === null, JSON.stringify(settled));
 
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));
       await context.close();

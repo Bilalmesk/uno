@@ -8632,12 +8632,21 @@ async function playVideo(btn) {
     if (!promote() || !visible()) return;
     clearTimeout(openTimer);
     toggle.hidden = false;
+    // The wait ends when the file can play, not when its URL arrived. A round
+    // video is promoted the moment the URL is known, so without this the ring
+    // and the stop button would go away while the bytes were still coming.
+    intent.phase = 'idle';
+    paintVideoWait(intent, ui);
     if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
       player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
     }
   }, { once: true });
   if (round) {
+    // The surface keeps saying it is working through the promotion: the player
+    // is on screen before its first frame, and a still picture with no ring is
+    // the one thing that looks like nothing is happening.
     promote();
+    paintVideoWait(intent, ui);
   } else {
     intent.phase = 'decode';
     intent.decoder = player;

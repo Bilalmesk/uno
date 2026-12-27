@@ -119,6 +119,12 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 	if !applied {
 		return nil, 0, ErrHistoryRefillStale
 	}
+	// The page has always checked this; the window did not. A session that moved
+	// while the window was being applied must not be handed a window of the
+	// account it left, whatever the guarded writes admitted.
+	if ctx.Err() != nil || !current() {
+		return nil, 0, errStaleLinkRead
+	}
 	sparse := unread && !found
 	if sparse {
 		prior, next := false, 0

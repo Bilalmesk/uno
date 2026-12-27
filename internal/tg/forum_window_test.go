@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -192,5 +193,39 @@ func TestATopicWindowDoesNotAnchorOnARemovedMessage(t *testing.T) {
 	}
 	if rows != nil || anchorID != 0 {
 		t.Fatalf("window = %+v anchor = %d; want no window on a message the store refused", rows, anchorID)
+	}
+}
+
+// A session that moves while the window is being applied gets nothing: the page
+// always checked this after the refill barrier and the window did not.
+func TestATopicWindowLeavesWhenTheSessionMovesWhileItApplies(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 500, PeerID: peer, Message: "the anchor",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	// True for the checks either side of the RPC and the one inside the apply,
+	// then false: the session moved after the window was applied.
+	calls := 0
+	rows, anchorID, err := m.topicWindow(t.Context(), fixture, key, topic, 500, false, func() bool {
+		calls++
+		return calls <= 3
+	})
+	if !errors.Is(err, errStaleLinkRead) {
+		t.Fatalf("err = %v; want the window to leave with the session that moved", err)
+	}
+	if rows != nil || anchorID != 0 {
+		t.Fatalf("window = %+v anchor = %d; want nothing from an account that moved", rows, anchorID)
 	}
 }

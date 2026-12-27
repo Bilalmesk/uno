@@ -1806,6 +1806,88 @@ jobs:
           Assert-Mirror "attach is the rightmost control in the composer at 480 px" `
             ($narrow.Attach -gt [int]($narrow.Pane * 0.80)) `
             "attach ends at $($narrow.Attach) of pane $($narrow.Pane)"
+
+          # The seam says where the two halves meet. It does not say that the
+          # avatars are on the right of their rows or that the folder sidebar is
+          # the far-right column, and a mirror can be wrong in exactly those places
+          # while the seam stays put. Both are read off the pictures by shape, and
+          # the English picture is read the same way as a control: each reading has
+          # to come out on opposite sides, or it is not measuring the mirror at all.
+          function Measure-Reading($path, $x, $y, $w, $h) {
+            $full = [System.Drawing.Bitmap]::FromFile($path)
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), (New-Object System.Drawing.Rectangle $x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
+            $g.Dispose(); $full.Dispose()
+            # An avatar is a disc: a run of saturated columns 20 to 60 wide. The
+            # widest such run in the row band is the avatar column, and a photo
+            # bubble is excluded by being far wider than that.
+            $y0 = [int]($h * 0.22); $y1 = [int]($h * 0.42)
+            $runStart = -1; $runEnd = -1; $curStart = -1
+            $bestStart = -1; $bestEnd = -1; $bestWidth = 0
+            for ($col = 0; $col -lt $w; $col++) {
+              $hits = 0
+              for ($row = $y0; $row -lt $y1; $row++) {
+                $p = $bmp.GetPixel($col, $row)
+                $hi = [math]::Max($p.R, [math]::Max($p.G, $p.B))
+                $lo = [math]::Min($p.R, [math]::Min($p.G, $p.B))
+                if (($hi - $lo) -gt 40 -and $hi -gt 60) { $hits++ }
+              }
+              if ($hits -ge 8) {
+                if ($curStart -lt 0) { $curStart = $col }
+                $runEnd = $col
+              } elseif ($curStart -ge 0) {
+                $width = $runEnd - $curStart + 1
+                if ($width -ge 20 -and $width -le 60 -and $width -gt $bestWidth) {
+                  $bestWidth = $width; $bestStart = $curStart; $bestEnd = $runEnd
+                }
+                $curStart = -1
+              }
+            }
+            if ($curStart -ge 0) {
+              $width = $runEnd - $curStart + 1
+              if ($width -ge 20 -and $width -le 60 -and $width -gt $bestWidth) {
+                $bestWidth = $width; $bestStart = $curStart; $bestEnd = $runEnd
+              }
+            }
+            $avatarCentre = -1
+            if ($bestStart -ge 0) { $avatarCentre = [int](($bestStart + $bestEnd) / 2) }
+            # The selected folder row's accent is a tall thin bar, not a disc: a
+            # column saturated for most of the band and only a few columns wide.
+            $ya = [int]($h * 0.15); $yb = [int]($h * 0.25)
+            $accent = -1; $bestHi = 0
+            for ($col = 0; $col -lt $w; $col++) {
+              $hits = 0; $peak = 0
+              for ($row = $ya; $row -lt $yb; $row++) {
+                $p = $bmp.GetPixel($col, $row)
+                $hi = [math]::Max($p.R, [math]::Max($p.G, $p.B))
+                $lo = [math]::Min($p.R, [math]::Min($p.G, $p.B))
+                if (($hi - $lo) -gt 60 -and $hi -gt 120) { $hits++ }
+                if ($hi -gt $peak) { $peak = $hi }
+              }
+              if ($hits -ge 25 -and $hits -le 45 -and $peak -gt $bestHi) { $bestHi = $peak; $accent = $col }
+            }
+            $bmp.Dispose()
+            return @{ Avatar = $avatarCentre; AvatarWidth = $bestWidth; Accent = $accent }
+          }
+          $arRead = Measure-Reading (Join-Path "shots" "pipe-ar.png") 0 0 1000 700
+          $enRead = Measure-Reading (Join-Path "shots" "pipe.png") 0 0 1000 700
+          Write-Host "reading: arabic avatar centre $($arRead.Avatar) ($($arRead.AvatarWidth) px wide), accent $($arRead.Accent); english avatar centre $($enRead.Avatar) ($($enRead.AvatarWidth) px wide), accent $($enRead.Accent)"
+          Assert-Mirror "the divider sits at its expected x, about 492 of 1000" `
+            ([math]::Abs($plain.Seam - 492) -le 12) `
+            "seam at $($plain.Seam)"
+          Assert-Mirror "the avatars are on the right of their rows in Arabic" `
+            ($arRead.Avatar -gt 600) `
+            "avatar centre at $($arRead.Avatar) of 1000, $($arRead.AvatarWidth) px wide"
+          Assert-Mirror "and the same reading puts them on the left in English" `
+            ($enRead.Avatar -ge 0 -and $enRead.Avatar -lt 400) `
+            "avatar centre at $($enRead.Avatar) of 1000, $($enRead.AvatarWidth) px wide"
+          Assert-Mirror "the folder sidebar is the far-right column in Arabic" `
+            ($arRead.Accent -gt 980) `
+            "accent at $($arRead.Accent) of 1000"
+          Assert-Mirror "and the same reading puts it on the far left in English" `
+            ($enRead.Accent -ge 0 -and $enRead.Accent -lt 20) `
+            "accent at $($enRead.Accent) of 1000"
           if (-not $ok) { exit 1 }
 
   # Which trees this change touched. The debugger probe below is not a required

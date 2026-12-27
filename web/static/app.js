@@ -502,6 +502,7 @@ const AR = {
   'No topics yet': 'لا توجد مواضيع بعد', 'Topic': 'الموضوع',
   'Topics could not be read': 'تعذّر قراءة المواضيع',
   'Reading a topic is read-only for now': 'قراءة الموضوع للعرض فقط في الوقت الحالي',
+  'Choose All topics to write here': 'اختر كل المواضيع للكتابة هنا',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -5188,6 +5189,31 @@ async function switchTopic(id) {
 // the composer would post the text to the forum's own thread while the reader is
 // looking at a topic, which is the one thing worse than not being able to write
 // there. The draft stays in the field, so choosing All topics gives it back.
+// A chosen topic is read-only, and the guard belongs at the entries that
+// actually mutate rather than on the composer alone: a retry, an attachment
+// menu item or a read receipt never goes through the composer, and each of them
+// would write to the forum's own thread while the reader is looking at a topic.
+// A chosen topic belongs to one session, not to a numeric account id: a sign-in
+// that reuses the same self id is still a new session, and a root remembered
+// from the last one would be asked for again on the first forum opened.
+function retireChosenTopics() {
+  if (!state.topicsByPeer.size && !state.topic && !state.topicList.asked) return;
+  state.topicsByPeer.clear();
+  state.topicList = { peer: null, load: -1, list: null, asked: false, error: '' };
+  state.topic = 0;
+  state.topicPeer = null;
+}
+
+function topicWriteBlocked(peer) {
+  if (state.topicPeer !== peer || state.topic <= 0) return false;
+  toast(t('Choose All topics to write here'));
+  return true;
+}
+
+function topicReadBlocked(peer) {
+  return state.topicPeer === peer && state.topic > 0;
+}
+
 function paintTopicReadOnly() {
   const topic = state.topicPeer === state.active ? state.topic : 0;
   const locked = topic > 0 ||
@@ -5199,6 +5225,10 @@ function paintTopicReadOnly() {
     composer.placeholder = topic > 0 ? t('Reading a topic is read-only for now') : t('Write a message');
   }
   if (send) send.disabled = locked;
+  // The attachment menu is a write path of its own: leaving it open would let a
+  // file go to the forum's thread from a topic view.
+  const plus = $('#btn-plus');
+  if (plus) plus.disabled = locked;
 }
 
 // The topic list is read once per chat window, and only for a forum that is
@@ -5242,6 +5272,9 @@ function renderTopicBar() {
   const name = $('#topic-bar-name');
   const note = $('#topic-bar-state');
   if (!show) {
+    // Signing out or re-authenticating ends the session the topic belonged to,
+    // even when the next one reports the same numeric id.
+    if (state.status?.state !== 'ready') retireChosenTopics();
     if (name) name.textContent = '';
     if (note) { note.textContent = ''; note.hidden = true; }
     closeTopicMenu();
@@ -12801,6 +12834,9 @@ function paintChannelFinalRead() {
 
 async function submitChannelFinalRead(view) {
   if (!view || !unreadJumpCurrent(view) || !$('#app').classList.contains('reading')) return;
+  // A topic view is read-only: a whole-chat read from it would clear the
+  // forum's other conversations as well.
+  if (topicReadBlocked(view.peer)) return;
   const receipt = view.finalRead;
   if (!receipt || receipt.status === 'pending') return;
   receipt.status = 'pending';
@@ -12906,7 +12942,7 @@ function scanVisibleUnread() {
     state.searchTarget = 0;
     const maxID = state.messages.reduce((top2, m) => m.peer_key === state.active &&
         Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top2, m.msg_id) : top2, 0);
-    if (maxID) {
+    if (maxID && !topicReadBlocked(state.active)) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: state.active, max_id: maxID }) }).catch(() => {});
     }
     return;
@@ -13313,7 +13349,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.topicPeer = key;
   const unreadAtOpen = rowAtOpen.unread > 0 || rowAtOpen.unread_mark;
   let unreadJump = null;
-  if (!around && !linked && !opts.latest) {
+  // A topic opens on its newest message. The chat's unread boundary is the
+  // forum's, not the topic's, so a topic open does not take that jump at all.
+  if (!around && !linked && !opts.latest && topic <= 0) {
     const floor = telegramCursor(rowAtOpen.read_inbox);
     const top = telegramCursor(rowAtOpen.top_message);
     if (top && floor < top && unreadAtOpen && (channelHistory || !unreadJumpFailed.has(key))) {
@@ -13616,7 +13654,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // An unread jump leaves the chat unread: only the messages actually seen
     // on screen are consumed, by the visibility scanner, once they arrive.
     const preserveUnread = channelHistory && (opts.latest || unreadAtOpen || row?.dialog?.unread > 0 || row?.dialog?.unread_mark);
-    if (maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() && (row || !channelHistory)) {
+    if (maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() &&
+        !topicReadBlocked(key) && (row || !channelHistory)) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
       // A successful request is not proof the badge can be cleared: a
       // newer arrival may already be cached. Wait for scoped dialog_meta.
@@ -14868,6 +14907,7 @@ async function retrySend(id) {
   const row = state.messages.find((m) => m.msg_id === id);
   if (!row?.failed) return;
   const peer = row.peer_key;
+  if (topicWriteBlocked(peer)) return;
   const current = textSendView(peer);
   if (!current) return;
   if (sendWaitBlocks(peer)) return;
@@ -19183,10 +19223,7 @@ async function enterApp() {
   // before it.
   if (state.topicAccount !== account) {
     state.topicAccount = account;
-    state.topicsByPeer.clear();
-    state.topicList = { peer: null, load: -1, list: null, asked: false, error: '' };
-    state.topic = 0;
-    state.topicPeer = null;
+    retireChosenTopics();
   }
   $('#boot').hidden = true;
   $('#login').hidden = true;

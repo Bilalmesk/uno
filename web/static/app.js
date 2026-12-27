@@ -12653,10 +12653,25 @@ function jumpShouldShow() {
   return state.memTo < state.messages.length || !nearHistoryEnd(box);
 }
 
+// The bubble sits above whatever holds the bottom of the conversation: the
+// composer, or the notice that replaces it in a chat this account cannot post
+// in. Measuring it here keeps the control in one place in both states instead of
+// hiding it with the composer it used to live inside.
+function paintJumpBottom() {
+  const pane = $('#chat-pane');
+  if (!pane) return;
+  const panel = [$('.composer'), $('#channel-join')]
+    .filter((el) => el && !el.hidden && el.getClientRects().length)
+    .pop();
+  const height = panel ? Math.round(panel.getBoundingClientRect().height) : 0;
+  pane.style.setProperty('--bottom-panel', `${height}px`);
+}
+
 function paintJumpVisibility() {
   const jump = $('#jump');
   if (!jump) return;
   jump.hidden = !jumpShouldShow();
+  paintJumpBottom();
   paintJumpRow();
   if (!jump.hidden) paintJumpCount();
 }

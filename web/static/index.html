@@ -326,6 +326,14 @@
           <button type="button" class="ghost" id="bot-link-dismiss">Dismiss</button>
         </section>
 
+        <div class="jump-row">
+          <button class="jump" id="jump" type="button" hidden title="Back to latest" aria-label="Back to latest">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
+            <span id="jump-label">Back to latest</span>
+            <bdi class="jump-count" id="jump-count" hidden></bdi>
+          </button>
+        </div>
+
         <section id="channel-join" class="channel-join" aria-labelledby="channel-join-label" hidden>
           <div>
             <strong id="channel-join-label">Public channel</strong>
@@ -335,13 +343,6 @@
         </section>
 
         <footer class="composer">
-          <div class="jump-row">
-          <button class="jump" id="jump" type="button" hidden title="Back to latest" aria-label="Back to latest">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>
-            <span id="jump-label">Back to latest</span>
-            <bdi class="jump-count" id="jump-count" hidden></bdi>
-          </button>
-          </div>
           <div class="reply-bar" id="edit-bar" hidden>
             <span id="edit-text">Editing message</span>
             <button type="button" class="icon-btn small" id="edit-cancel" title="Cancel edit" aria-label="Cancel edit"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>

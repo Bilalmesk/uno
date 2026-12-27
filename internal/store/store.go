@@ -472,6 +472,26 @@ CREATE TABLE IF NOT EXISTS vault_duplicate_members (
   PRIMARY KEY (peer_key, msg_id, quality, file_id, size, generation)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS vault_duplicate_members_group ON vault_duplicate_members(group_id, peer_key, msg_id, quality, file_id, size, generation);
+-- A subtitle file posted beside an episode. It is not a quality of the video: it
+-- is a separate document that belongs to one episode, and the Vault counts it so
+-- a person can see which episodes have one before downloading a season.
+CREATE TABLE IF NOT EXISTS vault_subtitles (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  peer_key    TEXT NOT NULL,
+  msg_id      INTEGER NOT NULL,
+  series_key  TEXT NOT NULL DEFAULT '',
+  title       TEXT NOT NULL DEFAULT '',
+  season      INTEGER NOT NULL DEFAULT 0,
+  episode     INTEGER NOT NULL DEFAULT 0,
+  episode_end INTEGER NOT NULL DEFAULT 0,
+  language    TEXT NOT NULL DEFAULT '',
+  name        TEXT NOT NULL DEFAULT '',
+  size        INTEGER NOT NULL DEFAULT 0,
+  file_id     INTEGER NOT NULL DEFAULT 0,
+  parsed_at   INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(peer_key, msg_id)
+);
+CREATE INDEX IF NOT EXISTS vault_subtitles_episode ON vault_subtitles(peer_key, series_key, season, episode);
 `
 
 // legacyGroupPostKey records that the one-time group posting reset has run.

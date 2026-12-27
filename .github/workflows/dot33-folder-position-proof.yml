@@ -24,6 +24,7 @@ jobs:
         run: node test/ui/folder-position.js http://127.0.0.1:8901/
       - name: Baseline red control
         run: |
+          git fetch --no-tags --depth=1 origin 878acfa231432179267ab676d07ba04705275d7a
           git restore --source=878acfa231432179267ab676d07ba04705275d7a -- web/static/app.js web/static/app.css web/static/index.html
           if node test/ui/folder-position.js http://127.0.0.1:8901/ > /tmp/baseline.log 2>&1; then
             cat /tmp/baseline.log

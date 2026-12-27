@@ -41,7 +41,7 @@ async function run(browser, lang, width) {
           sessionStorage.fixtureActive = req.body.id;
           return reply(200,{reload:true});
         }
-        if (/^\\/api\\/(?:messages|read(?:-partial)?|dialog\\/action|chat-folders)(?:\\?|$)/.test(path) ||
+        if (['/api/messages','/api/read','/api/read-partial','/api/dialog/action','/api/chat-folders'].includes(path.split('?')[0]) ||
             (req.method && req.method !== 'GET')) reqs.push(path);
         if (path.startsWith('/api/avatar')) return reply(404,{error:'no fixture photo'});
         return reply(200,{});

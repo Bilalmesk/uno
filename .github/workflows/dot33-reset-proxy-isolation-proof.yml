@@ -1,0 +1,37 @@
+name: Dot33 appearance reset isolation proof
+on:
+  push:
+    branches: [dot33/proof-reset-proxy-isolation-20261227]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Setup isolated browser fixtures
+        run: |
+          npm ci --prefix test/ui --no-audit --no-fund
+          UNO_UI_FIXTURE_READY=/tmp/uno-reset-ready python3 test/ui/stub.py 8960 app > /tmp/uno-reset-http.log 2>&1 &
+          UNO_UI_FIXTURE_READY=/tmp/uno-proxy-ready python3 test/ui/stub.py 8961 app > /tmp/uno-proxy-http.log 2>&1 &
+          for i in $(seq 1 50); do
+            test -s /tmp/uno-reset-ready && test -s /tmp/uno-proxy-ready && break
+            sleep .1
+          done
+          test -s /tmp/uno-reset-ready && test -s /tmp/uno-proxy-ready
+      - name: Baseline real Chromium defect
+        run: |
+          git fetch --no-tags --depth=1 origin 878acfa231432179267ab676d07ba04705275d7a
+          git restore --source=878acfa231432179267ab676d07ba04705275d7a -- web/static/index.html
+          node test/ui/reset-proxy-isolation.js http://127.0.0.1:8960/ --expect-baseline
+          git restore --source=HEAD -- web/static/index.html
+      - name: Candidate actual Chromium
+        run: node test/ui/reset-proxy-isolation.js http://127.0.0.1:8960/
+      - name: Existing reset and proxy contracts
+        run: |
+          node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
+          node test/ui/proxy-settings.js http://127.0.0.1:8961/#peer=user:1

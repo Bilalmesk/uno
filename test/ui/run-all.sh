@@ -732,6 +732,7 @@ run node test/ui/mixed-direction.js
 run node test/ui/chat-row-legibility.js
 # Reset settings puts the preferences back and leaves the chats, files and sign-in alone.
 start_fixture 8960 || exit 1
+run node test/ui/reset-proxy-isolation.js http://127.0.0.1:8960/
 run node test/ui/reset-settings.js http://127.0.0.1:8960/#peer=user:1
 stop_fixture
 

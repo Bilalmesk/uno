@@ -24,6 +24,9 @@ type Episode struct {
 	// Copies is how many messages held this episode before they were collapsed
 	// into this one.
 	Copies int `json:"copies,omitempty"`
+	// Saved says this file is already here. It is what lets a season tell a
+	// repost it already has from one it still needs.
+	Saved bool `json:"saved,omitempty"`
 	// Choice says this episode has more than one distinct file - a re-upload at
 	// another size, a second source - so the queue must not pick one for the
 	// person. It is theirs to choose in the list.
@@ -39,8 +42,9 @@ type Episode struct {
 // episode twice - a repost, a second upload at the same quality - indexes two
 // messages for one episode, and a season queued from that list would fetch the
 // same episode twice and count it twice. The copies are counted so the person
-// can be told, and the one kept is the one that can actually be fetched: a
-// document id and a size, newest first among equals.
+// can be told, and the one kept is the copy with the most evidence behind it:
+// one already on disk, then one whose checkpoint can be reused, then one that
+// can be fetched at all, and only then the newer message.
 func Collapse(episodes []Episode) (out []Episode, duplicates int) {
 	// Two messages are the same episode only when they are the same file. A
 	// re-upload at another size is a different source, and the queue choosing
@@ -51,6 +55,13 @@ func Collapse(episodes []Episode) (out []Episode, duplicates int) {
 	}
 	index := map[key]int{}
 	for _, e := range episodes {
+		if e.FileID <= 0 || e.Size <= 0 {
+			// Nothing here says what this file is, so nothing says two of
+			// these are the same file. They stay as their own rows and are
+			// reported unavailable rather than collapsed on a shared title.
+			out = append(out, e)
+			continue
+		}
 		k := key{e.Episode, e.EpisodeEnd, e.FileID, e.Size}
 		at, seen := index[k]
 		if !seen {
@@ -71,12 +82,20 @@ func Collapse(episodes []Episode) (out []Episode, duplicates int) {
 	}
 	// What is left at the same episode but as different files is a choice, not
 	// a duplicate: the person picks, and the season leaves it alone.
+	// Only files whose identity is known can be a choice: a row with no
+	// document id is unavailable, and offering it as one of two things to pick
+	// from would be offering something that cannot be fetched.
 	seen := map[[2]int]int{}
 	for i := range out {
-		k := [2]int{out[i].Episode, out[i].EpisodeEnd}
-		seen[k]++
+		if out[i].FileID > 0 && out[i].Size > 0 {
+			k := [2]int{out[i].Episode, out[i].EpisodeEnd}
+			seen[k]++
+		}
 	}
 	for i := range out {
+		if out[i].FileID <= 0 || out[i].Size <= 0 {
+			continue
+		}
 		if seen[[2]int{out[i].Episode, out[i].EpisodeEnd}] > 1 {
 			out[i].Choice = true
 		}
@@ -85,7 +104,22 @@ func Collapse(episodes []Episode) (out []Episode, duplicates int) {
 }
 
 // better says which of two copies of the same episode the queue should use.
+// They are the same file, so what separates them is evidence: one may already
+// be on disk, one may hold a checkpoint whose bytes can be reused, one may be
+// the only one that can be fetched at all. Only after all of that does it come
+// down to which message is newer - keeping the newest by default charged again
+// for a file the person already had, and threw away bytes already on disk.
 func better(a, b Episode) bool {
+	if a.Saved != b.Saved {
+		return a.Saved
+	}
+	if a.Conflict != b.Conflict {
+		return !a.Conflict
+	}
+	aReuse, bReuse := a.Done > 0, b.Done > 0
+	if aReuse != bReuse {
+		return aReuse
+	}
 	aFetchable := a.FileID > 0 && a.Size > 0
 	bFetchable := b.FileID > 0 && b.Size > 0
 	if aFetchable != bFetchable {
@@ -180,7 +214,11 @@ func Summarise(lines []Line) Summary {
 		switch {
 		case line.Queued != 0:
 			out.Queued++
-			out.Bytes += line.Size
+			// A row queued over a conflicting earlier attempt is not priced:
+			// what the worker can reuse is not known until it revalidates.
+			if !line.Conflict {
+				out.Bytes += line.Size
+			}
 		case line.Failed:
 			out.Failed = append(out.Failed, line.MsgID)
 		case line.Unavailable:

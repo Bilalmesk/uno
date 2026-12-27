@@ -354,17 +354,18 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 			missing = gap.Missing
 		}
 	}
-	planned := make([]bulkplan.Episode, 0, len(episodes))
-	for _, e := range episodes {
-		prior := left[MediaID(req.Peer, e.MsgID)+"|"+req.Quality]
-		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, EpisodeEnd: e.EpisodeEnd,
-			Quality: e.Quality, Title: e.Title, Size: e.Size, FileID: e.FileID,
-			Done: reusableBytes(prior, e), Conflict: priorConflicts(prior, e)})
-	}
 	for _, e := range episodes {
 		if priorSaysSaved(left[MediaID(req.Peer, e.MsgID)+"|"+req.Quality], e) {
 			saved[MediaID(req.Peer, e.MsgID)+"|"+req.Quality] = true
 		}
+	}
+	planned := make([]bulkplan.Episode, 0, len(episodes))
+	for _, e := range episodes {
+		key := MediaID(req.Peer, e.MsgID) + "|" + req.Quality
+		prior := left[key]
+		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, EpisodeEnd: e.EpisodeEnd,
+			Quality: e.Quality, Title: e.Title, Size: e.Size, FileID: e.FileID,
+			Done: reusableBytes(prior, e), Conflict: priorConflicts(prior, e), Saved: saved[key]})
 	}
 	// A season queued from a list with an episode posted twice would fetch it
 	// twice and charge for it twice. The copies collapse to one row, and the
@@ -447,12 +448,19 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		// that comes back may be the row that was already there for another file.
 		// Claiming that as a replacement would tell the person something was
 		// queued when nothing was.
-		if row, ok, err := s.st.GetDownload(id); err == nil && ok {
-			if row.FileID != ep.FileID || row.Size != ep.Size || row.MsgID != ep.MsgID {
-				lines[i].Conflict = true
-				lines[i].Queued = 0
-				continue
-			}
+		row, ok, err := s.st.GetDownload(id)
+		if err != nil || !ok {
+			// The row the queue returned cannot be read back, so what is
+			// actually queued is not known. Saying it queued would be a claim
+			// with nothing behind it; the person is told it needs a look.
+			lines[i].Conflict = true
+			lines[i].Queued = 0
+			continue
+		}
+		if row.FileID != ep.FileID || row.Size != ep.Size || row.MsgID != ep.MsgID {
+			lines[i].Conflict = true
+			lines[i].Queued = 0
+			continue
 		}
 		lines[i].Queued = id
 	}

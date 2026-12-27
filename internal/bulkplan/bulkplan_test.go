@@ -161,3 +161,83 @@ func TestAConflictIsReportedRatherThanPriced(t *testing.T) {
 		t.Fatalf("bytes = %d, want only the episode whose cost is known (2000)", bytes)
 	}
 }
+
+// A repost of a file that is already here must not be queued again: the saved
+// copy is the one kept, however much newer the second post is.
+func TestTheCopyAlreadySavedIsTheOneKept(t *testing.T) {
+	collapsed, duplicates := Collapse([]Episode{
+		{MsgID: 12, Episode: 1, Quality: "1080p", Size: 1000, FileID: 100, Saved: true},
+		{MsgID: 13, Episode: 1, Quality: "1080p", Size: 1000, FileID: 100},
+	})
+	if duplicates != 1 || len(collapsed) != 1 {
+		t.Fatalf("collapsed to %d rows with %d duplicates, want one and one", len(collapsed), duplicates)
+	}
+	if collapsed[0].MsgID != 12 {
+		t.Fatalf("kept message %d, want 12: that is the copy already on disk", collapsed[0].MsgID)
+	}
+	saved := map[string]bool{media(12): true}
+	lines, toQueue, bytes := Plan(collapsed, func(id string) bool { return saved[id] }, media)
+	if toQueue != 0 || bytes != 0 {
+		t.Fatalf("plan = %d to queue / %d bytes, want 0 / 0: the file is already here", toQueue, bytes)
+	}
+	if !lines[0].Saved {
+		t.Fatal("the kept row must say it is saved")
+	}
+}
+
+// A checkpoint is evidence, and it belongs to one message. Two posts of the
+// same file where only the older one holds the checkpoint must keep the older
+// one, or the bytes already on disk are thrown away and charged again.
+func TestTheCopyWithReusableBytesIsTheOneKept(t *testing.T) {
+	collapsed, _ := Collapse([]Episode{
+		{MsgID: 12, Episode: 1, Quality: "1080p", Size: 1048576, FileID: 100, Done: 524288},
+		{MsgID: 13, Episode: 1, Quality: "1080p", Size: 1048576, FileID: 100},
+	})
+	if collapsed[0].MsgID != 12 {
+		t.Fatalf("kept message %d, want 12: that is the copy with the checkpoint", collapsed[0].MsgID)
+	}
+	lines, toQueue, bytes := Plan(collapsed, nil, media)
+	if toQueue != 1 || bytes != 524288 {
+		t.Fatalf("plan = %d to queue / %d bytes, want 1 / 524288", toQueue, bytes)
+	}
+	if !lines[0].Partial || lines[0].Done != 524288 {
+		t.Fatalf("partial = %v done = %d, want a part-done row of 524288", lines[0].Partial, lines[0].Done)
+	}
+}
+
+// Two rows with no document id are not known to be the same file, so they are
+// not collapsed on a shared title, and neither is offered as a choice: nothing
+// there can be fetched.
+func TestAFileWithNoIdentityDoesNotCollapse(t *testing.T) {
+	collapsed, duplicates := Collapse([]Episode{
+		{MsgID: 1, Episode: 1, Quality: "1080p", Title: "The Gift"},
+		{MsgID: 2, Episode: 1, Quality: "1080p", Title: "The Gift"},
+	})
+	if duplicates != 0 || len(collapsed) != 2 {
+		t.Fatalf("collapsed to %d rows with %d duplicates, want two and none", len(collapsed), duplicates)
+	}
+	lines, toQueue, _ := Plan(collapsed, nil, media)
+	if toQueue != 0 {
+		t.Fatalf("to queue = %d, want 0: nothing with no identity can be fetched", toQueue)
+	}
+	for i, line := range lines {
+		if !line.Unavailable || line.Choice {
+			t.Fatalf("row %d: unavailable = %v, choice = %v, want unavailable and not a choice", i, line.Unavailable, line.Choice)
+		}
+	}
+}
+
+// A row queued over a conflicting earlier attempt is counted as queued but not
+// priced: the reuse is unknown until the worker revalidates it.
+func TestAQueuedConflictIsNotPriced(t *testing.T) {
+	got := Summarise([]Line{
+		{MsgID: 1, Size: 1000, Queued: 7},
+		{MsgID: 2, Size: 2000, Queued: 8, Conflict: true},
+	})
+	if got.Queued != 2 {
+		t.Fatalf("queued = %d, want 2", got.Queued)
+	}
+	if got.Bytes != 1000 {
+		t.Fatalf("bytes = %d, want only the row whose cost is known (1000)", got.Bytes)
+	}
+}

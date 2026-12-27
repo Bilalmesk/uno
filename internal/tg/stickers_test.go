@@ -94,6 +94,57 @@ func TestStickerPacksSkipsEmptySetsAndKeepsTelegramsOrder(t *testing.T) {
 	}
 }
 
+// A pack archived between two lists leaves the picker, and its documents leave
+// the core with it. A direct list of that pack afterwards is refused rather
+// than answered from what the earlier list left behind - otherwise a pack the
+// account put away stays listable and sendable from this process.
+func TestAnArchivedPackLeavesTheCoreWithTheNextList(t *testing.T) {
+	const id int64 = 5361600000000000004
+	const setID int64 = 77
+	archived := false
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 7, Title: "Cats", Count: 1, Archived: archived},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 7, Title: "Cats", Count: 1},
+					Documents: []tg.DocumentClass{stickerDocument(id, "image/webp")},
+				}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	if _, err := m.StickerPacks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stickers(t.Context(), setID); err != nil {
+		t.Fatalf("the installed pack could not be listed: %v", err)
+	}
+	if _, ok := m.stickerByID(id); !ok {
+		t.Fatal("the listed pack's document is not in the core")
+	}
+
+	// The account archives the pack, and the next list says so.
+	archived = true
+	if _, err := m.StickerPacks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stickers(t.Context(), setID); err == nil {
+		t.Fatal("an archived pack was listed from the core")
+	}
+	if _, ok := m.stickerByID(id); ok {
+		t.Fatal("the archived pack's document stayed in the core")
+	}
+}
+
 // A file reference ages. A session that listed a pack yesterday sends from it
 // today holding a dead one, and the send fails with the raw error rather than
 // doing anything about it. The pack is listed again once and the send retried

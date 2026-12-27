@@ -920,6 +920,10 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 		} else {
 			sm.ForumTopic = store.ForumTopicNo
 		}
+		// The root travels with the marker: both are what this one header said,
+		// and a marker paired with a root from another copy would name a topic
+		// nobody observed.
+		sm.ForumTopicRoot = rh.ReplyToTopID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
 	// The self-destruct timer travels with the media. It is recorded so a later

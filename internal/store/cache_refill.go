@@ -67,6 +67,21 @@ func (s *Store) CollectRefillEpoch() uint64 {
 // The callback must not perform network I/O or take the refill lock again.
 // It uses the provided writer rather than calling UpsertMessage itself.
 func (s *Store) ApplyRefillIfCurrent(epoch uint64, apply func(write func(Message) error) error) (bool, error) {
+	return s.ApplyRefillIfCurrentAdmitted(epoch, func(write func(Message) (bool, error)) error {
+		return apply(func(m Message) error {
+			_, err := write(m)
+			return err
+		})
+	})
+}
+
+// ApplyRefillIfCurrentAdmitted is ApplyRefillIfCurrent with a writer that says
+// whether the row was actually written. A caller that builds its own page from
+// the answer - a forum topic, which cannot read the chat's cache back - has to
+// know which rows the store admitted: a row removed since the page started is
+// skipped here, and handing it back as part of the page would show a message the
+// store just refused, and in a window would let it anchor the landing.
+func (s *Store) ApplyRefillIfCurrentAdmitted(epoch uint64, apply func(write func(Message) (bool, error)) error) (bool, error) {
 	s.refillMu.Lock()
 	defer s.refillMu.Unlock()
 	if epoch > s.autoDeleteEpoch || epoch < s.droppedGen {
@@ -84,12 +99,14 @@ func (s *Store) ApplyRefillIfCurrent(epoch uint64, apply func(write func(Message
 	// the same page learning a timer for one of its own rows half way through:
 	// the filter is checked per row, so the row removed a moment ago cannot be
 	// written back by a later duplicate in the same reply.
-	err := apply(func(m Message) error {
+	err := apply(func(m Message) (bool, error) {
 		if s.removedAfterLocked(epoch, m.PeerKey, m.MsgID) {
-			return nil
+			return false, nil
 		}
-		_, err := s.upsertMessage(m)
-		return err
+		if _, err := s.upsertMessage(m); err != nil {
+			return false, err
+		}
+		return true, nil
 	})
 	return true, err
 }

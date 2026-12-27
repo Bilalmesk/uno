@@ -101,3 +101,44 @@ func TestATopicPageNeverMixesAnotherTopicsMessages(t *testing.T) {
 		t.Fatalf("NextBefore = %d; want 300, the oldest id this topic actually has", page.NextBefore)
 	}
 }
+
+// The page is built from the answer, so it has to agree with the store about
+// what happened to the answer: a message removed while the page was loading is
+// skipped by the guarded writer, and handing it back would show a row the store
+// just refused.
+func TestATopicPageLeavesOutAMessageRemovedWhileItLoaded(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: key, MsgID: 480, Text: "timed out", AutoDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		// The removal lands while the page is in flight, which is exactly the
+		// race the guarded write exists for.
+		if err := st.DeleteCommonMessages([]int{480}); err != nil {
+			t.Fatal(err)
+		}
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 480, PeerID: peer, Message: "timed out",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 0, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 0 {
+		t.Fatalf("page = %+v; want the removed message left out", page.Messages)
+	}
+	if page.NextBefore != 0 {
+		t.Fatalf("NextBefore = %d; want no cursor from a row the store refused", page.NextBefore)
+	}
+}

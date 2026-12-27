@@ -78,7 +78,7 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 	}
 	found := false
 	var rows []store.Message
-	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+	applied, err := m.st.ApplyRefillIfCurrentAdmitted(refill, func(write func(store.Message) (bool, error)) error {
 		if !current() {
 			return errStaleLinkRead
 		}
@@ -94,8 +94,16 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 				continue
 			}
 			row := m.messageForCache(peerKey, msg)
-			if err := write(row); err != nil {
+			// Only a row the store admitted counts: a message removed since this
+			// window started is skipped there, and letting it into the window
+			// would let a refused row anchor the landing or stand as the gap
+			// evidence the unread jump advances over.
+			admitted, err := write(row)
+			if err != nil {
 				return err
+			}
+			if !admitted {
+				continue
 			}
 			rows = append(rows, row)
 			if unread {

@@ -63,7 +63,7 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 	}
 	msgs, users, chats := unpackMessages(res)
 	var page MessagePage
-	applied, err := m.st.ApplyRefillIfCurrent(refill, func(write func(store.Message) error) error {
+	applied, err := m.st.ApplyRefillIfCurrentAdmitted(refill, func(write func(store.Message) (bool, error)) error {
 		if ctx.Err() != nil || !current() {
 			return errStaleLinkRead
 		}
@@ -86,8 +86,15 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 				continue
 			}
 			row := m.messageForCache(peerKey, msg)
-			if err := write(row); err != nil {
+			// Only a row the store admitted is part of the page: a message
+			// removed since this page started is skipped there, and handing it
+			// back would show what the store just refused.
+			admitted, err := write(row)
+			if err != nil {
 				return err
+			}
+			if !admitted {
+				continue
 			}
 			page.Messages = append(page.Messages, row)
 			if cursor == 0 || msg.ID < cursor {

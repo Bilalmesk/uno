@@ -159,3 +159,38 @@ func TestATopicWindowWithoutItsAnchorReturnsNothing(t *testing.T) {
 		t.Fatalf("window = %+v anchor = %d; want no window when the answer does not carry the anchor", rows, anchorID)
 	}
 }
+
+// A window cannot anchor on a row the store refused. The message was removed
+// while the window was loading, so the guarded write skips it - and a window
+// that kept it would land the reader on a message the store just dropped.
+func TestATopicWindowDoesNotAnchorOnARemovedMessage(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(store.Message{PeerKey: key, MsgID: 500, Text: "timed out", AutoDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		if err := st.DeleteCommonMessages([]int{500}); err != nil {
+			t.Fatal(err)
+		}
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 500, PeerID: peer, Message: "timed out",
+					ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}},
+			},
+			Count: 1,
+		}, nil
+	})
+	rows, anchorID, err := m.topicWindow(t.Context(), fixture, key, topic, 500, false, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows != nil || anchorID != 0 {
+		t.Fatalf("window = %+v anchor = %d; want no window on a message the store refused", rows, anchorID)
+	}
+}

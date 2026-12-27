@@ -59,7 +59,11 @@ type VaultMatch struct {
 	// into a search box. Empty means no Arabic name is known, and the page then
 	// shows the title it has rather than inventing one.
 	LocalTitle string `json:"local_title,omitempty"`
-	Year       int    `json:"year"`
+	// MediaKind is 'tv' or 'movie', as the person confirmed it. It is part of
+	// what a match is: TMDb numbers films and series in one space, so the id
+	// alone cannot say which title a translation belongs to.
+	MediaKind string `json:"kind,omitempty"`
+	Year      int    `json:"year"`
 	Confirmed  bool   `json:"confirmed"`
 	UpdatedAt  int64  `json:"updated_at"`
 }
@@ -226,8 +230,8 @@ FROM vault_items WHERE peer_key = ? ORDER BY series_key, season, episode, qualit
 func (s *Store) SetMatch(m VaultMatch) error {
 	m.UpdatedAt = time.Now().Unix()
 	_, err := s.db.Exec(`
-INSERT INTO vault_matches (series_key, tmdb_id, imdb_id, title, local_title, year, confirmed, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO vault_matches (series_key, tmdb_id, imdb_id, title, local_title, media_kind, year, confirmed, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(series_key) DO UPDATE SET
   tmdb_id    = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.tmdb_id ELSE excluded.tmdb_id END,
   imdb_id    = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.imdb_id ELSE excluded.imdb_id END,
@@ -239,12 +243,14 @@ ON CONFLICT(series_key) DO UPDATE SET
   local_title = CASE
     WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.local_title
     WHEN excluded.local_title != '' THEN excluded.local_title
-    WHEN vault_matches.tmdb_id = excluded.tmdb_id AND vault_matches.imdb_id = excluded.imdb_id THEN vault_matches.local_title
+    WHEN vault_matches.tmdb_id = excluded.tmdb_id AND vault_matches.imdb_id = excluded.imdb_id
+         AND vault_matches.media_kind = excluded.media_kind THEN vault_matches.local_title
     ELSE '' END,
+  media_kind = excluded.media_kind,
   year       = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.year ELSE excluded.year END,
   confirmed  = MAX(vault_matches.confirmed, excluded.confirmed),
   updated_at = excluded.updated_at`,
-		m.SeriesKey, m.TMDbID, m.IMDbID, m.Title, m.LocalTitle, m.Year, m.Confirmed, m.UpdatedAt)
+		m.SeriesKey, m.TMDbID, m.IMDbID, m.Title, m.LocalTitle, m.MediaKind, m.Year, m.Confirmed, m.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("set match: %w", err)
 	}
@@ -254,8 +260,8 @@ ON CONFLICT(series_key) DO UPDATE SET
 // MatchOf returns what is recorded about a series.
 func (s *Store) MatchOf(seriesKey string) (VaultMatch, bool, error) {
 	var m VaultMatch
-	err := s.db.QueryRow(`SELECT series_key, tmdb_id, imdb_id, title, local_title, year, confirmed, updated_at FROM vault_matches WHERE series_key = ?`, seriesKey).
-		Scan(&m.SeriesKey, &m.TMDbID, &m.IMDbID, &m.Title, &m.LocalTitle, &m.Year, &m.Confirmed, &m.UpdatedAt)
+	err := s.db.QueryRow(`SELECT series_key, tmdb_id, imdb_id, title, local_title, media_kind, year, confirmed, updated_at FROM vault_matches WHERE series_key = ?`, seriesKey).
+		Scan(&m.SeriesKey, &m.TMDbID, &m.IMDbID, &m.Title, &m.LocalTitle, &m.MediaKind, &m.Year, &m.Confirmed, &m.UpdatedAt)
 	if err != nil {
 		return VaultMatch{}, false, nil
 	}

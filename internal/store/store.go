@@ -416,6 +416,10 @@ CREATE TABLE IF NOT EXISTS vault_matches (
   -- The same title in Arabic, when TMDB knows one. Empty is "not known", never
   -- "there is none": the page shows the title it has rather than a guess.
   local_title TEXT NOT NULL DEFAULT '',
+  -- 'tv' or 'movie', as the person confirmed it. TMDb numbers a film and a
+  -- series in the same space, so the number alone cannot say which title an
+  -- Arabic name belongs to.
+  media_kind TEXT NOT NULL DEFAULT '',
   year       INTEGER NOT NULL DEFAULT 0,
   confirmed  INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
@@ -631,6 +635,9 @@ func Open(path string) (*Store, error) {
 	}
 	if err := ensureColumn(db, "messages", "forum_topic_root", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "vault_matches", "media_kind", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, err
 	}
 	if err := ensureColumn(db, "vault_matches", "local_title", "TEXT NOT NULL DEFAULT ''"); err != nil {

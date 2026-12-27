@@ -323,3 +323,34 @@ func TestAnArabicNameDoesNotFollowANewMatch(t *testing.T) {
 		t.Fatalf("local title = %q, want the name kept for the same identity", m.LocalTitle)
 	}
 }
+
+// TMDb numbers a film and a series in the same space, so the same number with a
+// different kind is a different title: an Arabic name fetched for one must not
+// stay on the other.
+func TestAnArabicNameDoesNotSurviveADifferentKind(t *testing.T) {
+	st := openTest(t)
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Film", LocalTitle: "اسم فيلم", MediaKind: "movie", Year: 2020, Confirmed: true}); err != nil {
+		t.Fatalf("film: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Series", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("series: %v", err)
+	}
+	m, _, _ := st.MatchOf("the-gift")
+	if m.MediaKind != "tv" || m.Title != "DUMMY Series" {
+		t.Fatalf("match = %q %q, want the series", m.MediaKind, m.Title)
+	}
+	if m.LocalTitle != "" {
+		t.Fatalf("local title = %q, want it cleared: the name belonged to the film", m.LocalTitle)
+	}
+	// The same identity and kind keeps the name it has.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Series", LocalTitle: "اسم مسلسل", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("translation: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-gift", TMDbID: 100, Title: "DUMMY Series", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("reconfirm: %v", err)
+	}
+	m, _, _ = st.MatchOf("the-gift")
+	if m.LocalTitle != "اسم مسلسل" {
+		t.Fatalf("local title = %q, want the series' own name kept", m.LocalTitle)
+	}
+}

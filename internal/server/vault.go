@@ -571,7 +571,7 @@ func (s *Server) handleVaultMatch(w http.ResponseWriter, r *http.Request) {
 	if err := s.st.SetMatch(store.VaultMatch{
 		SeriesKey: body.SeriesKey, TMDbID: body.TMDbID, IMDbID: body.IMDbID,
 		Title: body.Title, LocalTitle: s.arabicTitle(r.Context(), body.TMDbID, body.Kind),
-		Year: body.Year, Confirmed: true,
+		MediaKind: body.Kind, Year: body.Year, Confirmed: true,
 	}); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

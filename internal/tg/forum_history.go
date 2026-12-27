@@ -114,15 +114,17 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 // header naming a different root is another topic's message, and a message with
 // no header at all is not part of any topic.
 func topicMember(msg *tg.Message, topic int) bool {
-	hdr, ok := msg.GetReplyTo()
+	raw, ok := msg.GetReplyTo()
+	if !ok || raw == nil {
+		return false
+	}
+	// The interface does not carry the field: reply_to_top_id lives on the
+	// ordinary header, and a header of any other shape is not a topic's.
+	hdr, ok := raw.(*tg.MessageReplyHeader)
 	if !ok || hdr == nil {
 		return false
 	}
-	top, ok := hdr.GetReplyToTopID()
-	if !ok {
-		return false
-	}
-	return top == topic
+	return hdr.ReplyToTopID == topic
 }
 
 // readTopicResponse is readHistoryResponse for the topic call: the same

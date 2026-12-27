@@ -473,6 +473,16 @@ func TestAHeldDetailCannotWriteAfterItsPackIsRetiredAndReinstalled(t *testing.T)
 	if _, err := m.StickerPacks(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The reinstalled pack answers a fresh request, so a newer answer for this
+	// same pack has been written before the held one lands. The held answer is
+	// then stale as well as admitted for a pack that moved, and it must still be
+	// refused rather than handed back as if it were current.
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		t.Fatalf("the reinstalled pack could not be listed: %v", err)
+	}
+	if _, ok := m.stickerByID(newDoc); !ok {
+		t.Fatal("the reinstalled pack's own document is not in the core")
+	}
 	close(release)
 	if err := <-errc; err == nil {
 		t.Fatal("a detail answer admitted before its pack was retired and reinstalled was accepted")
@@ -480,15 +490,11 @@ func TestAHeldDetailCannotWriteAfterItsPackIsRetiredAndReinstalled(t *testing.T)
 	if _, ok := m.stickerByID(oldDoc); ok {
 		t.Fatal("a held detail answer cached a document from before the pack was reinstalled")
 	}
+	if _, ok := m.stickerByID(newDoc); !ok {
+		t.Fatal("a held detail answer removed the reinstalled pack's document")
+	}
 	if _, err := m.SendSticker(ctx, "user:32", oldDoc, false); !errors.Is(err, ErrStickerNotLoaded) {
 		t.Fatalf("err = %v; want ErrStickerNotLoaded: that document is not in the pack any more", err)
-	}
-	// The pack itself is still listable, and it answers with what it holds now.
-	if _, err := m.Stickers(ctx, setID); err != nil {
-		t.Fatalf("the reinstalled pack could not be listed: %v", err)
-	}
-	if _, ok := m.stickerByID(newDoc); !ok {
-		t.Fatal("the reinstalled pack's own document is not in the core")
 	}
 }
 

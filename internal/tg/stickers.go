@@ -271,8 +271,17 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	// written, without unlocking in between. A list that ran between the two
 	// would otherwise be able to retire this pack after the check had passed.
 	m.stickerMu.Lock()
-	// The ordering comes first, before anything that could change the core. A
-	// newer answer for this pack has already been written, so this one describes
+	// The pack's identity comes first and changes nothing: an answer admitted for
+	// a pack that has since been retired, reinstalled or replaced is refused
+	// whether or not it is also stale, which is what the retirement ordering
+	// expects to see.
+	current, still := m.stickerPacks[setID]
+	if !still || current != hash || m.stickerGen[setID] != gen {
+		m.stickerMu.Unlock()
+		return nil, fmt.Errorf("pack %d changed while its stickers were loading, open it again", setID)
+	}
+	// Then the ordering, still before anything that can change the core. A newer
+	// answer for this same pack has already been written, so this one describes
 	// the pack as it was before that answer: it may neither write its documents
 	// nor retire the pack. A stale answer that says "archived", or that answers
 	// for another set, would otherwise take away a pack a newer valid answer has
@@ -282,14 +291,10 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 		if set.Set.ID != setID || set.Set.Archived || set.Set.Emojis || set.Set.Masks {
 			return nil, fmt.Errorf("an older answer for pack %d arrived after a newer one, open it again", setID)
 		}
-		// A stale but valid answer still goes back to its own caller, which
-		// asked for it; the core keeps the newer documents.
+		// A stale but valid answer for the pack that is still the one admitted
+		// goes back to its own caller, which asked for it; the core keeps the
+		// newer documents.
 		return out, nil
-	}
-	current, still := m.stickerPacks[setID]
-	if !still || current != hash || m.stickerGen[setID] != gen {
-		m.stickerMu.Unlock()
-		return nil, fmt.Errorf("pack %d changed while its stickers were loading, open it again", setID)
 	}
 	// The answer also has to be a sticker pack at all: one archived, turned into
 	// a custom-emoji set or dropped between the list and this call is not

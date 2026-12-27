@@ -7,10 +7,10 @@ const puppeteer = require('puppeteer-core');
     headless: 'new', args: ['--no-sandbox', '--disable-gpu'],
   });
   try {
-    for (const lang of ['en', 'ar']) {
+    for (const [lang, width] of [['en', 1120], ['ar', 540], ['ar', 380]]) {
       const context = await browser.createBrowserContext();
       const page = await context.newPage();
-      await page.setViewport({ width: lang === 'ar' ? 540 : 1120, height: 760 });
+      await page.setViewport({ width, height: 760 });
       await page.evaluateOnNewDocument(lang => localStorage.setItem('uno-lang', lang), lang);
       const peers = Object.fromEntries([
         ['user:7', 'First bot', true], ['user:8', 'Second bot', true],
@@ -82,6 +82,16 @@ const puppeteer = require('puppeteer-core');
         assert.equal(await page.$eval('#bot-commands-title', el => el.textContent), 'أوامر البوت');
       }
       assert.ok(await page.$eval('#bot-commands-panel', el => el.scrollWidth <= el.clientWidth + 2));
+      assert.ok(await page.evaluate(() => {
+        const hit = selector => {
+          const el = document.querySelector(selector), r = el.getBoundingClientRect();
+          const node = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return r.width > 8 && r.height > 8 && el.contains(node);
+        };
+        const pane = document.querySelector('#chat-pane');
+        return document.documentElement.scrollWidth <= window.innerWidth + 1 &&
+          pane.scrollWidth <= pane.clientWidth + 2 && hit('#composer') && hit('#btn-bot-commands');
+      }), 'root/pane overflow or blocked composer/command hit area');
       await page.type('#composer', 'Keep this draft');
       await page.click('#bot-commands-list button');
       assert.equal(await page.$eval('#composer', el => el.value), 'Keep this draft');
@@ -95,7 +105,12 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('Backspace');
       await page.click('#btn-bot-commands');
       await page.waitForSelector('#bot-commands-list button', { visible: true });
-      await page.click('#bot-commands-list button');
+      if (width === 380) {
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'bot-commands-status');
+        await page.keyboard.press('Tab');
+        assert.ok(await page.evaluate(() => document.activeElement.matches('#bot-commands-list button')));
+        await page.keyboard.press('Enter');
+      } else await page.click('#bot-commands-list button');
       assert.equal(await page.$eval('#composer', el => el.value), '/help');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'composer');
       assert.ok(await closed());
@@ -131,7 +146,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.$eval('#btn-bot-commands', el => el.hidden), true);
       assert.equal(sends.length, 0);
       assert.deepEqual(errors, []);
-      console.log(lang + ' bot command menu PASS: held scope, text-only, draft, empty/error, same-ID retirement, ordinary/Start');
+      console.log(lang + '@' + width + ' bot command menu PASS: held scope, text-only, draft, empty/error, same-ID retirement, ordinary/Start');
       await context.close();
     }
   } finally { await browser.close(); }

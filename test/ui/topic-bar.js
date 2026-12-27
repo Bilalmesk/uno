@@ -119,6 +119,41 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // One list per forum window: a render or a redraw asks for nothing new.
   check('one topic list per forum window', asks.length === 2, JSON.stringify(asks));
 
+  // General is not offered as a scoped selection, and the membership rule the
+  // live path uses is the same one the core's read applies: four cases, pinned
+  // here so a fifth predicate has to argue with this test.
+  const membership = await page.evaluate(() => {
+    const cases = [
+      ['forum reply naming the root', { forum_topic: 1, reply_to_top: 7 }, 7, true],
+      ['forum direct reply to the root', { forum_topic: 1, reply_to: 7 }, 7, true],
+      ['non-forum reply with the same number', { reply_to_top: 7 }, 7, false],
+      ['headerless message', {}, 7, false],
+      ['another topic', { forum_topic: 1, reply_to_top: 11 }, 7, false],
+    ];
+    return cases.map(([name, row, topic, want]) => ({
+      name, want, got: messageInTopic(row, topic),
+    }));
+  });
+  for (const c of membership) {
+    check(`membership: ${c.name}`, c.got === c.want, JSON.stringify(c));
+  }
+  const menuAfter = await page.evaluate(async () => {
+    openPeer('channel:901');
+    await new Promise(r => setTimeout(r, 600));
+    document.querySelector('#topic-bar-open').click();
+    await new Promise(r => setTimeout(r, 250));
+    const menu = document.querySelector('#topic-menu');
+    const labels = [...menu.querySelectorAll('[role="menuitemradio"]')].map(el => el.textContent.trim());
+    document.querySelector('#topic-bar-open').click();
+    return labels;
+  });
+  check('General is not offered as a scoped selection',
+    !menuAfter.some((label) => label.startsWith('General')), JSON.stringify(menuAfter));
+  // The page is left in Arabic by the section above, so this counts what is
+  // offered rather than matching English labels: All topics plus the one named
+  // topic the fixture has.
+  check('All topics and the named topics are offered', menuAfter.length === 2, JSON.stringify(menuAfter));
+
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : '  -> ' + r.detail}`);
   if (errors.length) { console.error('page errors:', errors); process.exitCode = 1; }

@@ -5180,6 +5180,10 @@ function wireTopicBar() {
 async function switchTopic(id) {
   const key = state.active;
   if (!key) return;
+  // The chooser does not offer General, and a selection that arrives anyway -
+  // a stale menu, a script - is refused rather than opening a view the core
+  // will not answer for.
+  if (id === 1) return;
   if (id > 0) state.topicsByPeer.set(key, id);
   else state.topicsByPeer.delete(key);
   await openPeer(key, 0, null, { topic: id });
@@ -5202,6 +5206,20 @@ function retireChosenTopics() {
   state.topicList = { peer: null, load: -1, list: null, asked: false, error: '' };
   state.topic = 0;
   state.topicPeer = null;
+}
+
+// Membership is decided here and nowhere else in the renderer. The read window
+// gets its rows from the core, which decides the same four cases in
+// internal/tg's topicMemberOf; the live path has to agree with it, and four
+// separate predicates is how the two came to disagree. A message is in a topic
+// when its header carried the forum flag and it either names the topic root as
+// its top id or is a direct reply to that root. A non-forum reply whose numbers
+// happen to match, and a headerless message, are not members.
+function messageInTopic(msg, topic) {
+  if (!topic) return true;
+  if (!msg || msg.forum_topic !== 1) return false;
+  if (msg.reply_to_top === topic) return true;
+  return !msg.reply_to_top && msg.reply_to === topic;
 }
 
 function topicWriteBlocked(peer) {
@@ -5244,8 +5262,11 @@ async function askForTopics() {
   try {
     const answer = await api(`/api/topics?peer=${encodeURIComponent(key)}`);
     if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
+    // General is not offered as a scoped selection. Its messages carry no header
+    // to prove, and the named-topic rule refuses them, so a menu entry for it
+    // would promise a view the reader is then refused. All topics stays.
     const topics = Array.isArray(answer?.topics)
-      ? answer.topics.filter((topic) => Number.isSafeInteger(topic?.id) && topic.id > 0)
+      ? answer.topics.filter((topic) => Number.isSafeInteger(topic?.id) && topic.id > 1)
       : [];
     state.topicList = { peer: key, load, list: topics, asked: true, error: '' };
   } catch (err) {
@@ -18628,7 +18649,7 @@ function handleEvent(name, payload) {
       // not this topic's, and appending it would put a sibling's text in the
       // window - the core's own read drops the same rows.
       const topicHere = state.topicPeer === state.active ? state.topic : 0;
-      const inThisTopic = topicHere <= 0 || msg.reply_to_top === topicHere;
+      const inThisTopic = messageInTopic(msg, topicHere);
       if (msg.peer_key === state.active && inThisTopic) {
         state.pendingHistory?.push({ message: msg, edited });
         retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);

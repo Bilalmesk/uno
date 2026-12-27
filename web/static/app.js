@@ -16534,7 +16534,15 @@ function ltrIsolate(text) {
 // that asked for it, so a slow answer from a panel that has been closed, or
 // from an older save, cannot paint the current one.
 let autoDownloadVisit = null;
+// A pending whole-set write belongs to its account, not to one panel visit.
+// Reopening Storage waits for the previous visit's last accepted intent to
+// settle before reading a new baseline. Only outstanding work is retained.
+const autoDownloadWrites = new Map();
 function invalidateAutoDownload() { autoDownloadVisit = null; }
+function validAutoDownloadRules(rules) {
+  return !!rules && ['photos', 'videos', 'files', 'voice'].every(kind => typeof rules[kind] === 'boolean') &&
+    Number.isInteger(rules.limit_mb) && rules.limit_mb >= 1 && rules.limit_mb <= 2000;
+}
 
 async function renderAutoDownloadSettings(current) {
   // Two switches, and only the two that change what the client does. Photos
@@ -16547,7 +16555,10 @@ async function renderAutoDownloadSettings(current) {
   };
   if (!boxes.videos) return;
   const visit = autoDownloadVisit = Symbol();
-  const mine = () => visit === autoDownloadVisit && current();
+  const scope = chatMenuScope();
+  const sameAccount = () => !!scope && scope === chatMenuScope() && !accountView.changing;
+  const mine = () => visit === autoDownloadVisit && sameAccount() && current() &&
+    $('#settings').open && !$('#settings-panel-storage').hidden;
   const label = (selector, text) => {
     const node = $(selector);
     if (node) node.textContent = t(text);
@@ -16591,60 +16602,59 @@ async function renderAutoDownloadSettings(current) {
       limit.value = String(Number(known.limit_mb) || 10);
     }
   };
-  const chosen = () => ({
-    videos: Boolean(boxes.videos && boxes.videos.checked),
-    voice: Boolean(boxes.voice && boxes.voice.checked),
-    limit_mb: Number(limit && limit.value) || 0,
-  });
   let saveSeq = 0;
-  let inFlight = false;
-  let pending = false;
-  const save = async () => {
-    if (!mine() || !storedRules) return;
-    // One save at a time, and the last thing the person chose is what is sent:
-    // two quick toggles become two ordered writes rather than two racing ones.
-    if (inFlight) {
-      pending = true;
-      return;
-    }
-    const seq = ++saveSeq;
-    const next = { ...storedRules, ...chosen() };
-    if (!(next.limit_mb > 0)) {
-      if (status) status.textContent = t('The size limit has to be at least 1 MB.');
-      return;
-    }
-    inFlight = true;
-    try {
-      const saved = await api('/api/auto-download', { method: 'POST', body: JSON.stringify(next) });
-      // An older save finishing late cannot roll the panel back, and a save
-      // from a closed panel cannot paint anything at all.
-      if (mine() && seq === saveSeq) {
-        intent = {};
-        fill(saved || next);
-        if (status) status.textContent = t('Saved');
-      }
-    } catch {
-      if (mine() && seq === saveSeq && status) status.textContent = t('Could not save the download rules.');
-    } finally {
-      inFlight = false;
-      if (pending && mine()) {
-        pending = false;
-        void save();
+  let pending = null;
+  // Each visit coalesces its own unsent choices. The account-wide promise
+  // includes the entire drain, even if its originating panel closes.
+  const drain = async () => {
+    while (pending && sameAccount()) {
+      const { next, seq } = pending;
+      pending = null;
+      try {
+        const saved = await api('/api/auto-download', { method: 'POST', body: JSON.stringify(next) });
+        if (!validAutoDownloadRules(saved)) throw new Error('invalid download rules');
+        if (mine() && seq === saveSeq) {
+          intent = {};
+          fill(saved);
+          if (status) status.textContent = t('Saved');
+        }
+      } catch {
+        if (mine() && seq === saveSeq && status) status.textContent = t('Could not save the download rules.');
       }
     }
+    // Never dispatch an unsent old-profile intent after account retirement.
+    pending = null;
   };
   const remember = (kind, value) => () => {
+    if (!mine() || !storedRules) return;
     intent = { ...intent, [kind]: value() };
-    // This change is newer than any save already in flight, so that save's
-    // answer is no longer allowed to paint the panel when it lands.
-    saveSeq += 1;
-    void save();
+    const seq = ++saveSeq;
+    const next = { ...storedRules, ...intent };
+    if (!validAutoDownloadRules(next)) {
+      if (status) status.textContent = t(next.limit_mb < 1 ? 'The size limit has to be at least 1 MB.' : 'That download setting is not valid.');
+      return;
+    }
+    if (status) status.textContent = '';
+    // Snapshot only explicit choices, not a number that is being typed later.
+    pending = { next, seq };
+    if (autoDownloadWrites.has(scope)) return;
+    const work = drain();
+    autoDownloadWrites.set(scope, work);
+    void work.finally(() => {
+      if (autoDownloadWrites.get(scope) === work) autoDownloadWrites.delete(scope);
+    });
   };
   live(false);
   if (status) status.textContent = t('Loading the download rules…');
   try {
+    // A previous visit can have sent a write that has not committed yet.
+    // Waiting before GET also preserves its queued explicit changes.
+    const predecessor = autoDownloadWrites.get(scope);
+    if (predecessor) await predecessor;
+    if (!mine()) return;
     const rules = await api('/api/auto-download');
     if (!mine()) return;
+    if (!validAutoDownloadRules(rules)) throw new Error('invalid download rules');
     fill(rules, true);
     if (status) status.textContent = '';
     live(true);

@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/gotd/td/tg"
@@ -161,8 +162,13 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 	// read is simply not on the page.
 	for _, id := range admitted {
 		row, err := m.st.GetMessage(peerKey, id)
-		if err != nil {
+		// A row that is gone is simply not on the page. Any other failure is the
+		// store failing, and an empty page would report that as "nothing here".
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
+		}
+		if err != nil {
+			return MessagePage{}, err
 		}
 		page.Messages = append(page.Messages, row)
 	}

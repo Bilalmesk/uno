@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sort"
 
@@ -129,8 +130,13 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 	found := false
 	for _, admittedID := range admittedIDs {
 		row, err := m.st.GetMessage(peerKey, admittedID)
-		if err != nil {
+		// A row that is gone is not in the window. Any other failure is the store
+		// failing, and an empty window would report that as "nothing here".
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
+		}
+		if err != nil {
+			return nil, 0, err
 		}
 		rows = append(rows, row)
 		found = found || admittedID == id

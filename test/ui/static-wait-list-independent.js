@@ -1,0 +1,25 @@
+const {PNG}=require('pngjs');const assert=require('node:assert/strict');const puppeteer=require('puppeteer-core');
+async function axStatus(page,selector) {
+ const session=await page.createCDPSession();
+ try { const {root}=await session.send('DOM.getDocument'); const {nodeId}=await session.send('DOM.querySelector',{nodeId:root.nodeId,selector}); const {nodes}=await session.send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:true});return nodes.slice(0,5).map(n=>({role:n.role?.value,name:n.name?.value,ignored:n.ignored})); } finally {await session.detach();}
+}
+async function statusState(page,selector) {
+ const dom=await page.$eval(selector,el=>({label:el.getAttribute('aria-label'),role:el.getAttribute('role'),childLabel:el.querySelector('.waiting-shape')?.getAttribute('aria-label'),text:el.textContent.trim(),shape:!!el.querySelector('.waiting-shape'),anim:el.querySelector('.waiting-shape')?getComputedStyle(el.querySelector('.waiting-shape')).animationName:null,visible:el.getClientRects().length>0}));return {dom,ax:await axStatus(page,dom.shape?selector+' .waiting-shape':selector)};
+}
+
+
+(async()=>{const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:'new',args:['--no-sandbox','--disable-gpu']});try{
+for(const lang of ['en','ar']){
+const page=await browser.newPage();page.setDefaultTimeout(18000);await page.setViewport({width:1100,height:700});await page.evaluateOnNewDocument(lang=>{localStorage.setItem('uno-lang',lang);localStorage.setItem('uno-theme',lang==='en'?'telegram-light':'telegram-dark');localStorage.setItem('uno-theme-followed-default','1')},lang);
+let held=null, count=0;await page.setRequestInterception(true);page.on('request',req=>{if(new URL(req.url()).pathname==='/api/sync'){count++;if(count===1){held=req;return;}return req.respond({status:503,contentType:'application/json',body:'{"error":"DUMMY-SYNC-FAIL"}'});}return req.continue();});
+await page.goto('http://127.0.0.1:8907/',{waitUntil:'domcontentloaded'});
+await page.waitForFunction(()=>state.status?.state==='ready' && !document.querySelector('#app').hidden);
+await page.evaluate(()=>{void loadChats()});
+await page.waitForFunction(()=>!document.querySelector('#list-banner').hidden&&document.querySelector('#list-banner-text .waiting-shape'));
+while(!held)await new Promise(r=>setTimeout(r,30));const wait=await statusState(page,'#list-banner-text');console.log('LIST-WAIT',lang,JSON.stringify(wait));assert.ok(wait.dom.childLabel);assert.equal(wait.dom.anim,'none');const target='#list-banner-text .waiting-shape';const rect=await page.$eval(target,e=>{const r=e.getBoundingClientRect();return{x:Math.floor(r.x),y:Math.floor(r.y),width:Math.ceil(r.width),height:Math.ceil(r.height),theme:document.documentElement.dataset.theme,background:getComputedStyle(e).backgroundColor}});const clip={x:rect.x,y:rect.y,width:rect.width,height:rect.height};const shown=PNG.sync.read(Buffer.from(await page.screenshot({clip,captureBeyondViewport:false})));await page.$eval(target,e=>e.style.visibility='hidden');const hidden=PNG.sync.read(Buffer.from(await page.screenshot({clip,captureBeyondViewport:false})));await page.$eval(target,e=>e.style.removeProperty('visibility'));let max=0,count=0,sum=0;for(let i=0;i<shown.data.length;i+=4){const d=Math.max(...[0,1,2].map(k=>Math.abs(shown.data[i+k]-hidden.data[i+k])));max=Math.max(max,d);if(d)count++;sum+=d;}console.log('LIST-PIXELS',lang,JSON.stringify({rect,max,count,pixels:shown.data.length/4,mean:sum/(shown.data.length/4)}));
+await held.respond({status:503,contentType:'application/json',body:'{"error":"DUMMY-SYNC-FAIL"}'});
+await page.waitForFunction(()=>!document.querySelector('#list-retry').hidden&&document.querySelector('#list-banner').classList.contains('error'));let res=await statusState(page,'#list-banner-text');
+console.log('LIST-FAIL',lang,'attempts',count,JSON.stringify(res),'retry',await page.$eval('#list-retry',e=>({text:e.textContent,hidden:e.hidden})));
+assert.equal(count,3);assert.ok(!res.dom.shape&&res.dom.text.includes('DUMMY-SYNC-FAIL')&&!res.dom.label);await page.close();
+}
+}finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1)});

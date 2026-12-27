@@ -817,15 +817,13 @@ const AR = {
   'Seek in the video': 'التقدّم داخل الفيديو',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
-  'Preparing video…': 'جارٍ تجهيز الفيديو…',
+  // The sentences this branch took out of the wait ("Preparing video…",
+  // "Getting the video…", "Video ready…") stay out: the wait is a shape now.
   'Resumed from {time}': 'متابعة من {time}', 'Start over': 'من البداية',
   'Sleep timer': 'مؤقت النوم', 'Off': 'إيقاف', '{n} minutes': '{n} دقيقة',
-  'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
-  'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
-  'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
+  'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل',
+  'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
-  'Buffering video…': 'جارٍ تخزين الفيديو مؤقتًا…',
-  'Opening video player…': 'جارٍ فتح مشغّل الفيديو…',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
   'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
@@ -7957,6 +7955,11 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
   if (status.textContent !== intent.status) status.textContent = intent.status;
   const waiting = intent.phase === 'prepare' || intent.phase === 'decode';
   cancel.hidden = !waiting;
+  // The card carries the wait as a state, so the stylesheet can draw it: a ring
+  // on the badge and a dimmed poster say "working" without a sentence.
+  ui.classList.toggle('is-preparing', waiting);
+  if (waiting) ui.setAttribute('aria-busy', 'true');
+  else ui.removeAttribute('aria-busy');
   if (waiting) btn?.setAttribute('aria-disabled', 'true');
   else btn?.removeAttribute('aria-disabled');
 }
@@ -7964,6 +7967,29 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
 function stopVideoWait(intent, status = '') {
   if (videoIntent !== intent) return;
   videoIntent = null;
+  // A round video that was already promoted keeps its player on screen: ending
+  // the wait there means putting the badge back and dropping the file, or the
+  // picture arrives after the person stopped it.
+  const roundPlayer = intent.roundPlayer;
+  const roundOpener = intent.roundOpener;
+  const roundToggle = intent.roundToggle;
+  intent.roundPlayer = null;
+  intent.roundOpener = null;
+  intent.roundToggle = null;
+  if (roundPlayer && roundOpener) {
+    roundPlayer.pause();
+    roundPlayer.removeAttribute('src');
+    roundPlayer.load();
+    // The frame, the mute and the strip were built for this player: leaving
+    // them behind is what a cancel used to do, and a retry then built a second
+    // set beside the dead one.
+    const frame = roundPlayer.closest('.round-frame');
+    if (frame) frame.replaceWith(roundOpener);
+    else roundPlayer.replaceWith(roundOpener);
+    if (roundToggle) roundToggle.remove();
+    const surface = videoSurface(intent);
+    if (surface) surface.classList.remove('is-round');
+  }
   clearTimeout(intent.slowTimer);
   clearTimeout(intent.decoderTimer);
   const decoder = intent.decoder;
@@ -8836,17 +8862,15 @@ async function playVideo(btn) {
       .finally(() => videoRequests.delete(key));
     videoRequests.set(key, job);
   }
+  // Nothing is said while the file is fetched. The card shows that it is
+  // working - a ring on the play badge and a dimmed poster - because a sentence
+  // where the picture belongs is the thing being taken out.
   const intent = {
     peer, id, scope, key, load: state.chatLoad, phase: 'prepare', started: performance.now(),
-    allowAutoplay: document.hasFocus(), status: t('Preparing video…'),
+    allowAutoplay: document.hasFocus(), status: '',
   };
   videoIntent = intent;
   paintVideoWait(intent);
-  intent.slowTimer = setTimeout(() => {
-    if (videoIntent !== intent) return;
-    intent.status = t('Getting the video from Telegram. Large videos can take a while.');
-    paintVideoWait(intent);
-  }, VIDEO_FAST_START_MS);
   let source;
   try {
     source = playbackURL((await job)?.url);
@@ -8903,9 +8927,15 @@ async function playVideo(btn) {
     if (round) {
       ui.classList.add('is-round');
       attachRoundSeek(player, ui, `${signedInAccount()}|${peer}|${id}`);
+      // A round video is on screen before its bytes are, so the stop that ends
+      // the wait has to be able to put the badge back: without a handle on the
+      // player it is already showing, the wait can be stopped and the file still
+      // decodes behind it.
+      intent.roundPlayer = player;
+      intent.roundOpener = opener;
+      intent.roundToggle = toggle;
     } else {
       toggle.hidden = false;
-      setStatus(t('Video ready. Press Play in the player.'));
     }
     return true;
   };
@@ -8920,11 +8950,22 @@ async function playVideo(btn) {
     if (!promoted) { stopVideoWait(intent, text); return; }
     if (!visible()) return;
     const hadFocus = document.activeElement === player || document.activeElement === toggle;
+    // A failure tears down exactly what a stop does: the frame, the strip, the
+    // mute and the toggle go with the player, and the wait is retired. Leaving
+    // the ring and the stop up over a file that cannot play is a wait that never
+    // ends, which is worse than the error it sits on.
     player.pause();
     player.removeAttribute('src');
     player.load();
-    player.replaceWith(opener);
+    const frame = player.closest('.round-frame');
+    if (frame) frame.replaceWith(opener);
+    else player.replaceWith(opener);
     toggle.remove();
+    if (videoIntent === intent) videoIntent = null;
+    intent.roundPlayer = null;
+    intent.roundOpener = null;
+    intent.roundToggle = null;
+    paintVideoWait({ ...intent, phase: 'idle', status: '' }, ui);
     setStatus(text);
     if (hadFocus) opener.focus({ preventScroll: true });
   };
@@ -8937,24 +8978,38 @@ async function playVideo(btn) {
   player.addEventListener('play', updateToggle);
   player.addEventListener('pause', updateToggle);
   player.addEventListener('ended', updateToggle);
-  player.addEventListener('waiting', () => { if (visible() && !player.paused) setStatus(t('Buffering video…')); });
+  // A stall is not announced either: the picture itself is the answer, and a
+  // sentence over it is the thing being taken out of this path.
   player.addEventListener('playing', () => { if (visible()) setStatus(''); });
   player.addEventListener('loadeddata', () => { if (!round) promote(); }, { once: true });
   player.addEventListener('canplay', () => {
     if (!promote() || !visible()) return;
     clearTimeout(openTimer);
     toggle.hidden = false;
-    setStatus(t('Video ready. Press Play in the player.'));
+    // The wait ends when the file can play, not when its URL arrived. A round
+    // video is promoted the moment the URL is known, so without this the ring
+    // and the stop button would go away while the bytes were still coming.
+    intent.phase = 'idle';
+    paintVideoWait(intent, ui);
+    // The wait is over, so nothing is left for the stop to own: leaving the
+    // global pointing at a settled player is what made a later cancel tear down
+    // a video that was playing fine.
+    if (videoIntent === intent) videoIntent = null;
     if (intent.allowAutoplay && document.hasFocus() && performance.now() - intent.started < VIDEO_FAST_START_MS) {
       player.play().catch(() => { /* Native controls remain usable when autoplay is blocked. */ });
     }
   }, { once: true });
   if (round) {
-    setStatus(t('Opening video player…'));
+    // The surface keeps saying it is working through the promotion: the player
+    // is on screen before its first frame, and a still picture with no ring is
+    // the one thing that looks like nothing is happening.
     promote();
+    paintVideoWait(intent, ui);
+    // The wait is still this intent's to stop after the promotion: the player is
+    // on screen before its bytes are, and the stop on the card has to end it.
+    videoIntent = intent;
   } else {
     intent.phase = 'decode';
-    intent.status = t('Opening video player…');
     intent.decoder = player;
     paintVideoWait(intent, ui);
     opener.after(player);
@@ -22577,6 +22632,11 @@ function bindApp() {
     // preparing its video. Repaint the state on the current row, not the old DOM.
     new MutationObserver(() => {
       if (!videoIntent) return;
+      // A promoted round video owns its own player and its own stop: a re-render
+      // that takes the surface out of the document for a moment is not the
+      // person stopping the wait, and treating it as one left the stop on screen
+      // with nothing behind it.
+      if (videoIntent.roundPlayer) return;
       const ui = videoSurface(videoIntent);
       if (!ui || (videoIntent.decoder && !ui.contains(videoIntent.decoder))) stopVideoWait(videoIntent);
       else paintVideoWait(videoIntent, ui);

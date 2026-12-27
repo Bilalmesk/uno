@@ -214,6 +214,7 @@
           <input dir="auto" id="search" aria-label="Search chats and messages" placeholder="Search chats and messages" autocomplete="off" />
           <kbd>Ctrl K</kbd>
         </div>
+        <div id="folder-top-slot" hidden></div>
       </header>
       <button type="button" id="open-archive" aria-controls="chatlist" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v12H4z M3 4h18v4H3z M9 12h6"/></svg>
@@ -712,6 +713,13 @@
           <input type="checkbox" id="wide-messages" aria-describedby="wide-messages-note" />
         </div>
           <div class="setting-row">
+            <div><label for="folder-position"><strong>Chat folder position</strong></label><p id="folder-position-note">Show folders above the chat list or in the side rail on this device.</p></div>
+            <select id="folder-position" aria-describedby="folder-position-note">
+              <option value="side">Side rail</option>
+              <option value="top">Above chats</option>
+            </select>
+          </div>
+          <div class="setting-row">
             <div>
               <label for="folder-unread-counts"><strong>Show folder unread counts</strong></label>
               <p id="folder-unread-counts-note">Show unread counts and dots on folder buttons. Chat unread badges and folder rules stay unchanged.</p>
@@ -784,6 +792,11 @@
             </div>
             <input type="checkbox" id="translucent-deleted" aria-describedby="translucent-deleted-note" />
           </div>
+          <div class="setting-row">
+            <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and folder layout for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
+            <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
+          </div>
+          <p id="reset-settings-status" role="status"></p>
         </section>
         <!-- Storage shows what this device is holding, counted from what the
              page already has, from the download list, and from the media the
@@ -1041,11 +1054,6 @@
             </div>
           </div>
           <p class="settings-note" id="proxy-status" role="status"></p>
-          <div class="setting-row">
-            <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and sidebar width for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
-            <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
-          </div>
-          <p id="reset-settings-status" role="status"></p>
           </div>
         </section>
 

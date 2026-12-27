@@ -1,0 +1,26 @@
+name: Dot33 folder contract targeted proof
+on:
+  push:
+    branches: [dot33/proof-folder-contract-20261227]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Real Chromium fixture
+        run: |
+          npm ci --prefix test/ui --no-audit --no-fund
+          UNO_UI_FIXTURE_READY=/tmp/uno-folder-contract-ready python3 test/ui/stub.py 8901 app > /tmp/uno-folder-contract.log 2>&1 &
+          for i in $(seq 1 50); do
+            test -s /tmp/uno-folder-contract-ready && break
+            sleep .1
+          done
+          test -s /tmp/uno-folder-contract-ready
+          node test/ui/chat-folders.js http://127.0.0.1:8901/
+          node test/ui/folder-position.js http://127.0.0.1:8901/

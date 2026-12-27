@@ -41,8 +41,8 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   }));
   check('a preference and a switch are both changed before the reset', changed.streamer === true && changed.keep === true, JSON.stringify(changed));
 
-  await page.click('#settings-tab-advanced');
-  await page.waitForSelector('#reset-settings', { visible: true });
+  await page.click('#settings-tab-appearance');
+  await page.waitForSelector('#settings-panel-appearance #reset-settings', { visible: true });
   const note = await page.$eval('#reset-settings-note', (el) => el.textContent.trim());
   check('the note names what is not touched', /Privacy, saved edits and chats stay unchanged/.test(note), note.slice(0, 140));
 

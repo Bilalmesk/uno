@@ -13256,6 +13256,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // entering the unread window again.
   const channelHistory = key.startsWith('channel:');
   const rowAtOpen = state.dialogs.find((d) => d.peer.key === key)?.dialog || {};
+  // The topic is resolved before anything below can ask about it: the unread
+  // landing and the window both depend on which conversation this is, and a
+  // forum's topics are separate conversations.
+  const topic = topicForPeer(key, opts.topic);
+  state.topic = topic;
+  state.topicPeer = key;
   const unreadAtOpen = rowAtOpen.unread > 0 || rowAtOpen.unread_mark;
   let unreadJump = null;
   if (!around && !linked && !opts.latest && opts.topicUnread > 0) {
@@ -13394,12 +13400,6 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   let allowPreview = true;
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
-  // A forum's topics are separate conversations, and the core will not answer a
-  // topic read from the chat cache. The topic the chat was last read in comes
-  // back with the chat, so returning to a forum returns to its conversation.
-  const topic = topicForPeer(key, opts.topic);
-  state.topic = topic;
-  state.topicPeer = key;
   if (topic > 0) params.set('topic', String(topic));
   let aroundID = around || (jumpView ? jumpView.post : 0);
   if (aroundID) params.set('around', String(aroundID));

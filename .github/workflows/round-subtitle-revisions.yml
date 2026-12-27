@@ -1,0 +1,56 @@
+name: Independent round failure and subtitle revision proof
+on:
+  push:
+    branches: [proof/round-subtitle-revisions-831-834]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: round
+            ref: e0dedfa6dbc7c22129cad746ba3a46696297565d
+          - kind: subtitle
+            ref: b3b9da876e03252b23e6eef188d7d0e091a67664
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact product and focused proof
+        env:
+          KIND: ${{ matrix.kind }}
+          SOURCE: ${{ matrix.ref }}
+        run: |
+          cp test/ui/round-revision4-independent.js candidate/test/ui/
+          cp test/ui/subtitle-revision-independent.cjs candidate/test/ui/
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git diff --exit-code -- web internal
+          case "$KIND" in
+            subtitle)
+              ready="$(mktemp -d)/ready"
+              UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8908 app >/tmp/vault-proof.log 2>&1 &
+              pid=$!
+              trap 'kill "$pid" 2>/dev/null || true' EXIT
+              for i in $(seq 1 50); do
+                if test -s "$ready" && kill -0 "$pid"; then break; fi
+                sleep 0.2
+              done
+              test -s "$ready"
+              node test/ui/subtitle-revision-independent.cjs
+              ;;
+            round) node test/ui/round-revision4-independent.js ;;
+          esac

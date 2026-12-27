@@ -1,0 +1,27 @@
+name: Proof video resume ordering only
+on:
+  push:
+    branches: [dot/proof-video-resume-829-revision]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git diff --exit-code 033ac1c6cfeade28c1617244a81afc0ff7a770ac -- web internal
+          python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+          pid=$!
+          trap 'kill $pid' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/ >/dev/null && break; sleep .2; done
+          node test/ui/video-resume-order-proof.js
+          node test/ui/video-resume.js http://127.0.0.1:8907/#peer=user:1

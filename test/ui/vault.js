@@ -53,6 +53,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const seasons = await page.$$eval('.vault-season', (els) => els.length);
   check('its two seasons are listed', seasons === 3, String(seasons));
 
+  // The series page read in Arabic reads in Arabic, and the English name stays
+  // one press away rather than being lost.
+  const arabicTitle = await page.evaluate(() => {
+    const previousLang = LANG, previousDir = document.documentElement.dir;
+    LANG = 'ar';
+    document.documentElement.dir = 'rtl';
+    renderVault(vaultState.data);
+    const head = document.querySelector('.vault-series .vault-series-title')?.textContent.trim() || '';
+    const original = document.querySelector('.vault-series .vault-original bdi')?.textContent.trim() || '';
+    LANG = previousLang;
+    document.documentElement.dir = previousDir;
+    renderVault(vaultState.data);
+    return { head, original };
+  });
+  check('an Arabic page shows the Arabic title', arabicTitle.head === 'الشمّام', JSON.stringify(arabicTitle));
+  check('the English title is still there', arabicTitle.original === 'The Sniffer', JSON.stringify(arabicTitle));
+
   const missing = await page.$$eval('.vault-missing', (els) => els.map((e) => e.textContent.trim()));
   check('the hole in the season is named', missing.length === 1 && /E3/.test(missing[0]), JSON.stringify(missing));
 

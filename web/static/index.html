@@ -1429,6 +1429,12 @@
             <input type="range" id="player-volume" class="player-volume-range" min="0" max="1" step="0.05" value="1" aria-label="Volume" />
           </div>
           <select id="player-speed" class="player-speed" aria-label="Playback speed"></select>
+          <div class="player-sleep-wrap">
+            <button type="button" id="player-sleep" class="player-btn player-sleep" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+            </button>
+            <div id="player-sleep-menu" class="player-sleep-menu" role="menu" hidden></div>
+          </div>
           <button type="button" id="player-download" class="player-btn" aria-label="Download video"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3"/></svg><span></span></button>
           <button type="button" id="player-fullscreen" class="player-btn" aria-label="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5"/></svg></button>
         </div>

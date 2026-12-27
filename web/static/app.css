@@ -1556,11 +1556,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    things you can send and the silent-send switch. The switch used to be a
    button of its own, which is a state dressed as an action and took a slot the
    reference gives to the field. */
-/* One visual language for every menu in the app. The attach menu was a size of
-   its own - a 14px corner, 6px of padding, 38px rows, a 13.5px label and a 20px
-   glyph - beside the chat menu's 12px corner, 5px of padding, 35px rows, 13px
-   label and 17px glyph. Two menus that say "here are things you can pick" should
-   not be two sizes; the numbers below are the chat menu's. */
+/* Share the chat menu's corners, padding and label size. Attachment rows
+   retain their existing desktop input floor (36px), and the 20px glyph box
+   keeps the actual drawn music note at least 14px in both dimensions. A
+   drawing does not necessarily fill its SVG viewBox. */
 .attach-menu {
   position: absolute;
   inset-block-end: calc(100% + 8px);
@@ -1580,7 +1579,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   align-items: center;
   gap: 10px;
   inline-size: 100%;
-  min-block-size: 35px;
+  min-block-size: 36px;
   padding: 6px 10px;
   border-radius: 7px;
   color: var(--text);
@@ -1589,7 +1588,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 }
 .attach-menu button:hover,
 .attach-menu button:focus-visible { background: var(--fill-2); }
-.attach-menu button svg { inline-size: 17px; block-size: 17px; flex: none; color: var(--text-2); }
+.attach-menu button svg { inline-size: 20px; block-size: 20px; flex: none; color: var(--text-2); }
 .attach-menu #btn-silent[aria-checked="true"] { background: var(--accent-soft); }
 .attach-menu #btn-silent[aria-checked="true"]::after {
   content: "";

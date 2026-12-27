@@ -1,0 +1,24 @@
+name: Independent Vault final repost and identity verification
+on:
+  push:
+    branches: [proof/dot33-vault-repost-5a14c48a]
+permissions:
+  contents: read
+jobs:
+  synthetic-go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          test "$(git rev-parse HEAD^)" = '5a14c48a08471f98c9ba5cf73f7aa6951483c98f'
+          git diff --stat HEAD^ HEAD
+          gofmt -w internal/server/vault_preview_identity_proof_test.go
+          go test -race ./internal/server -run 'TestVaultPreviewExactIdentityAndRecordedProgress|TestVaultBulkPreservesUnconfirmedDistinctProductions|TestVaultPreviewCheckpointMustDescribeExactRecordedRow|TestVaultBulkDoesNotReportProtectedOldRowAsReplacementQueued|TestVaultExactRepostAndPriorSavedIndependent|TestVaultExactRepostCheckpointPreferenceIndependent|TestVaultUnknownIdentityIndependent' -count=1 -v
+          go test -race ./internal/bulkplan ./internal/store -run 'Test.*(Download|Episode|Collapse|Conflict|Repost)' -count=1

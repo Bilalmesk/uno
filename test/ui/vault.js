@@ -169,8 +169,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const rect = el.getBoundingClientRect();
       return rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right;
     });
+    // The two counts in this row are read as numbers, and Arabic counts by the
+    // number in front: two copies are a dual, and the hole in the season is a
+    // word rather than an English "missing" left in place.
     const result = { fits, label: button.getAttribute('aria-label'),
-      fitsStudio: body.scrollWidth <= body.clientWidth + 1, id: button.dataset.msg, quality: button.dataset.quality };
+      fitsStudio: body.scrollWidth <= body.clientWidth + 1, id: button.dataset.msg, quality: button.dataset.quality,
+      copies: body.querySelector('.vault-ep-copies')?.textContent.trim() || '',
+      missing: [...body.querySelectorAll('.vault-missing')].map((el) => el.textContent.trim()) };
     LANG = language;
     document.documentElement.dir = dir;
     renderVault(vaultState.data);
@@ -179,6 +184,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.setViewport({ width: 1200, height: 800 });
   check('metadata fits compact RTL and keeps the download identity', rtl.fits && rtl.fitsStudio &&
     rtl.id === facts[0].id && rtl.quality === facts[0].quality && rtl.label.includes('WEB-DL, HDR'), JSON.stringify(rtl));
+  check('Arabic counts the copies and names the hole in the season', rtl.copies === 'نسختان' &&
+    rtl.missing.length === 1 && /^E3 \S/.test(rtl.missing[0]) && !/missing/.test(rtl.missing[0]),
+    JSON.stringify({ copies: rtl.copies, missing: rtl.missing }));
   check('metadata requires no extra Vault or download requests', beforePreview.join() === '/api/vault,/api/downloads' &&
     (await requests()).join() === beforePreview.join(), JSON.stringify(await requests()));
 

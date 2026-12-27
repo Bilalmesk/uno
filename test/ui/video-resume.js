@@ -100,7 +100,14 @@ const puppeteer = require('puppeteer-core');
     // Reopening starts where it was left and says so.
     await page.click('.msg[data-id="412"] .play.video');
     await page.waitForFunction(() => document.querySelector('#player').open);
-    await page.waitForFunction(() => window.__fakeTime > 0, { timeout: 5000 });
+    // The place comes back from the core, so wait for the chip the resume paints
+    // rather than for the stubbed clock: the clock still holds the value it had
+    // when the player was closed, so waiting on it returns at once and the chip
+    // is read before the answer has landed.
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#player-resumed');
+      return !!el && !el.hidden;
+    }, { timeout: 5000 }).catch(() => { throw new Error('the player never showed the resume chip after reopening'); });
     const at = await clock();
     const resumed = await chip();
     assert.equal(at, 754, `the video resumed at 754 seconds, not ${at}`);

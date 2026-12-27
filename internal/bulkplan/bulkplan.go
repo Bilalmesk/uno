@@ -130,8 +130,12 @@ func better(a, b Episode) bool {
 
 // Line is one row of the answer.
 type Line struct {
-	MsgID       int    `json:"msg_id"`
-	Episode     int    `json:"episode"`
+	MsgID   int `json:"msg_id"`
+	Episode int `json:"episode"`
+	// EpisodeEnd is the last episode of a range. It is part of what identifies
+	// the episode, so a season that is waiting on a choice counts a range once
+	// rather than once per file behind it.
+	EpisodeEnd  int    `json:"episode_end,omitempty"`
 	Quality     string `json:"quality"`
 	Size        int64  `json:"size"`
 	Title       string `json:"title"`
@@ -159,7 +163,7 @@ type Line struct {
 func Plan(episodes []Episode, saved func(mediaID string) bool, mediaID func(msgID int) string) (lines []Line, toQueue int, bytes int64) {
 	lines = make([]Line, 0, len(episodes))
 	for _, e := range episodes {
-		line := Line{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Size: e.Size, Title: e.Title}
+		line := Line{MsgID: e.MsgID, Episode: e.Episode, EpisodeEnd: e.EpisodeEnd, Quality: e.Quality, Size: e.Size, Title: e.Title}
 		if saved != nil {
 			line.Saved = saved(mediaID(e.MsgID))
 		}

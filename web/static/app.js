@@ -8373,9 +8373,21 @@ function playerSavePlace(clear) {
   // belongs to, so the next resume of this same video can wait for it.
   const scope = intent.scope || '';
   playerView.saveKey = intent.key;
+  // A clear is the person saying "start from the top", and a lookup that comes
+  // back later must not read past it to the place it replaces. A save carries
+  // their own place, so reading it back is what they asked for.
+  const clears = playerView.saveClears || (playerView.saveClears = new Map());
+  if (clear) clears.set(intent.key, (clears.get(intent.key) || 0) + 1);
+  const clearLanded = () => {
+    if (!clear) return;
+    const left = (clears.get(intent.key) || 1) - 1;
+    if (left > 0) clears.set(intent.key, left);
+    else clears.delete(intent.key);
+  };
   playerView.saveChain = (playerView.saveChain || Promise.resolve())
     .then(() => api('/api/playback', { method: 'POST', body, scope }))
-    .catch(() => { /* a place not saved is a smaller loss than a failed close */ });
+    .catch(() => { /* a place not saved is a smaller loss than a failed close */ })
+    .then(clearLanded, clearLanded);
 }
 
 function closeVideoPlayer() {
@@ -8470,7 +8482,16 @@ function openVideoPlayer(btn) {
     : Promise.resolve();
   queuedOrElapsed
     .catch(() => { /* the lookup is not the place's keeper */ })
-    .then(() => api(`/api/playback?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`, { scope }))
+    .then(() => {
+      // A clear of theirs still on its way is not read past: the stored place is
+      // the one it replaces, so the player opens with no resume rather than with
+      // an answer from before they started over.
+      if (playerView.saveClears && playerView.saveClears.has(key)) {
+        playerView.placeLookup = false;
+        return null;
+      }
+      return api(`/api/playback?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`, { scope });
+    })
     .then((place) => {
       playerView.placeLookup = false;
       if (!live()) return;

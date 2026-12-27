@@ -92,6 +92,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.click('.vault-ep-copies');
   }
 
+  // A subtitle posted beside one episode marks that episode and is counted once,
+  // not once per language; the series with none says nothing.
+  const subs = await page.evaluate(() => {
+    const body = document.querySelector('#vault-body');
+    const series = [...body.querySelectorAll('.vault-series')].map((section) => ({
+      key: section.dataset.key,
+      count: section.querySelector('.vault-sub-count')?.textContent.trim() || '',
+      marked: [...section.querySelectorAll('.vault-episode-group')]
+        .filter((group) => group.querySelector('.vault-sub'))
+        .map((group) => ({ episode: group.querySelector('.vault-episode-number').textContent.trim(),
+          chip: group.querySelector('.vault-sub').textContent.trim() })),
+    }));
+    return series;
+  });
+  const sniffer = subs.find((s) => s.key === 'the-sniffer');
+  const dune = subs.find((s) => s.key === 'dune');
+  check('an episode with a subtitle is marked, and the series counts it once',
+    sniffer && sniffer.marked.length === 1 && sniffer.marked[0].episode === 'E2' &&
+    /1 episodes with a subtitle/.test(sniffer.count) && /ar, en/.test(sniffer.marked[0].chip),
+    JSON.stringify(sniffer));
+  check('a series with no subtitle says nothing about subtitles',
+    dune && !dune.count && dune.marked.length === 0, JSON.stringify(dune));
+
   const requests = () => page.evaluate(() => window.vaultFixtureRequests.slice());
   const beforePreview = await requests();
   await page.setViewport({ width: 360, height: 760 });

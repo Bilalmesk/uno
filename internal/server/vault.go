@@ -40,7 +40,17 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"series": series, "scan": scan, "resume_available": resumeAvailable})
+	// The subtitle files this channel posted beside its episodes. They are sent
+	// as their own list rather than folded into the series: a subtitle belongs to
+	// one episode, and the page marks that episode so a person can see which ones
+	// have one before downloading a season. An empty list is the honest answer
+	// when no scan has found any, and the page says nothing rather than "0".
+	subtitles, subErr := s.st.VaultSubtitles(peer)
+	if subErr != nil {
+		subtitles = nil
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"series": series, "scan": scan,
+		"resume_available": resumeAvailable, "subtitles": subtitles})
 }
 
 // handleVaultScan reads a channel from its watermark. It runs in the request

@@ -610,7 +610,7 @@ const AR = {
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
-  'copies': 'نسخ', 'copy': 'نسخة',
+  'copies': 'نسخ', 'copy': 'نسخة', 'Subtitle': 'ترجمة', 'episodes with a subtitle': 'حلقات مع ترجمة',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
   'to choose': 'لاختيارك',
   'Reading the season…': 'جارٍ قراءة الموسم…',
@@ -19225,6 +19225,19 @@ function renderVault(data, scannedPosts) {
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
+  // Which episodes carry a subtitle file, and how many per series. The page says
+  // nothing when there are none: an empty "0 episodes have a subtitle" is a
+  // number about a scan that has not looked, not about the channel.
+  const subtitles = new Map();
+  const subtitledSeries = new Map();
+  for (const sub of (data && data.subtitles) || []) {
+    const episodeKey = `${sub.series_key}|${Number(sub.season)}|${Number(sub.episode)}|${Number(sub.episode_end || 0)}`;
+    if (!subtitles.has(episodeKey)) {
+      subtitles.set(episodeKey, []);
+      subtitledSeries.set(sub.series_key, (subtitledSeries.get(sub.series_key) || 0) + 1);
+    }
+    subtitles.get(episodeKey).push(sub);
+  }
   // A pause is not an error and not a finished scan: say it paused, keep the
   // rows that were saved, and leave Resume as the only way on. No retry is
   // started from here and no request goes to Telegram for it.
@@ -19246,6 +19259,7 @@ function renderVault(data, scannedPosts) {
         <h4><bdi dir="auto" class="vault-series-title">${esc(displayTitle)}</bdi>${s.year ? ` <bdi class="vault-year">${Number(s.year)}</bdi>` : ''}</h4>
         <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
+      ${subtitledSeries.get(s.key) ? `<p class="vault-sub-count">${Number(subtitledSeries.get(s.key))} ${esc(t('episodes with a subtitle'))}</p>` : ''}
       ${displayTitle === originalTitle ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
       ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
       ${(s.seasons || []).map((season) => `
@@ -19256,9 +19270,13 @@ function renderVault(data, scannedPosts) {
             ${Array.from(vaultEpisodeGroups(season.episodes), (variants) => {
               const e = variants[0];
               const episode = e.episode ? `E${Number(e.episode)}${e.episode_end > e.episode ? '–' + Number(e.episode_end) : ''}` : esc(t('Film'));
+              const langs = (subtitles.get(`${s.key}|${Number(season.season)}|${Number(e.episode)}|${Number(e.episode_end || 0)}`) || [])
+                .map((sub) => sub.language).filter(Boolean);
               return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
                 <bdi class="vault-episode-number">${episode}</bdi>
                 <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
+                ${subtitles.has(`${s.key}|${Number(season.season)}|${Number(e.episode)}|${Number(e.episode_end || 0)}`)
+                  ? `<span class="vault-sub" title="${esc(t('Subtitle'))}">${esc(t('Subtitle'))}${langs.length ? ` · ${esc(langs.join(', '))}` : ''}</span>` : ''}
               </div>`;
             }).join('')}
             ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}

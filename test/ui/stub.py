@@ -797,6 +797,17 @@ BOT_ANSWER = {"message": "Choice saved <b>details</b>", "alert": False}
 PENDING_STATES = []
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
+    # A subtitle file posted beside one episode, in the language its name says.
+    # The page marks that episode and counts it; a series without one says
+    # nothing rather than "0".
+    "subtitles": [
+        {"peer_key": "user:1", "msg_id": 902, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "ar",
+         "name": "The.Sniffer.S01E02.ar.srt", "size": 1200, "file_id": 7701},
+        {"peer_key": "user:1", "msg_id": 903, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "en",
+         "name": "The.Sniffer.S01E02.en.srt", "size": 1300, "file_id": 7702},
+    ],
     "series": [
         {"key": "the-sniffer", "title": "The Sniffer", "year": 2013, "seasons": [
             {"season": 1, "qualities": ["1080p", "720p"], "missing": [3], "episodes": [

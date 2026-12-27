@@ -472,6 +472,15 @@ CREATE TABLE IF NOT EXISTS vault_duplicate_members (
   PRIMARY KEY (peer_key, msg_id, quality, file_id, size, generation)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS vault_duplicate_members_group ON vault_duplicate_members(group_id, peer_key, msg_id, quality, file_id, size, generation);
+CREATE TABLE IF NOT EXISTS playback_positions (
+  peer_key   TEXT NOT NULL,
+  msg_id     INTEGER NOT NULL CHECK(msg_id > 0),
+  position   REAL NOT NULL CHECK(position >= 0),
+  duration   REAL NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (peer_key, msg_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS playback_positions_recent ON playback_positions(updated_at);
 `
 
 // legacyGroupPostKey records that the one-time group posting reset has run.

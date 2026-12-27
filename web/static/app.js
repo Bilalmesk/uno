@@ -813,7 +813,8 @@ const AR = {
   'Seek in the video': 'التقدّم داخل الفيديو',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
-  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
+  'Preparing video…': 'جارٍ تجهيز الفيديو…',
+  'Resumed from {time}': 'متابعة من {time}', 'Start over': 'من البداية', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
@@ -8252,12 +8253,58 @@ function playerFail(text) {
   playerShowChrome(false);
 }
 
+// Where a video was left. The core keeps it, so it outlives the window: a
+// player that only remembers inside one session loses the place exactly when it
+// matters - closing the app and coming back to it.
+function playerApplyPlace(video) {
+  const place = playerView.place;
+  if (!place || playerView.placeApplied) return;
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  if (!(Number(place.position) >= 3)) return;
+  if (duration > 0 && Number(place.position) >= duration - 10) return;
+  playerView.placeApplied = true;
+  try { video.currentTime = Number(place.position); } catch (_) { return; }
+  // A jump forward without a word looks like a broken player, so the place is
+  // said out loud next to the clock, with one press to start from the top.
+  const chip = playerNode('player-resumed');
+  const text = playerNode('player-resumed-text');
+  if (!chip || !text) return;
+  text.textContent = t('Resumed from {time}').replace('{time}', playerTime(Number(place.position)));
+  playerNode('player-start-over').textContent = t('Start over');
+  chip.hidden = false;
+}
+
+function playerForgetPlace() {
+  const chip = playerNode('player-resumed');
+  if (chip) chip.hidden = true;
+  playerView.placeApplied = false;
+  playerView.place = null;
+}
+
+// Saves are throttled while playing and taken again on pause and on close: the
+// place that matters is the last one, and writing it every second would be a
+// write per second on a device that has better uses for them.
+function playerSavePlace(clear) {
+  const dialog = playerNode('player');
+  const video = playerNode('player-video');
+  const intent = playerView.intent;
+  if (!dialog || !dialog.open || !video || !intent) return;
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
+  const position = clear ? 0 : (Number.isFinite(video.currentTime) ? video.currentTime : 0);
+  if (!clear && !(duration > 0)) return;
+  api('/api/playback', { method: 'POST', body: JSON.stringify({
+    peer: intent.peer, id: Number(intent.id), position, duration,
+  }) }).catch(() => { /* a place not saved is a smaller loss than a failed close */ });
+}
+
 function closeVideoPlayer() {
   const dialog = playerNode('player');
   if (!dialog || !dialog.open) return;
   const video = playerNode('player-video');
   const opener = playerView.opener;
   clearTimeout(playerView.hideTimer);
+  playerSavePlace(false);
+  playerForgetPlace();
   playerView.intent = null;
   playerView.opener = null;
   playerView.painted = '';
@@ -8296,6 +8343,8 @@ function openVideoPlayer(btn) {
   playerView.intent = intent;
   playerView.painted = '';
   playerView.dragging = false;
+  playerView.savedAt = 0;
+  playerForgetPlace();
   const backdrop = playerNode('player-backdrop');
   if (thumb && thumb.complete && thumb.naturalWidth) {
     const source = thumb.currentSrc || thumb.src;
@@ -8326,6 +8375,16 @@ function openVideoPlayer(btn) {
   stage.focus({ preventScroll: true });
   playerShowChrome(true);
   paintPlayer();
+  // Where this video was left, asked for as the player opens so the seek lands
+  // on the first frame rather than a second into the picture.
+  api(`/api/playback?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
+    .then((place) => {
+      if (!live()) return;
+      playerView.place = place && Number(place.position) > 0 ? place : null;
+      const video = playerNode('player-video');
+      if (playerView.place && video.readyState >= 1) playerApplyPlace(video);
+    })
+    .catch(() => { /* no place to come back to */ });
   // The same predicate the card's own wait used: the conversation is still the
   // one this player was opened from, by the same rules the rest of the page
   // uses, so a player left open across a chat change cannot start a video.
@@ -8407,6 +8466,23 @@ function bindVideoPlayer() {
   video.addEventListener('loadeddata', () => {
     if (!dialog.open) return;
     playerNode('player-poster').hidden = true;
+  });
+  video.addEventListener('loadedmetadata', () => { if (dialog.open) playerApplyPlace(video); });
+  video.addEventListener('pause', () => { if (dialog.open) playerSavePlace(false); });
+  video.addEventListener('ended', () => { if (dialog.open) { playerForgetPlace(); playerSavePlace(true); } });
+  video.addEventListener('timeupdate', () => {
+    if (!dialog.open) return;
+    const now = performance.now();
+    if (now - (playerView.savedAt || 0) < 5000) return;
+    playerView.savedAt = now;
+    playerSavePlace(false);
+  });
+  playerNode('player-start-over').addEventListener('click', () => {
+    video.currentTime = 0;
+    playerForgetPlace();
+    playerSavePlace(true);
+    paintPlayer();
+    playerShowChrome(true);
   });
   for (const name of ['timeupdate', 'progress', 'durationchange', 'seeked', 'loadedmetadata']) {
     video.addEventListener(name, () => { if (dialog.open) paintPlayer(); });

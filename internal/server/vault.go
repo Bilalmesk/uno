@@ -230,6 +230,78 @@ type bulkSeason struct {
 	Quality string `json:"quality"`
 }
 
+// priorAttempt is what an earlier queue left for one media variant. It speaks
+// only for the file it was queued for: the same document id and the same size.
+type priorAttempt struct {
+	FileID     int64
+	Size       int64
+	Offset     int64
+	Done       bool
+	Checkpoint bool
+	// What the checkpoint itself says. A non-empty blob proves nothing on its
+	// own: the document, the size and the prefix inside it are what say the
+	// bytes belong to this file.
+	CheckpointDocID  int64
+	CheckpointSize   int64
+	CheckpointPrefix int64
+}
+
+// speaksFor says this row is about exactly this episode's file.
+func (p priorAttempt) speaksFor(e store.SeasonEpisode) bool {
+	return e.FileID > 0 && e.Size > 0 && p.FileID == e.FileID && p.Size == e.Size
+}
+
+// reusableBytes is how much of a previous attempt can be credited to this
+// episode, and it is deliberately strict. An offset is not proof of bytes on
+// disk: the checkpoint is. A row that speaks for a different file, or that
+// claims more than the file's own size, credits nothing - an estimate built on
+// it would be a number the download could not keep.
+func reusableBytes(prior priorAttempt, e store.SeasonEpisode) int64 {
+	if !prior.speaksFor(e) {
+		return 0
+	}
+	if prior.Done {
+		return e.Size
+	}
+	// The checkpoint is the evidence, and it has to be the checkpoint of this
+	// file: a valid-looking blob recorded for another document, or for another
+	// size, credits nothing however non-empty it is.
+	if !prior.Checkpoint || prior.CheckpointDocID != e.FileID || prior.CheckpointSize != e.Size {
+		return 0
+	}
+	if prior.CheckpointPrefix <= 0 || prior.CheckpointPrefix > e.Size {
+		return 0
+	}
+	return prior.CheckpointPrefix
+}
+
+// priorConflicts says the row exists but cannot be trusted for this file, which
+// is a state the person is told about rather than a cost that is guessed: the
+// worker revalidates the checkpoint before it reuses a byte, and may stop and
+// ask for a decision instead.
+func priorConflicts(prior priorAttempt, e store.SeasonEpisode) bool {
+	if prior.FileID == 0 && prior.Size == 0 && prior.Offset == 0 && !prior.Done {
+		return false // nothing was queued before
+	}
+	if !prior.speaksFor(e) {
+		return true
+	}
+	if prior.Offset > e.Size {
+		return true
+	}
+	if prior.Done {
+		return false
+	}
+	// An offset with no checkpoint, or with a checkpoint recorded for another
+	// file, is a claim that cannot be trusted for this one.
+	return prior.Offset > 0 && (!prior.Checkpoint || prior.CheckpointDocID != e.FileID || prior.CheckpointSize != e.Size)
+}
+
+// priorSaysSaved reports a finished row for exactly this file.
+func priorSaysSaved(prior priorAttempt, e store.SeasonEpisode) bool {
+	return prior.Done && prior.speaksFor(e)
+}
+
 func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 	var req bulkSeason
 	if r.Method == http.MethodGet {
@@ -256,11 +328,19 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved := map[string]bool{}
+	// What a previous attempt left behind, and the evidence for it. A row only
+	// speaks for the file it was queued for: the same peer, message and variant
+	// at the same document id and size. Anything else is a different file, and
+	// crediting its bytes to this one would price a season against progress that
+	// cannot be reused.
+	left := map[string]priorAttempt{}
 	if queue, err := s.st.Downloads(); err == nil {
 		for _, dl := range queue {
-			if dl.State == store.DownloadDone {
-				saved[dl.MediaID+"|"+dl.Variant] = true
-			}
+			key := dl.MediaID + "|" + dl.Variant
+			left[key] = priorAttempt{FileID: dl.FileID, Size: dl.Size, Offset: dl.Offset,
+				Done: dl.State == store.DownloadDone, Checkpoint: dl.HasCheckpoint,
+				CheckpointDocID: dl.CheckpointDocID, CheckpointSize: dl.CheckpointSize,
+				CheckpointPrefix: dl.CheckpointPrefix}
 		}
 	}
 	gaps, err := s.st.MissingEpisodes(req.Peer, req.Series)
@@ -274,16 +354,52 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 			missing = gap.Missing
 		}
 	}
+	for _, e := range episodes {
+		if priorSaysSaved(left[MediaID(req.Peer, e.MsgID)+"|"+req.Quality], e) {
+			saved[MediaID(req.Peer, e.MsgID)+"|"+req.Quality] = true
+		}
+	}
 	planned := make([]bulkplan.Episode, 0, len(episodes))
 	for _, e := range episodes {
-		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Title: e.Title, Size: e.Size, FileID: e.FileID})
+		key := MediaID(req.Peer, e.MsgID) + "|" + req.Quality
+		prior := left[key]
+		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, EpisodeEnd: e.EpisodeEnd,
+			Quality: e.Quality, Title: e.Title, Size: e.Size, FileID: e.FileID,
+			Done: reusableBytes(prior, e), Conflict: priorConflicts(prior, e), Saved: saved[key]})
+	}
+	// A season queued from a list with an episode posted twice would fetch it
+	// twice and charge for it twice. The copies collapse to one row, and the
+	// number of them is reported so the person is not left guessing why the
+	// season is shorter than the channel is.
+	planned, duplicates := bulkplan.Collapse(planned)
+	// The plan's rows line up with the collapsed list, so the queue step finds
+	// each kept episode by the message id the plan kept rather than by a
+	// position that collapsing has moved.
+	byMsg := make(map[int]store.SeasonEpisode, len(episodes))
+	for _, e := range episodes {
+		byMsg[e.MsgID] = e
 	}
 	lines, toQueue, queuedBytes := bulkplan.Plan(planned,
 		func(id string) bool { return saved[id+"|"+req.Quality] },
 		func(msgID int) string { return MediaID(req.Peer, msgID) })
+	partial := 0
+	conflicts := 0
+	choices := 0
+	for _, line := range lines {
+		if line.Partial {
+			partial++
+		}
+		if line.Conflict {
+			conflicts++
+		}
+		if line.Choice {
+			choices++
+		}
+	}
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes,
+			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes, "partial": partial,
+			"duplicates": duplicates, "conflicts": conflicts, "choices": choices,
 		})
 		return
 	}
@@ -297,10 +413,16 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range lines {
-		if lines[i].Saved || lines[i].Unavailable {
+		// A saved row is already here, an unavailable one cannot be fetched, and
+		// a choice is the person's to make: none of them is queued by a season.
+		if lines[i].Saved || lines[i].Unavailable || lines[i].Choice {
 			continue
 		}
-		ep := episodes[i]
+		ep, ok := byMsg[lines[i].MsgID]
+		if !ok {
+			lines[i].Failed = true
+			continue
+		}
 		name := download.SafeName(ep.Title)
 		if name == "" {
 			name = fmt.Sprintf("%d", ep.MsgID)
@@ -320,6 +442,24 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			lines[i].Failed = true
+			continue
+		}
+		// The queue keeps a checkpointed row rather than rebinding it, so the id
+		// that comes back may be the row that was already there for another file.
+		// Claiming that as a replacement would tell the person something was
+		// queued when nothing was.
+		row, ok, err := s.st.GetDownload(id)
+		if err != nil || !ok {
+			// The row the queue returned cannot be read back, so what is
+			// actually queued is not known. Saying it queued would be a claim
+			// with nothing behind it; the person is told it needs a look.
+			lines[i].Conflict = true
+			lines[i].Queued = 0
+			continue
+		}
+		if row.FileID != ep.FileID || row.Size != ep.Size || row.MsgID != ep.MsgID {
+			lines[i].Conflict = true
+			lines[i].Queued = 0
 			continue
 		}
 		lines[i].Queued = id

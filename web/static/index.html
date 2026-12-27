@@ -806,6 +806,29 @@
             </div>
           </div>
           <p id="storage-media-status" role="status"></p>
+          <!-- What arrives without being asked is a setting, not a constant: the
+               rule only bounds what the app fetches on its own, so the person it
+               bounds can see it and change it. The sentence says what does not
+               arrive by itself, because a rule nobody can read is the app
+               deciding for them. -->
+          <div class="setting-row">
+            <div><label><strong id="auto-download-title">Download on its own</strong></label>
+              <p id="auto-download-rule">Only what Telegram says the size of, and only under the size limit, arrives without a click. Photos and files always wait for a click. A file of unknown size waits. Thumbnails are never held back.</p>
+            </div>
+            <div class="auto-download-switches" role="group" aria-labelledby="auto-download-title">
+              <label><input type="checkbox" id="auto-download-videos"> <span id="auto-download-videos-label">Videos</span></label>
+              <label><input type="checkbox" id="auto-download-voice"> <span id="auto-download-voice-label">Voice notes</span></label>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div><label for="auto-download-limit"><strong id="auto-download-limit-title">Size limit</strong></label>
+              <p id="auto-download-limit-hint">Nothing larger than this arrives on its own. A click always fetches what you asked for.</p></div>
+            <span class="auto-download-limit">
+              <input type="number" id="auto-download-limit" min="1" max="2000" step="1" inputmode="numeric" aria-describedby="auto-download-limit-hint">
+              <span id="auto-download-limit-unit">MB</span>
+            </span>
+          </div>
+          <p id="auto-download-status" role="status"></p>
         </section>
         <section class="settings-card" id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0" hidden>
           <h4 class="settings-card-title" id="settings-account">Account and device</h4>

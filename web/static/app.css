@@ -1829,6 +1829,16 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .setting-row:last-of-type { border-bottom: none; }
 .setting-row strong { font-size: 13.5px; }
 .setting-row p { margin: 3px 0 0; font-size: 12.3px; color: var(--muted); line-height: 1.45; }
+/* What arrives without being asked: four switches and a number, sized so the
+   sentence beside them stays the widest thing in the row. The switches wrap
+   rather than shrink, because a two-line list is readable and a squashed one
+   is not. */
+.auto-download-switches { display: flex; flex-wrap: wrap; gap: 6px 14px; max-inline-size: 260px; justify-content: flex-end; flex: none; }
+.auto-download-switches label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.auto-download-switches input { inline-size: 15px; block-size: 15px; accent-color: var(--accent); margin: 0; }
+.auto-download-limit { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.auto-download-limit input { inline-size: 74px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; color: var(--text); text-align: end; }
+.auto-download-limit span { font-size: 12.5px; color: var(--muted); }
 .account-setting-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }
 .setting-row select { background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; }
 .ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-2); font-size: 13px; transition: background .15s, color .15s; }
@@ -2823,6 +2833,16 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-ep:hover { border-color: var(--accent); color: var(--text); }
 .vault-ep:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vault-ep.queued { border-color: var(--accent); color: var(--accent); }
+/* The copies behind one quality. The chip is the same height as the episode
+   button beside it so the row does not grow, and the list it opens sits under
+   the row rather than pushing it sideways. */
+.vault-ep-copies { inline-size: auto; min-block-size: 32px; font: inherit; font-size: 11.5px; padding: 4px 7px; border-radius: 7px; background: none; border: 1px dashed var(--line); color: var(--muted); cursor: pointer; }
+.vault-ep-copies:hover, .vault-ep-copies[aria-expanded="true"] { border-style: solid; border-color: var(--accent); color: var(--text); }
+.vault-ep-copies:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vault-ep-copy-list { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 5px; padding-inline-start: 2px; }
+.vault-ep-copy-list[hidden] { display: none; }
+.vault-ep-copy { opacity: .92; }
+.vault-ep-copy-tag { font-size: 10.5px; color: var(--muted); }
 .vault-ep:disabled { opacity: .6; cursor: default; }
 .vault-ep-quality { font-weight: 650; overflow-wrap: anywhere; }
 .vault-ep-source, .vault-ep-hdr { font-size: 11px; white-space: nowrap; }

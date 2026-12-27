@@ -609,6 +609,10 @@ const AR = {
   'That download setting is not valid.': 'إعداد التنزيل هذا غير صالح.',
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
+  'part done': 'منزّلة جزئيًا',
+  'copies': 'نسخ', 'copy': 'نسخة',
+  'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
+  'to choose': 'لاختيارك',
   'Reading the season…': 'جارٍ قراءة الموسم…',
   'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
   'not available': 'غير متاحة', 'Missing': 'الناقص',
@@ -844,6 +848,18 @@ Object.assign(AR, {
   'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
   'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
   'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
+  'Download on its own': 'التنزيل التلقائي',
+  'Only what Telegram says the size of, and only under the size limit, arrives without a click. Photos and files always wait for a click. A file of unknown size waits. Thumbnails are never held back.': 'لا ينزل تلقائيًا إلا ما يخبرنا تلغرام بحجمه، وفي حدود الحد الأقصى للحجم. الصور والملفات تنتظر النقر دائمًا. والملف مجهول الحجم ينتظر. الصور المصغّرة لا تُحجب أبدًا.',
+  'Photos': 'الصور', 'Videos': 'الفيديوهات', 'Files': 'الملفات', 'Voice notes': 'الرسائل الصوتية',
+  'Size limit': 'الحد الأقصى للحجم',
+  'Nothing larger than this arrives on its own. A click always fetches what you asked for.': 'لا ينزل تلقائيًا شيء أكبر من هذا. والنقر يجلب دائمًا ما طلبته.',
+  'MB': 'م.ب',
+  'Could not read the download rules.': 'تعذّرت قراءة قواعد التنزيل.',
+  'Loading the download rules…': 'جارٍ تحميل قواعد التنزيل…',
+  'The download rules could not be read, so nothing can be changed here until they load.': 'تعذّرت قراءة قواعد التنزيل، لذا لا يمكن تغيير شيء هنا حتى يتم تحميلها.',
+  'Could not save the download rules.': 'تعذّر حفظ قواعد التنزيل.',
+  'The size limit has to be at least 1 MB.': 'يجب أن يكون الحد الأقصى للحجم ميغابايت واحدًا على الأقل.',
+  'Saved': 'تم الحفظ',
   '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
   'Search settings': 'ابحث في الإعدادات',
   'Matching controls': 'عناصر التحكم المطابقة',
@@ -1340,6 +1356,49 @@ function toast(text, bad) {
   $('#toasts').append(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 4200);
   setTimeout(() => el.remove(), 4700);
+}
+
+// A notice is worth showing only if it can be seen. A modal dialog is painted
+// in the browser's top layer, above every z-index the page has, so a toast in
+// the corner stack sat behind the player while a video was open - and behind
+// the photo viewer, and behind any confirm. The stack therefore moves into the
+// open dialog and returns to the page when the last one closes, which is the
+// one way to put a notice in the same layer as the thing covering it without
+// giving every dialog its own copy.
+const cornerStack = { home: null, order: new Map(), seq: 0 };
+
+function topOpenDialog() {
+  let top = null;
+  let at = -1;
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    const seq = cornerStack.order.get(dialog) ?? 0;
+    if (seq >= at) { at = seq; top = dialog; }
+  }
+  return top;
+}
+
+function placeCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack) return;
+  const host = topOpenDialog() || cornerStack.home;
+  if (host && stack.parentElement !== host) host.append(stack);
+}
+
+function bindCornerStack() {
+  const stack = $('#corner-stack');
+  if (!stack || cornerStack.home) return;
+  cornerStack.home = stack.parentElement;
+  for (const dialog of document.querySelectorAll('dialog')) cornerStack.order.set(dialog, 0);
+  // Only the open attribute matters, so the observer never runs on the message
+  // list: a render there is hundreds of mutations and none of them is a dialog.
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (!record.target.open) continue;
+      cornerStack.order.set(record.target, ++cornerStack.seq);
+    }
+    placeCornerStack();
+  }).observe(document.body, { attributes: true, attributeFilter: ['open'], subtree: true });
+  placeCornerStack();
 }
 
 // A message Telegram asked to be shown as a dialog. Nothing closes it on a
@@ -9054,8 +9113,12 @@ function peaksFromAudioBuffer(buffer, bars) {
   return out.map((value) => Math.round(Math.min(1, value / loudest) * 100));
 }
 
+// A note's envelope is read by fetching the note itself, which nobody clicked
+// for: the request says so, and the auto-download rules decide whether it
+// happens. With voice notes off, the waveform is the flat one the message
+// carried rather than a file pulled unasked.
 async function decodeVoicePeaks(peerKey, msgID) {
-  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}`);
+  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}&auto=1`);
   if (!response.ok) throw new Error('the note could not be read');
   const body = await response.json();
   const binary = atob(body.data || '');
@@ -9211,7 +9274,9 @@ function inlineImage(m, kind) {
 // A gif or a video sticker plays. It is fetched when it is near the viewport,
 // not on render, so a chat full of them does not pull every file at once.
 function animationHTML(m, label) {
-  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
+  // Fetched when it is near the viewport, not on render, and nobody clicked for
+  // it: the request says so and the auto-download rules decide.
+  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&auto=1`;
   // A video sticker is decoration and keeps the behaviour it has always had.
   // A gif is something people watch, so it gets controls; the row is only ever
   // drawn for a gif.
@@ -16160,6 +16225,9 @@ function selectSettingsTab(id, focus = false) {
   if (selected && $('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
+  // Leaving the Storage panel ends its visit: a read or a save that answers
+  // after the reader has gone cannot paint into it.
+  else invalidateAutoDownload();
   if (id === 'settings-tab-advanced') {
     void renderAdvancedSettings();
     if ($('#settings').open && !proxyCurrent(proxyView)) void loadProxy();
@@ -16500,6 +16568,148 @@ function ltrIsolate(text) {
   return '\u2066' + text + '\u2069';
 }
 
+// What arrives without being asked is a rule the person can read and change,
+// not a constant that decides for them, so the panel reads it from the core and
+// writes it back when they touch it. The sentence above the switches says what
+// does not arrive by itself - an unknown size, a kind not switched on - because
+// a rule nobody can read is still the app deciding.
+// One visit to the panel. A response - read or write - belongs to the visit
+// that asked for it, so a slow answer from a panel that has been closed, or
+// from an older save, cannot paint the current one.
+let autoDownloadVisit = null;
+// A pending whole-set write belongs to its account, not to one panel visit.
+// Reopening Storage waits for the previous visit's last accepted intent to
+// settle before reading a new baseline. Only outstanding work is retained.
+const autoDownloadWrites = new Map();
+function invalidateAutoDownload() { autoDownloadVisit = null; }
+function validAutoDownloadRules(rules) {
+  return !!rules && ['photos', 'videos', 'files', 'voice'].every(kind => typeof rules[kind] === 'boolean') &&
+    Number.isInteger(rules.limit_mb) && rules.limit_mb >= 1 && rules.limit_mb <= 2000;
+}
+
+async function renderAutoDownloadSettings(current) {
+  // Two switches, and only the two that change what the client does. Photos
+  // are fetched inline as previews and files are fetched when someone clicks
+  // one, so a switch for either would promise a control it does not have -
+  // #821 carries the photo half as its own work.
+  const boxes = {
+    videos: $('#auto-download-videos'),
+    voice: $('#auto-download-voice'),
+  };
+  if (!boxes.videos) return;
+  const visit = autoDownloadVisit = Symbol();
+  const scope = chatMenuScope();
+  const sameAccount = () => !!scope && scope === chatMenuScope() && !accountView.changing;
+  const mine = () => visit === autoDownloadVisit && sameAccount() && current() &&
+    $('#settings').open && !$('#settings-panel-storage').hidden;
+  const label = (selector, text) => {
+    const node = $(selector);
+    if (node) node.textContent = t(text);
+  };
+  label('#auto-download-title', 'Download on its own');
+  label('#auto-download-rule', 'Only what Telegram says the size of, and only under the size limit, arrives without a click. Photos and files always wait for a click. A file of unknown size waits. Thumbnails are never held back.');
+  label('#auto-download-videos-label', 'Videos');
+  label('#auto-download-voice-label', 'Voice notes');
+  label('#auto-download-limit-title', 'Size limit');
+  label('#auto-download-limit-hint', 'Nothing larger than this arrives on its own. A click always fetches what you asked for.');
+  label('#auto-download-limit-unit', 'MB');
+  const limit = $('#auto-download-limit');
+  const status = $('#auto-download-status');
+  // Nothing can be changed until the rules that are being changed are known.
+  // A control that is live before its value has arrived writes something the
+  // person never chose - the whole set, including the kinds this panel cannot
+  // see - so it stays disabled and unbound until a complete read lands.
+  const live = (on) => {
+    boxes.videos.disabled = !on;
+    boxes.voice.disabled = !on;
+    if (limit) limit.disabled = !on;
+    boxes.videos.onchange = on ? remember('videos', () => Boolean(boxes.videos.checked)) : null;
+    boxes.voice.onchange = on ? remember('voice', () => Boolean(boxes.voice.checked)) : null;
+    if (limit) limit.onchange = on ? remember('limit_mb', () => Number(limit.value) || 0) : null;
+  };
+  // The rules the core reported, kept whole: the kinds with no switch are
+  // written back as they arrived rather than as defaults this panel invented.
+  let storedRules = null;
+  // A field the person has changed is theirs until a save carrying it is
+  // accepted: a late answer from an earlier save cannot put the old value back
+  // under their cursor.
+  let intent = {};
+  const fill = (rules, force = false) => {
+    const known = rules || {};
+    storedRules = { ...(storedRules || {}), ...known };
+    for (const [kind, box] of Object.entries(boxes)) {
+      if (box && (force || !(kind in intent))) box.checked = Boolean(known[kind]);
+    }
+    // A number being typed is not replaced under the cursor.
+    if (limit && (force || !('limit_mb' in intent)) && document.activeElement !== limit) {
+      limit.value = String(Number(known.limit_mb) || 10);
+    }
+  };
+  let saveSeq = 0;
+  let pending = null;
+  // Each visit coalesces its own unsent choices. The account-wide promise
+  // includes the entire drain, even if its originating panel closes.
+  const drain = async () => {
+    while (pending && sameAccount()) {
+      const { next, seq } = pending;
+      pending = null;
+      try {
+        const saved = await api('/api/auto-download', { method: 'POST', body: JSON.stringify(next) });
+        if (!validAutoDownloadRules(saved)) throw new Error('invalid download rules');
+        if (mine() && seq === saveSeq) {
+          intent = {};
+          fill(saved);
+          if (status) status.textContent = t('Saved');
+        }
+      } catch {
+        if (mine() && seq === saveSeq && status) status.textContent = t('Could not save the download rules.');
+      }
+    }
+    // Never dispatch an unsent old-profile intent after account retirement.
+    pending = null;
+  };
+  const remember = (kind, value) => () => {
+    if (!mine() || !storedRules) return;
+    intent = { ...intent, [kind]: value() };
+    const seq = ++saveSeq;
+    const next = { ...storedRules, ...intent };
+    if (!validAutoDownloadRules(next)) {
+      if (status) status.textContent = t(next.limit_mb < 1 ? 'The size limit has to be at least 1 MB.' : 'That download setting is not valid.');
+      return;
+    }
+    if (status) status.textContent = '';
+    // Snapshot only explicit choices, not a number that is being typed later.
+    pending = { next, seq };
+    if (autoDownloadWrites.has(scope)) return;
+    const work = drain();
+    autoDownloadWrites.set(scope, work);
+    void work.finally(() => {
+      if (autoDownloadWrites.get(scope) === work) autoDownloadWrites.delete(scope);
+    });
+  };
+  live(false);
+  if (status) status.textContent = t('Loading the download rules…');
+  try {
+    // A previous visit can have sent a write that has not committed yet.
+    // Waiting before GET also preserves its queued explicit changes.
+    const predecessor = autoDownloadWrites.get(scope);
+    if (predecessor) await predecessor;
+    if (!mine()) return;
+    const rules = await api('/api/auto-download');
+    if (!mine()) return;
+    if (!validAutoDownloadRules(rules)) throw new Error('invalid download rules');
+    fill(rules, true);
+    if (status) status.textContent = '';
+    live(true);
+  } catch {
+    if (!mine()) return;
+    // Nothing was read, so nothing can be written: a save here would send the
+    // whole rule set from defaults this panel never saw.
+    if (status) status.textContent = t('The download rules could not be read, so nothing can be changed here until they load.');
+    live(false);
+  }
+}
+
 let storageRequest;
 async function renderStorageSettings() {
   const request = storageRequest = Symbol();
@@ -16525,6 +16735,7 @@ async function renderStorageSettings() {
   const mediaClear = $('#storage-media-clear');
   const mediaHint = $('#storage-media-hint');
   if (mediaHint) mediaHint.textContent = t('Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.');
+  void renderAutoDownloadSettings(current);
   if (media) media.textContent = t('Counting…');
   if (mediaClear) {
     mediaClear.disabled = true;
@@ -18822,6 +19033,56 @@ function vaultDisplayTitle(text) {
   return match[1].trim() + (match[3] || '');
 }
 
+// One button per quality. A channel that posts the same episode twice at the
+// same quality is one episode with two messages behind it, and two identical
+// buttons is the same defect as two identical rows: the person cannot tell
+// whether the second is a better copy or the same file again. The count is a
+// button too, because a count nobody can open is a number they have to trust
+// rather than a fact they can check.
+function vaultQualityCopies(variants) {
+  const byQuality = new Map();
+  for (const v of variants || []) {
+    const key = v.quality || '';
+    if (!byQuality.has(key)) byQuality.set(key, []);
+    byQuality.get(key).push(v);
+  }
+  return Array.from(byQuality.values());
+}
+
+function vaultEpisodeButtons(variants, episode, originalTitle, season, seriesKey) {
+  return vaultQualityCopies(variants).map((copies) => {
+    const v = copies[0];
+    // Each copy carries its own facts: a repost is usually the same file, but a
+    // second upload can be another size, and showing the first copy's numbers
+    // beside the second one's download button would be a wrong fact on a real
+    // action.
+    const button = (copy, extra, tag) => {
+      const size = Number(copy.size) > 0 ? bytes(Number(copy.size)) : '';
+      const { source, hdr } = vaultVariantMetadata(copy);
+      const facts = [copy.quality || t('Original quality'), source, hdr ? 'HDR' : '', size].filter(Boolean);
+      return `<button type="button" class="vault-ep${extra}" data-msg="${esc(copy.msg_id)}" data-file="${esc(copy.file_id || 0)}" data-size="${esc(copy.size || 0)}"
+            data-quality="${esc(copy.quality || '')}" data-title="${esc(originalTitle)}"
+            data-season-n="${Number(season.season)}" data-ep="${Number(copy.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(facts.join(', '))}">
+      <bdi class="vault-ep-quality">${esc(copy.quality || t('Original quality'))}</bdi>
+      ${source ? `<bdi dir="ltr" class="vault-ep-source">${esc(source)}</bdi>` : ''}
+      ${hdr ? '<bdi dir="ltr" class="vault-ep-hdr">HDR</bdi>' : ''}
+      ${size ? `<bdi dir="ltr" class="vault-ep-size">${esc(size)}</bdi>` : ''}
+      ${tag ? `<bdi class="vault-ep-copy-tag">${esc(tag)}</bdi>` : ''}
+    </button>`;
+    };
+    const main = button(v, '');
+    if (copies.length < 2) return main;
+    // The id names the series and the whole range, so two episodes of different
+    // series cannot end up controlling the same list.
+    const id = `vault-copies-${esc(String(seriesKey || season.season))}-${Number(season.season)}-${Number(v.episode)}-${Number(v.episode_end || 0)}-${esc((v.quality || 'q').replace(/[^a-z0-9]+/gi, ''))}`;
+    // Each copy says which one it is, so the list is a list of two things
+    // rather than the same thing printed twice.
+    const list = copies.slice(1).map((copy, at) => button(copy, ' vault-ep-copy', `${t('copy')} ${at + 2}`)).join('');
+    return `${main}<button type="button" class="vault-ep-copies" aria-expanded="false" aria-controls="${id}">${copies.length} ${esc(t('copies'))}</button>
+      <div class="vault-ep-copy-list" id="${id}" hidden>${list}</div>`;
+  }).join('');
+}
+
 function vaultEpisodeGroups(episodes) {
   const groups = new Map();
   for (const ep of episodes || []) {
@@ -18903,18 +19164,35 @@ async function vaultBulkPreview(button) {
     const episodes = Array.isArray(data.episodes) ? data.episodes : [];
     const saved = episodes.filter((e) => e.saved).length;
     const unavailable = episodes.filter((e) => e.unavailable).length;
+    // A row that is already here in part is queued again, but it costs only
+    // what is left, and saying so is the difference between a total the person
+    // can trust and one that counts the same bytes twice.
+    const partial = Number(data.partial) || episodes.filter((e) => e.partial).length;
+    // A row an earlier attempt left that cannot be trusted for this file is a
+    // state, not a cost: it is named, and its size stays out of the total
+    // because what the download can reuse is not known until it revalidates.
+    const conflicts = Number(data.conflicts) || episodes.filter((e) => e.conflict).length;
+    // An episode with two different files behind it is not queued by a season:
+    // which copy the person wants is theirs to pick in the list.
+    const choices = Number(data.choices) || episodes.filter((e) => e.choice).length;
     const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
     const facts = [
       `${Number(data.to_queue || 0)} ${t('to download')}`,
       Number(data.bytes || 0) > 0 ? bytes(Number(data.bytes)) : '',
       saved ? `${saved} ${t('already saved')}` : '',
+      partial ? `${partial} ${t('part done')}` : '',
+      conflicts ? `${conflicts} ${t('conflict')}` : '',
+      choices ? `${choices} ${t('to choose')}` : '',
       unavailable ? `${unavailable} ${t('not available')}` : '',
       missing ? `${t('Missing')}: ${missing}` : '',
     ].filter(Boolean);
     panel.replaceChildren();
     const line = document.createElement('p');
     line.className = 'vault-bulk-facts';
-    line.textContent = facts.join(' · ');
+    // The total for a part-done season is an estimate from the checkpoint on
+    // disk; the download revalidates it before reusing a byte, so it is
+    // labelled rather than presented as final.
+    line.textContent = facts.join(' · ') + (partial ? ' · ' + t('estimated from what is already here') : '');
     const confirm = document.createElement('button');
     confirm.type = 'button';
     confirm.className = 'ghost vault-bulk-confirm';
@@ -19023,19 +19301,7 @@ function renderVault(data, scannedPosts) {
               const episode = e.episode ? `E${Number(e.episode)}${e.episode_end > e.episode ? '–' + Number(e.episode_end) : ''}` : esc(t('Film'));
               return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
                 <bdi class="vault-episode-number">${episode}</bdi>
-                <div class="vault-variants">${variants.map((v) => {
-                  const size = Number(v.size) > 0 ? bytes(Number(v.size)) : '';
-                  const { source, hdr } = vaultVariantMetadata(v);
-                  const facts = [v.quality || t('Original quality'), source, hdr ? 'HDR' : '', size].filter(Boolean);
-                  return `<button type="button" class="vault-ep" data-msg="${esc(v.msg_id)}" data-file="${esc(v.file_id || 0)}" data-size="${esc(v.size || 0)}"
-                          data-quality="${esc(v.quality || '')}" data-title="${esc(originalTitle)}"
-                          data-season-n="${Number(season.season)}" data-ep="${Number(v.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(facts.join(', '))}">
-                    <bdi class="vault-ep-quality">${esc(v.quality || t('Original quality'))}</bdi>
-                    ${source ? `<bdi dir="ltr" class="vault-ep-source">${esc(source)}</bdi>` : ''}
-                    ${hdr ? '<bdi dir="ltr" class="vault-ep-hdr">HDR</bdi>' : ''}
-                    ${size ? `<bdi dir="ltr" class="vault-ep-size">${esc(size)}</bdi>` : ''}
-                  </button>`;
-                }).join('')}</div>
+                <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
               </div>`;
             }).join('')}
             ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}
@@ -21786,6 +22052,17 @@ function bindApp() {
     vaultBody.addEventListener('click', (ev) => {
       const lookup = ev.target.closest('.vault-tmdb-open');
       if (lookup) { showTMDBLookup(lookup); return; }
+      // The copies behind a quality open where they are: a count that cannot
+      // be opened is a number to trust, not a fact to check.
+      const copies = ev.target.closest('.vault-ep-copies');
+      if (copies) {
+        ev.preventDefault();
+        const list = copies.getAttribute('aria-controls') ? document.getElementById(copies.getAttribute('aria-controls')) : null;
+        const open = copies.getAttribute('aria-expanded') === 'true';
+        copies.setAttribute('aria-expanded', String(!open));
+        if (list) list.hidden = open;
+        return;
+      }
       // A whole season: price it first, queue it only on the second press.
       const bulk = ev.target.closest('.vault-bulk');
       if (bulk) {
@@ -22560,7 +22837,9 @@ function bindApp() {
     closeOverlays();
   });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
-  $('#settings-close').addEventListener('click', closeOverlays);
+  $('#settings-close').addEventListener('click', () => { invalidateAutoDownload(); closeOverlays(); });
+  // The dialog can also close from Escape or a backdrop click.
+  $('#settings').addEventListener('close', () => invalidateAutoDownload());
   bindSettingsTabs();
   $('#download-always-ask').addEventListener('change', event => setDownloadPreference('ask', event.target.checked));
   $('#download-choose-folder').addEventListener('click', () => setDownloadPreference('choose'));
@@ -23343,6 +23622,7 @@ function showBootSupportUnavailable() {
 
 async function boot() {
   bindTitlebar();
+  bindCornerStack();
   const retry = $('#boot-retry');
   if (retry) retry.addEventListener('click', () => location.reload());
   const diag = $('#boot-diagnostics');

@@ -176,6 +176,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/client-identity", s.handleClientIdentityGet)
 	s.mux.HandleFunc("POST /api/client-identity", s.handleClientIdentitySet)
 	s.mux.HandleFunc("GET /api/effects", s.handleEffects)
+	s.mux.HandleFunc("GET /api/auto-download", s.handleAutoDownloadGet)
+	s.mux.HandleFunc("POST /api/auto-download", s.handleAutoDownloadSet)
 	s.mux.HandleFunc("GET /api/proxy", s.handleProxyGet)
 	s.mux.HandleFunc("POST /api/proxy", s.handleProxySet)
 	s.mux.HandleFunc("POST /api/proxy/test", s.handleProxyTest)
@@ -1770,7 +1772,8 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	defer s.mgr.AcquireMedia()()
-	path, mime, err := s.mgr.MediaFile(ctx, peer, id, thumb)
+	auto := r.URL.Query().Get("auto") == "1"
+	path, mime, err := mediaFor(s.mgr, ctx, peer, id, thumb, "", auto)
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
@@ -1778,6 +1781,18 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeFile(w, r, path)
+}
+
+// mediaFor asks for one attachment, and says whether the request was one nobody
+// made: the auto-download rules only ever refuse the automatic ones.
+func mediaFor(mgr *tg.Manager, ctx context.Context, peer string, id int, thumb bool, rev string, auto bool) (string, string, error) {
+	if auto {
+		return mgr.MediaFileAuto(ctx, peer, id, thumb, rev)
+	}
+	if rev != "" {
+		return mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
+	}
+	return mgr.MediaFile(ctx, peer, id, thumb)
 }
 
 func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
@@ -1808,7 +1823,8 @@ func (s *Server) handleMediaBase64(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	defer s.mgr.AcquireMedia()()
-	path, mime, err := s.mgr.MediaFileRevision(ctx, peer, id, thumb, rev)
+	auto := r.URL.Query().Get("auto") == "1"
+	path, mime, err := mediaFor(s.mgr, ctx, peer, id, thumb, rev, auto)
 	if err != nil {
 		diag.LogError(fmt.Sprintf("uno: media for %s/%d failed", peer, id), err)
 		fail(w, http.StatusNotFound, err)
@@ -2287,6 +2303,28 @@ func (s *Server) handleEffects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"effects": effects})
+}
+
+// handleAutoDownloadGet reports what Uno fetches without being asked.
+func (s *Server) handleAutoDownloadGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.AutoDownload())
+}
+
+func (s *Server) handleAutoDownloadSet(w http.ResponseWriter, r *http.Request) {
+	var req tg.AutoDownloadRules
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.mgr.SetAutoDownload(req); err != nil {
+		if errors.Is(err, tg.ErrAutoDownloadInvalid) {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.mgr.AutoDownload())
 }
 
 // handleProxyGet reports the stored proxy. The page is served over the core's

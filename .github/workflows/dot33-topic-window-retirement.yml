@@ -1,0 +1,25 @@
+name: Dot33 topic window retirement (synthetic RPC)
+on:
+  push:
+    branches: ['dot33/proof-topic-window-retirement-b5c70f92']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact parent test only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'b5c70f923593045da8a71e41c8e5c2b97d9bbe3a'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-topic-window-retirement.yml' internal/tg/dot33_topic_window_retirement_test.go | sort)
+          gofmt -w internal/tg/dot33_topic_window_retirement_test.go
+          go test -race -v ./internal/tg -run '^TestDot33TopicWindowRetirement$'

@@ -292,6 +292,9 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 		m.stickerMu.Unlock()
 		return out, nil
 	}
+	if m.stickerDetailApplied == nil {
+		m.stickerDetailApplied = make(map[int64]uint64, 4)
+	}
 	m.stickerDetailApplied[setID] = ticket
 	if m.stickers == nil {
 		m.stickers = make(map[int64]MediaInfo, len(resolved))

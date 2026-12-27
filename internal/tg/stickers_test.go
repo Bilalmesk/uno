@@ -730,3 +730,49 @@ func TestAChangedAccessHashDropsThePacksCachedDocuments(t *testing.T) {
 		t.Fatal("the old pack's document came back with the new pack's listing")
 	}
 }
+
+// The detail ticket is what stops an older answer replacing newer documents, so
+// the write that records it has to happen on every successful detail answer -
+// including the first one in a fresh process, where the map has never been made.
+// This pins the write itself: a map that was only read would leave it nil, and
+// the first successful load would panic the core.
+func TestASuccessfulDetailRecordsItsTicket(t *testing.T) {
+	const id int64 = 5361600000000000071
+	const setID int64 = 181
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 11, Title: "Cats", Count: 1},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 11, Title: "Cats", Count: 1},
+					Documents: []tg.DocumentClass{stickerDocument(id, "image/webp")},
+				}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	ctx := t.Context()
+	if _, err := m.StickerPacks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		t.Fatalf("the first successful detail answer failed: %v", err)
+	}
+	m.stickerMu.Lock()
+	written, ok := m.stickerDetailApplied[setID]
+	m.stickerMu.Unlock()
+	if !ok || written == 0 {
+		t.Fatal("a successful detail answer did not record its ticket for the pack")
+	}
+	if _, ok := m.stickerByID(id); !ok {
+		t.Fatal("a successful detail answer did not cache the pack's document")
+	}
+}

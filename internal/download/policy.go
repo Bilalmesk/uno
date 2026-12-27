@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 )
 
 // PreferencesFile is the file the shell keeps this device's download choice in.
@@ -80,19 +78,5 @@ func UsableFolder(path string) error {
 	if !info.IsDir() {
 		return ErrFolderUnavailable
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return ErrFolderUnavailable
-	}
-	// Windows paths come back from the picker in whatever case the person's disk
-	// shows, so the comparison there is case-insensitive; everywhere else a
-	// resolved path that differs is a link standing in for the folder.
-	same := resolved == path
-	if runtime.GOOS == "windows" {
-		same = strings.EqualFold(resolved, path)
-	}
-	if !same {
-		return ErrFolderUnavailable
-	}
-	return nil
+	return usableNative(path)
 }

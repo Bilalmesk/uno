@@ -1,0 +1,24 @@
+name: Independent confirmed Vault media kind verification
+on:
+  push:
+    branches: [proof/dot33-vault-kind-531b4f53]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          test "$(git rev-parse HEAD^)" = '531b4f53d5d5f8ab9c4f42e5e171aed5cad031c7'
+          git diff --stat HEAD^ HEAD
+          gofmt -w internal/server/vault_title_kind_independent_test.go internal/store/vault_title_kind_legacy_independent_test.go
+          go test -race ./internal/server -run TestVaultTitleKindRematchIndependent -count=1 -v
+          go test -race ./internal/store -run 'TestVaultTitleKindLegacyMigrationIndependent|TestVaultConfirmedKindUnaffectedByGuessIndependent' -count=1 -v

@@ -246,7 +246,10 @@ ON CONFLICT(series_key) DO UPDATE SET
     WHEN vault_matches.tmdb_id = excluded.tmdb_id AND vault_matches.imdb_id = excluded.imdb_id
          AND vault_matches.media_kind = excluded.media_kind THEN vault_matches.local_title
     ELSE '' END,
-  media_kind = excluded.media_kind,
+  -- The kind is part of the identity too: a guess that decides this is a series
+  -- must not relabel a person's confirmed film, and the Arabic name above is
+  -- kept or dropped by the same comparison.
+  media_kind = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.media_kind ELSE excluded.media_kind END,
   year       = CASE WHEN vault_matches.confirmed = 1 AND excluded.confirmed = 0 THEN vault_matches.year ELSE excluded.year END,
   confirmed  = MAX(vault_matches.confirmed, excluded.confirmed),
   updated_at = excluded.updated_at`,

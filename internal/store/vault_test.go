@@ -62,6 +62,36 @@ func TestAConfirmedMatchIsNeverOverwrittenByAGuess(t *testing.T) {
 	}
 }
 
+// The kind is part of what was confirmed. A guess that decides a film is a
+// series must not relabel it, and a real confirmation afterwards still does.
+func TestAConfirmedKindIsNeverRelabelledByAGuess(t *testing.T) {
+	st := openTest(t)
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 100, Title: "DUMMY Film", MediaKind: "movie", LocalTitle: "اسم فيلم", Confirmed: true}); err != nil {
+		t.Fatalf("set confirmed film: %v", err)
+	}
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 999, Title: "DUMMY Series", MediaKind: "tv"}); err != nil {
+		t.Fatalf("set guess: %v", err)
+	}
+	got, ok, _ := st.MatchOf("the-sniffer")
+	if !ok {
+		t.Fatal("the match disappeared")
+	}
+	if got.MediaKind != "movie" || got.TMDbID != 100 || got.Title != "DUMMY Film" {
+		t.Fatalf("the guess relabelled the confirmed film: %+v", got)
+	}
+	if got.LocalTitle != "اسم فيلم" {
+		t.Fatalf("the confirmed name was dropped by a guess: %+v", got)
+	}
+	// An explicit confirmation of a series does replace it, kind included.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 200, Title: "DUMMY Series", MediaKind: "tv", Confirmed: true}); err != nil {
+		t.Fatalf("re-confirm: %v", err)
+	}
+	got, _, _ = st.MatchOf("the-sniffer")
+	if got.MediaKind != "tv" || got.TMDbID != 200 {
+		t.Fatalf("a real confirmation did not replace the kind: %+v", got)
+	}
+}
+
 // The holes in a season are what a person wants to see: "episode 5 is missing",
 // not just a list of what exists.
 func TestMissingEpisodesFindsTheHoles(t *testing.T) {

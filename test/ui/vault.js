@@ -114,6 +114,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     JSON.stringify(sniffer));
   check('a series with no subtitle says nothing about subtitles',
     dune && !dune.count && dune.marked.length === 0, JSON.stringify(dune));
+  // The count is the episodes the Vault holds, not the files that mention one:
+  // the fixture has a subtitle for an episode that was never posted.
+  check('a subtitle for an episode the Vault does not hold is not counted',
+    /1 episodes with a subtitle/.test(sniffer.count), JSON.stringify(sniffer.count));
+  // Two Arabic files for one episode are one language, said once.
+  check('a language is named once however many files carry it',
+    sniffer.marked[0].chip === 'ar, en', JSON.stringify(sniffer.marked[0].chip));
 
   const requests = () => page.evaluate(() => window.vaultFixtureRequests.slice());
   const beforePreview = await requests();

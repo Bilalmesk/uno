@@ -807,6 +807,15 @@ VAULT = {
         {"peer_key": "user:1", "msg_id": 903, "series_key": "the-sniffer", "title": "The Sniffer",
          "season": 1, "episode": 2, "episode_end": 0, "language": "en",
          "name": "The.Sniffer.S01E02.en.srt", "size": 1300, "file_id": 7702},
+        # A second Arabic file for the same episode: one language, said once.
+        {"peer_key": "user:1", "msg_id": 904, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 2, "episode_end": 0, "language": "ar",
+         "name": "The.Sniffer.S01E02.arabic.ass", "size": 1400, "file_id": 7703},
+        # A subtitle for an episode the Vault does not hold: it is not an episode
+        # with a subtitle, and counting it would promise a file nobody can watch.
+        {"peer_key": "user:1", "msg_id": 905, "series_key": "the-sniffer", "title": "The Sniffer",
+         "season": 1, "episode": 9, "episode_end": 0, "language": "ar",
+         "name": "The.Sniffer.S01E09.ar.srt", "size": 1500, "file_id": 7704},
     ],
     "series": [
         {"key": "the-sniffer", "title": "The Sniffer", "year": 2013, "seasons": [

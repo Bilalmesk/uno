@@ -19271,15 +19271,43 @@ function renderVault(data, scannedPosts) {
   // Which episodes carry a subtitle file, and how many per series. The page says
   // nothing when there are none: an empty "0 episodes have a subtitle" is a
   // number about a scan that has not looked, not about the channel.
-  const subtitles = new Map();
-  const subtitledSeries = new Map();
-  for (const sub of (data && data.subtitles) || []) {
-    const episodeKey = `${sub.series_key}|${Number(sub.season)}|${Number(sub.episode)}|${Number(sub.episode_end || 0)}`;
-    if (!subtitles.has(episodeKey)) {
-      subtitles.set(episodeKey, []);
-      subtitledSeries.set(sub.series_key, (subtitledSeries.get(sub.series_key) || 0) + 1);
+  const subtitleRows = (data && data.subtitles) || [];
+  // A subtitle covers an episode, and one episode can be covered by several
+  // files: the languages are one list per episode, in one order, with no
+  // language said twice because two files claim it.
+  const languagesFor = (key, season, episode, end) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    const langs = [];
+    for (const sub of subtitleRows) {
+      if (sub.series_key !== key || Number(sub.season) !== Number(season)) continue;
+      const at = Number(sub.episode) || 0;
+      if (at < from || at > to) continue;
+      const code = String(sub.language || '');
+      if (code && !langs.includes(code)) langs.push(code);
     }
-    subtitles.get(episodeKey).push(sub);
+    return langs;
+  };
+  const hasSubtitle = (key, season, episode, end) => subtitleRows.some((sub) => {
+    if (sub.series_key !== key || Number(sub.season) !== Number(season)) return false;
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    const at = Number(sub.episode) || 0;
+    return at >= from && at <= to;
+  });
+  // The number beside a series counts the episodes it actually holds: a
+  // subtitle whose video is not in the Vault is not an episode with a subtitle,
+  // and counting it would promise a file nobody can watch.
+  const subtitledSeries = new Map();
+  for (const entry of series) {
+    let n = 0;
+    for (const season of entry.seasons || []) {
+      for (const variants of vaultEpisodeGroups(season.episodes)) {
+        const e = variants[0];
+        if (hasSubtitle(entry.key, season.season, e.episode, e.episode_end)) n += 1;
+      }
+    }
+    if (n > 0) subtitledSeries.set(entry.key, n);
   }
   // A pause is not an error and not a finished scan: say it paused, keep the
   // rows that were saved, and leave Resume as the only way on. No retry is
@@ -19313,13 +19341,12 @@ function renderVault(data, scannedPosts) {
             ${Array.from(vaultEpisodeGroups(season.episodes), (variants) => {
               const e = variants[0];
               const episode = e.episode ? `E${Number(e.episode)}${e.episode_end > e.episode ? '–' + Number(e.episode_end) : ''}` : esc(t('Film'));
-              const langs = (subtitles.get(`${s.key}|${Number(season.season)}|${Number(e.episode)}|${Number(e.episode_end || 0)}`) || [])
-                .map((sub) => sub.language).filter(Boolean);
+              const langs = languagesFor(s.key, season.season, e.episode, e.episode_end);
               return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
                 <bdi class="vault-episode-number">${episode}</bdi>
                 <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
-                ${subtitles.has(`${s.key}|${Number(season.season)}|${Number(e.episode)}|${Number(e.episode_end || 0)}`)
-                  ? `<span class="vault-sub" title="${esc(t('Subtitle'))}">${esc(t('Subtitle'))}${langs.length ? ` · ${esc(langs.join(', '))}` : ''}</span>` : ''}
+                ${hasSubtitle(s.key, season.season, e.episode, e.episode_end)
+                  ? `<span class="vault-sub" title="${esc(langs.length ? langs.join(', ') : t('Subtitle'))}">${esc(langs.length ? langs.join(', ') : t('Subtitle'))}</span>` : ''}
               </div>`;
             }).join('')}
             ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}

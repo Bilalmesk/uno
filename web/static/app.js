@@ -3489,12 +3489,19 @@ function renderSelection() {
   const status = t('{count} selected').replace('{count}', new Intl.NumberFormat(dateLocale()).format(count));
   if ($('#sel-count').textContent !== status) $('#sel-count').textContent = status;
   const disabled = !count || state.selection === selectionBusy;
+  // Selection stays available while a topic is read, because copying and
+  // forwarding read; deleting writes, so the two Delete choices are not offered
+  // there at all rather than shown and refused.
+  const readOnly = topicReadOnly();
   const deletes = $('#sel-delete');
   const summary = $('summary', deletes);
-  if (disabled && deletes.open) deletes.open = false;
-  summary.setAttribute('aria-disabled', String(disabled));
-  summary.tabIndex = disabled ? -1 : 0;
-  $$('button:not([data-sel="cancel"])', bar).forEach(button => { button.disabled = disabled; });
+  if ((disabled || readOnly) && deletes.open) deletes.open = false;
+  deletes.hidden = readOnly;
+  summary.setAttribute('aria-disabled', String(disabled || readOnly));
+  summary.tabIndex = disabled || readOnly ? -1 : 0;
+  $$('button:not([data-sel="cancel"])', bar).forEach(button => {
+    button.disabled = disabled || (readOnly && button.closest('#sel-delete') !== null);
+  });
   $$('#messages .msg').forEach(syncSelectionRow);
 }
 
@@ -23675,6 +23682,9 @@ function bindApp() {
       return;
     }
     if (act !== 'delete-all' && act !== 'delete-me') return;
+    // The bar hides these in a topic view; the entry that mutates refuses too, so
+    // a stale bar or a keyboard path cannot delete out of a read-only topic.
+    if (topicReadOnly()) return;
     const everyone = act === 'delete-all';
     const question = t(everyone ? 'Delete {count} message(s) for everyone?' : 'Delete {count} message(s) for you?')
       .replace('{count}', new Intl.NumberFormat(dateLocale()).format(ids.length));

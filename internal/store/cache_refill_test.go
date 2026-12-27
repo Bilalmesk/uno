@@ -140,3 +140,43 @@ func TestRefillOlderThanTheRemovalRecordIsRejected(t *testing.T) {
 		t.Fatalf("a page inside the record was rejected: ok=%v err=%v", ok, err)
 	}
 }
+
+// A caller that builds its own page from the answer has to know which rows the
+// store admitted: the guarded writer skips a row removed since the page started,
+// and that row must not come back as part of the page.
+func TestRefillWriterSaysWhetherItAdmittedTheRow(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "admitted.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	epoch := st.CollectRefillEpoch()
+	if err := st.UpsertMessage(Message{PeerKey: "user:9", MsgID: 2, Text: "timed out", AutoDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteCommonMessages([]int{2}); err != nil {
+		t.Fatal(err)
+	}
+	var admitted, refused bool
+	ok, err := st.ApplyRefillIfCurrentAdmitted(epoch, func(write func(Message) (bool, error)) error {
+		var err error
+		admitted, err = write(Message{PeerKey: "user:9", MsgID: 4, Text: "ordinary page row"})
+		if err != nil {
+			return err
+		}
+		refused, err = write(Message{PeerKey: "user:9", MsgID: 2, Text: "resurrected", AutoDelete: true})
+		return err
+	})
+	if !ok || err != nil {
+		t.Fatalf("page ok=%v err=%v", ok, err)
+	}
+	if !admitted {
+		t.Fatal("a row the store wrote was reported as refused")
+	}
+	if refused {
+		t.Fatal("a row removed since the page started was reported as written")
+	}
+	if _, err := st.GetMessage("user:9", 2); err == nil {
+		t.Fatal("the refused row reached the store")
+	}
+}

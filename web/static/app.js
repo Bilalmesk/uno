@@ -64,6 +64,19 @@ const state = {
   // about the chat and not a missing answer: without this bit the unread
   // divider could not be drawn for the one chat where everything is unread.
   readInboxKnown: false,
+  // The forum topic the open chat is scoped to, and the chat it belongs to: the
+  // store keys messages by peer, so a topic that outlived its chat would name a
+  // root from another forum.
+  topic: 0,
+  topicPeer: null,
+  // The topic each forum was last read in, so coming back to a forum comes back
+  // to the conversation it was left in instead of the whole chat.
+  topicsByPeer: new Map(),
+  // The forum's topic list for the open chat window, asked for once per window.
+  topicList: { peer: null, load: -1, list: null, asked: false, error: '' },
+  topicGen: 0,
+  // Which account the chosen topics belong to, so a session change retires them.
+  topicAccount: null,
   folder: 'all',
   chatFocus: null,
   // peer key -> transient typing label and expiry for this session.
@@ -485,6 +498,11 @@ const AR = {
   'Multiple answers': 'إجابات متعددة', 'Display only': 'للعرض فقط',
   'Partial results': 'نتائج جزئية', 'Public': 'علني', 'Anonymous': 'مجهول',
   'Closed': 'مغلق', 'Forum messages': 'رسائل المنتدى', 'votes': 'أصوات', '1 vote': 'صوت واحد',
+  'Choose a topic': 'اختر موضوعًا', 'Forum topics': 'مواضيع المنتدى', 'All topics': 'كل المواضيع',
+  'No topics yet': 'لا توجد مواضيع بعد', 'Topic': 'الموضوع',
+  'Topics could not be read': 'تعذّر قراءة المواضيع',
+  'Reading a topic is read-only for now': 'قراءة الموضوع للعرض فقط في الوقت الحالي',
+  'Choose All topics to write here': 'اختر كل المواضيع للكتابة هنا',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -2057,6 +2075,10 @@ async function retryLogoutCleanup() {
 }
 
 function renderLogin(status) {
+  // A sign-in that reuses the same numeric account id is still a new session, so
+  // the chosen topic is retired here, where every non-ready status is drawn,
+  // rather than in a render that may never run while the app is signed out.
+  if (status?.state !== 'ready') retireChosenTopics();
   if (emojiCurrent && !emojiCurrent()) closeEmoji();
   const login = $('#login');
   const app = $('#app');
@@ -3316,6 +3338,7 @@ function replaceReaction(list, emoji, docID, on) {
 }
 
 async function toggleReaction(msgID, emoji, chosen, docID = '') {
+  if (topicReadOnly()) return;
   const peer = state.active;
   const current = textSendView(peer);
   const m = state.messages.find(x => x.msg_id === msgID && x.peer_key === peer);
@@ -3374,7 +3397,7 @@ async function toggleReaction(msgID, emoji, chosen, docID = '') {
 }
 
 function openReactionPicker(msgID) {
-  if (isDeletedPeer(peerOf(state.active))) return;
+  if (isDeletedPeer(peerOf(state.active)) || topicReadOnly()) return;
   const existing = $('#react-picker');
   if (existing) existing.remove();
   const row = $(`.msg[data-id="${msgID}"]`);
@@ -3466,12 +3489,19 @@ function renderSelection() {
   const status = t('{count} selected').replace('{count}', new Intl.NumberFormat(dateLocale()).format(count));
   if ($('#sel-count').textContent !== status) $('#sel-count').textContent = status;
   const disabled = !count || state.selection === selectionBusy;
+  // Selection stays available while a topic is read, because copying and
+  // forwarding read; deleting writes, so the two Delete choices are not offered
+  // there at all rather than shown and refused.
+  const readOnly = topicReadOnly();
   const deletes = $('#sel-delete');
   const summary = $('summary', deletes);
-  if (disabled && deletes.open) deletes.open = false;
-  summary.setAttribute('aria-disabled', String(disabled));
-  summary.tabIndex = disabled ? -1 : 0;
-  $$('button:not([data-sel="cancel"])', bar).forEach(button => { button.disabled = disabled; });
+  if ((disabled || readOnly) && deletes.open) deletes.open = false;
+  deletes.hidden = readOnly;
+  summary.setAttribute('aria-disabled', String(disabled || readOnly));
+  summary.tabIndex = disabled || readOnly ? -1 : 0;
+  $$('button:not([data-sel="cancel"])', bar).forEach(button => {
+    button.disabled = disabled || (readOnly && button.closest('#sel-delete') !== null);
+  });
   $$('#messages .msg').forEach(syncSelectionRow);
 }
 
@@ -4983,6 +5013,14 @@ function messageMenuActions(row, message) {
   const peer = peerOf(message.peer_key);
   if (message.out === true) actions.push(isStandInID(message.msg_id) ? 'delete_here' : 'delete');
   else if (peer?.kind !== 'channel') actions.push('delete_me');
+  // Reading a topic offers what reads and what exports, and nothing that writes
+  // back to the chat: the entries above refuse too, and this keeps the menu from
+  // offering a control the app will decline to use.
+  if (topicReadOnly()) {
+    const reads = ['forward', 'shot', 'save_media', 'copy_text', 'copy_image', 'copy_link',
+      'details', 'select', 'hide', 'unhide'];
+    return actions.filter((action) => reads.includes(action));
+  }
   return actions;
 }
 
@@ -5058,10 +5096,225 @@ async function askForPins() {
   renderPinnedBar();
 }
 
-// This window uses peer-wide history, not a confirmed topic root. Label the
-// view without inferring General or Closed from the topic list. No topic
-// request is needed until a reader can actually choose a scoped history.
+// A forum's topics are separate conversations, and the store keys messages by
+// peer: the window can only show one of them at a time, and the bar is where
+// the reader says which. The topic comes back with the chat it was left in, so
+// a forum reopens where it was left. No topic is a real state, and the bar says
+// so rather than naming one it cannot verify.
+function topicForPeer(peerKey, override) {
+  if (Number.isSafeInteger(override) && override >= 0) return override;
+  return state.topicsByPeer.get(peerKey) || 0;
+}
+
+// topicFromList is the row the bar draws for a topic: only the list the reader
+// is looking at can name one, and a topic that is not in it has no title here.
+function topicFromList(peerKey, id) {
+  const list = state.topicList;
+  if (!id || list.peer !== peerKey || list.load !== state.chatLoad || !Array.isArray(list.list)) return null;
+  return list.list.find((topic) => topic.id === id) || null;
+}
+
+let topicBarWired = false;
+
+function closeTopicMenu(restore = false) {
+  const menu = $('#topic-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  menu.replaceChildren();
+  $('#topic-bar-open')?.setAttribute('aria-expanded', 'false');
+  if (restore) $('#topic-bar-open')?.focus({ preventScroll: true });
+}
+
+const topicMenuIcons = {
+  all: '<path d="M4 5h16v10H9l-5 4z"/>',
+  topic: '<path d="M5 6h14"/><path d="M5 11h14"/><path d="M5 16h9"/>',
+};
+
+function showTopicMenu() {
+  const menu = $('#topic-menu');
+  const open = $('#topic-bar-open');
+  const peerKey = state.active;
+  if (!menu || !open || !peerKey) return;
+  const list = state.topicList.peer === peerKey && state.topicList.load === state.chatLoad ? state.topicList : null;
+  const topics = Array.isArray(list?.list) ? list.list : [];
+  const chosen = topicForPeer(peerKey);
+  const items = [menuItemMarkup('data-topic-id', '0', t('All topics'), topicMenuIcons.all)];
+  if (!topics.length) {
+    // Only a list that came back can say it has no topics: a menu opened while
+    // the list is still on its way says nothing rather than "none".
+    const empty = list?.asked ? t(list.error ? 'Topics could not be read' : 'No topics yet') : '';
+    if (empty) items.push(`<p class="topic-menu-empty" role="presentation">${esc(empty)}</p>`);
+  }
+  for (const topic of topics) {
+    const label = topic.unread > 0 ? `${topic.title} (${topic.unread})` : topic.title;
+    items.push(menuItemMarkup('data-topic-id', String(topic.id),
+      topic.closed ? `${label} · ${t('Closed')}` : label, topicMenuIcons.topic));
+  }
+  menu.innerHTML = items.join('');
+  for (const item of menu.querySelectorAll('[data-topic-id]')) {
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', String(Number(item.dataset.topicId) === chosen));
+    if (Number(item.dataset.topicId) === chosen) item.dataset.current = '1';
+  }
+  menu.setAttribute('aria-label', t('Forum topics'));
+  menu.hidden = false;
+  open.setAttribute('aria-expanded', 'true');
+  placePopupMenu(menu, null, open.getBoundingClientRect());
+  const current = menu.querySelector('[data-current="1"]') || menu.querySelector('[role="menuitemradio"]');
+  current?.focus({ preventScroll: true });
+}
+
+function wireTopicBar() {
+  if (topicBarWired) return;
+  const open = $('#topic-bar-open');
+  const menu = $('#topic-menu');
+  if (!open || !menu) return;
+  topicBarWired = true;
+  open.addEventListener('click', () => {
+    if (!menu.hidden) { closeTopicMenu(true); return; }
+    showTopicMenu();
+  });
+  menu.addEventListener('click', (event) => {
+    if (!event.isTrusted) return;
+    const item = event.target.closest('[data-topic-id]');
+    if (!item) return;
+    const id = Number(item.dataset.topicId) || 0;
+    closeTopicMenu(true);
+    void switchTopic(id);
+  });
+  bindPopupMenuKeys(menu, () => closeTopicMenu(true));
+  document.addEventListener('pointerdown', (event) => {
+    if (menu.hidden) return;
+    if (event.target.closest?.('#topic-menu') || event.target.closest?.('#topic-bar-open')) return;
+    closeTopicMenu();
+  }, true);
+}
+
+// switchTopic is a new conversation, not a scroll position: the window is read
+// again for that topic root and opens on its newest message. It does not claim a
+// first unread. The topic's count is a number the list gives us, but where its
+// first unread sits needs a read floor for the topic, and this client has only
+// the forum's - the chat's marker. Guessing it from the count puts a divider on
+// a message that is not the first one missed, which is worse than no divider at
+// all, so the landing waits for that floor.
+async function switchTopic(id) {
+  const key = state.active;
+  if (!key) return;
+  // The chooser does not offer General, and a selection that arrives anyway -
+  // a stale menu, a script - is refused rather than opening a view the core
+  // will not answer for.
+  if (id === 1) return;
+  if (id > 0) state.topicsByPeer.set(key, id);
+  else state.topicsByPeer.delete(key);
+  await openPeer(key, 0, null, { topic: id });
+}
+
+// A topic's history is read-only for now. The send path has no topic identity:
+// the composer would post the text to the forum's own thread while the reader is
+// looking at a topic, which is the one thing worse than not being able to write
+// there. The draft stays in the field, so choosing All topics gives it back.
+// A chosen topic is read-only, and the guard belongs at the entries that
+// actually mutate rather than on the composer alone: a retry, an attachment
+// menu item or a read receipt never goes through the composer, and each of them
+// would write to the forum's own thread while the reader is looking at a topic.
+// A chosen topic belongs to one session, not to a numeric account id: a sign-in
+// that reuses the same self id is still a new session, and a root remembered
+// from the last one would be asked for again on the first forum opened.
+function retireChosenTopics() {
+  if (!state.topicsByPeer.size && !state.topic && !state.topicList.asked) return;
+  state.topicsByPeer.clear();
+  state.topicList = { peer: null, load: -1, list: null, asked: false, error: '' };
+  state.topic = 0;
+  state.topicPeer = null;
+}
+
+// Membership is decided here and nowhere else in the renderer. The read window
+// gets its rows from the core, which decides the same four cases in
+// internal/tg's topicMemberOf; the live path has to agree with it, and four
+// separate predicates is how the two came to disagree. A message is in a topic
+// when its header carried the forum flag and it either names the topic root as
+// its top id or is a direct reply to that root. A non-forum reply whose numbers
+// happen to match, and a headerless message, are not members.
+function messageInTopic(msg, topic) {
+  if (!topic) return true;
+  if (!msg || msg.forum_topic !== 1) return false;
+  if (msg.reply_to_top === topic) return true;
+  return !msg.reply_to_top && msg.reply_to === topic;
+}
+
+function topicWriteBlocked(peer) {
+  if (state.topicPeer !== peer || state.topic <= 0) return false;
+  toast(t('Choose All topics to write here'));
+  return true;
+}
+
+function topicReadBlocked(peer) {
+  return state.topicPeer === peer && state.topic > 0;
+}
+
+// A selected topic is read-only in this slice, and that rule is asked here by
+// every entry that would write - not only by the composer, which a reaction, a
+// pin or an edit would otherwise step around.
+function topicReadOnly() {
+  return state.topicPeer === state.active && state.topic > 0;
+}
+
+function paintTopicReadOnly() {
+  const topic = state.topicPeer === state.active ? state.topic : 0;
+  const locked = topicReadOnly() ||
+    Boolean(channelJoinCurrent(channelJoin) && !channelJoin.joined);
+  const composer = $('#composer');
+  if (composer) {
+    composer.disabled = locked;
+    composer.placeholder = topic > 0 ? t('Reading a topic is read-only for now') : t('Write a message');
+  }
+  // The attachment menu is a write path of its own: leaving it open would let a
+  // file go to the forum's thread from a topic view.
+  const plus = $('#btn-plus');
+  if (plus) plus.disabled = locked;
+  // Send is the row's to decide from what is in the composer and what this build
+  // can record, so it is asked first and the lock is layered on top: unlocking a
+  // chat must not make an empty composer look ready to send.
+  paintComposerControls();
+  const send = $('#btn-send');
+  if (send && locked) {
+    send.disabled = true;
+    send.setAttribute('aria-disabled', 'true');
+  }
+}
+
+// The topic list is read once per chat window, and only for a forum that is
+// actually on screen: a chat that is not a forum is not asked.
+async function askForTopics() {
+  const key = state.active, load = state.chatLoad;
+  if (!key || accountView.changing || state.status?.state !== 'ready') return;
+  if (!state.peers?.[key]?.forum) return;
+  const list = state.topicList;
+  if (list.peer === key && list.load === load && list.asked) return;
+  state.topicList = { peer: key, load, list: null, asked: true, error: '' };
+  const gen = ++state.topicGen;
+  try {
+    const answer = await api(`/api/topics?peer=${encodeURIComponent(key)}`);
+    if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
+    // General is not offered as a scoped selection. Its messages carry no header
+    // to prove, and the named-topic rule refuses them, so a menu entry for it
+    // would promise a view the reader is then refused. All topics stays.
+    const topics = Array.isArray(answer?.topics)
+      ? answer.topics.filter((topic) => Number.isSafeInteger(topic?.id) && topic.id > 1)
+      : [];
+    state.topicList = { peer: key, load, list: topics, asked: true, error: '' };
+  } catch (err) {
+    if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
+    // A list that could not be read leaves the bar with what it had: the window
+    // is still a real view of the chat, and the bar does not invent a topic to
+    // fill the menu with.
+    state.topicList = { peer: key, load, list: null, asked: true, error: String(err?.message || err || '') };
+  }
+  renderTopicBar();
+}
+
 function renderTopicBar() {
+  wireTopicBar();
   const bar = $('#topic-bar');
   if (!bar) return;
   const peerKey = state.active || '';
@@ -5073,8 +5326,31 @@ function renderTopicBar() {
   bar.hidden = !show;
   const name = $('#topic-bar-name');
   const note = $('#topic-bar-state');
-  if (name) name.textContent = show ? t('Forum messages') : '';
-  if (note) { note.textContent = ''; note.hidden = true; }
+  if (!show) {
+    // Signing out or re-authenticating ends the session the topic belonged to,
+    // even when the next one reports the same numeric id.
+    if (state.status?.state !== 'ready') retireChosenTopics();
+    if (name) name.textContent = '';
+    if (note) { note.textContent = ''; note.hidden = true; }
+    closeTopicMenu();
+    // An ordinary chat has no topic, so its composer, Send and Plus are the
+    // chat's own again: returning before this left them disabled after a topic.
+    paintTopicReadOnly();
+    return;
+  }
+  const chosen = topicFromList(peerKey, topicForPeer(peerKey));
+  if (name) name.textContent = chosen ? chosen.title : t('Forum messages');
+  const noteText = !chosen ? '' : chosen.closed ? t('Closed') : chosen.unread > 0 ? String(chosen.unread) : '';
+  if (note) { note.textContent = noteText; note.hidden = !noteText; }
+  paintTopicReadOnly();
+  const open = $('#topic-bar-open');
+  if (open) {
+    open.dataset.topic = String(chosen ? chosen.id : 0);
+    open.setAttribute('aria-label', chosen ? `${t('Topic')}: ${chosen.title}` : t('Choose a topic'));
+  }
+  if (state.topicList.peer !== peerKey || state.topicList.load !== state.chatLoad) {
+    void askForTopics();
+  }
 }
 
 function renderPinnedBar() {
@@ -5647,7 +5923,9 @@ function bindPopupMenuKeys(menu, close) {
       close(true);
       return;
     }
-    const items = $$('[role="menuitem"]', menu);
+    // The topic chooser marks its items as menuitemradio so a reader knows which
+    // topic is the current one; the roving focus has to see those too.
+    const items = $$('[role="menuitem"], [role="menuitemradio"]', menu);
     const index = items.indexOf(document.activeElement);
     let next;
     switch (event.key) {
@@ -11765,6 +12043,11 @@ function newMsgCtx() {
 // side at all, so it never gets one.
 function unreadBoundary(m, ctx) {
   if (!ctx.unreadEligible || m.peer_key !== state.active || telegramCursor(m.msg_id) <= state.readInbox) return false;
+  // A topic view has no read floor of its own: the marker this would use is the
+  // forum's, so a divider drawn from it points at a message that is not this
+  // topic's first unread. The topic's count stays in the bar; the line waits for
+  // the floor.
+  if (state.topicPeer === m.peer_key && state.topic > 0) return false;
   // Saved Messages is the account's own chat and has no unread side, and it is
   // recognised the same way the rest of the page recognises it: the self flag
   // or the account's own key, because a row for it can arrive without the flag.
@@ -12111,6 +12394,10 @@ function wireHistoryCursor(data, before = 0) {
 
 function historyPageURL(peer, before) {
   const params = new URLSearchParams({ peer, before: String(before), limit: '50' });
+  // An older page belongs to the conversation the reader is in: asking for it
+  // without the topic would walk the window into the rest of the forum.
+  const topic = topicForPeer(peer);
+  if (topic > 0) params.set('topic', String(topic));
   if (channelJoinCurrent(channelJoin) && channelJoin.peer === peer && !channelJoin.joined) {
     params.set('verify_access', '1');
   }
@@ -12486,10 +12773,30 @@ function jumpShouldShow() {
   return state.memTo < state.messages.length || !nearHistoryEnd(box);
 }
 
+// The bubble sits above whatever holds the bottom of the conversation: the
+// composer, or the notice that replaces it in a chat this account cannot post
+// in. Measuring it here keeps the control in one place in both states instead of
+// hiding it with the composer it used to live inside.
+// The bubble hangs off the top edge of whichever panel holds the bottom of the
+// conversation: the composer, or the notice that replaces it in a chat this
+// account cannot post in. Moving the row between those two parents keeps it
+// tracking the panel as it grows - a reply preview opening is the common case -
+// and it no longer disappears with the composer it used to live inside.
+function placeJumpRow() {
+  const row = $('.jump-row');
+  if (!row) return;
+  const composer = $('.composer');
+  const notice = $('#channel-join');
+  const shown = (el) => Boolean(el && !el.hidden && el.getClientRects().length);
+  const parent = shown(composer) ? composer : shown(notice) ? notice : composer;
+  if (parent && row.parentElement !== parent) parent.append(row);
+}
+
 function paintJumpVisibility() {
   const jump = $('#jump');
   if (!jump) return;
   jump.hidden = !jumpShouldShow();
+  placeJumpRow();
   paintJumpRow();
   if (!jump.hidden) paintJumpCount();
 }
@@ -12585,6 +12892,9 @@ function paintChannelFinalRead() {
 
 async function submitChannelFinalRead(view) {
   if (!view || !unreadJumpCurrent(view) || !$('#app').classList.contains('reading')) return;
+  // A topic view is read-only: a whole-chat read from it would clear the
+  // forum's other conversations as well.
+  if (topicReadBlocked(view.peer)) return;
   const receipt = view.finalRead;
   if (!receipt || receipt.status === 'pending') return;
   receipt.status = 'pending';
@@ -12690,7 +13000,7 @@ function scanVisibleUnread() {
     state.searchTarget = 0;
     const maxID = state.messages.reduce((top2, m) => m.peer_key === state.active &&
         Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top2, m.msg_id) : top2, 0);
-    if (maxID) {
+    if (maxID && !topicReadBlocked(state.active)) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: state.active, max_id: maxID }) }).catch(() => {});
     }
     return;
@@ -13089,9 +13399,22 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // entering the unread window again.
   const channelHistory = key.startsWith('channel:');
   const rowAtOpen = state.dialogs.find((d) => d.peer.key === key)?.dialog || {};
+  // The topic is resolved before anything below can ask about it: the unread
+  // landing and the window both depend on which conversation this is, and a
+  // forum's topics are separate conversations.
+  // A window opened around a specific message does not inherit the remembered
+  // topic: the id can be a search hit or a linked message from another
+  // conversation in the same forum, and asking for it inside this topic is how a
+  // sibling's message ends up out of scope or a jump lands on the wrong root.
+  const topic = Number.isSafeInteger(opts.topic) ? opts.topic
+    : around > 0 ? 0 : topicForPeer(key);
+  state.topic = topic;
+  state.topicPeer = key;
   const unreadAtOpen = rowAtOpen.unread > 0 || rowAtOpen.unread_mark;
   let unreadJump = null;
-  if (!around && !linked && !opts.latest) {
+  // A topic opens on its newest message. The chat's unread boundary is the
+  // forum's, not the topic's, so a topic open does not take that jump at all.
+  if (!around && !linked && !opts.latest && topic <= 0) {
     const floor = telegramCursor(rowAtOpen.read_inbox);
     const top = telegramCursor(rowAtOpen.top_message);
     if (top && floor < top && unreadAtOpen && (channelHistory || !unreadJumpFailed.has(key))) {
@@ -13220,6 +13543,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   let allowPreview = true;
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
+  if (topic > 0) params.set('topic', String(topic));
   let aroundID = around || (jumpView ? jumpView.post : 0);
   if (aroundID) params.set('around', String(aroundID));
   // A jump aims at a message that arrived while the chat was closed, so it is
@@ -13233,7 +13557,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     if (linkView.verifyAccess) params.set('verify_access', '1');
   }
   if (channelPreview && !around) params.set('verify_access', '1');
-  const preview = aroundID || channelPreview ? Promise.resolve() :
+  const preview = topic > 0 || aroundID || channelPreview ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       previewLength = data.messages.length;
@@ -13393,7 +13717,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // An unread jump leaves the chat unread: only the messages actually seen
     // on screen are consumed, by the visibility scanner, once they arrive.
     const preserveUnread = channelHistory && (opts.latest || unreadAtOpen || row?.dialog?.unread > 0 || row?.dialog?.unread_mark);
-    if (maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() && (row || !channelHistory)) {
+    if (maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() &&
+        !topicReadBlocked(key) && (row || !channelHistory)) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
       // A successful request is not proof the badge can be cleared: a
       // newer arrival may already be cached. Wait for scoped dialog_meta.
@@ -13659,6 +13984,10 @@ async function loadNewer() {
   if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView)) return;
   if (!state.active || !state.messages.length || state.loadingNewer) return;
   const key = state.active;
+  // The newer-page route cannot name a topic, and the core refuses it there
+  // rather than mixing the forum's conversations: a topic's newest messages
+  // come back when the topic is opened again.
+  if (topicForPeer(key) > 0) return;
   const row = state.dialogs.find((d) => d.peer.key === key);
   const top = telegramCursor(row?.dialog?.top_message);
   const newest = state.messages.reduce((max, m) => m.peer_key === key &&
@@ -14641,6 +14970,7 @@ async function retrySend(id) {
   const row = state.messages.find((m) => m.msg_id === id);
   if (!row?.failed) return;
   const peer = row.peer_key;
+  if (topicWriteBlocked(peer)) return;
   const current = textSendView(peer);
   if (!current) return;
   if (sendWaitBlocks(peer)) return;
@@ -18352,7 +18682,12 @@ function handleEvent(name, payload) {
           !Number.isSafeInteger(msg.msg_id) || msg.msg_id <= 0 || hiddenTimedService(msg)) break;
       if (name !== 'message' && msg.media_kind !== 'service') break;
       const edited = name === 'service_updated' || payload.edited === true;
-      if (msg.peer_key === state.active) {
+      // A topic view shows one conversation. A live message for another root is
+      // not this topic's, and appending it would put a sibling's text in the
+      // window - the core's own read drops the same rows.
+      const topicHere = state.topicPeer === state.active ? state.topic : 0;
+      const inThisTopic = messageInTopic(msg, topicHere);
+      if (msg.peer_key === state.active && inThisTopic) {
         state.pendingHistory?.push({ message: msg, edited });
         retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
@@ -18944,6 +19279,14 @@ async function enterApp() {
     state.folder = 'all';
     applyChatFolders(null);
     resetCustomEmojiCache();
+  }
+  // A chosen topic is a position in one account's forum. A different account -
+  // including a new session that reuses the same peer and root ids - starts with
+  // no topic chosen, or the next open would ask for a root from the session
+  // before it.
+  if (state.topicAccount !== account) {
+    state.topicAccount = account;
+    retireChosenTopics();
   }
   $('#boot').hidden = true;
   $('#login').hidden = true;
@@ -23339,6 +23682,9 @@ function bindApp() {
       return;
     }
     if (act !== 'delete-all' && act !== 'delete-me') return;
+    // The bar hides these in a topic view; the entry that mutates refuses too, so
+    // a stale bar or a keyboard path cannot delete out of a read-only topic.
+    if (topicReadOnly()) return;
     const everyone = act === 'delete-all';
     const question = t(everyone ? 'Delete {count} message(s) for everyone?' : 'Delete {count} message(s) for you?')
       .replace('{count}', new Intl.NumberFormat(dateLocale()).format(ids.length));

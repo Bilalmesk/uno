@@ -1,8 +1,10 @@
 const puppeteer = require('puppeteer-core');
 
-// Peer-wide forum history may contain several topics; label it honestly.
-// No topic-list request, General or Closed state is inferred. Preserve the
-// compact layout, ordinary chats and English/Arabic rendering.
+// A forum's topics are separate conversations, and the bar is where the reader
+// says which one the window shows. Until one is chosen the history is
+// peer-wide, and the bar says so instead of naming a topic it cannot verify:
+// no General or Closed state is inferred from the list. Preserve the compact
+// layout, ordinary chats and English/Arabic rendering.
 const TARGET = process.argv[2] || 'http://127.0.0.1:8971/#peer=channel:901';
 const results = [];
 function check(name, ok, detail) { results.push({ name, ok, detail: detail || '' }); }
@@ -48,7 +50,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('forum draws the neutral bar above its peer-wide history', forum.present && !forum.hidden, JSON.stringify(forum));
   check('forum label does not claim General or Closed', forum.name === 'Forum messages' && forum.note === '', JSON.stringify(forum));
   check('bar sits above messages and stays one line', forum.above && forum.oneLine, JSON.stringify(forum));
-  check('forum opens without requesting topic list', asks.length === 0, JSON.stringify(asks));
+  // The bar is also the chooser, so opening a forum reads its topic list once.
+  check('forum asks for its topic list once', asks.length === 1 && asks[0] === 'channel:901', JSON.stringify(asks));
 
   await page.evaluate(() => openPeer('user:1'));
   await sleep(500);
@@ -60,8 +63,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const again = await readBar();
   check('forum revisit retains neutral label', !again.hidden && again.name === 'Forum messages' && again.note === '', JSON.stringify(again));
 
-  // A refused/hidden/closed General lookup must not alter the label. Override
-  // the API only as an observation guard: the product should never call it.
+  // A list that cannot be read must not change the label or invent a topic:
+  // the window is still a real view of the chat, and the menu says the list is
+  // what failed rather than showing a forum with no topics.
   const noLookup = await page.evaluate(async () => {
     const orig = api;
     let called = 0;
@@ -80,7 +84,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return {called, hidden: bar.hidden, name: document.querySelector('#topic-bar-name').textContent};
     } finally { api = orig; }
   });
-  check('refused list is not requested and cannot change view label', noLookup.called === 0 && !noLookup.hidden && noLookup.name === 'Forum messages', JSON.stringify(noLookup));
+  check('refused list leaves the bar neutral', noLookup.called > 0 && !noLookup.hidden &&
+    noLookup.name === 'Forum messages', JSON.stringify(noLookup));
+  const refusedMenu = await page.evaluate(async () => {
+    const orig = api;
+    api = async (path, opts) => {
+      if (String(path).includes('/api/topics')) throw new Error('No topic list available');
+      return orig(path, opts);
+    };
+    try {
+      document.querySelector('#topic-bar-open').click();
+      await new Promise(r => setTimeout(r, 200));
+      const menu = document.querySelector('#topic-menu');
+      const text = menu.textContent.trim();
+      const items = menu.querySelectorAll('[role="menuitemradio"]').length;
+      const open = !menu.hidden;
+      document.querySelector('#topic-bar-open').click();
+      return { open, text, items };
+    } finally { api = orig; }
+  });
+  check('refused list opens the chooser without inventing topics',
+    refusedMenu.open && refusedMenu.items === 1 && refusedMenu.text.includes('All topics') &&
+    refusedMenu.text.includes('Topics could not be read'), JSON.stringify(refusedMenu));
 
   const arabic = await page.evaluate(() => {
     LANG = 'ar';
@@ -91,7 +116,43 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return {name: name.textContent, dir: document.documentElement.dir, hidden: bar.hidden};
   });
   check('Arabic neutral label in RTL', arabic.name === 'رسائل المنتدى' && arabic.dir === 'rtl' && !arabic.hidden, JSON.stringify(arabic));
-  check('zero incidental topic RPC across renders and chat switches', asks.length === 0, JSON.stringify(asks));
+  // One list per forum window: a render or a redraw asks for nothing new.
+  check('one topic list per forum window', asks.length === 2, JSON.stringify(asks));
+
+  // General is not offered as a scoped selection, and the membership rule the
+  // live path uses is the same one the core's read applies: four cases, pinned
+  // here so a fifth predicate has to argue with this test.
+  const membership = await page.evaluate(() => {
+    const cases = [
+      ['forum reply naming the root', { forum_topic: 1, reply_to_top: 7 }, 7, true],
+      ['forum direct reply to the root', { forum_topic: 1, reply_to: 7 }, 7, true],
+      ['non-forum reply with the same number', { reply_to_top: 7 }, 7, false],
+      ['headerless message', {}, 7, false],
+      ['another topic', { forum_topic: 1, reply_to_top: 11 }, 7, false],
+    ];
+    return cases.map(([name, row, topic, want]) => ({
+      name, want, got: messageInTopic(row, topic),
+    }));
+  });
+  for (const c of membership) {
+    check(`membership: ${c.name}`, c.got === c.want, JSON.stringify(c));
+  }
+  const menuAfter = await page.evaluate(async () => {
+    openPeer('channel:901');
+    await new Promise(r => setTimeout(r, 600));
+    document.querySelector('#topic-bar-open').click();
+    await new Promise(r => setTimeout(r, 250));
+    const menu = document.querySelector('#topic-menu');
+    const labels = [...menu.querySelectorAll('[role="menuitemradio"]')].map(el => el.textContent.trim());
+    document.querySelector('#topic-bar-open').click();
+    return labels;
+  });
+  check('General is not offered as a scoped selection',
+    !menuAfter.some((label) => label.startsWith('General')), JSON.stringify(menuAfter));
+  // The page is left in Arabic by the section above, so this counts what is
+  // offered rather than matching English labels: All topics plus the one named
+  // topic the fixture has.
+  check('All topics and the named topics are offered', menuAfter.length === 2, JSON.stringify(menuAfter));
 
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : '  -> ' + r.detail}`);

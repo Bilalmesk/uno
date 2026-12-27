@@ -18,11 +18,36 @@ import (
 )
 
 type messageHistoryFixture struct {
-	unread  func(context.Context, string, int) ([]store.Message, int, error)
-	page    func(context.Context, string, int, int) (tg.MessagePage, error)
-	history func(context.Context, string, int, int) ([]store.Message, error)
-	around  func(context.Context, string, int) ([]store.Message, error)
-	after   func(context.Context, string, int, int) ([]store.Message, error)
+	unread      func(context.Context, string, int) ([]store.Message, int, error)
+	page        func(context.Context, string, int, int) (tg.MessagePage, error)
+	history     func(context.Context, string, int, int) ([]store.Message, error)
+	around      func(context.Context, string, int) ([]store.Message, error)
+	after       func(context.Context, string, int, int) ([]store.Message, error)
+	topicPage   func(context.Context, string, int, int, int) (tg.MessagePage, error)
+	topicAround func(context.Context, string, int, int) ([]store.Message, error)
+	topicUnread func(context.Context, string, int, int) ([]store.Message, int, error)
+}
+
+func (f messageHistoryFixture) HistoryPageInTopic(ctx context.Context, peer string, topic, before, limit int) (tg.MessagePage, error) {
+	if f.topicPage == nil {
+		return tg.MessagePage{}, errors.New("unexpected topic page request")
+	}
+	return f.topicPage(ctx, peer, topic, before, limit)
+}
+
+func (f messageHistoryFixture) HistoryAroundInTopic(ctx context.Context, peer string, topic, id int) ([]store.Message, error) {
+	if f.topicAround == nil {
+		return nil, errors.New("unexpected topic window request")
+	}
+	return f.topicAround(ctx, peer, topic, id)
+}
+
+func (f messageHistoryFixture) HistoryUnreadInTopic(ctx context.Context, peer string, topic, id int) ([]store.Message, int, error) {
+	if f.topicUnread != nil {
+		return f.topicUnread(ctx, peer, topic, id)
+	}
+	rows, err := f.HistoryAroundInTopic(ctx, peer, topic, id)
+	return rows, 0, err
 }
 
 func (f messageHistoryFixture) Status() tg.Status { return tg.Status{State: tg.StateReady} }
@@ -349,4 +374,112 @@ func TestHistoryResponseDistinguishesUnknownAndConfirmedZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+}
+
+// A topic's page is asked for with the topic, and the page is that topic's own
+// messages. The cached rows under this peer belong to every topic of the forum
+// at once, so serving them is the mixing the topic route exists to prevent.
+func TestATopicPageAsksForItsTopicAndNeverServesTheChatCache(t *testing.T) {
+	const key = "channel:9"
+	const topic = 42
+	asked := 0
+	_, handler := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: key, MsgID: 900, SenderKey: "user:1", Text: "cached from another topic"},
+	}, messageHistoryFixture{
+		topicPage: func(_ context.Context, peer string, gotTopic, before, limit int) (tg.MessagePage, error) {
+			asked++
+			if peer != key || gotTopic != topic {
+				t.Fatalf("asked %q topic %d; want %q topic %d", peer, gotTopic, key, topic)
+			}
+			return tg.MessagePage{
+				Messages:   []store.Message{{PeerKey: key, MsgID: 901, SenderKey: "user:1", Text: "in this topic"}},
+				NextBefore: 901,
+			}, nil
+		},
+	})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+key+"&topic=42", nil))
+	var body struct {
+		Messages   []store.Message `json:"messages"`
+		NextBefore *int            `json:"next_before"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || asked != 1 {
+		t.Fatalf("status %d, asked %d: %s", w.Code, asked, w.Body.String())
+	}
+	if len(body.Messages) != 1 || body.Messages[0].MsgID != 901 || body.Messages[0].Text != "in this topic" {
+		t.Fatalf("page = %+v; want only the topic's own message", body.Messages)
+	}
+	if body.NextBefore == nil || *body.NextBefore != 901 {
+		t.Fatalf("next_before = %v; want the topic page's cursor 901", body.NextBefore)
+	}
+}
+
+// A topic page Telegram could not answer is not answered from the cache: a
+// cached page here would show the forum's other conversations as this one.
+func TestATopicPageNeverFallsBackToTheChatCache(t *testing.T) {
+	const key = "channel:9"
+	_, handler := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: key, MsgID: 900, SenderKey: "user:1", Text: "cached from another topic"},
+	}, messageHistoryFixture{
+		topicPage: func(context.Context, string, int, int, int) (tg.MessagePage, error) {
+			return tg.MessagePage{}, errors.New("DUMMY_UPSTREAM_FAILURE")
+		},
+	})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+key+"&topic=42", nil))
+	if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "cached from another topic") {
+		t.Fatalf("status %d body=%s; want a refusal, not the chat cache", w.Code, w.Body.String())
+	}
+}
+
+// The cache cannot say which topic a row belongs to, so a cached read is not a
+// smaller topic page - it is a different conversation.
+func TestATopicPageRefusesACachedRead(t *testing.T) {
+	const key = "channel:9"
+	_, handler := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: key, MsgID: 900, SenderKey: "user:1", Text: "cached from another topic"},
+	}, messageHistoryFixture{})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+key+"&topic=42&cached=1", nil))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "topic_needs_live") {
+		t.Fatalf("status %d body=%s; want the cached read refused", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "cached from another topic") {
+		t.Fatalf("a refused cached read still answered with the chat cache: %s", w.Body.String())
+	}
+}
+
+// Landing on a topic's first unread is a topic jump: it asks for the window
+// inside the topic, and the anchor it lands on comes back to the window.
+func TestATopicJumpAsksForTheTopicWindow(t *testing.T) {
+	const key = "channel:9"
+	const topic = 42
+	asked := 0
+	_, handler := fixtureMessageHistoryHandler(t, nil, messageHistoryFixture{
+		topicUnread: func(_ context.Context, peer string, gotTopic, id int) ([]store.Message, int, error) {
+			asked++
+			if peer != key || gotTopic != topic || id != 900 {
+				t.Fatalf("asked %q topic %d id %d; want %q topic %d id 900", peer, gotTopic, id, key, topic)
+			}
+			return []store.Message{{PeerKey: key, MsgID: 901, SenderKey: "user:1", Text: "first unread in this topic"}}, 901, nil
+		},
+	})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer="+key+"&topic=42&around=900&refill=1", nil))
+	var body struct {
+		Messages     []store.Message `json:"messages"`
+		UnreadAnchor int             `json:"unread_anchor"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || asked != 1 {
+		t.Fatalf("status %d, asked %d: %s", w.Code, asked, w.Body.String())
+	}
+	if body.UnreadAnchor != 901 || len(body.Messages) != 1 || body.Messages[0].MsgID != 901 {
+		t.Fatalf("jump = %+v anchor %d; want the topic's first unread", body.Messages, body.UnreadAnchor)
+	}
 }

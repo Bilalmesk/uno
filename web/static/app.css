@@ -1104,7 +1104,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.chat-row-menu [role="menuitem"] {
+.chat-row-menu [role="menuitem"], .chat-row-menu [role="menuitemradio"] {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1116,10 +1116,10 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
   text-align: start;
   font-size: 13px;
 }
-.chat-row-menu [role="menuitem"] svg { inline-size: 17px; block-size: 17px; flex: none; color: var(--text-2); }
-.chat-row-menu [role="menuitem"]:is(:hover, :focus-visible) { background: var(--fill-2); }
+.chat-row-menu [role="menuitem"] svg, .chat-row-menu [role="menuitemradio"] svg { inline-size: 17px; block-size: 17px; flex: none; color: var(--text-2); }
+.chat-row-menu [role="menuitem"]:is(:hover, :focus-visible), .chat-row-menu [role="menuitemradio"]:is(:hover, :focus-visible) { background: var(--fill-2); }
 .chat-row-menu [role="menuitem"].danger, .chat-row-menu [role="menuitem"].danger svg { color: var(--danger); }
-.chat-row-menu [role="menuitem"]:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -2px; }
+.chat-row-menu [role="menuitem"]:focus-visible, .chat-row-menu [role="menuitemradio"]:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -2px; }
 
 /* conversation */
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); position: relative; }
@@ -1469,10 +1469,12 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* The row exists only so the button can be its own size and centred: a flex
    item forced onto its own line would otherwise stretch the pill across the
    whole composer. */
-/* The bubble floats over the messages on its own. The row that holds it is out
-   of the composer's flow and above its top edge, so the composer keeps its
-   surface for the pill alone: no band of any colour sits behind the button in
-   either theme, and the button keeps only its own fill and shadow. */
+/* The bubble floats over the messages on its own, hanging off the top edge of
+   the panel that holds the bottom of the conversation: the composer, or the
+   notice that replaces it in a chat this account cannot post in. The row is
+   moved between those two parents rather than measured, so it tracks the panel
+   as it grows - a reply preview opening is the common case - without a frame of
+   lag, and it is not taken away with the composer it used to live inside. */
 .jump-row {
   position: absolute; inset-block-end: 100%; inset-inline: 0;
   display: flex; justify-content: center; padding-block-end: 8px;
@@ -1497,7 +1499,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .bot-link-start > div { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .bot-link-start p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
 
-.channel-join { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
+.channel-join { position: relative; flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--line); background: var(--panel); }
 .channel-join[hidden] { display: none; }
 .channel-join > div { flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .channel-join p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
@@ -2708,9 +2710,16 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .topic-bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px;
   background: var(--panel); border-bottom: 1px solid var(--line); color: var(--text-2); }
 .topic-bar[hidden] { display: none; }
-.topic-bar-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+.topic-bar-open { display: flex; align-items: center; gap: 8px; inline-size: 100%; min-width: 0;
+  margin: 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit;
+  text-align: start; cursor: pointer; }
+.topic-bar-open:focus-visible { outline: 2px solid var(--accent, #4c9aff); outline-offset: 2px; border-radius: 6px; }
+.topic-bar-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font-weight: 600; color: var(--text-1); }
 .topic-bar-state { flex: 0 0 auto; font-size: 12px; }
+.topic-bar-caret { flex: 0 0 auto; inline-size: 16px; block-size: 16px; fill: none;
+  stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+.topic-menu-empty { margin: 0; padding: 8px 10px; color: var(--text-2); font-size: 13px; }
 
 /* The pinned message sits directly under the chat header, where Telegram
    Desktop puts it, and is one line high so it costs the history almost nothing. */

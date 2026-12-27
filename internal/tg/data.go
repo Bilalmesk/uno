@@ -921,15 +921,28 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 		// header's own flag, so it is recorded as the tri-state it is: yes and
 		// no are what Telegram said, and a copy that carries no header leaves
 		// the row unknown rather than calling an ordinary thread a non-topic.
-		if rh.ForumTopic {
+		//
+		// The header can also name the peer its thread lives in - the discussion
+		// group of a channel post, for one - and the root it names is a bare
+		// number. A thread rooted in another chat is not this chat's topic, so the
+		// row is written with the same peer-qualified decision the readers apply;
+		// a row stored without it would be shown by every path that trusts the
+		// stored marker, which is the disagreement this closes.
+		foreign := false
+		if rh.ReplyToPeerID != nil {
+			if key, ok := PeerKey(rh.ReplyToPeerID); !ok || key != peerKey {
+				foreign = true
+			}
+		}
+		if rh.ForumTopic && !foreign {
 			sm.ForumTopic = store.ForumTopicYes
+			// The root travels with the marker: both are what this one header
+			// said, and a marker paired with a root from another copy would name
+			// a topic nobody observed.
+			sm.ForumTopicRoot = rh.ReplyToTopID
 		} else {
 			sm.ForumTopic = store.ForumTopicNo
 		}
-		// The root travels with the marker: both are what this one header said,
-		// and a marker paired with a root from another copy would name a topic
-		// nobody observed.
-		sm.ForumTopicRoot = rh.ReplyToTopID
 	}
 	sm.Entities = entitiesToJSON(msg.Entities)
 	// The self-destruct timer travels with the media. It is recorded so a later

@@ -1233,7 +1233,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                     [{"text": "الرجوع إلى القائمة الرئيسية ومتابعة تصفّح الأقسام", "row": 2, "col": 1, "proof": "b" * 64}],
                 ])
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
-            read_inbox = 600 if MODE == 'app-unread' else 404
+            # app-forum reads the chat as caught up to 470, so the topic switch
+            # that lands on 471 has an unread line to draw above it.
+            read_inbox = 600 if MODE == 'app-unread' else 470 if MODE == 'app-forum' else 404
             # The core answers every quote in the page from its own rows, so the
             # stub does too: a reply to a message that is not in this page comes
             # back with the name and first line, and the page never asks.
@@ -1389,9 +1391,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             peer = (query.get('peer') or [''])[0]
             STATS.setdefault("topic_asks", []).append(peer)
             if MODE == 'app-forum' and peer == 'channel:901':
+                # General carries unread, so a switch to it lands on the topic's
+                # own first unread instead of the newest message: the landing is
+                # the behaviour this fixture exists to exercise.
                 return self._json({"topics": [
-                    {"id": 1, "title": "General", "top": 900},
-                    {"id": 7, "title": "Off topic", "closed": True, "top": 700},
+                    {"id": 1, "title": "General", "top": 472, "unread": 2},
+                    {"id": 7, "title": "Off topic", "closed": True, "top": 471},
                 ], "total": 2, "complete": True})
             return self._json_error(409, "This chat is not a forum.")
         if p == '/api/reply-source':

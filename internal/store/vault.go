@@ -350,3 +350,41 @@ func (s *Store) MissingEpisodes(peerKey, seriesKey string) ([]SeasonGap, error) 
 	}
 	return out, nil
 }
+
+// NextEpisode is the episode after this message in the same series: it is what
+// the player offers when one ends, so a channel series is watched in order
+// instead of one file at a time. A message that is not a series episode, or the
+// last one there is, has no next.
+func (s *Store) NextEpisode(peerKey string, msgID int) (SeasonEpisode, string, int, bool, error) {
+	var seriesKey, quality string
+	var season, episode int
+	err := s.db.QueryRow(`SELECT series_key, season, episode, quality FROM vault_items
+WHERE peer_key = ? AND msg_id = ? AND episode > 0
+ORDER BY quality = '' LIMIT 1`, peerKey, msgID).Scan(&seriesKey, &season, &episode, &quality)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SeasonEpisode{}, "", 0, false, nil
+	}
+	if err != nil {
+		return SeasonEpisode{}, "", 0, false, err
+	}
+	// The episode order comes first and the quality only breaks the tie within
+	// one episode: an episode posted at 720p while the rest of the season is
+	// 1080p is still the next episode, and skipping it for a later one at the
+	// same quality would be the run losing an episode.
+	var next SeasonEpisode
+	var nextSeason int
+	err = s.db.QueryRow(`SELECT msg_id, episode, episode_end, quality, title, size, file_id, season
+FROM vault_items
+WHERE peer_key = ? AND series_key = ? AND episode > 0
+  AND (season > ? OR (season = ? AND episode > ?))
+ORDER BY season, episode, quality = ? DESC, quality = '' LIMIT 1`,
+		peerKey, seriesKey, season, season, episode, quality).
+		Scan(&next.MsgID, &next.Episode, &next.EpisodeEnd, &next.Quality, &next.Title, &next.Size, &next.FileID, &nextSeason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SeasonEpisode{}, seriesKey, season, false, nil
+	}
+	if err != nil {
+		return SeasonEpisode{}, seriesKey, season, false, err
+	}
+	return next, seriesKey, nextSeason, true, nil
+}

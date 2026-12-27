@@ -8327,7 +8327,13 @@ function closeVideoPlayer() {
    before the core is asked for anything, so the click never lands on an empty
    box and no status line is ever shown where the picture belongs. */
 function openVideoPlayer(btn) {
-  const { peer, id } = btn.dataset;
+  return openPlayerFor({ peer: btn.dataset.peer, id: btn.dataset.id, opener: btn, format: btn.dataset.format || '' });
+}
+
+// The same player is opened two ways: from a card in the conversation, and from
+// the end of the episode before it, where there is no card to come from and the
+// run continues on its own.
+function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   const dialog = playerNode('player');
   if (!dialog || dialog.open) return;
   const scope = chatMenuScope();
@@ -8335,11 +8341,11 @@ function openVideoPlayer(btn) {
   const video = playerNode('player-video');
   const stage = playerNode('player-stage');
   const poster = playerNode('player-poster');
-  const surface = btn.closest('.video-surface') || btn;
-  const thumb = $('.poster img', surface);
+  const surface = cameFrom && cameFrom.closest ? (cameFrom.closest('.video-surface') || cameFrom) : null;
+  const thumb = surface ? $('.poster img', surface) : null;
   const key = JSON.stringify([scope, peer, id]);
   const intent = { peer, id, scope, key, load: state.chatLoad, started: performance.now() };
-  playerView.opener = btn;
+  playerView.opener = cameFrom || null;
   playerView.intent = intent;
   playerView.painted = '';
   playerView.dragging = false;
@@ -8366,7 +8372,7 @@ function openVideoPlayer(btn) {
   const download = playerNode('player-download');
   download.dataset.peer = peer;
   download.dataset.msgId = id;
-  download.dataset.format = btn.dataset.format || '';
+  download.dataset.format = format || '';
   download.hidden = !(useBridge() && videoSaveEligible(state.messages.find((m) => m.peer_key === peer && m.msg_id === Number(id))));
   playerNode('player-speed').value = String(video.playbackRate || 1);
   dialog.dataset.state = 'paused';
@@ -8441,10 +8447,12 @@ function bindVideoPlayer() {
   playerNode('player-fullscreen').addEventListener('click', playerFullscreen);
   playerNode('player-close').addEventListener('click', closeVideoPlayer);
   playerNode('player-retry').addEventListener('click', () => {
-    const opener = playerView.opener;
+    const previous = playerView.opener;
     const intent = playerView.intent;
     closeVideoPlayer();
-    if (opener && opener.isConnected && intent) openVideoPlayer(opener);
+    if (!intent) return;
+    if (previous && previous.isConnected) openVideoPlayer(previous);
+    else openPlayerFor({ peer: intent.peer, id: intent.id, opener: null, format: '' });
   });
   playerNode('player-download').addEventListener('click', (event) => saveVideo(event.currentTarget));
   seek.addEventListener('input', () => {

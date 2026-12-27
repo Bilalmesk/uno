@@ -844,6 +844,18 @@ Object.assign(AR, {
   'Storage': 'التخزين', 'Chats cached on this device': 'المحادثات المخزّنة على هذا الجهاز',
   'Files downloaded': 'الملفات المنزّلة', 'Counting…': 'جارٍ العد…', 'None yet': 'لا شيء بعد',
   'Could not read the download list.': 'تعذّرت قراءة قائمة التنزيلات.',
+  'Download on its own': 'التنزيل التلقائي',
+  'Only what Telegram says the size of, and only under the size limit, arrives without a click. Photos and files always wait for a click. A file of unknown size waits. Thumbnails are never held back.': 'لا ينزل تلقائيًا إلا ما يخبرنا تلغرام بحجمه، وفي حدود الحد الأقصى للحجم. الصور والملفات تنتظر النقر دائمًا. والملف مجهول الحجم ينتظر. الصور المصغّرة لا تُحجب أبدًا.',
+  'Photos': 'الصور', 'Videos': 'الفيديوهات', 'Files': 'الملفات', 'Voice notes': 'الرسائل الصوتية',
+  'Size limit': 'الحد الأقصى للحجم',
+  'Nothing larger than this arrives on its own. A click always fetches what you asked for.': 'لا ينزل تلقائيًا شيء أكبر من هذا. والنقر يجلب دائمًا ما طلبته.',
+  'MB': 'م.ب',
+  'Could not read the download rules.': 'تعذّرت قراءة قواعد التنزيل.',
+  'Loading the download rules…': 'جارٍ تحميل قواعد التنزيل…',
+  'The download rules could not be read, so nothing can be changed here until they load.': 'تعذّرت قراءة قواعد التنزيل، لذا لا يمكن تغيير شيء هنا حتى يتم تحميلها.',
+  'Could not save the download rules.': 'تعذّر حفظ قواعد التنزيل.',
+  'The size limit has to be at least 1 MB.': 'يجب أن يكون الحد الأقصى للحجم ميغابايت واحدًا على الأقل.',
+  'Saved': 'تم الحفظ',
   '{n} files, {size}': '{n} ملفات، {size}', '{n} B': '{n} بايت', '{n} {unit}': '{n} {unit}',
   'Search settings': 'ابحث في الإعدادات',
   'Matching controls': 'عناصر التحكم المطابقة',
@@ -9054,8 +9066,12 @@ function peaksFromAudioBuffer(buffer, bars) {
   return out.map((value) => Math.round(Math.min(1, value / loudest) * 100));
 }
 
+// A note's envelope is read by fetching the note itself, which nobody clicked
+// for: the request says so, and the auto-download rules decide whether it
+// happens. With voice notes off, the waveform is the flat one the message
+// carried rather than a file pulled unasked.
 async function decodeVoicePeaks(peerKey, msgID) {
-  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}`);
+  const response = await fetch(`/api/media-b64?peer=${encodeURIComponent(peerKey)}&id=${encodeURIComponent(msgID)}&auto=1`);
   if (!response.ok) throw new Error('the note could not be read');
   const body = await response.json();
   const binary = atob(body.data || '');
@@ -9211,7 +9227,9 @@ function inlineImage(m, kind) {
 // A gif or a video sticker plays. It is fetched when it is near the viewport,
 // not on render, so a chat full of them does not pull every file at once.
 function animationHTML(m, label) {
-  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}`;
+  // Fetched when it is near the viewport, not on render, and nobody clicked for
+  // it: the request says so and the auto-download rules decide.
+  const src = `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&auto=1`;
   // A video sticker is decoration and keeps the behaviour it has always had.
   // A gif is something people watch, so it gets controls; the row is only ever
   // drawn for a gif.
@@ -16160,6 +16178,9 @@ function selectSettingsTab(id, focus = false) {
   if (selected && $('#settings').open) revealSettingsTab(selected.parentElement, selected);
   if (id === 'settings-tab-downloads') void loadDownloadPreferences();
   if (id === 'settings-tab-storage') void renderStorageSettings();
+  // Leaving the Storage panel ends its visit: a read or a save that answers
+  // after the reader has gone cannot paint into it.
+  else invalidateAutoDownload();
   if (id === 'settings-tab-advanced') {
     void renderAdvancedSettings();
     if ($('#settings').open && !proxyCurrent(proxyView)) void loadProxy();
@@ -16500,6 +16521,138 @@ function ltrIsolate(text) {
   return '\u2066' + text + '\u2069';
 }
 
+// What arrives without being asked is a rule the person can read and change,
+// not a constant that decides for them, so the panel reads it from the core and
+// writes it back when they touch it. The sentence above the switches says what
+// does not arrive by itself - an unknown size, a kind not switched on - because
+// a rule nobody can read is still the app deciding.
+// One visit to the panel. A response - read or write - belongs to the visit
+// that asked for it, so a slow answer from a panel that has been closed, or
+// from an older save, cannot paint the current one.
+let autoDownloadVisit = null;
+function invalidateAutoDownload() { autoDownloadVisit = null; }
+
+async function renderAutoDownloadSettings(current) {
+  // Two switches, and only the two that change what the client does. Photos
+  // are fetched inline as previews and files are fetched when someone clicks
+  // one, so a switch for either would promise a control it does not have -
+  // #821 carries the photo half as its own work.
+  const boxes = {
+    videos: $('#auto-download-videos'),
+    voice: $('#auto-download-voice'),
+  };
+  if (!boxes.videos) return;
+  const visit = autoDownloadVisit = Symbol();
+  const mine = () => visit === autoDownloadVisit && current();
+  const label = (selector, text) => {
+    const node = $(selector);
+    if (node) node.textContent = t(text);
+  };
+  label('#auto-download-title', 'Download on its own');
+  label('#auto-download-rule', 'Only what Telegram says the size of, and only under the size limit, arrives without a click. Photos and files always wait for a click. A file of unknown size waits. Thumbnails are never held back.');
+  label('#auto-download-videos-label', 'Videos');
+  label('#auto-download-voice-label', 'Voice notes');
+  label('#auto-download-limit-title', 'Size limit');
+  label('#auto-download-limit-hint', 'Nothing larger than this arrives on its own. A click always fetches what you asked for.');
+  label('#auto-download-limit-unit', 'MB');
+  const limit = $('#auto-download-limit');
+  const status = $('#auto-download-status');
+  // Nothing can be changed until the rules that are being changed are known.
+  // A control that is live before its value has arrived writes something the
+  // person never chose - the whole set, including the kinds this panel cannot
+  // see - so it stays disabled and unbound until a complete read lands.
+  const live = (on) => {
+    boxes.videos.disabled = !on;
+    boxes.voice.disabled = !on;
+    if (limit) limit.disabled = !on;
+    boxes.videos.onchange = on ? remember('videos', () => Boolean(boxes.videos.checked)) : null;
+    boxes.voice.onchange = on ? remember('voice', () => Boolean(boxes.voice.checked)) : null;
+    if (limit) limit.onchange = on ? remember('limit_mb', () => Number(limit.value) || 0) : null;
+  };
+  // The rules the core reported, kept whole: the kinds with no switch are
+  // written back as they arrived rather than as defaults this panel invented.
+  let storedRules = null;
+  // A field the person has changed is theirs until a save carrying it is
+  // accepted: a late answer from an earlier save cannot put the old value back
+  // under their cursor.
+  let intent = {};
+  const fill = (rules, force = false) => {
+    const known = rules || {};
+    storedRules = { ...(storedRules || {}), ...known };
+    for (const [kind, box] of Object.entries(boxes)) {
+      if (box && (force || !(kind in intent))) box.checked = Boolean(known[kind]);
+    }
+    // A number being typed is not replaced under the cursor.
+    if (limit && (force || !('limit_mb' in intent)) && document.activeElement !== limit) {
+      limit.value = String(Number(known.limit_mb) || 10);
+    }
+  };
+  const chosen = () => ({
+    videos: Boolean(boxes.videos && boxes.videos.checked),
+    voice: Boolean(boxes.voice && boxes.voice.checked),
+    limit_mb: Number(limit && limit.value) || 0,
+  });
+  let saveSeq = 0;
+  let inFlight = false;
+  let pending = false;
+  const save = async () => {
+    if (!mine() || !storedRules) return;
+    // One save at a time, and the last thing the person chose is what is sent:
+    // two quick toggles become two ordered writes rather than two racing ones.
+    if (inFlight) {
+      pending = true;
+      return;
+    }
+    const seq = ++saveSeq;
+    const next = { ...storedRules, ...chosen() };
+    if (!(next.limit_mb > 0)) {
+      if (status) status.textContent = t('The size limit has to be at least 1 MB.');
+      return;
+    }
+    inFlight = true;
+    try {
+      const saved = await api('/api/auto-download', { method: 'POST', body: JSON.stringify(next) });
+      // An older save finishing late cannot roll the panel back, and a save
+      // from a closed panel cannot paint anything at all.
+      if (mine() && seq === saveSeq) {
+        intent = {};
+        fill(saved || next);
+        if (status) status.textContent = t('Saved');
+      }
+    } catch {
+      if (mine() && seq === saveSeq && status) status.textContent = t('Could not save the download rules.');
+    } finally {
+      inFlight = false;
+      if (pending && mine()) {
+        pending = false;
+        void save();
+      }
+    }
+  };
+  const remember = (kind, value) => () => {
+    intent = { ...intent, [kind]: value() };
+    // This change is newer than any save already in flight, so that save's
+    // answer is no longer allowed to paint the panel when it lands.
+    saveSeq += 1;
+    void save();
+  };
+  live(false);
+  if (status) status.textContent = t('Loading the download rules…');
+  try {
+    const rules = await api('/api/auto-download');
+    if (!mine()) return;
+    fill(rules, true);
+    if (status) status.textContent = '';
+    live(true);
+  } catch {
+    if (!mine()) return;
+    // Nothing was read, so nothing can be written: a save here would send the
+    // whole rule set from defaults this panel never saw.
+    if (status) status.textContent = t('The download rules could not be read, so nothing can be changed here until they load.');
+    live(false);
+  }
+}
+
 let storageRequest;
 async function renderStorageSettings() {
   const request = storageRequest = Symbol();
@@ -16525,6 +16678,7 @@ async function renderStorageSettings() {
   const mediaClear = $('#storage-media-clear');
   const mediaHint = $('#storage-media-hint');
   if (mediaHint) mediaHint.textContent = t('Photos, videos and voice notes Uno fetched for you. Clearing them frees the room; nothing in Telegram changes, and a message that needs one fetches it again.');
+  void renderAutoDownloadSettings(current);
   if (media) media.textContent = t('Counting…');
   if (mediaClear) {
     mediaClear.disabled = true;
@@ -22560,7 +22714,9 @@ function bindApp() {
     closeOverlays();
   });
   $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeOverlays(); });
-  $('#settings-close').addEventListener('click', closeOverlays);
+  $('#settings-close').addEventListener('click', () => { invalidateAutoDownload(); closeOverlays(); });
+  // The dialog can also close from Escape or a backdrop click.
+  $('#settings').addEventListener('close', () => invalidateAutoDownload());
   bindSettingsTabs();
   $('#download-always-ask').addEventListener('change', event => setDownloadPreference('ask', event.target.checked));
   $('#download-choose-folder').addEventListener('click', () => setDownloadPreference('choose'));

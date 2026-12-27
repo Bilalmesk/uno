@@ -798,7 +798,11 @@ PENDING_STATES = []
 VAULT = {
     "scan": {"peer_key": "user:1", "watermark_id": 900, "scanned_rows": 6, "complete": True},
     "series": [
-        {"key": "the-sniffer", "title": "The Sniffer", "year": 2013, "seasons": [
+        {"key": "the-sniffer", "title": "The Sniffer", "year": 2013,
+         # The Arabic name TMDB carries for this title, so the page read in
+         # Arabic reads in Arabic while the English name stays available.
+         "match": {"confirmed": True, "title": "The Sniffer", "local_title": "الشمّام", "year": 2013},
+         "seasons": [
             {"season": 1, "qualities": ["1080p", "720p"], "missing": [3], "episodes": [
                 {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "1080p", "size": 700},
                 {"episode": 1, "episode_end": 0, "msg_id": 501, "file_id": 9001, "quality": "720p", "size": 400},

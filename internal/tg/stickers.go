@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/store"
 )
@@ -289,6 +290,22 @@ func (m *Manager) downloadSticker(ctx context.Context, info MediaInfo, path stri
 	return nil
 }
 
+// refreshSticker lists the pack a sticker belongs to again, so the document it
+// answers with carries a live file reference. It reports false when the pack is
+// unknown or the listing fails: the caller has an error of its own to report.
+func (m *Manager) refreshSticker(ctx context.Context, id int64) (MediaInfo, bool) {
+	m.stickerMu.Lock()
+	setID := m.stickerSet[id]
+	m.stickerMu.Unlock()
+	if setID == 0 {
+		return MediaInfo{}, false
+	}
+	if _, err := m.Stickers(ctx, setID); err != nil {
+		return MediaInfo{}, false
+	}
+	return m.stickerByID(id)
+}
+
 // SendSticker sends a sticker the account already owns, by document id. The
 // document is the one Telegram holds: nothing is uploaded, so the request is a
 // reference to it, and the reference has to be the current one. That is why a
@@ -320,6 +337,21 @@ func (m *Manager) SendSticker(ctx context.Context, peerKey string, docID int64, 
 	randomID := m.beginStandInSend()
 	defer m.endStandInSend(randomID)
 	res, err := client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", randomID, silent))
+	if err != nil && tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID") {
+		// A file reference ages: a session that listed a pack yesterday sends
+		// from it today holding a dead one, and the send fails with the raw
+		// error. List the pack again once, the way a stale preview is
+		// refreshed, and send again only if the reference actually changed -
+		// an unchanged one would loop on the same refusal.
+		if fresh, ok := m.refreshSticker(ctx, docID); ok && fresh.FileRef != info.FileRef {
+			if ref, derr := base64.StdEncoding.DecodeString(fresh.FileRef); derr == nil {
+				media = &tg.InputMediaDocument{
+					ID: &tg.InputDocument{ID: fresh.DocID, AccessHash: fresh.AccessHash, FileReference: ref},
+				}
+				res, err = client.API().MessagesSendMedia(ctx, sendMediaRequest(ip, media, "", randomID, silent))
+			}
+		}
+	}
 	if err != nil {
 		return store.Message{}, humanError(err)
 	}

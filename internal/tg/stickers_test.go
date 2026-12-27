@@ -11,6 +11,7 @@ import (
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 
 	"uno/internal/store"
 )
@@ -90,6 +91,89 @@ func TestStickerPacksSkipsEmptySetsAndKeepsTelegramsOrder(t *testing.T) {
 	// The access hash stays in the core, so the page can name a pack by id.
 	if hash, ok := m.stickerPacks[1]; !ok || hash != 11 {
 		t.Fatalf("pack 1 access hash = %d (found %v); want 11 kept in the core", hash, ok)
+	}
+}
+
+// A file reference ages. A session that listed a pack yesterday sends from it
+// today holding a dead one, and the send fails with the raw error rather than
+// doing anything about it. The pack is listed again once and the send retried
+// with the live reference - and a refresh that answers with the same reference
+// is not retried at all, or a dead one would loop.
+func TestSendStickerRefreshesADeadReferenceOnce(t *testing.T) {
+	const id int64 = 5361600000000000009
+	const setID int64 = 91
+	var sends, listings int
+	ref := []byte("dead")
+	failSends := true
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			switch req := in.(type) {
+			case *tg.MessagesGetAllStickersRequest:
+				out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+					{ID: setID, AccessHash: 9, Title: "Cats", Count: 1},
+				}}
+				return nil
+			case *tg.MessagesGetStickerSetRequest:
+				listings++
+				doc := stickerDocument(id, "image/webp")
+				doc.FileReference = ref
+				out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 9, Title: "Cats", Count: 1},
+					Documents: []tg.DocumentClass{doc},
+				}
+				return nil
+			case *tg.MessagesSendMediaRequest:
+				sends++
+				if failSends {
+					return &tgerr.Error{Code: 400, Type: "FILE_REFERENCE_EXPIRED", Message: "FILE_REFERENCE_EXPIRED"}
+				}
+				out.(*tg.UpdatesBox).Updates = &tg.Updates{}
+				return nil
+			default:
+				return fmt.Errorf("unexpected RPC %T", in)
+			}
+		}
+	})
+	m := stickerTestManager(t, mock)
+	if err := m.st.UpsertPeer(store.Peer{Key: "user:32", ID: 32, Kind: store.KindUser, AccessHash: 17}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StickerPacks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stickers(t.Context(), setID); err != nil {
+		t.Fatal(err)
+	}
+	if listings != 1 {
+		t.Fatalf("pack listings = %d before the send; want 1", listings)
+	}
+
+	// The reference the core holds is dead, and the pack now answers with a live
+	// one: the send is refused once, the pack is listed again, the retry goes.
+	ref = []byte("live")
+	failSends = false
+	if _, err := m.SendSticker(t.Context(), "user:32", id, false); err != nil {
+		t.Fatalf("the send did not survive a dead reference: %v", err)
+	}
+	if sends != 2 {
+		t.Fatalf("sends = %d; want the refused one and exactly one retry", sends)
+	}
+	if listings != 2 {
+		t.Fatalf("pack listings = %d; want the first and exactly one refresh", listings)
+	}
+
+	// Now the pack answers with the reference the core already holds. The send
+	// is refused and the refresh changes nothing, so there is no retry: the
+	// error is reported instead of looping on the same refusal.
+	failSends = true
+	if _, err := m.SendSticker(t.Context(), "user:32", id, false); err == nil {
+		t.Fatal("a send with an unchanged reference was retried; it must report the refusal")
+	}
+	if sends != 3 {
+		t.Fatalf("sends = %d; want exactly one more, with no retry after it", sends)
+	}
+	if listings != 3 {
+		t.Fatalf("pack listings = %d; want exactly one refresh", listings)
 	}
 }
 

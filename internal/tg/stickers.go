@@ -110,10 +110,7 @@ func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 		return nil, fmt.Errorf("Telegram answered the sticker list with %T", res)
 	}
 	out := make([]StickerPack, 0, len(sets))
-	m.stickerMu.Lock()
-	if m.stickerPacks == nil {
-		m.stickerPacks = make(map[int64]int64, len(sets))
-	}
+	eligible := make(map[int64]int64, len(sets))
 	for _, s := range sets {
 		// getAllStickers answers with every installed set of every type, not
 		// only stickers. Archived is the account's own archive for having too
@@ -126,11 +123,34 @@ func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 		}
 		// The pack's access hash stays here, so the page can name a pack by
 		// its id alone.
-		m.stickerPacks[s.ID] = s.AccessHash
+		eligible[s.ID] = s.AccessHash
 		out = append(out, StickerPack{ID: s.ID, Title: s.Title, Count: s.Count})
 	}
+	m.stickerMu.Lock()
+	// A successful list is the whole truth about what is installed, so it
+	// replaces the map rather than adding to it - and the documents of a pack
+	// that is no longer in it are retired with it. Otherwise a pack archived
+	// between two lists stays listable and sendable from this process.
+	for setID := range m.stickerPacks {
+		if _, still := eligible[setID]; !still {
+			m.retireStickerPack(setID)
+		}
+	}
+	m.stickerPacks = eligible
 	m.stickerMu.Unlock()
 	return out, nil
+}
+
+// retireStickerPack forgets a pack's documents and the set they came from. The
+// caller holds stickerMu.
+func (m *Manager) retireStickerPack(setID int64) {
+	for docID, owner := range m.stickerSet {
+		if owner != setID {
+			continue
+		}
+		delete(m.stickerSet, docID)
+		delete(m.stickers, docID)
+	}
 }
 
 // Stickers loads one pack's documents and remembers them, so a preview and a
@@ -170,6 +190,16 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	set, ok := res.(*tg.MessagesStickerSet)
 	if !ok || set == nil {
 		return nil, fmt.Errorf("Telegram answered the sticker pack with %T", res)
+	}
+	// The answer has to be the pack that was asked for, and it has to still be
+	// one: a pack archived, turned into a custom-emoji set or dropped between
+	// the list and this call is not something to draw or send from.
+	if set.Set.ID != setID || set.Set.Archived || set.Set.Emojis || set.Set.Masks {
+		m.stickerMu.Lock()
+		m.retireStickerPack(setID)
+		delete(m.stickerPacks, setID)
+		m.stickerMu.Unlock()
+		return nil, fmt.Errorf("pack %d is no longer an installed sticker pack", setID)
 	}
 	out := make([]MediaInfo, 0, len(set.Documents))
 	resolved := make(map[int64]MediaInfo, len(set.Documents))

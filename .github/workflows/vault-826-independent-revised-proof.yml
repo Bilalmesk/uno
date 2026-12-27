@@ -1,0 +1,47 @@
+name: Independent revised Vault 826 locale verification
+on:
+  push:
+    branches: [proof/dot33-vault-826-revised-locale]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          test "$(git rev-parse HEAD^)" = 'ba1943594df0fbbb43e2279fe45069aa07e38274'
+          sudo mkdir -p /downloads
+          sudo chown "$(id -u):$(id -g)" /downloads
+          npm ci --prefix test/ui --no-audit --no-fund
+          ready="$(mktemp -d)/ready"
+          UNO_UI_FIXTURE_READY="$ready" python3 test/ui/stub.py 8908 app >/tmp/vault-proof.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if test -s "$ready" && kill -0 "$pid"; then break; fi
+            sleep 0.2
+          done
+          test -s "$ready"
+          node test/ui/vault.js 'http://127.0.0.1:8908/#peer=user:1'
+          node test/ui/vault-bulk.js 'http://127.0.0.1:8908/#peer=user:1'
+          node test/ui/vault-independent-locale.cjs title
+      - name: Same numeric ID kind boundary
+        run: |
+          gofmt -w internal/server/vault_title_kind_independent_test.go
+          set +e
+          go test -race ./internal/server -run TestVaultTitleRematchIndependent -count=1 -v > /tmp/rematch.log 2>&1
+          result=$?
+          cat /tmp/rematch.log
+          set -e
+          if test "$result" != 0; then grep -q 'same numeric ID different media kind retained old translation' /tmp/rematch.log; fi

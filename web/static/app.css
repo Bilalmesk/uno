@@ -4176,6 +4176,17 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .player-spacer { flex: 1 1 auto; }
 .player-time { font-size: 12.5px; font-variant-numeric: tabular-nums; color: #f2f6fa; white-space: nowrap;
   text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+/* Where the video was left, said out loud next to the clock: a player that
+   jumps forward without a word looks broken, and one button takes it back. */
+.player-resumed { display: inline-flex; align-items: center; gap: 4px; flex: none; min-inline-size: 0;
+  padding-inline-start: 8px; padding-inline-end: 4px; block-size: 28px; border-radius: 8px;
+  background: rgba(255, 255, 255, .12); color: #f2f6fa; font-size: 12px; white-space: nowrap; }
+.player-resumed[hidden] { display: none; }
+.player-resumed-text { overflow: hidden; text-overflow: ellipsis; }
+.player-start-over { inline-size: auto; block-size: 24px; padding-inline: 6px; font: inherit; font-size: 12px;
+  color: #cfe0ff; text-decoration: underline; }
+.player-start-over:hover { background: rgba(255, 255, 255, .16); }
+
 .player-btn {
   inline-size: 34px; block-size: 34px; display: grid; place-items: center; padding: 0; flex: none;
   border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer;

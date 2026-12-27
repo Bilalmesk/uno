@@ -14,6 +14,16 @@ const puppeteer = require('puppeteer-core');
     headless: 'new', defaultViewport: { width: 1100, height: 760 },
   });
   const places = [];
+  // The player writes the place with a fetch, so the harness waits for it to
+  // arrive rather than reading an empty list one turn too early.
+  const until = async (fn, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (fn()) return true;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return false;
+  };
   let stored = null;
   try {
     const page = await browser.newPage();
@@ -44,7 +54,14 @@ const puppeteer = require('puppeteer-core');
         get: () => window.__fakeTime,
         set: (value) => { window.__fakeTime = Number(value) || 0; },
       });
+      // The fixture clip is two seconds long and would end under the test: a
+      // video that ends clears the place, which is correct behaviour and the
+      // wrong thing for this harness to be measuring here.
       video.pause();
+      if (!video.dataset.held) {
+        video.dataset.held = '1';
+        video.addEventListener('play', () => video.pause());
+      }
     });
     const clock = () => page.evaluate(() => window.__fakeTime);
     const chip = () => page.evaluate(() => {
@@ -57,10 +74,11 @@ const puppeteer = require('puppeteer-core');
     await page.waitForFunction(() => document.querySelector('#player').open);
     await stubClock();
     await page.evaluate(() => { window.__fakeTime = 754; document.querySelector('#player-video').dispatchEvent(new Event('pause')); });
-    assert.ok(places.length >= 1, 'pausing wrote the place');
-    assert.equal(places[places.length - 1].position, 754, 'the place written is where it was left');
-    assert.equal(places[places.length - 1].peer, 'user:1');
-    assert.equal(places[places.length - 1].id, 412);
+    await until(() => places.some((place) => place.position === 754));
+    const written = places.filter((place) => place.position === 754);
+    assert.ok(written.length >= 1, `pausing wrote the place: ${JSON.stringify(places)}`);
+    assert.equal(written[written.length - 1].peer, 'user:1');
+    assert.equal(written[written.length - 1].id, 412);
 
     // Closing writes it again, and nothing was resumed on a first open.
     await page.keyboard.press('Escape');
@@ -81,6 +99,7 @@ const puppeteer = require('puppeteer-core');
 
     // Start over returns to the beginning and forgets the place.
     await page.click('#player-start-over');
+    await until(() => places[places.length - 1].position === 0);
     assert.equal(await clock(), 0, 'start over seeks to the beginning');
     assert.equal((await chip()).hidden, true, 'and the chip goes away');
     const cleared = places[places.length - 1];

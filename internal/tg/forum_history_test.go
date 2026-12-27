@@ -264,3 +264,27 @@ func TestATopicPageCursorMovesPastAServiceMessageItDoesNotDraw(t *testing.T) {
 		t.Fatalf("NextBefore = %d; want the cursor to move past the service message to 480", page.NextBefore)
 	}
 }
+
+// One answer can carry the same row twice. It is still one message, and a page
+// that appended it twice would show it twice.
+func TestATopicPageShowsARepeatedRowOnce(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	row := &tg.Message{ID: 480, PeerID: peer, Message: "said once",
+		ReplyTo: &tg.MessageReplyHeader{ReplyToTopID: topic, ForumTopic: true}}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{Messages: []tg.MessageClass{row, row}, Count: 2}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 0, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].MsgID != 480 {
+		t.Fatalf("page = %+v; want the repeated row once", page.Messages)
+	}
+}

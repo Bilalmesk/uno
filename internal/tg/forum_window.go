@@ -72,15 +72,11 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 	// A service message is left out of a topic window on purpose: it carries no
 	// reply header, so nothing in the answer shows it belongs to this topic, and
 	// showing it would put another conversation's event in the page.
-	var live map[int]bool
-	if unread {
-		live = make(map[int]bool, len(msgs))
-	}
-	found := false
 	// The window is projected from the store after the guarded writes, for the
 	// same reason the page is: the wire row can be older than what this device
 	// holds, and the window is what the reader lands on.
 	var admittedIDs []int
+	seen := make(map[int]bool, len(msgs))
 	applied, err := m.st.ApplyRefillIfCurrentAdmitted(refill, func(write func(store.Message) (bool, error)) error {
 		if !current() {
 			return errStaleLinkRead
@@ -108,11 +104,12 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 			if !admitted {
 				continue
 			}
-			admittedIDs = append(admittedIDs, msg.ID)
-			if unread {
-				live[msg.ID] = true
+			// A repeated row in one answer is still one row.
+			if seen[msg.ID] {
+				continue
 			}
-			found = found || msg.ID == id
+			seen[msg.ID] = true
+			admittedIDs = append(admittedIDs, msg.ID)
 		}
 		return nil
 	})
@@ -129,22 +126,32 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 		return nil, 0, errStaleLinkRead
 	}
 	var rows []store.Message
+	found := false
 	for _, admittedID := range admittedIDs {
 		row, err := m.st.GetMessage(peerKey, admittedID)
 		if err != nil {
 			continue
 		}
 		rows = append(rows, row)
+		found = found || admittedID == id
 	}
+	// The session can move while those rows are being read as well, and the
+	// window is handed back after this point.
+	if ctx.Err() != nil || !current() {
+		return nil, 0, errStaleLinkRead
+	}
+	// The gap evidence is the store's own rows, not the ids the write admitted:
+	// a row this device no longer holds cannot say the reader has read past a
+	// gap, and it cannot be the message the landing advances to either.
 	sparse := unread && !found
 	if sparse {
 		prior, next := false, 0
-		for n := range live {
-			if n > 0 && n < id {
+		for _, row := range rows {
+			if row.MsgID > 0 && row.MsgID < id {
 				prior = true
 			}
-			if n > id && n <= 1<<31-1 && (next == 0 || n < next) {
-				next = n
+			if row.MsgID > id && row.MsgID <= 1<<31-1 && (next == 0 || row.MsgID < next) {
+				next = row.MsgID
 			}
 		}
 		if prior && next > 0 {

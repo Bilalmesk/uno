@@ -75,6 +75,7 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 	// same message, or a deletion that was kept, and the wire row would undo
 	// both on screen. admitted keeps the exact ids, in wire order.
 	var admitted []int
+	seen := make(map[int]bool, len(msgs))
 	var cursor int
 	scoped := 0
 	applied, err := m.st.ApplyRefillIfCurrentAdmitted(refill, func(write func(store.Message) (bool, error)) error {
@@ -114,7 +115,10 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 			if err != nil {
 				return err
 			}
-			if ok {
+			// A repeated row in one answer is still one row: the page and the
+			// cursor must not show it twice.
+			if ok && !seen[msg.ID] {
+				seen[msg.ID] = true
 				admitted = append(admitted, msg.ID)
 			}
 		}
@@ -161,6 +165,11 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 			continue
 		}
 		page.Messages = append(page.Messages, row)
+	}
+	// The session can move while those rows are being read as well, and the page
+	// is handed back after this point.
+	if ctx.Err() != nil || !current() {
+		return MessagePage{}, errStaleLinkRead
 	}
 	page.NextBefore = cursor
 	return page, nil

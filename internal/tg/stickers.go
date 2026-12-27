@@ -44,10 +44,9 @@ const stickerCacheLimit = 4096
 
 // StickerPack is one installed set, as the picker's pack strip draws it.
 type StickerPack struct {
-	ID       int64  `json:"id,string"`
-	Title    string `json:"title"`
-	Count    int    `json:"count"`
-	Archived bool   `json:"archived,omitempty"`
+	ID    int64  `json:"id,string"`
+	Title string `json:"title"`
+	Count int    `json:"count"`
 }
 
 // stickerInfo turns a sticker document into what the page needs. The thumbnail
@@ -116,13 +115,19 @@ func (m *Manager) StickerPacks(ctx context.Context) ([]StickerPack, error) {
 		m.stickerPacks = make(map[int64]int64, len(sets))
 	}
 	for _, s := range sets {
-		if s.Count == 0 {
+		// getAllStickers answers with every installed set of every type, not
+		// only stickers. Archived is the account's own archive for having too
+		// many saved packs, Emojis is a custom-emoji set that belongs in the
+		// emoji picker, and Masks is the legacy mask type. None of the three is
+		// a sticker pack: drawing one in the strip puts a pack there under its
+		// own title whose cells send a document that is not a sticker.
+		if s.Count == 0 || s.Archived || s.Emojis || s.Masks {
 			continue
 		}
 		// The pack's access hash stays here, so the page can name a pack by
 		// its id alone.
 		m.stickerPacks[s.ID] = s.AccessHash
-		out = append(out, StickerPack{ID: s.ID, Title: s.Title, Count: s.Count, Archived: s.Archived})
+		out = append(out, StickerPack{ID: s.ID, Title: s.Title, Count: s.Count})
 	}
 	m.stickerMu.Unlock()
 	return out, nil

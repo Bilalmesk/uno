@@ -60,6 +60,11 @@ func TestStickerPacksSkipsEmptySetsAndKeepsTelegramsOrder(t *testing.T) {
 				// an empty grid is a bug the picker must not be handed.
 				{ID: 2, AccessHash: 22, Title: "Empty", Count: 0},
 				{ID: 3, AccessHash: 33, Title: "Dogs", Count: 12},
+				// The three sets getAllStickers returns that are not sticker
+				// packs. Each is installed, so nothing but the flag says so.
+				{ID: 4, AccessHash: 44, Title: "Old cats", Count: 9, Archived: true},
+				{ID: 5, AccessHash: 55, Title: "Party faces", Count: 40, Emojis: true},
+				{ID: 6, AccessHash: 66, Title: "Carnival", Count: 7, Masks: true},
 			}}
 			return nil
 		}
@@ -69,8 +74,15 @@ func TestStickerPacksSkipsEmptySetsAndKeepsTelegramsOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An archived set, a custom-emoji set and a mask set are all installed and
+	// all come back from the same call. None of them belongs in the strip.
 	if len(packs) != 2 || packs[0].Title != "Recent cats" || packs[1].Title != "Dogs" {
-		t.Fatalf("packs = %+v; want the two non-empty packs in Telegram's order", packs)
+		t.Fatalf("packs = %+v; want the two real sticker packs in Telegram's order", packs)
+	}
+	for _, notAPack := range []int64{2, 4, 5, 6} {
+		if _, ok := m.stickerPacks[notAPack]; ok {
+			t.Fatalf("pack %d was kept in the core; it is empty, archived, emoji or a mask set", notAPack)
+		}
 	}
 	if packs[0].Count != 3 || packs[1].Count != 12 {
 		t.Fatalf("counts = %d, %d; the strip shows how many each pack holds", packs[0].Count, packs[1].Count)

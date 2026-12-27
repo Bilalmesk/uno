@@ -286,8 +286,12 @@
         </header>
 
         <div class="topic-bar" id="topic-bar" hidden>
-          <span class="topic-bar-name" id="topic-bar-name"></span>
-          <span class="topic-bar-state" id="topic-bar-state" hidden></span>
+          <button type="button" class="topic-bar-open" id="topic-bar-open" aria-haspopup="menu"
+            aria-controls="topic-menu" aria-expanded="false">
+            <span class="topic-bar-name" id="topic-bar-name"></span>
+            <span class="topic-bar-state" id="topic-bar-state" hidden></span>
+            <svg class="topic-bar-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+          </button>
         </div>
 
         <div class="pinned-bar" id="pinned-bar" hidden>
@@ -512,6 +516,8 @@
   </div>
 
   <div class="chat-row-menu" id="message-menu" role="menu" aria-label="Message actions" hidden></div>
+
+  <div class="chat-row-menu" id="topic-menu" role="menu" aria-label="Forum topics" hidden></div>
 
   <div class="chat-row-menu" id="chat-header-menu" role="menu" aria-label="Chat actions" hidden>
     <p class="chat-row-menu-title" role="presentation"><bdi id="chat-header-menu-title"></bdi></p>

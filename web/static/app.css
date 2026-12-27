@@ -2708,9 +2708,16 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .topic-bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px;
   background: var(--panel); border-bottom: 1px solid var(--line); color: var(--text-2); }
 .topic-bar[hidden] { display: none; }
+.topic-bar-open { display: flex; align-items: center; gap: 8px; inline-size: 100%; min-width: 0;
+  margin: 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit;
+  text-align: start; cursor: pointer; }
+.topic-bar-open:focus-visible { outline: 2px solid var(--accent, #4c9aff); outline-offset: 2px; border-radius: 6px; }
 .topic-bar-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font-weight: 600; color: var(--text-1); }
 .topic-bar-state { flex: 0 0 auto; font-size: 12px; }
+.topic-bar-caret { flex: 0 0 auto; inline-size: 16px; block-size: 16px; fill: none;
+  stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+.topic-menu-empty { margin: 0; padding: 8px 10px; color: var(--text-2); font-size: 13px; }
 
 /* The pinned message sits directly under the chat header, where Telegram
    Desktop puts it, and is one line high so it costs the history almost nothing. */

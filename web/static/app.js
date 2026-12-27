@@ -64,6 +64,17 @@ const state = {
   // about the chat and not a missing answer: without this bit the unread
   // divider could not be drawn for the one chat where everything is unread.
   readInboxKnown: false,
+  // The forum topic the open chat is scoped to, and the chat it belongs to: the
+  // store keys messages by peer, so a topic that outlived its chat would name a
+  // root from another forum.
+  topic: 0,
+  topicPeer: null,
+  // The topic each forum was last read in, so coming back to a forum comes back
+  // to the conversation it was left in instead of the whole chat.
+  topicsByPeer: new Map(),
+  // The forum's topic list for the open chat window, asked for once per window.
+  topicList: { peer: null, load: -1, list: null, asked: false, error: '' },
+  topicGen: 0,
   folder: 'all',
   chatFocus: null,
   // peer key -> transient typing label and expiry for this session.
@@ -485,6 +496,9 @@ const AR = {
   'Multiple answers': 'إجابات متعددة', 'Display only': 'للعرض فقط',
   'Partial results': 'نتائج جزئية', 'Public': 'علني', 'Anonymous': 'مجهول',
   'Closed': 'مغلق', 'Forum messages': 'رسائل المنتدى', 'votes': 'أصوات', '1 vote': 'صوت واحد',
+  'Choose a topic': 'اختر موضوعًا', 'Forum topics': 'مواضيع المنتدى', 'All topics': 'كل المواضيع',
+  'No topics yet': 'لا توجد مواضيع بعد', 'Topic': 'الموضوع',
+  'Topics could not be read': 'تعذّر قراءة المواضيع',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
@@ -5058,10 +5072,143 @@ async function askForPins() {
   renderPinnedBar();
 }
 
-// This window uses peer-wide history, not a confirmed topic root. Label the
-// view without inferring General or Closed from the topic list. No topic
-// request is needed until a reader can actually choose a scoped history.
+// A forum's topics are separate conversations, and the store keys messages by
+// peer: the window can only show one of them at a time, and the bar is where
+// the reader says which. The topic comes back with the chat it was left in, so
+// a forum reopens where it was left. No topic is a real state, and the bar says
+// so rather than naming one it cannot verify.
+function topicForPeer(peerKey, override) {
+  if (Number.isSafeInteger(override) && override >= 0) return override;
+  return state.topicsByPeer.get(peerKey) || 0;
+}
+
+// topicFromList is the row the bar draws for a topic: only the list the reader
+// is looking at can name one, and a topic that is not in it has no title here.
+function topicFromList(peerKey, id) {
+  const list = state.topicList;
+  if (!id || list.peer !== peerKey || list.load !== state.chatLoad || !Array.isArray(list.list)) return null;
+  return list.list.find((topic) => topic.id === id) || null;
+}
+
+let topicBarWired = false;
+
+function closeTopicMenu(restore = false) {
+  const menu = $('#topic-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  menu.replaceChildren();
+  $('#topic-bar-open')?.setAttribute('aria-expanded', 'false');
+  if (restore) $('#topic-bar-open')?.focus({ preventScroll: true });
+}
+
+const topicMenuIcons = {
+  all: '<path d="M4 5h16v10H9l-5 4z"/>',
+  topic: '<path d="M5 6h14"/><path d="M5 11h14"/><path d="M5 16h9"/>',
+};
+
+function showTopicMenu() {
+  const menu = $('#topic-menu');
+  const open = $('#topic-bar-open');
+  const peerKey = state.active;
+  if (!menu || !open || !peerKey) return;
+  const list = state.topicList.peer === peerKey && state.topicList.load === state.chatLoad ? state.topicList : null;
+  const topics = Array.isArray(list?.list) ? list.list : [];
+  const chosen = topicForPeer(peerKey);
+  const items = [menuItemMarkup('data-topic-id', '0', t('All topics'), topicMenuIcons.all)];
+  if (!topics.length) {
+    // Only a list that came back can say it has no topics: a menu opened while
+    // the list is still on its way says nothing rather than "none".
+    const empty = list?.asked ? t(list.error ? 'Topics could not be read' : 'No topics yet') : '';
+    if (empty) items.push(`<p class="topic-menu-empty" role="presentation">${esc(empty)}</p>`);
+  }
+  for (const topic of topics) {
+    const label = topic.unread > 0 ? `${topic.title} (${topic.unread})` : topic.title;
+    items.push(menuItemMarkup('data-topic-id', String(topic.id),
+      topic.closed ? `${label} · ${t('Closed')}` : label, topicMenuIcons.topic));
+  }
+  menu.innerHTML = items.join('');
+  for (const item of menu.querySelectorAll('[data-topic-id]')) {
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', String(Number(item.dataset.topicId) === chosen));
+    if (Number(item.dataset.topicId) === chosen) item.dataset.current = '1';
+  }
+  menu.setAttribute('aria-label', t('Forum topics'));
+  menu.hidden = false;
+  open.setAttribute('aria-expanded', 'true');
+  placePopupMenu(menu, null, open.getBoundingClientRect());
+  const current = menu.querySelector('[data-current="1"]') || menu.querySelector('[role="menuitemradio"]');
+  current?.focus({ preventScroll: true });
+}
+
+function wireTopicBar() {
+  if (topicBarWired) return;
+  const open = $('#topic-bar-open');
+  const menu = $('#topic-menu');
+  if (!open || !menu) return;
+  topicBarWired = true;
+  open.addEventListener('click', () => {
+    if (!menu.hidden) { closeTopicMenu(true); return; }
+    showTopicMenu();
+  });
+  menu.addEventListener('click', (event) => {
+    if (!event.isTrusted) return;
+    const item = event.target.closest('[data-topic-id]');
+    if (!item) return;
+    const id = Number(item.dataset.topicId) || 0;
+    closeTopicMenu(true);
+    void switchTopic(id);
+  });
+  bindPopupMenuKeys(menu, () => closeTopicMenu(true));
+  document.addEventListener('pointerdown', (event) => {
+    if (menu.hidden) return;
+    if (event.target.closest?.('#topic-menu') || event.target.closest?.('#topic-bar-open')) return;
+    closeTopicMenu();
+  }, true);
+}
+
+// switchTopic is a new conversation, not a scroll position: the window is read
+// again for that topic root, and a topic with unread lands on its own first
+// unread. The topic's count is the only floor a topic has - the chat's read
+// marker is the forum's, and another topic's message is not this one's unread.
+async function switchTopic(id) {
+  const key = state.active;
+  if (!key) return;
+  if (id > 0) state.topicsByPeer.set(key, id);
+  else state.topicsByPeer.delete(key);
+  const topic = id > 0 ? topicFromList(key, id) : null;
+  const landing = topic && topic.unread > 0 && topic.top > 0 ? Math.max(1, topic.top - topic.unread + 1) : 0;
+  await openPeer(key, 0, null, { topic: id, topicUnread: landing });
+}
+
+// The topic list is read once per chat window, and only for a forum that is
+// actually on screen: a chat that is not a forum is not asked.
+async function askForTopics() {
+  const key = state.active, load = state.chatLoad;
+  if (!key || accountView.changing || state.status?.state !== 'ready') return;
+  if (!state.peers?.[key]?.forum) return;
+  const list = state.topicList;
+  if (list.peer === key && list.load === load && list.asked) return;
+  state.topicList = { peer: key, load, list: null, asked: true, error: '' };
+  const gen = ++state.topicGen;
+  try {
+    const answer = await api(`/api/topics?peer=${encodeURIComponent(key)}`);
+    if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
+    const topics = Array.isArray(answer?.topics)
+      ? answer.topics.filter((topic) => Number.isSafeInteger(topic?.id) && topic.id > 0)
+      : [];
+    state.topicList = { peer: key, load, list: topics, asked: true, error: '' };
+  } catch (err) {
+    if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
+    // A list that could not be read leaves the bar with what it had: the window
+    // is still a real view of the chat, and the bar does not invent a topic to
+    // fill the menu with.
+    state.topicList = { peer: key, load, list: null, asked: true, error: String(err?.message || err || '') };
+  }
+  renderTopicBar();
+}
+
 function renderTopicBar() {
+  wireTopicBar();
   const bar = $('#topic-bar');
   if (!bar) return;
   const peerKey = state.active || '';
@@ -5073,8 +5220,24 @@ function renderTopicBar() {
   bar.hidden = !show;
   const name = $('#topic-bar-name');
   const note = $('#topic-bar-state');
-  if (name) name.textContent = show ? t('Forum messages') : '';
-  if (note) { note.textContent = ''; note.hidden = true; }
+  if (!show) {
+    if (name) name.textContent = '';
+    if (note) { note.textContent = ''; note.hidden = true; }
+    closeTopicMenu();
+    return;
+  }
+  const chosen = topicFromList(peerKey, topicForPeer(peerKey));
+  if (name) name.textContent = chosen ? chosen.title : t('Forum messages');
+  const noteText = !chosen ? '' : chosen.closed ? t('Closed') : chosen.unread > 0 ? String(chosen.unread) : '';
+  if (note) { note.textContent = noteText; note.hidden = !noteText; }
+  const open = $('#topic-bar-open');
+  if (open) {
+    open.dataset.topic = String(chosen ? chosen.id : 0);
+    open.setAttribute('aria-label', chosen ? `${t('Topic')}: ${chosen.title}` : t('Choose a topic'));
+  }
+  if (state.topicList.peer !== peerKey || state.topicList.load !== state.chatLoad) {
+    void askForTopics();
+  }
 }
 
 function renderPinnedBar() {
@@ -12111,6 +12274,10 @@ function wireHistoryCursor(data, before = 0) {
 
 function historyPageURL(peer, before) {
   const params = new URLSearchParams({ peer, before: String(before), limit: '50' });
+  // An older page belongs to the conversation the reader is in: asking for it
+  // without the topic would walk the window into the rest of the forum.
+  const topic = topicForPeer(peer);
+  if (topic > 0) params.set('topic', String(topic));
   if (channelJoinCurrent(channelJoin) && channelJoin.peer === peer && !channelJoin.joined) {
     params.set('verify_access', '1');
   }
@@ -13091,7 +13258,11 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const rowAtOpen = state.dialogs.find((d) => d.peer.key === key)?.dialog || {};
   const unreadAtOpen = rowAtOpen.unread > 0 || rowAtOpen.unread_mark;
   let unreadJump = null;
-  if (!around && !linked && !opts.latest) {
+  if (!around && !linked && !opts.latest && opts.topicUnread > 0) {
+    // A topic switch lands on the topic's own first unread: the chat's read
+    // marker is the forum's, and it cannot say where a topic was left.
+    unreadJump = opts.topicUnread;
+  } else if (!around && !linked && !opts.latest) {
     const floor = telegramCursor(rowAtOpen.read_inbox);
     const top = telegramCursor(rowAtOpen.top_message);
     if (top && floor < top && unreadAtOpen && (channelHistory || !unreadJumpFailed.has(key))) {
@@ -13125,6 +13296,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // post identity, and the reader can leave the context freely.
   const jumpView = unreadJump !== null && !openingPost ? {
     peer: key, post: unreadJump, load: 0, account: linkAccount, scope, verifyAccess: false,
+    // A topic landing's floor is the topic's own count, so the chat's read
+    // marker cannot contradict it.
+    topic: topic > 0,
   } : null;
   discardAttachment();
   if (state.selectMode) stopSelect();
@@ -13220,6 +13394,13 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   let allowPreview = true;
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
+  // A forum's topics are separate conversations, and the core will not answer a
+  // topic read from the chat cache. The topic the chat was last read in comes
+  // back with the chat, so returning to a forum returns to its conversation.
+  const topic = topicForPeer(key, opts.topic);
+  state.topic = topic;
+  state.topicPeer = key;
+  if (topic > 0) params.set('topic', String(topic));
   let aroundID = around || (jumpView ? jumpView.post : 0);
   if (aroundID) params.set('around', String(aroundID));
   // A jump aims at a message that arrived while the chat was closed, so it is
@@ -13233,7 +13414,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     if (linkView.verifyAccess) params.set('verify_access', '1');
   }
   if (channelPreview && !around) params.set('verify_access', '1');
-  const preview = aroundID || channelPreview ? Promise.resolve() :
+  const preview = topic > 0 || aroundID || channelPreview ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       previewLength = data.messages.length;
@@ -13253,7 +13434,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     const anchor = telegramCursor(data?.unread_anchor);
     const sparseLanding = jumpView && anchor > jumpView.post &&
       data.messages?.some(m => m.peer_key === key && m.msg_id === anchor);
-    if (channelHistory && jumpView) {
+    if (channelHistory && jumpView && !jumpView.topic) {
       // The load/session guard above still owns this visit. A read confirmed
       // while its refill was in flight - or a newer marker in the refill
       // itself - must not be replaced by an older window's cursor.
@@ -13659,6 +13840,10 @@ async function loadNewer() {
   if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView)) return;
   if (!state.active || !state.messages.length || state.loadingNewer) return;
   const key = state.active;
+  // The newer-page route cannot name a topic, and the core refuses it there
+  // rather than mixing the forum's conversations: a topic's newest messages
+  // come back when the topic is opened again.
+  if (topicForPeer(key) > 0) return;
   const row = state.dialogs.find((d) => d.peer.key === key);
   const top = telegramCursor(row?.dialog?.top_message);
   const newest = state.messages.reduce((max, m) => m.peer_key === key &&

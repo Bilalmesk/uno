@@ -12,17 +12,15 @@ var subtitleExtensions = map[string]bool{
 	".srt": true, ".vtt": true, ".ass": true, ".ssa": true, ".sub": true,
 }
 
-// subtitleLanguages are the language tags a subtitle name carries in practice.
-// The longest tag wins, so ".ara." is not read as ".ar." followed by a stray
-// letter, and an unknown tag leaves the language empty rather than guessing.
-var subtitleLanguages = []struct {
-	code string
-	tags []string
-}{
-	{"ar", []string{".ar.", ".ara.", ".arb.", "_ar.", "_ara.", ".arabic.", ".ar.srt", ".ar.vtt"}},
-	{"en", []string{".en.", ".eng.", "_en.", "_eng.", ".english."}},
-	{"fr", []string{".fr.", ".fre.", ".fra.", "_fr.", ".french."}},
-	{"es", []string{".es.", ".spa.", "_es.", ".spanish."}},
+// subtitleLanguages are the language words a subtitle name carries. The name is
+// split on anything that is not a letter or a digit, so ".ar.", " ara." and
+// "-Arabic-" all read the same way; a token that is not in this table leaves the
+// language empty rather than guessing.
+var subtitleLanguages = map[string]string{
+	"ar": "ar", "ara": "ar", "arb": "ar", "arabic": "ar",
+	"en": "en", "eng": "en", "english": "en",
+	"fr": "fr", "fre": "fr", "fra": "fr", "french": "fr",
+	"es": "es", "spa": "es", "spanish": "es",
 }
 
 // subtitleFile says whether this file is a subtitle, and which language its
@@ -34,11 +32,12 @@ func subtitleFile(name string) (language string, isSubtitle bool) {
 		return "", false
 	}
 	lower := strings.ToLower(name)
-	for _, known := range subtitleLanguages {
-		for _, tag := range known.tags {
-			if strings.Contains(lower, tag) {
-				return known.code, true
-			}
+	tokens := strings.FieldsFunc(lower, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	for _, token := range tokens {
+		if code, known := subtitleLanguages[token]; known {
+			return code, true
 		}
 	}
 	return "", true

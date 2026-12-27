@@ -114,6 +114,28 @@ func vaultScanPaused(r *http.Request, ctx context.Context, err error, checkpoint
 // handleVaultDownload queues one episode at one quality. It does not fetch
 // anything: the queue worker does that, one file at a time, so the window is
 // never waiting on a download.
+// vaultDownloadDir is where this device saves a Vault download: the folder the
+// person chose in Settings when they chose one, and the app's own downloads
+// folder otherwise.
+//
+// It is the same choice the shell applies to a video saved from a chat, read from
+// the file the shell writes, so a download does not land in one place from one
+// button and somewhere else from another. The choice is the folder: background
+// work cannot open a picker per file, so "always ask" does not change this.
+func (s *Server) vaultDownloadDir() (string, error) {
+	folder, ok := download.Folder(s.dir)
+	if !ok {
+		return filepath.Join(s.dir, "downloads"), nil
+	}
+	// A chosen folder that cannot be written to is a failure the person can fix,
+	// not a reason to put the file somewhere else: the download says the folder
+	// is gone rather than quietly landing in the app's own.
+	if err := download.UsableFolder(folder); err != nil {
+		return "", err
+	}
+	return folder, nil
+}
+
 func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Peer    string `json:"peer"`
@@ -140,7 +162,11 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, errors.New("Uno could not read this Vault item. Try again."))
 		return
 	}
-	dir := filepath.Join(s.dir, "downloads")
+	dir, err := s.vaultDownloadDir()
+	if err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
@@ -261,7 +287,11 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	dir := filepath.Join(s.dir, "downloads")
+	dir, err := s.vaultDownloadDir()
+	if err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

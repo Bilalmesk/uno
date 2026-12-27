@@ -596,6 +596,12 @@ const AR = {
   'Always ask where to save': 'اسألني دائمًا عن مكان الحفظ',
   'Off saves videos to the folder below. On opens the Windows file picker each time.': 'عند الإيقاف تُحفظ المقاطع في المجلد أدناه. وعند التفعيل تظهر نافذة اختيار الملف في ويندوز كل مرة.',
   'Download folder': 'مجلد التنزيلات', 'Choose folder': 'اختر مجلدًا', 'Use default': 'استخدم المجلد الافتراضي',
+  "With no folder chosen, a chat video goes to Downloads / Telegram Desktop and a Vault download goes to Uno's own folder. Choose a folder here and both go there.":
+    'بدون اختيار مجلد، يُحفظ فيديو المحادثة في Downloads / Telegram Desktop ويُحفظ تنزيل الخزنة في مجلد Uno الخاص. اختر مجلدًا هنا ليُحفظ كليهما هناك.',
+  'Applies when you save a video from a chat, and to Vault downloads. Nothing else downloads in the background.':
+    'ينطبق عند حفظ مقطع فيديو من محادثة، وعلى تنزيلات الخزنة. لا شيء آخر يُنزَّل في الخلفية.',
+  'Off saves to the folder below. On opens the Windows file picker each time; Vault downloads still go to the folder below.':
+    'عند الإيقاف تُحفظ في المجلد أدناه. وعند التشغيل يُفتح منتقي ملفات ويندوز في كل مرة؛ أما تنزيلات الخزنة فتُحفظ في المجلد أدناه.',
   'Downloads / Telegram Desktop': 'التنزيلات / Telegram Desktop', 'Custom folder': 'مجلد مخصص',
   'This video already has a file in the download folder. Uno did not replace it.': 'يوجد ملف لهذا الفيديو في مجلد التنزيل. لم يستبدله Uno.',
   'Could not load the desktop download settings. Try reopening this section.': 'تعذّر تحميل إعدادات التنزيل. حاول إعادة فتح هذا القسم.',
@@ -16681,6 +16687,10 @@ function paintDownloadPreferences() {
   ask.checked = value.always_ask;
   $('#download-folder-name').textContent = value.custom
     ? value.folder_name || t('Custom folder') : t('Downloads / Telegram Desktop');
+  // The two defaults are not the same folder, and a row that names one of them
+  // for both would be telling half the truth.
+  const defaults = $('#download-folder-defaults');
+  if (defaults) defaults.hidden = Boolean(value.custom);
 }
 
 function acceptDownloadPreferences(data) {

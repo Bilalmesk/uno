@@ -39,9 +39,12 @@ const puppeteer = require('puppeteer-core');
             // person commits.
             { msg_id: 12, episode: 2, quality: '1080p', size: 2000, title: 'The Gift', partial: true, done: 1500 },
             { msg_id: 13, episode: 4, quality: '1080p', size: 3000, title: 'The Gift', conflict: true },
+            // Episode 6 has two different files behind it: the season leaves it
+            // to the person rather than picking a copy for them.
+            { msg_id: 15, episode: 6, quality: '1080p', size: 1200, title: 'The Gift', choice: true },
             { msg_id: 14, episode: 5, quality: '1080p', size: 0, title: 'The Gift', unavailable: true },
           ],
-          missing: [3], to_queue: 3, bytes: 3500, partial: 1, conflicts: 1,
+          missing: [3], to_queue: 3, bytes: 3500, partial: 1, conflicts: 1, choices: 1,
         });
       }
       if (u.pathname === '/api/vault/bulk' && req.method() === 'POST') {
@@ -96,6 +99,7 @@ const puppeteer = require('puppeteer-core');
     assert.match(facts, /1 already saved/);
     assert.match(facts, /1 part done/);
     assert.match(facts, /1 conflict/);
+    assert.match(facts, /1 to choose/);
     // The total is an estimate from the checkpoint on disk, and it says so.
     assert.match(facts, /estimated from what is already here/);
     assert.match(facts, /1 not available/);

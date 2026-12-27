@@ -612,6 +612,7 @@ const AR = {
   'part done': 'منزّلة جزئيًا',
   'copies': 'نسخ', 'copy': 'نسخة',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
+  'to choose': 'لاختيارك',
   'Reading the season…': 'جارٍ قراءة الموسم…',
   'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
   'not available': 'غير متاحة', 'Missing': 'الناقص',
@@ -18995,27 +18996,35 @@ function vaultQualityCopies(variants) {
   return Array.from(byQuality.values());
 }
 
-function vaultEpisodeButtons(variants, episode, originalTitle, season) {
+function vaultEpisodeButtons(variants, episode, originalTitle, season, seriesKey) {
   return vaultQualityCopies(variants).map((copies) => {
     const v = copies[0];
-    const size = Number(v.size) > 0 ? bytes(Number(v.size)) : '';
-    const { source, hdr } = vaultVariantMetadata(v);
-    const facts = [v.quality || t('Original quality'), source, hdr ? 'HDR' : '', size].filter(Boolean);
-    const button = (copy, extra) => `<button type="button" class="vault-ep${extra}" data-msg="${esc(copy.msg_id)}" data-file="${esc(copy.file_id || 0)}" data-size="${esc(copy.size || 0)}"
+    // Each copy carries its own facts: a repost is usually the same file, but a
+    // second upload can be another size, and showing the first copy's numbers
+    // beside the second one's download button would be a wrong fact on a real
+    // action.
+    const button = (copy, extra, tag) => {
+      const size = Number(copy.size) > 0 ? bytes(Number(copy.size)) : '';
+      const { source, hdr } = vaultVariantMetadata(copy);
+      const facts = [copy.quality || t('Original quality'), source, hdr ? 'HDR' : '', size].filter(Boolean);
+      return `<button type="button" class="vault-ep${extra}" data-msg="${esc(copy.msg_id)}" data-file="${esc(copy.file_id || 0)}" data-size="${esc(copy.size || 0)}"
             data-quality="${esc(copy.quality || '')}" data-title="${esc(originalTitle)}"
             data-season-n="${Number(season.season)}" data-ep="${Number(copy.episode)}" aria-label="${esc(t('Download episode'))}: ${episode}, ${esc(facts.join(', '))}">
       <bdi class="vault-ep-quality">${esc(copy.quality || t('Original quality'))}</bdi>
       ${source ? `<bdi dir="ltr" class="vault-ep-source">${esc(source)}</bdi>` : ''}
       ${hdr ? '<bdi dir="ltr" class="vault-ep-hdr">HDR</bdi>' : ''}
       ${size ? `<bdi dir="ltr" class="vault-ep-size">${esc(size)}</bdi>` : ''}
+      ${tag ? `<bdi class="vault-ep-copy-tag">${esc(tag)}</bdi>` : ''}
     </button>`;
+    };
     const main = button(v, '');
     if (copies.length < 2) return main;
-    const id = `vault-copies-${Number(season.season)}-${Number(v.episode)}-${esc((v.quality || 'q').replace(/[^a-z0-9]+/gi, ''))}`;
+    // The id names the series and the whole range, so two episodes of different
+    // series cannot end up controlling the same list.
+    const id = `vault-copies-${esc(String(seriesKey || season.season))}-${Number(season.season)}-${Number(v.episode)}-${Number(v.episode_end || 0)}-${esc((v.quality || 'q').replace(/[^a-z0-9]+/gi, ''))}`;
     // Each copy says which one it is, so the list is a list of two things
     // rather than the same thing printed twice.
-    const list = copies.slice(1).map((copy, at) => button(copy, ' vault-ep-copy')
-      .replace('</button>', `<bdi class="vault-ep-copy-tag">${esc(t('copy'))} ${at + 2}</bdi></button>`)).join('');
+    const list = copies.slice(1).map((copy, at) => button(copy, ' vault-ep-copy', `${t('copy')} ${at + 2}`)).join('');
     return `${main}<button type="button" class="vault-ep-copies" aria-expanded="false" aria-controls="${id}">${copies.length} ${esc(t('copies'))}</button>
       <div class="vault-ep-copy-list" id="${id}" hidden>${list}</div>`;
   }).join('');
@@ -19110,6 +19119,9 @@ async function vaultBulkPreview(button) {
     // state, not a cost: it is named, and its size stays out of the total
     // because what the download can reuse is not known until it revalidates.
     const conflicts = Number(data.conflicts) || episodes.filter((e) => e.conflict).length;
+    // An episode with two different files behind it is not queued by a season:
+    // which copy the person wants is theirs to pick in the list.
+    const choices = Number(data.choices) || episodes.filter((e) => e.choice).length;
     const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
     const facts = [
       `${Number(data.to_queue || 0)} ${t('to download')}`,
@@ -19117,6 +19129,7 @@ async function vaultBulkPreview(button) {
       saved ? `${saved} ${t('already saved')}` : '',
       partial ? `${partial} ${t('part done')}` : '',
       conflicts ? `${conflicts} ${t('conflict')}` : '',
+      choices ? `${choices} ${t('to choose')}` : '',
       unavailable ? `${unavailable} ${t('not available')}` : '',
       missing ? `${t('Missing')}: ${missing}` : '',
     ].filter(Boolean);
@@ -19235,7 +19248,7 @@ function renderVault(data, scannedPosts) {
               const episode = e.episode ? `E${Number(e.episode)}${e.episode_end > e.episode ? '–' + Number(e.episode_end) : ''}` : esc(t('Film'));
               return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
                 <bdi class="vault-episode-number">${episode}</bdi>
-                <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season)}</div>
+                <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
               </div>`;
             }).join('')}
             ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}

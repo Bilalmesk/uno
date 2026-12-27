@@ -85,39 +85,60 @@ func TestAPartDoneEpisodeCostsWhatIsLeft(t *testing.T) {
 	}
 }
 
-// An episode the channel posted twice is one episode. A season queued from a
-// list that still held both would fetch it twice and charge for it twice.
+// An episode the channel posted twice is one episode when it is the same file.
+// A re-upload at another size is a different source, and the season leaves that
+// one to the person rather than picking a copy for them.
 func TestTheSameEpisodePostedTwiceCollapses(t *testing.T) {
 	episodes := []Episode{
 		{MsgID: 10, Episode: 1, Quality: "1080p", Size: 1000, FileID: 5},
 		{MsgID: 20, Episode: 1, Quality: "1080p", Size: 1000, FileID: 5},
-		{MsgID: 30, Episode: 2, Quality: "1080p", Size: 0, FileID: 0},
-		{MsgID: 40, Episode: 2, Quality: "1080p", Size: 2000, FileID: 6},
-		{MsgID: 50, Episode: 3, EpisodeEnd: 4, Quality: "1080p", Size: 5000, FileID: 7},
-		{MsgID: 60, Episode: 3, EpisodeEnd: 4, Quality: "1080p", Size: 5000, FileID: 7},
+		{MsgID: 30, Episode: 2, Quality: "1080p", Size: 1000, FileID: 6},
+		{MsgID: 40, Episode: 2, Quality: "1080p", Size: 2000, FileID: 7},
+		{MsgID: 50, Episode: 3, EpisodeEnd: 4, Quality: "1080p", Size: 5000, FileID: 8},
+		{MsgID: 60, Episode: 3, EpisodeEnd: 4, Quality: "1080p", Size: 5000, FileID: 8},
 	}
 	collapsed, duplicates := Collapse(episodes)
-	if duplicates != 3 {
-		t.Fatalf("duplicates = %d, want 3: one per episode posted twice", duplicates)
+	if duplicates != 2 {
+		t.Fatalf("duplicates = %d, want 2: the same file posted twice, twice", duplicates)
 	}
-	if len(collapsed) != 3 {
-		t.Fatalf("collapsed to %d rows, want 3", len(collapsed))
+	if len(collapsed) != 4 {
+		t.Fatalf("collapsed to %d rows, want 4: episode 2 has two different files", len(collapsed))
 	}
 	// Among equals the newer message wins, so a repost is the one used.
-	if collapsed[0].MsgID != 20 || collapsed[0].Copies != 1 {
-		t.Fatalf("episode 1 kept %d with %d copies, want 20 with 1", collapsed[0].MsgID, collapsed[0].Copies)
+	if collapsed[0].MsgID != 20 || collapsed[0].Copies != 1 || collapsed[0].Choice {
+		t.Fatalf("episode 1 kept %d with %d copies (choice %v), want 20 with 1 and no choice",
+			collapsed[0].MsgID, collapsed[0].Copies, collapsed[0].Choice)
 	}
-	// A copy that cannot be fetched loses to one that can, whatever its age.
-	if collapsed[1].MsgID != 40 {
-		t.Fatalf("episode 2 kept %d, want the fetchable 40", collapsed[1].MsgID)
+	// Episode 2 is two distinct files: both rows stay, both are a choice, and
+	// neither is queued by a season.
+	if !collapsed[1].Choice || !collapsed[2].Choice {
+		t.Fatalf("episode 2 rows are choice %v and %v, want both true", collapsed[1].Choice, collapsed[2].Choice)
 	}
-	// A range is its own episode: 3-4 is not episode 3.
-	if collapsed[2].EpisodeEnd != 4 || collapsed[2].Copies != 1 {
-		t.Fatalf("the 3-4 range collapsed wrongly: %+v", collapsed[2])
+	lines, toQueue, bytes := Plan(collapsed, nil, func(id int) string { return "m" })
+	if toQueue != 2 || bytes != 1000+5000 {
+		t.Fatalf("plan = %d to queue, %d bytes, want 2 and 6000", toQueue, bytes)
 	}
-	_, toQueue, bytes := Plan(collapsed, nil, func(id int) string { return "m" })
-	if toQueue != 3 || bytes != 1000+2000+5000 {
-		t.Fatalf("plan = %d to queue, %d bytes, want 3 and 8000", toQueue, bytes)
+	choices := 0
+	for _, line := range lines {
+		if line.Choice {
+			choices++
+		}
+	}
+	if choices != 2 {
+		t.Fatalf("the plan reports %d choices, want 2", choices)
+	}
+}
+
+// Two rows for the same episode are still one episode for the list when they are
+// the same file, whatever else differs about the messages.
+func TestARepostOfTheSameFileIsOneRow(t *testing.T) {
+	collapsed, duplicates := Collapse([]Episode{
+		{MsgID: 1, Episode: 5, Quality: "720p", Size: 900, FileID: 3},
+		{MsgID: 2, Episode: 5, Quality: "720p", Size: 900, FileID: 3},
+	})
+	if duplicates != 1 || len(collapsed) != 1 || collapsed[0].Choice {
+		t.Fatalf("collapsed to %d rows with %d duplicates (choice %v), want one row, one duplicate, no choice",
+			len(collapsed), duplicates, collapsed[0].Choice)
 	}
 }
 

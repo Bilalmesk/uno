@@ -48,6 +48,11 @@ type Download struct {
 	// that the offset is reusable bytes rather than a number left behind by an
 	// earlier attempt at a different file.
 	HasCheckpoint bool `json:"-"`
+	// What the checkpoint itself recorded. A non-empty blob is not evidence:
+	// the identity and the size inside it have to be the file being priced.
+	CheckpointDocID  int64 `json:"-"`
+	CheckpointSize   int64 `json:"-"`
+	CheckpointPrefix int64 `json:"-"`
 }
 
 // EnqueueDownload puts one file in the queue, or updates the queued copy of it.
@@ -165,7 +170,10 @@ func (s *Store) SetDownloadState(id int64, state, lastError string, retryAt int6
 func (s *Store) Downloads() ([]Download, error) {
 	rows, err := s.db.Query(`
 SELECT id, media_id, variant, file_id, peer_key, msg_id, size, file_name, path, state, priority, offset, attempts, last_error, retry_at, created_at, updated_at,
-       COALESCE(length(vault_checkpoint), 0) > 0
+       COALESCE(length(vault_checkpoint), 0) > 0,
+       COALESCE(json_extract(vault_checkpoint, '$.DocumentID'), 0),
+       COALESCE(json_extract(vault_checkpoint, '$.Size'), 0),
+       COALESCE(json_extract(vault_checkpoint, '$.Prefix'), 0)
 FROM downloads ORDER BY priority DESC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -174,7 +182,8 @@ FROM downloads ORDER BY priority DESC, id ASC`)
 	var out []Download
 	for rows.Next() {
 		var d Download
-		if err := rows.Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt, &d.HasCheckpoint); err != nil {
+		if err := rows.Scan(&d.ID, &d.MediaID, &d.Variant, &d.FileID, &d.PeerKey, &d.MsgID, &d.Size, &d.FileName, &d.Path, &d.State, &d.Priority, &d.Offset, &d.Attempts, &d.LastError, &d.RetryAt, &d.CreatedAt, &d.UpdatedAt, &d.HasCheckpoint,
+			&d.CheckpointDocID, &d.CheckpointSize, &d.CheckpointPrefix); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

@@ -238,6 +238,12 @@ type priorAttempt struct {
 	Offset     int64
 	Done       bool
 	Checkpoint bool
+	// What the checkpoint itself says. A non-empty blob proves nothing on its
+	// own: the document, the size and the prefix inside it are what say the
+	// bytes belong to this file.
+	CheckpointDocID  int64
+	CheckpointSize   int64
+	CheckpointPrefix int64
 }
 
 // speaksFor says this row is about exactly this episode's file.
@@ -251,13 +257,22 @@ func (p priorAttempt) speaksFor(e store.SeasonEpisode) bool {
 // claims more than the file's own size, credits nothing - an estimate built on
 // it would be a number the download could not keep.
 func reusableBytes(prior priorAttempt, e store.SeasonEpisode) int64 {
-	if !prior.speaksFor(e) || prior.Offset <= 0 || prior.Offset > e.Size {
+	if !prior.speaksFor(e) {
 		return 0
 	}
-	if !prior.Checkpoint && !prior.Done {
+	if prior.Done {
+		return e.Size
+	}
+	// The checkpoint is the evidence, and it has to be the checkpoint of this
+	// file: a valid-looking blob recorded for another document, or for another
+	// size, credits nothing however non-empty it is.
+	if !prior.Checkpoint || prior.CheckpointDocID != e.FileID || prior.CheckpointSize != e.Size {
 		return 0
 	}
-	return prior.Offset
+	if prior.CheckpointPrefix <= 0 || prior.CheckpointPrefix > e.Size {
+		return 0
+	}
+	return prior.CheckpointPrefix
 }
 
 // priorConflicts says the row exists but cannot be trusted for this file, which
@@ -271,7 +286,15 @@ func priorConflicts(prior priorAttempt, e store.SeasonEpisode) bool {
 	if !prior.speaksFor(e) {
 		return true
 	}
-	return prior.Offset > e.Size || (prior.Offset > 0 && !prior.Checkpoint && !prior.Done)
+	if prior.Offset > e.Size {
+		return true
+	}
+	if prior.Done {
+		return false
+	}
+	// An offset with no checkpoint, or with a checkpoint recorded for another
+	// file, is a claim that cannot be trusted for this one.
+	return prior.Offset > 0 && (!prior.Checkpoint || prior.CheckpointDocID != e.FileID || prior.CheckpointSize != e.Size)
 }
 
 // priorSaysSaved reports a finished row for exactly this file.
@@ -315,7 +338,9 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		for _, dl := range queue {
 			key := dl.MediaID + "|" + dl.Variant
 			left[key] = priorAttempt{FileID: dl.FileID, Size: dl.Size, Offset: dl.Offset,
-				Done: dl.State == store.DownloadDone, Checkpoint: dl.HasCheckpoint}
+				Done: dl.State == store.DownloadDone, Checkpoint: dl.HasCheckpoint,
+				CheckpointDocID: dl.CheckpointDocID, CheckpointSize: dl.CheckpointSize,
+				CheckpointPrefix: dl.CheckpointPrefix}
 		}
 	}
 	gaps, err := s.st.MissingEpisodes(req.Peer, req.Series)
@@ -358,6 +383,7 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		func(msgID int) string { return MediaID(req.Peer, msgID) })
 	partial := 0
 	conflicts := 0
+	choices := 0
 	for _, line := range lines {
 		if line.Partial {
 			partial++
@@ -365,11 +391,14 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		if line.Conflict {
 			conflicts++
 		}
+		if line.Choice {
+			choices++
+		}
 	}
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes, "partial": partial,
-			"duplicates": duplicates, "conflicts": conflicts,
+			"duplicates": duplicates, "conflicts": conflicts, "choices": choices,
 		})
 		return
 	}
@@ -383,7 +412,9 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range lines {
-		if lines[i].Saved || lines[i].Unavailable {
+		// A saved row is already here, an unavailable one cannot be fetched, and
+		// a choice is the person's to make: none of them is queued by a season.
+		if lines[i].Saved || lines[i].Unavailable || lines[i].Choice {
 			continue
 		}
 		ep, ok := byMsg[lines[i].MsgID]
@@ -411,6 +442,17 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			lines[i].Failed = true
 			continue
+		}
+		// The queue keeps a checkpointed row rather than rebinding it, so the id
+		// that comes back may be the row that was already there for another file.
+		// Claiming that as a replacement would tell the person something was
+		// queued when nothing was.
+		if row, ok, err := s.st.GetDownload(id); err == nil && ok {
+			if row.FileID != ep.FileID || row.Size != ep.Size || row.MsgID != ep.MsgID {
+				lines[i].Conflict = true
+				lines[i].Queued = 0
+				continue
+			}
 		}
 		lines[i].Queued = id
 	}

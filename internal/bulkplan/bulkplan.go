@@ -24,6 +24,10 @@ type Episode struct {
 	// Copies is how many messages held this episode before they were collapsed
 	// into this one.
 	Copies int `json:"copies,omitempty"`
+	// Choice says this episode has more than one distinct file - a re-upload at
+	// another size, a second source - so the queue must not pick one for the
+	// person. It is theirs to choose in the list.
+	Choice bool `json:"choice,omitempty"`
 	// Conflict says an earlier attempt left something for this episode that
 	// cannot be trusted for this file. It is reported as its own state rather
 	// than priced: a number built on bytes the download may not be able to reuse
@@ -38,10 +42,16 @@ type Episode struct {
 // can be told, and the one kept is the one that can actually be fetched: a
 // document id and a size, newest first among equals.
 func Collapse(episodes []Episode) (out []Episode, duplicates int) {
-	type key struct{ episode, end int }
+	// Two messages are the same episode only when they are the same file. A
+	// re-upload at another size is a different source, and the queue choosing
+	// between them would be the app deciding which copy the person wants.
+	type key struct {
+		episode, end int
+		fileID, size int64
+	}
 	index := map[key]int{}
 	for _, e := range episodes {
-		k := key{e.Episode, e.EpisodeEnd}
+		k := key{e.Episode, e.EpisodeEnd, e.FileID, e.Size}
 		at, seen := index[k]
 		if !seen {
 			index[k] = len(out)
@@ -57,6 +67,18 @@ func Collapse(episodes []Episode) (out []Episode, duplicates int) {
 			out[at] = e
 		} else {
 			out[at] = kept
+		}
+	}
+	// What is left at the same episode but as different files is a choice, not
+	// a duplicate: the person picks, and the season leaves it alone.
+	seen := map[[2]int]int{}
+	for i := range out {
+		k := [2]int{out[i].Episode, out[i].EpisodeEnd}
+		seen[k]++
+	}
+	for i := range out {
+		if seen[[2]int{out[i].Episode, out[i].EpisodeEnd}] > 1 {
+			out[i].Choice = true
 		}
 	}
 	return out, duplicates
@@ -87,6 +109,9 @@ type Line struct {
 	// it. The person is told before they commit, and the total is the rest.
 	Partial bool  `json:"partial,omitempty"`
 	Done    int64 `json:"done,omitempty"`
+	// Choice says this episode has more than one distinct file behind it, so the
+	// season cannot queue it without the person picking one.
+	Choice bool `json:"choice,omitempty"`
 	// Conflict says an earlier attempt left something for this episode that
 	// cannot be trusted for this file, so its cost is unknown rather than
 	// guessed.
@@ -105,7 +130,12 @@ func Plan(episodes []Episode, saved func(mediaID string) bool, mediaID func(msgI
 			line.Saved = saved(mediaID(e.MsgID))
 		}
 		if !line.Saved {
-			if e.FileID <= 0 || e.Size <= 0 {
+			if e.Choice {
+				// Not priced and not queued: which file the person wants is
+				// their decision, and a season that picked one would be the app
+				// deciding it for them.
+				line.Choice = true
+			} else if e.FileID <= 0 || e.Size <= 0 {
 				line.Unavailable = true
 			} else {
 				toQueue++

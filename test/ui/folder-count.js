@@ -211,7 +211,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       // Existing appearance-reset action restores defaults for this profile,
       // without modifying the other profile's local preference.
       await openSettings();
-      await page.click('#settings-tab-advanced');
+      await page.click('#settings-tab-appearance');
+      await page.waitForSelector('#settings-panel-appearance #reset-settings',{visible:true});
       page.once('dialog',d=>d.accept());
       await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.click('#reset-settings')]);
       await page.waitForSelector('#folders .chip .folder-badge');

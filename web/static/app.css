@@ -803,6 +803,34 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .folder-list .chip svg { inline-size: 20px; block-size: 20px; stroke-width: 1.9; fill: none; stroke: currentColor; }
 .folder-tip { display: none; }
 
+/* The same folder list can sit above the chat list. Keep each chip's name,
+   icon and unread count visible even when the navigation sidebar is compact. */
+#folder-top-slot { min-inline-size: 0; margin-block-start: 10px; }
+#folder-top-slot .folder-list {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior-inline: contain;
+  padding-block-end: 2px;
+}
+#folder-top-slot .chip {
+  grid-template-columns: 20px minmax(0, auto) 28px;
+  flex: 0 0 auto;
+  inline-size: auto;
+  max-inline-size: min(13rem, 100%);
+  min-block-size: 44px;
+  gap: 6px;
+}
+#folder-top-slot .chip.active::before {
+  inset-inline: 8px;
+  inset-block: auto 2px;
+  inline-size: auto;
+  block-size: 2px;
+}
+
 /* Give the 44px folder buttons the rail's full inner width, not the
    47px padded column: a classic 10px vertical scrollbar would otherwise
    leave 37px and clip start-side hit area, unread dots or focus outlines.
@@ -2065,7 +2093,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
      stays on the same axis, so a row does not change shape when the window
      does. */
   .folder-rail .folder-icon { display: none; }
-  .app[data-folder-position="side"] .search-field input { min-inline-size: 0; }
+  .app[data-folder-position="top"] .search-field input { min-inline-size: 0; }
   /* Exactly one pane below the breakpoint, and the one that is absent is
      absent properly: a chat pane at zero width that is still displayed holds
      focus and can be tabbed into. */
@@ -2079,7 +2107,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   #chat-list-divider { display: none; }
 }
 @media (max-width: 460px) {
-  .app[data-folder-position="side"] .search-field kbd { display: none; }
+  .app[data-folder-position="top"] .search-field kbd { display: none; }
 }
 
 /* message actions, formatting and quotes */

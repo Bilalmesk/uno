@@ -1,0 +1,52 @@
+name: Independent revised media and loading checks
+on:
+  push:
+    branches: [proof/revised-media-835-831-833]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: loading
+            ref: ffb577f0acb56dbba5d9333b273ecc930e9b5343
+          - kind: round
+            ref: fc2129994336aa4e701b8f69f137e7455915f230
+          - kind: sleep
+            ref: 0f0e89b055c863066cf2da2b9b2cddac6ee2e1cc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact product and focused proof
+        env:
+          KIND: ${{ matrix.kind }}
+          SOURCE: ${{ matrix.ref }}
+        run: |
+          cp test/ui/revised-proof-*.js candidate/test/ui/
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git diff --exit-code -- web internal
+          case "$KIND" in
+            loading)
+              python3 test/ui/stub.py 8907 app > /tmp/waitstub.log 2>&1 &
+              for i in $(seq 1 60); do curl -f -s http://127.0.0.1:8907/ >/dev/null && break; sleep 1; done
+              set +e
+              node test/ui/revised-proof-list.js
+              l=$?
+              node test/ui/revised-proof-photo.js
+              p=$?
+              test "$l" = 0 && test "$p" = 0
+              ;;
+            round) node test/ui/revised-proof-round.js ;;
+            sleep) node test/ui/revised-proof-sleep.js ;;
+          esac

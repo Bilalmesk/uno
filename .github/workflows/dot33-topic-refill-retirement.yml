@@ -1,0 +1,26 @@
+name: Dot33 topic refill retirement (synthetic RPC)
+on:
+  push:
+    branches: ['dot33/proof-topic-refill-retirement-e6033db8']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact parent test only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'e6033db83bc7828d1673b5100fb8687e3846882a'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-topic-refill-retirement.yml' internal/tg/dot33_topic_refill_retirement_test.go | sort)
+          test "$(git rev-parse HEAD:internal/tg/forum_history.go)" = '0130a8a8aaabac4618be456da3d940a49f9bc5b0'
+          gofmt -w internal/tg/dot33_topic_refill_retirement_test.go
+          go test -race -v ./internal/tg -run '^TestDot33TopicRefillRetirement$'

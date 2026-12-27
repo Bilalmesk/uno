@@ -3,8 +3,8 @@ const {PNG}=require('pngjs');const assert=require('node:assert/strict');const pu
 async function sampleWaitContrast(page, selector, lang, theme, surface) {
  const session=await page.createCDPSession();
  try {
- for(const forced of [false,true]) {
-  await session.send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:forced?'active':'none'},{name:'prefers-reduced-motion',value:'reduce'}]});
+ for(const [forced,scheme] of [[false,'light'],[true,'light'],[true,'dark']]) {
+  await session.send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:forced?'active':'none'},{name:'prefers-color-scheme',value:scheme},{name:'prefers-reduced-motion',value:'reduce'}]});
   const rect=await page.$eval(selector,e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);return {x:Math.round(r.x+r.width/2)-2,y:Math.round(r.y+r.height/2)-2,width:4,height:4,fill:s.backgroundColor,anim:s.animationName,forced:matchMedia('(forced-colors: active)').matches,role:e.getAttribute('role'),name:e.getAttribute('aria-label'),size:[r.width,r.height]};});
   assert.equal(rect.forced,forced);assert.equal(rect.anim,'none');assert.ok(rect.name);assert.deepEqual(rect.size,[96,10]);
   const clip={x:rect.x,y:rect.y,width:4,height:4};
@@ -13,7 +13,7 @@ async function sampleWaitContrast(page, selector, lang, theme, surface) {
   const lum=c=>c.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((v,x,i)=>v+x*[.2126,.7152,.0722][i],0);
   const ratios=[];for(let i=0;i<shown.length;i+=4){const a=lum([...shown.slice(i,i+3)]),b=lum([...hidden.slice(i,i+3)]);ratios.push((Math.max(a,b)+.05)/(Math.min(a,b)+.05))}
   ratios.sort((a,b)=>a-b);
-  console.log('WAIT-CONTRAST '+JSON.stringify({lang,theme,surface,forced,rect,foreground:[...shown.slice(0,3)],background:[...hidden.slice(0,3)],median:ratios[8],min:ratios[0],max:ratios[15]}));
+  console.log('WAIT-CONTRAST '+JSON.stringify({lang,theme,surface,forced,scheme,rect,foreground:[...shown.slice(0,3)],background:[...hidden.slice(0,3)],median:ratios[8],min:ratios[0],max:ratios[15]})); assert.ok(ratios[8]>=3,'sole graphic is below 3:1: '+theme+' '+surface+' '+forced+' '+scheme);
  }
  } finally {await session.send('Emulation.setEmulatedMedia',{features:[]});await session.detach();}
 }

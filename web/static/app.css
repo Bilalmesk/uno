@@ -3455,7 +3455,15 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
    low mix rather than white: white at 8% is invisible on the light themes, and a
    placeholder nobody can see is not a placeholder. */
 .waiting-shape { display: inline-block; block-size: 10px; inline-size: 96px; border-radius: 6px;
-  background: color-mix(in srgb, var(--text-2) 40%, transparent); vertical-align: middle; }
+  background: var(--text-2); vertical-align: middle; }
+/* The image viewer keeps a dark backdrop regardless of the selected theme. */
+.viewer .waiting-shape { background: #aeb6c4; }
+@media (forced-colors: active) {
+  .waiting-shape, .viewer .waiting-shape {
+    forced-color-adjust: none; background: CanvasText;
+    outline: 1px solid Canvas; outline-offset: -1px;
+  }
+}
 /* A sleep timer for a series watched at night: the player stops itself, so a
    run that would otherwise play on does not play to an empty room. */
 .player-sleep-wrap { position: relative; flex: none; }

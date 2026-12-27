@@ -66,6 +66,32 @@ func TestARangeIsFollowedByTheEpisodeAfterIt(t *testing.T) {
 	}
 }
 
+// Two shows with one title are one parser key, so the year both rows carry is
+// what keeps the run inside the show the person is watching.
+func TestTheRunDoesNotCrossIntoAnotherYearOfTheSameTitle(t *testing.T) {
+	st := openTest(t)
+	for _, it := range []VaultItem{
+		{PeerKey: "chat:9", MsgID: 801, SeriesKey: "the gift", Title: "The Gift", Year: 2024, Season: 1, Episode: 1, Quality: "1080p", Size: 700, FileID: 21},
+		{PeerKey: "chat:9", MsgID: 802, SeriesKey: "the gift", Title: "The Gift", Year: 1999, Season: 1, Episode: 2, Quality: "1080p", Size: 700, FileID: 22},
+	} {
+		if err := st.PutVaultItem(it); err != nil {
+			t.Fatalf("put %d: %v", it.MsgID, err)
+		}
+	}
+	if next, _, _, ok, err := st.NextEpisode("chat:9", 801); err != nil || ok {
+		t.Fatalf("the run crossed into another year: %+v ok=%v err=%v", next, ok, err)
+	}
+	// A row with no year cannot say which show it belongs to, and a run is not
+	// lost over a fact the channel never posted.
+	if err := st.PutVaultItem(VaultItem{PeerKey: "chat:9", MsgID: 803, SeriesKey: "the gift", Title: "The Gift", Season: 1, Episode: 3, Quality: "1080p", Size: 700, FileID: 23}); err != nil {
+		t.Fatalf("put 803: %v", err)
+	}
+	next, _, _, ok, err := st.NextEpisode("chat:9", 801)
+	if err != nil || !ok || next.MsgID != 803 {
+		t.Fatalf("an undated episode was not offered: %+v ok=%v err=%v", next, ok, err)
+	}
+}
+
 // After the last episode of a season the run continues into the next one, and
 // after the last episode there is nothing to offer.
 func TestTheRunContinuesIntoTheNextSeasonAndThenStops(t *testing.T) {

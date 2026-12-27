@@ -357,10 +357,10 @@ func (s *Store) MissingEpisodes(peerKey, seriesKey string) ([]SeasonGap, error) 
 // last one there is, has no next.
 func (s *Store) NextEpisode(peerKey string, msgID int) (SeasonEpisode, string, int, bool, error) {
 	var seriesKey, quality string
-	var season, episode, episodeEnd int
-	err := s.db.QueryRow(`SELECT series_key, season, episode, episode_end, quality FROM vault_items
+	var season, episode, episodeEnd, year int
+	err := s.db.QueryRow(`SELECT series_key, season, episode, episode_end, year, quality FROM vault_items
 WHERE peer_key = ? AND msg_id = ? AND episode > 0
-ORDER BY quality = '' LIMIT 1`, peerKey, msgID).Scan(&seriesKey, &season, &episode, &episodeEnd, &quality)
+ORDER BY quality = '' LIMIT 1`, peerKey, msgID).Scan(&seriesKey, &season, &episode, &episodeEnd, &year, &quality)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SeasonEpisode{}, "", 0, false, nil
 	}
@@ -378,14 +378,21 @@ ORDER BY quality = '' LIMIT 1`, peerKey, msgID).Scan(&seriesKey, &season, &episo
 	// one episode: an episode posted at 720p while the rest of the season is
 	// 1080p is still the next episode, and skipping it for a later one at the
 	// same quality would be the run losing an episode.
+	// The series key is the parser's, and a parser reads a title, not a
+	// production: two shows called the same thing are one key. A year both rows
+	// carry is the identity that keeps a run inside the show being watched, so a
+	// next episode from another year is another series and is not offered. A row
+	// with no year cannot say, and keeps the loose match rather than losing the
+	// run over a fact the channel never posted.
 	var next SeasonEpisode
 	var nextSeason int
 	err = s.db.QueryRow(`SELECT msg_id, episode, episode_end, quality, title, size, file_id, season
 FROM vault_items
 WHERE peer_key = ? AND series_key = ? AND episode > 0
+  AND (? = 0 OR year = 0 OR year = ?)
   AND (season > ? OR (season = ? AND episode > ?))
 ORDER BY season, episode, quality = ? DESC, quality = '' LIMIT 1`,
-		peerKey, seriesKey, season, season, last, quality).
+		peerKey, seriesKey, year, year, season, season, last, quality).
 		Scan(&next.MsgID, &next.Episode, &next.EpisodeEnd, &next.Quality, &next.Title, &next.Size, &next.FileID, &nextSeason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SeasonEpisode{}, seriesKey, season, false, nil

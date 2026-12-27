@@ -46,12 +46,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('the series panel opens', open);
 
   const series = await page.$$eval('.vault-series', (els) => els.map((e) => e.dataset.key));
-  check('both series render', series.length === 2, JSON.stringify(series));
+  check('every series renders', series.length === 3 && series.includes('the-sniffer') && series.includes('the-gift'),
+    JSON.stringify(series));
   const title = await page.$eval('.vault-series h4', (el) => el.textContent.trim()).catch(() => '');
   check('the first series shows its title', /The Sniffer/.test(title), title);
 
   const seasons = await page.$$eval('.vault-season', (els) => els.length);
-  check('its two seasons are listed', seasons === 3, String(seasons));
+  check('every season is listed', seasons === 5, String(seasons));
 
   // The series page read in Arabic reads in Arabic, and the English name stays
   // one press away rather than being lost.
@@ -76,7 +77,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // The copies behind a quality are buttons too, so the count of qualities
   // leaves them out: one button per quality, whatever is behind it.
   const chips = await page.$$eval('.vault-ep:not(.vault-ep-copy)', (els) => els.map((e) => e.textContent.trim()));
-  check('episodes show with their quality', chips.length === 6, JSON.stringify(chips));
+  check('episodes show with their quality', chips.length === 8, JSON.stringify(chips));
 
   const facts = await page.$$eval('.vault-ep:not(.vault-ep-copy)', (buttons) => buttons.map((el) => ({
     source: el.querySelector('.vault-ep-source')?.textContent || '',
@@ -108,6 +109,48 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('the count opens the messages behind it', opened.expanded === 'true' && opened.listHidden === false && opened.ids.includes('512'), JSON.stringify(opened));
     await page.click('.vault-ep-copies');
   }
+
+  // A subtitle posted beside one episode marks that episode and is counted once,
+  // not once per language; the series with none says nothing.
+  const subs = await page.evaluate(() => {
+    const body = document.querySelector('#vault-body');
+    const series = [...body.querySelectorAll('.vault-series')].map((section) => ({
+      key: section.dataset.key,
+      count: section.querySelector('.vault-sub-count')?.textContent.trim() || '',
+      marked: [...section.querySelectorAll('.vault-episode-group')]
+        .filter((group) => group.querySelector('.vault-sub'))
+        .map((group) => ({ episode: group.querySelector('.vault-episode-number').textContent.trim(),
+          chip: group.querySelector('.vault-sub').textContent.trim() })),
+    }));
+    return series;
+  });
+  const sniffer = subs.find((s) => s.key === 'the-sniffer');
+  const dune = subs.find((s) => s.key === 'dune');
+  const gift = subs.find((s) => s.key === 'the-gift');
+  check('an episode with a subtitle is marked, and the series counts it once',
+    sniffer && sniffer.marked.length === 1 && sniffer.marked[0].episode === 'E2' &&
+    /1 episodes have a subtitle named in a file/.test(sniffer.count) && /ar, en/.test(sniffer.marked[0].chip),
+    JSON.stringify(sniffer));
+  // A file that names one episode of a two-episode post says which one it is.
+  check('the count is episodes, not posts',
+    gift && /^3 episodes have a subtitle named in a file$/.test(gift.count), JSON.stringify(gift && gift.count));
+  check('a subtitle covering part of a post names the episode it covers',
+    gift && gift.marked.length === 2 && gift.marked[0].chip === 'E2 only · ar', JSON.stringify(gift));
+  // Two episodes of a three-episode post, each with its own language: the chip
+  // pairs them rather than listing both languages against one episode.
+  check('each covered episode is named with its own language',
+    gift && gift.marked[1] && gift.marked[1].chip === 'E4 ar · E5 en', JSON.stringify(gift && gift.marked));
+  check('a series with no subtitle says nothing about subtitles',
+    dune && !dune.count && dune.marked.length === 0, JSON.stringify(dune));
+  // The count is the episodes the Vault holds, not the files that mention one:
+  // the fixture has a subtitle for an episode that was never posted.
+  check('a subtitle for an episode the Vault does not hold is not counted',
+    /1 episodes have a subtitle named in a file/.test(sniffer.count), JSON.stringify(sniffer.count));
+  // Two Arabic files for one episode are one language, said once - and two
+  // files claiming the same episode are a candidate, not a match, so the chip
+  // says one word about it rather than a sentence.
+  check('a language is named once, and two files make the claim possible',
+    sniffer.marked[0].chip === 'Possible · ar, en', JSON.stringify(sniffer.marked[0].chip));
 
   const requests = () => page.evaluate(() => window.vaultFixtureRequests.slice());
   const beforePreview = await requests();

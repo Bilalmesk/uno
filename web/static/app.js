@@ -613,8 +613,8 @@ const AR = {
   'Choose an existing local folder without links.': 'اختر مجلدًا محليًا موجودًا وليس رابطًا.',
   'Quality': 'الجودة', 'Download season': 'تنزيل الموسم',
   'part done': 'منزّلة جزئيًا',
-  'copies': 'نسخ', 'copy': 'نسخة',
-  'Matched': 'مطابَق',
+  'copies': 'نسخ', 'copy': 'نسخة', 'Subtitle': 'ترجمة', 'Matched': 'مطابَق',
+  'episodes have a subtitle named in a file': 'حلقات ترجمتها مذكورة في ملف', 'Possible': 'محتملة', 'only': 'فقط',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
   'to choose': 'بانتظار اختيارك', 'missing': 'مفقودة',
   'Reading the season…': 'جارٍ قراءة الموسم…',
@@ -19754,6 +19754,110 @@ function renderVault(data, scannedPosts) {
   const body = $('#vault-body');
   const series = (data && data.series) || [];
   const scan = (data && data.scan) || {};
+  // Which episodes carry a subtitle file, and how many per series. The page says
+  // nothing when there are none: an empty "0 episodes have a subtitle" is a
+  // number about a scan that has not looked, not about the channel.
+  const subtitleRows = (data && data.subtitles) || [];
+  // Indexed once by series and season: the render asks per group, and walking
+  // the whole list for every group made a channel with many subtitle files cost
+  // three scans per episode.
+  const subtitleIndex = new Map();
+  for (const sub of subtitleRows) {
+    const key = `${sub.series_key}|${Number(sub.season)}`;
+    if (!subtitleIndex.has(key)) subtitleIndex.set(key, []);
+    subtitleIndex.get(key).push(sub);
+  }
+  const rowsFor = (key, season) => subtitleIndex.get(`${key}|${Number(season)}`) || [];
+  // A subtitle covers an episode, and one episode can be covered by several
+  // files: the languages are one list per episode, in one order, with no
+  // language said twice because two files claim it.
+  const languagesFor = (key, season, episode, end) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    const langs = [];
+    for (const sub of rowsFor(key, season)) {
+      const at = Number(sub.episode) || 0;
+      if (at < from || at > to) continue;
+      const code = String(sub.language || '');
+      if (code && !langs.includes(code)) langs.push(code);
+    }
+    return langs;
+  };
+  // What the chip beside an episode says. It is a label, not a sentence: the
+  // languages it can offer, and one word when the claim needs qualifying - the
+  // file names only part of a group ("E2 only"), or two files claim the same
+  // episode and the Vault cannot tell which is the match ("Possible").
+  const subtitleChip = (key, season, episode, end, variants) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    const rows = rowsFor(key, season).filter((sub) => {
+      const at = Number(sub.episode) || 0;
+      return at >= from && at <= to;
+    });
+    if (!rows.length) return '';
+    const langsOf = (list) => {
+      const langs = [];
+      for (const sub of list) {
+        const code = String(sub.language || '');
+        if (code && !langs.includes(code)) langs.push(code);
+      }
+      return langs.join(', ') || t('Subtitle');
+    };
+    const perEpisode = new Map();
+    for (const sub of rows) {
+      const at = Number(sub.episode) || 0;
+      if (!perEpisode.has(at)) perEpisode.set(at, []);
+      perEpisode.get(at).push(sub);
+    }
+    const covered = [...perEpisode.keys()].sort((a, b) => a - b);
+    const span = to - from + 1;
+    // A post carrying several episodes whose files name only some of them says
+    // which, episode by episode: "E4 ar · E5 en", not one language list that
+    // would credit the Arabic to E5 and the English to E4.
+    if (span > 1 && covered.length < span) {
+      if (covered.length === 1) return `E${covered[0]} ${t('only')} · ${langsOf(perEpisode.get(covered[0]))}`;
+      return covered.map((at) => `E${at} ${langsOf(perEpisode.get(at))}`).join(' · ');
+    }
+    const tail = langsOf(rows);
+    // Two files naming the same episode, or two videos claiming it, are a
+    // candidate rather than a match: one word says so.
+    const files = [...perEpisode.values()].some((list) => new Set(list.map((sub) => Number(sub.msg_id) || 0)).size > 1);
+    const videos = new Set((variants || []).map((v) => Number(v.msg_id) || 0)).size > 1;
+    return files || videos ? `${t('Possible')} · ${tail}` : tail;
+  };
+  const hasSubtitle = (key, season, episode, end) => {
+    const from = Number(episode) || 0;
+    const to = Number(end) || from;
+    return rowsFor(key, season).some((sub) => {
+      const at = Number(sub.episode) || 0;
+      return at >= from && at <= to;
+    });
+  };
+  // The number beside a series counts the episodes it actually holds: a
+  // subtitle whose video is not in the Vault is not an episode with a subtitle,
+  // and counting it would promise a file nobody can watch.
+  const subtitledSeries = new Map();
+  for (const entry of series) {
+    // Episodes, not groups: a file naming E4 of an E4-E6 post covers one episode,
+    // and counting the post would say three.
+    const covered = new Set();
+    for (const season of entry.seasons || []) {
+      const rows = rowsFor(entry.key, season.season);
+      if (!rows.length) continue;
+      const episodes = new Set();
+      for (const variants of vaultEpisodeGroups(season.episodes)) {
+        const e = variants[0];
+        const from = Number(e.episode) || 0;
+        const to = Number(e.episode_end) || from;
+        for (let at = from; at <= to; at += 1) episodes.add(at);
+      }
+      for (const sub of rows) {
+        const at = Number(sub.episode) || 0;
+        if (episodes.has(at)) covered.add(`${season.season}|${at}`);
+      }
+    }
+    if (covered.size > 0) subtitledSeries.set(entry.key, covered.size);
+  }
   // A pause is not an error and not a finished scan: say it paused, keep the
   // rows that were saved, and leave Resume as the only way on. No retry is
   // started from here and no request goes to Telegram for it.
@@ -19781,6 +19885,7 @@ function renderVault(data, scannedPosts) {
         <h4><bdi dir="auto" class="vault-series-title">${esc(displayTitle)}</bdi>${s.year ? ` <bdi class="vault-year">${Number(s.year)}</bdi>` : ''}</h4>
         <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
+      ${subtitledSeries.get(s.key) ? `<p class="vault-sub-count">${Number(subtitledSeries.get(s.key))} ${esc(t('episodes have a subtitle named in a file'))}</p>` : ''}
       ${(arabic ? arabic === originalTitle : displayTitle === originalTitle) ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
       ${s.match?.confirmed && s.match.title ? `<p class="vault-match">${esc(t('Matched'))}: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
       ${(s.seasons || []).map((season) => `
@@ -19794,6 +19899,8 @@ function renderVault(data, scannedPosts) {
               return `<div class="vault-episode-group" role="group" aria-label="${esc(t('Episode'))} ${episode}">
                 <bdi class="vault-episode-number">${episode}</bdi>
                 <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
+                ${(() => { const chip = subtitleChip(s.key, season.season, e.episode, e.episode_end, variants); return chip
+                  ? `<span class="vault-sub" title="${esc(chip)}">${esc(chip)}</span>` : ''; })()}
               </div>`;
             }).join('')}
             ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} ${esc(t('missing'))}</span>`).join('')}

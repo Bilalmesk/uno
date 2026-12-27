@@ -2075,6 +2075,10 @@ async function retryLogoutCleanup() {
 }
 
 function renderLogin(status) {
+  // A sign-in that reuses the same numeric account id is still a new session, so
+  // the chosen topic is retired here, where every non-ready status is drawn,
+  // rather than in a render that may never run while the app is signed out.
+  if (status?.state !== 'ready') retireChosenTopics();
   if (emojiCurrent && !emojiCurrent()) closeEmoji();
   const login = $('#login');
   const app = $('#app');
@@ -5299,6 +5303,9 @@ function renderTopicBar() {
     if (name) name.textContent = '';
     if (note) { note.textContent = ''; note.hidden = true; }
     closeTopicMenu();
+    // An ordinary chat has no topic, so its composer, Send and Plus are the
+    // chat's own again: returning before this left them disabled after a topic.
+    paintTopicReadOnly();
     return;
   }
   const chosen = topicFromList(peerKey, topicForPeer(peerKey));

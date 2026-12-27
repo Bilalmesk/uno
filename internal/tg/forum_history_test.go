@@ -415,3 +415,32 @@ func TestATopicRefusesAThreadRootedInAnotherPeer(t *testing.T) {
 		t.Fatalf("page = %+v; want only the row whose thread is rooted in this peer", page.Messages)
 	}
 }
+
+// The row is where every path that trusts the stored marker reads from, so the
+// peer-qualified decision has to be made when it is written and not only when a
+// topic page is built. Dot's three cases, on the row itself: a forum reply
+// rooted here is a topic member; a thread rooted in another chat with the same
+// number is not, whatever its flag says; an ordinary non-forum reply is not.
+func TestTheStoredRowCarriesThePeerQualifiedTopic(t *testing.T) {
+	m, _ := keepManager(t)
+	peer := &tg.PeerChannel{ChannelID: 9}
+	for _, tc := range []struct {
+		name string
+		hdr  *tg.MessageReplyHeader
+		mark store.ForumTopicMark
+		root int
+	}{
+		{"forum reply rooted here", &tg.MessageReplyHeader{ForumTopic: true, ReplyToTopID: 42},
+			store.ForumTopicYes, 42},
+		{"thread rooted in another chat",
+			&tg.MessageReplyHeader{ForumTopic: true, ReplyToTopID: 42, ReplyToPeerID: &tg.PeerChannel{ChannelID: 10}},
+			store.ForumTopicNo, 0},
+		{"ordinary non-forum reply", &tg.MessageReplyHeader{ReplyToTopID: 42}, store.ForumTopicNo, 0},
+	} {
+		row := m.messageForCache("channel:9", &tg.Message{ID: 900, PeerID: peer, ReplyTo: tc.hdr})
+		if row.ForumTopic != tc.mark || row.ForumTopicRoot != tc.root {
+			t.Fatalf("%s: stored forum=%d root=%d; want forum=%d root=%d",
+				tc.name, row.ForumTopic, row.ForumTopicRoot, tc.mark, tc.root)
+		}
+	}
+}

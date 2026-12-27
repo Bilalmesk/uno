@@ -1,0 +1,26 @@
+name: Dot33 sticker retry current source (fake RPC only)
+on:
+  push:
+    branches: ['dot33/proof-sticker-retry-dd40bcf2']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact current core - known retry controls and retirement
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'dd40bcf2d77adde523b8aa3ac809a4a9ca2e2b29'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-sticker-retry-current.yml' internal/tg/dot33_sticker_retry_current_test.go | sort)
+          test "$(git rev-parse HEAD:internal/tg/stickers.go)" = f58f9934112dd5724de5a681171e262a4024504a
+          gofmt -w internal/tg/dot33_sticker_retry_current_test.go
+          go test -race -v ./internal/tg -run 'TestDot33StickerRetry(Cases|Retirement)$'

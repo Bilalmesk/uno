@@ -377,3 +377,41 @@ func TestATopicPageDropsANegativeMessageID(t *testing.T) {
 		t.Fatalf("NextBefore = %d; want 483, never the negative id", page.NextBefore)
 	}
 }
+
+// Found by dot33's question rather than by a live case: a reply header can name
+// the peer its thread lives in, and the root it names is a bare number. A
+// message in this chat whose thread belongs to another peer with the same number
+// would read as this topic's, so the header's peer has to be this one.
+func TestATopicRefusesAThreadRootedInAnotherPeer(t *testing.T) {
+	m, st := keepManager(t)
+	const key = "channel:9"
+	const topic = 42
+	if err := st.UpsertPeer(store.Peer{Key: key, Kind: store.KindChannel, ID: 9, AccessHash: 44}); err != nil {
+		t.Fatal(err)
+	}
+	peer := &tg.PeerChannel{ChannelID: 9}
+	fixture := topicWireFunc(func(_ context.Context, _ *tg.MessagesGetRepliesRequest) (tg.MessagesMessagesClass, error) {
+		return &tg.MessagesChannelMessages{
+			Messages: []tg.MessageClass{
+				&tg.Message{ID: 484, PeerID: peer, Message: "a thread rooted in another chat",
+					ReplyTo: &tg.MessageReplyHeader{
+						ForumTopic: true, ReplyToTopID: topic,
+						ReplyToPeerID: &tg.PeerChannel{ChannelID: 10},
+					}},
+				&tg.Message{ID: 485, PeerID: peer, Message: "a thread rooted here",
+					ReplyTo: &tg.MessageReplyHeader{
+						ForumTopic: true, ReplyToTopID: topic,
+						ReplyToPeerID: &tg.PeerChannel{ChannelID: 9},
+					}},
+			},
+			Count: 2,
+		}, nil
+	})
+	page, err := m.readTopicPage(t.Context(), fixture, key, topic, 0, 50, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].MsgID != 485 {
+		t.Fatalf("page = %+v; want only the row whose thread is rooted in this peer", page.Messages)
+	}
+}

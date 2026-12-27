@@ -90,7 +90,7 @@ func (m *Manager) topicWindow(ctx context.Context, rpc topicReadRPC, peerKey str
 			if actualPeer, ok := PeerKey(msg.PeerID); !ok || actualPeer != peerKey {
 				continue
 			}
-			if !topicMember(msg, topic) {
+			if !topicMember(msg, topic, peerKey) {
 				continue
 			}
 			row := m.messageForCache(peerKey, msg)

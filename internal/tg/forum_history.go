@@ -94,7 +94,7 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 			if key, ok := PeerKey(msg.PeerID); !ok || key != peerKey {
 				continue
 			}
-			if !topicMember(msg, topic) {
+			if !topicMember(msg, topic, peerKey) {
 				continue
 			}
 			if before > 0 && msg.ID >= before {
@@ -127,7 +127,7 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 		// and still a place the page has reached: it moves the cursor and no
 		// more.
 		for _, svc := range services {
-			if svc == nil || svc.ID <= 0 || !topicMemberOf(svc.ReplyTo, topic) {
+			if svc == nil || svc.ID <= 0 || !topicMemberOf(svc.ReplyTo, topic, peerKey) {
 				continue
 			}
 			if key, ok := PeerKey(svc.PeerID); !ok || key != peerKey {
@@ -185,16 +185,16 @@ func (m *Manager) readTopicPage(ctx context.Context, rpc topicReadRPC, peerKey s
 // marks a topic's messages with a reply header that names the topic's root; a
 // header naming a different root is another topic's message, and a message with
 // no header at all is not part of any topic.
-func topicMember(msg *tg.Message, topic int) bool {
+func topicMember(msg *tg.Message, topic int, peerKey string) bool {
 	// The field is read rather than GetReplyTo: that accessor answers only when
 	// the reply flag bit is set, so a header carried without it would read as no
 	// header at all and the topic's own message would be dropped.
-	return topicMemberOf(msg.ReplyTo, topic)
+	return topicMemberOf(msg.ReplyTo, topic, peerKey)
 }
 
 // topicMemberOf is the same rule for any row that carries a reply header,
 // including the service messages a topic's history can contain.
-func topicMemberOf(raw tg.MessageReplyHeaderClass, topic int) bool {
+func topicMemberOf(raw tg.MessageReplyHeaderClass, topic int, peerKey string) bool {
 	// The interface does not carry the field: reply_to_top_id lives on the
 	// ordinary header, and a header of any other shape is not a topic's.
 	hdr, ok := raw.(*tg.MessageReplyHeader)
@@ -206,6 +206,17 @@ func topicMemberOf(raw tg.MessageReplyHeaderClass, topic int) bool {
 	// there say nothing about topics.
 	if !hdr.ForumTopic {
 		return false
+	}
+	// A reply header can name the peer its thread lives in - the discussion
+	// group of a channel post, say - and that peer is not the message's own.
+	// The root is a bare number, so a thread in another chat with the same
+	// number would read as this topic's. When the header names a peer, it has to
+	// be the one being read; a peer that cannot be resolved is not this one.
+	if hdr.ReplyToPeerID != nil {
+		key, ok := PeerKey(hdr.ReplyToPeerID)
+		if !ok || key != peerKey {
+			return false
+		}
 	}
 	if hdr.ReplyToTopID == topic {
 		return true

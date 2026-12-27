@@ -1,0 +1,27 @@
+name: Independent round waiting state proof
+on:
+  push:
+    branches: [proof/round-wait-831-independent]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact product source
+        run: git diff --exit-code ac61fdc5e35774e9850af602fb64eef196b06994 HEAD -- web internal
+      - name: Candidate actual Chromium
+        run: node test/ui/round-wait-independent.js
+      - name: Existing round seek
+        run: node test/ui/round-seek.js
+      - name: Baseline mutation
+        run: |
+          git checkout c9707d3d9998aa6b9f8ecb9f5e5ee3977d596fed -- web/static/app.js web/static/app.css
+          EXPECT_OLD=1 node test/ui/round-wait-independent.js

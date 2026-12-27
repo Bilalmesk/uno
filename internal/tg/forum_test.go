@@ -339,3 +339,107 @@ func TestTopicsNeedsTheSessionItStartedWith(t *testing.T) {
 		t.Fatalf("err = %v, want the offline answer for a retired session", err)
 	}
 }
+
+// A short page can be coherent even when the server has a nonzero event
+// count. Changes to that count, total, or ordering invalidate the walk.
+func TestTopicsCoherentTraversal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		count    int
+		pts      int
+		creation bool
+		deleted  bool
+		complete bool
+	}{
+		{"stable", 3, 100, false, false, true},
+		{"same-count replacement", 3, 102, false, false, false},
+		{"count shrank", 2, 100, false, false, false},
+		{"count grew", 4, 100, false, false, false},
+		{"zero count", 0, 100, false, false, false},
+		{"order changed", 3, 100, true, false, false},
+		{"deleted previously seen", 3, 102, false, true, false},
+		{"deletion despite stable metadata", 3, 100, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := forumManager(t)
+			old, anchor, tail := topicRow(30, 20, "old", 0), topicRow(20, 20, "anchor", 0), topicRow(10, 20, "tail", 0)
+			// For the replacement case, a new topic 40 was inserted ahead
+			// of the cursor when 30 was deleted; the tail is still 10.
+			next := []wire.ForumTopicClass{tail}
+			if tc.deleted {
+				next = append([]wire.ForumTopicClass{&wire.ForumTopicDeleted{ID: 30}}, next...)
+			}
+			api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{
+				{Count: 3, Pts: 100, Topics: []wire.ForumTopicClass{old, anchor}, Messages: witness(old, anchor)},
+				{Count: tc.count, Pts: tc.pts, OrderByCreateDate: tc.creation, Topics: next, Messages: witness(tail)},
+			}}
+			list, err := m.topics(context.Background(), api, live(), "channel:20")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(api.calls) != 2 || api.calls[1].OffsetTopic != 20 {
+				t.Fatalf("wrong request budget/cursor: %+v", api.calls)
+			}
+			if list.Complete != tc.complete || list.Total != tc.count {
+				t.Fatalf("incoherent completion/count: %+v", list)
+			}
+			want := 2
+			if tc.complete {
+				want = 3
+			} else if tc.deleted {
+				want = 1
+			}
+			if len(list.Topics) != want {
+				t.Fatalf("unexpected partial rows: %+v", list)
+			}
+			if tc.deleted && list.Topics[0].ID != 20 {
+				t.Fatalf("confirmed deleted topic retained: %+v", list)
+			}
+			if tc.complete && list.Topics[2].ID != 10 {
+				t.Fatalf("stable tail omitted: %+v", list)
+			}
+		})
+	}
+}
+
+func TestTopicsRejectsOvershootAndContradictoryDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+		rows  []wire.ForumTopicClass
+		want  int
+	}{
+		{"overshoot", 1, []wire.ForumTopicClass{topicRow(30, 20, "a", 0), topicRow(20, 20, "b", 0)}, 2},
+		{"zero with rows", 0, []wire.ForumTopicClass{topicRow(30, 20, "a", 0)}, 1},
+		{"tombstone before live", 1, []wire.ForumTopicClass{&wire.ForumTopicDeleted{ID: 30}, topicRow(30, 20, "a", 0), topicRow(20, 20, "b", 0)}, 1},
+		{"tombstone after live", 1, []wire.ForumTopicClass{topicRow(30, 20, "a", 0), topicRow(20, 20, "b", 0), &wire.ForumTopicDeleted{ID: 30}}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := forumManager(t)
+			api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{Count: tc.count, Pts: 100, Topics: tc.rows}}}
+			list, err := m.topics(context.Background(), api, live(), "channel:20")
+			if err != nil || list.Complete || len(list.Topics) != tc.want {
+				t.Fatalf("list=%+v err=%v", list, err)
+			}
+			if len(api.calls) != 1 {
+				t.Fatalf("unexpected extra request: %d", len(api.calls))
+			}
+			if tc.want == 1 && tc.count == 1 && list.Topics[0].ID != 20 {
+				t.Fatalf("tombstone resurrected: %+v", list)
+			}
+		})
+	}
+}
+
+func TestTopicsCoherentWalkRemainsBounded(t *testing.T) {
+	m := forumManager(t)
+	api := &fakeTopicRPC{}
+	for i := 0; i < topicPageGuard+1; i++ {
+		row := topicRow(100-i, 20, "topic", 0)
+		api.pages = append(api.pages, &wire.MessagesForumTopics{Count: 100, Pts: 100, Topics: []wire.ForumTopicClass{row}, Messages: witness(row)})
+	}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil || list.Complete || len(list.Topics) != topicPageGuard || len(api.calls) != topicPageGuard {
+		t.Fatalf("unbounded or falsely complete: %+v calls=%d err=%v", list, len(api.calls), err)
+	}
+}

@@ -1656,7 +1656,7 @@ func (s *Store) WipeAccount() error {
 	// go before the groups they reference.
 	for _, table := range []string{"messages", "messages_fts", "dialogs", "peers", "media", "chat_folders", "hidden_timed_services", "join_requests",
 		"vault_duplicate_members", "vault_duplicate_verified", "vault_duplicate_slot_generation", "vault_duplicate_groups",
-		"vault_matches", "vault_items", "vault_scans", "downloads", "stand_in_removals"} {
+		"vault_matches", "vault_subtitles", "vault_items", "vault_scans", "downloads", "stand_in_removals"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return fmt.Errorf("wipe %s: %w", table, err)
 		}

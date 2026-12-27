@@ -28,3 +28,22 @@ func TestSubtitleFilesAreRecognisedByName(t *testing.T) {
 		}
 	}
 }
+
+// The language word is a property of the file, not of the series: an Arabic
+// subtitle has to file under the same series as the video it belongs to, or the
+// Vault counts a series nobody ever posted a video to.
+func TestASubtitlesLanguageDoesNotEnterTheSeriesName(t *testing.T) {
+	cases := map[string]string{
+		"The.Gift.S01E06.arabic.srt": "The.Gift.S01E06",
+		"The.Gift.S01E06.ar.srt":     "The.Gift.S01E06",
+		"The Gift S01E06 arabic.ass": "The Gift S01E06",
+		"The.Gift.S01E06.eng.vtt":    "The.Gift.S01E06",
+		"The.Gift.S01E06.1080p.srt":  "The.Gift.S01E06.1080p",
+		"The.Gift.S01E06.srt":        "The.Gift.S01E06",
+	}
+	for name, want := range cases {
+		if got := subtitleEpisodeName(name); got != want {
+			t.Fatalf("%q parses as %q, want %q", name, got, want)
+		}
+	}
+}

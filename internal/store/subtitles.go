@@ -43,6 +43,15 @@ ON CONFLICT(peer_key, msg_id) DO UPDATE SET
 	return err
 }
 
+// DeleteVaultSubtitle forgets a subtitle recorded for one message. A message is
+// one thing: when the same message is indexed as a video, the subtitle row it
+// carried before is stale, and leaving it would keep the episode listed as
+// having a subtitle that is no longer posted there.
+func (s *Store) DeleteVaultSubtitle(peerKey string, msgID int) error {
+	_, err := s.db.Exec(`DELETE FROM vault_subtitles WHERE peer_key = ? AND msg_id = ?`, peerKey, msgID)
+	return err
+}
+
 // VaultSubtitles lists the subtitle files recorded for a channel.
 func (s *Store) VaultSubtitles(peerKey string) ([]VaultSubtitle, error) {
 	rows, err := s.db.Query(`SELECT peer_key, msg_id, series_key, title, season, episode, episode_end, language, name, size, file_id, parsed_at

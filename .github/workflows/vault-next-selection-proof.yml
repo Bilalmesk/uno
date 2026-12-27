@@ -1,0 +1,22 @@
+name: Proof next episode ties only
+on:
+  push:
+    branches: [dot/proof-next-episode-830-ties]
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git diff --exit-code 868cc2edb00bf1b4014571f3323c067e35e0579b -- web internal/store/vault.go internal/server
+          go test -race ./internal/store -run 'TestNextProofRangeAndIdentity|TestTheNextEpisodeIsTheOneAfter|TestAQualityThatRunsOutStillContinues|TestTheRunContinuesIntoTheNextSeasonAndThenStops|TestAMessageThatIsNotAnEpisodeHasNoNext|TestARangeIsFollowedByTheEpisodeAfterIt' -v -count=1

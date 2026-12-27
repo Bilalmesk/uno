@@ -19229,14 +19229,20 @@ function renderVault(data, scannedPosts) {
   }
   body.innerHTML = series.map((s) => {
     const originalTitle = s.title || s.key;
-    const displayTitle = vaultDisplayTitle(originalTitle);
+    // A series page read in Arabic reads in Arabic. The Arabic name comes from
+    // the match's own record of what TMDB calls this title in Arabic; when none
+    // is known the page shows the title it has rather than inventing one, and
+    // the English name stays under "Original title" either way.
+    const localTitle = s.match?.local_title || '';
+    const arabic = LANG === 'ar' && localTitle ? localTitle : '';
+    const displayTitle = arabic || vaultDisplayTitle(originalTitle);
     return `
     <section class="vault-series" data-key="${esc(s.key)}">
       <div class="vault-series-head">
         <h4><bdi dir="auto" class="vault-series-title">${esc(displayTitle)}</bdi>${s.year ? ` <bdi class="vault-year">${Number(s.year)}</bdi>` : ''}</h4>
         <button type="button" class="ghost vault-tmdb-open">${s.match?.confirmed ? esc(t('Change TMDB match')) : esc(t('Find on TMDB'))}</button>
       </div>
-      ${displayTitle === originalTitle ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
+      ${(arabic ? arabic === originalTitle : displayTitle === originalTitle) ? '' : `<details class="vault-original"><summary>${esc(t('Original title'))}</summary><bdi dir="auto">${esc(originalTitle)}</bdi></details>`}
       ${s.match?.confirmed && s.match.title ? `<p class="vault-match">Matched: ${esc(s.match.title)}${s.match.year ? ' (' + Number(s.match.year) + ')' : ''}</p>` : ''}
       ${(s.seasons || []).map((season) => `
         <div class="vault-season" data-season="${Number(season.season)}">
@@ -19505,6 +19511,9 @@ function showTMDBLookup(button) {
           try {
             await api('/api/vault/match', { method: 'POST', body: JSON.stringify({
               series_key: series.key, tmdb_id: match.id, title: match.title, year: match.year || 0,
+              // Which kind the id belongs to, so the core can ask TMDB for this
+              // title's Arabic name without guessing.
+              kind: kind && kind.value === 'movie' ? 'movie' : 'tv',
             }) });
             if (current()) {
               await refreshVault();

@@ -249,3 +249,39 @@ func TestAScanThatStoppedAtItsDeadlineLeavesAResumeCursor(t *testing.T) {
 		t.Fatalf("a finished scan left a cursor behind: %q", leftover)
 	}
 }
+
+// The Arabic name of a title is kept beside the title, not instead of it: a
+// series page read in Arabic reads in Arabic, and the name a person types into
+// a search box is still the English one.
+func TestTheArabicTitleSitsBesideTheTitle(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 42, Title: "The Sniffer",
+		LocalTitle: "الشمّام", Year: 2013, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	m, ok, err := st.MatchOf("the-sniffer")
+	if err != nil || !ok {
+		t.Fatalf("match missing: %v %v", ok, err)
+	}
+	if m.Title != "The Sniffer" || m.LocalTitle != "الشمّام" {
+		t.Fatalf("match = %q / %q, want the English title and the Arabic name", m.Title, m.LocalTitle)
+	}
+
+	// A later write that carries no Arabic name - a re-match that found none -
+	// cannot erase the one that is already known.
+	if err := st.SetMatch(VaultMatch{SeriesKey: "the-sniffer", TMDbID: 42, Title: "The Sniffer", Year: 2013}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err = st.MatchOf("the-sniffer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.LocalTitle != "الشمّام" {
+		t.Fatalf("the Arabic name was erased by a write that did not carry one: %q", m.LocalTitle)
+	}
+}

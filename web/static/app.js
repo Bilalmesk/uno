@@ -8270,6 +8270,9 @@ function playerClearNext() {
 async function playerOfferNext() {
   const intent = playerView.intent;
   if (!intent) return;
+  // One offer at a time: a second one must take over the first, or the first
+  // countdown keeps running untracked and opens an episode nobody asked for.
+  playerClearNext();
   let data = null;
   try {
     data = await api(`/api/playback/next?peer=${encodeURIComponent(intent.peer)}&id=${encodeURIComponent(intent.id)}`);
@@ -8366,6 +8369,10 @@ function playerIntentTaken() {
   playerView.place = null;
   const chip = playerNode('player-resumed');
   if (chip && !playerView.placeApplied) chip.hidden = true;
+  // An offer to play the next episode belongs to the end of this one. The
+  // moment the person seeks back into it, or plays it again, they are not done
+  // with it and the countdown must not take the run on behind their back.
+  if (typeof playerClearNext === 'function') playerClearNext();
 }
 
 function playerForgetPlace() {

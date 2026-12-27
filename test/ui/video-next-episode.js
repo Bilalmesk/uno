@@ -82,6 +82,25 @@ const puppeteer = require('puppeteer-core');
     await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
     assert.ok(plays.filter((id) => id === '413').length >= 2, `the countdown started the next episode: ${JSON.stringify(plays)}`);
 
+    // A seek back into the episode takes the offer away: the person is not done
+    // with this one, and the countdown must not open the next behind their back.
+    // The fixture clip is two seconds long, so its clock is stubbed to behave
+    // like an episode before anything seeks in it.
+    await page.evaluate(() => {
+      const video = document.querySelector('#player-video');
+      window.__fakeTime = 1795;
+      Object.defineProperty(video, 'duration', { configurable: true, get: () => 1800 });
+      Object.defineProperty(video, 'currentTime', { configurable: true, get: () => window.__fakeTime, set: (v) => { window.__fakeTime = Number(v) || 0; } });
+      video.dispatchEvent(new Event('ended'));
+    });
+    await page.waitForFunction(() => !document.querySelector('#player-next').hidden);
+    const beforeSeek = plays.length;
+    await page.evaluate(() => document.querySelector('#player').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    assert.equal((await bar()).hidden, true, 'a seek back closes the offer');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 6000)));
+    assert.equal(plays.length, beforeSeek, `and nothing is opened behind their back: ${JSON.stringify(plays)}`);
+
     // A video with nothing after it gets no offer at all.
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#player').open);

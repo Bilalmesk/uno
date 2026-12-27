@@ -3422,6 +3422,21 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   padding: 3px 7px; border-radius: 6px;
   font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.3; color: #fff; background: rgb(12 16 23 / .9);
 }
+/* A sleep timer for a series watched at night: the player stops itself, so a
+   run that would otherwise play on does not play to an empty room. */
+.player-sleep-wrap { position: relative; flex: none; }
+.player-sleep[aria-expanded="true"] { background: rgba(255, 255, 255, .18); }
+.player-sleep.is-set { color: #ffd479; }
+.player-sleep-menu { position: absolute; inset-block-end: calc(100% + 8px); inset-inline-end: 0; z-index: 7;
+  display: flex; flex-direction: column; min-inline-size: 132px; padding: 6px; border-radius: 10px;
+  background: rgba(18, 23, 32, .98); border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .5); }
+.player-sleep-menu[hidden] { display: none; }
+.player-sleep-menu button { text-align: start; padding: 7px 10px; border: 0; border-radius: 7px;
+  background: transparent; color: #eef3f9; font: inherit; font-size: 12.5px; cursor: pointer; }
+.player-sleep-menu button:hover, .player-sleep-menu button:focus-visible { background: rgba(255, 255, 255, .14); }
+.player-sleep-menu button[aria-checked="true"] { color: #ffd479; }
+
 .video-feedback {
   display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-start;
   gap: 4px 8px; padding: 6px 8px;

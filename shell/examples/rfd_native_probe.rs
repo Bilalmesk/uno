@@ -24,10 +24,10 @@ fn main() {
             std::fs::write(&report, serde_json::to_vec_pretty(&rows).unwrap()).unwrap();
         };
         for suffix in ["choose","cancel"] {
-            let title = format!("Uno RFD proof open {suffix}");
+            let title = format!("Uno RFD proof folder {suffix}");
             std::fs::write(report.with_extension("stage"), &title).unwrap();
             let got = rfd::FileDialog::new().set_parent(&window).set_title(&title)
-                .set_directory(&root).set_file_name("picked.txt").add_filter("Text", &["txt"]).pick_file();
+                .set_directory(root.join("folder choice")).pick_folder();
             record(&title, json!(path_result(got)));
         }
         for suffix in ["choose","cancel"] {
@@ -38,10 +38,10 @@ fn main() {
             record(&title, json!(path_result(got)));
         }
         for suffix in ["choose","cancel"] {
-            let title = format!("Uno RFD proof folder {suffix}");
+            let title = format!("Uno RFD proof open {suffix}");
             std::fs::write(report.with_extension("stage"), &title).unwrap();
             let got = rfd::FileDialog::new().set_parent(&window).set_title(&title)
-                .set_directory(root.join("folder choice")).pick_folder();
+                .set_directory(&root).set_file_name("picked.txt").add_filter("Text", &["txt"]).pick_file();
             record(&title, json!(path_result(got)));
         }
         for answer in ["yes","no"] {

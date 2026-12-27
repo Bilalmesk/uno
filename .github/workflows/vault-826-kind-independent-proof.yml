@@ -1,0 +1,30 @@
+name: Independent Vault media kind and legacy verification
+on:
+  push:
+    branches: [proof/dot33-vault-kind-06e474d1]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          test "$(git rev-parse HEAD^)" = '06e474d1b81e40eb6af5e688f6dc68401892592c'
+          git diff --stat HEAD^ HEAD
+          gofmt -w internal/server/vault_title_kind_independent_test.go internal/store/vault_title_kind_legacy_independent_test.go
+          go test -race ./internal/server -run TestVaultTitleKindRematchIndependent -count=1 -v
+          go test -race ./internal/store -run TestVaultTitleKindLegacyMigrationIndependent -count=1 -v
+          set +e
+          go test -race ./internal/store -run TestVaultConfirmedKindUnaffectedByGuessIndependent -count=1 -v > /tmp/kind.log 2>&1
+          result=$?
+          cat /tmp/kind.log
+          set -e
+          if test "$result" != 0; then grep -q 'unconfirmed guess changed confirmed media kind' /tmp/kind.log; fi

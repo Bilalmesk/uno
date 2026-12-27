@@ -1,0 +1,50 @@
+name: Effect picker exact real locale regressions
+on:
+  push:
+    branches: [dot/proof-effect-picker-817-9190cb7e]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify unchanged source
+        run: |
+          test "$(git rev-parse HEAD^)" = 9190cb7e123d0a92c76c6bb34e8cece7306e5064
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 2
+          git diff --exit-code HEAD^ HEAD -- web/static test/ui/composer-contrast.js
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Candidate actual Chromium both fixtures
+        run: |
+          set -euo pipefail
+          python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          node test/ui/composer-contrast.js http://127.0.0.1:8902/#peer=user:1
+          node test/ui/effect-real-locale-proof.js
+      - name: Original product mutation
+        if: always()
+        run: |
+          set -euo pipefail
+          git show f815001db3ce4ad213cc39a5e96b3b780cec73c5:web/static/app.js > web/static/app.js
+          python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          set +e
+          node test/ui/effect-real-locale-proof.js > /tmp/old.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/old.log
+          test "$rc" = 1
+          grep -F 'EFFECT localized title' /tmp/old.log
+          grep -F 'Escape focus restore' /tmp/old.log

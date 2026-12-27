@@ -239,6 +239,16 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 		}
 	}
 
+	// Subtitles recorded for this channel before this scan. A message observed
+	// now with no file at all has lost whatever it carried, and a subtitle row
+	// left behind would keep an episode listed as subtitled that no longer is.
+	knownSubtitles := map[int]bool{}
+	if subs, err := m.st.VaultSubtitles(peerKey); err == nil {
+		for _, sub := range subs {
+			knownSubtitles[sub.MsgID] = true
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -296,6 +306,16 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 			}
 			name, size, fileID, hasFile := messageFile(msg)
 			if !hasFile {
+				// The message is here and it carries nothing: whatever was
+				// recorded for it is gone from the channel. Only a row that is
+				// actually there is touched, so a scan of a long channel does not
+				// write once per message.
+				if knownSubtitles[id] {
+					delete(knownSubtitles, id)
+					if err := m.vaultScanCommit(scope, func() error { return m.st.DeleteVaultSubtitle(peerKey, id) }); err != nil {
+						return scanned, err
+					}
+				}
 				continue
 			}
 			// A subtitle is its own message beside the episode, not a quality of
@@ -312,6 +332,7 @@ func (m *Manager) scanPagesScoped(ctx context.Context, peerKey string, watermark
 					if err := m.vaultScanCommit(scope, func() error { return m.st.PutVaultSubtitle(sub) }); err != nil {
 						return scanned, err
 					}
+					knownSubtitles[id] = true
 				}
 				continue
 			}

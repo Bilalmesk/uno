@@ -43,24 +43,40 @@ func subtitleFile(name string) (language string, isSubtitle bool) {
 
 // subtitleTokens splits a name into the words a language could be written in:
 // anything that is not a letter or a digit separates them.
-func subtitleTokens(base string) []string {
-	return strings.FieldsFunc(base, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
-	})
+type subtitleToken struct {
+	text       string
+	start, end int
+}
+
+func subtitleTokens(base string) []subtitleToken {
+	out := []subtitleToken{}
+	for i := 0; i < len(base); {
+		if !isNameChar(base[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(base) && isNameChar(base[j]) {
+			j++
+		}
+		out = append(out, subtitleToken{text: base[i:j], start: i, end: j})
+		i = j
+	}
+	return out
 }
 
 // subtitleLanguageToken reads the language from the metadata that follows the
 // last episode marker, and says which token carried it.
-func subtitleLanguageToken(tokens []string) (language string, at int) {
+func subtitleLanguageToken(tokens []subtitleToken) (language string, at int) {
 	start := 0
 	for i, tok := range tokens {
-		if episodeToken(tok) {
+		if episodeToken(tok.text) {
 			start = i + 1
 		}
 	}
 	at = -1
 	for i := start; i < len(tokens); i++ {
-		code, known := subtitleLanguages[strings.ToLower(tokens[i])]
+		code, known := subtitleLanguages[strings.ToLower(tokens[i].text)]
 		if !known {
 			continue
 		}
@@ -107,34 +123,25 @@ func subtitleEpisodeName(name string) string {
 	if at < 0 {
 		return base
 	}
-	word := tokens[at]
+	tok := tokens[at]
 	// Take the word out with one separator beside it, so the name keeps its
 	// shape: "Show.S01E06.ar" becomes "Show.S01E06", not "Show.S01E06.".
+	// The token's own offset is used, not the first match in the string: a title
+	// that happens to spell the same word ("DUMMY.Ar.Name.S01E06.ar") must keep
+	// its title and lose only the tag at the end.
 	lower := strings.ToLower(base)
-	for i := 0; i+len(word) <= len(lower); i++ {
-		if lower[i:i+len(word)] != strings.ToLower(word) {
-			continue
-		}
-		before := i == 0 || !isNameChar(lower[i-1])
-		after := i+len(word) == len(lower) || !isNameChar(lower[i+len(word)])
-		if !before || !after {
-			continue
-		}
-		j := i + len(word)
-		k := j
-		for k < len(base) && !isNameChar(lower[k]) {
-			k++
-		}
-		if k > j {
-			return base[:i] + base[k:]
-		}
-		start := i
-		for start > 0 && !isNameChar(lower[start-1]) {
-			start--
-		}
-		return base[:start] + base[j:]
+	k := tok.end
+	for k < len(base) && !isNameChar(lower[k]) {
+		k++
 	}
-	return base
+	if k > tok.end {
+		return base[:tok.start] + base[k:]
+	}
+	start := tok.start
+	for start > 0 && !isNameChar(lower[start-1]) {
+		start--
+	}
+	return base[:start] + base[tok.end:]
 }
 
 // isNameChar is the same split the language lookup uses: a name is words

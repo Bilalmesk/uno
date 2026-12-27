@@ -21,5 +21,9 @@ jobs:
         run: |
           python3 test/ui/stub.py 8907 app > /tmp/waitstub.log 2>&1 &
           for i in $(seq 1 60); do curl -f -s http://127.0.0.1:8907/ >/dev/null && break; sleep 1; done
+          set +e
           node test/ui/wait-shapes-list-independent.js
+          l=$?
           node test/ui/wait-shapes-photo-independent.js
+          p=$?
+          test "$l" = 0 && test "$p" = 0

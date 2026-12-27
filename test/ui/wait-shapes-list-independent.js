@@ -12,6 +12,8 @@ for(const lang of ['en','ar']){
 const page=await browser.newPage();page.setDefaultTimeout(18000);if(lang==='ar')await page.evaluateOnNewDocument(()=>localStorage.setItem('uno-lang','ar'));
 let held=null, count=0;await page.setRequestInterception(true);page.on('request',req=>{if(new URL(req.url()).pathname==='/api/sync'){count++;if(count===1){held=req;return;}return req.respond({status:503,contentType:'application/json',body:'{"error":"DUMMY-SYNC-FAIL"}'});}return req.continue();});
 await page.goto('http://127.0.0.1:8907/#peer=user:1',{waitUntil:'domcontentloaded'});
+await page.waitForFunction(()=>state.status?.state==='ready' && !document.querySelector('#app').hidden);
+await page.evaluate(()=>{void loadChats()});
 await page.waitForFunction(()=>!document.querySelector('#list-banner').hidden&&document.querySelector('#list-banner-text .waiting-shape'));
 while(!held)await new Promise(r=>setTimeout(r,30));console.log('LIST-WAIT',lang,JSON.stringify(await statusState(page,'#list-banner-text')));
 await held.respond({status:503,contentType:'application/json',body:'{"error":"DUMMY-SYNC-FAIL"}'});

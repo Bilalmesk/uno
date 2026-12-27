@@ -819,6 +819,7 @@ const AR = {
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   'Preparing video…': 'جارٍ تجهيز الفيديو…',
   'Resumed from {time}': 'متابعة من {time}', 'Start over': 'من البداية',
+  'Play next': 'شغّل التالية',
   'Sleep timer': 'مؤقت النوم', 'Off': 'إيقاف', '{n} minutes': '{n} دقيقة',
   'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
@@ -8443,6 +8444,65 @@ function playerFail(text) {
   playerShowChrome(false);
 }
 
+// The episode after this one. When one ends, the next is offered with a short
+// countdown rather than started: a run that takes over the screen without being
+// asked is worse than one that asks, and the countdown is the answer to someone
+// who has walked away from the keyboard.
+function playerClearNext() {
+  // Every clear retires the offers asked for before it, so an answer that comes
+  // back after the person seeked or started over cannot raise one.
+  playerView.offerGeneration = (playerView.offerGeneration || 0) + 1;
+  playerView.next = null;
+  const bar = playerNode('player-next');
+  if (bar) bar.hidden = true;
+}
+
+async function playerOfferNext() {
+  const intent = playerView.intent;
+  if (!intent) return;
+  // One suggestion at a time. A parser-derived candidate is not proof of identity.
+  playerClearNext();
+  const generation = playerView.offerGeneration;
+  let data = null;
+  try {
+    data = await api(`/api/playback/next?peer=${encodeURIComponent(intent.peer)}&id=${encodeURIComponent(intent.id)}`);
+  } catch (_) {
+    return;
+  }
+  const next = data && data.next;
+  // The generation is what makes a held answer harmless: anything the person
+  // did while it was in flight has retired it.
+  if (!next || playerView.intent !== intent || playerView.offerGeneration !== generation) return;
+  const bar = playerNode('player-next');
+  const play = playerNode('player-next-play');
+  if (!bar || !play) return;
+  playerView.next = next;
+  const season = Number(next.season || 0);
+  const episode = Number(next.episode || 0);
+  const end = Number(next.episode_end || 0);
+  const episodeName = episode > 0 ? 'E' + episode + (end > episode ? '-' + end : '') : '';
+  playerNode('player-next-label').textContent = [
+    season > 0 ? t('Season') + ' ' + season : '', episodeName, String(next.quality || ''),
+  ].filter(Boolean).join(' · ');
+  playerNode('player-next-title').textContent = next.title || next.series || '';
+  const cancel = playerNode('player-next-cancel');
+  cancel.textContent = t('Dismiss');
+  bar.hidden = false;
+  // Only an explicit activation may open a parser-derived suggestion.
+  play.textContent = t('Play next');
+}
+
+function playerPlayNext() {
+  const next = playerView.next;
+  const intent = playerView.intent;
+  if (!next || !intent) return;
+  const peer = intent.peer;
+  const id = String(next.id);
+  playerClearNext();
+  closeVideoPlayer();
+  openPlayerFor({ peer, id, opener: null, format: '' });
+}
+
 // Where a video was left. The core keeps it, so it outlives the window: a
 // player that only remembers inside one session loses the place exactly when it
 // matters - closing the app and coming back to it.
@@ -8482,6 +8542,10 @@ function playerIntentTaken() {
   }
   const chip = playerNode('player-resumed');
   if (chip && !playerView.placeApplied) chip.hidden = true;
+  // An offer to play the next episode belongs to the end of this one. The
+  // moment the person seeks back into it, or plays it again, they are not done
+  // with it and the countdown must not take the run on behind their back.
+  if (typeof playerClearNext === 'function') playerClearNext();
 }
 
 function playerForgetPlace() {
@@ -8542,6 +8606,7 @@ function closeVideoPlayer() {
   clearTimeout(playerView.hideTimer);
   playerSavePlace(false);
   playerForgetPlace();
+  playerClearNext();
   // The timer belongs to this player. Closing it retires the timer with it,
   // explicitly, rather than leaving it to whatever draws the chrome next.
   setSleepTimer(0);
@@ -8567,7 +8632,13 @@ function closeVideoPlayer() {
    before the core is asked for anything, so the click never lands on an empty
    box and no status line is ever shown where the picture belongs. */
 function openVideoPlayer(btn) {
-  const { peer, id } = btn.dataset;
+  return openPlayerFor({ peer: btn.dataset.peer, id: btn.dataset.id, opener: btn, format: btn.dataset.format || '' });
+}
+
+// The same player is opened two ways: from a card in the conversation, and from
+// the end of the episode before it, where there is no card to come from and the
+// run continues on its own.
+function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   const dialog = playerNode('player');
   if (!dialog || dialog.open) return;
   const scope = chatMenuScope();
@@ -8575,11 +8646,11 @@ function openVideoPlayer(btn) {
   const video = playerNode('player-video');
   const stage = playerNode('player-stage');
   const poster = playerNode('player-poster');
-  const surface = btn.closest('.video-surface') || btn;
-  const thumb = $('.poster img', surface);
+  const surface = cameFrom && cameFrom.closest ? (cameFrom.closest('.video-surface') || cameFrom) : null;
+  const thumb = surface ? $('.poster img', surface) : null;
   const key = JSON.stringify([scope, peer, id]);
   const intent = { peer, id, scope, key, load: state.chatLoad, started: performance.now() };
-  playerView.opener = btn;
+  playerView.opener = cameFrom || null;
   playerView.intent = intent;
   playerView.painted = '';
   playerView.dragging = false;
@@ -8587,6 +8658,7 @@ function openVideoPlayer(btn) {
   playerView.intentTaken = false;
   playerView.played = false;
   playerForgetPlace();
+  playerClearNext();
   const backdrop = playerNode('player-backdrop');
   if (thumb && thumb.complete && thumb.naturalWidth) {
     const source = thumb.currentSrc || thumb.src;
@@ -8608,7 +8680,7 @@ function openVideoPlayer(btn) {
   const download = playerNode('player-download');
   download.dataset.peer = peer;
   download.dataset.msgId = id;
-  download.dataset.format = btn.dataset.format || '';
+  download.dataset.format = format || '';
   download.hidden = !(useBridge() && videoSaveEligible(state.messages.find((m) => m.peer_key === peer && m.msg_id === Number(id))));
   playerNode('player-speed').value = String(video.playbackRate || 1);
   dialog.dataset.state = 'paused';
@@ -8840,10 +8912,12 @@ function bindVideoPlayer() {
   playerNode('player-fullscreen').addEventListener('click', playerFullscreen);
   playerNode('player-close').addEventListener('click', closeVideoPlayer);
   playerNode('player-retry').addEventListener('click', () => {
-    const opener = playerView.opener;
+    const previous = playerView.opener;
     const intent = playerView.intent;
     closeVideoPlayer();
-    if (opener && opener.isConnected && intent) openVideoPlayer(opener);
+    if (!intent) return;
+    if (previous && previous.isConnected) openVideoPlayer(previous);
+    else openPlayerFor({ peer: intent.peer, id: intent.id, opener: null, format: '' });
   });
   playerNode('player-download').addEventListener('click', (event) => saveVideo(event.currentTarget));
   seek.addEventListener('input', () => {
@@ -8880,7 +8954,10 @@ function bindVideoPlayer() {
     }
     playerForgetPlace();
     playerSavePlace(true);
+    void playerOfferNext();
   });
+  playerNode('player-next-play').addEventListener('click', () => playerPlayNext());
+  playerNode('player-next-cancel').addEventListener('click', () => playerClearNext());
   video.addEventListener('timeupdate', () => {
     if (!dialog.open) return;
     const now = performance.now();

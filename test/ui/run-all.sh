@@ -390,6 +390,7 @@ run node test/ui/video-resume-bound.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/boot-splash.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-resume.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/video-next-episode.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-sleep-timer.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/corner-stack-top.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1

@@ -51,3 +51,28 @@ func (s *Server) handlePlaybackPlace(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"saved": true})
 }
+
+// handleNextEpisode answers what plays after this video. A message that is not
+// a series episode, or the last one in the channel, has no next: the player is
+// told so rather than being given something to guess with.
+func (s *Server) handleNextEpisode(w http.ResponseWriter, r *http.Request) {
+	peer := r.URL.Query().Get("peer")
+	msgID, err := strconv.Atoi(r.URL.Query().Get("id"))
+	if peer == "" || err != nil || msgID <= 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and id are required"))
+		return
+	}
+	next, series, season, ok, err := s.st.NextEpisode(peer, msgID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("Uno could not read the next episode."))
+		return
+	}
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"next": nil})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"next": map[string]any{
+		"id": next.MsgID, "episode": next.Episode, "episode_end": next.EpisodeEnd,
+		"season": season, "quality": next.Quality, "title": next.Title, "series": series,
+	}})
+}

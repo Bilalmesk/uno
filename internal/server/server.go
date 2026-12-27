@@ -192,6 +192,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	// Where a video was left, so closing the player or the app does not cost a place.
 	s.mux.HandleFunc("GET /api/playback", s.handlePlaybackPlace)
 	s.mux.HandleFunc("POST /api/playback", s.handlePlaybackPlace)
+	s.mux.HandleFunc("GET /api/playback/next", s.handleNextEpisode)
 	s.mux.HandleFunc("POST "+nativeexport.Path, s.handleVideoSave)
 	s.mux.HandleFunc("GET /api/vault/tmdb", s.handleTMDBSettings)
 	s.mux.HandleFunc("PUT /api/vault/tmdb", s.handleTMDBSettings)

@@ -4165,6 +4165,19 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .player-spacer { flex: 1 1 auto; }
 .player-time { font-size: 12.5px; font-variant-numeric: tabular-nums; color: #f2f6fa; white-space: nowrap;
   text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+/* The episode after this one, offered where the picture ends rather than
+   somewhere else in the window: the choice belongs to the moment. */
+.player-next { position: absolute; inset-block-end: 76px; inset-inline-end: 18px; z-index: 6;
+  display: flex; align-items: center; gap: 10px; max-inline-size: min(440px, calc(100% - 36px));
+  padding: 10px 12px; border-radius: 12px; background: rgba(18, 23, 32, .94);
+  border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+.player-next[hidden] { display: none; }
+.player-next-facts { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
+.player-next-label { color: #9fb2c9; font-size: 11.5px; white-space: nowrap; }
+.player-next-title { color: #f2f6fa; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-next-play { flex: none; font-size: 12.5px; padding: 6px 10px; }
+.player-next-cancel { flex: none; }
+
 /* Where the video was left, said out loud next to the clock: a player that
    jumps forward without a word looks broken, and one button takes it back. */
 .player-resumed { display: inline-flex; align-items: center; gap: 4px; flex: none; min-inline-size: 0;

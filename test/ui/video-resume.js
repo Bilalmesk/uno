@@ -100,7 +100,7 @@ const puppeteer = require('puppeteer-core');
     // Reopening starts where it was left and says so.
     await page.click('.msg[data-id="412"] .play.video');
     await page.waitForFunction(() => document.querySelector('#player').open);
-    await page.waitForFunction(() => window.__fakeTime > 0, { timeout: 5000 });
+    await page.waitForFunction(() => window.__fakeTime === 754 && !document.querySelector('#player-resumed').hidden, { timeout: 5000 });
     const at = await clock();
     const resumed = await chip();
     assert.equal(at, 754, `the video resumed at 754 seconds, not ${at}`);

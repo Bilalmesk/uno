@@ -8315,8 +8315,6 @@ function playerClearNext() {
   // Every clear retires the offers asked for before it, so an answer that comes
   // back after the person seeked or started over cannot raise one.
   playerView.offerGeneration = (playerView.offerGeneration || 0) + 1;
-  clearInterval(playerView.nextTimer);
-  playerView.nextTimer = null;
   playerView.next = null;
   const bar = playerNode('player-next');
   if (bar) bar.hidden = true;
@@ -8325,8 +8323,7 @@ function playerClearNext() {
 async function playerOfferNext() {
   const intent = playerView.intent;
   if (!intent) return;
-  // One offer at a time: a second one must take over the first, or the first
-  // countdown keeps running untracked and opens an episode nobody asked for.
+  // One suggestion at a time. A parser-derived candidate is not proof of identity.
   playerClearNext();
   const generation = playerView.offerGeneration;
   let data = null;
@@ -8348,40 +8345,14 @@ async function playerOfferNext() {
   const end = Number(next.episode_end || 0);
   const episodeName = episode > 0 ? 'E' + episode + (end > episode ? '-' + end : '') : '';
   playerNode('player-next-label').textContent = [
-    season > 0 ? t('Season') + ' ' + season : '', episodeName,
+    season > 0 ? t('Season') + ' ' + season : '', episodeName, String(next.quality || ''),
   ].filter(Boolean).join(' · ');
-  playerNode('player-next-title').textContent = next.series || next.title || '';
+  playerNode('player-next-title').textContent = next.title || next.series || '';
   const cancel = playerNode('player-next-cancel');
-  cancel.textContent = t('Cancel');
+  cancel.textContent = t('Dismiss');
   bar.hidden = false;
-  let left = 5;
-  const countdown = () => { play.textContent = nextCountdownLabel(left); };
-  countdown();
-  playerView.nextTimer = setInterval(() => {
-    left -= 1;
-    if (left <= 0) { playerPlayNext(); return; }
-    countdown();
-  }, 1000);
-}
-
-// Arabic counts the seconds by the number in front of them, and a countdown
-// that says "5 ثانية" is the first thing an Arabic reader notices is wrong.
-const NEXT_SECONDS_FORMS = {
-  en: { one: 'Playing next in 1s', other: 'Playing next in {n}s' },
-  ar: {
-    one: 'الحلقة التالية بعد ثانية واحدة',
-    two: 'الحلقة التالية بعد ثانيتين',
-    few: 'الحلقة التالية بعد {n} ثوانٍ',
-    many: 'الحلقة التالية بعد {n} ثانية',
-    other: 'الحلقة التالية بعد {n} ثانية',
-  },
-};
-
-function nextCountdownLabel(seconds) {
-  const lang = LANG === 'ar' ? 'ar' : 'en';
-  const forms = NEXT_SECONDS_FORMS[lang];
-  const form = forms[new Intl.PluralRules(lang).select(seconds)] || forms.other;
-  return form.replace('{n}', String(seconds));
+  // Only an explicit activation may open a parser-derived suggestion.
+  play.textContent = t('Play next');
 }
 
 function playerPlayNext() {

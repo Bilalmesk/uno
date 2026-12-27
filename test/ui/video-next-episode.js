@@ -1,10 +1,11 @@
 const assert = require('node:assert/strict');
 const puppeteer = require('puppeteer-core');
 
-// When an episode ends, the one after it is offered with a short countdown and
-// one press to start it now. The offer is the point: a player that takes over
-// the screen the moment a file ends is worse than one that asks, and a next
-// episode nobody can cancel is worse than no offer at all.
+// When an episode ends, the one after it is offered by name and only an
+// explicit press starts it. The offer is the point: a player that takes over the
+// screen the moment a file ends is worse than one that asks, and a parser-derived
+// candidate is not proof of identity, so a countdown that guessed could open the
+// wrong show. Nothing starts without a press.
 (async () => {
   const url = process.argv[2] || 'http://127.0.0.1:8908/#peer=user:1';
   const browser = await puppeteer.launch({
@@ -62,13 +63,14 @@ const puppeteer = require('puppeteer-core');
       };
     });
 
-    // A next episode is offered, named, and counted down.
+    // A next episode is offered and named - season, episode, quality, title -
+    // with one press to start it.
     await openPlayer();
     await page.waitForFunction(() => !document.querySelector('#player-next').hidden);
     const offered = await bar();
-    assert.equal(offered.label, 'Season 1 · E2', `the offer names the episode: ${offered.label}`);
-    assert.equal(offered.title, 'The Gift', 'and the series it belongs to');
-    assert.match(offered.play, /Playing next in 5s/, `and says what will happen: ${offered.play}`);
+    assert.equal(offered.label, 'Season 1 · E2 · 1080p', `the offer names the episode and quality: ${offered.label}`);
+    assert.equal(offered.title, 'The Gift', 'and the title it will play');
+    assert.equal(offered.play, 'Play next', `and asks rather than announcing a countdown: ${offered.play}`);
 
     // Cancelling closes the offer and starts nothing.
     await page.click('#player-next-cancel');
@@ -84,19 +86,20 @@ const puppeteer = require('puppeteer-core');
     assert.ok(plays.includes('413'), `the next episode was asked for: ${JSON.stringify(plays)}`);
     assert.equal((await bar()).hidden, true, 'and the offer goes away when it is taken');
 
-    // Left alone, the countdown takes the run on by itself - which is the point
-    // of the offer for someone who has walked away from the keyboard. The clip
-    // is paused first so its own end cannot raise a second offer under the
-    // countdown being measured.
+    // Left alone, nothing starts. The offer waits for a press, however long the
+    // player sits on it, because a candidate the app cannot prove is the right
+    // show must never open by itself.
+    const beforeIdle = plays.filter((id) => id === '413').length;
     await page.evaluate(() => {
       const video = document.querySelector('#player-video');
       video.pause();
       video.dispatchEvent(new Event('ended'));
     });
     await page.waitForFunction(() => !document.querySelector('#player-next').hidden);
-    await page.waitForFunction(() => document.querySelector('#player-next').hidden, { timeout: 9000 });
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
-    assert.ok(plays.filter((id) => id === '413').length >= 2, `the countdown started the next episode: ${JSON.stringify(plays)}`);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 6500)));
+    assert.equal(plays.filter((id) => id === '413').length, beforeIdle,
+      `nothing opened by itself while the offer sat there: ${JSON.stringify(plays)}`);
+    assert.equal((await bar()).hidden, false, 'and the offer is still there to take');
 
     // A seek back into the episode takes the offer away: the person is not done
     // with this one, and the countdown must not open the next behind their back.
@@ -143,7 +146,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal((await bar()).hidden, true, 'the last episode offers nothing');
 
     assert.deepEqual(errors, []);
-    console.log('Next episode: offered, named, cancellable, taken, and absent at the end of a season.');
+    console.log('Next episode: offered by name, only taken when pressed, dismissable, and absent at the end of a season.');
   } finally {
     await browser.close();
   }

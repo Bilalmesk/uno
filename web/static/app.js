@@ -813,7 +813,9 @@ const AR = {
   'Seek in the video': 'التقدّم داخل الفيديو',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
-  'Preparing video…': 'جارٍ تجهيز الفيديو…', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
+  'Preparing video…': 'جارٍ تجهيز الفيديو…',
+  'Sleep timer': 'مؤقت النوم', 'Off': 'إيقاف', '{n} minutes': '{n} دقيقة',
+  'Sleep timer stopped playback': 'أوقف مؤقت النوم التشغيل', 'Video could not be played. Try again.': 'تعذّر تشغيل الفيديو. حاول مجددًا.',
   'Getting the video from Telegram. Large videos can take a while.': 'جارٍ جلب الفيديو من تيليجرام. قد تستغرق المقاطع الكبيرة وقتًا.',
   'Video ready. Press Play in the player.': 'الفيديو جاهز. اضغط تشغيل في المشغّل.',
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
@@ -8199,6 +8201,10 @@ function playerShowChrome(show = true) {
   const dialog = playerNode('player');
   if (!bar || !dialog) return;
   clearTimeout(playerView.hideTimer);
+  clearTimeout(playerView.sleepTimer);
+  playerView.sleepTimer = null;
+  playerView.sleepMinutes = 0;
+  paintSleepButton();
   bar.classList.toggle('is-hidden', !show);
   dialog.classList.toggle('is-idle', !show);
   if (show && !playerNode('player-video').paused) {
@@ -8351,6 +8357,87 @@ function openVideoPlayer(btn) {
   }).catch(() => { if (live()) playerFail(t('Video could not be played. Try again.')); });
 }
 
+// A sleep timer: minutes, then the player stops itself. It is cleared when the
+// player closes, because a timer that outlived the window would stop the next
+// video for no reason the person could see.
+const SLEEP_MINUTES = [15, 30, 45, 60];
+
+function sleepMenuLabel(minutes) {
+  if (!minutes) return t('Off');
+  return t('{n} minutes').replace('{n}', String(minutes));
+}
+
+function paintSleepButton() {
+  const button = playerNode('player-sleep');
+  const menu = playerNode('player-sleep-menu');
+  if (!button || !menu) return;
+  const minutes = playerView.sleepMinutes || 0;
+  button.classList.toggle('is-set', minutes > 0);
+  button.setAttribute('aria-label', minutes > 0
+    ? `${t('Sleep timer')}: ${sleepMenuLabel(minutes)}`
+    : t('Sleep timer'));
+  for (const option of menu.querySelectorAll('button')) {
+    option.setAttribute('aria-checked', String(Number(option.dataset.minutes) === minutes));
+  }
+}
+
+// What the timer does when it fires: stop, say so, and forget itself. It is its
+// own function so the behaviour can be exercised without waiting a quarter of an
+// hour for it.
+function playerSleepNow() {
+  const video = playerNode('player-video');
+  clearTimeout(playerView.sleepTimer);
+  playerView.sleepTimer = null;
+  playerView.sleepMinutes = 0;
+  paintSleepButton();
+  if (!video) return;
+  video.pause();
+  if (typeof playerClearNext === 'function') playerClearNext();
+  toast(t('Sleep timer stopped playback'));
+}
+
+function setSleepTimer(minutes) {
+  clearTimeout(playerView.sleepTimer);
+  playerView.sleepTimer = null;
+  playerView.sleepMinutes = minutes;
+  if (minutes > 0) playerView.sleepTimer = setTimeout(playerSleepNow, minutes * 60000);
+  paintSleepButton();
+}
+
+function bindSleepTimer() {
+  const button = playerNode('player-sleep');
+  const menu = playerNode('player-sleep-menu');
+  if (!button || !menu || menu.dataset.bound) return;
+  menu.dataset.bound = '1';
+  for (const minutes of [0, ...SLEEP_MINUTES]) {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.setAttribute('role', 'menuitemradio');
+    option.dataset.minutes = String(minutes);
+    option.textContent = sleepMenuLabel(minutes);
+    option.addEventListener('click', () => {
+      setSleepTimer(minutes);
+      menu.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+    });
+    menu.append(option);
+  }
+  button.addEventListener('click', () => {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('button')?.focus({ preventScroll: true });
+  });
+  menu.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    button.focus({ preventScroll: true });
+  });
+  paintSleepButton();
+}
+
 function bindVideoPlayer() {
   const dialog = playerNode('player');
   if (!dialog || dialog.dataset.bound) return;
@@ -8358,6 +8445,7 @@ function bindVideoPlayer() {
   const video = playerNode('player-video');
   const seek = playerNode('player-seek');
   const speed = playerNode('player-speed');
+  bindSleepTimer();
   for (const rate of PLAYER_SPEEDS) {
     const option = document.createElement('option');
     option.value = String(rate);

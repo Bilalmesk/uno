@@ -5241,16 +5241,23 @@ function paintTopicReadOnly() {
   const locked = topic > 0 ||
     Boolean(channelJoinCurrent(channelJoin) && !channelJoin.joined);
   const composer = $('#composer');
-  const send = $('#btn-send');
   if (composer) {
     composer.disabled = locked;
     composer.placeholder = topic > 0 ? t('Reading a topic is read-only for now') : t('Write a message');
   }
-  if (send) send.disabled = locked;
   // The attachment menu is a write path of its own: leaving it open would let a
   // file go to the forum's thread from a topic view.
   const plus = $('#btn-plus');
   if (plus) plus.disabled = locked;
+  // Send is the row's to decide from what is in the composer and what this build
+  // can record, so it is asked first and the lock is layered on top: unlocking a
+  // chat must not make an empty composer look ready to send.
+  paintComposerControls();
+  const send = $('#btn-send');
+  if (send && locked) {
+    send.disabled = true;
+    send.setAttribute('aria-disabled', 'true');
+  }
 }
 
 // The topic list is read once per chat window, and only for a forum that is

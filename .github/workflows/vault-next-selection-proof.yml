@@ -1,0 +1,22 @@
+name: Proof next episode selection only
+on:
+  push:
+    branches: [dot/proof-next-episode-830-selection]
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git diff --exit-code dfeb7997709e92bcf2c575642e12ace9b841ae74 -- web internal/store/vault.go internal/server
+          go test -race ./internal/store -run 'TestNextProofRangeAndIdentity|TestTheNextEpisodeIsTheOneAfter|TestAQualityThatRunsOutStillContinues|TestTheRunContinuesIntoTheNextSeasonAndThenStops|TestAMessageThatIsNotAnEpisodeHasNoNext' -v -count=1

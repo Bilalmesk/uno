@@ -7,7 +7,7 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,13 +15,28 @@ jobs:
           node-version: '24'
       - name: Setup isolated browser fixture
         run: |
-          npm install --no-save --ignore-scripts puppeteer-core
+          npm ci --prefix test/ui --no-audit --no-fund
           node --check web/static/app.js
           node test/ui/arabic-strings.js
-          python3 -m http.server 8901 --bind 127.0.0.1 --directory web/static > /tmp/uno-folder-http.log 2>&1 &
+          UNO_UI_FIXTURE_READY=/tmp/uno-folders-ready python3 test/ui/stub.py 8901 app > /tmp/uno-folder-http.log 2>&1 &
           echo "$!" > /tmp/uno-folder-http.pid
+          for i in $(seq 1 50); do
+            test -s /tmp/uno-folders-ready && break
+            sleep .1
+          done
+          test -s /tmp/uno-folders-ready
       - name: Candidate real Chromium
         run: node test/ui/folder-position.js http://127.0.0.1:8901/
+      - name: Existing folder and shell regression suite
+        run: |
+          node test/ui/folder-context-menu.js http://127.0.0.1:8901/
+          node test/ui/folder-presentation.js http://127.0.0.1:8901/
+          node test/ui/folder-rail-rows.js http://127.0.0.1:8901/
+          node test/ui/folder-count.js http://127.0.0.1:8901/
+          node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
+          node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
+      - name: Existing canonical waiting-contrast proof
+        run: node test/ui/waiting-contrast.js http://127.0.0.1:8901/#peer=user:1
       - name: Baseline red control
         run: |
           git fetch --no-tags --depth=1 origin 878acfa231432179267ab676d07ba04705275d7a

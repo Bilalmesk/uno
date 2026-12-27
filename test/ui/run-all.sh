@@ -396,6 +396,7 @@ run node test/ui/video-sleep-timer.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/corner-stack-top.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/inline-media-recovery.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/photo-viewer-recovery.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/waiting-contrast.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/overflow.test.js
 run node test/ui/shared-media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/shared-media-work.js

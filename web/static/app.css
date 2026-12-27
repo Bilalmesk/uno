@@ -3479,11 +3479,19 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
    recalc per 60-frame scroll on the media fixture with two dozen of them in
    flight, and moving it onto a transform did not take it off the main thread on
    this Chrome. A still dim shape in the space the answer will fill says the same
-   thing and costs nothing. The fill is the theme's own second text colour at a
-   low mix rather than white: white at 8% is invisible on the light themes, and a
-   placeholder nobody can see is not a placeholder. */
+   thing and avoids animation-driven style churn. Use the theme's second text
+   colour on ordinary surfaces; a translucent mix was too faint on light
+   themes. The photo viewer and forced colours need their own visible fill. */
 .waiting-shape { display: inline-block; block-size: 10px; inline-size: 96px; border-radius: 6px;
-  background: color-mix(in srgb, var(--text-2) 40%, transparent); vertical-align: middle; }
+  background: var(--text-2); vertical-align: middle; }
+/* The image viewer keeps a dark backdrop regardless of the selected theme. */
+.viewer .waiting-shape { background: #aeb6c4; }
+@media (forced-colors: active) {
+  .waiting-shape, .viewer .waiting-shape {
+    forced-color-adjust: none; background: CanvasText;
+    outline: 1px solid Canvas; outline-offset: -1px;
+  }
+}
 /* A sleep timer for a series watched at night: the player stops itself, so a
    run that would otherwise play on does not play to an empty room. */
 .player-sleep-wrap { position: relative; flex: none; }

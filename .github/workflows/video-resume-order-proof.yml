@@ -1,0 +1,27 @@
+name: Proof video resume clear timeout only
+on:
+  push:
+    branches: [dot/proof-video-resume-829-clear-timeout]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git diff --exit-code 8ec92734292cb496dd7e5173ccfa8858986bedbe -- web internal
+          python3 test/ui/stub.py 8907 app >/tmp/stub.log 2>&1 &
+          pid=$!
+          trap 'kill $pid' EXIT
+          for i in {1..50}; do curl -fsS http://127.0.0.1:8907/ >/dev/null && break; sleep .2; done
+          node test/ui/video-resume-order-proof.js
+          node test/ui/video-resume-reopen-proof.js

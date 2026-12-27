@@ -1,0 +1,59 @@
+name: Composer menu rendered reference proof
+on:
+  push:
+    branches: [dot/proof-composer-menu-822-aa61e9d8]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact product unchanged
+        run: |
+          test "$(git rev-parse HEAD^)" = aa61e9d8996dfbe410d537dcc677403fe9eb2993
+          test "$(git rev-parse HEAD^^{tree})" = 363b669f2c054e7f4dda440858572afa863547ab
+          git diff --exit-code c94ed35788cb837579e46328391386b9e93a771d HEAD -- web/static test/ui/audio-send.js test/ui/run-all.sh
+      - run: npm ci --prefix test/ui --ignore-scripts
+      - name: Actual Chromium menu matrix
+        run: |
+          set -euo pipefail
+          ORDER=desc python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          node test/ui/composer-menu-theme.js http://127.0.0.1:8902/#peer=user:1
+          node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
+      - name: Isolated visual drift negative
+        run: |
+          set -euo pipefail
+          ORDER=desc python3 test/ui/stub.py 8902 app > /tmp/stub.log 2>&1 &
+          srv=$!
+          trap 'kill "$srv" || true' EXIT
+          for i in {1..50}; do curl -fsS -o /dev/null http://127.0.0.1:8902/ && break; sleep .2; done
+          cp web/static/app.css /tmp/original.css
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.css')
+          css=p.read_text()
+          before='.attach-menu button svg { inline-size: 17px; block-size: 17px;'
+          after='.attach-menu button svg { inline-size: 20px; block-size: 20px;'
+          assert css.count(before)==1
+          p.write_text(css.replace(before,after))
+          PY
+          set +e
+          node test/ui/composer-menu-theme.js http://127.0.0.1:8902/#peer=user:1 > /tmp/red.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/red.log
+          test "$status" = 1
+          grep -F 'attachment icon box' /tmp/red.log
+          cp /tmp/original.css web/static/app.css
+          node test/ui/composer-menu-theme.js http://127.0.0.1:8902/#peer=user:1

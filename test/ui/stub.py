@@ -786,6 +786,9 @@ PREMIUM = {"enabled": False}
 # What the client fetches without being asked, as it starts: photos, videos and
 # voice notes arrive, files wait for a click, nothing above ten megabytes.
 AUTO_DOWNLOAD = {"photos": True, "videos": True, "files": False, "voice": True, "limit_mb": 10}
+# What a test can do to the panel's answers: hold a read, fail it, or make one
+# save answer slower than the next.
+AUTO_DOWNLOAD_DEBUG = {"hold_get_ms": 0, "fail_get": False, "post_delays": []}
 CACHED_MEDIA = {"bytes": 48234496, "files": 37}
 # What /api/bot-button answers. alert is Telegram's own flag, not a guess from
 # the text.
@@ -1301,6 +1304,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/auto-download':
             STATS.setdefault("auto_download_reads", 0)
             STATS["auto_download_reads"] += 1
+            hold = AUTO_DOWNLOAD_DEBUG.get("hold_get_ms") or 0
+            if hold:
+                time.sleep(max(0, hold) / 1000.0)
+            if AUTO_DOWNLOAD_DEBUG.get("fail_get"):
+                return self._json_error(500, "the rules are not readable")
             return self._json(AUTO_DOWNLOAD)
         if p == '/api/pins':
             # Three pins in the channel, one in the private chat, and a chat
@@ -1655,9 +1663,18 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/api/premium':
             PREMIUM.update({k: bool(v) for k, v in json.loads(raw or b'{}').items() if k in PREMIUM})
             return self._json(PREMIUM)
+        if route == '/api/debug/auto-download':
+            # The panel's ownership rules are about answers that arrive late,
+            # fail, or overtake each other; a fixture that can only answer fast
+            # and correctly cannot show any of them.
+            AUTO_DOWNLOAD_DEBUG.update(json.loads(raw or b'{}'))
+            return self._json(AUTO_DOWNLOAD_DEBUG)
         if route == '/api/auto-download':
             posted = json.loads(raw or b'{}')
             STATS.setdefault("auto_download_posts", []).append(posted)
+            delays = AUTO_DOWNLOAD_DEBUG.get("post_delays") or []
+            if delays:
+                time.sleep(max(0, delays.pop(0)) / 1000.0)
             AUTO_DOWNLOAD.update({
                 "photos": bool(posted.get("photos")),
                 "videos": bool(posted.get("videos")),

@@ -120,6 +120,69 @@ const SWITCHES = ['videos', 'voice'];
       await new Promise((resolve) => setTimeout(resolve, 200));
       assert.equal(posts.length, 1, `${lang}: a limit of zero is not saved`);
 
+      // A read that has not answered yet leaves nothing to change: the
+      // controls are disabled, and a press cannot send a rule set the panel
+      // has not read.
+      await page.evaluate(async () => {
+        await fetch('/api/debug/auto-download', { method: 'POST', body: JSON.stringify({ hold_get_ms: 1200, fail_get: false, post_delays: [] }) });
+        await fetch('/api/auto-download', { method: 'POST', body: JSON.stringify({ photos: true, videos: true, files: false, voice: true, limit_mb: 29 }) });
+      });
+      posts.length = 0;
+      await press('#settings-tab-appearance');
+      await press('#settings-tab-storage');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const whileLoading = await page.evaluate(() => ({
+        disabled: document.querySelector('#auto-download-videos').disabled,
+        limitDisabled: document.querySelector('#auto-download-limit').disabled,
+      }));
+      assert.equal(whileLoading.disabled, true, `${lang}: a switch is disabled until the rules are read`);
+      assert.equal(whileLoading.limitDisabled, true, `${lang}: the limit is disabled until the rules are read`);
+      await press('#auto-download-videos');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(posts.length, 0, `${lang}: a press while loading sends nothing`);
+      await page.waitForFunction(() => document.querySelector('#auto-download-videos').disabled === false, { timeout: 5000 });
+      assert.equal(await page.$eval('#auto-download-limit', (node) => node.value), '29', `${lang}: the rules that arrive are the ones shown`);
+
+      // A read that fails leaves nothing to change either: no fallback save,
+      // and the panel says why.
+      await page.evaluate(async () => {
+        await fetch('/api/debug/auto-download', { method: 'POST', body: JSON.stringify({ hold_get_ms: 0, fail_get: true }) });
+      });
+      posts.length = 0;
+      await press('#settings-tab-appearance');
+      await press('#settings-tab-storage');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const afterFailure = await page.evaluate(() => ({
+        disabled: document.querySelector('#auto-download-videos').disabled,
+        status: (document.querySelector('#auto-download-status').textContent || '').trim(),
+      }));
+      assert.equal(afterFailure.disabled, true, `${lang}: a failed read leaves the controls disabled`);
+      assert.ok(afterFailure.status.length > 0, `${lang}: a failed read says so`);
+      await press('#auto-download-videos');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(posts.length, 0, `${lang}: a failed read never falls back to a save`);
+      await page.evaluate(async () => {
+        await fetch('/api/debug/auto-download', { method: 'POST', body: JSON.stringify({ fail_get: false }) });
+      });
+
+      // Two quick toggles: the later one wins, whatever order the answers
+      // arrive in, and the panel ends on what was chosen last.
+      await page.evaluate(async () => {
+        await fetch('/api/debug/auto-download', { method: 'POST', body: JSON.stringify({ post_delays: [900, 50] }) });
+        await fetch('/api/auto-download', { method: 'POST', body: JSON.stringify({ photos: true, videos: true, files: false, voice: true, limit_mb: 12 }) });
+      });
+      posts.length = 0;
+      await press('#settings-tab-appearance');
+      await press('#settings-tab-storage');
+      await page.waitForFunction(() => document.querySelector('#auto-download-videos').disabled === false, { timeout: 5000 });
+      await press('#auto-download-voice'); // off
+      await press('#auto-download-voice'); // and straight back on
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      const finalVoice = await page.$eval('#auto-download-voice', (node) => node.checked);
+      assert.equal(finalVoice, true, `${lang}: the last choice is the one left on screen`);
+      const stored = await page.evaluate(async () => (await fetch('/api/auto-download')).json());
+      assert.equal(stored.voice, true, `${lang}: the last choice is the one the core holds`);
+
       await page.close();
     }
   } catch (error) {

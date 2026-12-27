@@ -1,0 +1,17 @@
+name: Independent sleep timer schedule and controls
+on:
+  push:
+    branches: [proof/sleep-timer-833-independent]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Candidate actual Chromium
+        run: node test/ui/sleep-timer-independent.js

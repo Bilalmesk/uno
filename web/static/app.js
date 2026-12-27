@@ -612,9 +612,9 @@ const AR = {
   'part done': 'منزّلة جزئيًا',
   'copies': 'نسخ', 'copy': 'نسخة',
   'conflict': 'تعارض', 'estimated from what is already here': 'تقدير من الموجود على الجهاز',
-  'to choose': 'لاختيارك',
+  'to choose': 'بانتظار اختيارك', 'missing': 'مفقودة',
   'Reading the season…': 'جارٍ قراءة الموسم…',
-  'to download': 'بحاجة إلى تنزيل', 'already saved': 'محفوظة مسبقًا',
+  'to download': 'للتنزيل', 'already saved': 'محفوظة مسبقًا',
   'not available': 'غير متاحة', 'Missing': 'الناقص',
   'Queue them': 'أضفها إلى قائمة التنزيل', 'queued': 'في قائمة التنزيل',
   'could not be queued': 'تعذّرت إضافتها',
@@ -18996,6 +18996,24 @@ function vaultQualityCopies(variants) {
   return Array.from(byQuality.values());
 }
 
+// Arabic counts a noun by the number in front of it, and the dual is not "2
+// نسخ": two copies are نسختان, three to ten are نسخ, and eleven upwards are a
+// single نسخة. The count is the one thing in this row a person reads as a
+// number, so it is the one place the two-form table would be noticed.
+const VAULT_COPY_FORMS = {
+  en: { one: '1 copy', other: '{n} copies' },
+  ar: { one: 'نسخة واحدة', two: 'نسختان', few: '{n} نسخ', many: '{n} نسخة', other: '{n} نسخة' },
+};
+
+function vaultCopyCount(count) {
+  // The same source of truth as t(), so the count and the word beside it can
+  // never disagree about which language the row is in.
+  const lang = LANG === 'ar' ? 'ar' : 'en';
+  const forms = VAULT_COPY_FORMS[lang];
+  const form = forms[new Intl.PluralRules(lang).select(count)] || forms.other;
+  return form.replace('{n}', String(count));
+}
+
 function vaultEpisodeButtons(variants, episode, originalTitle, season, seriesKey) {
   return vaultQualityCopies(variants).map((copies) => {
     const v = copies[0];
@@ -19025,7 +19043,7 @@ function vaultEpisodeButtons(variants, episode, originalTitle, season, seriesKey
     // Each copy says which one it is, so the list is a list of two things
     // rather than the same thing printed twice.
     const list = copies.slice(1).map((copy, at) => button(copy, ' vault-ep-copy', `${t('copy')} ${at + 2}`)).join('');
-    return `${main}<button type="button" class="vault-ep-copies" aria-expanded="false" aria-controls="${id}">${copies.length} ${esc(t('copies'))}</button>
+    return `${main}<button type="button" class="vault-ep-copies" aria-expanded="false" aria-controls="${id}">${esc(vaultCopyCount(copies.length))}</button>
       <div class="vault-ep-copy-list" id="${id}" hidden>${list}</div>`;
   }).join('');
 }
@@ -19122,6 +19140,10 @@ async function vaultBulkPreview(button) {
     // An episode with two different files behind it is not queued by a season:
     // which copy the person wants is theirs to pick in the list.
     const choices = Number(data.choices) || episodes.filter((e) => e.choice).length;
+    // A count of episodes waiting for a choice is a number to trust unless it
+    // says which ones: the list is what makes it checkable, and the person can
+    // go straight to the episode instead of scanning the season for it.
+    const choiceEpisodes = episodes.filter((e) => e.choice).map((e) => 'E' + Number(e.episode));
     const missing = (data.missing || []).map((n) => 'E' + Number(n)).join(', ');
     const facts = [
       `${Number(data.to_queue || 0)} ${t('to download')}`,
@@ -19129,7 +19151,7 @@ async function vaultBulkPreview(button) {
       saved ? `${saved} ${t('already saved')}` : '',
       partial ? `${partial} ${t('part done')}` : '',
       conflicts ? `${conflicts} ${t('conflict')}` : '',
-      choices ? `${choices} ${t('to choose')}` : '',
+      choices ? `${choices} ${t('to choose')}${choiceEpisodes.length ? ': ' + choiceEpisodes.join(', ') : ''}` : '',
       unavailable ? `${unavailable} ${t('not available')}` : '',
       missing ? `${t('Missing')}: ${missing}` : '',
     ].filter(Boolean);
@@ -19251,7 +19273,7 @@ function renderVault(data, scannedPosts) {
                 <div class="vault-variants">${vaultEpisodeButtons(variants, episode, originalTitle, season, s.key)}</div>
               </div>`;
             }).join('')}
-            ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} missing</span>`).join('')}
+            ${(season.missing || []).map((n) => `<span class="vault-missing">E${Number(n)} ${esc(t('missing'))}</span>`).join('')}
           </div>
         </div>`).join('')}
     </section>`;

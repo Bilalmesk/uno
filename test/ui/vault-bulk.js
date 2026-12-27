@@ -99,7 +99,7 @@ const puppeteer = require('puppeteer-core');
     assert.match(facts, /1 already saved/);
     assert.match(facts, /1 part done/);
     assert.match(facts, /1 conflict/);
-    assert.match(facts, /1 to choose/);
+    assert.match(facts, /1 to choose: E6/, 'the count names the episode it is about: ' + facts);
     // The total is an estimate from the checkpoint on disk, and it says so.
     assert.match(facts, /estimated from what is already here/);
     assert.match(facts, /1 not available/);
@@ -108,6 +108,25 @@ const puppeteer = require('puppeteer-core');
     // the total is the rest, not the files added up.
     assert.match(facts, /3\.4 KB|3500|3,500/, `the total is what is left: ${facts}`);
     assert.equal(queued.length, 0, 'pricing queues nothing');
+
+    // The same answer in Arabic: the counts are Arabic, and the episodes
+    // waiting for a choice are named there too, not just counted.
+    const arabic = await page.evaluate(() => {
+      const lang = LANG;
+      const dir = document.documentElement.dir;
+      LANG = 'ar';
+      document.documentElement.dir = 'rtl';
+      document.querySelector('.vault-bulk-cancel').click();
+      document.querySelector('.vault-bulk').click();
+      return new Promise((resolve) => setTimeout(() => {
+        const text = document.querySelector('.vault-bulk-facts')?.textContent || '';
+        LANG = lang;
+        document.documentElement.dir = dir;
+        resolve(text);
+      }, 400));
+    });
+    assert.match(arabic, /بانتظار اختيارك: E6/, 'the Arabic answer names the episode too: ' + arabic);
+    assert.match(arabic, /3 للتنزيل/, 'the Arabic total is a count in Arabic: ' + arabic);
 
     await page.click('.vault-bulk-cancel');
     assert.equal(await page.$eval('.vault-bulk-panel', (el) => el.hidden), true, 'cancel closes it and queues nothing');

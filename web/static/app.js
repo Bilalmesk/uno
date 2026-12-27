@@ -8227,6 +8227,7 @@ function playerStep(seconds) {
   const video = playerNode('player-video');
   const duration = Number.isFinite(video.duration) ? video.duration : 0;
   if (!duration) return;
+  playerIntentTaken();
   video.currentTime = Math.max(0, Math.min(duration, (video.currentTime || 0) + seconds));
   paintPlayer();
   playerShowChrome(true);
@@ -8339,6 +8340,10 @@ function playerPlayNext() {
 function playerApplyPlace(video) {
   const place = playerView.place;
   if (!place || playerView.placeApplied) return;
+  // A place is a convenience, never an override: if the person has already
+  // seeked, played or started over before the answer arrived, their intent wins
+  // and the late answer is dropped rather than jumping the picture.
+  if (playerView.intentTaken) return;
   const duration = Number.isFinite(video.duration) ? video.duration : 0;
   if (!(Number(place.position) >= 3)) return;
   if (duration > 0 && Number(place.position) >= duration - 10) return;
@@ -8352,6 +8357,15 @@ function playerApplyPlace(video) {
   text.textContent = t('Resumed from {time}').replace('{time}', playerTime(Number(place.position)));
   playerNode('player-start-over').textContent = t('Start over');
   chip.hidden = false;
+}
+
+// Called by anything the person does to the transport: it ends the question of
+// where the video was left, so a slow answer cannot undo their action.
+function playerIntentTaken() {
+  playerView.intentTaken = true;
+  playerView.place = null;
+  const chip = playerNode('player-resumed');
+  if (chip && !playerView.placeApplied) chip.hidden = true;
 }
 
 function playerForgetPlace() {
@@ -8372,9 +8386,13 @@ function playerSavePlace(clear) {
   const duration = Number.isFinite(video.duration) ? video.duration : 0;
   const position = clear ? 0 : (Number.isFinite(video.currentTime) ? video.currentTime : 0);
   if (!clear && !(duration > 0)) return;
-  api('/api/playback', { method: 'POST', body: JSON.stringify({
-    peer: intent.peer, id: Number(intent.id), position, duration,
-  }) }).catch(() => { /* a place not saved is a smaller loss than a failed close */ });
+  // Writes go out one after another in the order they were issued, so a clear
+  // issued after a save is applied after it and stays cleared. Two requests in
+  // flight at once would let an earlier save land last and put the place back.
+  const body = JSON.stringify({ peer: intent.peer, id: Number(intent.id), position, duration });
+  playerView.saveChain = (playerView.saveChain || Promise.resolve())
+    .then(() => api('/api/playback', { method: 'POST', body }))
+    .catch(() => { /* a place not saved is a smaller loss than a failed close */ });
 }
 
 function closeVideoPlayer() {
@@ -8431,6 +8449,7 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   playerView.painted = '';
   playerView.dragging = false;
   playerView.savedAt = 0;
+  playerView.intentTaken = false;
   playerForgetPlace();
   playerClearNext();
   const backdrop = playerNode('player-backdrop');
@@ -8546,6 +8565,7 @@ function bindVideoPlayer() {
   });
   const commitSeek = () => {
     if (!playerView.dragging) return;
+    playerIntentTaken();
     playerView.dragging = false;
     video.currentTime = Number(seek.value) || 0;
     paintPlayer();
@@ -8575,6 +8595,7 @@ function bindVideoPlayer() {
     playerSavePlace(false);
   });
   playerNode('player-start-over').addEventListener('click', () => {
+    playerIntentTaken();
     video.currentTime = 0;
     playerForgetPlace();
     playerSavePlace(true);

@@ -48,9 +48,9 @@ type TopicList struct {
 	Topics []Topic `json:"topics"`
 	// Total is how many topics Telegram said the forum has, when it said.
 	Total int `json:"total"`
-	// Complete is true only when every topic was read. A short page is not the
-	// end of a forum - Telegram says it may answer with fewer topics than asked
-	// for while more remain - so this is the count's answer, not a page's.
+	// Complete indicates that one traversal reached the reported count
+	// without an observed change in count, event count or ordering. It is not
+	// an atomic snapshot guarantee. A short page alone is not the end.
 	Complete bool `json:"complete"`
 }
 
@@ -88,7 +88,10 @@ func (m *Manager) topics(ctx context.Context, api topicRPC, current func() bool,
 	}
 	list := TopicList{}
 	seen := make(map[int]bool)
+	deleted := make(map[int]bool)
 	var cursor topicCursor
+	var pts int
+	var creationOrder bool
 	for page := 0; page < topicPageGuard; page++ {
 		if !current() {
 			return TopicList{}, ErrTopicsOffline
@@ -112,25 +115,37 @@ func (m *Manager) topics(ctx context.Context, api topicRPC, current func() bool,
 			// count decides whether that is everything.
 			return list, nil
 		}
-		// The count is the forum's total, and a page that comes back empty can
-		// carry a zero for it: keep the largest count any page named rather
-		// than letting a later answer shrink the list's idea of itself.
-		if result.Count > list.Total {
-			list.Total = result.Count
+		// A deletion witness applies even if the page cannot be combined
+		// with the earlier traversal. Never retain or re-admit that ID.
+		deletedEarlier := removeDeletedTopics(result, &list, deleted)
+		if result.Count < 0 {
+			return list, nil
 		}
-		// The answer says which order it used, and that decides what the next
-		// cursor's date is: the topic's own date in creation order, the date of
-		// the message it ends on otherwise.
-		rows, next, moved := topicRows(result, key, seen)
+		if page == 0 {
+			list.Total, pts, creationOrder = result.Count, result.Pts, result.OrderByCreateDate
+		} else if result.Count != list.Total || result.Pts != pts || result.OrderByCreateDate != creationOrder || deletedEarlier {
+			// A changed list may have inserted rows ahead of our cursor.
+			// Keep only earlier partial rows (minus confirmed deletions),
+			// never mix incompatible pages or retry without a new budget.
+			list.Total = result.Count
+			return list, nil
+		}
+		// The response ordering determines the next cursor's date.
+		rows, next, moved := topicRows(result, key, seen, deleted)
 		list.Topics = append(list.Topics, rows...)
-		if list.Total > 0 && len(list.Topics) >= list.Total {
+		for _, class := range result.Topics {
+			if row, ok := class.(*tg.ForumTopic); ok && row != nil && deleted[row.ID] {
+				// Contradictory live/deleted rows are not completeness evidence.
+				if rowKey, ok := PeerKey(row.Peer); ok && rowKey == key {
+					return list, nil
+				}
+			}
+		}
+		if len(list.Topics) == list.Total && (list.Total > 0 || len(result.Topics) == 0) {
 			list.Complete = true
 			return list, nil
 		}
-		if len(result.Topics) == 0 {
-			// Nothing came back: the list ends here, and it is complete only
-			// when the count agrees with what was read.
-			list.Complete = list.Total == len(list.Topics)
+		if len(list.Topics) > list.Total || len(result.Topics) == 0 {
 			return list, nil
 		}
 		if len(rows) == 0 || !moved {
@@ -145,6 +160,30 @@ func (m *Manager) topics(ctx context.Context, api topicRPC, current func() bool,
 		cursor = next
 	}
 	return list, nil
+}
+
+// removeDeletedTopics screens a page's explicit tombstones before any
+// normal row is admitted. The ID is scoped to the requested forum response;
+// remember it for this traversal so a later normal row cannot resurrect it.
+func removeDeletedTopics(result *tg.MessagesForumTopics, list *TopicList, deleted map[int]bool) bool {
+	for _, class := range result.Topics {
+		row, ok := class.(*tg.ForumTopicDeleted)
+		if ok && row != nil && row.ID > 0 && row.ID <= 1<<31-1 {
+			deleted[row.ID] = true
+		}
+	}
+	if len(deleted) == 0 {
+		return false
+	}
+	kept := list.Topics[:0]
+	for _, row := range list.Topics {
+		if !deleted[row.ID] {
+			kept = append(kept, row)
+		}
+	}
+	removed := len(kept) != len(list.Topics)
+	list.Topics = kept
+	return removed
 }
 
 // topicCursor is where the next page starts: Telegram's three-part one. The
@@ -166,13 +205,13 @@ type topicCursor struct {
 // order that date belongs to the topic's last message, and a message the answer
 // did not carry for this same chat is not proof - so there is no cursor rather
 // than an invented one.
-func topicRows(result *tg.MessagesForumTopics, key string, seen map[int]bool) (topics []Topic, next topicCursor, moved bool) {
+func topicRows(result *tg.MessagesForumTopics, key string, seen, deleted map[int]bool) (topics []Topic, next topicCursor, moved bool) {
 	topics = make([]Topic, 0, len(result.Topics))
 	byID := topicMessages(result.Messages)
 	var last *tg.ForumTopic
 	for _, class := range result.Topics {
 		row, ok := class.(*tg.ForumTopic)
-		if !ok || row == nil || row.ID <= 0 || row.ID > 1<<31-1 {
+		if !ok || row == nil || row.ID <= 0 || row.ID > 1<<31-1 || deleted[row.ID] {
 			continue
 		}
 		if peerKey, ok := PeerKey(row.Peer); !ok || peerKey != key {

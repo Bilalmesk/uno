@@ -776,3 +776,102 @@ func TestASuccessfulDetailRecordsItsTicket(t *testing.T) {
 		t.Fatal("a successful detail answer did not cache the pack's document")
 	}
 }
+
+// An older answer that is also invalid must not be allowed to retire anything.
+// A detail answer can come back saying its pack is archived, or naming a set
+// that is not the one asked for; both are reasons to refuse the answer. But if a
+// newer valid answer for the same pack has already been written, that refusal
+// must not take the pack away with it - which is what happened when the
+// ordering check ran after the retirement.
+func TestAStaleInvalidDetailCannotRetireANewerPacksDocuments(t *testing.T) {
+	const docID int64 = 5361600000000000081
+	const setID int64 = 191
+	cases := []struct {
+		name  string
+		older func() *tg.MessagesStickerSet
+	}{
+		{
+			name: "archived",
+			older: func() *tg.MessagesStickerSet {
+				return &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID, AccessHash: 12, Title: "Cats", Count: 1, Archived: true},
+					Documents: []tg.DocumentClass{stickerDocument(docID, "image/webp")},
+				}
+			},
+		},
+		{
+			name: "another set",
+			older: func() *tg.MessagesStickerSet {
+				return &tg.MessagesStickerSet{
+					Set:       tg.StickerSet{ID: setID + 1000, AccessHash: 12, Title: "Elsewhere", Count: 1},
+					Documents: []tg.DocumentClass{stickerDocument(docID, "image/webp")},
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var details atomic.Int32
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+				return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+					switch in.(type) {
+					case *tg.MessagesGetAllStickersRequest:
+						out.(*tg.MessagesAllStickersBox).AllStickers = &tg.MessagesAllStickers{Sets: []tg.StickerSet{
+							{ID: setID, AccessHash: 12, Title: "Cats", Count: 1},
+						}}
+						return nil
+					case *tg.MessagesGetStickerSetRequest:
+						if details.Add(1) == 1 {
+							close(entered)
+							<-release
+							out.(*tg.MessagesStickerSetBox).StickerSet = tc.older()
+							return nil
+						}
+						out.(*tg.MessagesStickerSetBox).StickerSet = &tg.MessagesStickerSet{
+							Set:       tg.StickerSet{ID: setID, AccessHash: 12, Title: "Cats", Count: 1},
+							Documents: []tg.DocumentClass{stickerDocument(docID, "image/webp")},
+						}
+						return nil
+					default:
+						return fmt.Errorf("unexpected RPC %T", in)
+					}
+				}
+			})
+			m := stickerTestManager(t, mock)
+			ctx := t.Context()
+			if _, err := m.StickerPacks(ctx); err != nil {
+				t.Fatal(err)
+			}
+			type answer struct{ err error }
+			older := make(chan answer, 1)
+			go func() {
+				_, err := m.Stickers(ctx, setID)
+				older <- answer{err}
+			}()
+			<-entered
+			// A newer, valid answer for the same pack lands and is written.
+			if _, err := m.Stickers(ctx, setID); err != nil {
+				t.Fatalf("the newer valid answer was refused: %v", err)
+			}
+			if _, ok := m.stickerByID(docID); !ok {
+				t.Fatal("the newer valid answer did not cache its document")
+			}
+			close(release)
+			got := <-older
+			if got.err == nil {
+				t.Fatal("a stale invalid answer was accepted")
+			}
+			if _, ok := m.stickerByID(docID); !ok {
+				t.Fatal("a stale invalid answer retired the document a newer valid answer had just cached")
+			}
+			m.stickerMu.Lock()
+			hash, listed := m.stickerPacks[setID]
+			m.stickerMu.Unlock()
+			if !listed || hash != 12 {
+				t.Fatalf("pack %d is no longer listed with its hash (%d, found %v); a stale answer retired it", setID, hash, listed)
+			}
+		})
+	}
+}

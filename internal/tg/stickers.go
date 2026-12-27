@@ -271,6 +271,21 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 	// written, without unlocking in between. A list that ran between the two
 	// would otherwise be able to retire this pack after the check had passed.
 	m.stickerMu.Lock()
+	// The ordering comes first, before anything that could change the core. A
+	// newer answer for this pack has already been written, so this one describes
+	// the pack as it was before that answer: it may neither write its documents
+	// nor retire the pack. A stale answer that says "archived", or that answers
+	// for another set, would otherwise take away a pack a newer valid answer has
+	// just loaded.
+	if ticket < m.stickerDetailApplied[setID] {
+		m.stickerMu.Unlock()
+		if set.Set.ID != setID || set.Set.Archived || set.Set.Emojis || set.Set.Masks {
+			return nil, fmt.Errorf("an older answer for pack %d arrived after a newer one, open it again", setID)
+		}
+		// A stale but valid answer still goes back to its own caller, which
+		// asked for it; the core keeps the newer documents.
+		return out, nil
+	}
 	current, still := m.stickerPacks[setID]
 	if !still || current != hash || m.stickerGen[setID] != gen {
 		m.stickerMu.Unlock()
@@ -284,13 +299,6 @@ func (m *Manager) Stickers(ctx context.Context, setID int64) ([]MediaInfo, error
 		delete(m.stickerPacks, setID)
 		m.stickerMu.Unlock()
 		return nil, fmt.Errorf("pack %d is no longer an installed sticker pack", setID)
-	}
-	if ticket < m.stickerDetailApplied[setID] {
-		// A newer answer for this same pack has already been written, so this
-		// one describes the pack as it was before that answer. Its caller still
-		// gets what it asked for; the core keeps the newer documents.
-		m.stickerMu.Unlock()
-		return out, nil
 	}
 	if m.stickerDetailApplied == nil {
 		m.stickerDetailApplied = make(map[int64]uint64, 4)

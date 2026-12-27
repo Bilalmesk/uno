@@ -237,6 +237,34 @@ def long_chat(n, seed=1, peer_key="user:1"):
 
 LONG = long_chat(LONG_CHAT_N, LONG_CHAT_SEED) if MODE == 'app-long' else []
 
+
+def long_media_chat(n, seed=1, peer_key="user:1", every=7):
+    """The long chat with a photo every `every` messages.
+
+    A scroll measurement on text alone says nothing about a change that fetches
+    pictures, and the media fixture is twelve rows - too short to scroll. This
+    is the same seeded chat with every seventh message turned into a photo of a
+    size drawn from a fixed set, so the window holds small previews and large
+    ones and two runs compare the same rows.
+    """
+    rows = long_chat(n, seed, peer_key)
+    rnd = random.Random(seed + 7)
+    for i, row in enumerate(rows, start=1):
+        if i % every:
+            continue
+        w = rnd.choice([640, 1280, 2400])
+        h = int(w * rnd.choice([0.66, 1.0, 1.5]))
+        row["media_kind"] = "photo"
+        row["media_json"] = json.dumps({"kind": "photo", "w": w, "h": h,
+                                        "size": max(4096, w * h // 3), "thumb_type": "m"})
+        row["text"] = ""
+    return rows
+
+
+LONG_MEDIA = long_media_chat(LONG_CHAT_N, LONG_CHAT_SEED) if MODE == 'app-long-media' else []
+# The long chat either way: text, or the same chat with photos in it.
+LONG_ROWS = LONG_MEDIA if MODE == 'app-long-media' else LONG
+
 # The quote jump's fixture: a long history served in pages, a reply whose
 # original sits two pages back, and a reply whose original does not exist at all.
 # The photo placeholder: one channel photo that carries Telegram's stripped
@@ -894,6 +922,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-comments': STATE_READY, 'app-pins': STATE_READY, 'app-pins-paged': STATE_READY,
              'app-forum': STATE_READY,
              'app-long': STATE_READY,
+             'app-long-media': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
@@ -915,11 +944,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                     profile["member_count"] = count
             return self._json(profile)
         if p == '/api/dialogs':
-            if MODE == 'app-long':
+            if MODE in ('app-long', 'app-long-media'):
                 # One chat, its newest message on top, and the count the long
                 # fixture was asked for. The last row is built from the newest
                 # generated message so the preview and the window agree.
-                newest = LONG[-1]
+                newest = LONG_ROWS[-1]
                 dialog = {"peer_key": "user:1", "pinned": False, "unread": 0,
                           "top_message": newest["msg_id"], "folder": 0,
                           "order_ts": newest["ts"]}
@@ -1042,19 +1071,19 @@ class H(http.server.SimpleHTTPRequestHandler):
             asked = (parse_qs(urlparse(self.path).query).get('peer') or [''])[0]
             if asked == 'user:%d' % SELF["id"]:
                 msgs = [dict(SAVED_MESSAGE)]
-            if MODE == 'app-long':
+            if MODE in ('app-long', 'app-long-media'):
                 # Pages of 50 walked backwards by id, oldest first in the reply
                 # and a cursor, exactly as the core answers, so the page's own
                 # paging is exercised rather than a single dump.
                 query = parse_qs(urlparse(self.path).query)
                 before = int((query.get('before') or ['0'])[0] or 0)
                 limit = int((query.get('limit') or ['50'])[0] or 50)
-                rows = [m for m in LONG if not before or m["msg_id"] < before]
+                rows = [m for m in LONG_ROWS if not before or m["msg_id"] < before]
                 page = rows[-limit:]
                 next_before = page[0]["msg_id"] if len(rows) > len(page) else 0
                 return self._json({"messages": page, "peers": P, "next_before": next_before,
-                                   "read_outbox": LONG[-1]["msg_id"],
-                                   "read_inbox": LONG[-1]["msg_id"]})
+                                   "read_outbox": LONG_ROWS[-1]["msg_id"],
+                                   "read_inbox": LONG_ROWS[-1]["msg_id"]})
             if MODE == 'app-emoji':
                 msgs = list(EMOJI_MESSAGES)
             if MODE == 'app-reactions':

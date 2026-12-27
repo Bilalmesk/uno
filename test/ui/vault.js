@@ -56,10 +56,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const missing = await page.$$eval('.vault-missing', (els) => els.map((e) => e.textContent.trim()));
   check('the hole in the season is named', missing.length === 1 && /E3/.test(missing[0]), JSON.stringify(missing));
 
-  const chips = await page.$$eval('.vault-ep', (els) => els.map((e) => e.textContent.trim()));
+  // The copies behind a quality are buttons too, so the count of qualities
+  // leaves them out: one button per quality, whatever is behind it.
+  const chips = await page.$$eval('.vault-ep:not(.vault-ep-copy)', (els) => els.map((e) => e.textContent.trim()));
   check('episodes show with their quality', chips.length === 6, JSON.stringify(chips));
 
-  const facts = await page.$$eval('.vault-ep', (buttons) => buttons.map((el) => ({
+  const facts = await page.$$eval('.vault-ep:not(.vault-ep-copy)', (buttons) => buttons.map((el) => ({
     source: el.querySelector('.vault-ep-source')?.textContent || '',
     hdr: el.querySelector('.vault-ep-hdr')?.textContent || '',
     label: el.getAttribute('aria-label'),
@@ -71,6 +73,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('unknown metadata is omitted and Blu-ray is canonical',
     !facts[1].source && !facts[1].hdr && facts[2].source === 'Blu-ray' && !facts[2].hdr &&
     !facts[3].source && !facts[3].hdr, JSON.stringify(facts.slice(1)));
+  // An episode the channel posted twice is one episode with a count behind it,
+  // and the count opens: a number nobody can check is a number to trust.
+  const copies = await page.$eval('.vault-ep-copies', (el) => ({
+    text: el.textContent.trim(), expanded: el.getAttribute('aria-expanded'),
+    listHidden: document.getElementById(el.getAttribute('aria-controls'))?.hidden,
+  })).catch(() => null);
+  check('a reposted episode carries its copy count', copies && /2 copies/.test(copies.text), JSON.stringify(copies));
+  check('the copies start closed', copies && copies.expanded === 'false' && copies.listHidden === true, JSON.stringify(copies));
+  if (copies) {
+    await page.click('.vault-ep-copies');
+    const opened = await page.$eval('.vault-ep-copies', (el) => ({
+      expanded: el.getAttribute('aria-expanded'),
+      listHidden: document.getElementById(el.getAttribute('aria-controls'))?.hidden,
+      ids: [...document.getElementById(el.getAttribute('aria-controls')).querySelectorAll('.vault-ep-copy')].map((b) => b.dataset.msg),
+    }));
+    check('the count opens the messages behind it', opened.expanded === 'true' && opened.listHidden === false && opened.ids.includes('512'), JSON.stringify(opened));
+    await page.click('.vault-ep-copies');
+  }
+
   const requests = () => page.evaluate(() => window.vaultFixtureRequests.slice());
   const beforePreview = await requests();
   await page.setViewport({ width: 360, height: 760 });

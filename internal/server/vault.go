@@ -285,8 +285,21 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	planned := make([]bulkplan.Episode, 0, len(episodes))
 	for _, e := range episodes {
-		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, Quality: e.Quality, Title: e.Title,
+		planned = append(planned, bulkplan.Episode{MsgID: e.MsgID, Episode: e.Episode, EpisodeEnd: e.EpisodeEnd,
+			Quality: e.Quality, Title: e.Title,
 			Size: e.Size, FileID: e.FileID, Done: progress[MediaID(req.Peer, e.MsgID)+"|"+req.Quality]})
+	}
+	// A season queued from a list with an episode posted twice would fetch it
+	// twice and charge for it twice. The copies collapse to one row, and the
+	// number of them is reported so the person is not left guessing why the
+	// season is shorter than the channel is.
+	planned, duplicates := bulkplan.Collapse(planned)
+	// The plan's rows line up with the collapsed list, so the queue step finds
+	// each kept episode by the message id the plan kept rather than by a
+	// position that collapsing has moved.
+	byMsg := make(map[int]store.SeasonEpisode, len(episodes))
+	for _, e := range episodes {
+		byMsg[e.MsgID] = e
 	}
 	lines, toQueue, queuedBytes := bulkplan.Plan(planned,
 		func(id string) bool { return saved[id+"|"+req.Quality] },
@@ -300,6 +313,7 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"episodes": lines, "missing": missing, "to_queue": toQueue, "bytes": queuedBytes, "partial": partial,
+			"duplicates": duplicates,
 		})
 		return
 	}
@@ -316,7 +330,11 @@ func (s *Server) handleVaultBulk(w http.ResponseWriter, r *http.Request) {
 		if lines[i].Saved || lines[i].Unavailable {
 			continue
 		}
-		ep := episodes[i]
+		ep, ok := byMsg[lines[i].MsgID]
+		if !ok {
+			lines[i].Failed = true
+			continue
+		}
 		name := download.SafeName(ep.Title)
 		if name == "" {
 			name = fmt.Sprintf("%d", ep.MsgID)

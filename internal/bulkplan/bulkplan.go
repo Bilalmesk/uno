@@ -18,6 +18,53 @@ type Episode struct {
 	// It is what makes a season that is half downloaded price itself honestly:
 	// the total is what is still to fetch, not what the files add up to.
 	Done int64 `json:"done"`
+	// EpisodeEnd is the last episode of a range, and it is part of what makes
+	// two rows the same episode.
+	EpisodeEnd int `json:"episode_end"`
+	// Copies is how many messages held this episode before they were collapsed
+	// into this one.
+	Copies int `json:"copies,omitempty"`
+}
+
+// Collapse folds the same episode back to one row. A channel that posts an
+// episode twice - a repost, a second upload at the same quality - indexes two
+// messages for one episode, and a season queued from that list would fetch the
+// same episode twice and count it twice. The copies are counted so the person
+// can be told, and the one kept is the one that can actually be fetched: a
+// document id and a size, newest first among equals.
+func Collapse(episodes []Episode) (out []Episode, duplicates int) {
+	type key struct{ episode, end int }
+	index := map[key]int{}
+	for _, e := range episodes {
+		k := key{e.Episode, e.EpisodeEnd}
+		at, seen := index[k]
+		if !seen {
+			index[k] = len(out)
+			out = append(out, e)
+			continue
+		}
+		duplicates++
+		kept := out[at]
+		if better(e, kept) {
+			// The copies are still one episode, so the count travels with the
+			// row that was kept rather than being lost with the one dropped.
+			e.Copies = kept.Copies + 1
+			out[at] = e
+		} else {
+			out[at] = kept
+		}
+	}
+	return out, duplicates
+}
+
+// better says which of two copies of the same episode the queue should use.
+func better(a, b Episode) bool {
+	aFetchable := a.FileID > 0 && a.Size > 0
+	bFetchable := b.FileID > 0 && b.Size > 0
+	if aFetchable != bFetchable {
+		return aFetchable
+	}
+	return a.MsgID > b.MsgID
 }
 
 // Line is one row of the answer.

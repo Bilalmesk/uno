@@ -84,3 +84,39 @@ func TestAPartDoneEpisodeCostsWhatIsLeft(t *testing.T) {
 		t.Fatalf("bytes = %d, want the remaining %d", bytes, 500+3000)
 	}
 }
+
+// An episode the channel posted twice is one episode. A season queued from a
+// list that still held both would fetch it twice and charge for it twice.
+func TestTheSameEpisodePostedTwiceCollapses(t *testing.T) {
+	episodes := []Episode{
+		{MsgID: 10, Episode: 1, Quality: "1080p", Size: 1000, FileID: 5},
+		{MsgID: 20, Episode: 1, Quality: "1080p", Size: 1000, FileID: 5},
+		{MsgID: 30, Episode: 2, Quality: "1080p", Size: 0, FileID: 0},
+		{MsgID: 40, Episode: 2, Quality: "1080p", Size: 2000, FileID: 6},
+		{MsgID: 50, Episode: 3, EpisodeEnd: 4, Quality: "1080p", Size: 5000, FileID: 7},
+		{MsgID: 60, Episode: 3, EpisodeEnd: 4, Quality: "1080p", Size: 5000, FileID: 7},
+	}
+	collapsed, duplicates := Collapse(episodes)
+	if duplicates != 3 {
+		t.Fatalf("duplicates = %d, want 3: one per episode posted twice", duplicates)
+	}
+	if len(collapsed) != 3 {
+		t.Fatalf("collapsed to %d rows, want 3", len(collapsed))
+	}
+	// Among equals the newer message wins, so a repost is the one used.
+	if collapsed[0].MsgID != 20 || collapsed[0].Copies != 1 {
+		t.Fatalf("episode 1 kept %d with %d copies, want 20 with 1", collapsed[0].MsgID, collapsed[0].Copies)
+	}
+	// A copy that cannot be fetched loses to one that can, whatever its age.
+	if collapsed[1].MsgID != 40 {
+		t.Fatalf("episode 2 kept %d, want the fetchable 40", collapsed[1].MsgID)
+	}
+	// A range is its own episode: 3-4 is not episode 3.
+	if collapsed[2].EpisodeEnd != 4 || collapsed[2].Copies != 1 {
+		t.Fatalf("the 3-4 range collapsed wrongly: %+v", collapsed[2])
+	}
+	_, toQueue, bytes := Plan(collapsed, nil, func(id int) string { return "m" })
+	if toQueue != 3 || bytes != 1000+2000+5000 {
+		t.Fatalf("plan = %d to queue, %d bytes, want 3 and 8000", toQueue, bytes)
+	}
+}

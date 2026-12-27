@@ -2833,6 +2833,16 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-ep:hover { border-color: var(--accent); color: var(--text); }
 .vault-ep:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vault-ep.queued { border-color: var(--accent); color: var(--accent); }
+/* The copies behind one quality. The chip is the same height as the episode
+   button beside it so the row does not grow, and the list it opens sits under
+   the row rather than pushing it sideways. */
+.vault-ep-copies { inline-size: auto; min-block-size: 32px; font: inherit; font-size: 11.5px; padding: 4px 7px; border-radius: 7px; background: none; border: 1px dashed var(--line); color: var(--muted); cursor: pointer; }
+.vault-ep-copies:hover, .vault-ep-copies[aria-expanded="true"] { border-style: solid; border-color: var(--accent); color: var(--text); }
+.vault-ep-copies:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vault-ep-copy-list { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 5px; padding-inline-start: 2px; }
+.vault-ep-copy-list[hidden] { display: none; }
+.vault-ep-copy { opacity: .92; }
+.vault-ep-copy-tag { font-size: 10.5px; color: var(--muted); }
 .vault-ep:disabled { opacity: .6; cursor: default; }
 .vault-ep-quality { font-weight: 650; overflow-wrap: anywhere; }
 .vault-ep-source, .vault-ep-hdr { font-size: 11px; white-space: nowrap; }

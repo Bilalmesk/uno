@@ -1,0 +1,25 @@
+name: Dot33 topic retirement current (synthetic RPC)
+on:
+  push:
+    branches: ['dot33/proof-topic-retirement-current-9b7b96cb']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact parent test only
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '9b7b96cbbba9d55fc64b5d0c7e1724a7df38eb25'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-topic-retirement-current.yml' internal/tg/dot33_topic_refill_retirement_test.go internal/tg/dot33_topic_window_retirement_test.go internal/tg/dot33_topic_projection_after_apply_test.go | sort)
+          gofmt -w internal/tg/dot33_topic_refill_retirement_test.go internal/tg/dot33_topic_window_retirement_test.go internal/tg/dot33_topic_projection_after_apply_test.go
+          go test -race -v ./internal/tg -run '^TestDot33Topic(RefillRetirement|WindowRetirement|ProjectionAfterApply)$'

@@ -1955,6 +1955,17 @@ jobs:
           node-version: '22'
       - name: Install the browser driver
         run: npm install --no-audit --no-fund puppeteer-core
+      # The stall harness needs a video longer than the player's buffer and
+      # generates it rather than committing 200 KB of it. Ask for ffmpeg
+      # explicitly: the image happens to carry it today, and a shard that fails
+      # for a missing binary teaches everyone to read past a red run.
+      - name: Install ffmpeg for the generated stall clip
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          }
+          ffmpeg -version | head -1
       # Every harness runs against the real web/static through a stub core:
       # the plain chat, ordering in both stub orders, the send states, hostile
       # links, and the contract test that serves the core's real order.

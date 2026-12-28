@@ -1,6 +1,11 @@
 import base64
 import json
 import os, random, re, sys, threading as _threading, time as _t, http.server, socketserver
+# do_GET rebinds _t for its own timestamps, so a sleep taken inside a request
+# has to come from here, where the module is still the module. Called as
+# _t.sleep it raised UnboundLocalError inside the try that swallows errors,
+# and the tail of a held range never arrived at all.
+_sleep = _t.sleep
 from functools import partial
 from urllib.parse import parse_qs, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,6 +27,12 @@ def core_version():
 
 VERSION = core_version()
 MODE = sys.argv[2] if len(sys.argv) > 2 else 'app'
+# The stall fixture is the media fixture with a video longer than the player's
+# buffer and a gate on how much of it has arrived. Everything else about the
+# page is the media one, so the mode is an alias rather than a second fixture.
+STALL_MODE = MODE == 'app-stall'
+if STALL_MODE:
+    MODE = 'app-media'
 # The long chat is a size fixture, not a behaviour one: how many messages to
 # generate, and the seed that makes the run repeatable. See long_chat().
 LONG_CHAT_N = int(os.environ.get("LONG_CHAT", "10000"))
@@ -866,8 +877,20 @@ VAULT = {
 }
 
 DOWNLOADS = []
-CLIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clip.mp4")
+CLIP = os.environ.get("CLIP_FILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "clip.mp4")
+# The stall fixture needs a clip the player cannot hold in one go: clip.mp4 is
+# two seconds and is buffered end to end before the first frame, so there is
+# nothing to run out of. run-all.sh generates this one; without it the stall
+# check says so instead of passing on a fixture that cannot fail.
+CLIP_LONG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clip-long.mp4")
+if STALL_MODE and os.path.exists(CLIP_LONG):
+    CLIP = CLIP_LONG
 CLIP_SIZE = os.path.getsize(CLIP)
+# A fraction of the file rather than a byte offset: the encoder's output size
+# moves a little between ffmpeg builds, and the stall has to land in the same
+# place in the video, not at the same byte.
+CLIP_PRESENT_DEFAULT = int(CLIP_SIZE * 0.2) if STALL_MODE else 0
+CLIP_HOLD_DEFAULT = 12000
 
 
 
@@ -946,6 +969,11 @@ class H(http.server.SimpleHTTPRequestHandler):
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
+        if p == '/__probe/clip':
+            total = CLIP_SIZE
+            present = int(os.environ.get('CLIP_PRESENT', '0')) or CLIP_PRESENT_DEFAULT or total
+            return self._json({'total': total, 'present': present,
+                               'hold_ms': int(os.environ.get('CLIP_HOLD_MS', '0')) or CLIP_HOLD_DEFAULT})
         if p == '/__probe/asked':
             return self._json({'asked': len(STATS.get('protection_requests', [])),
                                'details': STATS.get('protection_requests', [])})
@@ -1562,12 +1590,74 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._json({"url": f"http://127.0.0.1:{port}/clip.mp4", "mime": "video/mp4", "size": CLIP_SIZE})
         if p == '/clip.mp4':
             clip = open(CLIP, 'rb').read()
-            self.send_response(200)
+            total = len(clip)
+            # How much of the file the media server has on disk so far. The real
+            # server reads the file as it arrives and answers ranges out of what
+            # is there; a range past that waits for the rest instead of lying.
+            present = int(os.environ.get('CLIP_PRESENT', '0')) or CLIP_PRESENT_DEFAULT or total
+            present = max(0, min(total, present))
+            hold_ms = int(os.environ.get('CLIP_HOLD_MS', '0')) or CLIP_HOLD_DEFAULT
+            rng = (self.headers.get('Range') or '').strip()
+            if os.environ.get('CLIP_DEBUG'):
+                print('clip request range=%r' % rng, file=sys.stderr)
+            start, end = 0, present - 1
+            ranged = False
+            if rng.startswith('bytes='):
+                spec = rng[len('bytes='):].split(',')[0].strip()
+                a, _, b = spec.partition('-')
+                try:
+                    if a == '' and b:
+                        start, end = max(0, total - int(b)), total - 1
+                    else:
+                        start = int(a)
+                        end = int(b) if b else total - 1
+                    ranged = True
+                except ValueError:
+                    ranged = False
+            if not ranged:
+                # No range asked for: hand back what is here, and say the file is
+                # longer than that so the element asks again rather than
+                # believing it has the whole thing.
+                if present >= total:
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'video/mp4')
+                    self.send_header('Accept-Ranges', 'bytes')
+                    self.send_header('Content-Length', str(total))
+                    self.end_headers()
+                    self.wfile.write(clip)
+                    return
+                start, end = 0, present - 1
+            end = min(end, total - 1)
+            if start >= present:
+                # The bytes are not here yet. The headers are honest - the range
+                # exists in the file - and the body simply does not arrive, which
+                # is what a player waiting on an unfinished download sees.
+                length = end - start + 1
+                self.send_response(206)
+                self.send_header('Content-Type', 'video/mp4')
+                self.send_header('Accept-Ranges', 'bytes')
+                self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, total))
+                self.send_header('Content-Length', str(length))
+                self.end_headers()
+                try:
+                    self.wfile.flush()
+                    _sleep(hold_ms / 1000.0)
+                    # The rest of the file lands: the player that was waiting on
+                    # these bytes gets them, which is the other half of the
+                    # check - a stall that clears because the bytes arrived.
+                    self.wfile.write(clip[start:end + 1])
+                except Exception:
+                    pass
+                return
+            end = min(end, present - 1)
+            body = clip[start:end + 1]
+            self.send_response(206)
             self.send_header('Content-Type', 'video/mp4')
             self.send_header('Accept-Ranges', 'bytes')
-            self.send_header('Content-Length', str(len(clip)))
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, total))
+            self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            self.wfile.write(clip)
+            self.wfile.write(body)
             return
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return

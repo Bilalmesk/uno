@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Runs every interface harness. A green build should mean the interface was
 # exercised, not just compiled.
+#
+# `set -u` and nothing else: no -e, no ERR trap. run_harness reads run_bounded's
+# status as `run_bounded "$out" "$@"; code=$?` at both call sites, which under
+# -e would abort the whole run at the first red harness instead of retrying it.
+# If -e is ever added, both sites become
+# `if run_bounded "$out" "$@"; then code=0; else code=$?; fi`.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 
@@ -59,12 +65,21 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
 fail=0
+# One bounded run of one harness: echoed to the step log as before, and kept
+# so a failure can name the case it died on.
+run_bounded() {
+  local out=$1; shift
+  setsid timeout -k 10 180 "$@" 2>&1 | tee -a "$out"
+  return "${PIPESTATUS[0]}"
+}
 run_harness() {
   # The arguments are printed as they are, and one of them is a harness mode
   # named "fail": a reader took that for the verdict once already, so the verdict
   # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
   local verdict=passed
+  local out="$fixture_dir/harness.$$.log"
+  local code=0 reason=passed last_case=
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -76,15 +91,44 @@ run_harness() {
   # next echo never appeared) cannot take this script down with it.
   # A single retry follows on the cleaned slate, matching the close probe's
   # answer to the same class of runner flake.
-  if ! setsid timeout -k 10 180 "$@"; then
+  run_bounded "$out" "$@"; code=$?
+  if [ "$code" -ne 0 ]; then
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    if ! setsid timeout -k 10 180 "$@"; then fail=1; verdict=failed; echo "FAILED: $*"; fi
+    run_bounded "$out" "$@"; code=$?
+    if [ "$code" -ne 0 ]; then fail=1; verdict=failed; echo "FAILED: $*"; fi
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
-  echo "harness verdict: $verdict"
+  # `timeout` answers 124 when its 180s bound expired, and 137 when the -k 10
+  # follow-up SIGKILL is what ended the harness. A killed case is not a failed
+  # case: it never reached its own assertion, so it prints no failure of its
+  # own, and without this line a red here reads as "exit code 1" with no case.
+  case "$code" in
+    0) reason= ;;
+    124) reason="killed at the 180s bound (timeout)" ;;
+    137) reason="killed after the 180s bound (timeout -k SIGKILL)" ;;
+    *) reason="failed (exit $code)" ;;
+  esac
+  echo "harness verdict: $verdict${reason:+ - $reason}"
+  if [ "$verdict" != passed ]; then
+    # Harnesses announce a case as PASS/FAIL, or ok/FAIL with a detail. Anything
+    # else is the last thing printed before it died.
+    if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+      # A killed harness never reached an assertion, so the last line it printed
+      # is the only statement about what it was doing.
+      last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+    else
+      last_case=$(grep -aE '^(PASS|FAIL|ok)[[:space:]]' "$out" 2>/dev/null | tail -1)
+      [ -n "$last_case" ] || last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+    fi
+    echo "last case started: ${last_case:-nothing was printed}"
+    echo "----- last lines from $* -----"
+    tail -15 "$out" 2>/dev/null
+    echo "----- end of $* -----"
+  fi
+  rm -f "$out"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.

@@ -11,16 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '6f21a4f274b10316d74e236a5bf15669013c9c89'
-          test "$(git rev-parse HEAD^^{tree})" = '49635545ca99b8e6423c202c4b87e607defc6802'
-          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-bot-attachment-proof.yml' 'test/ui/bot-commands.js' | sort)
+          test "$(git rev-parse HEAD~2)" = '6f21a4f274b10316d74e236a5bf15669013c9c89'
+          test "$(git rev-parse HEAD~2^{tree})" = '49635545ca99b8e6423c202c4b87e607defc6802'
+          git diff --name-only HEAD~2 HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-bot-attachment-proof.yml' 'test/ui/bot-commands.js' | sort)
           npm ci --prefix test/ui --no-audit --no-fund
           node --check test/ui/bot-commands.js
           fixture=$(mktemp -d)

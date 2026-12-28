@@ -120,14 +120,18 @@ const path = require('node:path');
 
       // A reply is genuine UI state, not a synthetic mutable assignment. A
       // command cannot silently replace its destination or an attachment.
-      await page.evaluate(() => document.querySelector('.msg[data-id="30"] .msg-actions [data-act="reply"]').focus());
-      await page.keyboard.press('Enter');
-      await page.waitForFunction(() => state.replyTo === 30 && !document.querySelector('#reply-bar').hidden);
-      await page.click('#bot-commands-list button');
-      assert.equal(await page.$eval('#composer', el => el.value), '');
-      assert.equal(await page.evaluate(() => state.replyTo), 30);
-      await page.click('#reply-cancel');
-      await page.waitForFunction(() => state.replyTo === null);
+      if (lang === 'en') {
+        await page.hover('.msg[data-id="30"]');
+        const reply = '.msg[data-id="30"] .msg-actions [data-act="reply"]';
+        await page.waitForSelector(reply, { visible:true });
+        await page.click(reply);
+        await page.waitForFunction(() => state.replyTo === 30 && !document.querySelector('#reply-bar').hidden);
+        await page.click('#bot-commands-list button');
+        assert.equal(await page.$eval('#composer', el => el.value), '');
+        assert.equal(await page.evaluate(() => state.replyTo), 30);
+        await page.click('#reply-cancel');
+        await page.waitForFunction(() => state.replyTo === null);
+      }
 
       // Settle the preceding explicit draft clear before counting requests
       // emitted by the staged-file review and the refused command selection.

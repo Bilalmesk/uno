@@ -1,6 +1,27 @@
 --- a/call.go
 +++ b/call.go
-@@ -233,11 +233,15 @@
+@@ -186,6 +186,7 @@
+ 		Protocol: callProtocol(),
+ 	})
+ 	if err != nil {
++		noteCall("stopped", "stage=request")
+ 		c.clearActive(cl)
+ 		return nil, errors.Wrap(err, "request call")
+ 	}
+@@ -200,6 +201,7 @@
+ 	select {
+ 	case accepted = <-cl.accepted:
+ 	case d := <-cl.discarded:
++		noteCall("stopped", "stage=waiting for accept")
+ 		c.clearActive(cl)
+ 		return nil, discardedError(d)
+ 	case <-ctx.Done():
+@@ -230,14 +232,20 @@
+ 		return nil, errors.Errorf("unexpected confirm-call response %T", confirm.PhoneCall)
+ 	}
+ 
++	noteCall("offered", offeredLine(obj.Connections))
++
  	return c.startCall(cl, key, obj.Connections)
  }
  
@@ -17,6 +38,19 @@
  	sig := newSignalingEncryption(key, cl.isCaller)
  
  	conn.emit = func(payload []byte) {
+@@ -263,10 +271,12 @@
+ 	c.mu.Unlock()
+ 
+ 	if err := conn.open(conns); err != nil {
++		noteCall("stopped", "stage=open transport")
+ 		c.clearActive(cl)
+ 		return nil, errors.Wrap(err, "open transport")
+ 	}
+ 	if err := conn.start(); err != nil {
++		noteCall("stopped", "stage=start transport")
+ 		c.clearActive(cl)
+ 		return nil, errors.Wrap(err, "start transport")
+ 	}
 --- a/connection.go
 +++ b/connection.go
 @@ -6,7 +6,6 @@
@@ -146,7 +180,7 @@
  	if err != nil {
  		return errors.Wrap(err, "new ice gatherer")
  	}
-@@ -170,7 +228,8 @@
+@@ -170,12 +228,16 @@
  
  	c.gatherer.OnLocalCandidate(func(cand *webrtc.ICECandidate) {
  		if cand == nil {
@@ -156,7 +190,25 @@
  		}
  		c.sendCandidate(cand)
  	})
-@@ -473,16 +532,54 @@
+ 	c.ice.OnConnectionStateChange(func(s webrtc.ICETransportState) {
+ 		c.log.Debug(context.Background(), "ICE state", log.Stringer("state", s))
++		if s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateFailed {
++			noteCall("ice", "state="+s.String(), "relay_only=true")
++		}
+ 		c.mu.Lock()
+ 		c.iceConnected = s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateCompleted
+ 		c.mu.Unlock()
+@@ -186,6 +248,9 @@
+ 	})
+ 	c.dtls.OnStateChange(func(s webrtc.DTLSTransportState) {
+ 		c.log.Debug(context.Background(), "DTLS state", log.Stringer("state", s))
++		if s == webrtc.DTLSTransportStateConnected || s == webrtc.DTLSTransportStateFailed {
++			noteCall("dtls", "state="+s.String())
++		}
+ 		c.mu.Lock()
+ 		c.dtlsConnected = s == webrtc.DTLSTransportStateConnected
+ 		c.mu.Unlock()
+@@ -473,16 +538,54 @@
  }
  
  func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
@@ -212,7 +264,7 @@
  func (c *Conn) emitJSON(v any) {
  	data, err := jsonMarshal(v)
  	if err != nil {
-@@ -644,41 +741,14 @@
+@@ -644,41 +747,14 @@
  	}
  }
  

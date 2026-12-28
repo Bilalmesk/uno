@@ -85,6 +85,7 @@ type MediaStream struct {
 	present     int64
 	readers     int
 	wholeFile   bool
+	retired     bool
 	closed      bool
 	err         error
 	lastReport  time.Time
@@ -157,13 +158,32 @@ func (s *MediaStream) Close() {
 		return
 	}
 	s.closed = true
+	s.retired = true
 	s.broadcastLocked()
 	file := s.file
+	s.file = nil
 	s.mu.Unlock()
 	s.stop()
 	if file != nil {
 		_ = file.Close()
 	}
+	if s.retire != nil {
+		s.retire(s)
+	}
+}
+
+// retireSelf lets the fetch go: it is dropped from the manager's map and its
+// handle is closed as soon as nobody is reading through it, so a media cache
+// that is pruned is not holding an open file the system cannot delete. A read
+// that comes later opens the file again by itself.
+func (s *MediaStream) retireSelf() {
+	s.mu.Lock()
+	s.retired = true
+	if s.readers == 0 && s.file != nil {
+		_ = s.file.Close()
+		s.file = nil
+	}
+	s.mu.Unlock()
 	if s.retire != nil {
 		s.retire(s)
 	}
@@ -184,6 +204,12 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 			s.mu.Unlock()
 			return errStreamClosed
 		}
+		// A reader that has gone is not a reason to start a fetch: the browser
+		// cancels a range request when the player closes or seeks away.
+		if err := ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
 		lo, hi, missing := s.missingLocked(off, end)
 		if !missing {
 			s.mu.Unlock()
@@ -197,7 +223,7 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 			tries++
 		}
 		lastErr := s.err
-		if tries > streamTries {
+		if tries >= streamTries {
 			s.mu.Unlock()
 			if lastErr == nil {
 				lastErr = errors.New("this media could not be fetched")
@@ -316,8 +342,8 @@ func (s *MediaStream) run() {
 		// failing, or the lifetime running out - is dropped from the map, so
 		// the next press of play starts a fresh fetch instead of joining a dead
 		// one. The bytes that are here stay readable either way.
-		if !s.Complete() && s.retire != nil {
-			s.retire(s)
+		if !s.Complete() {
+			s.retireSelf()
 		}
 	}()
 	parts := len(s.have)
@@ -356,14 +382,8 @@ func (s *MediaStream) whole() {
 	}
 	s.mu.Lock()
 	s.wholeFile = true
-	if s.readers == 0 && s.file != nil {
-		_ = s.file.Close()
-		s.file = nil
-	}
 	s.mu.Unlock()
-	if s.retire != nil {
-		s.retire(s)
-	}
+	s.retireSelf()
 	s.report(true)
 }
 
@@ -396,7 +416,7 @@ func (s *MediaStream) doneFile() {
 	if s.readers > 0 {
 		s.readers--
 	}
-	if s.readers == 0 && s.wholeFile && s.file != nil && !s.closed {
+	if s.readers == 0 && (s.wholeFile || s.retired) && s.file != nil && !s.closed {
 		_ = s.file.Close()
 		s.file = nil
 	}

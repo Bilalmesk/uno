@@ -104,41 +104,72 @@ func TestAFailedFetchIsRetriedRatherThanKept(t *testing.T) {
 }
 
 // The handle is taken under the lock that closes it, so writers, readers and a
-// close can run at once. This is the test that is run with -race.
+// close can run at once. The writers and readers keep going while the close
+// replaces the handle underneath them, which is the access the old code made
+// without the lock: run with -race, this is the test that says so.
 func TestWritersReadersAndCloseRunTogether(t *testing.T) {
-	const parts = 6
+	const parts = 4
 	s := newTestStream(t, parts*streamPart)
 	body := make([]byte, streamPart)
+	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := 0; i < parts; i++ {
-		wg.Add(1)
+		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
-			_, _ = (&streamWriter{s: s}).WriteAt(body, int64(i)*streamPart)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_, _ = (&streamWriter{s: s}).WriteAt(body, int64(i)*streamPart)
+			}
 		}(i)
-	}
-	for i := 0; i < parts; i++ {
-		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-			defer cancel()
-			_, _ = s.ReadAt(ctx, make([]byte, 32), int64(i)*streamPart)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				_, _ = s.ReadAt(ctx, make([]byte, 32), int64(i)*streamPart)
+				cancel()
+			}
 		}(i)
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		time.Sleep(20 * time.Millisecond)
-		s.Close()
-	}()
+	time.Sleep(20 * time.Millisecond)
+	s.Close()
+	time.Sleep(20 * time.Millisecond)
+	close(stop)
 	wg.Wait()
 }
 
-// partHere reports whether one part is marked as here.
-func partHere(s *MediaStream, off int64) bool {
+// A read the page cancelled stops at once and starts no fetch: the browser
+// cancels a range request when the player closes, and a retry on behalf of
+// nobody is a download spent on a video that is not on screen.
+func TestACancelledReadStopsAtOnce(t *testing.T) {
+	s := newTestStream(t, 2*streamPart)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	if _, err := s.ReadAt(ctx, make([]byte, 8), 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled read gave %v, want the request's own error", err)
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("a cancelled read took %v", took)
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := int(off / streamPart)
-	return i >= 0 && i < len(s.have) && s.have[i]
+	inflight := 0
+	for _, live := range s.inflight {
+		if live {
+			inflight++
+		}
+	}
+	s.mu.Unlock()
+	if inflight != 0 {
+		t.Fatalf("%d fetches started for a reader that had gone", inflight)
+	}
 }

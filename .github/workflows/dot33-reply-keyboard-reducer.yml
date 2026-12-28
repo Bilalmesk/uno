@@ -1,0 +1,21 @@
+name: Dot33 reply keyboard reducer proof (synthetic)
+on:
+  push:
+    branches: [dot33/proof-reply-keyboard-reducer-20261228]
+permissions:
+  contents: read
+jobs:
+  reducer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: true
+      - name: Pure reducer tests
+        run: |
+          go version
+          gofmt -d internal/tg/reply_keyboard.go internal/tg/reply_keyboard_test.go
+          go test -race ./internal/tg -run '^TestReplyKeyboard' -count=1 -v
+          git diff --exit-code

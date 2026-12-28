@@ -858,7 +858,6 @@ const AR = {
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
-  'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
@@ -8406,6 +8405,11 @@ function bindPeerProfile() {
 const VIDEO_FAST_START_MS = 1500;
 const VIDEO_OPEN_TIMEOUT_MS = 30000;
 const videoRequests = new Map();
+// Round videos waiting for a slot. The two-at-once limit exists so the
+// decoder and the pipe are not swamped, and it is the app's own limit: a
+// reader who taps a third note has not asked for anything unreasonable, so
+// it waits its turn instead of being told to come back.
+const videoWaiters = [];
 let videoIntent = null;
 
 function videoSurface(intent) {
@@ -9110,7 +9114,10 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   let job = videoRequests.get(key);
   if (!job) {
     job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
-      .finally(() => videoRequests.delete(key));
+      .finally(() => {
+        videoRequests.delete(key);
+        pumpVideoWaiters();
+      });
     videoRequests.set(key, job);
   }
   job.then((result) => {
@@ -9460,6 +9467,28 @@ function bindVideoPlayer() {
   });
 }
 
+// queueVideo holds a third round video until a slot frees. The card shows the
+// same ring it shows while a video is being fetched, because that is what is
+// true: it is waiting, not refused. No sentence is involved.
+function queueVideo(btn, key) {
+  if (videoWaiters.some((w) => w.key === key)) return;
+  videoWaiters.push({ btn, key });
+  btn.closest('.video-card, .video-surface')?.classList.add('is-preparing');
+}
+
+// pumpVideoWaiters starts whatever has been waiting, in the order it was
+// asked for. It runs when a slot frees rather than on a timer, so a queue of
+// one starts as soon as the one ahead of it finishes.
+function pumpVideoWaiters() {
+  while (videoRequests.size < 2 && videoWaiters.length) {
+    const next = videoWaiters.shift();
+    const btn = next?.btn;
+    if (!btn || !btn.isConnected) continue;
+    btn.closest('.video-card, .video-surface')?.classList.remove('is-preparing');
+    void playVideo(btn);
+  }
+}
+
 async function playVideo(btn) {
   const { peer, id, kind } = btn.dataset;
   const scope = chatMenuScope();
@@ -9473,12 +9502,15 @@ async function playVideo(btn) {
   if (videoIntent) stopVideoWait(videoIntent);
   let job = videoRequests.get(key);
   if (!job && videoRequests.size >= 2) {
-    $('.video-status', btn.parentElement).textContent = t('Another video is still being prepared. Try again shortly.');
+    queueVideo(btn, key);
     return;
   }
   if (!job) {
     job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
-      .finally(() => videoRequests.delete(key));
+      .finally(() => {
+        videoRequests.delete(key);
+        pumpVideoWaiters();
+      });
     videoRequests.set(key, job);
   }
   // Nothing is said while the file is fetched. The card shows that it is

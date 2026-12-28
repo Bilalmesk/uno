@@ -25,6 +25,7 @@ for path in "$tmp/upstream/"*.go; do cmp "$path" "internal/remote/calls/${path##
 cmp "$module/LICENSE" internal/remote/calls/LICENSE
 go test -count=1 ./internal/remote/calls
 go test -c -o "$tmp/uno-tg.test" ./internal/tg
+go test -c -o "$tmp/uno-calls.test" ./internal/remote/calls
 printf 'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n' > "$tmp/resolv.conf"
 run_isolated() {
   sudo timeout 120s unshare --net --mount --propagation private bash -euc '
@@ -38,15 +39,15 @@ run_isolated() {
     test "$(ip -o link show | wc -l)" -eq 2
     mount --bind "$1" /etc/resolv.conf
     echo "PROOF: isolated namespace, two owned interfaces, no default routes"
-    UNO_ISOLATED_CALL_TEST=1 GODEBUG=netdns=go "$2" -test.v -test.run "^TestOutgoingRealPathSTUNNetwork$" -test.timeout=90s
-  ' -- "$tmp/resolv.conf" "$1"
+    UNO_ISOLATED_CALL_TEST=1 GODEBUG=netdns=go "$2" -test.v -test.run "$3" -test.timeout="$4"
+  ' -- "$tmp/resolv.conf" "$1" "$2" "$3"
 }
 # The real run has to prove it ran the cases. Exit status alone cannot tell a
 # passing proof from a renamed or skipped test: -test.run with a name that no
 # longer matches exits 0 having run nothing, and the script would report the
 # property as proven. One line per case is logged by the test itself, so count
 # them.
-if ! run_isolated "$tmp/uno-tg.test" > "$tmp/real.log" 2>&1; then
+if ! run_isolated "$tmp/uno-tg.test" "^TestOutgoingRealPathSTUNNetwork$" 90s > "$tmp/real.log" 2>&1; then
   cat "$tmp/real.log"
   exit 1
 fi
@@ -58,6 +59,120 @@ if [ "$cases" -ne 3 ]; then
   exit 1
 fi
 echo "PROOF: the real build refused all $cases endpoint lists with no egress"
+# A green process can be a no-op (renamed test, -test.run not matching), or
+# contain skipped or incomplete evidence. Attribute exact receipt text to the
+# named test/subtest that ran and require the matching terminal PASS once.
+# These checks complement the test assertions, not a substitute for them.
+check_call_receipts() {
+  python3 - "$1" "$2" <<'PY_RECEIPTS'
+import collections, pathlib, re, sys
+
+path, suite = sys.argv[1:]
+rtp = "TestRelayOnlyEncryptedCallCarriesActualRTP"
+credentials = "TestRelayOnlyRejectsBadAndExpiredTURNCredentials"
+cancel = "TestOutgoingRelayCancellation"
+credential_receipt = "actual local TURN credential refused; gathering finished, no advertised candidates or allocation"
+dns_positive = "isolated relay DNS positive control observed and drained"
+dns_none = "isolated relay DNS sink observed no query"
+expected = {
+    "media": {
+        rtp: (
+            dns_positive,
+            "isolated relay STUN decoy positive control observed and drained",
+            "actual bidirectional media: 3 distinct matching RTP packets for each audio/video direction",
+            "actual selected relay pairs and every emitted candidate matched fixture relay endpoints",
+            dns_none,
+            "actual local TURN: encrypted signaling, 3 distinct RTP packets per audio/video direction; relay pairs, no decoy datagrams, zero allocations after discard",
+        ),
+        credentials: (dns_positive, dns_none),
+        credentials + "/wrong-password": (dns_none, credential_receipt),
+        credentials + "/already-expired": (dns_none, credential_receipt),
+    },
+    "cancellation": {
+        cancel: (
+            "isolated cancellation DNS/direct-decoy positive controls observed and drained",
+            "relay cancellation: no DNS or direct-decoy datagrams observed",
+            "real outgoing allocated relay canceled, exact discard, no remaining allocations or signaling",
+        ),
+    },
+}[suite]
+source = {"media": "relay_call_test.go", "cancellation": "outgoing_stun_network_test.go"}[suite]
+all_receipts = {receipt for receipts in expected.values() for receipt in receipts}
+runs = collections.Counter()
+verdicts = collections.Counter()
+observed = collections.defaultdict(list)
+current = None
+pass_lines = 0
+namespace_lines = 0
+
+def fail(message):
+    sys.exit(f"{suite} receipt check: {message}")
+
+for line in pathlib.Path(path).read_text().splitlines():
+    if line == "PROOF: isolated namespace, two owned interfaces, no default routes":
+        if runs:
+            fail("network-boundary receipt arrived after tests began")
+        namespace_lines += 1
+    if line == "FAIL":
+        fail("test process reported FAIL")
+    if line == "PASS":
+        if not all(verdicts[name] == 1 for name in expected):
+            fail("test process PASS preceded the required verdicts")
+        pass_lines += 1
+    event = re.fullmatch(r"=== (RUN|NAME)\s+(\S+)\s*", line)
+    if event:
+        kind, current = event.groups()
+        if current not in expected:
+            fail(f"unexpected test {current}")
+        if kind == "RUN":
+            if namespace_lines != 1 or pass_lines:
+                fail("test began without exactly one prior network-boundary receipt")
+            runs[current] += 1
+        continue
+    verdict = re.fullmatch(r"\s*--- (PASS|FAIL|SKIP): (\S+) \([0-9]+(?:\.[0-9]+)?s\)\s*", line)
+    if not verdict and re.match(r"\s*--- (?:PASS|FAIL|SKIP):", line):
+        fail("malformed test verdict")
+    if verdict:
+        result, name = verdict.groups()
+        if result != "PASS" or name not in expected:
+            fail(f"unexpected verdict {result} for {name}")
+        if runs[name] != 1 or verdicts[name] != 0:
+            fail(f"verdict preceded RUN or was repeated for {name}")
+        if tuple(observed[name]) != expected[name]:
+            fail(f"missing, reordered or repeated evidence for {name} before PASS")
+        verdicts[name] += 1
+        continue
+    message = re.fullmatch(r"\s*(\S+\.go):[0-9]+: (.*)", line)
+    if message:
+        filename, receipt = message.groups()
+        if receipt in all_receipts:
+            if filename != source or current not in expected or receipt not in expected[current] or runs[current] != 1 or verdicts[current]:
+                fail(f"receipt emitted by wrong test or source: {current}, {filename}")
+            observed[current].append(receipt)
+
+if namespace_lines != 1:
+    fail(f"expected one network-boundary receipt, got {namespace_lines}")
+if pass_lines != 1:
+    fail(f"expected exactly one test process PASS, got {pass_lines}")
+for name, receipts in expected.items():
+    if runs[name] != 1 or verdicts[name] != 1:
+        fail(f"expected one RUN and PASS for {name}; got {runs[name]} and {verdicts[name]}")
+    if tuple(observed[name]) != receipts:
+        fail(f"missing, reordered or repeated evidence for {name}")
+print(f"PROOF: {suite} isolated cases ran once and emitted every required receipt")
+PY_RECEIPTS
+}
+
+run_call_suite() {
+  local binary="$1" regex="$2" limit="$3" suite="$4"
+  local log="$tmp/$suite.log"
+  if ! run_isolated "$binary" "$regex" "$limit" > "$log" 2>&1; then
+    cat "$log"
+    exit 1
+  fi
+  cat "$log"
+  check_call_receipts "$log" "$suite"
+}
 # Red check the relay boundary. The mutant has to be a genuine leak, not a
 # broken build: it keeps the turn filter off, hands the gatherer the STUN
 # endpoint as a stun: server and lifts the gather policy to all. That is the
@@ -108,8 +223,14 @@ PY
 go test -c -o "$tmp/mutant.test" ./internal/tg
 cp "$tmp/original-relay.go" "$relay"
 cp "$tmp/original-conn.go" "$conn"
-if run_isolated "$tmp/mutant.test" > "$tmp/mutant.log" 2>&1; then
+if run_isolated "$tmp/mutant.test" "^TestOutgoingRealPathSTUNNetwork$" 90s > "$tmp/mutant.log" 2>&1; then
   echo "direct-endpoint mutant unexpectedly passed" >&2; exit 1
 fi
 grep -q 'a refused call still sent a packet to a direct endpoint' "$tmp/mutant.log" || { cat "$tmp/mutant.log"; exit 1; }
 echo "PROOF: a STUN endpoint promoted to an ICE server is caught by observed egress"
+# Both exact binaries were compiled from the original source before the
+# temporary mutation, and the above restoration has completed. Run the new
+# media/credential and pending-call cancellation cases separately, inside the
+# same existing network boundary. No account, devices or external endpoints.
+run_call_suite "$tmp/uno-calls.test" '^TestRelayOnly(EncryptedCallCarriesActualRTP|RejectsBadAndExpiredTURNCredentials)$' 90s media
+run_call_suite "$tmp/uno-tg.test" '^TestOutgoingRelayCancellation$' 75s cancellation

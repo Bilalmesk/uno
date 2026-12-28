@@ -504,11 +504,14 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 		}
 	}
 	mime := mimeFor(info, path, false)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
+	// A file that is already here is not opened until somebody reads it, and
+	// then it is opened for reading and closed again behind them.
+	var file *os.File
 	if !whole {
+		file, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, err
+		}
 		// The file is opened at its full length so a part can be written where
 		// it belongs without anything being shifted. Only parts that have
 		// actually landed are ever read.
@@ -519,12 +522,16 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 	}
 	build, err := m.mediaDownloader()
 	if err != nil {
-		_ = file.Close()
+		if file != nil {
+			_ = file.Close()
+		}
 		return nil, err
 	}
 	loc, err := fileLocation(info, false)
 	if err != nil {
-		_ = file.Close()
+		if file != nil {
+			_ = file.Close()
+		}
 		return nil, err
 	}
 	sctx, stop := context.WithTimeout(context.Background(), streamLifetime)
@@ -533,9 +540,10 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 		peer: peerKey, id: msgID, cacheID: cacheID,
 		loc: loc, build: build,
 		file: file, ctx: sctx, stop: stop,
-		changed:  make(chan struct{}),
-		have:     have,
-		inflight: make([]bool, parts),
+		changed:   make(chan struct{}),
+		have:      have,
+		inflight:  make([]bool, parts),
+		wholeFile: whole,
 	}
 	if whole {
 		s.present = info.Size

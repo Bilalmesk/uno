@@ -272,6 +272,9 @@ run node test/ui/offline-state.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
+# A store failure is the server's own: a 5xx is asked twice, a 4xx once, and
+# the panel says so without a toast (#486).
+run node test/ui/search-store-failure.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/search-generation.js http://127.0.0.1:8901/
 # The public half of the search. It answers /api/search/public itself, so it
 # runs against the same stub as everything else rather than a port of its own.

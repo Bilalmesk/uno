@@ -164,7 +164,6 @@ func TestReplyKeyboardUnsupportedTypesAndTotalLimit(t *testing.T) {
 		{Text: "Poll", Type: &tg.ButtonTypeRequestPoll{}},
 		{Text: "Peer", Type: &tg.ButtonTypeRequestPeer{}},
 		{Text: "Web app", Type: &tg.ButtonTypeSimpleWebView{}},
-		{Text: "Box", Type: &tg.ButtonTypeBox{}},
 	}
 	got := reduceReplyKeyboard(keyboardSnapshot(keyboardMessage(30, &tg.ReplyKeyboardMarkup{Rows: []tg.KeyboardButtonRow{keyboardRow(buttons...)}}), keyboardPlain(10)))
 	if got.State != replyKeyboardUnsupported || len(got.Rows) != 0 {

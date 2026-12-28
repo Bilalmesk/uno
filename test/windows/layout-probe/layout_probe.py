@@ -292,7 +292,10 @@ def run(app,out,lang,results):
                   e=document.elementFromPoint(pt.x,pt.y);
                   return {point:pt,button:b?.getBoundingClientRect().toJSON(),
                     hit:{id:e?.id,tag:e?.nodeName,action:e?.closest('[data-folder-action]')?.dataset.folderAction},
-                    menu:!document.querySelector('#folder-menu').hidden,active:document.activeElement?.dataset.folderAction||document.activeElement?.id};
+                    menu:!document.querySelector('#folder-menu').hidden,active:document.activeElement?.dataset.folderAction||document.activeElement?.id,
+                    inline:[document.querySelector('#folder-menu').style.left,document.querySelector('#folder-menu').style.top],
+                    computed:[getComputedStyle(document.querySelector('#folder-menu')).left,getComputedStyle(document.querySelector('#folder-menu')).top],
+                    menuRect:document.querySelector('#folder-menu').getBoundingClientRect().toJSON()};
                 })()""" % json.dumps(point))
             print("DPI pointer before",json.dumps(ptr_state()),flush=True)
             for event in ("mousePressed","mouseReleased"):
@@ -302,6 +305,29 @@ def run(app,out,lang,results):
         except Exception:
             print("DPI menu trace",json.dumps(cdp.js("window.dpiMenuEvents")),flush=True)
             screenshot(cdp,out/f"{lang}-{width}-{theme}-context-failed.png")
+            # Keep the original pointer failure red, but independently test
+            # whether the still-focused Settings action accepts ordinary Enter.
+            try:
+                if cdp.js("!document.querySelector('#folder-menu').hidden&&document.activeElement?.dataset.folderAction==='settings'"):
+                    keyboard(cdp,"Enter","Enter",13)
+                    v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"independent keyboard action failed",seconds=3)
+                    print("DPI keyboard positive after pointer failure",lang,width,theme,flush=True)
+                    cdp.escape()
+                    v.await_(lambda:cdp.js("!document.querySelector('#settings').open&&document.activeElement?.dataset.folder==='telegram:21'"),"independent keyboard focus return failed")
+                    # Separate user-visible menu after two rendered frames:
+                    keyboard(cdp,"F10","F10",121,8)
+                    v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"independent menu reopen failed")
+                    frames=cdp.js("""(async()=>{
+                      const m=document.querySelector('#folder-menu');
+                      const s=()=>({inline:[m.style.left,m.style.top],computed:[getComputedStyle(m).left,getComputedStyle(m).top],rect:m.getBoundingClientRect().toJSON()});
+                      const a=s();await new Promise(requestAnimationFrame);const b=s();await new Promise(requestAnimationFrame);return [a,b,s()];
+                    })()""")
+                    print("DPI separate rendered frames",json.dumps(frames),flush=True)
+                    click(cdp,'#folder-menu [data-folder-action="settings"]')
+                    v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"independent two-frame pointer action failed",seconds=3)
+                    print("DPI separate rendered pointer positive after original red",lang,width,theme,flush=True)
+            except Exception as diagnostic:
+                print("DPI independent diagnostic red",str(diagnostic)[:160],flush=True)
             raise
         cdp.escape()
         v.await_(lambda:cdp.js("!document.querySelector('#settings').open&&document.activeElement?.dataset.folder==='telegram:21'"),"top context return failed")

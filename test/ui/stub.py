@@ -1235,7 +1235,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 msgs = [{**m, "inline_buttons": keyboard} if m["msg_id"] == 408 else m for m in msgs]
             # app-forum reads the chat as caught up to 470, so the topic switch
             # that lands on 471 has an unread line to draw above it.
-            read_inbox = 600 if MODE == 'app-unread' else 470 if MODE == 'app-forum' else 404
+            # A forum's chat marker sits past the newest message here (472), while
+            # its topic's own floor is 470: the two sources give different lines,
+            # so a check can only pass on the right one.
+            read_inbox = 600 if MODE == 'app-unread' else 472 if MODE == 'app-forum' else 404
             # The core answers every quote in the page from its own rows, so the
             # stub does too: a reply to a message that is not in this page comes
             # back with the name and first line, and the page never asks.
@@ -1396,7 +1399,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # the behaviour this fixture exists to exercise.
                 return self._json({"topics": [
                     {"id": 1, "title": "General", "top": 472, "unread": 2},
-                    {"id": 7, "title": "Off topic", "closed": True, "top": 471},
+                    {"id": 7, "title": "Off topic", "closed": True, "top": 471, "read_inbox": 470},
                 ], "total": 2, "complete": True})
             return self._json_error(409, "This chat is not a forum.")
         if p == '/api/reply-source':

@@ -99,6 +99,11 @@ const state = {
   loadingNewer: false,
   hasMore: true,
   historyBefore: null,
+  // historyFor is the chatLoad whose history was accepted. It is written where
+  // the core's answer is applied and is therefore only equal to chatLoad while
+  // the window on screen is the one that answer described; a window switch
+  // bumps chatLoad and makes it stale without anything else having to remember.
+  historyFor: 0,
   // The message list keeps a window of what is on screen instead of the whole
   // chat: memFrom is the index in state.messages of the first bubble in the
   // DOM, and msgCtx is the day, last sender and unread divider the next bubble
@@ -5348,6 +5353,10 @@ async function askForTopics() {
       ? answer.topics.filter((topic) => Number.isSafeInteger(topic?.id) && topic.id > 1)
       : [];
     state.topicList = { peer: key, load, list: topics, asked: true, error: '' };
+    // A floor that arrives after the window was drawn is the answer the line was
+    // waiting for: the bar alone would leave a line that is wrong, or a missing
+    // one, until something else happened to redraw.
+    if (topicReadOnly()) renderMessages();
   } catch (err) {
     if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
     // A list that could not be read leaves the bar with what it had: the window
@@ -12062,8 +12071,102 @@ const MESSAGE_PAGE = 50;
 // The floor alone cannot mark an outgoing-only tail as unread. Use a scoped
 // positive badge or an actual incoming row beyond the confirmed cursor. This
 // is computed once per window, not once per row or per dialog.
+// A topic's read floor is Telegram's own: the topic object carries the id this
+// account has read it to, so the line is drawn from a marker rather than from a
+// count. Zero is a real floor - a topic nobody has read is read to 0 - so it is
+// a number and not a stand-in for "unknown". Only a row that stated nothing
+// gives null, and a topic view with no floor draws no line, because a divider on
+// the wrong message is worse than none.
+function topicFloor() {
+  const read = topicReadState();
+  return read ? read.floor : null;
+}
+
+// topicReadState is what the topic says about being read: the floor it states,
+// and how many messages it says are unread. The list belongs to the window it
+// was read for - a list from the previous visit answers with the previous
+// visit's floor, which draws a line that is wrong until the new one arrives - so
+// a list that is not this window's is no answer at all.
+function topicReadState() {
+  if (state.topicPeer !== state.active || state.topic <= 0) return null;
+  const list = state.topicList?.peer === state.active && state.topicList.load === state.chatLoad
+    ? state.topicList.list : null;
+  const row = Array.isArray(list) ? list.find((topic) => topic?.id === state.topic) : null;
+  if (!row) return null;
+  const floor = row.read_inbox;
+  if (typeof floor !== 'number' || !Number.isSafeInteger(floor) || floor < 0) return null;
+  const unread = row.unread;
+  const top = row.top;
+  return { floor,
+    unread: typeof unread === 'number' && Number.isSafeInteger(unread) ? unread : null,
+    top: typeof top === 'number' && Number.isSafeInteger(top) && top > 0 ? top : null };
+}
+
+// topicUnreadEvidence is the same rule the peer-wide view keeps: a line is drawn
+// where something is actually unread, not merely where the floor happens to sit.
+// Either the topic states a count above zero, or an incoming message in the
+// window is past the floor. His own messages past the floor are not unread.
+function topicUnreadEvidence(read) {
+  if (!read) return false;
+  const beyond = (freshOnly) => state.messages.some((m) => m.peer_key === state.active &&
+    !m.out && !m.deleted && telegramCursor(m.msg_id) > read.floor &&
+    // A message newer than the snapshot the list was read from arrived after
+    // it, so the count that snapshot carried cannot speak for that message.
+    (!freshOnly || (read.top !== null && telegramCursor(m.msg_id) > read.top)));
+  // A stated count is the answer when there is one: above zero is unread, and
+  // zero is a snapshot saying nothing is. A message that arrived after that
+  // snapshot is newer evidence than the snapshot, so it counts either way.
+  if (read.unread === null) return beyond(false);
+  if (read.unread > 0) return true;
+  return beyond(true);
+}
+
+// topicFloorInWindow says the window reaches the floor, so the first message
+// past it is really the first unread one. A window that starts above the floor
+// has its true boundary somewhere older and not loaded, and drawing the line
+// above the oldest row would claim a boundary nobody has seen.
+// historyWindow is the one answer to "has this window's history been accepted,
+// and what is the oldest thing it holds". The accepted cursor is written where
+// the core's answer is applied and cleared when the window or the topic changes;
+// the load flags beside it (hasMore, pending arrivals) say something else and
+// must not be read as this, which is how six edges in a row came from a rule
+// that was true only once history existed being asked of state that had none.
+function historyWindow() {
+  // Accepted means the answer applied belongs to the window on screen. A topic
+  // window opens on an around read, which has no older cursor at all, so the
+  // cursor alone cannot say this; the load that was applied can.
+  const accepted = state.chatLoad > 0 && state.historyFor === state.chatLoad;
+  const cursor = state.historyBefore;
+  return { accepted, oldest: accepted && typeof cursor === 'number' && Number.isSafeInteger(cursor) ? cursor : null };
+}
+
+function topicFloorInWindow(read) {
+  if (!read) return false;
+  const window = historyWindow();
+  // Nothing about this window is known until its history has been accepted: a
+  // row at or below the floor can be an arrival while the request that proves
+  // what the window covers is still out, so the shortcut needs the same guard
+  // the exhausted case has.
+  if (!window.accepted) return false;
+  if (state.messages.some((m) => m.peer_key === state.active &&
+      telegramCursor(m.msg_id) > 0 && telegramCursor(m.msg_id) <= read.floor)) return true;
+  // An exhausted window holds the topic's first message, so when the core has
+  // said there is nothing older the oldest row here is the first unread one and
+  // the line belongs above it. The proof is the accepted cursor, not the page's
+  // "more to load" flag: that flag starts false before any history is accepted,
+  // and a held request or an incremental arrival must not be read as exhaustion.
+  return window.oldest === 0;
+}
+
 function hasUnreadBoundary() {
-  if (!state.readInboxKnown || !state.active) return false;
+  if (!state.active) return false;
+  // A topic's line comes from the topic's own floor, which the chat's marker
+  // cannot answer for: a read done in another topic says nothing about this one.
+  if (state.topicPeer === state.active && state.topic > 0) {
+    const read = topicReadState();
+    return Boolean(read) && topicUnreadEvidence(read) && topicFloorInWindow(read);
+  }
+  if (!state.readInboxKnown) return false;
   const dialog = state.dialogs.find(d => d.peer.key === state.active)?.dialog;
   if ((dialog?.unread || 0) > 0) return true;
   // History is chronological, with local placeholders at the end. Scan only
@@ -12079,7 +12182,13 @@ function hasUnreadBoundary() {
 }
 
 function newMsgCtx() {
-  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false, unreadEligible: hasUnreadBoundary() };
+  // Asked once per pass, not once per message: the floor is a lookup in the
+  // topic list and the pass draws every row.
+  const read = topicReadState();
+  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false,
+    unreadEligible: hasUnreadBoundary(),
+    topicFloor: read ? read.floor : null,
+    topicLine: Boolean(read) && topicUnreadEvidence(read) && topicFloorInWindow(read) };
 }
 
 // The divider belongs to the first message past the read floor, whichever way
@@ -12087,12 +12196,17 @@ function newMsgCtx() {
 // divider below messages that were already read. Saved Messages has no unread
 // side at all, so it never gets one.
 function unreadBoundary(m, ctx) {
-  if (!ctx.unreadEligible || m.peer_key !== state.active || telegramCursor(m.msg_id) <= state.readInbox) return false;
-  // A topic view has no read floor of its own: the marker this would use is the
-  // forum's, so a divider drawn from it points at a message that is not this
-  // topic's first unread. The topic's count stays in the bar; the line waits for
-  // the floor.
-  if (state.topicPeer === m.peer_key && state.topic > 0) return false;
+  if (!ctx.unreadEligible || m.peer_key !== state.active) return false;
+  // A topic view uses the topic's own floor, not the forum's: the chat's marker
+  // covers the whole forum, so it would put the line on a message this topic
+  // never called unread, or hide it behind a read done in another topic.
+  if (state.topicPeer === m.peer_key && state.topic > 0) {
+    const floor = ctx.topicFloor;
+    if (floor === null || !ctx.topicLine) return false;
+    return telegramCursor(m.msg_id) > floor &&
+      !(peerOf(m.peer_key)?.self === true || m.peer_key === savedMessagesKey());
+  }
+  if (telegramCursor(m.msg_id) <= state.readInbox) return false;
   // Saved Messages is the account's own chat and has no unread side, and it is
   // recognised the same way the rest of the page recognises it: the self flag
   // or the account's own key, because a row for it can arrive without the flag.
@@ -13670,6 +13784,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       setSearchContext(0, null, null);
     }
     state.historyBefore = aroundID ? null : wireHistoryCursor(data);
+    // Acceptance is published before the paint that reads it: the answer is in
+    // hand and current, and a window whose rows happen not to change still has
+    // to be drawn as accepted. The comparison below repaints in that case,
+    // because identical rows are not redrawn by applyHistory.
+    const boundaryBefore = hasUnreadBoundary();
+    state.historyFor = load;
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
@@ -13678,6 +13798,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // otherwise, so hasMore must not wait for a 50-row page that around never
     // returns. Older pages load through loadOlder; newer pages through
     // loadNewer and Back to latest.
+    if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
     state.hasMore = jumpView ? true :
       (!around && (state.historyBefore === null
         ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)
@@ -18858,10 +18979,20 @@ function handleEvent(name, payload) {
       const topicHere = state.topicPeer === state.active ? state.topic : 0;
       const inThisTopic = messageInTopic(msg, topicHere);
       if (msg.peer_key === state.active && inThisTopic) {
+        // Whether this arrival is the first unread one is decided before it is
+        // appended: if it is, the line that was missing has to be drawn, and an
+        // append alone never re-runs the pass that draws it.
+        const read = topicReadState();
+        const boundary = Boolean(read) && !msg.out && !msg.deleted &&
+          telegramCursor(msg.msg_id) > read.floor &&
+          (read.top === null || telegramCursor(msg.msg_id) > read.top) &&
+          !state.messages.some((m) => m.peer_key === state.active && !m.out && !m.deleted &&
+            telegramCursor(m.msg_id) > read.floor);
         state.pendingHistory?.push({ message: msg, edited });
         retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
         refreshQuoteSourceRows(msg.peer_key, msg.msg_id);
+        if (boundary) renderMessages();
       }
       // Two numbers, so a delay names its side rather than being guessed at:
       // the core's lag from Telegram's own timestamp on the message, and the gap

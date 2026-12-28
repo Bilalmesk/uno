@@ -317,11 +317,11 @@ def run(app,out,lang,results):
                     # Separate user-visible menu after two rendered frames:
                     keyboard(cdp,"F10","F10",121,8)
                     v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"independent menu reopen failed")
-                    frames=cdp.js("""(async()=>{
+                    frames=cdp.call("Runtime.evaluate",expression="""(async()=>{
                       const m=document.querySelector('#folder-menu');
                       const s=()=>({inline:[m.style.left,m.style.top],computed:[getComputedStyle(m).left,getComputedStyle(m).top],rect:m.getBoundingClientRect().toJSON()});
                       const a=s();await new Promise(requestAnimationFrame);const b=s();await new Promise(requestAnimationFrame);return [a,b,s()];
-                    })()""")
+                    })()""",awaitPromise=True,returnByValue=True)["result"]["value"]
                     print("DPI separate rendered frames",json.dumps(frames),flush=True)
                     click(cdp,'#folder-menu [data-folder-action="settings"]')
                     v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"independent two-frame pointer action failed",seconds=3)

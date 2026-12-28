@@ -162,8 +162,9 @@ func TestChannelGapsAreKeptPerChannelAndCoalesced(t *testing.T) {
 	}
 
 	// Clearing is per channel and only for a finished walk: the other channel's
-	// gap is still queued.
-	gaps.clearChannel(kept[0])
+	// gap is still queued. It is the job the walk actually finished that clears,
+	// which is the one carrying the top the walk covered.
+	gaps.clearChannel(moved[0])
 	left := gaps.channelSnapshot()
 	if len(left) != 1 || left[0].gap.ChannelID != 9 {
 		t.Fatalf("after clearing channel 5, %d gap(s) left, want only channel 9", len(left))

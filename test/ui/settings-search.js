@@ -14,7 +14,7 @@ const puppeteer = require('puppeteer-core');
   await page.setViewport({ width: 1100, height: 820 });
   const errors = [], posts = [];
   page.on('request', req => { if (req.method() === 'POST') posts.push(new URL(req.url()).pathname); });
-  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('pageerror', (e) => { errors.push(String(e)); console.log('PAGE ERROR', String(e), e.stack); });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // Storage counts what the core's download list holds, so the harness serves
   // that list itself: two finished files and one still running, which must not

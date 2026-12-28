@@ -255,7 +255,22 @@ func (c *outgoingCall) run() {
 		}
 		return
 	}
-	defer conn.Close()
+	defer func() {
+		// Retire outgoing signaling immediately. A recently allocated relay may
+		// not yet have registered its candidate; give that pending gather a
+		// bounded chance to settle before stopping ICE. Established calls need
+		// no additional wait. A lost allocation reply cannot confirm release.
+		c.stop()
+		if started.IsZero() {
+			settle := time.NewTimer(time.Second)
+			defer settle.Stop()
+			select {
+			case <-conn.Gathered():
+			case <-settle.C:
+			}
+		}
+		_ = conn.Close()
+	}()
 	// Signal delivery begins only once the receiver callbacks are installed.
 	connected := make(chan struct{}, 1)
 	conn.OnTrack(c.media.receive)

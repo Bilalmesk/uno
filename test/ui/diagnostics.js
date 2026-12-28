@@ -178,7 +178,7 @@ const second = 'b'.repeat(32);
         await page.evaluate(() => { window.supportFixture.callMode = 'normal'; window.supportFixture.journal = 'rollback'; });
         // The warning is the page's own sentence, so it is asserted in the
         // language the page is running in rather than in English always.
-        const journalWarning = lang === 'en' ? /not in write-ahead mode/ : /السجل المسبق/;
+        const journalWarning = lang === 'en' ? /asked this device’s database for write-ahead logging/ : /طلب أونو من قاعدة بيانات هذا الجهاز/;
         const rolledBack = await capture(3, empty);
         assert.match(rolledBack, journalWarning, 'a rollback-journal database was not reported to the person');
         assert.match(rolledBack, /"journal": "rollback"/, 'the journal mode did not travel in the report');
@@ -186,6 +186,20 @@ const second = 'b'.repeat(32);
         const healthy = await capture(3, rolledBack);
         assert.equal(journalWarning.test(healthy), false, 'a healthy database still warned about its journal');
         assert.match(healthy, /"journal": "wal"/, 'the journal mode did not travel in the report');
+
+        // Modes that are not a rollback journal carry no sentence, and neither
+        // does a core too old to send the field: the page must not describe a
+        // device it has not measured.
+        for (const mode of ['off', 'unknown']) {
+          await page.evaluate(mode => { window.supportFixture.journal = mode; }, mode);
+          const quiet = await capture(3, healthy);
+          assert.equal(journalWarning.test(quiet), false, `journal ${mode} drew the rollback warning`);
+          assert.match(quiet, new RegExp(`"journal": "${mode}"`), `journal ${mode} did not travel in the report`);
+        }
+        await page.evaluate(() => { delete window.supportFixture.journal; });
+        const absent = await capture(3, healthy);
+        assert.equal(journalWarning.test(absent), false, 'a report with no journal field drew the rollback warning');
+        assert.match(absent, /"journal": "unknown"/, 'a missing journal field did not read as unknown');
         await page.evaluate(() => { window.supportFixture.callMode = 'normal'; });
         // Those captures copied their own reports; the rest of this harness
         // asserts that the clipboard still holds the first one.

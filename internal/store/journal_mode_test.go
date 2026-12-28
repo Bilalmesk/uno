@@ -39,3 +39,54 @@ func TestJournalModeNamesRollback(t *testing.T) {
 		t.Fatalf("readJournalMode = %q, want rollback", got)
 	}
 }
+
+// The incident this exists for: a store that asks for WAL and is refused. A
+// read-only handle cannot change the journal mode, so the request fails and the
+// database keeps its rollback journal - the app has to report that rather than
+// assume its request was honoured.
+func TestJournalModeReportsARefusedRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "refused.db")
+	first, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(DELETE)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Exec(`CREATE TABLE t (x INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+
+	// Asks for WAL, cannot have it: the file is opened read-only.
+	ro, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	// The driver refuses the pragma on a handle that cannot take it, so the
+	// read comes back as unknown rather than as the mode the connection asked
+	// for. What must never happen is the store claiming wal on the strength of
+	// its own request - that is the assumption this exists to remove.
+	got := readJournalMode(ro)
+	if got == "wal" {
+		t.Fatalf("readJournalMode = %q for a handle that cannot be in wal mode", got)
+	}
+	switch got {
+	case "rollback", "off", "memory", "other", "unknown":
+	default:
+		t.Fatalf("readJournalMode = %q, which is outside the closed set", got)
+	}
+}
+
+// Every mode SQLite can report is named, and only the rollback family carries
+// the consequence: "off" is not a rollback journal and must not be described as
+// one, and an unknown mode must not be described as anything.
+func TestJournalModeMappingIsClosed(t *testing.T) {
+	for raw, want := range map[string]string{
+		"wal": "wal", "WAL": "wal",
+		"delete": "rollback", "truncate": "rollback", "persist": "rollback",
+		"off": "off", "memory": "memory", "": "unknown", "something-new": "other",
+	} {
+		if got := journalModeName(raw); got != want {
+			t.Fatalf("journalModeName(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

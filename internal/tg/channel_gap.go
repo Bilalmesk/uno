@@ -82,8 +82,12 @@ func (m *Manager) recoverChannelGaps(ctx context.Context, gaps *gapRecovery, job
 			if before > 0 {
 				gaps.keepProgress(job, before)
 			}
-			log.Printf("uno: channel gap not recovered: channel=%d local_pts=%d remote_pts=%d pts_lost=%d top=%d fetched=%d: %v",
-				gap.ChannelID, gap.LocalPts, gap.RemotePts, gap.RemotePts-gap.LocalPts, gap.TopMessage, fetched, err)
+			// The raw error is not printed: it can echo a peer or a message back,
+			// and the category is the part that says what happened. The same
+			// vocabulary the history diagnostics use.
+			code := HistoryFailureCategory(ctx, err)
+			log.Printf("uno: channel gap not recovered: channel=%d local_pts=%d remote_pts=%d pts_lost=%d top=%d fetched=%d: %s",
+				gap.ChannelID, gap.LocalPts, gap.RemotePts, gap.RemotePts-gap.LocalPts, gap.TopMessage, fetched, code)
 		case !reached:
 			rep.channels = false
 			rep.pending++

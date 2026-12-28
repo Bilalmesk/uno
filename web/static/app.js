@@ -99,6 +99,11 @@ const state = {
   loadingNewer: false,
   hasMore: true,
   historyBefore: null,
+  // historyFor is the chatLoad whose history was accepted. It is written where
+  // the core's answer is applied and is therefore only equal to chatLoad while
+  // the window on screen is the one that answer described; a window switch
+  // bumps chatLoad and makes it stale without anything else having to remember.
+  historyFor: 0,
   // The message list keeps a window of what is on screen instead of the whole
   // chat: memFrom is the index in state.messages of the first bubble in the
   // DOM, and msgCtx is the day, last sender and unread divider the next bubble
@@ -12082,13 +12087,22 @@ function topicUnreadEvidence(read) {
 // must not be read as this, which is how six edges in a row came from a rule
 // that was true only once history existed being asked of state that had none.
 function historyWindow() {
+  // Accepted means the answer applied belongs to the window on screen. A topic
+  // window opens on an around read, which has no older cursor at all, so the
+  // cursor alone cannot say this; the load that was applied can.
+  const accepted = state.chatLoad > 0 && state.historyFor === state.chatLoad;
   const cursor = state.historyBefore;
-  const accepted = typeof cursor === 'number' && Number.isSafeInteger(cursor);
-  return { accepted, oldest: accepted ? cursor : null };
+  return { accepted, oldest: accepted && typeof cursor === 'number' && Number.isSafeInteger(cursor) ? cursor : null };
 }
 
 function topicFloorInWindow(read) {
   if (!read) return false;
+  const window = historyWindow();
+  // Nothing about this window is known until its history has been accepted: a
+  // row at or below the floor can be an arrival while the request that proves
+  // what the window covers is still out, so the shortcut needs the same guard
+  // the exhausted case has.
+  if (!window.accepted) return false;
   if (state.messages.some((m) => m.peer_key === state.active &&
       telegramCursor(m.msg_id) > 0 && telegramCursor(m.msg_id) <= read.floor)) return true;
   // An exhausted window holds the topic's first message, so when the core has
@@ -12096,8 +12110,7 @@ function topicFloorInWindow(read) {
   // the line belongs above it. The proof is the accepted cursor, not the page's
   // "more to load" flag: that flag starts false before any history is accepted,
   // and a held request or an incremental arrival must not be read as exhaustion.
-  const window = historyWindow();
-  return window.accepted && window.oldest === 0;
+  return window.oldest === 0;
 }
 
 function hasUnreadBoundary() {
@@ -13733,6 +13746,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // otherwise, so hasMore must not wait for a 50-row page that around never
     // returns. Older pages load through loadOlder; newer pages through
     // loadNewer and Back to latest.
+    state.historyFor = load;
     state.hasMore = jumpView ? true :
       (!around && (state.historyBefore === null
         ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)

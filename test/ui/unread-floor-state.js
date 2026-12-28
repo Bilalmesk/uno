@@ -15,7 +15,7 @@ const from = app.includes('function hasUnreadBoundary()') ? 'function hasUnreadB
 const run = new Function('assert', `
   const key = 'channel:90', other = 'channel:91', saved = 'user:1';
   const incoming = {peer_key:key,msg_id:7,out:false}, outgoing = {peer_key:key,msg_id:5,out:true};
-  const state={active:key,chatLoad:1,dialogs:[],messages:[outgoing],readInbox:0,readInboxKnown:false,readOutbox:0,peers:{}};
+  const state={active:key,chatLoad:1,historyFor:1,dialogs:[],messages:[outgoing],readInbox:0,readInboxKnown:false,readOutbox:0,peers:{},historyBefore:500};
   let paints=0;
   // The helpers applyHistory reads from the page. They are stubbed here rather
   // than extracted, so the harness tests the merge and not its neighbours: a
@@ -100,9 +100,21 @@ const run = new Function('assert', `
   assert.equal(boundary(state.messages[0]), true, 'an exhausted window draws above its first row');
   // A held request or an arrival must not be read as exhaustion: the flag starts
   // false, so only the core's accepted cursor proves there is nothing older.
-  state.historyBefore = null;
+  state.historyFor = 0;
   state.hasMore = false;
   assert.equal(boundary(state.messages[0]), false, 'the load flag alone is not exhaustion');
+  assert.equal(boundary(state.messages[0]), false, 'a window whose answer has not been applied draws nothing');
+  state.historyFor = 1;
+  // An arrival at or below the floor while the request is still out proves
+  // nothing about what this window covers, so the row shortcut waits for the
+  // accepted history too.
+  state.messages = [{peer_key:key, msg_id:470, out:false}, {peer_key:key, msg_id:471, out:false}];
+  state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:470, unread:2, top:471}]};
+  state.historyBefore = null; state.historyFor = 0;
+  assert.equal(boundary(state.messages[1]), false, 'a row at the floor before history is accepted draws nothing');
+  state.historyBefore = 500; state.historyFor = state.chatLoad;
+  assert.equal(boundary(state.messages[1]), true, 'the same row after the history is accepted draws the line');
+  state.messages = [{peer_key:key, msg_id:510, out:false}, {peer_key:key, msg_id:559, out:false}];
   state.historyBefore = 510;
   assert.equal(boundary(state.messages[0]), false, 'a partial cursor keeps the claim off');
   state.hasMore = true;

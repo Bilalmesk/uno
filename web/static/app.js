@@ -1447,6 +1447,7 @@ const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
+
 // A link dragged out of the window is a browser gesture: it hands the address
 // to the desktop and leaves a ghost of the row behind. The window is an app, so
 // a link only ever opens the way the app opens one - a click that the app
@@ -1454,6 +1455,26 @@ const toastSeen = new Map();
 document.addEventListener('dragstart', (event) => {
   const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
   if (target) event.preventDefault();
+}, true);
+
+// The events that end a wait a selection started: the selection collapsing, the
+// window losing focus, a press outside the conversation, and the release of the
+// drag that made the selection. Each one releases a held paint, and between them
+// the list cannot stay stale for as long as a selection does.
+document.addEventListener('selectionchange', () => {
+  if (!selectionLiveInMessages()) flushMessagesPaint();
+});
+window.addEventListener('blur', () => settleMessagesPaint());
+window.addEventListener('pointerup', () => settleMessagesPaint(), true);
+document.addEventListener('pointerdown', (event) => {
+  const box = document.getElementById('messages');
+  // A press inside the conversation starts a selection gesture, so a wait that
+  // was about to end now belongs to the new one.
+  if (box && event.target instanceof Node && box.contains(event.target)) {
+    if (messagesPaintSettle) { clearTimeout(messagesPaintSettle); messagesPaintSettle = 0; }
+    return;
+  }
+  settleMessagesPaint();
 }, true);
 
 function toast(text, bad) {
@@ -12143,7 +12164,7 @@ async function deleteMessage(msgID, forEveryone = true) {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
-    renderMessages();
+    paintMessagesNow();
     toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
@@ -12190,7 +12211,7 @@ async function hideMessage(message, hidden) {
     }
     retireQuoteSource(peer, message.msg_id, false, true, hidden);
     if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
-    renderMessages();
+    paintMessagesNow();
     toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
   } catch (err) {
     if (current()) toast(err.message, true);
@@ -12739,7 +12760,131 @@ function restoreMessageAnchor(box, anchors) {
 
 // renderMessages redraws the window. forceFrom puts the window somewhere
 // specific, which is how a jump to an old message lands on it.
+// A live text selection belongs to the DOM nodes renderMessages replaces, so a
+// repaint under it drops the selection in the middle of the gesture. While one
+// is live the list waits, and the newest state is painted once when it is gone.
+//
+// The wait is bounded, and it only ever covers a refresh the reader is reading
+// past:
+//   * the held paint belongs to one account, one chat and one load of it. When
+//     any of those changes the rows on screen belong to something else, and the
+//     paint goes through;
+//   * a removal, a hide or a retired session paints at once, because waiting
+//     would leave removed content on screen and copyable;
+//   * an explicit jump paints at once, because the reader asked to be moved.
+// What is left is the benign refresh - a message arriving, an edit, a read
+// floor - and even that cannot wait for ever: the end of the selection gesture,
+// the window losing focus, a press outside the conversation, or thirty seconds
+// of holding all paint the newest state, selection or not. A list that never
+// paints again is a worse fault than a lost selection.
+//
+// The deadline is the safety net and nothing more, so it is long: a reader in a
+// busy chat is holding that selection while messages arrive, and a bound short
+// enough to fire during the hold would take the feature away from exactly the
+// chats he reads. Every way a person actually leaves a selection is an exit
+// above; the deadline is for a selection that never ends and a reader who never
+// clicks.
+const MESSAGES_PAINT_SETTLE_MS = 700;
+const MESSAGES_PAINT_HOLD_MAX_MS = 30000;
+
+let messagesPaintPending = false;
+let messagesPaintForce = false;
+let messagesPaintOwner = '';
+// messagesPaintedOwner is the list that was last painted. It is what the rows
+// on screen belong to, and it is tracked apart from the held paint: a selection
+// made in one chat and a repaint for another must not be mistaken for the same
+// list just because nothing is waiting at that moment.
+let messagesPaintedOwner = '';
+let messagesPaintSettle = 0;
+let messagesPaintDeadline = 0;
+
+function selectionLiveInMessages() {
+  const box = document.getElementById('messages');
+  const selection = window.getSelection();
+  if (!box || !selection || selection.isCollapsed || !selection.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  return box.contains(range.startContainer) || box.contains(range.endContainer);
+}
+
+// messagesPaintKey names the state a held paint belongs to. A different account,
+// a different chat, or another load of the same chat is not the list the
+// selection was made in, so painting through it is the point.
+function messagesPaintKey() {
+  return [signedInAccount(), chatMenuScope(), state.active || '', state.chatLoad || 0].join('\u0000');
+}
+
+function clearMessagesPaintWait() {
+  if (messagesPaintSettle) { clearTimeout(messagesPaintSettle); messagesPaintSettle = 0; }
+  if (messagesPaintDeadline) { clearTimeout(messagesPaintDeadline); messagesPaintDeadline = 0; }
+}
+
+// holdMessagesPaint records that the newest state is waiting for the selection
+// to end, and starts the clock that stops it waiting for ever.
+function holdMessagesPaint(key) {
+  messagesPaintPending = true;
+  messagesPaintOwner = key;
+  if (!messagesPaintDeadline) {
+    messagesPaintDeadline = setTimeout(() => { messagesPaintDeadline = 0; flushMessagesPaint(true); },
+      MESSAGES_PAINT_HOLD_MAX_MS);
+  }
+}
+
+// flushMessagesPaint paints the state a selection held back. It does nothing
+// when nothing is waiting, or when a selection is still live - unless the caller
+// says the wait is over anyway.
+function flushMessagesPaint(over) {
+  if (!messagesPaintPending || (!over && selectionLiveInMessages())) return;
+  messagesPaintPending = false;
+  clearMessagesPaintWait();
+  forceMessagesPaint();
+}
+
+// settleMessagesPaint paints shortly after the selection gesture ends, or after
+// the window stops being the one the reader is selecting in, even when the
+// browser keeps the selection alive.
+function settleMessagesPaint() {
+  if (!messagesPaintPending || messagesPaintSettle) return;
+  messagesPaintSettle = setTimeout(() => { messagesPaintSettle = 0; flushMessagesPaint(true); },
+    MESSAGES_PAINT_SETTLE_MS);
+}
+
+// forceMessagesPaint paints now, through a live selection, for the updates a
+// reader is waiting on rather than reading past.
+function forceMessagesPaint() {
+  messagesPaintPending = false;
+  messagesPaintForce = true;
+  try {
+    renderMessages();
+  } finally {
+    messagesPaintForce = false;
+  }
+}
+
+// paintMessagesNow paints through a live selection for a change the reader must
+// not be reading past: something was removed, hidden, or the session retired.
+function paintMessagesNow() {
+  messagesPaintPending = false;
+  clearMessagesPaintWait();
+  forceMessagesPaint();
+}
+
 function renderMessages(forceFrom) {
+  // forceFrom is the explicit jump. It is a position, and 0 is a real one, so
+  // the test is for an argument rather than for a truthy value.
+  if (!messagesPaintForce && forceFrom == null && selectionLiveInMessages()) {
+    const key = messagesPaintKey();
+    // The list the selection belongs to is the one a held paint is waiting for,
+    // or - when nothing is waiting - the one last painted. A paint for any
+    // other list is not that one, so it goes through, and a wait that belonged
+    // to the old list is retired with it rather than left to fire against the
+    // new one.
+    if ((messagesPaintPending ? messagesPaintOwner : messagesPaintedOwner) === key) {
+      holdMessagesPaint(key);
+      return;
+    }
+    messagesPaintPending = false;
+    clearMessagesPaintWait();
+  }
   const box = $('#messages');
   const focusedInline = captureInlineFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
@@ -12805,6 +12950,9 @@ function renderMessages(forceFrom) {
     box.scrollTop = wasScroll;
     restoreMessageAnchor(box, anchors);
   }
+  messagesPaintPending = false;
+  messagesPaintedOwner = messagesPaintKey();
+  clearMessagesPaintWait();
   if (state.selectMode) {
     // Prune messages that disappeared in a refresh/deletion. Restoring focus
     // without scrolling keeps the keyboard reader anchored near the old row.
@@ -15386,7 +15534,7 @@ async function sendMessage() {
   // them there and the bubble is drawn where they will look for it.
   if (state.memTo < state.messages.length - 1) {
     state.pinBottom = true;
-    renderMessages();
+    forceMessagesPaint();
   } else {
     appendDOM([pending]);
     scrollToLatest();
@@ -19275,7 +19423,7 @@ function handleEvent(name, payload) {
       if (payload && payload.peer_key === state.active) {
         state.pendingHistory?.push({ ids: [payload.msg_id] });
         state.messages = state.messages.filter((m) => m.msg_id !== payload.msg_id);
-        renderMessages();
+        paintMessagesNow();
       }
       break;
     }
@@ -19393,7 +19541,7 @@ function handleEvent(name, payload) {
         if (payload.peer_key === state.active) {
           for (const id of ids) retireQuoteSource(state.active, id, true);
           state.messages = state.messages.filter((m) => !hiddenTimedService(m));
-          renderMessages();
+          paintMessagesNow();
         }
         break;
       }
@@ -19412,7 +19560,7 @@ function handleEvent(name, payload) {
       } else {
         state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
       }
-      if (state.active) renderMessages();
+      if (state.active) paintMessagesNow();
       break;
     }
     case 'read': {
@@ -24215,7 +24363,7 @@ function bindApp() {
       await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids, revoke: everyone }) });
       if (!current()) return;
       state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
-      renderMessages();
+      paintMessagesNow();
       stopSelect(true);
       toast(t('Deleted'));
     } catch (err) {

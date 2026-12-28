@@ -469,6 +469,11 @@ run node test/ui/factory-deps.js
 # hit-testable - the class, not only the link case that was fixed.
 run node test/ui/toolbar-overlap.js
 run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
+# A live text selection holds a benign repaint, and nothing else: a delete, a
+# hide, an explicit jump, a blur, a press outside, another load of the chat and
+# five seconds of holding each end the wait. Last in the group because it hides
+# a message, and the fixture remembers that.
+run node test/ui/selection-paint.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
 start_fixture 8908 || exit 1

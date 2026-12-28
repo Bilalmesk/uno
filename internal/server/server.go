@@ -196,6 +196,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/large-upload/send", s.handleLargeUploadSend)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("POST /api/media-stop", s.handleMediaStop)
 	// Where a video was left, so closing the player or the app does not cost a place.
 	s.mux.HandleFunc("GET /api/playback", s.handlePlaybackPlace)
 	s.mux.HandleFunc("POST /api/playback", s.handlePlaybackPlace)
@@ -1819,10 +1820,40 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size})
 }
 
+// handleMediaStop stops the fetch behind a player that has closed.
+//
+// Playing a video pulls the whole file, so a person who closes the player at ten
+// seconds should not be paying for the rest of it. The bytes that already landed
+// stay in the cache, so opening the same video again carries on from there. A
+// page that dies without saying anything is bounded by the stream's own lifetime
+// instead, so a stop that depends on the page is never the only stop.
+func (s *Server) handleMediaStop(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.Peer == "" || body.MsgID <= 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	streams := s.streamManager()
+	if streams == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"stopped": false})
+		return
+	}
+	present, stopped := streams.PauseStream(body.Peer, body.MsgID)
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": stopped, "present": present})
+}
+
 // mediaStreamManager is the one call the playback route makes to start a fetch
-// that answers before the file is whole.
+// that answers before the file is whole, and the one it makes to stop it.
 type mediaStreamManager interface {
 	OpenStream(peerKey string, msgID int) (*tg.MediaStream, error)
+	PauseStream(peerKey string, msgID int) (int64, bool)
 }
 
 // streamManager is the fetch this server starts media through.

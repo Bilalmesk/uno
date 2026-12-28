@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -616,5 +617,127 @@ func TestFinalStreamAttemptWaitsForSharedLaterRange(t *testing.T) {
 	}
 	if attempts.Load() != 4 {
 		t.Fatalf("expected 1 shared and 3 spanning starts, got %d", attempts.Load())
+	}
+}
+
+// newStreamForTest is a stream wired to a manager the way OpenStream wires one,
+// with a fake range fetch in place of the network.
+func newStreamForTest(t *testing.T, m *Manager, peer string, id int, size int64, fetch func(ctx context.Context, begin, finish int64) error) *MediaStream {
+	t.Helper()
+	s := newTestStream(t, size)
+	s.peer, s.id = peer, id
+	s.cacheID = fmt.Sprintf("%s:%d:full", peer, id)
+	s.rangeFetch = fetch
+	s.release = m.AcquireMedia()
+	s.retire = func(x *MediaStream) { m.retireStream(s.cacheID, x) }
+	if m.streams == nil {
+		m.streams = map[string]*MediaStream{}
+	}
+	m.streams[s.cacheID] = s
+	return s
+}
+
+// A player that closes stops the fetch, and the proof is the bytes rather than
+// the call: they stop arriving and stay stopped, and the media lease is released
+// so the cache can be cleared again.
+func TestClosingThePlayerStopsTheFetch(t *testing.T) {
+	const size = 64 * streamPart
+	m := &Manager{}
+	var s *MediaStream
+	fetch := func(ctx context.Context, begin, finish int64) error {
+		body := make([]byte, streamPart)
+		for off := begin; off < finish; off += streamPart {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			n := min(int64(streamPart), size-off)
+			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
+				return err
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	}
+	s = newStreamForTest(t, m, "user:1", 7, size, fetch)
+	go s.run()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.Present() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no bytes arrived, so there was nothing to stop")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	present, stopped := m.PauseStream("user:1", 7)
+	if !stopped {
+		t.Fatal("the pause answered that there was nothing to stop")
+	}
+	if present <= 0 || present >= size {
+		t.Fatalf("the pause came at %d of %d bytes", present, size)
+	}
+	// This is the difference between a fetch that was stopped and a call that
+	// was made: the byte count does not move again.
+	time.Sleep(20 * time.Millisecond)
+	at := s.Present()
+	time.Sleep(150 * time.Millisecond)
+	if got := s.Present(); got != at {
+		t.Fatalf("%d bytes were here when the player closed and %d later: the fetch kept going", at, got)
+	}
+	// The lease is what a cache clear waits on, so a fetch that let go of it
+	// leaves the person able to clear again.
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		if m.mediaUse.TryLock() {
+			m.mediaUse.Unlock()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the media lease is still held after the player closed: clearing the cache would answer that the media is in use")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	// What landed is kept, so reopening the same video carries on from there.
+	state := m.takePaused(s.cacheID, size, s.Path())
+	if state == nil {
+		t.Fatal("the pause kept nothing, so reopening starts from zero")
+	}
+	if state.present != present {
+		t.Fatalf("the pause kept %d bytes, %d had landed", state.present, present)
+	}
+	if !state.have[0] {
+		t.Fatal("the part that landed is not marked in what the pause kept")
+	}
+}
+
+// The next play of a paused video uses what landed, once, and only while the
+// file it names is still there: a part marked here that is not on disk is a
+// video of zeros that plays.
+func TestAReopenUsesWhatThePauseKept(t *testing.T) {
+	m := &Manager{}
+	s := newTestStream(t, 4*streamPart)
+	path := s.Path()
+	s.have[0], s.have[1], s.present = true, true, 2*streamPart
+	kept := func() {
+		m.paused = map[string]pausedMedia{
+			s.cacheID: {have: append([]bool(nil), s.have...), present: s.present, size: s.size, at: time.Now()},
+		}
+	}
+	kept()
+	have := make([]bool, len(s.have))
+	if present := m.resumeParts(s.cacheID, s.size, path, have); present != 2*streamPart {
+		t.Fatalf("the reopen answered %d bytes here, %d had landed", present, 2*streamPart)
+	}
+	if !have[0] || !have[1] || have[2] {
+		t.Fatalf("the reopen carried %v, want the two parts that landed", have)
+	}
+	// Used once: a second open of the same file is a fetch from the beginning
+	// rather than a promise about bytes nobody checked.
+	if present := m.resumeParts(s.cacheID, s.size, path, make([]bool, len(s.have))); present != 0 {
+		t.Fatalf("the same pause was used twice: %d bytes", present)
+	}
+	// A record whose file has gone is dropped rather than trusted.
+	kept()
+	gone := filepath.Join(t.TempDir(), "not-there.bin")
+	if present := m.resumeParts(s.cacheID, s.size, gone, make([]bool, len(s.have))); present != 0 {
+		t.Fatalf("a pause whose file is gone was trusted: %d bytes", present)
 	}
 }

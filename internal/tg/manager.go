@@ -164,6 +164,9 @@ type Manager struct {
 	// starting a second one.
 	streamMu sync.Mutex
 	streams  map[string]*MediaStream
+	// paused holds what a closed player left of one media, so the next play of
+	// it does not start from zero. Same lock and key as streams.
+	paused map[string]pausedMedia
 
 	mu    sync.Mutex
 	cfg   config.Config

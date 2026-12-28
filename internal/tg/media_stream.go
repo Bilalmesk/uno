@@ -79,12 +79,15 @@ type MediaStream struct {
 	id      int
 	cacheID string
 
-	loc      tg.InputFileLocationClass
-	build    func(tg.InputFileLocationClass) (*downloader.Builder, error)
-	release  func()
-	save     func(path, mime string, size int64) error
-	reportTo func(MediaProgress)
-	retire   func(*MediaStream)
+	loc   tg.InputFileLocationClass
+	build func(tg.InputFileLocationClass) (*downloader.Builder, error)
+	// rangeFetch is a fetch with no network behind it, for the tests that watch
+	// a fetch arrive and stop without Telegram. Nil in a real run.
+	rangeFetch func(ctx context.Context, begin, finish int64) error
+	release    func()
+	save       func(path, mime string, size int64) error
+	reportTo   func(MediaProgress)
+	retire     func(*MediaStream)
 
 	file *os.File
 	ctx  context.Context
@@ -185,6 +188,33 @@ func (s *MediaStream) Close() {
 	if s.retire != nil {
 		s.retire(s)
 	}
+}
+
+// pausedMedia is what a player that closed left behind: the parts that landed,
+// so the next play of the same file carries on from there rather than starting
+// again. It holds no file handle and no lease.
+type pausedMedia struct {
+	have    []bool
+	present int64
+	size    int64
+	at      time.Time
+}
+
+// pause stops this fetch and answers what had landed.
+//
+// It is the same teardown as Close - the runs are cancelled, the lease is
+// released by the pass that held it, the file stays where it is - with the
+// bookkeeping kept so a reopen can use it.
+func (s *MediaStream) pause() (pausedMedia, bool) {
+	s.mu.Lock()
+	if s.closed || s.retired {
+		s.mu.Unlock()
+		return pausedMedia{}, false
+	}
+	state := pausedMedia{have: append([]bool(nil), s.have...), present: s.present, size: s.size, at: time.Now()}
+	s.mu.Unlock()
+	s.Close()
+	return state, true
 }
 
 // retireSelf lets the fetch go: it is dropped from the manager's map and its
@@ -435,6 +465,9 @@ func (s *MediaStream) fetch(ctx context.Context, id int, begin, finish int64) {
 // transfer is one ranged fetch. The size handed to the downloader is the end of
 // the range, because that is what tells it where to stop.
 func (s *MediaStream) transfer(ctx context.Context, begin, finish int64) error {
+	if s.rangeFetch != nil {
+		return s.rangeFetch(ctx, begin, finish)
+	}
 	builder, err := s.build(s.loc)
 	if err != nil {
 		return err
@@ -669,6 +702,12 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 			}
 		}
 	}
+	// A player that closed left the parts that landed. The next play of the same
+	// file starts from there instead of from the beginning.
+	var present int64
+	if !whole {
+		present = m.resumeParts(cacheID, info.Size, path, have)
+	}
 	mime := mimeFor(info, path, false)
 	// A file that is already here is not opened until somebody reads it, and
 	// then it is opened for reading and closed again behind them.
@@ -711,6 +750,7 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 		inflight:  make([]bool, parts),
 		waiting:   make([]int, parts),
 		wholeFile: whole,
+		present:   present,
 	}
 	if whole {
 		s.present = info.Size
@@ -766,4 +806,72 @@ func (m *Manager) retireStream(cacheID string, s *MediaStream) {
 	if m.streams[cacheID] == s {
 		delete(m.streams, cacheID)
 	}
+}
+
+// PauseStream stops fetching one media because its player closed, and answers
+// how much of it had arrived.
+//
+// Playing a video pulls the whole file, so a person who closes the player at ten
+// seconds should not be paying for the rest of it. The bytes that landed stay
+// readable, and the next play of the same file carries on from them.
+func (m *Manager) PauseStream(peerKey string, msgID int) (int64, bool) {
+	if err := safePeerKey(peerKey); err != nil {
+		return 0, false
+	}
+	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
+	if s := m.streamFor(cacheID); s != nil {
+		state, ok := s.pause()
+		if !ok {
+			return state.present, false
+		}
+		if state.present < state.size {
+			m.streamMu.Lock()
+			if m.paused == nil {
+				m.paused = map[string]pausedMedia{}
+			}
+			m.paused[cacheID] = state
+			m.streamMu.Unlock()
+		}
+		return state.present, true
+	}
+	// A fetch that was already let go has nothing to stop, and saying so is not
+	// a failure: the page asked for the file to stop arriving and it has.
+	m.streamMu.Lock()
+	state, ok := m.paused[cacheID]
+	m.streamMu.Unlock()
+	if !ok {
+		return 0, false
+	}
+	return state.present, true
+}
+
+// resumeParts fills a fresh fetch's bookkeeping from what a closed player left,
+// and answers how many bytes are already here. A media with nothing left for it
+// answers zero and is fetched from the beginning.
+func (m *Manager) resumeParts(cacheID string, size int64, path string, have []bool) int64 {
+	resumed := m.takePaused(cacheID, size, path)
+	if resumed == nil {
+		return 0
+	}
+	copy(have, resumed.have)
+	return resumed.present
+}
+
+// takePaused answers what a closed player left for one media, and forgets it: a
+// resume is used once. A record that no longer matches the file on disk - the
+// cache was cleared, the profile signed out, the file replaced - is dropped
+// rather than trusted, because a part marked here that is not on disk is a video
+// of zeros that plays.
+func (m *Manager) takePaused(cacheID string, size int64, path string) *pausedMedia {
+	m.streamMu.Lock()
+	state, ok := m.paused[cacheID]
+	delete(m.paused, cacheID)
+	m.streamMu.Unlock()
+	if !ok || state.size != size || len(state.have) == 0 || time.Since(state.at) > streamLifetime {
+		return nil
+	}
+	if st, err := os.Stat(path); err != nil || st.Size() != size {
+		return nil
+	}
+	return &state
 }

@@ -8975,6 +8975,7 @@ function closeVideoPlayer() {
   if (!dialog || !dialog.open) return;
   const video = playerNode('player-video');
   const opener = playerView.opener;
+  const closed = playerView.intent;
   clearTimeout(playerView.hideTimer);
   playerSavePlace(false);
   playerForgetPlace();
@@ -8991,6 +8992,17 @@ function closeVideoPlayer() {
   video.pause();
   video.removeAttribute('src');
   video.load();
+  // Closing the player stops the fetch behind it. Playing a video pulls the
+  // whole file, and a person who stops watching should not be paying for the
+  // rest of it; what already landed stays in the cache, so reopening the same
+  // video carries on from there. Fire and forget: a stop that does not arrive
+  // costs a download, not the window, and the core's own lifetime bounds it.
+  if (closed?.peer && closed.id) {
+    api('/api/media-stop', {
+      method: 'POST', scope: closed.scope,
+      body: JSON.stringify({ peer: closed.peer, msg_id: Number(closed.id) }),
+    }).catch(() => {});
+  }
   playerNode('player-poster').removeAttribute('src');
   playerNode('player-poster').hidden = true;
   playerNode('player-backdrop').style.removeProperty('background-image');

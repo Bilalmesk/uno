@@ -138,9 +138,9 @@ func TestReplyKeyboardBoundsAndAbsence(t *testing.T) {
 		t.Fatalf("exhausted prefix without keyboard: %#v", got)
 	}
 	for name, rows := range map[string][]tg.KeyboardButtonRow{
-		"too many rows": make([]tg.KeyboardButtonRow, 13),
+		"too many rows":    make([]tg.KeyboardButtonRow, 13),
 		"too many columns": {keyboardRow(make([]tg.KeyboardButton, 13)...)},
-		"invalid text": {keyboardRow(keyboardText(" "), keyboardText(strings.Repeat("a", 513)), keyboardText("a\u202e"), keyboardText("a\n"), keyboardText("\xff"))},
+		"invalid text":     {keyboardRow(keyboardText(" "), keyboardText(strings.Repeat("a", 513)), keyboardText("a\u202e"), keyboardText("a\n"), keyboardText("\xff"))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := reduceReplyKeyboard(keyboardSnapshot(keyboardMessage(30, &tg.ReplyKeyboardMarkup{Rows: rows}), keyboardPlain(10)))
@@ -155,5 +155,31 @@ func TestReplyKeyboardBoundsAndAbsence(t *testing.T) {
 	}
 	if got := reduceReplyKeyboard(keyboardSnapshot(rows...)); got.State != replyKeyboardUnknown {
 		t.Fatalf("oversized prefix: %#v", got)
+	}
+}
+
+func TestReplyKeyboardUnsupportedTypesAndTotalLimit(t *testing.T) {
+	buttons := []tg.KeyboardButton{
+		{Text: "Location", Type: &tg.ButtonTypeRequestGeoLocation{}},
+		{Text: "Poll", Type: &tg.ButtonTypeRequestPoll{}},
+		{Text: "Peer", Type: &tg.ButtonTypeRequestPeer{}},
+		{Text: "Web app", Type: &tg.ButtonTypeSimpleWebView{}},
+		{Text: "Box", Type: &tg.ButtonTypeBox{}},
+	}
+	got := reduceReplyKeyboard(keyboardSnapshot(keyboardMessage(30, &tg.ReplyKeyboardMarkup{Rows: []tg.KeyboardButtonRow{keyboardRow(buttons...)}}), keyboardPlain(10)))
+	if got.State != replyKeyboardUnsupported || len(got.Rows) != 0 {
+		t.Fatalf("unsupported type coerced: %#v", got)
+	}
+	var rows []tg.KeyboardButtonRow
+	for i := 0; i < 6; i++ {
+		var row []tg.KeyboardButton
+		for j := 0; j < 12; j++ {
+			row = append(row, keyboardText("Help"))
+		}
+		rows = append(rows, keyboardRow(row...))
+	}
+	got = reduceReplyKeyboard(keyboardSnapshot(keyboardMessage(30, &tg.ReplyKeyboardMarkup{Rows: rows}), keyboardPlain(10)))
+	if got.State != replyKeyboardUnsupported || len(got.Rows) != 0 {
+		t.Fatalf("keyboard total limit: %#v", got)
 	}
 }

@@ -7,15 +7,19 @@ permissions:
 jobs:
   reducer:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
           cache: true
       - name: Pure reducer tests
         run: |
+          set -euo pipefail
           go version
-          gofmt -d internal/tg/reply_keyboard.go internal/tg/reply_keyboard_test.go
+          test -z "$(gofmt -l internal/tg/reply_keyboard.go internal/tg/reply_keyboard_test.go)"
           go test -race ./internal/tg -run '^TestReplyKeyboard' -count=1 -v
           git diff --exit-code

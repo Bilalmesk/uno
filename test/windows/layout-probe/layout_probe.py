@@ -254,11 +254,36 @@ def run(app,out,lang,results):
         keyboard(cdp,"Home","Home",36)
         v.require(cdp.js("document.activeElement?.dataset.folder==='all'"),"Home failed")
         v.require(cdp.js("document.querySelector('#folders [aria-pressed=true]').dataset.folder==='telegram:21'"),"keyboard focus changed filter")
-        cdp.js("document.querySelector("+json.dumps(row)+").focus()")
-        keyboard(cdp,"F10","F10",121,8)
-        v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"top context menu failed")
-        click(cdp,'#folder-menu [data-folder-action="settings"]')
-        v.require(cdp.js("document.activeElement.id==='folder-position'"),"top layout focus missing")
+        # The keyboard navigation above can scroll the horizontal rail. Its
+        # scroll event closes an open menu, so finish that actual scroll before
+        # asking for a menu. Do not bypass any menu or focus handler.
+        cdp.js("""(() => {
+          window.dpiMenuEvents=[];
+          const capture=e=>{if(window.dpiMenuEvents.length<80)window.dpiMenuEvents.push({
+            type:e.type,trusted:e.isTrusted,key:e.key,shift:e.shiftKey,
+            target:e.target.id||e.target.closest?.('[data-folder-action],[data-folder]')?.dataset||e.target.nodeName,
+            point:[e.clientX,e.clientY],active:document.activeElement?.id||document.activeElement?.dataset?.folder,
+            scroll:document.querySelector('#folders').scrollLeft,menu:!document.querySelector('#folder-menu').hidden})};
+          if(!window.dpiMenuCapture){window.dpiMenuCapture=capture;
+            for(const kind of ['keydown','pointerdown','click','focusin','scroll'])document.addEventListener(kind,capture,true);}
+          const el=document.querySelector(%s);
+          el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+          el.focus({preventScroll:true});
+        })()""" % json.dumps(row))
+        scroll=cdp.js("document.querySelector('#folders').scrollLeft")
+        time.sleep(.25)
+        v.require(cdp.js("document.activeElement?.dataset.folder")== 'telegram:21',"top invoking focus lost")
+        v.require(cdp.js("document.querySelector('#folders').scrollLeft")==scroll,"top invoking scroll did not settle")
+        print("DPI measured menu geometry",lang,width,theme,native,top["viewport"],top["dpr"],flush=True)
+        try:
+            keyboard(cdp,"F10","F10",121,8)
+            v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"top context menu failed")
+            click(cdp,'#folder-menu [data-folder-action="settings"]')
+            v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"top layout focus missing",seconds=3)
+        except Exception:
+            print("DPI menu trace",json.dumps(cdp.js("window.dpiMenuEvents")),flush=True)
+            screenshot(cdp,out/f"{lang}-{width}-{theme}-context-failed.png")
+            raise
         cdp.escape()
         v.await_(lambda:cdp.js("!document.querySelector('#settings').open&&document.activeElement?.dataset.folder==='telegram:21'"),"top context return failed")
         screenshot(cdp,out/f"{lang}-{width}-{theme}-top60.png")

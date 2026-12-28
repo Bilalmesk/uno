@@ -27,10 +27,10 @@ Start-Process 'ms-settings:display'
 $root=[System.Windows.Automation.AutomationElement]::RootElement
 $children=[System.Windows.Automation.TreeScope]::Children
 $descendants=[System.Windows.Automation.TreeScope]::Descendants
-$true=[System.Windows.Automation.Condition]::TrueCondition
+$allCondition=[System.Windows.Automation.Condition]::TrueCondition
 $window=$null
 for($i=0;$i -lt 30 -and !$window;$i++){
-  foreach($w in $root.FindAll($children,$true)){
+  foreach($w in $root.FindAll($children,$allCondition)){
     if($w.Current.Name -eq 'Settings' -and !$w.Current.IsOffscreen){
       $proc=Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue
       if($proc.ProcessName -in @('SystemSettings','ApplicationFrameHost')){$window=$w;break}
@@ -41,7 +41,7 @@ for($i=0;$i -lt 30 -and !$window;$i++){
 if(!$window){throw 'BLOCKER: ordinary Windows Display Settings window unavailable in hosted session'}
 $combos=$null
 for($i=0;$i -lt 15;$i++){
-  $elements=$window.FindAll($descendants,$true)
+  $elements=$window.FindAll($descendants,$allCondition)
   $combos=@($elements | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox })
   $scales=@($combos | Where-Object { ($_.Current.Name -match '(?i)scale|scaling|size of text, apps') -or ($_.Current.AutomationId -match '(?i)scal(e|ing)') })
   if($scales.Count -eq 1){break}
@@ -54,7 +54,7 @@ if(!$scale.Current.IsEnabled){throw 'BLOCKER: scale control disabled; no workaro
 $expand=$scale.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
 $expand.Expand()
 Start-Sleep -Seconds 2
-$selection=@($scale.FindAll($descendants,$true) | Where-Object {$_.Current.Name -match '^125%( \(Recommended\))?$' -and $_.Current.IsEnabled})
+$selection=@($scale.FindAll($descendants,$allCondition) | Where-Object {$_.Current.Name -match '^125%( \(Recommended\))?$' -and $_.Current.IsEnabled})
 if($selection.Count -ne 1){throw "BLOCKER: exact enabled 125% option not uniquely exposed under scale (count=$($selection.Count)); no setting changed"}
 $select=$selection[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
 $select.Select()

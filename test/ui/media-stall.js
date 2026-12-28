@@ -38,21 +38,42 @@ const stage = '#player-stage';
   check('a player that is not waiting carries no wait state',
     !(await state()).buffering && !(await state()).waiting, await state());
 
+  const bigPlay = () => page.evaluate(() => {
+    const button = document.querySelector('#player-big');
+    const style = getComputedStyle(button);
+    return { opacity: style.opacity, pointer: style.pointerEvents, hidden: button.hidden };
+  });
+
+  // Paused, so the chrome is up and the big play button would otherwise be in
+  // the middle of the picture - which is where the ring goes.
+  await page.evaluate(() => document.querySelector('#player-video').pause());
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const shown = await bigPlay();
+  check('the big play button is in the middle before the stall', shown.opacity === '1', shown);
+
   // The element stalls, which is what a seek past the downloaded part does.
   await page.evaluate(() => document.querySelector('#player-video').dispatchEvent(new Event('waiting')));
   let s = await state();
-  check('a stall shows a wait on the stage', s.waiting || s.buffering, s);
+  // A stall with no number is the turning ring, not the filling one: the two
+  // states say different things and the harness names which is which.
+  check('a stall draws the turning ring and not the filling one', s.waiting && !s.buffering, s);
+  // The big play button sits in the middle, where the ring is, and there is
+  // nothing to play while the bytes are missing: it gives the middle up.
+  const gone = await bigPlay();
+  check('the big play button gives up the middle while the player waits',
+    gone.opacity === '0' && gone.pointer === 'none', gone);
 
   // The bytes arrive and playback continues.
   await page.evaluate(() => document.querySelector('#player-video').dispatchEvent(new Event('playing')));
   s = await state();
   check('the wait goes when playback continues', !s.waiting && !s.buffering, s);
+  const back = await bigPlay();
+  check('the big play button comes back when the wait is over', back.opacity !== '0', back);
 
-  // A stall after playback started, with no number to show, is still a wait:
-  // it gets the turning ring rather than the frozen picture.
+  // A second stall shows the same state again rather than a filling ring.
   await page.evaluate(() => document.querySelector('#player-video').dispatchEvent(new Event('waiting')));
   s = await state();
-  check('a second stall shows a wait again', s.waiting || s.buffering, s);
+  check('a second stall draws the turning ring again', s.waiting && !s.buffering, s);
 
   await page.evaluate(() => document.querySelector('#player-video').dispatchEvent(new Event('canplay')));
   s = await state();

@@ -3495,8 +3495,28 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   background: conic-gradient(#fff calc(var(--wait-progress, 0) * 1%), rgb(255 255 255 / .3) 0);
   -webkit-mask: radial-gradient(closest-side, transparent 66%, #000 68%);
   mask: radial-gradient(closest-side, transparent 66%, #000 68%);
+  /* A masked ring cannot carry a disc behind it, so the arc gets its own
+     shadow: on a white frame a white arc on its own is invisible, and the
+     progress is the one thing this shape exists to show. */
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / .75));
+  z-index: 2;
 }
 .player-stage.is-buffering { position: relative; }
+/* The measured ring gets a disc of its own, the same one the stall ring wears:
+   a masked ring cannot carry a background behind it, so the disc is a second
+   layer. Without it the arc is white on whatever the frame is, and on a white
+   frame progress is invisible. */
+.video-surface.is-preparing.is-measured::before,
+.player-stage.is-buffering::before {
+  content: ""; position: absolute; inset-block-start: 50%; inset-inline-start: 50%;
+  width: 40px; height: 40px; margin-block-start: -20px; margin-inline-start: -20px;
+  border-radius: 50%; background: rgb(0 0 0 / .45);
+  box-shadow: 0 2px 14px rgb(0 0 0 / .55); pointer-events: none;
+  /* Above the picture: a ::before paints under every child, and the picture is
+     a child, so without this the disc is behind the frame it is there for. */
+  z-index: 1;
+}
+.player-stage.is-buffering::before { width: 56px; height: 56px; margin-block-start: -28px; margin-inline-start: -28px; }
 /* A stall with no number - playback waiting for bytes nobody has counted - is
    the card's turning ring at the player's size: it says the player is waiting
    rather than broken, which is the whole difference after a seek. */

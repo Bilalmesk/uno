@@ -60,6 +60,11 @@ type MediaProgress struct {
 // streamRun is one fetch in flight: the parts it covers, and the way to stop
 // it when nobody is waiting on those parts any more.
 type streamRun struct {
+	// id is the run's own identity. Cleanup matches on it rather than on the
+	// range, because a new run for the same range may already have replaced
+	// this one by the time its goroutine takes the lock - and a cleanup that
+	// matched by range would remove the new run and leave it unsweepable.
+	id       int
 	from, to int
 	cancel   context.CancelFunc
 }
@@ -91,6 +96,7 @@ type MediaStream struct {
 	inflight    []bool
 	waiting     []int
 	runs        []streamRun
+	nextRun     int
 	present     int64
 	readers     int
 	wholeFile   bool
@@ -331,8 +337,38 @@ func (s *MediaStream) spawnLocked(from, to int) {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	s.runs = append(s.runs, streamRun{from: from, to: to, cancel: cancel})
-	go s.fetch(ctx, begin, finish)
+	s.nextRun++
+	id := s.nextRun
+	s.runs = append(s.runs, streamRun{id: id, from: from, to: to, cancel: cancel})
+	go s.fetch(ctx, id, begin, finish)
+}
+
+// finishRunLocked takes one run out of the books and frees the parts only it
+// was fetching. It matches the run by its own identity, never by its range.
+func (s *MediaStream) finishRunLocked(id int, begin, finish int64) {
+	kept := s.runs[:0]
+	for _, run := range s.runs {
+		if run.id == id {
+			continue
+		}
+		kept = append(kept, run)
+	}
+	s.runs = kept
+	for i := int(begin / streamPart); int64(i)*streamPart < finish && i < len(s.inflight); i++ {
+		if !s.coveredLocked(i) {
+			s.inflight[i] = false
+		}
+	}
+}
+
+// coveredLocked says whether any run still covers one part.
+func (s *MediaStream) coveredLocked(part int) bool {
+	for _, run := range s.runs {
+		if part >= run.from && part < run.to {
+			return true
+		}
+	}
+	return false
 }
 
 // sweepOrphansLocked stops every fetch whose parts nobody is waiting on. The
@@ -350,9 +386,7 @@ func (s *MediaStream) sweepOrphansLocked() {
 		}
 		if orphan {
 			run.cancel()
-			for i := run.from; i < run.to && i < len(s.inflight); i++ {
-				s.inflight[i] = false
-			}
+			s.finishRunLocked(run.id, int64(run.from)*streamPart, int64(run.to)*streamPart)
 			continue
 		}
 		kept = append(kept, run)
@@ -361,20 +395,10 @@ func (s *MediaStream) sweepOrphansLocked() {
 }
 
 // fetch downloads [begin, finish) into the file. begin is on a part boundary.
-func (s *MediaStream) fetch(ctx context.Context, begin, finish int64) {
+func (s *MediaStream) fetch(ctx context.Context, id int, begin, finish int64) {
 	err := s.transfer(ctx, begin, finish)
 	s.mu.Lock()
-	for i := int(begin / streamPart); int64(i)*streamPart < finish && i < len(s.inflight); i++ {
-		s.inflight[i] = false
-	}
-	kept := s.runs[:0]
-	for _, run := range s.runs {
-		if int64(run.from)*streamPart == begin && int64(run.to)*streamPart >= finish {
-			continue
-		}
-		kept = append(kept, run)
-	}
-	s.runs = kept
+	s.finishRunLocked(id, begin, finish)
 	if err != nil && s.err == nil && !s.closed && s.ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 		s.err = err
 	}

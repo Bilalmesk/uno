@@ -240,3 +240,24 @@ func TestAFetchSomebodyWaitsOnIsKept(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// A run that ends is matched by its own identity, not by its range: a new run
+// for the same range may already have taken the parts, and a cleanup that
+// matched by range would remove it and leave it unsweepable.
+func TestACleanupDoesNotRemoveANewerRunForTheSameRange(t *testing.T) {
+	s := newTestStream(t, 4*streamPart)
+	s.mu.Lock()
+	s.runs = []streamRun{{id: 1, from: 1, to: 2}, {id: 2, from: 1, to: 2}}
+	s.inflight[1] = true
+	s.finishRunLocked(1, streamPart, 2*streamPart)
+	runs := len(s.runs)
+	stillFetching := s.inflight[1]
+	newest := s.runs[0].id
+	s.mu.Unlock()
+	if runs != 1 || newest != 2 {
+		t.Fatalf("%d runs left, newest id %d: want the newer run kept", runs, newest)
+	}
+	if !stillFetching {
+		t.Fatal("the newer run's part was freed by the older run's cleanup")
+	}
+}

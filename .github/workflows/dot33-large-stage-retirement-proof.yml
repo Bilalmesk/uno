@@ -1,0 +1,23 @@
+name: Dot33 large stage retirement proof
+on:
+  push:
+    branches: ['dot33/proof-large-stage-retirement-20261228']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify exact parent and test only isolated staging admission
+        run: |
+          test "$(git rev-parse HEAD^)" = "2960720180e4756fa0afff0debb0e9217df994a4" || exit 1
+          git diff --name-only HEAD^ HEAD
+          go test -race -v ./internal/server -run '^TestDot33WaitingLargeStageRetirement$' -count=1

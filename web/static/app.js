@@ -9145,14 +9145,18 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   }
   job.request.then((result) => {
     const play = typeof result?.play === 'string' ? result.play : '';
+    // The token is kept before any of the checks below. From this answer the
+    // core is fetching this play, so every close that follows has to name it -
+    // including the one a chat change sends a line later. Keeping it after the
+    // checks left a chat switch mid-request with no token to send, and the file
+    // downloaded for a window that was already gone.
+    intent.play = play;
     // A player that closed before this answer still asked for a play, and this
     // token names the fetch it started. Stopping it now is the stop the close
-    // would have sent had the answer been quicker; the alternative is a file
-    // that keeps arriving for a window that is already shut.
+    // would have sent had the answer been quicker.
     if (intent.closedBeforePlay) return stopPlay(intent, play);
     if (!live()) return;
     if (!sameChat()) return closeVideoPlayer();
-    intent.play = play;
     const src = playbackURL(result?.url);
     if (!src) return playerFail(t('Video could not be played. Try again.'));
     video.src = src;

@@ -129,13 +129,6 @@ func (s *MediaStream) usePlay(play string) {
 	s.mu.Unlock()
 }
 
-// playing reports whether this fetch is still the one a stop named.
-func (s *MediaStream) playing(play string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.closed && !s.retired && s.play == play
-}
-
 // Size is how big the file is, which is known before any of it has arrived.
 func (s *MediaStream) Size() int64 { return s.size }
 
@@ -191,16 +184,32 @@ func (s *MediaStream) ReadAt(ctx context.Context, p []byte, off int64) (int, err
 // closed. A file that was already whole stays on disk and stays in the cache.
 func (s *MediaStream) Close() {
 	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+	file, closed := s.closeLocked()
+	s.mu.Unlock()
+	if !closed {
 		return
+	}
+	s.finishClose(file)
+}
+
+// closeLocked marks the stream closed and answers the handle to close, and
+// whether this call is the one that closed it. It is separate from the teardown
+// so a caller that must decide and close under one acquisition of the lock can
+// do both without holding the lock across stop() and the file close.
+func (s *MediaStream) closeLocked() (*os.File, bool) {
+	if s.closed {
+		return nil, false
 	}
 	s.closed = true
 	s.retired = true
 	s.broadcastLocked()
 	file := s.file
 	s.file = nil
-	s.mu.Unlock()
+	return file, true
+}
+
+// finishClose is the part of a close that runs outside the lock.
+func (s *MediaStream) finishClose(file *os.File) {
 	s.stop()
 	if file != nil {
 		_ = file.Close()
@@ -226,11 +235,15 @@ type pausedMedia struct {
 // It is the same teardown as Close - the runs are cancelled, the lease is
 // released by the pass that held it, the file stays where it is - with the
 // bookkeeping kept so a reopen can use it.
-func (s *MediaStream) pause() (pausedMedia, bool) {
+func (s *MediaStream) pauseFor(play string) (pausedMedia, bool) {
 	s.mu.Lock()
-	if s.closed || s.retired {
+	// The play is checked and the fetch closed under one acquisition of the
+	// lock. A joining play that landed between a check and a close would
+	// otherwise have its fetch stopped by a close meant for the play before it.
+	if s.closed || s.retired || s.play != play {
+		present := s.present
 		s.mu.Unlock()
-		return pausedMedia{}, false
+		return pausedMedia{present: present}, false
 	}
 	state := pausedMedia{have: append([]bool(nil), s.have...), present: s.present, size: s.size, at: time.Now()}
 	// The record is tied to the file it was taken from. A same-length
@@ -240,8 +253,12 @@ func (s *MediaStream) pause() (pausedMedia, bool) {
 	if st, err := os.Stat(s.path); err == nil {
 		state.mod = st.ModTime()
 	}
+	file, closed := s.closeLocked()
 	s.mu.Unlock()
-	s.Close()
+	if !closed {
+		return pausedMedia{present: state.present}, false
+	}
+	s.finishClose(file)
 	return state, true
 }
 
@@ -854,12 +871,10 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if s := m.streamFor(cacheID); s != nil {
 		// A close that arrives after the same video was reopened is a player
-		// that has already gone. Stopping the fetch the new play started would
-		// leave it with a dead file and no explanation.
-		if !s.playing(play) {
-			return s.Present(), false
-		}
-		state, ok := s.pause()
+		// that has already gone: pauseFor checks the play and closes the fetch
+		// under one lock, so a play that joins in between cannot be stopped by
+		// the close meant for the one before it.
+		state, ok := s.pauseFor(play)
 		if !ok {
 			return state.present, false
 		}

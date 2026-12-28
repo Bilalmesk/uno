@@ -100,6 +100,26 @@ const puppeteer = require('puppeteer-core');
     assert.equal(stops.length, 3, 'closing before the play answered stopped nothing: the fetch keeps running for a closed window');
     assert.deepEqual(JSON.parse(stops[2].body), { peer: 'user:1', msg_id: 412, play: 'play-3' });
 
+    // A chat change while the play is still being prepared. The player goes
+    // away for a reason that is not the close button, and the fetch it started
+    // still has to be stopped.
+    held = 'hold';
+    await page.click(card);
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await page.evaluate(() => openPeer('user:2'));
+    // The player stays up until the play answers; the answer is what notices the
+    // conversation has moved and closes it. That is the path a close has to
+    // carry a token on, or the fetch runs on for a window that is gone.
+    const heldForChat = held;
+    held = null;
+    assert.equal(typeof heldForChat, 'function', 'the play request was not held, so the chat change was not tested');
+    heldForChat();
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    const fourth = Date.now() + 5000;
+    while (stops.length < 4 && Date.now() < fourth) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(stops.length, 4, 'a chat change while the play was being prepared stopped nothing');
+    assert.deepEqual(JSON.parse(stops[3].body), { peer: 'user:1', msg_id: 412, play: 'play-4' });
+
     assert.deepEqual(errors, [], 'the page threw while closing the player');
     console.log('ok closing the player stops the fetch behind it, including before the play answers');
   } finally {

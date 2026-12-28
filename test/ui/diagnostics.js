@@ -43,7 +43,7 @@ const second = 'b'.repeat(32);
             calls: { connections: 2, turn_offered: 1, turn_usable: 0, reflector: 1,
               relay_available: false, ice: 'failed', dtls: 'none', stage: 'open_transport',
               address: '203.0.113.9:3478', credential: 'PRIVATE_SYNTHETIC' },
-            journal: fixture.journal || 'wal',
+            journal: 'wal',
             data_dir: 'PRIVATE_SYNTHETIC', status: { self: { phone: 'PRIVATE_SYNTHETIC' } },
           };
           window.supportFixture = { paths: [], scope, ready, delay: false, old: false };
@@ -67,6 +67,7 @@ const second = 'b'.repeat(32);
                 if (fixture.old === 'missing') return reply(404, {});
                 if (fixture.old === 'invalid') return reply(200, { status: { private: 'PRIVATE_SYNTHETIC' }, log: ['PRIVATE_SYNTHETIC'] });
                 const body = { ...report };
+                body.journal = fixture.journal || 'wal';
                 if (fixture.callMode === 'absent') delete body.calls;
                 if (fixture.callMode === 'none') body.calls = { connections: 0, turn_offered: 0, turn_usable: 0, reflector: 0, relay_available: false };
                 if (fixture.callMode === 'malformed') {

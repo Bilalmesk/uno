@@ -93,6 +93,27 @@ func (g *gapRecovery) requestChannel(gap updates.ChannelGap) {
 	}
 }
 
+// pendingChannel is the queued job for one channel, if there is one.
+func (g *gapRecovery) pendingChannel(channelID int64) (channelGapJob, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	job, ok := g.channels[channelID]
+	return job, ok
+}
+
+// takeChannel removes and returns the queued job for one channel, so a reload
+// the reader asked for runs that gap now instead of waiting for the next pass,
+// and the pass cannot run it at the same time.
+func (g *gapRecovery) takeChannel(channelID int64) (channelGapJob, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	job, ok := g.channels[channelID]
+	if ok {
+		delete(g.channels, channelID)
+	}
+	return job, ok
+}
+
 // channelSnapshot is the gaps this pass should recover, in a stable order.
 // Taking a copy rather than clearing the map means a pass that fails keeps them
 // queued for the next one.
@@ -129,7 +150,21 @@ func (g *gapRecovery) clearChannel(job channelGapJob) {
 	delete(g.channels, job.gap.ChannelID)
 }
 
+// requeueWithProgress puts a job that was taken out of the queue back, with the
+// ground its walk covered. It exists so the two calls cannot be written in the
+// wrong order: a job put back without its cursor starts again at the top message
+// and re-fetches up to a budget of messages it already has, which looks like a
+// recovery and is not one.
+func (g *gapRecovery) requeueWithProgress(job channelGapJob, before int) {
+	g.requestChannel(job.gap)
+	if before > 0 {
+		g.keepProgress(job, before)
+	}
+}
+
 // keepProgress records where a walk stopped so the next pass resumes there.
+// A job that was taken out of the queue is not helped by this alone: put it back
+// with requeueWithProgress, which is the only way a removed job returns.
 func (g *gapRecovery) keepProgress(job channelGapJob, before int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -311,11 +311,19 @@ type Manager struct {
 	everywhereCancel context.CancelFunc
 	everywhereGen    int
 
-	updaterMu          sync.Mutex
-	updater            updateApplier
-	updaterCancel      context.CancelFunc
-	newUpdater         func() updateApplier
-	reloadForGap       func(context.Context) error
+	updaterMu     sync.Mutex
+	updater       updateApplier
+	updaterCancel context.CancelFunc
+	newUpdater    func() updateApplier
+	reloadForGap  func(context.Context) error
+	// gaps is the current connection's queue of update gaps. The reload button
+	// needs it: a channel gap still queued is one a reader can ask for now
+	// instead of waiting for the next pass.
+	gaps *gapRecovery
+	// channelRecoveryMu serializes the channel refetches themselves, taken inside
+	// recoverChannelGap so both callers pass through it: the gap worker and a
+	// reload the reader asked for. One lock for every channel, coarse on purpose.
+	channelRecoveryMu  sync.Mutex
 	client             *telegram.Client
 	sessionsConnection *sessionConnection
 	inlineButtonKey    [32]byte
@@ -841,6 +849,7 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 	}
 	m.updater = up
 	m.updaterCancel = cancel
+	m.gaps = gaps
 	m.updaterMu.Unlock()
 	m.background.Add(1)
 	go func() {
@@ -859,6 +868,7 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 			if m.updater == up {
 				m.updater = nil
 				m.updaterCancel = nil
+				m.gaps = nil
 			}
 			m.updaterMu.Unlock()
 			if recoveryDone != nil {

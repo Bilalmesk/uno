@@ -775,6 +775,8 @@ const AR = {
   /* An album is one post, and it says how many pieces it has. */
   '{count} photos': '{count} صور', '{count} in this album': '{count} في هذا الألبوم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
+  'Recovered {n} messages.': 'تم استرجاع {n} رسالة.',
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': 'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
   'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
@@ -1079,6 +1081,49 @@ function pickLang() {
 }
 let LANG = pickLang();
 function t(en) { return LANG === 'ar' && AR[en] ? AR[en] : en; }
+
+// Arabic counts four ways: one, two, a few (3 to 10), and the singular again
+// from 11 up. A sentence with a number in it needs the form that matches the
+// number - "3 رسالة" reads as a mistake to anyone who speaks it - so a count-bearing
+// string carries its forms here and tn() picks one.
+//
+// It is a second table rather than a shape inside AR because AR maps a key to a
+// sentence and t() hands that sentence straight to the page: a key whose value
+// was an object would reach a label as [object Object]. The plain AR entry stays
+// as the fallback for a language with no forms, and as the entry the Arabic
+// coverage check reads.
+const AR_PLURAL = {
+  'Recovered {n} messages.': [
+    'تم استرجاع رسالة واحدة.',
+    'تم استرجاع رسالتين.',
+    'تم استرجاع {n} رسائل.',
+    'تم استرجاع {n} رسالة.',
+  ],
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': [
+    'تم استرجاع رسالة واحدة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع رسالتين حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسائل حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+  ],
+};
+
+// arabicPluralForm is the index into those four: one, two, a few, the rest.
+function arabicPluralForm(n) {
+  const count = Math.abs(Math.trunc(Number(n) || 0));
+  if (count === 1) return 0;
+  if (count === 2) return 1;
+  if (count >= 3 && count <= 10) return 2;
+  return 3;
+}
+
+// tn is t() for a sentence with a count in it. The count is substituted into
+// whichever form is chosen; a form that names the number itself (one, two) has
+// no {n} and the substitution is a no-op.
+function tn(en, n) {
+  const count = Math.max(0, Math.trunc(Number(n) || 0));
+  const forms = LANG === 'ar' ? AR_PLURAL[en] : null;
+  return (forms ? forms[arabicPluralForm(count)] : t(en)).replace('{n}', count);
+}
 function dateLocale() { return MONTH_LOCALE[LANG]; }
 
 // applyLocale translates what is already in the document and sets the
@@ -13284,11 +13329,46 @@ function scanVisibleUnread() {
 
 function reloadCurrentHistory() {
   const view = linkedPostView;
+  const peer = view ? view.peer : state.active;
+  if (!peer) return;
+  if (view && !linkedPostCurrent(view)) return;
+  void reloadHistoryThen(peer, view);
+}
+
+// A reload has to re-establish what the chat is missing before it opens the
+// page, or it asks Telegram for the same window again and gets the same answer.
+// The numbers it comes back with are what the reader is told: how much came
+// back, and when the walk could not reach known ground, how far behind the chat
+// still is. That is information, not an apology, and it is the difference
+// between the app saying what happened and saying it is sorry.
+async function reloadHistoryThen(peer, view) {
+  let result = null;
+  try {
+    result = await api('/api/history/reload', {
+      method: 'POST',
+      body: JSON.stringify({ peer }),
+    });
+  } catch (_) {
+    // The page still opens below, and its own state says why if it cannot.
+    result = null;
+  }
+  if (result?.ran && result.recovered > 0) {
+    if (result.reached) {
+      toast(tn('Recovered {n} messages.', result.recovered));
+    } else {
+      // The walk stopped before it reached what this machine already had. The
+      // pts it is behind by is not a number to show: updates are not messages,
+      // and "12,000 updates behind" reads as twelve thousand missing messages,
+      // which is neither true nor calming. Say the plain thing instead.
+      toast(tn('Recovered {n} messages so far; the rest of this chat’s history is still loading.',
+        result.recovered), true);
+    }
+  }
   if (view) {
-    if (linkedPostCurrent(view)) void openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
+    if (linkedPostCurrent(view)) await openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
     return;
   }
-  if (state.active) void openPeer(state.active);
+  await openPeer(peer);
 }
 
 // A load that failed with no connection is not Telegram refusing to answer:

@@ -95,14 +95,6 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 	if m.st != nil && (len(result.Chats) > 0 || len(result.Users) > 0) {
 		m.absorbEntities(result.Users, result.Chats)
 	}
-	// Which chat the reply is allowed to name: the ones it carried, when it
-	// carried any. A message pointing anywhere else is not this post's copy.
-	named := make(map[string]bool, len(result.Chats))
-	for _, class := range result.Chats {
-		if discKey, ok := chatPeerKey(class); ok {
-			named[discKey] = true
-		}
-	}
 	// The reply lists the thread newest-first and ends with the post's own copy,
 	// the message Telegram auto-forwarded into the discussion. That last row is
 	// the landing: taking any other row would open the comments at a reply, and
@@ -114,16 +106,49 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 	if !ok || root == nil || root.ID <= 0 {
 		return DiscussionTarget{}, ErrCommentsClosed
 	}
-	discKey, ok := PeerKey(root.PeerID)
-	// The landing has to be a chat the reply itself carried. That is the whole
-	// admission check: the reply names the discussion, so a root in any other
-	// chat - a user, a group that happened to be in the payload, the post's own
-	// channel - is not this post's comments. A reply that carried no chats
-	// names nothing and therefore opens nothing.
-	if !ok || discKey == key || !named[discKey] {
+	// Telegram's discussion contract names the linked channel as the sender
+	// of its automatically forwarded copy: https://core.telegram.org/api/discussion.
+	// The sender is root.FromID, not the forward header's original author.
+	source, ok := peer.(*tg.InputPeerChannel)
+	sender, _ := root.FromID.(*tg.PeerChannel)
+	group, _ := root.PeerID.(*tg.PeerChannel)
+	if !ok || source == nil || sender == nil || sender.ChannelID != source.ChannelID ||
+		group == nil || group.ChannelID <= 0 || group.ChannelID == source.ChannelID {
 		return DiscussionTarget{}, ErrCommentsClosed
 	}
-	return DiscussionTarget{PeerKey: discKey, MsgID: root.ID}, nil
+	if fwd, present := root.GetFwdFrom(); present && !discussionForwardMatches(fwd, source.ChannelID, id) {
+		return DiscussionTarget{}, ErrCommentsClosed
+	}
+	for _, class := range result.Chats {
+		if ch, ok := class.(*tg.Channel); ok && ch != nil && ch.ID == group.ChannelID && ch.Megagroup && !ch.Broadcast {
+			key, _ := PeerKey(group)
+			return DiscussionTarget{PeerKey: key, MsgID: root.ID}, nil
+		}
+	}
+	return DiscussionTarget{}, ErrCommentsClosed
+}
+
+// A channel can repost a message from somewhere else. TDLib distinguishes
+// forwardInfo.source (last hop, including discussion copies) from .origin:
+// https://core.telegram.org/tdlib/docs/classtd_1_1td__api_1_1message_forward_info.html
+// Compare IDs only within their own channel. A missing optional field is
+// not evidence against a root that already passed the sender/group checks.
+func discussionForwardMatches(fwd tg.MessageFwdHeader, channel int64, post int) bool {
+	if last, present := fwd.GetSavedFromPeer(); present {
+		ch, ok := last.(*tg.PeerChannel)
+		lastPost, _ := fwd.GetSavedFromMsgID() // same TL flag as saved_from_peer
+		return ok && ch != nil && ch.ChannelID == channel && (lastPost == 0 || lastPost == post)
+	}
+	originalPost, present := fwd.GetChannelPost()
+	if !present {
+		return true
+	}
+	if origin, known := fwd.GetFromID(); known {
+		if ch, ok := origin.(*tg.PeerChannel); ok && ch != nil && ch.ChannelID != channel {
+			return true // This ID belongs to the original channel, not the pressed one.
+		}
+	}
+	return originalPost == post
 }
 
 // discussionError turns Telegram's refusals into those answers. The mapping
@@ -140,21 +165,4 @@ func discussionError(err error) error {
 		return ErrDiscussionBanned
 	}
 	return humanError(err)
-}
-
-// chatPeerKey names a chat object the way the store and the page do.
-func chatPeerKey(c tg.ChatClass) (string, bool) {
-	switch chat := c.(type) {
-	case *tg.Channel:
-		if chat == nil {
-			return "", false
-		}
-		return PeerKey(&tg.PeerChannel{ChannelID: chat.ID})
-	case *tg.Chat:
-		if chat == nil {
-			return "", false
-		}
-		return PeerKey(&tg.PeerChat{ChatID: chat.ID})
-	}
-	return "", false
 }

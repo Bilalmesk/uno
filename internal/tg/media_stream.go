@@ -57,6 +57,13 @@ type MediaProgress struct {
 	Total   int64  `json:"total"`
 }
 
+// streamRun is one fetch in flight: the parts it covers, and the way to stop
+// it when nobody is waiting on those parts any more.
+type streamRun struct {
+	from, to int
+	cancel   context.CancelFunc
+}
+
 // MediaStream is one attachment arriving while it is watched.
 type MediaStream struct {
 	path string
@@ -82,6 +89,8 @@ type MediaStream struct {
 	changed     chan struct{}
 	have        []bool
 	inflight    []bool
+	waiting     []int
+	runs        []streamRun
 	present     int64
 	readers     int
 	wholeFile   bool
@@ -219,6 +228,12 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 		// fetched is only waited on. A fetch that failed is retried rather than
 		// kept as a verdict on the file: the bytes already here stay readable,
 		// and the next request starts again instead of joining a dead fetch.
+		// The parts this reader is waiting on are marked as waited on for as
+		// long as it waits, so a fetch for a position somebody left - the
+		// middle of a scrub - can be stopped instead of running on.
+		for i := lo; i <= hi && i < int64(len(s.waiting)); i++ {
+			s.waiting[i]++
+		}
 		if s.startFetchLocked(lo, hi) {
 			tries++
 		}
@@ -232,12 +247,23 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 		}
 		changed := s.changed
 		s.mu.Unlock()
+		var waited error
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			waited = ctx.Err()
 		case <-s.ctx.Done():
-			return errStreamClosed
+			waited = errStreamClosed
 		case <-changed:
+		}
+		s.mu.Lock()
+		for i := lo; i <= hi && i < int64(len(s.waiting)); i++ {
+			if s.waiting[i] > 0 {
+				s.waiting[i]--
+			}
+		}
+		s.mu.Unlock()
+		if waited != nil {
+			return waited
 		}
 	}
 }
@@ -267,6 +293,7 @@ func (s *MediaStream) missingLocked(off, end int64) (lo, hi int64, missing bool)
 // startFetchLocked asks for the parts [lo, hi] and returns at once. A part
 // already being fetched is left to that fetch.
 func (s *MediaStream) startFetchLocked(lo, hi int64) bool {
+	s.sweepOrphansLocked()
 	started := false
 	run := -1
 	for i := lo; i <= hi; i++ {
@@ -303,17 +330,52 @@ func (s *MediaStream) spawnLocked(from, to int) {
 	if finish <= begin {
 		return
 	}
-	go s.fetch(begin, finish)
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.runs = append(s.runs, streamRun{from: from, to: to, cancel: cancel})
+	go s.fetch(ctx, begin, finish)
+}
+
+// sweepOrphansLocked stops every fetch whose parts nobody is waiting on. The
+// background pass always has a waiter - it is the loop that started it - so
+// this only ever stops the fetch a seek left behind.
+func (s *MediaStream) sweepOrphansLocked() {
+	kept := s.runs[:0]
+	for _, run := range s.runs {
+		orphan := true
+		for i := run.from; i < run.to && i < len(s.waiting); i++ {
+			if s.waiting[i] > 0 {
+				orphan = false
+				break
+			}
+		}
+		if orphan {
+			run.cancel()
+			for i := run.from; i < run.to && i < len(s.inflight); i++ {
+				s.inflight[i] = false
+			}
+			continue
+		}
+		kept = append(kept, run)
+	}
+	s.runs = kept
 }
 
 // fetch downloads [begin, finish) into the file. begin is on a part boundary.
-func (s *MediaStream) fetch(begin, finish int64) {
-	err := s.transfer(begin, finish)
+func (s *MediaStream) fetch(ctx context.Context, begin, finish int64) {
+	err := s.transfer(ctx, begin, finish)
 	s.mu.Lock()
 	for i := int(begin / streamPart); int64(i)*streamPart < finish && i < len(s.inflight); i++ {
 		s.inflight[i] = false
 	}
-	if err != nil && s.err == nil && !s.closed && s.ctx.Err() == nil {
+	kept := s.runs[:0]
+	for _, run := range s.runs {
+		if int64(run.from)*streamPart == begin && int64(run.to)*streamPart >= finish {
+			continue
+		}
+		kept = append(kept, run)
+	}
+	s.runs = kept
+	if err != nil && s.err == nil && !s.closed && s.ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 		s.err = err
 	}
 	s.broadcastLocked()
@@ -322,13 +384,13 @@ func (s *MediaStream) fetch(begin, finish int64) {
 
 // transfer is one ranged fetch. The size handed to the downloader is the end of
 // the range, because that is what tells it where to stop.
-func (s *MediaStream) transfer(begin, finish int64) error {
+func (s *MediaStream) transfer(ctx context.Context, begin, finish int64) error {
 	builder, err := s.build(s.loc)
 	if err != nil {
 		return err
 	}
 	threads := download.Parallel(finish-begin, streamCeiling)
-	_, err = builder.WithOffset(begin).WithSize(finish).WithThreads(threads).Parallel(s.ctx, &streamWriter{s: s})
+	_, err = builder.WithOffset(begin).WithSize(finish).WithThreads(threads).Parallel(ctx, &streamWriter{s: s})
 	return err
 }
 
@@ -597,6 +659,7 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 		changed:   make(chan struct{}),
 		have:      have,
 		inflight:  make([]bool, parts),
+		waiting:   make([]int, parts),
 		wholeFile: whole,
 	}
 	if whole {

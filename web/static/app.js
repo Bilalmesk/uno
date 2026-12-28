@@ -8661,8 +8661,13 @@ const PLAYER_HIDE_MS = 2600;
 const playerView = {
   opener: null, intent: null, hideTimer: 0, lastVolume: 1, dragging: false, painted: '',
   // How much of the file has arrived, as a percentage the core reported. It is
-  // painted only while the picture is not here yet.
+  // painted while the picture is not here yet, and while playback is stalled
+  // waiting for bytes a seek asked for.
   progress: 0,
+  // A playback that is waiting for data after it had already started. The
+  // element knows; nothing else does, and a frozen picture with no state is
+  // read as a broken player.
+  stalled: false,
 };
 
 const PLAYER_ICONS = {
@@ -8981,6 +8986,7 @@ function closeVideoPlayer() {
   playerView.opener = null;
   playerView.painted = '';
   playerView.progress = 0;
+  playerView.stalled = false;
   paintPlayerProgress();
   video.pause();
   video.removeAttribute('src');
@@ -9129,9 +9135,15 @@ function paintPlayerProgress() {
   if (!stage) return;
   const ready = !!video && video.readyState >= 2;
   const percent = playerView.progress;
-  const show = !ready && Number.isFinite(percent) && percent > 0 && percent < 100;
-  stage.classList.toggle('is-buffering', show);
-  if (show) stage.style.setProperty('--wait-progress', String(percent));
+  const measured = Number.isFinite(percent) && percent > 0 && percent < 100;
+  // Before the first frame the poster is up and the ring says how much has
+  // arrived. After it, a stall says the same thing: the player is waiting, not
+  // broken. A stall with no number is still a wait, so it gets the turning
+  // ring the card uses.
+  const show = playerView.stalled || (!ready && measured);
+  stage.classList.toggle('is-buffering', show && measured);
+  stage.classList.toggle('is-waiting', show && !measured);
+  if (show && measured) stage.style.setProperty('--wait-progress', String(percent));
   else stage.style.removeProperty('--wait-progress');
 }
 
@@ -9349,6 +9361,21 @@ function bindVideoPlayer() {
     paintPlayerProgress();
   });
   video.addEventListener('loadedmetadata', () => { if (dialog.open) playerApplyPlace(video); });
+  // A stall is a state of its own: the picture stops because the bytes for it
+  // have not arrived, which is what a seek past what has downloaded does.
+  video.addEventListener('waiting', () => {
+    if (!dialog.open) return;
+    playerView.stalled = true;
+    paintPlayerProgress();
+  });
+  const unstall = () => {
+    if (!dialog.open || !playerView.stalled) return;
+    playerView.stalled = false;
+    paintPlayerProgress();
+  };
+  video.addEventListener('playing', unstall);
+  video.addEventListener('canplay', unstall);
+  video.addEventListener('seeked', () => { if (video.readyState >= 3) unstall(); });
   video.addEventListener('play', () => { playerView.played = true; });
   video.addEventListener('pause', () => { if (dialog.open) playerSavePlace(false); });
   video.addEventListener('ended', () => {

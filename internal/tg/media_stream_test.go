@@ -181,3 +181,62 @@ func partHere(s *MediaStream, off int64) bool {
 	i := int(off / streamPart)
 	return i >= 0 && i < len(s.have) && s.have[i]
 }
+
+// A fetch for a position nobody is waiting on is stopped, which is what a scrub
+// leaves behind: the person dragged past that part, and fetching it is a
+// download spent on a place on the timeline nobody is at.
+func TestAFetchNobodyWaitsOnIsStopped(t *testing.T) {
+	s := newTestStream(t, 4*streamPart)
+	stopped := make(chan struct{})
+	ctx, cancel := context.WithCancel(s.ctx)
+	go func() {
+		<-ctx.Done()
+		close(stopped)
+	}()
+	s.mu.Lock()
+	s.runs = append(s.runs, streamRun{from: 1, to: 2, cancel: cancel})
+	s.inflight[1] = true
+	// Nobody waits on part 1; somebody waits on part 3.
+	s.waiting[3] = 1
+	started := s.startFetchLocked(3, 3)
+	s.mu.Unlock()
+	if !started {
+		t.Fatal("the fetch for the part that is being waited on was not started")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the fetch for a position nobody waited on kept running")
+	}
+	s.mu.Lock()
+	stillFetching := s.inflight[1]
+	s.mu.Unlock()
+	if stillFetching {
+		t.Fatal("the abandoned part is still marked as being fetched")
+	}
+}
+
+// A fetch somebody is still waiting on is kept: two readers on two positions
+// are not a reason to stop either of them.
+func TestAFetchSomebodyWaitsOnIsKept(t *testing.T) {
+	s := newTestStream(t, 4*streamPart)
+	stopped := make(chan struct{})
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		close(stopped)
+	}()
+	s.mu.Lock()
+	s.runs = append(s.runs, streamRun{from: 1, to: 2, cancel: cancel})
+	s.inflight[1] = true
+	s.waiting[1] = 1
+	s.waiting[3] = 1
+	s.startFetchLocked(3, 3)
+	s.mu.Unlock()
+	select {
+	case <-stopped:
+		t.Fatal("a fetch somebody was waiting on was stopped")
+	case <-time.After(200 * time.Millisecond):
+	}
+}

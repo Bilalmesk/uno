@@ -3497,6 +3497,27 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
   mask: radial-gradient(closest-side, transparent 66%, #000 68%);
 }
 .player-stage.is-buffering { position: relative; }
+/* A stall with no number - playback waiting for bytes nobody has counted - is
+   the card's turning ring at the player's size: it says the player is waiting
+   rather than broken, which is the whole difference after a seek. */
+.player-stage.is-waiting::after {
+  content: ""; position: absolute; inset-block-start: 50%; inset-inline-start: 50%;
+  width: 56px; height: 56px; margin-block-start: -28px; margin-inline-start: -28px;
+  border-radius: 50%; border: 2px solid rgb(255 255 255 / .35);
+  border-block-start-color: #fff; animation: video-wait-spin .9s linear infinite;
+  /* A dark disc under the arc: over a bright frame a white ring on its own is
+     almost invisible, and this is the one state that has to be seen. */
+  background: rgb(0 0 0 / .35);
+  pointer-events: none;
+}
+.player-stage.is-waiting { position: relative; }
+/* The big play button sits in the middle of the picture, which is where the
+   ring is. While the player is waiting for bytes there is nothing to play yet,
+   so the button gives the middle up rather than hiding the only sign that the
+   player is working. */
+.player-stage.is-waiting .player-big,
+.player-stage.is-buffering .player-big { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .player-stage.is-waiting::after { animation: none; } }
 /* The player's ring is bigger than the card's: it is the only thing on a
    full-screen picture, and a 40px ring read as a speck at that size. */
 .player-stage.is-buffering::after {

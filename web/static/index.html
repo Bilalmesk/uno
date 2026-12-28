@@ -1309,6 +1309,7 @@
     <div class="vault-head">
       <h3 id="vault-title">Series</h3>
       <div class="vault-head-actions">
+        <button class="ghost-btn" id="vault-channels-open">All channels</button>
         <button class="ghost-btn" id="vault-scan">Scan channel</button>
         <button class="icon-btn" id="vault-close" aria-label="Close the series view"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
       </div>
@@ -1334,6 +1335,20 @@
       <p class="chat-row-menu-title" role="presentation"><bdi id="vault-menu-title"></bdi></p>
       <div id="vault-menu-actions" role="presentation"></div>
     </div>
+  </div>
+  <!-- Every channel at once: what each one holds and whether a scan ever
+       finished for it. Opened from the series view, which is where a reader is
+       when the question "what else is in here?" comes up, and it sits over that
+       view rather than replacing it so closing it returns to the channel. -->
+  <div id="vault-channels" class="vault vault-channels" hidden>
+    <div class="vault-head">
+      <h3 id="vault-channels-title">All channels</h3>
+      <div class="vault-head-actions">
+        <button class="icon-btn" id="vault-channels-close" aria-label="Close the channel list"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+      </div>
+    </div>
+    <p class="vault-sub" id="vault-channels-sub"></p>
+    <div class="vault-body" id="vault-channels-body"></div>
   </div>
   <dialog id="my-profile" class="modal my-profile" aria-labelledby="my-profile-title">
     <form id="my-profile-form">

@@ -432,6 +432,9 @@ run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+# Every channel at once: the counts and the scan state, with "no scan has
+# finished" said in words, and a failed read never shown as an empty account.
+run node test/ui/vault-channels.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-subtitle.js http://127.0.0.1:8908/#peer=user:1
 # A whole season at one quality: priced before anything is queued, and the
 # answer counts what happened rather than what was planned (#495).

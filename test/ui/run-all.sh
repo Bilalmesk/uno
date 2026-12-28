@@ -793,11 +793,24 @@ stop_fixture
 # committed; the parameters are pinned in media-stall-bytes.js, and the gate is a
 # fraction of the file so the stall lands in the same place in the video.
 if [ ! -s test/ui/clip-long.mp4 ]; then
-  ffmpeg -y -f lavfi -i testsrc=size=320x180:rate=15 -t 30 -c:v libx264 \
-    -preset veryfast -b:v 60k -pix_fmt yuv420p -g 15 -movflags +faststart \
-    -fflags +bitexact -flags:v +bitexact -map_metadata -1 test/ui/clip-long.mp4 \
-    >/dev/null 2>&1 ||
-    echo "the long clip for the stall harness could not be generated; that harness will fail rather than pass quietly" >&2
+  # The workflow's harness job is one of the frozen release-path jobs: a change
+  # to it could weaken the check the close prompt is proved with, so the tool
+  # this harness needs is installed here, by the script that needs it, rather
+  # than by a step in that job. If it still is not there the harness fails on a
+  # missing clip rather than passing on nothing.
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    sudo apt-get update -qq >/dev/null 2>&1
+    sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
+  fi
+  if command -v ffmpeg >/dev/null 2>&1; then
+    ffmpeg -y -f lavfi -i testsrc=size=320x180:rate=15 -t 30 -c:v libx264 \
+      -preset veryfast -b:v 60k -pix_fmt yuv420p -g 15 -movflags +faststart \
+      -fflags +bitexact -flags:v +bitexact -map_metadata -1 test/ui/clip-long.mp4 \
+      >/dev/null 2>&1 ||
+      echo "the long clip for the stall harness could not be generated; that harness will fail rather than pass quietly" >&2
+  else
+    echo "the long clip for the stall harness needs ffmpeg, and it is not installed; that harness will fail rather than pass quietly" >&2
+  fi
 fi
 start_fixture 8972 app-stall || exit 1
 run node test/ui/media-range.js http://127.0.0.1:8972/

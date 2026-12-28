@@ -18,6 +18,10 @@ type Options struct {
 	Logger log.Logger
 	// Random is the entropy source for DH exponents. Defaults to crypto/rand.
 	Random io.Reader
+	// Summarize receives the call's bounded summary at each milestone. The
+	// caller decides where it lands, so this package keeps no global state and
+	// a summary can be bound to the authorization that started the call.
+	Summarize func(Summary)
 }
 
 func (o *Options) setDefaults() {

@@ -215,7 +215,7 @@ const AR = {
   'contact': 'جهة اتصال',
 
   'Support report': 'تقرير الدعم',
-  'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
+  'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It also holds the last call’s summary: what Telegram offered, whether a relay was usable, how far the call got and where it stopped, with no address or identity in it. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ويحتوي أيضًا على ملخّص آخر مكالمة: ما عرضه تيليجرام، وهل كان المرحّل صالحًا للاستخدام، وإلى أي مرحلة وصلت المكالمة وأين توقّفت، دون أي عنوان أو هوية. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
   'Report copied.': 'نُسخ التقرير.',
@@ -18322,7 +18322,7 @@ function renderSettings() {
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
       ${esc(t(about.telegram))}<br/>
       ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
-      <div class="diag-note">${esc(t('The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.'))}</div>
+      <div class="diag-note">${esc(t('The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It also holds the last call’s summary: what Telegram offered, whether a relay was usable, how far the call got and where it stopped, with no address or identity in it. It holds nothing else about your messages, and the raw log is separate and off.'))}</div>
       <button type="button" class="link-btn" id="review-support-report">${esc(t('Review support report'))}</button>
       <pre id="support-report-preview" dir="ltr" hidden></pre>
       <button type="button" class="link-btn" id="copy-support-report" disabled>${esc(t('Copy reviewed report'))}</button>
@@ -18416,6 +18416,28 @@ function supportReportText(info) {
     platform: known(info.platform, ['windows', 'linux', 'darwin', 'freebsd']),
     connection: known(info.connection, ['ready', 'connecting', 'setup_needed', 'sign_in_needed', 'unavailable']),
     counts: info.counts ? { dialogs: count(info.counts.dialogs), peers: count(info.counts.peers) } : null,
+    // The last call, bounded the same way as everything else here. Three
+    // states a reader has to be able to tell apart: a response from before
+    // this field existed (null), a session that placed no call (placed: false),
+    // and a call with the facts it reached (placed: true). A connected
+    // transport is reported as connected, never as a call that worked.
+    calls: (() => {
+      if (!info.calls || typeof info.calls !== 'object') return null;
+      const ice = known(info.calls.ice || 'none', ['none', 'checking', 'connected', 'completed', 'failed', 'closed', 'other']);
+      const dtls = known(info.calls.dtls || 'none', ['none', 'connecting', 'connected', 'failed', 'closed', 'other']);
+      const stage = known(info.calls.stage || 'none', ['none', 'request', 'waiting_for_accept', 'open_transport', 'start_transport', 'connected', 'discarded', 'other']);
+      const row = {
+        connections: count(info.calls.connections),
+        turn_offered: count(info.calls.turn_offered),
+        turn_usable: count(info.calls.turn_usable),
+        reflector: count(info.calls.reflector),
+        relay_available: info.calls.relay_available === true,
+        ice, dtls, stage,
+      };
+      const placed = row.connections || row.turn_offered || row.turn_usable || row.reflector ||
+        row.relay_available || ice !== 'none' || dtls !== 'none' || stage !== 'none';
+      return placed ? { placed: true, ...row } : { placed: false };
+    })(),
     operations: {
       upload: operation(info.operations.upload),
       thumbnail: operation(info.operations.thumbnail),

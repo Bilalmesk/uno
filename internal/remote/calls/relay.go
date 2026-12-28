@@ -38,26 +38,38 @@ var ErrNoRelay = errors.New("no usable relay endpoint for this call")
 // address it sees back to the caller: with relay-only ICE there is no
 // server-reflexive candidate to discover, and contacting one would tell a third
 // party who is talking to whom for no benefit.
+// usableRelay is the one admission rule for a TURN entry. It is used both to
+// build the gatherer's servers and to count what a person can actually rely on,
+// so the count can never promise an endpoint the transport would drop.
+//
+// A turn entry without credentials cannot be allocated through: pion rejects the
+// whole gatherer with "turn server credentials required", which is not a
+// refusal and would surface as a broken call instead of an honest one. An entry
+// with no host at all produces no URL, so it is just as unusable.
+func usableRelay(w *tg.PhoneConnectionWebrtc) bool {
+	return w.Turn && w.Port > 0 && w.Username != "" && w.Password != "" && (w.IP != "" || w.Ipv6 != "")
+}
+
+// relayHosts expands the addresses a TURN entry offers.
+func relayHosts(w *tg.PhoneConnectionWebrtc) []string {
+	var hosts []string
+	if w.IP != "" {
+		hosts = append(hosts, w.IP)
+	}
+	if w.Ipv6 != "" {
+		hosts = append(hosts, "["+w.Ipv6+"]")
+	}
+	return hosts
+}
+
 func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
 	var servers []webrtc.ICEServer
 	for _, conn := range conns {
 		w, ok := conn.(*tg.PhoneConnectionWebrtc)
-		// A turn entry without credentials cannot be allocated through: pion
-		// rejects the whole gatherer with "turn server credentials required",
-		// which is not a refusal and would surface as a broken call instead of
-		// an honest one. An entry that cannot be used never reaches the
-		// gatherer, so the call refuses with ErrNoRelay and its counts.
-		if !ok || !w.Turn || w.Port <= 0 || w.Username == "" || w.Password == "" {
+		if !ok || !usableRelay(w) {
 			continue
 		}
-		var hosts []string
-		if w.IP != "" {
-			hosts = append(hosts, w.IP)
-		}
-		if w.Ipv6 != "" {
-			hosts = append(hosts, "["+w.Ipv6+"]")
-		}
-		for _, host := range hosts {
+		for _, host := range relayHosts(w) {
 			addr := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(w.Port))
 			servers = append(servers, webrtc.ICEServer{
 				URLs:       []string{"turn:" + addr + "?transport=udp"},

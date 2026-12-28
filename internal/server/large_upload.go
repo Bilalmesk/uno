@@ -35,6 +35,62 @@ type uploadStages struct {
 	preparing bool
 	reading   atomic.Bool
 	stage     *uploadStage
+	// freed carries the wait for the one staging slot. A second file arriving
+	// while the first is being prepared parks on it instead of being refused,
+	// and it is closed and replaced whenever the slot comes free.
+	freed chan struct{}
+}
+
+// freeSignalLocked is the channel a waiting upload parks on. It is created on
+// first use because the zero uploadStages has no slot held yet.
+func (stages *uploadStages) freeSignalLocked() chan struct{} {
+	if stages.freed == nil {
+		stages.freed = make(chan struct{})
+	}
+	return stages.freed
+}
+
+// notifyFreedLocked wakes everything waiting for the slot. Callers hold mu.
+func (stages *uploadStages) notifyFreedLocked() {
+	if stages.freed != nil {
+		close(stages.freed)
+		stages.freed = nil
+	}
+}
+
+// acquireStage takes the one staging slot, waiting for it while another file
+// holds it. One large attachment is prepared at a time, which is the app's own
+// limit rather than something Telegram asked for, so a second file has done
+// nothing wrong and waits its turn. It reports false when the request ended
+// while waiting, in which case there is nobody left to answer.
+func (stages *uploadStages) acquireStage(ctx context.Context) (uint64, bool) {
+	for {
+		stages.mu.Lock()
+		if stages.stage != nil && stages.stage.sending == nil && !stages.stage.grant.Current() {
+			stages.dropLocked()
+		}
+		if !stages.preparing && stages.stage == nil {
+			stages.preparing = true
+			revision := stages.revision
+			stages.mu.Unlock()
+			return revision, true
+		}
+		wait := stages.freeSignalLocked()
+		stages.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return 0, false
+		case <-wait:
+		}
+	}
+}
+
+// releaseStage gives the slot back and wakes whoever is waiting for it.
+func (stages *uploadStages) releaseStage() {
+	stages.mu.Lock()
+	stages.preparing = false
+	stages.notifyFreedLocked()
+	stages.mu.Unlock()
 }
 
 type largeUploadAuthorization interface {
@@ -107,6 +163,7 @@ func (stages *uploadStages) dropLocked() {
 	if stage.file != nil {
 		_ = stage.file.Close()
 	}
+	stages.notifyFreedLocked()
 }
 
 // CancelStagedUploads is called during account switch, sign-out and shutdown.
@@ -153,24 +210,13 @@ func startLargeUpload(w http.ResponseWriter, r *http.Request, dir string, stages
 		req.Mime = "application/octet-stream"
 	}
 
-	stages.mu.Lock()
-	if stages.stage != nil && stages.stage.sending == nil && !stages.stage.grant.Current() {
-		stages.dropLocked()
-	}
-	revision, occupied := stages.revision, stages.preparing || stages.stage != nil
-	if !occupied {
-		stages.preparing = true
-	}
-	stages.mu.Unlock()
-	if occupied {
-		largeUploadReply(w, http.StatusServiceUnavailable, "upload_busy", "Another large attachment is already being prepared.")
+	revision, acquired := stages.acquireStage(r.Context())
+	if !acquired {
+		// The request ended while it was waiting for the slot. Nothing was
+		// staged, and there is nobody left to tell.
 		return
 	}
-	defer func() {
-		stages.mu.Lock()
-		stages.preparing = false
-		stages.mu.Unlock()
-	}()
+	defer stages.releaseStage()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	grant, err := authorize(ctx, req.Peer, req.Size)

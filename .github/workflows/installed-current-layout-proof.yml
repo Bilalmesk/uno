@@ -1,0 +1,28 @@
+name: Disposable installed current-main layout receipt
+on:
+  push:
+    branches: [dot33/proof-installed-current-layout-20261228]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify, install and inspect the exact prior-run payload
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./test/windows/layout-probe/installed-current.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-current-layout-receipt
+          path: out/installed-layout/
+          retention-days: 7
+          if-no-files-found: warn

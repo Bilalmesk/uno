@@ -34,9 +34,13 @@ const stage = '#player-stage';
     };
   }, stage);
 
-  // Nothing waiting yet: no state on the stage.
-  check('a player that is not waiting carries no wait state',
-    !(await state()).buffering && !(await state()).waiting, await state());
+  // Wait for the picture: a player still fetching its first frame is honestly
+  // in the buffering state, and this check is about a player that has one.
+  await page.waitForFunction(() => document.querySelector('#player-video').readyState >= 2, { timeout: 12000 });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  // Nothing waiting now: no state on the stage.
+  const idle = await state();
+  check('a player that is not waiting carries no wait state', !idle.buffering && !idle.waiting, idle);
 
   const bigPlay = () => page.evaluate(() => {
     const button = document.querySelector('#player-big');

@@ -703,8 +703,20 @@ func TestClosingThePlayerStopsTheFetch(t *testing.T) {
 	if state.present != present {
 		t.Fatalf("the pause kept %d bytes, %d had landed", state.present, present)
 	}
-	if !state.have[0] {
-		t.Fatal("the part that landed is not marked in what the pause kept")
+	// The pass fetches the last part first, so which parts are marked depends on
+	// how far it got. What has to hold is that the marks and the byte count
+	// agree: a marked part is a part a reopen will not fetch again.
+	marked := 0
+	for _, here := range state.have {
+		if here {
+			marked++
+		}
+	}
+	if marked == 0 {
+		t.Fatal("the pause kept no marked part, so a reopen would fetch every part again")
+	}
+	if int64(marked)*streamPart != state.present {
+		t.Fatalf("%d parts are marked and %d bytes are counted, which cannot both be true", marked, state.present)
 	}
 }
 

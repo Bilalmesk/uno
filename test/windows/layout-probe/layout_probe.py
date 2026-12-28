@@ -35,12 +35,22 @@ def native_size(app, width, height):
     app.win._bind(u,"GetWindowRect",W.BOOL,W.HWND,C.POINTER(W.RECT))
     app.win._bind(u,"GetClientRect",W.BOOL,W.HWND,C.POINTER(W.RECT))
     app.win._bind(u,"GetDpiForWindow",W.UINT,W.HWND)
-    v.require(app.win.pid(app.hwnd)==app.proc.pid,"owned window identity changed")
-    v.require(u.SetWindowPos(app.hwnd,0,0,0,width,height,0x0044),"native resize refused")
-    time.sleep(.6)
-    rect,client=W.RECT(),W.RECT()
-    v.require(u.GetWindowRect(app.hwnd,C.byref(rect)) and u.GetClientRect(app.hwnd,C.byref(client)),"native size unavailable")
-    return {"outer":[rect.right-rect.left,rect.bottom-rect.top],"client":[client.right,client.bottom],"dpi":u.GetDpiForWindow(app.hwnd)}
+    app.win._bind(u,"SetThreadDpiAwarenessContext",C.c_void_p,C.c_void_p)
+    # Measure and resize in a real per-monitor-aware caller context. Windows
+    # virtualizes GetWindowRect / SetWindowPos for an unaware Python thread.
+    prev=u.SetThreadDpiAwarenessContext(C.c_void_p(-4))
+    v.require(bool(prev),"cannot obtain per-monitor-aware measuring context")
+    try:
+        v.require(app.win.pid(app.hwnd)==app.proc.pid,"owned window identity changed")
+        v.require(u.SetWindowPos(app.hwnd,0,0,0,width,height,0x0044),"native resize refused")
+        time.sleep(.6)
+        rect,client=W.RECT(),W.RECT()
+        v.require(u.GetWindowRect(app.hwnd,C.byref(rect)) and u.GetClientRect(app.hwnd,C.byref(client)),"native size unavailable")
+        native={"outer":[rect.right-rect.left,rect.bottom-rect.top],"client":[client.right,client.bottom],"dpi":u.GetDpiForWindow(app.hwnd),"measuring_context":"PMv2"}
+        v.require(native["outer"]==[width,height],"actual physical HWND did not accept requested size")
+        return native
+    finally:
+        v.require(bool(u.SetThreadDpiAwarenessContext(prev)),"could not restore measuring thread context")
 
 def snapshot(cdp):
     return cdp.js("""(() => {
@@ -215,6 +225,7 @@ def run(app,out,lang,results):
         cdp.js("window.nativeFolderNode=document.querySelector('#folders');window.nativeFolderChildren=[...window.nativeFolderNode.children]")
         expanded=snapshot(cdp)
         v.require(expanded["dpr"]==1.25,"expanded DPR changed")
+        v.require(all(abs(x*1.25-y)<=4 for x,y in zip(expanded["viewport"],native["client"])),"CSS viewport does not correspond to physical client at DPR 1.25")
         v.require(abs(expanded["rail"]["w"]-184)<2 and expanded["theme"]==theme and expanded["bg"]==bg and expanded["accent"]==accent and expanded["dir"]==expected_dir,"expanded theme or geometry wrong")
         v.require(not expanded["overflow"],"side root overflow")
         ids=[f["id"] for f in expanded["folders"]];selected=[f["pressed"] for f in expanded["folders"]]

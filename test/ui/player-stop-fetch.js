@@ -20,6 +20,10 @@ const puppeteer = require('puppeteer-core');
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     const plays = [];
+    // A play answer the harness holds, so the close can arrive first: that is
+    // the moment a person most often changes their mind, and it used to be the
+    // one close that stopped nothing.
+    let held = null;
     await page.setRequestInterception(true);
     page.on('request', (req) => {
       const parsed = new URL(req.url());
@@ -28,9 +32,11 @@ const puppeteer = require('puppeteer-core');
         // given, so a close cannot stop a fetch that belongs to a later play.
         plays.push(parsed.searchParams.get('id'));
         const play = 'play-' + plays.length;
-        return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        const answer = () => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({
           url: new URL('/clip.mp4', parsed).href, mime: 'video/mp4', size: 18754, play,
         }) });
+        if (held === 'hold') { held = answer; return; }
+        return answer();
       }
       if (parsed.pathname !== '/api/media-stop') return req.continue();
       stops.push({ method: req.method(), body: req.postData() || '' });
@@ -76,8 +82,26 @@ const puppeteer = require('puppeteer-core');
     // the wrong fetch at the core, which refuses a stop for a play that is over.
     assert.deepEqual(JSON.parse(stops[1].body), { peer: 'user:1', msg_id: 412, play: 'play-2' });
 
+    // Closing before the play has answered. The page asked for a play, so the
+    // fetch exists; the stop has to arrive once the answer brings its token,
+    // rather than not arriving at all.
+    held = 'hold';
+    await page.click(card);
+    await page.waitForFunction(() => document.querySelector('#player').open);
+    await page.click('#player-close');
+    await page.waitForFunction(() => !document.querySelector('#player').open);
+    assert.equal(stops.length, 2, 'a close before the play answered sent a stop with no play to name');
+    const heldAnswer = held;
+    held = null;
+    assert.equal(typeof heldAnswer, 'function', 'the play request was not held, so the early close was not tested');
+    heldAnswer();
+    const third = Date.now() + 5000;
+    while (stops.length < 3 && Date.now() < third) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(stops.length, 3, 'closing before the play answered stopped nothing: the fetch keeps running for a closed window');
+    assert.deepEqual(JSON.parse(stops[2].body), { peer: 'user:1', msg_id: 412, play: 'play-3' });
+
     assert.deepEqual(errors, [], 'the page threw while closing the player');
-    console.log('ok closing the player stops the fetch behind it');
+    console.log('ok closing the player stops the fetch behind it, including before the play answers');
   } finally {
     await browser.close();
   }

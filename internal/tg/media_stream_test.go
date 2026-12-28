@@ -622,11 +622,12 @@ func TestFinalStreamAttemptWaitsForSharedLaterRange(t *testing.T) {
 
 // newStreamForTest is a stream wired to a manager the way OpenStream wires one,
 // with a fake range fetch in place of the network.
-func newStreamForTest(t *testing.T, m *Manager, peer string, id int, size int64, fetch func(ctx context.Context, begin, finish int64) error) *MediaStream {
+func newStreamForTest(t *testing.T, m *Manager, peer string, id int, play string, size int64, fetch func(ctx context.Context, begin, finish int64) error) *MediaStream {
 	t.Helper()
 	s := newTestStream(t, size)
 	s.peer, s.id = peer, id
 	s.cacheID = fmt.Sprintf("%s:%d:full", peer, id)
+	s.usePlay(play)
 	s.rangeFetch = fetch
 	s.release = m.AcquireMedia()
 	s.retire = func(x *MediaStream) { m.retireStream(s.cacheID, x) }
@@ -658,7 +659,7 @@ func TestClosingThePlayerStopsTheFetch(t *testing.T) {
 		}
 		return nil
 	}
-	s = newStreamForTest(t, m, "user:1", 7, size, fetch)
+	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
 	go s.run()
 	deadline := time.Now().Add(5 * time.Second)
 	for s.Present() == 0 {
@@ -667,7 +668,7 @@ func TestClosingThePlayerStopsTheFetch(t *testing.T) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	present, stopped := m.PauseStream("user:1", 7)
+	present, stopped := m.PauseStream("user:1", 7, "play-1")
 	if !stopped {
 		t.Fatal("the pause answered that there was nothing to stop")
 	}
@@ -717,6 +718,62 @@ func TestClosingThePlayerStopsTheFetch(t *testing.T) {
 	}
 	if int64(marked)*streamPart != state.present {
 		t.Fatalf("%d parts are marked and %d bytes are counted, which cannot both be true", marked, state.present)
+	}
+}
+
+// A close that arrives after the same video was reopened is a player that has
+// already gone. It must not stop the fetch the new play is reading from: the
+// reopened player would be handed a file that is closed under it, which is the
+// kind of failure that gets reported as "sometimes it just will not play".
+func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
+	const size = 64 * streamPart
+	m := &Manager{}
+	var s *MediaStream
+	fetch := func(ctx context.Context, begin, finish int64) error {
+		body := make([]byte, streamPart)
+		for off := begin; off < finish; off += streamPart {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			n := min(int64(streamPart), size-off)
+			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
+				return err
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	}
+	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
+	go s.run()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.Present() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no bytes arrived, so there was nothing to stop")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	// The same video is played again, which is what OpenStream does when it
+	// finds a fetch already running: the new play becomes the one a stop names.
+	s.usePlay("play-2")
+	if _, stopped := m.PauseStream("user:1", 7, "play-1"); stopped {
+		t.Fatal("a close for the play that had gone stopped the fetch of the play that had not")
+	}
+	// The fetch is still running: this is the assertion the token exists for.
+	time.Sleep(20 * time.Millisecond)
+	at := s.Present()
+	time.Sleep(100 * time.Millisecond)
+	if got := s.Present(); got <= at {
+		t.Fatalf("the fetch stopped at %d bytes after a close that named the older play", at)
+	}
+	// The play that is actually open stops it.
+	if _, stopped := m.PauseStream("user:1", 7, "play-2"); !stopped {
+		t.Fatal("the close for the play that was open did not stop the fetch")
+	}
+	time.Sleep(20 * time.Millisecond)
+	at = s.Present()
+	time.Sleep(100 * time.Millisecond)
+	if got := s.Present(); got != at {
+		t.Fatalf("%d bytes were here when the open play closed and %d later", at, got)
 	}
 }
 

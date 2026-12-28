@@ -9000,7 +9000,7 @@ function closeVideoPlayer() {
   if (closed?.peer && closed.id) {
     api('/api/media-stop', {
       method: 'POST', scope: closed.scope,
-      body: JSON.stringify({ peer: closed.peer, msg_id: Number(closed.id) }),
+      body: JSON.stringify({ peer: closed.peer, msg_id: Number(closed.id), play: closed.play || '' }),
     }).catch(() => {});
   }
   playerNode('player-poster').removeAttribute('src');
@@ -9128,6 +9128,9 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   job.then((result) => {
     if (!live()) return;
     if (!sameChat()) return closeVideoPlayer();
+    // The play this player was given. A close names it, so a close that arrives
+    // after the same video was reopened cannot stop the newer fetch.
+    intent.play = typeof result?.play === 'string' ? result.play : '';
     const src = playbackURL(result?.url);
     if (!src) return playerFail(t('Video could not be played. Try again.'));
     video.src = src;

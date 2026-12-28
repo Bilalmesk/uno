@@ -1587,7 +1587,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             # stub is that server, so the page gets a real URL to play from and
             # the harness proves the card turns into a working player.
             port = self.server.server_address[1]
-            return self._json({"url": f"http://127.0.0.1:{port}/clip.mp4", "mime": "video/mp4", "size": CLIP_SIZE})
+            # Every play carries a token of its own, and a close names it, so a
+            # close that arrives after the same video was reopened is not
+            # mistaken for a stop of the newer fetch.
+            play = f"play-{int(time.time() * 1000)}-{port}"
+            return self._json({"url": f"http://127.0.0.1:{port}/clip.mp4", "mime": "video/mp4", "size": CLIP_SIZE, "play": play})
         if p == '/clip.mp4':
             clip = open(CLIP, 'rb').read()
             total = len(clip)

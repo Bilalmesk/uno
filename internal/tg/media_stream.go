@@ -93,6 +93,11 @@ type MediaStream struct {
 	ctx  context.Context
 	stop context.CancelFunc
 
+	// play is the token of the play this fetch is answering. A stop that names
+	// an older play is a player that has already gone, and stopping the fetch a
+	// newer play started would leave the reopened player with a dead file.
+	play string
+
 	mu          sync.Mutex
 	changed     chan struct{}
 	have        []bool
@@ -115,6 +120,21 @@ func (s *MediaStream) Path() string { return s.path }
 
 // Mime is what the file is.
 func (s *MediaStream) Mime() string { return s.mime }
+
+// usePlay names the play this fetch answers. A second play of the same media
+// joins the fetch already running and becomes the one a stop has to name.
+func (s *MediaStream) usePlay(play string) {
+	s.mu.Lock()
+	s.play = play
+	s.mu.Unlock()
+}
+
+// playing reports whether this fetch is still the one a stop named.
+func (s *MediaStream) playing(play string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && !s.retired && s.play == play
+}
 
 // Size is how big the file is, which is known before any of it has arrived.
 func (s *MediaStream) Size() int64 { return s.size }
@@ -197,6 +217,7 @@ type pausedMedia struct {
 	have    []bool
 	present int64
 	size    int64
+	mod     time.Time
 	at      time.Time
 }
 
@@ -212,6 +233,13 @@ func (s *MediaStream) pause() (pausedMedia, bool) {
 		return pausedMedia{}, false
 	}
 	state := pausedMedia{have: append([]bool(nil), s.have...), present: s.present, size: s.size, at: time.Now()}
+	// The record is tied to the file it was taken from. A same-length
+	// replacement at the same path - another fetch, a restored file - is a
+	// different file, and trusting the record would serve a video of the wrong
+	// bytes that plays.
+	if st, err := os.Stat(s.path); err == nil {
+		state.mod = st.ModTime()
+	}
 	s.mu.Unlock()
 	s.Close()
 	return state, true
@@ -656,7 +684,7 @@ func (w *streamWriter) WriteAt(p []byte, off int64) (int, error) {
 // second call for the same media joins the fetch already running rather than
 // starting a second one, and a media the cache already holds whole is answered
 // from disk with nothing to wait for.
-func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
+func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStream, error) {
 	if err := safePeerKey(peerKey); err != nil {
 		return nil, err
 	}
@@ -676,6 +704,9 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 	}
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if live := m.streamFor(cacheID); live != nil {
+		// A second play of the same media joins the fetch that is running and
+		// becomes the play a stop has to name.
+		live.usePlay(play)
 		return live, nil
 	}
 	dir := filepath.Join(m.dir, "media")
@@ -768,8 +799,10 @@ func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
 	if whole {
 		return s, nil
 	}
+	s.usePlay(play)
 	if other := m.keepStream(cacheID, s); other != nil {
 		s.Close()
+		other.usePlay(play)
 		return other, nil
 	}
 	go s.run()
@@ -814,12 +847,18 @@ func (m *Manager) retireStream(cacheID string, s *MediaStream) {
 // Playing a video pulls the whole file, so a person who closes the player at ten
 // seconds should not be paying for the rest of it. The bytes that landed stay
 // readable, and the next play of the same file carries on from them.
-func (m *Manager) PauseStream(peerKey string, msgID int) (int64, bool) {
+func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bool) {
 	if err := safePeerKey(peerKey); err != nil {
 		return 0, false
 	}
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if s := m.streamFor(cacheID); s != nil {
+		// A close that arrives after the same video was reopened is a player
+		// that has already gone. Stopping the fetch the new play started would
+		// leave it with a dead file and no explanation.
+		if !s.playing(play) {
+			return s.Present(), false
+		}
 		state, ok := s.pause()
 		if !ok {
 			return state.present, false
@@ -870,7 +909,7 @@ func (m *Manager) takePaused(cacheID string, size int64, path string) *pausedMed
 	if !ok || state.size != size || len(state.have) == 0 || time.Since(state.at) > streamLifetime {
 		return nil
 	}
-	if st, err := os.Stat(path); err != nil || st.Size() != size {
+	if st, err := os.Stat(path); err != nil || st.Size() != size || !st.ModTime().Equal(state.mod) {
 		return nil
 	}
 	return &state

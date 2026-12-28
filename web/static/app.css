@@ -3503,11 +3503,14 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .player-stage.is-waiting::after {
   content: ""; position: absolute; inset-block-start: 50%; inset-inline-start: 50%;
   width: 56px; height: 56px; margin-block-start: -28px; margin-inline-start: -28px;
-  border-radius: 50%; border: 2px solid rgb(255 255 255 / .35);
+  border-radius: 50%; border: 2px solid rgb(255 255 255 / .55);
   border-block-start-color: #fff; animation: video-wait-spin .9s linear infinite;
-  /* A dark disc under the arc: over a bright frame a white ring on its own is
-     almost invisible, and this is the one state that has to be seen. */
-  background: rgb(0 0 0 / .35);
+  /* Three things hold this over any frame, because it is the only sign that a
+     frozen picture is working: a dark disc so the arc reads on white and on a
+     bright frame, a track bright enough to read on black, and a shadow so the
+     disc itself has an edge on a dark one. */
+  background: rgb(0 0 0 / .45);
+  box-shadow: 0 2px 14px rgb(0 0 0 / .55);
   pointer-events: none;
 }
 .player-stage.is-waiting { position: relative; }

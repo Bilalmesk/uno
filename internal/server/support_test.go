@@ -205,26 +205,31 @@ func TestSupportReportKeepsOnlyTheLatestCall(t *testing.T) {
 	mgr := tg.New(dir, cfg, st, hub)
 	api := New(cfg, dir, st, mgr, hub, nil).Handler()
 
+	read := func() supportReport {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/support-report", nil))
+		var out supportReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
 	generation := mgr.SupportCallsGeneration()
 	mgr.RecordCallSupport(generation, diag.CallSnapshot{Connections: 2, TurnOffered: 1, Stage: "open_transport"})
 	mgr.RecordCallSupport(generation, diag.CallSnapshot{Connections: 1, TurnUsable: 1, RelayAvailable: true, ICE: "completed", Stage: "connected"})
 
-	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/support-report", nil))
-	var out supportReport
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.Calls.Connections != 1 || out.Calls.TurnOffered != 0 || !out.Calls.RelayAvailable || out.Calls.Stage != "connected" {
-		t.Fatalf("calls = %+v, want only the latest call", out.Calls)
+	if got := read().Calls; got.Connections != 1 || got.TurnOffered != 0 || !got.RelayAvailable || got.Stage != "connected" {
+		t.Fatalf("calls = %+v, want only the latest call", got)
 	}
 
-	// A new authorization starts from nothing, and a late completion from the
-	// old one records nothing at all.
-	old := generation
-	mgr.RecordSupport(old, diag.SupportUpload, "", 0, 0, nil)
-	mgr.RecordCallSupport(old, diag.CallSnapshot{Connections: 4})
-	if out.Calls.Connections != 1 {
-		t.Fatalf("a late completion changed the current summary: %+v", out.Calls)
+	// Read back after a later record rather than asserting on a response taken
+	// before it: the earlier version of this test could not fail. The
+	// generation guard itself is exercised in internal/diag, where a generation
+	// can be made genuinely old.
+	mgr.RecordCallSupport(generation, diag.CallSnapshot{Connections: 3, Stage: "start_transport"})
+	if got := read().Calls; got.Connections != 3 || got.Stage != "start_transport" {
+		t.Fatalf("calls = %+v, want the record that came last", got)
 	}
 }

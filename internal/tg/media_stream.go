@@ -40,6 +40,11 @@ const streamCeiling = 4
 // being read is bounded by the reader, not by this.
 const streamLifetime = 30 * time.Minute
 
+// streamTries is how many times one wait starts a fetch again before it gives
+// up and tells the reader. A link that fails once is not a file that cannot be
+// fetched.
+const streamTries = 3
+
 // errStreamClosed is a read that was waiting when the stream was let go.
 var errStreamClosed = errors.New("this media is no longer being fetched")
 
@@ -164,14 +169,6 @@ func (s *MediaStream) Close() {
 	}
 }
 
-// stateLocked is the state a reader must not read past.
-func (s *MediaStream) stateLocked() error {
-	if s.closed {
-		return errStreamClosed
-	}
-	return s.err
-}
-
 // ensure waits until [off, off+want) is here, asking for whatever is missing.
 // It is the one place a fetch is started, so the background pass and a reader
 // cannot fetch the same part twice.
@@ -180,18 +177,33 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 	if end > s.size {
 		end = s.size
 	}
+	tries := 0
 	for {
 		s.mu.Lock()
-		if err := s.stateLocked(); err != nil {
+		if s.closed {
 			s.mu.Unlock()
-			return err
+			return errStreamClosed
 		}
 		lo, hi, missing := s.missingLocked(off, end)
 		if !missing {
 			s.mu.Unlock()
 			return nil
 		}
-		s.startFetchLocked(lo, hi)
+		// A run that has to be started is an attempt, and a run already being
+		// fetched is only waited on. A fetch that failed is retried rather than
+		// kept as a verdict on the file: the bytes already here stay readable,
+		// and the next request starts again instead of joining a dead fetch.
+		if s.startFetchLocked(lo, hi) {
+			tries++
+		}
+		lastErr := s.err
+		if tries > streamTries {
+			s.mu.Unlock()
+			if lastErr == nil {
+				lastErr = errors.New("this media could not be fetched")
+			}
+			return lastErr
+		}
 		changed := s.changed
 		s.mu.Unlock()
 		select {
@@ -228,7 +240,8 @@ func (s *MediaStream) missingLocked(off, end int64) (lo, hi int64, missing bool)
 
 // startFetchLocked asks for the parts [lo, hi] and returns at once. A part
 // already being fetched is left to that fetch.
-func (s *MediaStream) startFetchLocked(lo, hi int64) {
+func (s *MediaStream) startFetchLocked(lo, hi int64) bool {
+	started := false
 	run := -1
 	for i := lo; i <= hi; i++ {
 		if i < 0 || int(i) >= len(s.inflight) {
@@ -237,6 +250,7 @@ func (s *MediaStream) startFetchLocked(lo, hi int64) {
 		if s.have[i] || s.inflight[i] {
 			if run >= 0 {
 				s.spawnLocked(run, int(i))
+				started = true
 				run = -1
 			}
 			continue
@@ -248,7 +262,9 @@ func (s *MediaStream) startFetchLocked(lo, hi int64) {
 	}
 	if run >= 0 {
 		s.spawnLocked(run, int(hi)+1)
+		started = true
 	}
+	return started
 }
 
 // spawnLocked starts one fetch for the parts [from, to).
@@ -294,7 +310,16 @@ func (s *MediaStream) transfer(begin, finish int64) error {
 // reader that needs something ahead of the front asks for it itself, so this
 // pass is only ever the cheap direction.
 func (s *MediaStream) run() {
-	defer s.release()
+	defer func() {
+		s.release()
+		// A fetch that stopped with the file not whole - a link that kept
+		// failing, or the lifetime running out - is dropped from the map, so
+		// the next press of play starts a fresh fetch instead of joining a dead
+		// one. The bytes that are here stay readable either way.
+		if !s.Complete() && s.retire != nil {
+			s.retire(s)
+		}
+	}()
 	parts := len(s.have)
 	if parts > 1 {
 		if err := s.ensure(s.ctx, int64(parts-1)*streamPart, streamPart); err != nil {
@@ -440,16 +465,25 @@ func (w *streamWriter) WriteAt(p []byte, off int64) (int, error) {
 	if int64(len(p)) != want {
 		return 0, io.ErrShortWrite
 	}
-	n, err := s.file.WriteAt(p, off)
-	if n > 0 {
-		s.mark(off, int64(n))
+	// The handle is read under the same lock that closes it: a write that took
+	// the pointer outside the lock would be a data race with Close and whole.
+	s.mu.Lock()
+	file, closed := s.file, s.closed
+	s.mu.Unlock()
+	if closed || file == nil {
+		return 0, errStreamClosed
 	}
+	n, err := file.WriteAt(p, off)
 	if err != nil {
 		return n, err
 	}
 	if int64(n) != want {
+		// A part is landed when its bytes are here, and only then. The file is
+		// opened at its full length, so a part marked on a short write is a
+		// video of zeros that plays and reports success.
 		return n, io.ErrShortWrite
 	}
+	s.mark(off, want)
 	return n, nil
 }
 

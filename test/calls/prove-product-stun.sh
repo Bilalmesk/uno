@@ -202,8 +202,8 @@ def mutate(text, pattern, replacement, what):
 
 text = mutate(
     relay.read_text(),
-    r'if !ok \|\| !w\.Turn \|\| w\.Port <= 0[^\n{]*\{',
-    'if !ok || w.Port <= 0 {',
+    r'if !ok \|\| !usableRelay\(w\) \{',
+    'if !ok {',
     'turn filter condition in relay.go',
 )
 text = mutate(

@@ -65,8 +65,13 @@ type Server struct {
 	// all of it" and "recovered part of it" are three different things to tell
 	// the reader, and the route's answer to each is a contract.
 	historyReload func(context.Context, string) (tg.ChannelRecovery, error)
-	joinReq       joinRequestManager
-	peerActions   peerActionManager
+	// search answers the local cache search. A field rather than a call on st so
+	// the route's status contract can be driven by a fake: a store read that
+	// fails is the server's own problem and must not be reported as a bad query,
+	// and that mapping is the part that goes wrong quietly.
+	search      func(query, peerKey string, limit int) ([]store.SearchHit, error)
+	joinReq     joinRequestManager
+	peerActions peerActionManager
 	// protection answers whether a message may leave the app. A field rather
 	// than a direct call on mgr so the route's fail-closed behaviour can be
 	// driven by a fake: an answer that could not be obtained must withhold, and
@@ -110,7 +115,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, mediaStreams: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, search: st.SearchPeer, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, mediaStreams: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -277,6 +282,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+// errCacheSearchFailed is what the page is told when the local store could not
+// be read. It is deliberately not the store's error: that one is logged, and
+// this one is the whole of what leaves the process.
+var errCacheSearchFailed = errors.New("the local search could not answer")
 
 func fail(w http.ResponseWriter, status int, err error) {
 	// A rate limit carries its own wait, so the interface can count down and
@@ -2191,9 +2201,23 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"hits": []store.SearchHit{}})
 		return
 	}
-	hits, err := s.st.SearchPeer(q, r.URL.Query().Get("peer"), 40)
+	search := s.search
+	if search == nil {
+		search = s.st.SearchPeer
+	}
+	hits, err := search(q, r.URL.Query().Get("peer"), 40)
 	if err != nil {
-		fail(w, http.StatusBadRequest, err)
+		// Reading the local store failing is this server's own problem, not a
+		// malformed request. Answering 400 said the query was wrong, which is
+		// what stopped the page telling a retry from a bad search - and it left
+		// the failure unrecorded, since only a server fault goes to diag.
+		//
+		// The sentence that leaves the process is fixed, and the store's own
+		// error stays in diag: a store error can name a table, a column or a
+		// path, and the page shows nothing of it anyway, so sending it would be
+		// an internal detail leaving for a fault the reader cannot act on.
+		diag.LogError("uno: could not search the local store", err)
+		fail(w, http.StatusInternalServerError, errCacheSearchFailed)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hits": hits})

@@ -483,7 +483,7 @@ const AR = {
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
   'Search results': 'نتائج البحث',
   'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
-  'Could not search cached messages. Try again.': 'تعذّر البحث في الرسائل المحفوظة. حاول مجددًا.',
+  'The local search could not answer.': 'تعذّر على البحث المحلي الإجابة.',
   'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
   'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
@@ -16490,7 +16490,7 @@ function renderSearchResults() {
     return;
   }
   if (view.phase === 'failed') {
-    status('Could not search cached messages. Try again.');
+    status('The local search could not answer.');
     return;
   }
   if (!view.hits.length) {
@@ -16562,22 +16562,31 @@ async function runSearch(view) {
   if (!searchSnapshotCurrent(view) || !view.query.trim() || !view.account) return;
   const params = new URLSearchParams({ q: view.query });
   if (view.peer) params.set('peer', view.peer);
-  try {
-    const data = await api('/api/search?' + params);
-    if (!searchSnapshotCurrent(view)) return;
-    if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
-      view.phase = 'failed';
-    } else {
-      const hits = data.hits || [];
-      view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
-        /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
-        Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
-      view.full = hits.length >= 40;
-      view.phase = 'ready';
+  // A local store read that fails is the app's own fault and the core answers
+  // it as one - 500, with the reason in diag. It is worth one more ask, because
+  // a store busy for a moment answers the second time; a 4xx is the question
+  // being wrong, and asking it again would only be wrong twice. After the
+  // retry the panel says where it stands in a quiet line, with no toast: the
+  // reader can do nothing about the store, and the failure happened here.
+  let data = null;
+  for (let attempt = 0; attempt < 2 && !data; attempt++) {
+    try {
+      data = await api('/api/search?' + params);
+    } catch (err) {
+      if (!searchSnapshotCurrent(view)) return;
+      if (err && typeof err.status === 'number' && err.status >= 400 && err.status < 500) break;
     }
-  } catch {
-    if (!searchSnapshotCurrent(view)) return;
+  }
+  if (!searchSnapshotCurrent(view)) return;
+  if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
     view.phase = 'failed';
+  } else {
+    const hits = data.hits || [];
+    view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
+      /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
+      Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
+    view.full = hits.length >= 40;
+    view.phase = 'ready';
   }
   renderSearchResults();
 }

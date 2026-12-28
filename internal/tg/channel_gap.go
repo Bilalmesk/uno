@@ -216,8 +216,11 @@ func (m *Manager) ReloadHistory(ctx context.Context, peerKey string) (ChannelRec
 			job.before = before
 		}
 		gaps.requestChannel(job.gap)
-		log.Printf("uno: reload could not recover channel=%d local_pts=%d remote_pts=%d top=%d fetched=%d: %v",
-			gap.ChannelID, gap.LocalPts, gap.RemotePts, gap.TopMessage, fetched, err)
+		// The category, not the raw error: it can echo a peer or a message back,
+		// and the scan refuses it for that reason.
+		code := HistoryFailureCategory(ctx, err)
+		log.Printf("uno: reload could not recover channel=%d local_pts=%d remote_pts=%d top=%d fetched=%d: %s",
+			gap.ChannelID, gap.LocalPts, gap.RemotePts, gap.TopMessage, fetched, code)
 		return rec, err
 	}
 	if !reached {

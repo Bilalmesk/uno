@@ -173,3 +173,11 @@ func TestACancelledReadStopsAtOnce(t *testing.T) {
 		t.Fatalf("%d fetches started for a reader that had gone", inflight)
 	}
 }
+
+// partHere reports whether one part is marked as here.
+func partHere(s *MediaStream, off int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := int(off / streamPart)
+	return i >= 0 && i < len(s.have) && s.have[i]
+}

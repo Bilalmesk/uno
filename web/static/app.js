@@ -12019,21 +12019,23 @@ const MESSAGE_PAGE = 50;
 // is computed once per window, not once per row or per dialog.
 // A topic's read floor is Telegram's own: the topic object carries the id this
 // account has read it to, so the line is drawn from a marker rather than from a
-// count. Zero means the list did not say - a topic view then draws no line,
-// because a divider on the wrong message is worse than none.
+// count. Zero is a real floor - a topic nobody has read is read to 0 - so it is
+// a number and not a stand-in for "unknown". Only a row that stated nothing
+// gives null, and a topic view with no floor draws no line, because a divider on
+// the wrong message is worse than none.
 function topicFloor() {
-  if (state.topicPeer !== state.active || state.topic <= 0) return 0;
+  if (state.topicPeer !== state.active || state.topic <= 0) return null;
   const list = state.topicList?.peer === state.active ? state.topicList.list : null;
   const row = Array.isArray(list) ? list.find((topic) => topic?.id === state.topic) : null;
-  const floor = Number(row?.read_inbox);
-  return Number.isSafeInteger(floor) && floor > 0 ? floor : 0;
+  const floor = row?.read_inbox;
+  return typeof floor === 'number' && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
 }
 
 function hasUnreadBoundary() {
   if (!state.active) return false;
   // A topic's line comes from the topic's own floor, which the chat's marker
   // cannot answer for: a read done in another topic says nothing about this one.
-  if (state.topicPeer === state.active && state.topic > 0) return topicFloor() > 0;
+  if (state.topicPeer === state.active && state.topic > 0) return topicFloor() !== null;
   if (!state.readInboxKnown) return false;
   const dialog = state.dialogs.find(d => d.peer.key === state.active)?.dialog;
   if ((dialog?.unread || 0) > 0) return true;
@@ -12067,7 +12069,7 @@ function unreadBoundary(m, ctx) {
   // never called unread, or hide it behind a read done in another topic.
   if (state.topicPeer === m.peer_key && state.topic > 0) {
     const floor = ctx.topicFloor;
-    if (!floor) return false;
+    if (floor === null) return false;
     return telegramCursor(m.msg_id) > floor &&
       !(peerOf(m.peer_key)?.self === true || m.peer_key === savedMessagesKey());
   }

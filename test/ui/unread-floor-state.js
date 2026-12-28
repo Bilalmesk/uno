@@ -39,6 +39,23 @@ const run = new Function('assert', `
   applyHistory(key,reply,[]);
   assert.equal(state.readInboxKnown,false,'missing dialog default zero is unknown');
   assert.equal(boundary(outgoing),false,'unknown cannot draw the divider');
+
+  // A topic's floor is the topic object's own. Zero is a real floor - a topic
+  // nobody has read is read to 0 - so the line belongs above the first message;
+  // a row that stated nothing gives no line at all, and the two must not be
+  // conflated.
+  state.topicPeer = key; state.topic = 7; state.topicList = {peer:key, load:1, asked:true, error:'',
+    list:[{id:7, read_inbox:0}]};
+  const first = {peer_key:key, msg_id:9, out:false};
+  assert.equal(boundary(first), true, 'a zero floor draws the line above the first message');
+  const read = {peer_key:key, msg_id:9, out:false};
+  state.topicList.list = [{id:7, read_inbox:9}];
+  assert.equal(boundary(read), false, 'a message at the floor is already read');
+  state.topicList.list = [{id:7, read_inbox:null}];
+  assert.equal(boundary(first), false, 'an unstated floor draws nothing');
+  state.topicList.list = [{id:7}];
+  assert.equal(boundary(first), false, 'a row with no field draws nothing');
+  state.topicPeer = ''; state.topic = 0; state.topicList = null;
   assert.equal(paints,0,'identical unknown snapshot needs no redraw');
   applyHistory(key,{...reply,read_inbox_known:true},[]);
   assert.equal(state.readInboxKnown,true,'confirmed zero is known');

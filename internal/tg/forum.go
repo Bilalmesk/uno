@@ -44,10 +44,13 @@ type Topic struct {
 	// ReadInbox is the id this account has read this topic to, as Telegram
 	// states it on the topic itself. It is the only read floor a topic has: the
 	// chat's marker belongs to the whole forum, so a divider drawn from that
-	// points at a message this topic never called unread. Zero means Telegram
-	// did not say, and a view with no floor draws no line rather than a guessed
-	// one.
-	ReadInbox int `json:"read_inbox,omitempty"`
+	// points at a message this topic never called unread.
+	//
+	// It is a pointer so that "read to zero" and "Telegram did not say" stay
+	// different answers: a topic nobody has read is read to 0, and that is a
+	// real floor the page draws a line from, while a row that never stated one
+	// is null and the page draws nothing rather than guessing.
+	ReadInbox *int `json:"read_inbox"`
 }
 
 // TopicList is a forum's topics, as far as this call could read them.
@@ -212,6 +215,17 @@ type topicCursor struct {
 // order that date belongs to the topic's last message, and a message the answer
 // did not carry for this same chat is not proof - so there is no cursor rather
 // than an invented one.
+// topicFloor is the read marker Telegram stated, or nil when it stated nothing
+// usable. A negative value is not a position in a chat, so it is treated the
+// same as a row that said nothing.
+func topicFloor(read int) *int {
+	if read < 0 || read > 1<<31-1 {
+		return nil
+	}
+	floor := read
+	return &floor
+}
+
 func topicRows(result *tg.MessagesForumTopics, key string, seen, deleted map[int]bool) (topics []Topic, next topicCursor, moved bool) {
 	topics = make([]Topic, 0, len(result.Topics))
 	byID := topicMessages(result.Messages)
@@ -222,6 +236,14 @@ func topicRows(result *tg.MessagesForumTopics, key string, seen, deleted map[int
 			continue
 		}
 		if peerKey, ok := PeerKey(row.Peer); !ok || peerKey != key {
+			continue
+		}
+		// A reduced row states only its identity, title and icon: its peer, top
+		// message, read floor and counts are not information Telegram gave, so a
+		// row that is Short is not admitted at all rather than admitted with
+		// zeroes that would read as a topic nobody has read, or worse, advance
+		// the list's cursor and its completeness claim.
+		if row.Short {
 			continue
 		}
 		// The cursor follows the last row of the page, which is the oldest in
@@ -238,7 +260,7 @@ func topicRows(result *tg.MessagesForumTopics, key string, seen, deleted map[int
 			Pinned:     row.Pinned,
 			Unread:     row.UnreadCount,
 			TopMessage: row.TopMessage,
-			ReadInbox:  row.ReadInboxMaxID,
+			ReadInbox:  topicFloor(row.ReadInboxMaxID),
 		})
 	}
 	if last == nil || last.TopMessage <= 0 {

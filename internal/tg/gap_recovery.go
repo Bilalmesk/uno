@@ -150,7 +150,21 @@ func (g *gapRecovery) clearChannel(job channelGapJob) {
 	delete(g.channels, job.gap.ChannelID)
 }
 
+// requeueWithProgress puts a job that was taken out of the queue back, with the
+// ground its walk covered. It exists so the two calls cannot be written in the
+// wrong order: a job put back without its cursor starts again at the top message
+// and re-fetches up to a budget of messages it already has, which looks like a
+// recovery and is not one.
+func (g *gapRecovery) requeueWithProgress(job channelGapJob, before int) {
+	g.requestChannel(job.gap)
+	if before > 0 {
+		g.keepProgress(job, before)
+	}
+}
+
 // keepProgress records where a walk stopped so the next pass resumes there.
+// A job that was taken out of the queue is not helped by this alone: put it back
+// with requeueWithProgress, which is the only way a removed job returns.
 func (g *gapRecovery) keepProgress(job channelGapJob, before int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

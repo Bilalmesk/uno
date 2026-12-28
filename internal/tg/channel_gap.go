@@ -110,6 +110,13 @@ func (m *Manager) recoverChannelGaps(ctx context.Context, gaps *gapRecovery, job
 // walk got back to known ground, which is what separates a recovery from a
 // partial one; nextBefore is where a walk that stopped should resume.
 func (m *Manager) recoverChannelGap(ctx context.Context, job channelGapJob) (fetched int, reached bool, nextBefore int, err error) {
+	// Serialized here rather than at the call sites, so both callers pass
+	// through it: the gap worker and a reload the reader asked for can walk the
+	// same channel at the same time otherwise. It is one lock for every channel,
+	// which is coarse on purpose - two walks at once would double the requests
+	// to Telegram for the same messages.
+	m.channelRecoveryMu.Lock()
+	defer m.channelRecoveryMu.Unlock()
 	gap := job.gap
 	peerKey, ok := PeerKey(&tg.PeerChannel{ChannelID: gap.ChannelID})
 	if !ok {
@@ -200,8 +207,6 @@ func (m *Manager) ReloadHistory(ctx context.Context, peerKey string) (ChannelRec
 		return ChannelRecovery{}, nil
 	}
 	gap := job.gap
-	m.channelRecoveryMu.Lock()
-	defer m.channelRecoveryMu.Unlock()
 	fetched, reached, before, err := m.recoverChannelGap(ctx, job)
 	rec := ChannelRecovery{
 		Ran:       true,
@@ -212,10 +217,7 @@ func (m *Manager) ReloadHistory(ctx context.Context, peerKey string) (ChannelRec
 	if err != nil {
 		// The pass did not finish, so the gap goes back in the queue with the
 		// ground it did cover: the next one carries on from there.
-		if before > 0 {
-			job.before = before
-		}
-		gaps.requestChannel(job.gap)
+		gaps.requeueWithProgress(job, before)
 		// The category, not the raw error: it can echo a peer or a message back,
 		// and the scan refuses it for that reason.
 		code := HistoryFailureCategory(ctx, err)
@@ -227,10 +229,7 @@ func (m *Manager) ReloadHistory(ctx context.Context, peerKey string) (ChannelRec
 		// The walk stopped at the budget with ground still to cover, so the gap
 		// goes back in the queue carrying the cursor it stopped at: the next
 		// pass continues from there instead of from the top message.
-		gaps.requestChannel(job.gap)
-		if before > 0 {
-			gaps.keepProgress(job, before)
-		}
+		gaps.requeueWithProgress(job, before)
 	}
 	log.Printf("uno: reload recovered channel=%d local_pts=%d remote_pts=%d pts_lost=%d top=%d fetched=%d reached=%t",
 		gap.ChannelID, gap.LocalPts, gap.RemotePts, rec.PtsBehind, gap.TopMessage, fetched, reached)

@@ -320,8 +320,9 @@ type Manager struct {
 	// needs it: a channel gap still queued is one a reader can ask for now
 	// instead of waiting for the next pass.
 	gaps *gapRecovery
-	// channelRecoveryMu serializes per-channel refetches, because the gap
-	// worker and a reload request can reach the same channel at once.
+	// channelRecoveryMu serializes the channel refetches themselves, taken inside
+	// recoverChannelGap so both callers pass through it: the gap worker and a
+	// reload the reader asked for. One lock for every channel, coarse on purpose.
 	channelRecoveryMu  sync.Mutex
 	client             *telegram.Client
 	sessionsConnection *sessionConnection

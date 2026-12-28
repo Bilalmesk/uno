@@ -1082,6 +1082,49 @@ function pickLang() {
 }
 let LANG = pickLang();
 function t(en) { return LANG === 'ar' && AR[en] ? AR[en] : en; }
+
+// Arabic counts four ways: one, two, a few (3 to 10), and the singular again
+// from 11 up. A sentence with a number in it needs the form that matches the
+// number - "3 رسالة" reads as a mistake to anyone who speaks it - so a count-bearing
+// string carries its forms here and tn() picks one.
+//
+// It is a second table rather than a shape inside AR because AR maps a key to a
+// sentence and t() hands that sentence straight to the page: a key whose value
+// was an object would reach a label as [object Object]. The plain AR entry stays
+// as the fallback for a language with no forms, and as the entry the Arabic
+// coverage check reads.
+const AR_PLURAL = {
+  'Recovered {n} messages.': [
+    'تم استرجاع رسالة واحدة.',
+    'تم استرجاع رسالتين.',
+    'تم استرجاع {n} رسائل.',
+    'تم استرجاع {n} رسالة.',
+  ],
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': [
+    'تم استرجاع رسالة واحدة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع رسالتين حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسائل حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+  ],
+};
+
+// arabicPluralForm is the index into those four: one, two, a few, the rest.
+function arabicPluralForm(n) {
+  const count = Math.abs(Math.trunc(Number(n) || 0));
+  if (count === 1) return 0;
+  if (count === 2) return 1;
+  if (count >= 3 && count <= 10) return 2;
+  return 3;
+}
+
+// tn is t() for a sentence with a count in it. The count is substituted into
+// whichever form is chosen; a form that names the number itself (one, two) has
+// no {n} and the substitution is a no-op.
+function tn(en, n) {
+  const count = Math.max(0, Math.trunc(Number(n) || 0));
+  const forms = LANG === 'ar' ? AR_PLURAL[en] : null;
+  return (forms ? forms[arabicPluralForm(count)] : t(en)).replace('{n}', count);
+}
 function dateLocale() { return MONTH_LOCALE[LANG]; }
 
 // applyLocale translates what is already in the document and sets the
@@ -13279,14 +13322,14 @@ async function reloadHistoryThen(peer, view) {
   }
   if (result?.ran && result.recovered > 0) {
     if (result.reached) {
-      toast(t('Recovered {n} messages.').replace('{n}', result.recovered));
+      toast(tn('Recovered {n} messages.', result.recovered));
     } else {
       // The walk stopped before it reached what this machine already had. The
       // pts it is behind by is not a number to show: updates are not messages,
       // and "12,000 updates behind" reads as twelve thousand missing messages,
       // which is neither true nor calming. Say the plain thing instead.
-      toast(t('Recovered {n} messages so far; the rest of this chat’s history is still loading.')
-        .replace('{n}', result.recovered), true);
+      toast(tn('Recovered {n} messages so far; the rest of this chat’s history is still loading.',
+        result.recovered), true);
     }
   }
   if (view) {

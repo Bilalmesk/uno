@@ -12,8 +12,9 @@ upstream tests are retained; product-path tests live in internal/tg.
 Changes from that tag:
 - Calls are relay-only. relayServers returns only the phoneConnectionWebrtc
   entries flagged turn, the gatherer is pinned to ICETransportPolicyRelay, and
-  Conn.sendCandidate drops anything that is not a relay candidate, so no host or
-  server-reflexive address is ever sent to the peer. The hardcoded Google STUN
+  Conn.sendCandidate drops non-relay candidates and clears the related endpoint
+  (RFC 8839 §5.1: address-family wildcard and port 9) on the serialized copy.
+  The actual relay transport and gathered candidate are untouched. The hardcoded Google STUN
   URLs are gone with the rest of the STUN list: a STUN server has nothing to
   discover once there is no server-reflexive candidate.
 - Options.DisablePublicSTUN is removed. It existed to switch a fallback off; with
@@ -36,5 +37,5 @@ Changes from that tag:
 
 Do not update this copy silently when updating gotd. Review upstream changes,
 rerun the isolated product-path proof and migrate back to upstream when the
-option becomes available there. Relay-only means the other participant never
-learns the local address; Telegram's relay still sees both ends of the call.
+option becomes available there. Relay-only routing and related-endpoint
+redaction are distinct checks; the relay still sees both ends of the call.

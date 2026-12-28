@@ -237,14 +237,16 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 		// The parts this reader is waiting on are marked as waited on for as
 		// long as it waits, so a fetch for a position somebody left - the
 		// middle of a scrub - can be stopped instead of running on.
-		for i := lo; i <= hi && i < int64(len(s.waiting)); i++ {
-			s.waiting[i]++
-		}
+		s.holdWaitLocked(lo, hi)
 		if s.startFetchLocked(lo, hi) {
 			tries++
 		}
 		lastErr := s.err
 		if tries >= streamTries {
+			// The wait this reader held is released before it leaves: a waiter
+			// left behind is a part that looks watched for ever, and the fetch
+			// on it can then never be swept - the thing this change is for.
+			s.releaseWaitLocked(lo, hi)
 			s.mu.Unlock()
 			if lastErr == nil {
 				lastErr = errors.New("this media could not be fetched")
@@ -262,14 +264,28 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 		case <-changed:
 		}
 		s.mu.Lock()
-		for i := lo; i <= hi && i < int64(len(s.waiting)); i++ {
-			if s.waiting[i] > 0 {
-				s.waiting[i]--
-			}
-		}
+		s.releaseWaitLocked(lo, hi)
 		s.mu.Unlock()
 		if waited != nil {
 			return waited
+		}
+	}
+}
+
+// holdWaitLocked marks the parts this reader is waiting on, and
+// releaseWaitLocked gives them back. Every hold is released on every way out of
+// the wait, including the one where the retry cap is reached: a waiter that is
+// never released is a part that looks watched for ever.
+func (s *MediaStream) holdWaitLocked(lo, hi int64) {
+	for i := lo; i <= hi && i < int64(len(s.waiting)); i++ {
+		s.waiting[i]++
+	}
+}
+
+func (s *MediaStream) releaseWaitLocked(lo, hi int64) {
+	for i := lo; i <= hi && i < int64(len(s.waiting)); i++ {
+		if s.waiting[i] > 0 {
+			s.waiting[i]--
 		}
 	}
 }

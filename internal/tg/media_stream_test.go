@@ -343,3 +343,39 @@ func TestSweepingKeepsEveryRunThatSomebodyWaitsOn(t *testing.T) {
 		})
 	}
 }
+
+// The wait a reader holds is released on every way out, including the one where
+// the retry cap is reached. A waiter left behind is a part that looks watched
+// for ever, and the fetch on it can never be swept - which is the defect this
+// change exists to fix, arriving through the retry path.
+func TestACappedRetryReleasesTheWait(t *testing.T) {
+	s := newTestStream(t, 2*streamPart)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.ReadAt(ctx, make([]byte, 16), 0); err == nil {
+		t.Fatal("a read of bytes no fetch could bring succeeded")
+	}
+	s.mu.Lock()
+	waits := append([]int(nil), s.waiting...)
+	s.mu.Unlock()
+	for i, w := range waits {
+		if w != 0 {
+			t.Fatalf("part %d still has %d waiters after the reader gave up", i, w)
+		}
+	}
+	// And the fetches that failed are out of the books, so nothing is left
+	// looking in flight either.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		runs := len(s.runs)
+		s.mu.Unlock()
+		if runs == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d runs still in the books after every fetch failed", runs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

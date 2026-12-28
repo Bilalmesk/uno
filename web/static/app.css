@@ -3483,6 +3483,25 @@ html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px a
 .video-surface.is-preparing .player { filter: brightness(.75); }
 @keyframes video-wait-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .video-surface.is-preparing::after { animation: none; } }
+/* A wait the core can measure is not a spinner: the ring fills as the file
+   arrives, so "how long" is answered by the shape instead of by another
+   sentence. The same ring sits over the player's poster, which stays until the
+   first frame does. */
+.video-surface.is-preparing.is-measured::after,
+.player-stage.is-buffering::after {
+  content: ""; position: absolute; inset-block-start: 50%; inset-inline-start: 50%;
+  width: 40px; height: 40px; margin-block-start: -20px; margin-inline-start: -20px;
+  border: 0; border-radius: 50%; pointer-events: none; animation: none;
+  background: conic-gradient(#fff calc(var(--wait-progress, 0) * 1%), rgb(255 255 255 / .3) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 66%, #000 68%);
+  mask: radial-gradient(closest-side, transparent 66%, #000 68%);
+}
+.player-stage.is-buffering { position: relative; }
+/* The player's ring is bigger than the card's: it is the only thing on a
+   full-screen picture, and a 40px ring read as a speck at that size. */
+.player-stage.is-buffering::after {
+  width: 56px; height: 56px; margin-block-start: -28px; margin-inline-start: -28px;
+}
 /* A wait is a shape, not a sentence: a dim bar where the answer will be, and
    nothing moving. There is no sweep because it was measured: about 18ms of style
    recalc per 60-frame scroll on the media fixture with two dozen of them in

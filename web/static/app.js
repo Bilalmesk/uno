@@ -8425,6 +8425,12 @@ function paintVideoWait(intent, ui = videoSurface(intent)) {
   // The card carries the wait as a state, so the stylesheet can draw it: a ring
   // on the badge and a dimmed poster say "working" without a sentence.
   ui.classList.toggle('is-preparing', waiting);
+  // A wait the core can measure is drawn as a ring that fills rather than one
+  // that turns: the same shape, and the answer to "how long" is in the shape.
+  const measured = waiting && Number.isFinite(intent.progress) && intent.progress > 0;
+  ui.classList.toggle('is-measured', measured);
+  if (measured) ui.style.setProperty('--wait-progress', String(intent.progress));
+  else ui.style.removeProperty('--wait-progress');
   if (waiting) ui.setAttribute('aria-busy', 'true');
   else ui.removeAttribute('aria-busy');
   if (waiting) btn?.setAttribute('aria-disabled', 'true');
@@ -8654,6 +8660,9 @@ const PLAYER_HIDE_MS = 2600;
 
 const playerView = {
   opener: null, intent: null, hideTimer: 0, lastVolume: 1, dragging: false, painted: '',
+  // How much of the file has arrived, as a percentage the core reported. It is
+  // painted only while the picture is not here yet.
+  progress: 0,
 };
 
 const PLAYER_ICONS = {
@@ -8971,6 +8980,8 @@ function closeVideoPlayer() {
   playerView.intent = null;
   playerView.opener = null;
   playerView.painted = '';
+  playerView.progress = 0;
+  paintPlayerProgress();
   video.pause();
   video.removeAttribute('src');
   video.load();
@@ -9107,6 +9118,40 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
     // transport exactly as they are, with nothing said about it.
     if (document.hasFocus()) video.play().catch(() => {});
   }).catch(() => { if (live()) playerFail(t('Video could not be played. Try again.')); });
+}
+
+// paintPlayerProgress draws how much of the file has arrived over the poster,
+// which stays until the first frame does. It is a shape and never a sentence,
+// for the same reason the card's wait is.
+function paintPlayerProgress() {
+  const stage = playerNode('player-stage');
+  const video = playerNode('player-video');
+  if (!stage) return;
+  const ready = !!video && video.readyState >= 2;
+  const percent = playerView.progress;
+  const show = !ready && Number.isFinite(percent) && percent > 0 && percent < 100;
+  stage.classList.toggle('is-buffering', show);
+  if (show) stage.style.setProperty('--wait-progress', String(percent));
+  else stage.style.removeProperty('--wait-progress');
+}
+
+// applyMediaProgress is the core saying how much of one file is here. It is
+// only ever about the card or the player that is waiting for that exact media:
+// a report for a video nobody is watching changes nothing on screen.
+function applyMediaProgress(p) {
+  if (!p || !(p.total > 0)) return;
+  const percent = Math.max(0, Math.min(100, Math.round((p.present / p.total) * 100)));
+  const waiting = videoIntent;
+  if (waiting && waiting.peer === p.peer && String(waiting.id) === String(p.id)) {
+    waiting.progress = percent;
+    paintVideoWait(waiting);
+  }
+  const dialog = playerNode('player');
+  const shown = playerView.intent;
+  if (dialog && dialog.open && shown && shown.peer === p.peer && String(shown.id) === String(p.id)) {
+    playerView.progress = percent;
+    paintPlayerProgress();
+  }
 }
 
 // A sleep timer: minutes, then the player stops itself. It is cleared when the
@@ -9298,6 +9343,10 @@ function bindVideoPlayer() {
   video.addEventListener('loadeddata', () => {
     if (!dialog.open) return;
     playerNode('player-poster').hidden = true;
+    // The picture is here, so the number goes: a percentage over a playing
+    // video is a thing to read instead of a thing to watch.
+    playerView.progress = 0;
+    paintPlayerProgress();
   });
   video.addEventListener('loadedmetadata', () => { if (dialog.open) playerApplyPlace(video); });
   video.addEventListener('play', () => { playerView.played = true; });
@@ -18943,6 +18992,9 @@ function handleEvent(name, payload) {
       break;
     case 'download':
       applyDownloadEvent(payload);
+      break;
+    case 'media_progress':
+      applyMediaProgress(payload);
       break;
     case 'folders': {
       const session = state.status?.self?.id;

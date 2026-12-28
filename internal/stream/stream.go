@@ -22,6 +22,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -51,6 +53,7 @@ type Server struct {
 	tokens   map[string]token
 	byID     map[string]string
 	fixtures map[string]fixture
+	growing  map[string]Growing
 
 	srv *http.Server
 }
@@ -58,6 +61,16 @@ type Server struct {
 type fixture struct {
 	path string
 	mime string
+}
+
+// Growing is one media item that is still arriving: its length is known and its
+// bytes are not all here yet. ReadAt answers the bytes it is asked for, waiting
+// for the ones that have not landed, so a player handed this address reads the
+// file as it arrives instead of waiting for the last byte.
+type Growing struct {
+	Size   int64
+	Mime   string
+	ReadAt func(ctx context.Context, p []byte, off int64) (int, error)
 }
 
 // New starts the server on a loopback port chosen by the system.
@@ -80,6 +93,7 @@ func NewWithLease(fetch Fetcher, acquire func() func()) (*Server, error) {
 		tokens:   map[string]token{},
 		byID:     map[string]string{},
 		fixtures: map[string]fixture{},
+		growing:  map[string]Growing{},
 	}
 	s.srv = &http.Server{
 		Handler:           s,
@@ -140,6 +154,15 @@ func (s *Server) RegisterFixture(id, path, mime string) {
 	s.fixtures[id] = fixture{path: path, mime: mime}
 }
 
+// RegisterGrowing makes a media item that is still arriving answerable under a
+// minted token. It replaces any item already registered under the same id: the
+// address a page holds keeps working, and it is the newest fetch that answers.
+func (s *Server) RegisterGrowing(id string, g Growing) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.growing[id] = g
+}
+
 // ServeHTTP answers one media request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A page must not be able to reach this server through a name that resolves
@@ -164,9 +187,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.tokens[tok]
 	epoch := s.epoch
 	fix, isFixture := s.fixtures[t.id]
+	grow, isGrowing := s.growing[t.id]
 	s.mu.Unlock()
 	if !ok || t.epoch != epoch {
 		deny(w)
+		return
+	}
+	if isGrowing {
+		s.serveGrowing(w, r, grow)
 		return
 	}
 
@@ -211,6 +239,64 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+// serveGrowing answers a media item that is still arriving. The length in the
+// header is the file's real length, not the length of what has landed, so the
+// player can plan against it and ask for a range it will be given as soon as
+// those bytes are here.
+func (s *Server) serveGrowing(w http.ResponseWriter, r *http.Request, g Growing) {
+	if s.acquire != nil {
+		defer s.acquire()()
+	}
+	if g.Mime != "" {
+		w.Header().Set("Content-Type", g.Mime)
+	}
+	w.Header().Set("Accept-Ranges", "bytes")
+	// A capability URL is not something to keep in a cache on disk.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	reader := &growingReader{ctx: r.Context(), size: g.Size, readAt: g.ReadAt}
+	http.ServeContent(w, r, "", time.Time{}, reader)
+}
+
+// growingReader is a file that is being written while it is read. Its length is
+// the whole file from the first request, and a read waits for the bytes it
+// needs rather than reporting the end of what has arrived.
+type growingReader struct {
+	ctx    context.Context
+	size   int64
+	off    int64
+	readAt func(ctx context.Context, p []byte, off int64) (int, error)
+}
+
+func (r *growingReader) Seek(off int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+	case io.SeekCurrent:
+		off += r.off
+	case io.SeekEnd:
+		off += r.size
+	default:
+		return 0, errors.New("no such range")
+	}
+	if off < 0 {
+		return 0, errors.New("no such range")
+	}
+	r.off = off
+	return off, nil
+}
+
+func (r *growingReader) Read(p []byte) (int, error) {
+	if r.off >= r.size {
+		return 0, io.EOF
+	}
+	n, err := r.readAt(r.ctx, p, r.off)
+	r.off += int64(n)
+	if n == 0 && err == nil {
+		return 0, io.ErrNoProgress
+	}
+	return n, err
 }
 
 // deny answers without saying whether the token ever existed.

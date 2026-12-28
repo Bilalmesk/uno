@@ -34,6 +34,7 @@ func newTestStream(t *testing.T, size int64) *MediaStream {
 		changed:  make(chan struct{}),
 		have:     make([]bool, parts),
 		inflight: make([]bool, parts),
+		waiting:  make([]int, parts),
 		release:  func() {},
 	}
 	s.build = func(tg.InputFileLocationClass) (*downloader.Builder, error) {
@@ -180,4 +181,201 @@ func partHere(s *MediaStream, off int64) bool {
 	defer s.mu.Unlock()
 	i := int(off / streamPart)
 	return i >= 0 && i < len(s.have) && s.have[i]
+}
+
+// A fetch for a position nobody is waiting on is stopped, which is what a scrub
+// leaves behind: the person dragged past that part, and fetching it is a
+// download spent on a place on the timeline nobody is at.
+func TestAFetchNobodyWaitsOnIsStopped(t *testing.T) {
+	s := newTestStream(t, 4*streamPart)
+	stopped := make(chan struct{})
+	ctx, cancel := context.WithCancel(s.ctx)
+	go func() {
+		<-ctx.Done()
+		close(stopped)
+	}()
+	s.mu.Lock()
+	s.runs = append(s.runs, streamRun{from: 1, to: 2, cancel: cancel})
+	s.inflight[1] = true
+	// Nobody waits on part 1; somebody waits on part 3.
+	s.waiting[3] = 1
+	started := s.startFetchLocked(3, 3)
+	s.mu.Unlock()
+	if !started {
+		t.Fatal("the fetch for the part that is being waited on was not started")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the fetch for a position nobody waited on kept running")
+	}
+	s.mu.Lock()
+	stillFetching := s.inflight[1]
+	s.mu.Unlock()
+	if stillFetching {
+		t.Fatal("the abandoned part is still marked as being fetched")
+	}
+}
+
+// A fetch somebody is still waiting on is kept: two readers on two positions
+// are not a reason to stop either of them.
+func TestAFetchSomebodyWaitsOnIsKept(t *testing.T) {
+	s := newTestStream(t, 4*streamPart)
+	stopped := make(chan struct{})
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		close(stopped)
+	}()
+	s.mu.Lock()
+	s.runs = append(s.runs, streamRun{from: 1, to: 2, cancel: cancel})
+	s.inflight[1] = true
+	s.waiting[1] = 1
+	s.waiting[3] = 1
+	s.startFetchLocked(3, 3)
+	s.mu.Unlock()
+	select {
+	case <-stopped:
+		t.Fatal("a fetch somebody was waiting on was stopped")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// A run that ends is matched by its own identity, not by its range: a new run
+// for the same range may already have taken the parts, and a cleanup that
+// matched by range would remove it and leave it unsweepable.
+func TestACleanupDoesNotRemoveANewerRunForTheSameRange(t *testing.T) {
+	s := newTestStream(t, 4*streamPart)
+	s.mu.Lock()
+	s.runs = []streamRun{{id: 1, from: 1, to: 2}, {id: 2, from: 1, to: 2}}
+	s.inflight[1] = true
+	s.finishRunLocked(1, streamPart, 2*streamPart)
+	runs := len(s.runs)
+	stillFetching := s.inflight[1]
+	newest := s.runs[0].id
+	s.mu.Unlock()
+	if runs != 1 || newest != 2 {
+		t.Fatalf("%d runs left, newest id %d: want the newer run kept", runs, newest)
+	}
+	if !stillFetching {
+		t.Fatal("the newer run's part was freed by the older run's cleanup")
+	}
+}
+
+// Three runs with one orphaned, and the survivor either side of it must both
+// still be in the books, once each. The shape that fails is a leading orphan:
+// the old sweep cancelled inside the walk that reuses the same array, and the
+// books came out [3 3] - the middle run dropped and the last one listed twice.
+// That run can then never be swept again, which is the thing this change is
+// for. Reproduced outside the package before the fix.
+func TestSweepingKeepsEveryRunThatSomebodyWaitsOn(t *testing.T) {
+	for _, lead := range []bool{true, false} {
+		name := "leading orphan"
+		if !lead {
+			name = "middle orphan"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newTestStream(t, 6*streamPart)
+			cancelled := make([]bool, 3)
+			cancels := make([]context.CancelFunc, 3)
+			for i := 0; i < 3; i++ {
+				index := i
+				ctx, cancel := context.WithCancel(s.ctx)
+				cancels[i] = cancel
+				go func() {
+					<-ctx.Done()
+					s.mu.Lock()
+					cancelled[index] = true
+					s.mu.Unlock()
+				}()
+			}
+			defer func() {
+				for _, cancel := range cancels {
+					cancel()
+				}
+			}()
+			runs := []streamRun{
+				{id: 1, from: 0, to: 1, cancel: cancels[0]},
+				{id: 2, from: 2, to: 3, cancel: cancels[1]},
+				{id: 3, from: 4, to: 5, cancel: cancels[2]},
+			}
+			orphan := 0
+			if !lead {
+				orphan = 1
+			}
+			s.mu.Lock()
+			s.runs = runs
+			for i, run := range runs {
+				if i == orphan {
+					continue
+				}
+				s.waiting[run.from] = 1
+			}
+			s.sweepOrphansLocked()
+			ids := make([]int, 0, len(s.runs))
+			for _, run := range s.runs {
+				ids = append(ids, run.id)
+			}
+			s.mu.Unlock()
+			want := []int{2, 3}
+			if lead {
+				want = []int{2, 3}
+			} else {
+				want = []int{1, 3}
+			}
+			if len(ids) != len(want) || ids[0] != want[0] || ids[1] != want[1] {
+				t.Fatalf("runs after the sweep are %v, want %v", ids, want)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				s.mu.Lock()
+				gone := cancelled[orphan]
+				s.mu.Unlock()
+				if gone {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the orphaned run was never cancelled")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// The wait a reader holds is released on every way out, including the one where
+// the retry cap is reached. A waiter left behind is a part that looks watched
+// for ever, and the fetch on it can never be swept - which is the defect this
+// change exists to fix, arriving through the retry path.
+func TestACappedRetryReleasesTheWait(t *testing.T) {
+	s := newTestStream(t, 2*streamPart)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.ReadAt(ctx, make([]byte, 16), 0); err == nil {
+		t.Fatal("a read of bytes no fetch could bring succeeded")
+	}
+	s.mu.Lock()
+	waits := append([]int(nil), s.waiting...)
+	s.mu.Unlock()
+	for i, w := range waits {
+		if w != 0 {
+			t.Fatalf("part %d still has %d waiters after the reader gave up", i, w)
+		}
+	}
+	// And the fetches that failed are out of the books, so nothing is left
+	// looking in flight either.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		runs := len(s.runs)
+		s.mu.Unlock()
+		if runs == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d runs still in the books after every fetch failed", runs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

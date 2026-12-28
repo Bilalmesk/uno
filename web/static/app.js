@@ -163,6 +163,18 @@ const AR = {
   'Reading the Vault index…': 'جارٍ قراءة فهرس الخزنة…',
   'Waiting for the channel scan to finish…': 'في انتظار انتهاء فحص القناة…',
   'Uno could not read the Vault index.': 'تعذّرت قراءة فهرس الخزنة.',
+  // The channels screen. Same rule as every other vault string: a sentence the
+  // reader meets goes through the table, so an Arabic window cannot show half a
+  // sentence in English.
+  'All channels': 'كل القنوات',
+  'Every channel in this account and what its index holds.': 'كل قناة في هذا الحساب وما يحتفظ به فهرسها.',
+  'Reading the channel list…': 'جارٍ قراءة قائمة القنوات…',
+  'No channels are in this account yet.': 'لا توجد قنوات في هذا الحساب بعد.',
+  'Uno could not read the Vault channels.': 'تعذّرت قراءة قنوات الخزنة.',
+  'The channel list was not read, so this is not the same as an account with no channels.': 'لم تُقرأ قائمة القنوات، وهذا ليس مثل حساب لا قنوات فيه.',
+  'Last scan finished {date}.': 'اكتمل آخر فحص في {date}.',
+  'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: {posts} منشورًا، {variants} نسخة، {size}.',
+  '{count} variants have no recorded size.': '{count} نسخة بلا حجم مسجّل.',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -694,6 +706,7 @@ const AR = {
   'The download list could not be read.': 'تعذّرت قراءة قائمة التنزيلات.', 'That download could not be queued.': 'تعذّر إضافة هذا التنزيل إلى القائمة.',
   'The download action could not be confirmed.': 'تعذّر تأكيد إجراء التنزيل.', 'Downloading…': 'جارٍ التنزيل…', 'Download complete': 'اكتمل التنزيل',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  'Close the channel list': 'إغلاق قائمة القنوات',
   'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
   'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
   'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
@@ -20750,6 +20763,133 @@ function closeVault() {
   ++vaultState.request;
 }
 
+// The channels screen: every channel in the account, what its index holds, and
+// whether a scan ever finished for it.
+//
+// The series view answers "what is in this channel". This answers "which
+// channels have anything in them, and which were ever scanned", which is the
+// question that decides where to scan next. It is a read of one local route, so
+// it shows the failure rather than an empty list when the read does not land: an
+// empty list is a claim about the account, and a failed fetch is not.
+const vaultChannelsState = { open: false, data: null, pending: null, failed: false, owner: '' };
+
+function vaultChannelsCurrent(owner) {
+  const box = $('#vault-channels');
+  return vaultChannelsState.open && !!box && !box.hidden && !accountView.changing && owner === signedInAccount();
+}
+
+function vaultChannelDate(seconds) {
+  // The scan time is stored in seconds; a zero is "never", and is never printed
+  // as a date because the caller says so in words instead.
+  return new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium' })
+    .format(new Date(seconds * 1000));
+}
+
+function vaultChannelCounts(channel) {
+  const number = new Intl.NumberFormat(dateLocale());
+  const line = t('Indexed: {posts} posts, {variants} variants, {size}.')
+    .replace('{posts}', number.format(channel.indexed_posts))
+    .replace('{variants}', number.format(channel.indexed_variants))
+    .replace('{size}', vaultIndexSize(channel.known_bytes));
+  if (!channel.unknown_size_variants) return line;
+  return line + ' ' + t('{count} variants have no recorded size.')
+    .replace('{count}', number.format(channel.unknown_size_variants));
+}
+
+function vaultChannelScanLine(channel) {
+  if (channel.scan_completed) {
+    return t('Last scan finished {date}.').replace('{date}', vaultChannelDate(channel.scanned_at));
+  }
+  // Never scanned is said in words, not drawn as a zero: a count of zero and a
+  // scan that never ran are different facts about a channel.
+  return channel.indexed_posts > 0
+    ? t('Showing indexed posts before a scan has finished.')
+    : t('No scan has finished for this channel yet.');
+}
+
+function renderVaultChannels() {
+  const box = $('#vault-channels');
+  if (!box || box.hidden) return;
+  const state = vaultChannelsState;
+  const body = $('#vault-channels-body');
+  $('#vault-channels-title').textContent = t('All channels');
+  if (state.failed) {
+    // A failed read is named as a failure, with the retry beside it: the list
+    // must never fall back to "no channels", which would be a claim the page
+    // has not checked.
+    $('#vault-channels-sub').textContent = t('Uno could not read the Vault channels.');
+    body.innerHTML = `<p class="vault-empty">${esc(t('The channel list was not read, so this is not the same as an account with no channels.'))}</p><button type="button" class="ghost-btn" id="vault-channels-retry">${esc(t('Retry'))}</button>`;
+    const retry = body.querySelector('#vault-channels-retry');
+    if (retry) retry.addEventListener('click', () => void requestVaultChannels());
+    return;
+  }
+  if (!state.data) {
+    $('#vault-channels-sub').textContent = t('Reading the channel list…');
+    body.innerHTML = '';
+    return;
+  }
+  $('#vault-channels-sub').textContent = t('Every channel in this account and what its index holds.');
+  if (!state.data.length) {
+    body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in this account yet.'))}</p>`;
+    return;
+  }
+  const rows = state.data.map((channel) => `<button type="button" class="vault-channel" data-peer="${esc(channel.peer_key)}">
+      <span class="vault-channel-title"><bdi>${esc(channel.title || channel.username || channel.peer_key)}</bdi></span>
+      <span class="vault-channel-counts">${esc(vaultChannelCounts(channel))}</span>
+      <span class="vault-channel-scan">${esc(vaultChannelScanLine(channel))}</span>
+    </button>`).join('');
+  body.innerHTML = `<div class="vault-channels-list">${rows}</div>`;
+  for (const button of body.querySelectorAll('[data-peer]')) {
+    button.addEventListener('click', () => {
+      // One channel from the list opens the series view on that channel, which
+      // is the same view the chat header opens.
+      closeVaultChannels();
+      void openVault(button.dataset.peer);
+    });
+  }
+}
+
+async function requestVaultChannels() {
+  const owner = vaultChannelsState.owner;
+  const receipt = {};
+  vaultChannelsState.pending = receipt;
+  vaultChannelsState.failed = false;
+  vaultChannelsState.data = null;
+  renderVaultChannels();
+  try {
+    const data = await api('/api/vault/channels');
+    if (vaultChannelsState.pending !== receipt || !vaultChannelsCurrent(owner)) return;
+    if (!Array.isArray(data?.channels)) throw new Error();
+    vaultChannelsState.data = data.channels.filter((channel) => channel && typeof channel.peer_key === 'string');
+  } catch (_) {
+    if (vaultChannelsState.pending === receipt && vaultChannelsCurrent(owner)) vaultChannelsState.failed = true;
+  } finally {
+    if (vaultChannelsState.pending === receipt) {
+      vaultChannelsState.pending = null;
+      if (vaultChannelsCurrent(owner)) renderVaultChannels();
+    }
+  }
+}
+
+async function openVaultChannels() {
+  const box = $('#vault-channels');
+  if (!box) return;
+  vaultChannelsState.open = true;
+  vaultChannelsState.owner = signedInAccount();
+  box.hidden = false;
+  $('#vault-channels-close').focus({ preventScroll: true });
+  await requestVaultChannels();
+}
+
+function closeVaultChannels() {
+  const box = $('#vault-channels');
+  if (box) box.hidden = true;
+  vaultChannelsState.open = false;
+  vaultChannelsState.pending = null;
+  vaultChannelsState.data = null;
+  vaultChannelsState.failed = false;
+}
+
 async function refreshVault(scannedPosts) {
   const view = vaultIndexView;
   if (!vaultIndexCurrent(view)) return;
@@ -23891,6 +24031,10 @@ function bindApp() {
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
   if (vaultClose) vaultClose.addEventListener('click', closeVault);
+  const vaultChannelsOpen = $('#vault-channels-open');
+  if (vaultChannelsOpen) vaultChannelsOpen.addEventListener('click', () => void openVaultChannels());
+  const vaultChannelsClose = $('#vault-channels-close');
+  if (vaultChannelsClose) vaultChannelsClose.addEventListener('click', closeVaultChannels);
   $('#vault-index-toggle').addEventListener('click', toggleVaultIndex);
   $('#vault-index-retry').addEventListener('click', () => {
     $('#vault-index-toggle').focus();
@@ -25419,6 +25563,7 @@ function setAccountSwitchBusy(busy) {
     sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
     if (vaultIndexView) closeVault();
+    closeVaultChannels();
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();

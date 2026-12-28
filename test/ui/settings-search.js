@@ -107,6 +107,10 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.up('Control');
       await page.keyboard.sendCharacter(query);
     };
+    // One read. Focus lands synchronously when a result is activated, so a
+    // wait here would only hide the case this file exists to catch - the
+    // failing Arabic case was not a slow focus but a switch that was still
+    // disabled, and its case now waits for the switch instead.
     const focusedTab = () => page.evaluate(() => document.activeElement.id);
     const matches = ['settings-tab-storage', 'settings-tab-privacy', 'settings-tab-advanced'];
     const visibleTabIds = () => page.$$eval('.settings-tab:not([hidden])', tabs => tabs.map(tab => tab.id));
@@ -322,8 +326,85 @@ const puppeteer = require('puppeteer-core');
     const implicitFailures = [];
     const searchPosts = [];
     page.on('request', req => { if (req.method() === 'POST') searchPosts.push(new URL(req.url()).pathname); });
+    // A switch is disabled until the core has answered with its rules, and a
+    // disabled control cannot take focus: activating its result leaves focus on
+    // the row, which is correct behaviour and not what this case is about. So
+    // the case waits for the switch to be enabled before it takes the checked
+    // baseline and activates the result, and it fails on focus rather than on
+    // how long the rules took to arrive.
+    // The switches are disabled until the rules arrive, and that read has three
+    // terminal states: rules loaded and the switches enabled, rules failed with
+    // the panel's own line saying so, or still loading. Waiting for "enabled"
+    // collapses the other two into a timeout, and a failure mode that is a
+    // duration is one that gets explained away as flakiness. So the case waits
+    // for a terminal state and then asserts which one it is - on the failure
+    // path it fails quoting the app's own words.
+    // What the page actually looks like when the switch cannot be used. On a
+    // timeout this is printed, because "present but disabled" and "filtered out
+    // of the panel" are the same 10 seconds and different bugs.
+    const switchState = (id) => page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      const line = document.querySelector('#auto-download-status');
+      const input = document.querySelector('#settings-search');
+      return {
+        exists: !!el,
+        disabled: el ? !!el.disabled : null,
+        hidden: el ? !!el.closest('[hidden]') : null,
+        status: line ? line.textContent.trim() : '',
+        query: input ? input.value : '',
+      };
+    }, '#' + id);
+    const switchReady = async (id) => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await page.waitForFunction((sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return false;
+            if (!el.disabled) return true;
+            const line = document.querySelector('#auto-download-status');
+            return !!line && !!line.textContent.trim();
+          }, { timeout: 15000 }, '#' + id);
+          break;
+        } catch (err) {
+          const state = await switchState(id);
+          // A test may retry its own mistakes and never the app's. The retry is
+          // for a page a person could not have been looking at: a search box
+          // still holding text across a section boundary, which is what leaves
+          // the panel narrowed and the switch out of reach. If the panel
+          // reached its own terminal failure - it says so in its status line -
+          // that is the bug this case exists to catch, and retrying it would
+          // turn the one class of failure it was built to see into a green.
+          const harnessState = !!state.query.trim();
+          if (!harnessState || attempt === 1) {
+            throw new Error(`the ${id} switch never became usable: ` + JSON.stringify(state));
+          }
+          // Clear the filter and open the tab again rather than waiting longer:
+          // a longer wait makes the same failure slower and calls it fixed.
+          await page.evaluate(() => {
+            const input = document.querySelector('#settings-search');
+            if (input) {
+              input.value = '';
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          });
+          await visitStorage();
+        }
+      }
+      const state = await switchState(id);
+      assert.equal(state.disabled, false,
+        `the download rules did not load, so the switch cannot take focus: "${state.status}"`);
+    };
+    // A real visit to the tab the switches live on, before the case: the rules
+    // are read when the panel is visited, and a person reaches the switch by
+    // opening that panel rather than by being talked into a state by a harness.
+    const visitStorage = async () => {
+      await page.click('#settings-tab-storage');
+      await page.waitForSelector('#auto-download-videos', { visible: true });
+    };
     const implicitSearch = async lang => {
+      await visitStorage();
       for (const id of ['auto-download-videos', 'auto-download-voice']) {
+        await switchReady(id);
         const info = await page.$eval('#' + id, el => ({
           label: el.labels[0].textContent.trim(),
           implicit: !el.labels[0].hasAttribute('for') && el.labels[0].control === el,
@@ -400,6 +481,60 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(searchPosts, [], 'implicit label search sends no mutation');
     assert.deepEqual(implicitFailures, [], 'implicit label searches must offer their real controls: ' + JSON.stringify(implicitFailures));
 
+
+    // Dot's reproduction, as a case rather than a story. The rules are held,
+    // so the switch is disabled; activating its result must leave focus on the
+    // row, because a disabled control cannot take focus. Once the rules land,
+    // the same activation focuses the switch. This is the shape the Arabic
+    // assertion failed in twice inside one job, and the reason the case above
+    // now waits for an enabled switch instead of polling for a focus.
+    const held = await browser.newPage();
+    await held.setViewport({ width: 390, height: 660 });
+    let releaseRules = null;
+    await held.setRequestInterception(true);
+    held.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/auto-download' && !releaseRules) {
+        // Hold the answer the switch is waiting for. Nothing about the page
+        // changes until the release below, which is the point.
+        releaseRules = () => req.continue();
+        return;
+      }
+      req.continue();
+    });
+    await held.goto(process.argv[2], { waitUntil: 'domcontentloaded' });
+    await held.waitForFunction(() => state.status?.state === 'ready');
+    await held.evaluate(() => openSettingsAndExtras());
+    await held.waitForSelector('#settings-search', { visible: true });
+    const heldSearch = async (query) => {
+      await held.focus('#settings-search');
+      await held.keyboard.down('Control');
+      await held.keyboard.press('a');
+      await held.keyboard.up('Control');
+      await held.keyboard.sendCharacter(query);
+    };
+    const heldFocus = () => held.evaluate(() => document.activeElement.id);
+    await heldSearch('auto download videos');
+    await held.waitForFunction(() => !!document.querySelector('#settings-control-results [data-setting-control="auto-download-videos"]'));
+    assert.equal(await held.$eval('#auto-download-videos', (el) => el.disabled), true,
+      'the switch is disabled until the rules arrive, which is the state this case needs');
+    await held.keyboard.press('Enter');
+    const disabledFocus = await heldFocus();
+    const stayedOnRow = await held.evaluate(() => !!document.activeElement.closest('.setting-row'));
+    assert.notEqual(disabledFocus, 'auto-download-videos',
+      `a disabled switch cannot take focus, so the activation must not claim it did: ${disabledFocus}`);
+    assert.equal(stayedOnRow, true, 'focus stays on the highlighted row while the switch is disabled');
+    assert.equal(releaseRules !== null, true, 'the rules request was held rather than answered');
+    releaseRules();
+    await held.waitForFunction(() => {
+      const el = document.querySelector('#auto-download-videos');
+      return !!el && !el.disabled;
+    }, { timeout: 10000 });
+    await held.focus('#settings-search');
+    await held.keyboard.press('Enter');
+    assert.equal(await heldFocus(), 'auto-download-videos',
+      'once the rules have arrived the same activation focuses the switch');
+    await held.close();
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

@@ -1,0 +1,17 @@
+name: Disposable actual DPI feasibility (proof only)
+on:
+  push:
+    branches: [dot33/proof-native-dpi-feasibility-20261228]
+permissions:
+  contents: read
+jobs:
+  scale:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ordinary display scale and actual HWND measurement
+        shell: pwsh
+        run: ./test/windows/layout-probe/dpi-feasibility.ps1

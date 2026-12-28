@@ -93,6 +93,19 @@ const run = new Function('assert', `
   state.messages = [{peer_key:key, msg_id:510, out:false}, {peer_key:key, msg_id:559, out:false}];
   state.topicList = floorAt(470, 3);
   assert.equal(boundary(state.messages[0]), false, 'a window above the floor draws nothing');
+  // But an exhausted window holds the topic's first message: when the core says
+  // nothing is older, the oldest row here is the first unread one.
+  state.hasMore = false;
+  assert.equal(boundary(state.messages[0]), true, 'an exhausted window draws above its first row');
+  state.hasMore = true;
+  // A snapshot that says nothing is unread still answers for messages that
+  // arrived after it: a message newer than the snapshot top is fresh evidence,
+  // and the count cannot speak for it.
+  state.messages = [{peer_key:key, msg_id:470, out:false}, {peer_key:key, msg_id:471, out:false}];
+  state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:470, unread:0, top:470}]};
+  assert.equal(boundary(state.messages[1]), true, 'a message newer than the snapshot is unread');
+  state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:470, unread:0, top:471}]};
+  assert.equal(boundary(state.messages[1]), false, 'a message the snapshot already counted is not fresh');
   state.topicPeer = ''; state.topic = 0; state.topicList = null; state.messages = [outgoing];
   assert.equal(paints,0,'identical unknown snapshot needs no redraw');
   applyHistory(key,{...reply,read_inbox_known:true},[]);

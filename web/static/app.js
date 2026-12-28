@@ -12046,7 +12046,10 @@ function topicReadState() {
   const floor = row.read_inbox;
   if (typeof floor !== 'number' || !Number.isSafeInteger(floor) || floor < 0) return null;
   const unread = row.unread;
-  return { floor, unread: typeof unread === 'number' && Number.isSafeInteger(unread) ? unread : null };
+  const top = row.top;
+  return { floor,
+    unread: typeof unread === 'number' && Number.isSafeInteger(unread) ? unread : null,
+    top: typeof top === 'number' && Number.isSafeInteger(top) && top > 0 ? top : null };
 }
 
 // topicUnreadEvidence is the same rule the peer-wide view keeps: a line is drawn
@@ -12055,9 +12058,17 @@ function topicReadState() {
 // window is past the floor. His own messages past the floor are not unread.
 function topicUnreadEvidence(read) {
   if (!read) return false;
-  if (read.unread !== null) return read.unread > 0;
-  return state.messages.some((m) => m.peer_key === state.active && !m.out && !m.deleted &&
-    telegramCursor(m.msg_id) > read.floor);
+  const beyond = (freshOnly) => state.messages.some((m) => m.peer_key === state.active &&
+    !m.out && !m.deleted && telegramCursor(m.msg_id) > read.floor &&
+    // A message newer than the snapshot the list was read from arrived after
+    // it, so the count that snapshot carried cannot speak for that message.
+    (!freshOnly || read.top === null || telegramCursor(m.msg_id) > read.top));
+  // A stated count is the answer when there is one: above zero is unread, and
+  // zero is a snapshot saying nothing is. A message that arrived after that
+  // snapshot is newer evidence than the snapshot, so it counts either way.
+  if (read.unread === null) return beyond(false);
+  if (read.unread > 0) return true;
+  return beyond(true);
 }
 
 // topicFloorInWindow says the window reaches the floor, so the first message
@@ -12066,8 +12077,13 @@ function topicUnreadEvidence(read) {
 // above the oldest row would claim a boundary nobody has seen.
 function topicFloorInWindow(read) {
   if (!read) return false;
-  return state.messages.some((m) => m.peer_key === state.active &&
-    telegramCursor(m.msg_id) > 0 && telegramCursor(m.msg_id) <= read.floor);
+  if (state.messages.some((m) => m.peer_key === state.active &&
+      telegramCursor(m.msg_id) > 0 && telegramCursor(m.msg_id) <= read.floor)) return true;
+  // An exhausted window holds the topic's first message, so when the core says
+  // there is nothing older, the oldest row here is the first unread one and the
+  // line belongs above it. A window with older pages waiting does not get that
+  // claim: its real boundary is somewhere not loaded.
+  return state.hasMore === false;
 }
 
 function hasUnreadBoundary() {

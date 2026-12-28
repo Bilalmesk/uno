@@ -99,7 +99,10 @@ func (m *Manager) recoverChannelGap(ctx context.Context, gap updates.ChannelGap)
 	// them first is what lets the history request name the channel when the
 	// stored copy is missing or stale, which is the state a gap can arrive in.
 	m.absorbEntities(gap.Users, gap.Chats)
-	last, haveLast := m.st.NewestMessageID(peerKey)
+	last, haveLast, err := m.st.NewestMessageID(peerKey)
+	if err != nil {
+		return 0, false, err
+	}
 	before := gap.TopMessage + 1
 	for fetched < channelGapBudget {
 		limit := channelGapPage

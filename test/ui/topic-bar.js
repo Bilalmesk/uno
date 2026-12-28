@@ -154,19 +154,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // topic the fixture has.
   check('All topics and the named topics are offered', menuAfter.length === 2, JSON.stringify(menuAfter));
 
-  // A topic's line comes from the topic's own floor, which Telegram states on
-  // the topic object: the fixture says Off topic is read to 470, so the line
-  // belongs above 471 and not above 470.
-  const divider = await page.evaluate(async () => {
-    document.querySelector('#topic-bar-open').click();
-    await new Promise(r => setTimeout(r, 250));
-    const items = [...document.querySelectorAll('#topic-menu [role="menuitemradio"]')];
-    const target = items.find(el => !el.textContent.trim().startsWith('All')) || items[items.length - 1];
-    target.click();
-    for (let i = 0; i < 40 && !document.querySelector('#messages .msg'); i++) {
-      await new Promise(r => setTimeout(r, 100));
-    }
-    await new Promise(r => setTimeout(r, 400));
+  // A topic's line comes from the topic's own floor, and the fixture makes the
+  // two sources disagree on purpose: the chat marker is 472 and Off topic's own
+  // floor is 470. A line above 471 can only have come from the topic, and one
+  // above 473 only from the chat.
+  const lines = () => page.evaluate(() => {
     const rows = [...document.querySelectorAll('#messages > *')];
     const at = rows.findIndex(el => el.classList.contains('divider') && el.classList.contains('unread'));
     const after = at >= 0 ? rows.slice(at + 1).find(el => el.classList.contains('msg')) : null;
@@ -176,8 +168,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       next: after ? after.dataset.id : '',
     };
   });
+  const before = await lines();
+  check('the peer-wide view draws the chat marker\'s line, above 473',
+    before.next === '473', JSON.stringify(before));
+  // The menu refuses untrusted clicks, so the choice is made with a real one:
+  // a scripted click leaves the view peer-wide and the check would pass on the
+  // wrong source.
+  await page.evaluate(() => { document.querySelector('#topic-bar-open').click(); });
+  await sleep(250);
+  // The first entry is "All topics" in whatever language the page is in, and the
+  // rest are the forum's own topics in Telegram's order: the last is the named
+  // one this fixture has, chosen by position rather than by an English label.
+  const items = await page.$$('#topic-menu [role="menuitemradio"]');
+  const pick = items[items.length - 1];
+  await pick.click();
+  await page.waitForFunction(() => {
+    const name = document.querySelector('#topic-bar-name');
+    return name && name.textContent.trim() && !document.querySelector('#topic-menu:not([hidden])');
+  }, { timeout: 5000 }).catch(() => {});
+  await sleep(600);
+  const divider = await lines();
   check('a topic draws its unread line from the topic floor, not the chat marker',
-    divider.lines === 1 && divider.next === '471', JSON.stringify(divider));
+    divider.chosen === 'Off topic' && divider.lines === 1 && divider.next === '471',
+    JSON.stringify(divider));
 
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : '  -> ' + r.detail}`);

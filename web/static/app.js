@@ -5303,6 +5303,10 @@ async function askForTopics() {
       ? answer.topics.filter((topic) => Number.isSafeInteger(topic?.id) && topic.id > 1)
       : [];
     state.topicList = { peer: key, load, list: topics, asked: true, error: '' };
+    // A floor that arrives after the window was drawn is the answer the line was
+    // waiting for: the bar alone would leave a line that is wrong, or a missing
+    // one, until something else happened to redraw.
+    if (topicReadOnly()) renderMessages();
   } catch (err) {
     if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
     // A list that could not be read leaves the bar with what it had: the window
@@ -12025,7 +12029,12 @@ const MESSAGE_PAGE = 50;
 // the wrong message is worse than none.
 function topicFloor() {
   if (state.topicPeer !== state.active || state.topic <= 0) return null;
-  const list = state.topicList?.peer === state.active ? state.topicList.list : null;
+  // The list belongs to the window it was read for. A list from the previous
+  // visit answers with the previous visit's floor, which draws a line that is
+  // wrong until the new one arrives - so a list that is not this window's is
+  // no answer at all.
+  const list = state.topicList?.peer === state.active && state.topicList.load === state.chatLoad
+    ? state.topicList.list : null;
   const row = Array.isArray(list) ? list.find((topic) => topic?.id === state.topic) : null;
   const floor = row?.read_inbox;
   return typeof floor === 'number' && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;

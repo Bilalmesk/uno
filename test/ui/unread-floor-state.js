@@ -15,7 +15,7 @@ const from = app.includes('function hasUnreadBoundary()') ? 'function hasUnreadB
 const run = new Function('assert', `
   const key = 'channel:90', other = 'channel:91', saved = 'user:1';
   const incoming = {peer_key:key,msg_id:7,out:false}, outgoing = {peer_key:key,msg_id:5,out:true};
-  const state={active:key,dialogs:[],messages:[outgoing],readInbox:0,readInboxKnown:false,readOutbox:0,peers:{}};
+  const state={active:key,chatLoad:1,dialogs:[],messages:[outgoing],readInbox:0,readInboxKnown:false,readOutbox:0,peers:{}};
   let paints=0;
   // The helpers applyHistory reads from the page. They are stubbed here rather
   // than extracted, so the harness tests the merge and not its neighbours: a
@@ -55,6 +55,13 @@ const run = new Function('assert', `
   assert.equal(boundary(first), false, 'an unstated floor draws nothing');
   state.topicList.list = [{id:7}];
   assert.equal(boundary(first), false, 'a row with no field draws nothing');
+  // A list read for a previous visit is not this window's answer: it carries
+  // the previous visit's floor, and a line drawn from it is wrong until the new
+  // list arrives. So it draws nothing rather than something stale.
+  state.topicList = {peer:key, load:2, asked:true, error:'', list:[{id:7, read_inbox:0}]};
+  assert.equal(boundary(first), false, 'a list from another window draws nothing');
+  state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:0}]};
+  assert.equal(boundary(first), true, 'a list from this window draws the line');
   state.topicPeer = ''; state.topic = 0; state.topicList = null;
   assert.equal(paints,0,'identical unknown snapshot needs no redraw');
   applyHistory(key,{...reply,read_inbox_known:true},[]);

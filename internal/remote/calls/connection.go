@@ -538,7 +538,19 @@ func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
 		c.log.Debug(context.Background(), "Dropping non-relay ICE candidate")
 		return
 	}
-	line := cand.ToJSON().Candidate
+	// RFC 8839 §5.1: the related endpoint is diagnostic metadata only.
+	// Keep the actual relay and the gatherer's original candidate intact.
+	wireCandidate := *cand
+	ip := net.ParseIP(cand.Address)
+	if ip == nil {
+		return
+	}
+	wireCandidate.RelatedAddress = "::"
+	if ip.To4() != nil {
+		wireCandidate.RelatedAddress = "0.0.0.0"
+	}
+	wireCandidate.RelatedPort = 9
+	line := wireCandidate.ToJSON().Candidate
 	if line == "" {
 		return
 	}
@@ -730,9 +742,8 @@ func candidateType(t pion.CandidateType) (webrtc.ICECandidateType, error) {
 }
 
 // iceGatherOptions confines gathering to relay candidates. There is no mode that
-// gathers host or server-reflexive candidates: with relay-only ICE the local
-// address never reaches the peer, and the only cost is a call that refuses when
-// Telegram issues no relay.
+// gathers host or server-reflexive candidates. Outgoing relay candidates also
+// have their related endpoint redacted. Calls without a relay are refused.
 func (c *Conn) iceGatherOptions(servers []webrtc.ICEServer) webrtc.ICEGatherOptions {
 	return webrtc.ICEGatherOptions{
 		ICEServers:      servers,

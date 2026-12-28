@@ -1,0 +1,48 @@
+name: keystroke-probe
+
+# The other half of the desktop policy: press the browser keys on the built
+# window and look at what happened, rather than reading the code that turns
+# them off. scripts/check-desktop-policy.py pins the switches; this proves
+# them on a real WebView2.
+#
+# It builds the shell with its probe feature, because that feature is the only
+# way to see a reload or a page-side contextmenu from outside the process - the
+# shipped build deliberately carries no debugger. What it proves, and what it
+# does not, is written at the top of test/windows/keystroke-probe.ps1.
+#
+# Dispatch-only on purpose: it takes a Windows runner for ten minutes and it is
+# a proof, not a gate. Nothing here can publish anything.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'shell/**'
+      - 'test/windows/keystroke-probe.ps1'
+      - '.github/workflows/keystroke-probe.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  probe:
+    name: The browser keys do not reach the engine
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Build the shell with the probe debugger
+        run: cargo build --locked --release --features probe --manifest-path shell/Cargo.toml
+      - name: Press the keys and read what the page saw
+        shell: pwsh
+        run: ./test/windows/keystroke-probe.ps1 -Shell shell\target\release\uno-shell.exe
+      - name: Keep the shell log and the probe's own output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keystroke-probe-log
+          path: |
+            ${{ env.APPDATA }}/uno/uno.log
+          if-no-files-found: ignore
+          retention-days: 7

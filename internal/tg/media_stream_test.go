@@ -739,7 +739,7 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
 				return err
 			}
-			time.Sleep(time.Millisecond)
+			time.Sleep(15 * time.Millisecond)
 		}
 		return nil
 	}
@@ -761,7 +761,7 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	// The fetch is still running: this is the assertion the token exists for.
 	time.Sleep(20 * time.Millisecond)
 	at := s.Present()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	if got := s.Present(); got <= at {
 		t.Fatalf("the fetch stopped at %d bytes after a close that named the older play", at)
 	}
@@ -771,7 +771,7 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	}
 	time.Sleep(20 * time.Millisecond)
 	at = s.Present()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	if got := s.Present(); got != at {
 		t.Fatalf("%d bytes were here when the open play closed and %d later", at, got)
 	}
@@ -786,8 +786,14 @@ func TestAReopenUsesWhatThePauseKept(t *testing.T) {
 	path := s.Path()
 	s.have[0], s.have[1], s.present = true, true, 2*streamPart
 	kept := func() {
+		// The record is tied to the file it was taken from, so the test takes it
+		// from the file the same way a pause does.
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat of the test file: %v", err)
+		}
 		m.paused = map[string]pausedMedia{
-			s.cacheID: {have: append([]bool(nil), s.have...), present: s.present, size: s.size, at: time.Now()},
+			s.cacheID: {have: append([]bool(nil), s.have...), present: s.present, size: s.size, mod: st.ModTime(), at: time.Now()},
 		}
 	}
 	kept()

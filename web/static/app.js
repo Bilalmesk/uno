@@ -1403,6 +1403,19 @@ const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
+// A selection that ends, a window that loses focus, and a press outside the
+// conversation all release a paint the selection held back. Without these the
+// list could stay stale for as long as the selection does.
+document.addEventListener('selectionchange', () => {
+  if (!selectionLiveInMessages()) flushMessagesPaint();
+});
+window.addEventListener('blur', () => flushMessagesPaint());
+document.addEventListener('pointerdown', (event) => {
+  const box = document.getElementById('messages');
+  if (box && event.target instanceof Node && box.contains(event.target)) return;
+  flushMessagesPaint();
+}, true);
+
 // A link dragged out of the window is a browser gesture: it hands the address
 // to the desktop and leaves a ghost of the row behind. The window is an app, so
 // a link only ever opens the way the app opens one - a click that the app
@@ -12662,7 +12675,53 @@ function restoreMessageAnchor(box, anchors) {
 
 // renderMessages redraws the window. forceFrom puts the window somewhere
 // specific, which is how a jump to an old message lands on it.
+// A live text selection belongs to the DOM nodes renderMessages replaces, so a
+// repaint under it drops the selection in the middle of the gesture. While one
+// is live the list waits, and the newest state is painted once when it is gone.
+//
+// The deferral is bounded, because a list that never paints again is a worse
+// fault than a lost selection: the collapse of the selection, the window losing
+// focus, and a press anywhere outside the conversation all flush it. A chat the
+// reader opens paints through, since the rows on screen belong to the chat they
+// left. A message they send paints through too, because that is the update they
+// are waiting for.
+let messagesPaintPending = false;
+let messagesPaintForce = false;
+let messagesPaintedPeer = null;
+
+function selectionLiveInMessages() {
+  const box = document.getElementById('messages');
+  const selection = window.getSelection();
+  if (!box || !selection || selection.isCollapsed || !selection.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  return box.contains(range.startContainer) || box.contains(range.endContainer);
+}
+
+// flushMessagesPaint paints the state a selection held back. It does nothing
+// when nothing is waiting, or when a selection is still live.
+function flushMessagesPaint() {
+  if (!messagesPaintPending || selectionLiveInMessages()) return;
+  messagesPaintPending = false;
+  renderMessages();
+}
+
+// forceMessagesPaint paints now, through a live selection, for the updates a
+// reader is waiting on rather than reading past.
+function forceMessagesPaint() {
+  messagesPaintPending = false;
+  messagesPaintForce = true;
+  try {
+    renderMessages();
+  } finally {
+    messagesPaintForce = false;
+  }
+}
+
 function renderMessages(forceFrom) {
+  if (!messagesPaintForce && selectionLiveInMessages() && messagesPaintedPeer === state.active) {
+    messagesPaintPending = true;
+    return;
+  }
   const box = $('#messages');
   const focusedInline = captureInlineFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
@@ -12728,6 +12787,8 @@ function renderMessages(forceFrom) {
     box.scrollTop = wasScroll;
     restoreMessageAnchor(box, anchors);
   }
+  messagesPaintedPeer = state.active;
+  messagesPaintPending = false;
   if (state.selectMode) {
     // Prune messages that disappeared in a refresh/deletion. Restoring focus
     // without scrolling keeps the keyboard reader anchored near the old row.
@@ -15274,7 +15335,7 @@ async function sendMessage() {
   // them there and the bubble is drawn where they will look for it.
   if (state.memTo < state.messages.length - 1) {
     state.pinBottom = true;
-    renderMessages();
+    forceMessagesPaint();
   } else {
     appendDOM([pending]);
     scrollToLatest();

@@ -1,0 +1,38 @@
+name: Proof-only streaming final retry synthetic regression
+on:
+  push:
+    branches: ['dot33/proof-stream-final-retry-20261228']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify exact proof parent and product
+        run: |
+          git log -1 --format='%H %T %P'
+          test "$(git rev-parse HEAD~1)" = "8ff05e7497b3c57a44b394d9f56f07b03c03c5dd"
+          test -z "$(git diff --name-only HEAD~1 HEAD -- . ':(exclude).github/workflows/proof-stream-final-retry.yml' ':(exclude)internal/tg/proof_stream_wait_lease_test.go' ':(exclude)internal/tg/proof_stream_final_retry_test.go')"
+      - name: Independent synthetic race tests
+        shell: bash
+        run: |
+          set +e
+          go test -race -count=1 -v ./internal/tg -run '^TestProof(MultiRunSweep|RetryCapReleasesWait)$'
+          proof=$?
+          go test -race -count=1 -v ./internal/tg -run '^TestAFetchNobodyWaitsOnIsStopped$'
+          existing=$?
+          printf 'PROOF_EXIT=%d EXISTING_EXIT=%d\n' "$proof" "$existing"
+          go test -race -count=1 -v ./internal/tg -run '^TestProofFinalAttemptObserved
+
+          final=$?
+          printf 'FINAL_EXIT=%d\n' "$final"
+          test "$proof" = 0 && test "$existing" = 0 && test "$final" = 0

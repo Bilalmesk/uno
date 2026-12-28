@@ -47,13 +47,25 @@ type gapRecovery struct {
 	// costs one pass and every channel in it is recovered once. The payload is
 	// what makes the per-channel refetch possible: the pts range it lost and
 	// the top message to page back from.
-	channels map[int64]updates.ChannelGap
+	channels map[int64]channelGapJob
 	wake     chan struct{}
+}
+
+// channelGapJob is one channel's queued gap and how far its walk got.
+//
+// A walk that stops at the message budget keeps its cursor here, so the next
+// pass carries on from where this one stopped instead of starting over at the
+// top message. Without that, a gap wider than one pass would fetch the same
+// thousand messages every pass and never reach the end of it - which is a
+// recovery that looks busy and finishes nothing.
+type channelGapJob struct {
+	gap    updates.ChannelGap
+	before int
 }
 
 func newGapRecovery() *gapRecovery {
 	return &gapRecovery{
-		channels: make(map[int64]updates.ChannelGap),
+		channels: make(map[int64]channelGapJob),
 		wake:     make(chan struct{}, 1),
 	}
 }
@@ -65,7 +77,15 @@ func (g *gapRecovery) requestChannel(gap updates.ChannelGap) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pending |= gapChannel
-	g.channels[gap.ChannelID] = gap
+	// A gap for the same range keeps the walk's progress; a newer one starts
+	// from its own top message, because the range it covers is not the same.
+	if job, ok := g.channels[gap.ChannelID]; ok &&
+		job.gap.RemotePts == gap.RemotePts && job.gap.TopMessage == gap.TopMessage {
+		job.gap = gap
+		g.channels[gap.ChannelID] = job
+	} else {
+		g.channels[gap.ChannelID] = channelGapJob{gap: gap}
+	}
 	select {
 	case g.wake <- struct{}{}:
 	default:
@@ -75,7 +95,7 @@ func (g *gapRecovery) requestChannel(gap updates.ChannelGap) {
 // channelSnapshot is the gaps this pass should recover, in a stable order.
 // Taking a copy rather than clearing the map means a pass that fails keeps them
 // queued for the next one.
-func (g *gapRecovery) channelSnapshot() []updates.ChannelGap {
+func (g *gapRecovery) channelSnapshot() []channelGapJob {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if len(g.channels) == 0 {
@@ -86,23 +106,38 @@ func (g *gapRecovery) channelSnapshot() []updates.ChannelGap {
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	out := make([]updates.ChannelGap, 0, len(ids))
+	out := make([]channelGapJob, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, g.channels[id])
 	}
 	return out
 }
 
-// clearChannels drops the gaps a pass handled. A gap that arrived for the same
-// channel while the pass was running is a later one and stays queued.
-func (g *gapRecovery) clearChannels(handled []updates.ChannelGap) {
+// clearChannel drops one channel's gap once its walk reached known ground.
+// Only a finished walk clears: a gap that errored, ran out of time or stopped at
+// the budget stays queued, because dropping it would leave the messages it is
+// missing unasked for until the server happened to report a fresh gap, which on
+// a quiet channel can be never.
+func (g *gapRecovery) clearChannel(job channelGapJob) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, gap := range handled {
-		if current, ok := g.channels[gap.ChannelID]; ok && current.RemotePts == gap.RemotePts && current.TopMessage == gap.TopMessage {
-			delete(g.channels, gap.ChannelID)
-		}
+	current, ok := g.channels[job.gap.ChannelID]
+	if !ok || current.gap.RemotePts != job.gap.RemotePts || current.gap.TopMessage != job.gap.TopMessage {
+		return
 	}
+	delete(g.channels, job.gap.ChannelID)
+}
+
+// keepProgress records where a walk stopped so the next pass resumes there.
+func (g *gapRecovery) keepProgress(job channelGapJob, before int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current, ok := g.channels[job.gap.ChannelID]
+	if !ok || current.gap.RemotePts != job.gap.RemotePts || current.gap.TopMessage != job.gap.TopMessage {
+		return
+	}
+	current.before = before
+	g.channels[job.gap.ChannelID] = current
 }
 
 // gapPassReport is what one pass reached, phase by phase. It travels as an

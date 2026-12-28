@@ -827,8 +827,7 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 			// Channel gaps are recovered whether or not the chat list landed:
 			// they are per channel, and a failed walk says nothing about them.
 			if pending := gaps.channelSnapshot(); len(pending) > 0 {
-				m.recoverChannelGaps(ctx, pending, rep)
-				gaps.clearChannels(pending)
+				m.recoverChannelGaps(ctx, gaps, pending, rep)
 			}
 			if rep.err != nil || !rep.channels {
 				return rep

@@ -43,8 +43,8 @@ func TestChannelGapPagesBackToTheNewestStoredMessage(t *testing.T) {
 	m, server := gapManager(t, 480)
 	server.top = 700
 
-	fetched, reached, err := m.recoverChannelGap(context.Background(), updates.ChannelGap{
-		ChannelID: 5, LocalPts: 100, RemotePts: 140, TopMessage: 700,
+	fetched, reached, _, err := m.recoverChannelGap(context.Background(), channelGapJob{
+		gap: updates.ChannelGap{ChannelID: 5, LocalPts: 100, RemotePts: 140, TopMessage: 700},
 	})
 	if err != nil {
 		t.Fatalf("recover: %v", err)
@@ -67,14 +67,18 @@ func TestChannelGapPagesBackToTheNewestStoredMessage(t *testing.T) {
 }
 
 // A gap wider than the budget is not a reason to page a whole channel in the
-// background. It is a reason to stop and say how far the walk got.
-func TestChannelGapStopsAtTheMessageBudget(t *testing.T) {
+// background, and it is not a reason to give up either. The walk stops, says
+// how far it got, and hands back the cursor it stopped at - and the next pass
+// starts there rather than at the top message, or it would fetch the same
+// thousand messages forever and never finish.
+func TestChannelGapStopsAtTheBudgetAndResumes(t *testing.T) {
 	m, server := gapManager(t, 0)
 	server.top = 100000
-
-	fetched, reached, err := m.recoverChannelGap(context.Background(), updates.ChannelGap{
+	job := channelGapJob{gap: updates.ChannelGap{
 		ChannelID: 5, LocalPts: 100, RemotePts: 999999, TopMessage: 100000,
-	})
+	}}
+
+	fetched, reached, resume, err := m.recoverChannelGap(context.Background(), job)
 	if err != nil {
 		t.Fatalf("recover: %v", err)
 	}
@@ -84,6 +88,19 @@ func TestChannelGapStopsAtTheMessageBudget(t *testing.T) {
 	if fetched != channelGapBudget {
 		t.Fatalf("fetched %d messages, want the %d budget", fetched, channelGapBudget)
 	}
+	if resume != 100000-channelGapBudget {
+		t.Fatalf("resume cursor %d, want %d", resume, 100000-channelGapBudget)
+	}
+
+	// The next pass carries the cursor and continues below it.
+	job.before = resume
+	server.calls = nil
+	if _, _, _, err := m.recoverChannelGap(context.Background(), job); err != nil {
+		t.Fatalf("resumed recover: %v", err)
+	}
+	if len(server.calls) == 0 || server.calls[0] != resume {
+		t.Fatalf("resumed walk asked from %v, want the first request at %d", server.calls, resume)
+	}
 }
 
 // The end of a channel's history is not a failure: there is nothing older to
@@ -92,8 +109,8 @@ func TestChannelGapAtTheBeginningIsComplete(t *testing.T) {
 	m, server := gapManager(t, 0)
 	server.top = 3
 
-	fetched, reached, err := m.recoverChannelGap(context.Background(), updates.ChannelGap{
-		ChannelID: 5, LocalPts: 1, RemotePts: 4, TopMessage: 3,
+	fetched, reached, _, err := m.recoverChannelGap(context.Background(), channelGapJob{
+		gap: updates.ChannelGap{ChannelID: 5, LocalPts: 1, RemotePts: 4, TopMessage: 3},
 	})
 	if err != nil {
 		t.Fatalf("recover: %v", err)
@@ -119,18 +136,26 @@ func TestChannelGapsAreKeptPerChannelAndCoalesced(t *testing.T) {
 	if len(pending) != 2 {
 		t.Fatalf("queued %d channel gaps, want 2 (one per channel)", len(pending))
 	}
-	if pending[0].ChannelID != 5 || pending[0].TopMessage != 30 {
-		t.Fatalf("channel 5 kept top %d, want the latest gap's 30", pending[0].TopMessage)
+	if pending[0].gap.ChannelID != 5 || pending[0].gap.TopMessage != 30 {
+		t.Fatalf("channel 5 kept top %d, want the latest gap's 30", pending[0].gap.TopMessage)
 	}
 
-	// A newer gap for the same channel while the pass is running must stay
-	// queued rather than be cleared as handled.
-	gaps.requestChannel(updates.ChannelGap{ChannelID: 5, LocalPts: 7, RemotePts: 9, TopMessage: 40})
-	gaps.clearChannels(pending)
+	// A gap that arrives for the same range while a walk is under way keeps the
+	// progress that walk made; a newer gap for the channel starts fresh.
+	first := pending[0]
+	gaps.keepProgress(first, 400)
+	gaps.requestChannel(updates.ChannelGap{ChannelID: 5, LocalPts: 7, RemotePts: 9, TopMessage: 30})
+	kept := gaps.channelSnapshot()
+	if kept[0].before != 400 {
+		t.Fatalf("progress reset to %d by a duplicate gap for the same range, want 400", kept[0].before)
+	}
+
+	// Clearing is per channel and only for a finished walk: the other channel's
+	// gap is still queued.
+	gaps.clearChannel(kept[0])
 	left := gaps.channelSnapshot()
-	if len(left) != 1 || left[0].TopMessage != 40 {
-		t.Fatalf("after clearing, %d gap(s) left with top %v, want the one that arrived during the pass",
-			len(left), left)
+	if len(left) != 1 || left[0].gap.ChannelID != 9 {
+		t.Fatalf("after clearing channel 5, %d gap(s) left, want only channel 9", len(left))
 	}
 }
 
@@ -158,6 +183,29 @@ func TestGapPassOutcomeReadsThePhasesNotTheClock(t *testing.T) {
 	})
 	if channels != "partial" {
 		t.Fatalf("a pass that recovered the chat list and left a channel gap behind reported %q, want partial", channels)
+	}
+}
+
+// An unverified account attempts nothing, so the pass may not report a channel
+// gap recovered. This is the same fault the whole thread is about: saying a
+// thing was done when it was not.
+func TestChannelGapsAreNotReportedRecoveredWhenNothingRan(t *testing.T) {
+	m, server := gapManager(t, 480)
+	server.top = 700
+	m.verifyAccount = func(int64) error { return nil } // not marked verified
+
+	rep := &gapPassReport{channels: true}
+	m.recoverChannelGaps(context.Background(), newGapRecovery(), []channelGapJob{{
+		gap: updates.ChannelGap{ChannelID: 5, LocalPts: 100, RemotePts: 140, TopMessage: 700},
+	}}, rep)
+	if rep.channels {
+		t.Fatal("a pass that ran nothing reported every channel gap recovered")
+	}
+	if rep.pending != 1 {
+		t.Fatalf("pending = %d, want the 1 gap that was not attempted", rep.pending)
+	}
+	if len(server.calls) != 0 {
+		t.Fatalf("an unverified account asked for %d page(s)", len(server.calls))
 	}
 }
 

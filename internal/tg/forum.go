@@ -46,10 +46,11 @@ type Topic struct {
 	// chat's marker belongs to the whole forum, so a divider drawn from that
 	// points at a message this topic never called unread.
 	//
-	// It is a pointer so that "read to zero" and "Telegram did not say" stay
-	// different answers: a topic nobody has read is read to 0, and that is a
-	// real floor the page draws a line from, while a row that never stated one
-	// is null and the page draws nothing rather than guessing.
+	// It is a pointer so that a stated floor is never lost to a zero value: a
+	// full row always states one, and zero - a topic nobody has read - is a real
+	// floor the page draws a line from. Null means Telegram gave a value that is
+	// not a position in a chat (negative, or past the id bound), and the page
+	// then draws nothing rather than guessing.
 	ReadInbox *int `json:"read_inbox"`
 }
 

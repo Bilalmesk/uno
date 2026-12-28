@@ -470,10 +470,11 @@ func TestTopicsCarryTheTopicsOwnReadFloor(t *testing.T) {
 	if list.Topics[0].ReadInbox == nil || *list.Topics[0].ReadInbox != 105 {
 		t.Fatalf("read floor = %v, want the 105 Telegram stated", list.Topics[0].ReadInbox)
 	}
-	// A row that stated no floor is unknown, not "read to the start": the page
-	// draws no line for it rather than guessing one.
-	if list.Topics[1].ReadInbox != nil {
-		t.Fatalf("unstated read floor = %v, want nil", *list.Topics[1].ReadInbox)
+	// A full row always states a floor, and zero is a statement: this topic has
+	// been read to nothing. The page draws its line above the first message
+	// rather than treating zero as silence.
+	if list.Topics[1].ReadInbox == nil || *list.Topics[1].ReadInbox != 0 {
+		t.Fatalf("read floor = %v, want a stated 0", list.Topics[1].ReadInbox)
 	}
 }
 

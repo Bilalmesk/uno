@@ -3,9 +3,13 @@ package tg
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gotd/td/telegram/updates"
 )
 
 // gapReason is an allowlist, not text received from Telegram. Reports preserve
@@ -39,12 +43,136 @@ func (r gapReason) String() string {
 type gapRecovery struct {
 	mu      sync.Mutex
 	pending gapReason
-	wake    chan struct{}
+	// channels keeps the last gap reported for each channel, so a burst still
+	// costs one pass and every channel in it is recovered once. The payload is
+	// what makes the per-channel refetch possible: the pts range it lost and
+	// the top message to page back from.
+	channels map[int64]channelGapJob
+	wake     chan struct{}
+}
+
+// channelGapJob is one channel's queued gap and how far its walk got.
+//
+// A walk that stops at the message budget keeps its cursor here, so the next
+// pass carries on from where this one stopped instead of starting over at the
+// top message. Without that, a gap wider than one pass would fetch the same
+// thousand messages every pass and never reach the end of it - which is a
+// recovery that looks busy and finishes nothing.
+type channelGapJob struct {
+	gap    updates.ChannelGap
+	before int
 }
 
 func newGapRecovery() *gapRecovery {
-	return &gapRecovery{wake: make(chan struct{}, 1)}
+	return &gapRecovery{
+		channels: make(map[int64]channelGapJob),
+		wake:     make(chan struct{}, 1),
+	}
 }
+
+// requestChannel queues a channel gap with its payload. A newer gap for the
+// same channel replaces an older one: it carries the later pts and top message,
+// and the earlier range is inside it.
+func (g *gapRecovery) requestChannel(gap updates.ChannelGap) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pending |= gapChannel
+	// A gap with the same top message covers the same messages, whatever its
+	// pts says, so the walk's progress still means what it meant. A gap whose
+	// top has moved is a different range and starts from its own top.
+	if job, ok := g.channels[gap.ChannelID]; ok &&
+		job.gap.TopMessage == gap.TopMessage {
+		job.gap = gap
+		g.channels[gap.ChannelID] = job
+	} else {
+		g.channels[gap.ChannelID] = channelGapJob{gap: gap}
+	}
+	select {
+	case g.wake <- struct{}{}:
+	default:
+	}
+}
+
+// channelSnapshot is the gaps this pass should recover, in a stable order.
+// Taking a copy rather than clearing the map means a pass that fails keeps them
+// queued for the next one.
+func (g *gapRecovery) channelSnapshot() []channelGapJob {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.channels) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(g.channels))
+	for id := range g.channels {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	out := make([]channelGapJob, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, g.channels[id])
+	}
+	return out
+}
+
+// clearChannel drops one channel's gap once its walk reached known ground.
+// Only a finished walk clears: a gap that errored, ran out of time or stopped at
+// the budget stays queued, because dropping it would leave the messages it is
+// missing unasked for until the server happened to report a fresh gap, which on
+// a quiet channel can be never.
+func (g *gapRecovery) clearChannel(job channelGapJob) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current, ok := g.channels[job.gap.ChannelID]
+	if !ok || current.gap.TopMessage != job.gap.TopMessage {
+		return
+	}
+	delete(g.channels, job.gap.ChannelID)
+}
+
+// keepProgress records where a walk stopped so the next pass resumes there.
+func (g *gapRecovery) keepProgress(job channelGapJob, before int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	current, ok := g.channels[job.gap.ChannelID]
+	if !ok || current.gap.TopMessage != job.gap.TopMessage {
+		return
+	}
+	current.before = before
+	g.channels[job.gap.ChannelID] = current
+}
+
+// gapPassReport is what one pass reached, phase by phase. It travels as an
+// error because that is the value the reload already returns, and reloadGap
+// reads it to name the outcome: a chat list that landed is not a failed
+// refresh, and a pass that ran out of time after finishing a phase does not
+// undo it.
+type gapPassReport struct {
+	dialogs   bool // the chat list came back
+	history   bool // every chat in the catch-up window landed
+	channels  bool // every channel gap this pass carried was recovered
+	recovered int  // messages the channel refetches carried
+	pending   int  // channel gaps this pass could not finish
+	err       error
+}
+
+func (r *gapPassReport) Error() string {
+	var parts []string
+	if !r.dialogs {
+		parts = append(parts, "chat list not refreshed")
+	}
+	if r.dialogs && !r.history {
+		parts = append(parts, "history left behind")
+	}
+	if !r.channels {
+		parts = append(parts, fmt.Sprintf("%d channel gaps not recovered", r.pending))
+	}
+	if len(parts) == 0 {
+		return "gap pass finished"
+	}
+	return "gap pass: " + strings.Join(parts, "; ")
+}
+
+func (r *gapPassReport) Unwrap() error { return r.err }
 
 func (g *gapRecovery) request(reason gapReason) {
 	g.mu.Lock()
@@ -110,14 +238,26 @@ func reloadGap(ctx context.Context, reload func(context.Context) error) (outcome
 	rctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	err := reload(rctx)
+	var rep *gapPassReport
+	if !errors.As(err, &rep) {
+		// A reload that reports nothing structured can still say the chat list
+		// is current and the history is not; anything else is a failed pass.
+		switch {
+		case err == nil:
+			outcome = "refreshed"
+		case errors.Is(err, errCatchUpPartial):
+			outcome = "partial"
+		}
+		return outcome
+	}
+	// The phases are read off the report, not off the clock: a pass that ran out
+	// of its time after the chat list landed did refresh the chat list, and
+	// telling the reader it failed would be saying something untrue about work
+	// that did happen.
 	switch {
-	case rctx.Err() != nil:
-		// The pass ran out of its own time, so how far it got is unknown.
-		// That is a failure to report, not a partial success to claim.
-		outcome = "failed"
-	case err == nil:
+	case rep.err == nil && rep.channels:
 		outcome = "refreshed"
-	case errors.Is(err, errCatchUpPartial):
+	case rep.dialogs:
 		outcome = "partial"
 	}
 	return outcome

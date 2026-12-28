@@ -1,0 +1,35 @@
+name: Dot33 exact topic unread boundary (synthetic)
+on:
+  push:
+    branches: ['dot33/proof-852-generated-merge-20261228']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '41042f63702369116f712ab4336f22a23e7443a3'
+          test "$(git rev-parse HEAD^^{tree})" = 'f2d732c7a4173cf1ca536f0092a725bb87089703'
+          git show -s --format='Generated merge parents %P; tree %T' HEAD^
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-852-topic-boundary-proof.yml' 'test/proof/852-topic-boundary.js' | sort)
+          npm ci --prefix test/ui --no-audit --no-fund
+          cp test/proof/852-topic-boundary.js test/ui/__topic-boundary-proof.js
+          node --check test/ui/__topic-boundary-proof.js
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8971 app-forum >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -n 25 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          node test/ui/__topic-boundary-proof.js
+          git diff --exit-code

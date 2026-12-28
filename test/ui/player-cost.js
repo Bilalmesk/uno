@@ -26,6 +26,8 @@ function parse(argv) {
     else if (a === '--reps') out.reps = Number(argv[++i]);
     else if (a === '--natural') out.natural = true;
   }
+  // A positional URL first, the way every harness in this directory takes it.
+  if (argv[0] && !argv[0].startsWith('--')) out.url = argv[0];
   return out;
 }
 

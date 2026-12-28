@@ -38,6 +38,9 @@ const puppeteer = require('puppeteer-core');
     else if (args[i] === '--stall-ms') opt.stallMs = Number(args[++i]);
     else if (args[i] === '--recover-ms') opt.recoverMs = Number(args[++i]);
   }
+  // The suite passes the URL positionally, as it does for every harness here;
+  // --url stays for a hand run.
+  if (args[0] && !args[0].startsWith('--')) opt.url = args[0];
   const failures = [];
   const check = (label, ok, detail) => {
     console.log((ok ? 'ok ' : 'FAIL ') + label + ' ' + JSON.stringify(detail === undefined ? '' : detail));

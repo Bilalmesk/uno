@@ -42,6 +42,11 @@ async function ask(url, range, timeoutMs) {
     else if (args[i] === '--present') opt.present = Number(args[++i]);
     else if (args[i] === '--hold') opt.hold = Number(args[++i]);
   }
+  // Every other harness in this directory takes its URL as the first
+  // positional argument, which is how run-all.sh passes it. This one used to
+  // read only --url, so the line in the suite pointed at the default port and
+  // the run failed with nothing listening there.
+  if (args[0] && !args[0].startsWith('--')) opt.url = args[0];
   const failures = [];
   const check = (label, ok, detail) => {
     console.log((ok ? 'ok ' : 'FAIL ') + label + ' ' + JSON.stringify(detail === undefined ? '' : detail));

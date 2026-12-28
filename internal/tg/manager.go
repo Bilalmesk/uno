@@ -337,6 +337,9 @@ type Manager struct {
 	// refreshVideoPreview renews an expired video still from its source. A test
 	// sets it for the same reason as downloadMedia.
 	refreshVideoPreview func(context.Context, store.Message, MediaInfo) (MediaInfo, error)
+	// gapHistoryPageFn drives the channel gap refetch in a test without a
+	// connection. Nil means the real history page.
+	gapHistoryPageFn func(context.Context, string, int, int) (MessagePage, error)
 	// catchUpDialogs and catchUpHistory are the two network phases of the gap
 	// catch-up: the chat list, then one chat's newest page. They are fields so
 	// a test can drive the case that matters most here - the chat list coming
@@ -777,8 +780,11 @@ func (m *Manager) newUpdateManager(ctx context.Context, gaps *gapRecovery) updat
 				request(gapMissingState)
 			}
 		},
-		OnChannelGap: func(updates.ChannelGap) {
-			request(gapChannel)
+		OnChannelGap: func(gap updates.ChannelGap) {
+			// The payload is the whole point: which channel, the pts range it
+			// lost and the top message to page back from. A bit alone left the
+			// recovery to a chat-list walk that cannot reach a channel gap.
+			gaps.requestChannel(gap)
 		},
 	})
 }
@@ -799,6 +805,37 @@ func (m *Manager) startUpdater(ctx context.Context, api updates.API, userID int6
 	m.mu.Lock()
 	reload := m.reloadForGap
 	m.mu.Unlock()
+	if reload != nil {
+		// The chat list and the per-channel refetches are separate phases with
+		// separate failures. They run one after the other, on the same report,
+		// so a pass that finished one and not the other can say which.
+		inner := reload
+		reload = func(ctx context.Context) error {
+			rep := &gapPassReport{channels: true}
+			switch err := inner(ctx); {
+			case err == nil:
+				rep.dialogs, rep.history = true, true
+			default:
+				var prev *gapPassReport
+				if errors.As(err, &prev) {
+					rep = prev
+				} else {
+					rep.err = err
+					return rep
+				}
+			}
+			// Channel gaps are recovered whether or not the chat list landed:
+			// they are per channel, and a failed walk says nothing about them.
+			if pending := gaps.channelSnapshot(); len(pending) > 0 {
+				m.recoverChannelGaps(ctx, pending, rep)
+				gaps.clearChannels(pending)
+			}
+			if rep.err != nil || !rep.channels {
+				return rep
+			}
+			return nil
+		}
+	}
 	m.updaterMu.Lock()
 	if m.updaterCancel != nil {
 		m.updaterCancel()
@@ -899,15 +936,27 @@ func (m *Manager) syncAndCatchUp(ctx context.Context) error {
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return context.Canceled
 	}
+	// The report carries each phase's result out of here, because the caller has
+	// to tell the reader which half finished. A chat list that came back is not
+	// undone by history that did not, and neither is undone by the pass running
+	// out of time after they landed.
+	rep := &gapPassReport{channels: true}
 	// A chat-list walk that is already running is not a failed refresh: it is
 	// the same list being refreshed, and it publishes what it finds. Treating it
 	// as a failure is how a connection gap that landed while a walk was running
 	// put "Uno couldn't refresh your chat list" in front of a reader whose list
 	// was on its way - the same line the sync endpoint stopped saying.
 	if err := m.refreshForCatchUp(ctx); err != nil && !errors.Is(err, ErrDialogSyncBusy) {
-		return err
+		rep.err = err
+		return rep
 	}
-	return m.catchUp(ctx)
+	rep.dialogs = true
+	if err := m.catchUp(ctx); err != nil {
+		rep.err = err
+		return rep
+	}
+	rep.history = true
+	return nil
 }
 
 // refreshForCatchUp is the chat-list phase of the gap catch-up.

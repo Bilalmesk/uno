@@ -1,0 +1,594 @@
+package tg
+
+// MediaFile answers once an attachment is whole on disk. That is the right
+// moment for a picture and the wrong one for a video: the player is given no
+// address until the last byte has arrived, so a two-minute clip means two
+// minutes of nothing.
+//
+// MediaStream is the same fetch answered at once: the file's shape now, its
+// bytes as they land, and a wait for any byte a reader asks for that has not
+// landed yet. The last part is fetched first, because an mp4 can keep its index
+// at the end of the file and a player that has the index can start.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/tg"
+
+	"uno/internal/download"
+)
+
+// streamPart is the unit a fetch is asked for in. It is Telegram's own part
+// size, because a range that starts anywhere else is refused by the protocol.
+const streamPart = download.PartSize
+
+// streamCeiling is how many parallel streams one fetch may open. It is a
+// ceiling, not a target: the download package decides what a size deserves.
+const streamCeiling = 4
+
+// streamLifetime bounds a fetch nobody is reading any more. A stream that is
+// being read is bounded by the reader, not by this.
+const streamLifetime = 30 * time.Minute
+
+// errStreamClosed is a read that was waiting when the stream was let go.
+var errStreamClosed = errors.New("this media is no longer being fetched")
+
+// MediaProgress is one report of a media file arriving. It carries no file name
+// and no chat title: the page already knows which card it drew.
+type MediaProgress struct {
+	Peer    string `json:"peer"`
+	ID      int    `json:"id"`
+	Present int64  `json:"present"`
+	Total   int64  `json:"total"`
+}
+
+// MediaStream is one attachment arriving while it is watched.
+type MediaStream struct {
+	path string
+	mime string
+	size int64
+
+	peer    string
+	id      int
+	cacheID string
+
+	loc      tg.InputFileLocationClass
+	build    func(tg.InputFileLocationClass) (*downloader.Builder, error)
+	release  func()
+	save     func(path, mime string, size int64) error
+	reportTo func(MediaProgress)
+	retire   func(*MediaStream)
+
+	file *os.File
+	ctx  context.Context
+	stop context.CancelFunc
+
+	mu          sync.Mutex
+	changed     chan struct{}
+	have        []bool
+	inflight    []bool
+	present     int64
+	readers     int
+	wholeFile   bool
+	closed      bool
+	err         error
+	lastReport  time.Time
+	lastPercent int64
+}
+
+// Path is where the file is, whole or not.
+func (s *MediaStream) Path() string { return s.path }
+
+// Mime is what the file is.
+func (s *MediaStream) Mime() string { return s.mime }
+
+// Size is how big the file is, which is known before any of it has arrived.
+func (s *MediaStream) Size() int64 { return s.size }
+
+// Present is how many of its bytes are here now.
+func (s *MediaStream) Present() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.present
+}
+
+// Complete says whether every byte is here.
+func (s *MediaStream) Complete() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.present >= s.size
+}
+
+// ReadAt answers bytes at an offset, waiting for any that have not arrived. The
+// loopback media server reads through it, so a player that asks for the first
+// megabyte while the rest is still coming is given those bytes rather than an
+// error, and a player that asks for the end of the file for an index is given
+// it as soon as that part lands.
+func (s *MediaStream) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
+	if off < 0 || off >= s.size {
+		return 0, io.EOF
+	}
+	want := int64(len(p))
+	if off+want > s.size {
+		want = s.size - off
+	}
+	if want <= 0 {
+		return 0, io.EOF
+	}
+	if err := s.ensure(ctx, off, want); err != nil {
+		return 0, err
+	}
+	file, err := s.readFile()
+	if err != nil {
+		return 0, err
+	}
+	defer s.doneFile()
+	n, err := file.ReadAt(p[:want], off)
+	if int64(n) == want {
+		return n, nil
+	}
+	if err == nil || errors.Is(err, io.EOF) {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+// Close lets the stream go: a fetch still running is stopped and the file is
+// closed. A file that was already whole stays on disk and stays in the cache.
+func (s *MediaStream) Close() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	s.broadcastLocked()
+	file := s.file
+	s.mu.Unlock()
+	s.stop()
+	if file != nil {
+		_ = file.Close()
+	}
+	if s.retire != nil {
+		s.retire(s)
+	}
+}
+
+// stateLocked is the state a reader must not read past.
+func (s *MediaStream) stateLocked() error {
+	if s.closed {
+		return errStreamClosed
+	}
+	return s.err
+}
+
+// ensure waits until [off, off+want) is here, asking for whatever is missing.
+// It is the one place a fetch is started, so the background pass and a reader
+// cannot fetch the same part twice.
+func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
+	end := off + want
+	if end > s.size {
+		end = s.size
+	}
+	for {
+		s.mu.Lock()
+		if err := s.stateLocked(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		lo, hi, missing := s.missingLocked(off, end)
+		if !missing {
+			s.mu.Unlock()
+			return nil
+		}
+		s.startFetchLocked(lo, hi)
+		changed := s.changed
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.ctx.Done():
+			return errStreamClosed
+		case <-changed:
+		}
+	}
+}
+
+// missingLocked finds the run of parts in [off, end) that are not here.
+func (s *MediaStream) missingLocked(off, end int64) (lo, hi int64, missing bool) {
+	first := int(off / streamPart)
+	last := int((end - 1) / streamPart)
+	if last >= len(s.have) {
+		last = len(s.have) - 1
+	}
+	for i := first; i <= last; i++ {
+		if s.have[i] {
+			if missing {
+				return lo, hi, true
+			}
+			continue
+		}
+		if !missing {
+			lo, missing = int64(i), true
+		}
+		hi = int64(i)
+	}
+	return lo, hi, missing
+}
+
+// startFetchLocked asks for the parts [lo, hi] and returns at once. A part
+// already being fetched is left to that fetch.
+func (s *MediaStream) startFetchLocked(lo, hi int64) {
+	run := -1
+	for i := lo; i <= hi; i++ {
+		if i < 0 || int(i) >= len(s.inflight) {
+			continue
+		}
+		if s.have[i] || s.inflight[i] {
+			if run >= 0 {
+				s.spawnLocked(run, int(i))
+				run = -1
+			}
+			continue
+		}
+		s.inflight[i] = true
+		if run < 0 {
+			run = int(i)
+		}
+	}
+	if run >= 0 {
+		s.spawnLocked(run, int(hi)+1)
+	}
+}
+
+// spawnLocked starts one fetch for the parts [from, to).
+func (s *MediaStream) spawnLocked(from, to int) {
+	begin := int64(from) * streamPart
+	finish := int64(to) * streamPart
+	if finish > s.size {
+		finish = s.size
+	}
+	if finish <= begin {
+		return
+	}
+	go s.fetch(begin, finish)
+}
+
+// fetch downloads [begin, finish) into the file. begin is on a part boundary.
+func (s *MediaStream) fetch(begin, finish int64) {
+	err := s.transfer(begin, finish)
+	s.mu.Lock()
+	for i := int(begin / streamPart); int64(i)*streamPart < finish && i < len(s.inflight); i++ {
+		s.inflight[i] = false
+	}
+	if err != nil && s.err == nil && !s.closed && s.ctx.Err() == nil {
+		s.err = err
+	}
+	s.broadcastLocked()
+	s.mu.Unlock()
+}
+
+// transfer is one ranged fetch. The size handed to the downloader is the end of
+// the range, because that is what tells it where to stop.
+func (s *MediaStream) transfer(begin, finish int64) error {
+	builder, err := s.build(s.loc)
+	if err != nil {
+		return err
+	}
+	threads := download.Parallel(finish-begin, streamCeiling)
+	_, err = builder.WithOffset(begin).WithSize(finish).WithThreads(threads).Parallel(s.ctx, &streamWriter{s: s})
+	return err
+}
+
+// run is the background pass: the last part, then the file from the front. A
+// reader that needs something ahead of the front asks for it itself, so this
+// pass is only ever the cheap direction.
+func (s *MediaStream) run() {
+	defer s.release()
+	parts := len(s.have)
+	if parts > 1 {
+		if err := s.ensure(s.ctx, int64(parts-1)*streamPart, streamPart); err != nil {
+			return
+		}
+	}
+	for i := 0; i < parts; i++ {
+		if s.ctx.Err() != nil {
+			return
+		}
+		if err := s.ensure(s.ctx, int64(i)*streamPart, streamPart); err != nil {
+			return
+		}
+	}
+	s.whole()
+}
+
+// whole records a finished file in the cache, so the next open reads it from
+// disk instead of asking Telegram again, and lets the fetch go. The handle is
+// closed as soon as nobody is reading through it, and opened again on the next
+// read, so a session that has watched a hundred videos is not holding a hundred
+// files open.
+func (s *MediaStream) whole() {
+	s.mu.Lock()
+	file := s.file
+	s.mu.Unlock()
+	if file != nil {
+		_ = file.Sync()
+	}
+	if s.save != nil {
+		if err := s.save(s.path, s.mime, s.size); err != nil {
+			return
+		}
+	}
+	s.mu.Lock()
+	s.wholeFile = true
+	if s.readers == 0 && s.file != nil {
+		_ = s.file.Close()
+		s.file = nil
+	}
+	s.mu.Unlock()
+	if s.retire != nil {
+		s.retire(s)
+	}
+	s.report(true)
+}
+
+// readFile is the handle a read goes through, and counts the reader so a file
+// that is whole is only closed when the last of them has let go.
+func (s *MediaStream) readFile() (*os.File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errStreamClosed
+	}
+	if s.file == nil {
+		flags := os.O_RDWR
+		if s.wholeFile {
+			flags = os.O_RDONLY
+		}
+		file, err := os.OpenFile(s.path, flags, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		s.file = file
+	}
+	s.readers++
+	return s.file, nil
+}
+
+// doneFile lets a read go, closing a whole file behind the last reader.
+func (s *MediaStream) doneFile() {
+	s.mu.Lock()
+	if s.readers > 0 {
+		s.readers--
+	}
+	if s.readers == 0 && s.wholeFile && s.file != nil && !s.closed {
+		_ = s.file.Close()
+		s.file = nil
+	}
+	s.mu.Unlock()
+}
+
+// mark records the bytes one write landed.
+func (s *MediaStream) mark(off, n int64) {
+	i := int(off / streamPart)
+	s.mu.Lock()
+	if i >= 0 && i < len(s.have) && !s.have[i] {
+		s.have[i] = true
+		s.present += n
+		if s.present > s.size {
+			s.present = s.size
+		}
+	}
+	s.broadcastLocked()
+	s.mu.Unlock()
+	s.report(false)
+}
+
+// report publishes progress, no more than a few times a second: a progress bar
+// that costs more than the download is not progress.
+func (s *MediaStream) report(final bool) {
+	s.mu.Lock()
+	present, total := s.present, s.size
+	now := time.Now()
+	percent := int64(0)
+	if total > 0 {
+		percent = present * 100 / total
+	}
+	quiet := now.Sub(s.lastReport) < 200*time.Millisecond && percent == s.lastPercent
+	if !final && quiet {
+		s.mu.Unlock()
+		return
+	}
+	s.lastReport, s.lastPercent = now, percent
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || s.reportTo == nil {
+		return
+	}
+	s.reportTo(MediaProgress{Peer: s.peer, ID: s.id, Present: present, Total: total})
+}
+
+// broadcastLocked wakes every reader waiting on this stream.
+func (s *MediaStream) broadcastLocked() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+// streamWriter is what a ranged fetch writes through. It refuses anything that
+// is not a whole aligned part of this file, so a broken answer from the network
+// cannot put bytes somewhere a reader would trust.
+type streamWriter struct {
+	s *MediaStream
+}
+
+func (w *streamWriter) WriteAt(p []byte, off int64) (int, error) {
+	s := w.s
+	if off < 0 || off%streamPart != 0 || off >= s.size {
+		return 0, io.ErrShortWrite
+	}
+	want := min(streamPart, s.size-off)
+	if int64(len(p)) != want {
+		return 0, io.ErrShortWrite
+	}
+	n, err := s.file.WriteAt(p, off)
+	if n > 0 {
+		s.mark(off, int64(n))
+	}
+	if err != nil {
+		return n, err
+	}
+	if int64(n) != want {
+		return n, io.ErrShortWrite
+	}
+	return n, nil
+}
+
+// OpenStream starts fetching one attachment and answers before it is whole. A
+// second call for the same media joins the fetch already running rather than
+// starting a second one, and a media the cache already holds whole is answered
+// from disk with nothing to wait for.
+func (m *Manager) OpenStream(peerKey string, msgID int) (*MediaStream, error) {
+	if err := safePeerKey(peerKey); err != nil {
+		return nil, err
+	}
+	msg, err := m.st.GetMessage(peerKey, msgID)
+	if err != nil {
+		return nil, fmt.Errorf("message not cached")
+	}
+	if msg.MediaJSON == "" {
+		return nil, fmt.Errorf("message has no media")
+	}
+	var info MediaInfo
+	if err := json.Unmarshal([]byte(msg.MediaJSON), &info); err != nil {
+		return nil, err
+	}
+	if info.Size <= 0 {
+		return nil, fmt.Errorf("this media does not say how big it is")
+	}
+	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
+	if live := m.streamFor(cacheID); live != nil {
+		return live, nil
+	}
+	dir := filepath.Join(m.dir, "media")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	// The file name is a hash of the peer key rather than the key itself: it
+	// keeps two chats' files apart without a key choosing any part of a path.
+	sum := sha256.Sum256([]byte(peerKey))
+	path, err := containedIn(dir, filepath.Join(dir, fmt.Sprintf("%x_%d_full%s", sum[:16], msgID, extFor(info))))
+	if err != nil {
+		return nil, err
+	}
+	parts := int((info.Size + streamPart - 1) / streamPart)
+	have := make([]bool, parts)
+	whole := false
+	// A file the cache holds whole is answered from disk: nothing is fetched and
+	// nothing waits.
+	if cached, ok := m.st.MediaPath(cacheID); ok {
+		if st, statErr := os.Stat(cached); statErr == nil && st.Size() == info.Size {
+			path, whole = cached, true
+			for i := range have {
+				have[i] = true
+			}
+		}
+	}
+	mime := mimeFor(info, path, false)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if !whole {
+		// The file is opened at its full length so a part can be written where
+		// it belongs without anything being shifted. Only parts that have
+		// actually landed are ever read.
+		if err := file.Truncate(info.Size); err != nil {
+			_ = file.Close()
+			return nil, err
+		}
+	}
+	build, err := m.mediaDownloader()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	loc, err := fileLocation(info, false)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	sctx, stop := context.WithTimeout(context.Background(), streamLifetime)
+	s := &MediaStream{
+		path: path, mime: mime, size: info.Size,
+		peer: peerKey, id: msgID, cacheID: cacheID,
+		loc: loc, build: build,
+		file: file, ctx: sctx, stop: stop,
+		changed:  make(chan struct{}),
+		have:     have,
+		inflight: make([]bool, parts),
+	}
+	if whole {
+		s.present = info.Size
+		s.release = func() {}
+	} else {
+		s.release = m.AcquireMedia()
+	}
+	s.save = func(p, mi string, size int64) error { return m.st.SetMediaPath(cacheID, p, mi, size) }
+	s.reportTo = func(p MediaProgress) {
+		if m.hub != nil {
+			m.hub.Publish(Event{Type: "media_progress", Data: p})
+		}
+	}
+	s.retire = func(x *MediaStream) { m.retireStream(cacheID, x) }
+	if whole {
+		return s, nil
+	}
+	if other := m.keepStream(cacheID, s); other != nil {
+		s.Close()
+		return other, nil
+	}
+	go s.run()
+	return s, nil
+}
+
+// streamFor is the fetch already running for one media, if there is one.
+func (m *Manager) streamFor(cacheID string) *MediaStream {
+	m.streamMu.Lock()
+	defer m.streamMu.Unlock()
+	return m.streams[cacheID]
+}
+
+// keepStream records a fetch under its media, and answers the one that was
+// already there, so two requests a moment apart cannot fetch the same file
+// twice.
+func (m *Manager) keepStream(cacheID string, s *MediaStream) *MediaStream {
+	m.streamMu.Lock()
+	defer m.streamMu.Unlock()
+	if m.streams == nil {
+		m.streams = map[string]*MediaStream{}
+	}
+	if other := m.streams[cacheID]; other != nil {
+		return other
+	}
+	m.streams[cacheID] = s
+	return nil
+}
+
+// retireStream drops a fetch that is over or was let go.
+func (m *Manager) retireStream(cacheID string, s *MediaStream) {
+	m.streamMu.Lock()
+	defer m.streamMu.Unlock()
+	if m.streams[cacheID] == s {
+		delete(m.streams, cacheID)
+	}
+}

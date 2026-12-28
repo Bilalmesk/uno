@@ -83,12 +83,17 @@ type Server struct {
 	// translate is Telegram's own translation, through the account that is
 	// signed in. A field for the same reason as the rest: the route's answer to
 	// an offline core or a refusal is a sentence a person reads.
-	botCommands  botCommandsSource
-	translate    translateSource
-	shot         shotSource
-	draft        draftSaver
-	stories      storyManager
-	everywhere   everywhereSearchManager
+	botCommands botCommandsSource
+	translate   translateSource
+	shot        shotSource
+	draft       draftSaver
+	stories     storyManager
+	everywhere  everywhereSearchManager
+	// mediaStreams starts a media fetch that answers before the file is whole.
+	// A field for the same reason as the rest: whether the player is given an
+	// address at once or after the last byte is the difference this route is
+	// about, and a test has to be able to pin it without a Telegram session.
+	mediaStreams mediaStreamManager
 	hub          *tg.Hub
 	stream       *stream.Server
 	updates      *update.Client
@@ -100,7 +105,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, mediaStreams: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -1768,6 +1773,32 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("peer and id are required"))
 		return
 	}
+	id := MediaID(peer, msgID)
+	// A file that is watched is answered before it is whole: the address, the
+	// length and what is already here. The media server reads the rest out of
+	// the fetch as it lands, and waits for a byte that has not landed yet
+	// instead of reporting the end of the file.
+	if streams := s.streamManager(); streams != nil {
+		if live, serr := streams.OpenStream(peer, msgID); serr == nil {
+			s.stream.RegisterGrowing(id, stream.Growing{
+				Size:   live.Size(),
+				Mime:   live.Mime(),
+				ReadAt: live.ReadAt,
+			})
+			url := s.stream.Mint(id)
+			if url == "" {
+				fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"url": url, "mime": live.Mime(), "size": live.Size(),
+				"present": live.Present(), "streaming": true,
+			})
+			return
+		}
+	}
+	// A media that cannot be streamed - one that does not say how big it is -
+	// is fetched whole, exactly as it always was.
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	defer s.mgr.AcquireMedia()()
@@ -1780,12 +1811,29 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 	if st, serr := os.Stat(path); serr == nil {
 		size = st.Size()
 	}
-	url := s.stream.Mint(MediaID(peer, msgID))
+	url := s.stream.Mint(id)
 	if url == "" {
 		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size})
+}
+
+// mediaStreamManager is the one call the playback route makes to start a fetch
+// that answers before the file is whole.
+type mediaStreamManager interface {
+	OpenStream(peerKey string, msgID int) (*tg.MediaStream, error)
+}
+
+// streamManager is the fetch this server starts media through.
+func (s *Server) streamManager() mediaStreamManager {
+	if s.mediaStreams != nil {
+		return s.mediaStreams
+	}
+	if s.mgr != nil {
+		return s.mgr
+	}
+	return nil
 }
 
 // handleProbeMedia serves the embedded clip for the build's playback probe. It

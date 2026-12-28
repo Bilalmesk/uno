@@ -159,6 +159,12 @@ type Manager struct {
 	mediaUse sync.RWMutex
 	support  diag.ProfileSupport
 
+	// streams holds the media being fetched while they are watched, so a second
+	// request for the same video joins the fetch already running instead of
+	// starting a second one.
+	streamMu sync.Mutex
+	streams  map[string]*MediaStream
+
 	mu    sync.Mutex
 	cfg   config.Config
 	dir   string

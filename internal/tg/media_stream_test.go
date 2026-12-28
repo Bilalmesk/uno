@@ -34,6 +34,7 @@ func newTestStream(t *testing.T, size int64) *MediaStream {
 		changed:  make(chan struct{}),
 		have:     make([]bool, parts),
 		inflight: make([]bool, parts),
+		waiting:  make([]int, parts),
 		release:  func() {},
 	}
 	s.build = func(tg.InputFileLocationClass) (*downloader.Builder, error) {

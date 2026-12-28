@@ -12,6 +12,12 @@
 # outside the process can observe either.
 #
 # What it proves, key by key:
+# Every key is also counted by a keydown listener in the page, and the shell
+# window has to hold the focus before anything is pressed. Without those two,
+# a key that went to another window would leave navigations=0 and dialogs=0 and
+# every check would pass while proving nothing - the test would have passed
+# before the fix as well.
+#
 #   Ctrl+R    a reload would show as Page.frameNavigated after the first load.
 #   Alt+Left  a back navigation would show the same way.
 #   Ctrl+P    the print dialog is a Win32 dialog window; one appearing is the
@@ -43,6 +49,7 @@ Add-Type -Namespace UnoKey -Name Native -MemberDefinition @'
 public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
@@ -182,28 +189,66 @@ try {
 
   # The page counts its own contextmenu events; the engine swallowing the click
   # for its default menu is exactly what leaves this at zero.
-  [void](Eval "window.__probeContextMenu = 0; document.addEventListener('contextmenu', function () { window.__probeContextMenu++; }, true); 'armed'")
+  [void](Eval "window.__probeContextMenu = 0; document.addEventListener('contextmenu', function () { window.__probeContextMenu++; }, true); window.__probeKeys = {}; document.addEventListener('keydown', function (e) { var k = (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + String(e.key).toLowerCase(); window.__probeKeys[k] = (window.__probeKeys[k] || 0) + 1; }, true); 'armed'")
   Check 'the page is up and answers the debugger' ((Eval 'location.protocol') -ne $null) "protocol=$(Eval 'location.protocol')"
 
+  # Focus first, and prove it. keybd_event goes to whatever window has focus, so
+  # without this the keys can land in the console: nothing navigates, no dialog
+  # opens, and every check below passes while proving nothing at all. A press of
+  # ALT first is the documented way past the foreground lock a background
+  # process is under.
   [void][UnoKey.Native]::SetForegroundWindow($window)
-  Start-Sleep -Milliseconds 800
+  Start-Sleep -Milliseconds 500
+  if ([UnoKey.Native]::GetForegroundWindow() -ne $window) {
+    [UnoKey.Native]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    [UnoKey.Native]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 200
+    [void][UnoKey.Native]::SetForegroundWindow($window)
+  }
+  $fgDeadline = (Get-Date).AddSeconds(5)
+  while ((Get-Date) -lt $fgDeadline -and [UnoKey.Native]::GetForegroundWindow() -ne $window) {
+    Start-Sleep -Milliseconds 200
+  }
+  $focused = ([UnoKey.Native]::GetForegroundWindow() -eq $window)
+  Check 'the shell window has the focus before any key is pressed' $focused "foreground=$([UnoKey.Native]::GetForegroundWindow()) shell=$window"
+  if (-not $focused) {
+    Write-Error 'the keys would go to another window, so nothing below would mean anything'
+    exit 1
+  }
   $before = (Get-TopWindows | Where-Object { $_.Class -eq '#32770' }).Count
+
+  function Seen([string]$combo) {
+    # How many times the page itself saw that combination. This is the
+    # discriminator: a key that reached the app is a keydown in the DOM, and
+    # only then does "nothing navigated" mean the engine refused to act.
+    $keys = Eval 'window.__probeKeys'
+    if ($null -eq $keys) { return 0 }
+    $value = $keys.$combo
+    if ($null -eq $value) { return 0 }
+    return [int]$value
+  }
 
   # ---- Ctrl+R ------------------------------------------------------------
   Send-Keys @(0xFD, 0x52, 0xFF)
   Start-Sleep -Seconds 3
   Read-Pending
+  $seen = Seen 'ctrl+r'
+  Check 'Ctrl+R reaches the app' ($seen -ge 1) "page keydowns=$seen"
   Check 'Ctrl+R does not reload the page' ($script:navigations -eq 0) "navigations=$($script:navigations)"
 
   # ---- Alt+Left ----------------------------------------------------------
   Send-Keys @(0xFC, 0x25, 0xFE)
   Start-Sleep -Seconds 2
   Read-Pending
+  $seen = Seen 'alt+arrowleft'
+  Check 'Alt+Left reaches the app' ($seen -ge 1) "page keydowns=$seen"
   Check 'Alt+Left does not navigate back' ($script:navigations -eq 0) "navigations=$($script:navigations)"
 
   # ---- Ctrl+P ------------------------------------------------------------
   Send-Keys @(0xFD, 0x50, 0xFF)
   Start-Sleep -Seconds 2
+  $seen = Seen 'ctrl+p'
+  Check 'Ctrl+P reaches the app' ($seen -ge 1) "page keydowns=$seen"
   $dialogs = @(Get-TopWindows | Where-Object { $_.Class -eq '#32770' })
   Check 'Ctrl+P does not open the engine print dialog' ($dialogs.Count -le $before) "dialogs=$($dialogs.Count) before=$before"
 

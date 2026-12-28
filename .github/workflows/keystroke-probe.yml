@@ -12,6 +12,11 @@ name: keystroke-probe
 #
 # Dispatch-only on purpose: it takes a Windows runner for ten minutes and it is
 # a proof, not a gate. Nothing here can publish anything.
+# A workflow without a permissions block is one someone will copy, and the
+# default it inherits is wider than this needs: nothing here writes anything.
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   pull_request:

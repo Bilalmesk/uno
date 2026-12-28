@@ -1,0 +1,47 @@
+name: Dot33 projected Settings and streaming integration proof
+on:
+  push:
+    branches: ['dot33/proof-settings-stream-projection-20261228']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact projected tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 0659c169a1ae10850cb121b2fd44965182a4a469
+          ix=$(mktemp)
+          rm "$ix"
+          export GIT_INDEX_FILE="$ix"
+          git read-tree HEAD
+          git update-index --force-remove .github/workflows/dot33-settings-stream-projection.yml
+          actual=$(git write-tree)
+          echo "Projected product tree $actual"
+          test "$actual" = f07f52b6392e182a113c607f014251562c3134eb
+          rm -f "$ix"
+      - name: Actual Chromium fixture
+        run: |
+          set -euo pipefail
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check web/static/app.js
+          node --check test/ui/settings-search.js
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8909 >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -n 15 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          node test/ui/settings-search.js http://127.0.0.1:8909/#peer=user:1
+          node test/ui/settings-controls.js
+          node test/ui/video-player.js http://127.0.0.1:8909/#peer=user:1
+          git diff --exit-code

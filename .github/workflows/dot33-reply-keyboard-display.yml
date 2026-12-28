@@ -1,0 +1,47 @@
+name: Dot33 reply keyboard display preview proof (synthetic)
+on:
+  push:
+    branches: ['dot33/proof-reply-keyboard-display-20261228']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          set -euo pipefail
+          gofmt -d internal/tg/reply_keyboard*.go internal/server/bot_reply_keyboard*.go internal/server/server.go
+          go test -race -v ./internal/tg ./internal/server -run '^(TestReplyKeyboard|TestDot33BotCommands)'
+          git diff --exit-code
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check web/static/app.js
+          node --check test/ui/bot-reply-keyboard.js
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8901 app >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          node test/ui/bot-reply-keyboard.js http://127.0.0.1:8901/
+          node test/ui/bot-commands.js http://127.0.0.1:8901/
+          node test/ui/bot-intro.js http://127.0.0.1:8901/
+          git diff --exit-code

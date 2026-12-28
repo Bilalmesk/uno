@@ -1,12 +1,14 @@
 package tg
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -377,5 +379,242 @@ func TestACappedRetryReleasesTheWait(t *testing.T) {
 			t.Fatalf("%d runs still in the books after every fetch failed", runs)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestFinalStreamAttemptCompletesOrCancels(t *testing.T) {
+	for _, mode := range []string{"bytes", "failure", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newTestStream(t, 2*streamPart)
+			var attempts atomic.Int32
+			third := make(chan struct{})
+			releaseThird := make(chan struct{})
+			thirdFinished := make(chan struct{})
+			var once sync.Once
+			release := func() { once.Do(func() { close(releaseThird) }) }
+			defer release()
+			body := bytes.Repeat([]byte{0x71}, int(streamPart))
+			writeResult := make(chan error, 1)
+			failed := errors.New("synthetic local failure")
+			s.build = func(tg.InputFileLocationClass) (*downloader.Builder, error) {
+				if attempts.Add(1) == 3 {
+					close(third)
+					defer close(thirdFinished)
+					<-releaseThird
+					if mode == "bytes" {
+						_, err := (&streamWriter{s: s}).WriteAt(body, 0)
+						writeResult <- err
+					}
+				}
+				// The fake builder never creates a network downloader. In
+				// bytes mode the actual writer has already landed the part.
+				return nil, failed
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			type result struct {
+				n   int
+				err error
+				got []byte
+			}
+			done := make(chan result, 1)
+			go func() {
+				got := make([]byte, 16)
+				n, err := s.ReadAt(ctx, got, 0)
+				done <- result{n, err, got}
+			}()
+			select {
+			case <-third:
+			case <-time.After(2 * time.Second):
+				t.Fatal("last attempt did not start")
+			}
+			// Unrelated wakes must not drop the active reader's lease.
+			for i := 0; i < 40; i++ {
+				s.mu.Lock()
+				wait := s.waiting[0]
+				s.broadcastLocked()
+				s.sweepOrphansLocked()
+				runs := len(s.runs)
+				s.mu.Unlock()
+				if wait != 1 || runs != 1 {
+					t.Fatalf("held last attempt lost ownership: wait=%d runs=%d", wait, runs)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			select {
+			case r := <-done:
+				t.Fatalf("read ended before last attempt finished: %v", r.err)
+			default:
+			}
+			if mode == "cancel" {
+				cancel()
+				select {
+				case r := <-done:
+					if !errors.Is(r.err, context.Canceled) {
+						t.Fatalf("cancel result %v", r.err)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("cancel did not unblock read")
+				}
+				s.mu.Lock()
+				wait := s.waiting[0]
+				s.sweepOrphansLocked()
+				runs := len(s.runs)
+				s.mu.Unlock()
+				if wait != 0 || runs != 0 {
+					t.Fatalf("cancel retained wait=%d runs=%d", wait, runs)
+				}
+				release()
+			} else {
+				release()
+				select {
+				case r := <-done:
+					if mode == "bytes" {
+						if r.err != nil || r.n != 16 || !bytes.Equal(r.got, body[:16]) {
+							t.Fatalf("landed bytes: n=%d err=%v got=%x", r.n, r.err, r.got)
+						}
+						if err := <-writeResult; err != nil {
+							t.Fatal(err)
+						}
+					} else if r.err == nil {
+						t.Fatal("all three failed unexpectedly succeeded")
+					}
+				case <-time.After(time.Second):
+					t.Fatal("read did not finish")
+				}
+			}
+			select {
+			case <-thirdFinished:
+			case <-time.After(time.Second):
+				t.Fatal("held builder did not finish")
+			}
+			deadline := time.Now().Add(time.Second)
+			for {
+				s.mu.Lock()
+				runs, wait := len(s.runs), s.waiting[0]
+				s.mu.Unlock()
+				if runs == 0 && wait == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("final wait=%d runs=%d", wait, runs)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if attempts.Load() != 3 {
+				t.Fatalf("started %d attempts instead of three", attempts.Load())
+			}
+		})
+	}
+}
+
+func TestFinalStreamAttemptWaitsForSharedLaterRange(t *testing.T) {
+	s := newTestStream(t, 3*streamPart)
+	first := bytes.Repeat([]byte{0x13}, int(streamPart))
+	middle := bytes.Repeat([]byte{0x27}, int(streamPart))
+	last := bytes.Repeat([]byte{0x39}, int(streamPart))
+	if _, err := (&streamWriter{s: s}).WriteAt(middle, streamPart); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	otherStarted := make(chan struct{})
+	otherRelease := make(chan struct{})
+	finalStarted := make(chan struct{})
+	finalRelease := make(chan struct{})
+	var otherOnce, finalOnce sync.Once
+	releaseOther := func() { otherOnce.Do(func() { close(otherRelease) }) }
+	releaseFinal := func() { finalOnce.Do(func() { close(finalRelease) }) }
+	defer releaseOther()
+	defer releaseFinal()
+	writes := make(chan error, 2)
+	s.build = func(tg.InputFileLocationClass) (*downloader.Builder, error) {
+		switch attempts.Add(1) {
+		case 1:
+			close(otherStarted)
+			<-otherRelease
+			_, err := (&streamWriter{s: s}).WriteAt(last, 2*streamPart)
+			writes <- err
+		case 4:
+			close(finalStarted)
+			<-finalRelease
+			_, err := (&streamWriter{s: s}).WriteAt(first, 0)
+			writes <- err
+		}
+		return nil, errors.New("synthetic local failure")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	other := make(chan error, 1)
+	go func() {
+		got := make([]byte, 16)
+		n, err := s.ReadAt(ctx, got, 2*streamPart)
+		if err == nil && (n != len(got) || !bytes.Equal(got, last[:16])) {
+			err = errors.New("shared reader got wrong bytes")
+		}
+		other <- err
+	}()
+	select {
+	case <-otherStarted:
+	case <-time.After(time.Second):
+		t.Fatal("shared reader did not start")
+	}
+	all := make(chan error, 1)
+	go func() {
+		got := make([]byte, 3*streamPart)
+		n, err := s.ReadAt(ctx, got, 0)
+		if err == nil && (n != len(got) || !bytes.Equal(got[:streamPart], first) ||
+			!bytes.Equal(got[streamPart:2*streamPart], middle) || !bytes.Equal(got[2*streamPart:], last)) {
+			err = errors.New("spanning reader got wrong bytes")
+		}
+		all <- err
+	}()
+	select {
+	case <-finalStarted:
+	case <-time.After(time.Second):
+		t.Fatal("spanning reader did not start its third attempt")
+	}
+	releaseFinal()
+	select {
+	case err := <-writes:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("final writer did not finish")
+	}
+	select {
+	case err := <-all:
+		t.Fatalf("spanning reader returned before shared later range: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseOther()
+	for _, done := range []chan error{other, all} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("reader did not complete")
+		}
+	}
+	if err := <-writes; err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		s.mu.Lock()
+		runs, waits := len(s.runs), s.waiting[0]+s.waiting[1]+s.waiting[2]
+		s.mu.Unlock()
+		if runs == 0 && waits == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("runs=%d waiting=%d after shared read", runs, waits)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if attempts.Load() != 4 {
+		t.Fatalf("expected 1 shared and 3 spanning starts, got %d", attempts.Load())
 	}
 }

@@ -443,3 +443,90 @@ func TestTopicsCoherentWalkRemainsBounded(t *testing.T) {
 		t.Fatalf("unbounded or falsely complete: %+v calls=%d err=%v", list, len(api.calls), err)
 	}
 }
+
+// The read floor a topic is drawn against is Telegram's own statement on the
+// topic object. Without it the page falls back to the forum's marker, which is
+// a different chat's read position and puts the line on a message this topic
+// never called unread.
+func TestTopicsCarryTheTopicsOwnReadFloor(t *testing.T) {
+	m := forumManager(t)
+	rows := []*wire.ForumTopic{
+		topicRow(11, 20, "Announcements", 3),
+		topicRow(12, 20, "Off topic", 0),
+	}
+	rows[0].ReadInboxMaxID = 105
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{
+		Count:    2,
+		Topics:   []wire.ForumTopicClass{rows[0], rows[1]},
+		Messages: witness(rows...),
+	}}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Topics) != 2 {
+		t.Fatalf("list = %+v, want two topics", list)
+	}
+	if list.Topics[0].ReadInbox == nil || *list.Topics[0].ReadInbox != 105 {
+		t.Fatalf("read floor = %v, want the 105 Telegram stated", list.Topics[0].ReadInbox)
+	}
+	// A full row always states a floor, and zero is a statement: this topic has
+	// been read to nothing. The page draws its line above the first message
+	// rather than treating zero as silence.
+	if list.Topics[1].ReadInbox == nil || *list.Topics[1].ReadInbox != 0 {
+		t.Fatalf("read floor = %v, want a stated 0", list.Topics[1].ReadInbox)
+	}
+}
+
+// Zero is a floor, not a silence. A topic nobody has read is read to 0, and the
+// page draws its line above the first message; a page that treated 0 as
+// "unknown" would show no line at all in exactly the case a reader most needs
+// one.
+func TestAZeroReadFloorIsStatedRatherThanDropped(t *testing.T) {
+	m := forumManager(t)
+	row := topicRow(11, 20, "Announcements", 3)
+	row.ReadInboxMaxID = 0
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{
+		Count:    1,
+		Topics:   []wire.ForumTopicClass{row},
+		Messages: witness(row),
+	}}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Topics) != 1 || list.Topics[0].ReadInbox == nil {
+		t.Fatalf("list = %+v, want a stated zero floor", list.Topics)
+	}
+	if got := *list.Topics[0].ReadInbox; got != 0 {
+		t.Fatalf("read floor = %d, want 0", got)
+	}
+	// A negative value is not a position in a chat and is not published as one.
+	if floor := topicFloor(-1); floor != nil {
+		t.Fatalf("negative floor = %d, want nil", *floor)
+	}
+}
+
+// A reduced topic row states only its identity, title and icon. Its top message,
+// read floor and counts are not information Telegram gave, so it is not admitted
+// as a topic of the list rather than admitted with zeroes that would read as a
+// topic nobody has read and advance the cursor.
+func TestAShortTopicRowIsNotAdmitted(t *testing.T) {
+	m := forumManager(t)
+	short := topicRow(11, 20, "Announcements", 0)
+	short.Short = true
+	full := topicRow(12, 20, "Off topic", 2)
+	full.ReadInboxMaxID = 100
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{
+		Count:    2,
+		Topics:   []wire.ForumTopicClass{short, full},
+		Messages: witness(short, full),
+	}}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Topics) != 1 || list.Topics[0].ID != 12 {
+		t.Fatalf("list = %+v, want only the full row", list.Topics)
+	}
+}

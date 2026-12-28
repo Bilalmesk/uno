@@ -186,6 +186,7 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 		Protocol: callProtocol(),
 	})
 	if err != nil {
+		noteCall("stopped", "stage=request")
 		c.clearActive(cl)
 		return nil, errors.Wrap(err, "request call")
 	}
@@ -200,6 +201,7 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 	select {
 	case accepted = <-cl.accepted:
 	case d := <-cl.discarded:
+		noteCall("stopped", "stage=waiting for accept")
 		c.clearActive(cl)
 		return nil, discardedError(d)
 	case <-ctx.Done():
@@ -229,6 +231,8 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 		c.clearActive(cl)
 		return nil, errors.Errorf("unexpected confirm-call response %T", confirm.PhoneCall)
 	}
+
+	noteCall("offered", offeredLine(obj.Connections))
 
 	return c.startCall(cl, key, obj.Connections)
 }
@@ -267,10 +271,12 @@ func (c *Client) startCall(cl *call, key []byte, conns []tg.PhoneConnectionClass
 	c.mu.Unlock()
 
 	if err := conn.open(conns); err != nil {
+		noteCall("stopped", "stage=open transport")
 		c.clearActive(cl)
 		return nil, errors.Wrap(err, "open transport")
 	}
 	if err := conn.start(); err != nil {
+		noteCall("stopped", "stage=start transport")
 		c.clearActive(cl)
 		return nil, errors.Wrap(err, "start transport")
 	}

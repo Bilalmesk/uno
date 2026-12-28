@@ -235,6 +235,9 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 	})
 	c.ice.OnConnectionStateChange(func(s webrtc.ICETransportState) {
 		c.log.Debug(context.Background(), "ICE state", log.Stringer("state", s))
+		if s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateFailed {
+			noteCall("ice", "state="+s.String(), "relay_only=true")
+		}
 		c.mu.Lock()
 		c.iceConnected = s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateCompleted
 		c.mu.Unlock()
@@ -245,6 +248,9 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 	})
 	c.dtls.OnStateChange(func(s webrtc.DTLSTransportState) {
 		c.log.Debug(context.Background(), "DTLS state", log.Stringer("state", s))
+		if s == webrtc.DTLSTransportStateConnected || s == webrtc.DTLSTransportStateFailed {
+			noteCall("dtls", "state="+s.String())
+		}
 		c.mu.Lock()
 		c.dtlsConnected = s == webrtc.DTLSTransportStateConnected
 		c.mu.Unlock()

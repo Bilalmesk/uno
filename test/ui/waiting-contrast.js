@@ -99,7 +99,11 @@ async function listWait(browser,lang,theme) {
     });
     const root=new URL(url); root.hash='';
     await page.goto(root.href,{waitUntil:'domcontentloaded'});
-    await page.waitForFunction(()=>state.status?.state==='ready'&&!document.querySelector('#app').hidden);
+    // enterApp exposes the ready frame before its initial cached-dialog refresh
+    // completes. Let that existing refresh finish before starting this explicit
+    // sync; otherwise its late success can hide the held sync's banner.
+    await page.waitForFunction(()=>state.status?.state==='ready'&&!document.querySelector('#app').hidden&&
+      state.dialogs.length>0&&document.querySelector('#list-banner').hidden);
     await page.evaluate(()=>{void loadChats();});
     await page.waitForSelector('#list-banner-text .waiting-shape',{visible:true});
     const until=Date.now()+3000;

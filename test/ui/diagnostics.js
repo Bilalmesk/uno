@@ -171,6 +171,9 @@ const second = 'b'.repeat(32);
         const empty = await capture(3, older);
         assert.match(empty, /"placed": false/, 'a session with no call did not say so plainly');
         await page.evaluate(() => { window.supportFixture.callMode = 'normal'; });
+        // Those captures copied their own reports; the rest of this harness
+        // asserts that the clipboard still holds the first one.
+        await write(first);
 
         assert.equal(await page.$eval('#private-log-opt-in', el => el.checked), false);
         assert.ok(!(await paths()).some(path => path === '/api/log' || path.startsWith('/__shell/')));

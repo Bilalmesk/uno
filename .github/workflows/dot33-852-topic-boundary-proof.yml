@@ -11,15 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '271d6ed24fe532da7dd9f1b75d8ad2637fe18ef8'
-          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-852-topic-boundary-proof.yml' 'test/proof/852-topic-boundary.js' | sort)
+          test "$(git rev-parse HEAD~2)" = '271d6ed24fe532da7dd9f1b75d8ad2637fe18ef8'
+          git diff --name-only HEAD~2 HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-852-topic-boundary-proof.yml' 'test/proof/852-topic-boundary.js' | sort)
           npm ci --prefix test/ui --no-audit --no-fund
           cp test/proof/852-topic-boundary.js test/ui/__topic-boundary-proof.js
           node --check test/ui/__topic-boundary-proof.js

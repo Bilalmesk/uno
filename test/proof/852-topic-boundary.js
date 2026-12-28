@@ -103,6 +103,11 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     assert.ok(releaseHistory,'authoritative scoped history request actually pending');
     const message=c.rows.at(-1);
     await page.evaluate(message=>handleEvent('message',{peer_key:message.peer_key,message}),message);
+    await page.waitForFunction(last=>state.topic===7&&state.messages.some(m=>m.msg_id===last),{},message.msg_id);
+    // The normal event appends into the pending window, which need not request
+    // the list until the next full paint. Exercise the real renderer on that
+    // event-provided state; no direct message, list or cursor assignment.
+    await page.evaluate(()=>renderMessages());
     await page.waitForFunction(last=>state.topic===7&&!!document.querySelector('.msg[data-id="'+last+'"]')&&state.topicList.load===state.chatLoad&&Array.isArray(state.topicList.list),{},message.msg_id);
     prehistory=await snapshot();
     await releaseHistory();

@@ -125,6 +125,8 @@ bash test/ui/run-all.sh
 
 Pushing a version tag such as `v0.1.76` starts the [build workflow](.github/workflows/build.yml). Once its release checks pass, the workflow publishes the Setup EXE, the MSI and `release-manifest.txt` together. It refuses to overwrite an existing release. Manual publication is a fallback if the run stops before publishing.
 
+A prerelease tag is not a safe way to exercise the release path. The publisher marks the release it creates as Latest by default, so a beta tag would take the stable download's place on the releases page and in this README's link to it. Nothing in the repository guards against that yet.
+
 To check a download, compare its SHA-256 hash with the entry for that filename in `release-manifest.txt` on the same release. The manifest also identifies the commit and links to the build run.
 
 Uno pins Go 1.26.12, Rust 1.100.1 and both advisory tools. The shell builds with `--locked` from the committed `shell/Cargo.lock`. The [Windows build](.github/workflows/build.yml) can run alongside the advisory checks. The release manifest and automatic publication both require those checks to pass.

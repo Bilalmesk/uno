@@ -261,11 +261,13 @@ def run(app,out,lang,results):
           window.dpiMenuEvents=[];
           const capture=e=>{if(window.dpiMenuEvents.length<80)window.dpiMenuEvents.push({
             type:e.type,trusted:e.isTrusted,key:e.key,shift:e.shiftKey,
-            target:e.target.id||e.target.closest?.('[data-folder-action],[data-folder]')?.dataset||e.target.nodeName,
-            point:[e.clientX,e.clientY],active:document.activeElement?.id||document.activeElement?.dataset?.folder,
+            target:{id:e.target.id,tag:e.target.nodeName,cls:e.target.getAttribute?.('class'),
+              action:e.target.closest?.('[data-folder-action]')?.dataset.folderAction,folder:e.target.closest?.('[data-folder]')?.dataset.folder},
+            related:{id:e.relatedTarget?.id,tag:e.relatedTarget?.nodeName,action:e.relatedTarget?.closest?.('[data-folder-action]')?.dataset.folderAction},
+            point:[e.clientX,e.clientY],active:document.activeElement?.id||document.activeElement?.dataset?.folder||document.activeElement?.dataset?.folderAction,
             scroll:document.querySelector('#folders').scrollLeft,menu:!document.querySelector('#folder-menu').hidden})};
           if(!window.dpiMenuCapture){window.dpiMenuCapture=capture;
-            for(const kind of ['keydown','pointerdown','click','focusin','scroll'])document.addEventListener(kind,capture,true);}
+            for(const kind of ['keydown','pointerdown','pointerup','mousedown','mouseup','click','focusin','focusout','scroll'])document.addEventListener(kind,capture,true);}
           const el=document.querySelector(%s);
           el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
           el.focus({preventScroll:true});
@@ -278,7 +280,24 @@ def run(app,out,lang,results):
         try:
             keyboard(cdp,"F10","F10",121,8)
             v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"top context menu failed")
-            click(cdp,'#folder-menu [data-folder-action="settings"]')
+            # Instrument one real pointer action; before/after snapshots use
+            # CSS coordinates, exactly the coordinate space of CDP Input.
+            point=cdp.js("""(() => {
+              const b=document.querySelector('#folder-menu [data-folder-action="settings"]');
+              const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};
+            })()""")
+            def ptr_state():
+                return cdp.js("""(() => {
+                  const pt=%s,b=document.querySelector('#folder-menu [data-folder-action="settings"]'),
+                  e=document.elementFromPoint(pt.x,pt.y);
+                  return {point:pt,button:b?.getBoundingClientRect().toJSON(),
+                    hit:{id:e?.id,tag:e?.nodeName,action:e?.closest('[data-folder-action]')?.dataset.folderAction},
+                    menu:!document.querySelector('#folder-menu').hidden,active:document.activeElement?.dataset.folderAction||document.activeElement?.id};
+                })()""" % json.dumps(point))
+            print("DPI pointer before",json.dumps(ptr_state()),flush=True)
+            for event in ("mousePressed","mouseReleased"):
+                cdp.call("Input.dispatchMouseEvent",type=event,x=point["x"],y=point["y"],button="left",clickCount=1)
+                print("DPI pointer "+event,json.dumps(ptr_state()),flush=True)
             v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"top layout focus missing",seconds=3)
         except Exception:
             print("DPI menu trace",json.dumps(cdp.js("window.dpiMenuEvents")),flush=True)

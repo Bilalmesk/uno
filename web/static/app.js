@@ -17531,7 +17531,7 @@ function findSettingsControls(tab, panel, q) {
     if (!settingsSearchText(title).includes(q) && !settingsSearchText(alias).includes(q)) return;
     matches.push({ tab, panel, control, anchor, title, section, context });
   };
-  for (const label of $('label', panel)) {
+  for (const label of $$('label', panel)) {
     const control = label.control;
     if (!settingsControlAvailable(label, panel)) continue;
     const title = (label.querySelector('strong') || label).textContent;

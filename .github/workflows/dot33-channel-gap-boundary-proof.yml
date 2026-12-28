@@ -1,0 +1,23 @@
+name: Dot33 channel gap boundary proof
+on:
+  push:
+    branches: ['dot33/proof-channel-gap-boundary-20261228']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Verify proof-only delta and run exact isolated SQLite tests
+        run: |
+          test "$(git rev-parse HEAD^)" = "0d759aa6e8f51d81a970ca818c1c303f006f5a50" || exit 1
+          git diff --name-only HEAD^ HEAD
+          go test -v ./internal/tg -run '^TestDot33Gap' -count=1

@@ -46,7 +46,8 @@ func TestVaultChannelsRouteListsOnlyThisAccountsChannels(t *testing.T) {
 		}
 	}
 	s, st := makeServer()
-	other, otherStore := makeServer()
+	// A second account's store: its channels must not appear in this one's list.
+	_, otherStore := makeServer()
 	seed(st)
 	seed(otherStore)
 

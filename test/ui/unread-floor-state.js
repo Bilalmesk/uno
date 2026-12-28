@@ -28,6 +28,7 @@ const run = new Function('assert', `
     updateReadOutbox=()=>{}, rememberPeers=()=>{},
     isDeletedPeer=()=>false, renderMessages=()=>{paints++}, peerOf=()=>({}), savedMessagesKey=()=>saved,
     withdrawShellToast=()=>{}, confirmChannelFinalRead=()=>{}, renderDialogs=()=>{};
+  ${segment('function topicFloor(', 'function hasUnreadBoundary(')}
   ${segment(from, '// stepCtx')}
   ${segment('function telegramCursor(', 'function touchDialog(')}
   ${segment('function applyHistory(', '\nasync function openPeer(')}

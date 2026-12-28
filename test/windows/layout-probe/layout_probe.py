@@ -267,7 +267,18 @@ def run(app,out,lang,results):
             point:[e.clientX,e.clientY],active:document.activeElement?.id||document.activeElement?.dataset?.folder||document.activeElement?.dataset?.folderAction,
             scroll:document.querySelector('#folders').scrollLeft,menu:!document.querySelector('#folder-menu').hidden})};
           if(!window.dpiMenuCapture){window.dpiMenuCapture=capture;
-            for(const kind of ['keydown','pointerdown','pointerup','mousedown','mouseup','click','focusin','focusout','scroll'])document.addEventListener(kind,capture,true);}
+            for(const kind of ['keydown','contextmenu','pointerdown','pointerup','mousedown','mouseup','click','focusin','focusout','scroll'])document.addEventListener(kind,capture,true);}
+          const menu=document.querySelector('#folder-menu');
+          window.dpiMenuOriginal=menu;
+          window.dpiMenuMutation?.disconnect();
+          window.dpiMenuMutation=new MutationObserver(records=>{
+            for(const record of records)if(window.dpiMenuEvents.length<80)window.dpiMenuEvents.push({
+              type:'mutation',attr:record.attributeName,old:record.oldValue,new:menu.getAttribute(record.attributeName),
+              menuSame:document.querySelector('#folder-menu')===menu,root:folderMenuTarget?.chip?.dataset.folder,
+              scroll:[scrollX,scrollY],viewport:[visualViewport.width,visualViewport.height,visualViewport.offsetLeft,visualViewport.offsetTop]
+            });
+          });
+          window.dpiMenuMutation.observe(menu,{attributes:true,attributeOldValue:true,attributeFilter:['style','hidden']});
           const el=document.querySelector(%s);
           el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
           el.focus({preventScroll:true});
@@ -305,29 +316,32 @@ def run(app,out,lang,results):
         except Exception:
             print("DPI menu trace",json.dumps(cdp.js("window.dpiMenuEvents")),flush=True)
             screenshot(cdp,out/f"{lang}-{width}-{theme}-context-failed.png")
-            # Keep the original pointer failure red, but independently test
-            # whether the still-focused Settings action accepts ordinary Enter.
+            # Keep original immediate pointer failure red. Separate actual
+            # rendered-frame second-click and native keyboard activation.
             try:
-                if cdp.js("!document.querySelector('#folder-menu').hidden&&document.activeElement?.dataset.folderAction==='settings'"):
-                    keyboard(cdp,"Enter","Enter",13)
-                    v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"independent keyboard action failed",seconds=3)
-                    print("DPI keyboard positive after pointer failure",lang,width,theme,flush=True)
-                    cdp.escape()
-                    v.await_(lambda:cdp.js("!document.querySelector('#settings').open&&document.activeElement?.dataset.folder==='telegram:21'"),"independent keyboard focus return failed")
-                    # Separate user-visible menu after two rendered frames:
-                    keyboard(cdp,"F10","F10",121,8)
-                    v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"independent menu reopen failed")
+                if cdp.js("!document.querySelector('#folder-menu').hidden"):
                     frames=cdp.call("Runtime.evaluate",expression="""(async()=>{
                       const m=document.querySelector('#folder-menu');
-                      const s=()=>({inline:[m.style.left,m.style.top],computed:[getComputedStyle(m).left,getComputedStyle(m).top],rect:m.getBoundingClientRect().toJSON()});
+                      const s=()=>({inline:[m.style.left,m.style.top],computed:[getComputedStyle(m).left,getComputedStyle(m).top],rect:m.getBoundingClientRect().toJSON(),same:m===window.dpiMenuOriginal,target:folderMenuTarget?.chip?.dataset.folder,scroll:[scrollX,scrollY],viewport:[visualViewport.width,visualViewport.height,visualViewport.offsetLeft,visualViewport.offsetTop]});
                       const a=s();await new Promise(requestAnimationFrame);const b=s();await new Promise(requestAnimationFrame);return [a,b,s()];
                     })()""",awaitPromise=True,returnByValue=True)["result"]["value"]
                     print("DPI separate rendered frames",json.dumps(frames),flush=True)
                     click(cdp,'#folder-menu [data-folder-action="settings"]')
                     v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"independent two-frame pointer action failed",seconds=3)
                     print("DPI separate rendered pointer positive after original red",lang,width,theme,flush=True)
+                    cdp.escape()
+                    v.await_(lambda:cdp.js("!document.querySelector('#settings').open&&document.activeElement?.dataset.folder==='telegram:21'"),"independent pointer focus return failed")
+                    keyboard(cdp,"F10","F10",121,8)
+                    v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"independent menu reopen failed")
+                    keyboard(cdp,"End","End",35)
+                    v.require(cdp.js("document.activeElement?.dataset.folderAction")== "settings","independent keyboard action focus failed")
+                    cdp.call("Input.dispatchKeyEvent",type="keyDown",key="Enter",code="Enter",text="\r",unmodifiedText="\r",windowsVirtualKeyCode=13)
+                    cdp.call("Input.dispatchKeyEvent",type="keyUp",key="Enter",code="Enter",windowsVirtualKeyCode=13)
+                    v.await_(lambda:cdp.js("document.querySelector('#settings').open&&document.activeElement.id==='folder-position'"),"independent keyboard action failed",seconds=3)
+                    print("DPI keyboard positive after pointer failure",lang,width,theme,flush=True)
             except Exception as diagnostic:
                 print("DPI independent diagnostic red",str(diagnostic)[:160],flush=True)
+            print("DPI complete menu events",json.dumps(cdp.js("window.dpiMenuEvents")),flush=True)
             raise
         cdp.escape()
         v.await_(lambda:cdp.js("!document.querySelector('#settings').open&&document.activeElement?.dataset.folder==='telegram:21'"),"top context return failed")

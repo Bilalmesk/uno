@@ -776,7 +776,7 @@ const AR = {
   '{count} photos': '{count} صور', '{count} in this album': '{count} في هذا الألبوم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
   'Recovered {n} messages.': 'تم استرجاع {n} رسالة.',
-  'Recovered {n} messages, {m} updates still behind.': 'تم استرجاع {n} رسالة، وما زال {m} تحديثًا في الانتظار.',
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': 'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
   'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
@@ -13281,8 +13281,12 @@ async function reloadHistoryThen(peer, view) {
     if (result.reached) {
       toast(t('Recovered {n} messages.').replace('{n}', result.recovered));
     } else {
-      toast(t('Recovered {n} messages, {m} updates still behind.')
-        .replace('{n}', result.recovered).replace('{m}', Math.max(0, result.pts_behind || 0)), true);
+      // The walk stopped before it reached what this machine already had. The
+      // pts it is behind by is not a number to show: updates are not messages,
+      // and "12,000 updates behind" reads as twelve thousand missing messages,
+      // which is neither true nor calming. Say the plain thing instead.
+      toast(t('Recovered {n} messages so far; the rest of this chat’s history is still loading.')
+        .replace('{n}', result.recovered), true);
     }
   }
   if (view) {

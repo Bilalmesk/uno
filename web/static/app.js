@@ -13738,6 +13738,12 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       setSearchContext(0, null, null);
     }
     state.historyBefore = aroundID ? null : wireHistoryCursor(data);
+    // Acceptance is published before the paint that reads it: the answer is in
+    // hand and current, and a window whose rows happen not to change still has
+    // to be drawn as accepted. The comparison below repaints in that case,
+    // because identical rows are not redrawn by applyHistory.
+    const boundaryBefore = hasUnreadBoundary();
+    state.historyFor = load;
     applyHistory(key, data, changes);
     if (!peer && peerOf(key)) renderChatHead(peerOf(key));
     if (channelPreview && !data.refresh_failed) showChannelJoin(channelPreview, peerOf(key)?.title);
@@ -13746,7 +13752,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // otherwise, so hasMore must not wait for a 50-row page that around never
     // returns. Older pages load through loadOlder; newer pages through
     // loadNewer and Back to latest.
-    state.historyFor = load;
+    if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
     state.hasMore = jumpView ? true :
       (!around && (state.historyBefore === null
         ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)

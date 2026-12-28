@@ -2,6 +2,7 @@ package calls
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -96,5 +97,55 @@ func TestNoteEmitsABoundedSummaryWithoutAddresses(t *testing.T) {
 		if strings.Contains(flat, leak) {
 			t.Fatalf("summary carried %q: %+v", leak, last)
 		}
+	}
+}
+
+// One admission rule, two uses: a TURN entry with credentials and a port but no
+// host produces no URL, so it is not usable and must not be counted as such.
+func TestUsableTurnNeedsAHostNotJustCredentials(t *testing.T) {
+	noHost := []tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Turn: true, Port: 3478, Username: "u", Password: "p"},
+	}
+	if got := usableTurn(noHost); got != 0 {
+		t.Fatalf("usableTurn = %d, want 0 for an entry with no host", got)
+	}
+	if len(relayServers(noHost)) != 0 {
+		t.Fatalf("relayServers configured an entry with no host; the two rules disagree")
+	}
+	withHost := []tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Turn: true, IP: "9.9.9.9", Port: 3478, Username: "u", Password: "p"},
+	}
+	if usableTurn(withHost) != 1 || len(relayServers(withHost)) != 1 {
+		t.Fatalf("usableTurn = %d, servers = %d, want 1 and 1", usableTurn(withHost), len(relayServers(withHost)))
+	}
+}
+
+// Milestones can arrive from the ICE and DTLS callbacks at the same time. The
+// published summary must never go backwards, so the last thing published is the
+// last state the client holds.
+func TestOverlappingMilestonesPublishInOrder(t *testing.T) {
+	var mu sync.Mutex
+	var published []Summary
+	c := &Client{summarize: func(s Summary) {
+		mu.Lock()
+		published = append(published, s)
+		mu.Unlock()
+	}}
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(2)
+		go func() { defer wg.Done(); c.note(func(s *Summary) { s.ICE = advanceICE(s.ICE, "connected") }) }()
+		go func() { defer wg.Done(); c.note(func(s *Summary) { s.DTLS = advanceDTLS(s.DTLS, "connected") }) }()
+	}
+	wg.Wait()
+	if len(published) != 100 {
+		t.Fatalf("published %d summaries, want one per milestone", len(published))
+	}
+	c.sumMu.Lock()
+	final := c.summary
+	c.sumMu.Unlock()
+	last := published[len(published)-1]
+	if last != final {
+		t.Fatalf("last published %+v, client holds %+v: an older snapshot overtook a newer one", last, final)
 	}
 }

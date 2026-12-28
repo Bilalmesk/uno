@@ -33,13 +33,15 @@ const (
 // caller. Each milestone overwrites its own fields, so a repeated transition
 // cannot grow the summary or duplicate a line.
 func (c *Client) note(update func(*Summary)) {
+	// The callback runs under the lock on purpose. Releasing it first let two
+	// milestones in flight publish an older snapshot after a newer one, which
+	// is the one ordering a report must never have. The callback only copies
+	// fields into the manager's typed summary, so it cannot re-enter here.
 	c.sumMu.Lock()
+	defer c.sumMu.Unlock()
 	update(&c.summary)
-	out := c.summary
-	summarize := c.summarize
-	c.sumMu.Unlock()
-	if summarize != nil {
-		summarize(out)
+	if c.summarize != nil {
+		c.summarize(c.summary)
 	}
 }
 
@@ -78,11 +80,9 @@ func offeredLine(conns []tg.PhoneConnectionClass) string {
 func usableTurn(conns []tg.PhoneConnectionClass) int {
 	n := 0
 	for _, conn := range conns {
-		w, ok := conn.(*tg.PhoneConnectionWebrtc)
-		if !ok || !w.Turn || w.Port <= 0 || w.Username == "" || w.Password == "" {
-			continue
+		if w, ok := conn.(*tg.PhoneConnectionWebrtc); ok && usableRelay(w) {
+			n++
 		}
-		n++
 	}
 	return n
 }

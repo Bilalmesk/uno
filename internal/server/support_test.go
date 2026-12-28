@@ -191,3 +191,40 @@ func TestSupportReportCarriesOneBoundedCallSummaryPerManager(t *testing.T) {
 		}
 	}
 }
+
+// A second call in the same session replaces the first rather than adding to
+// it: the report describes the last call, and it cannot grow.
+func TestSupportReportKeepsOnlyTheLatestCall(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg, hub := config.Default(), tg.NewHub()
+	mgr := tg.New(dir, cfg, st, hub)
+	api := New(cfg, dir, st, mgr, hub, nil).Handler()
+
+	generation := mgr.SupportCallsGeneration()
+	mgr.RecordCallSupport(generation, diag.CallSnapshot{Connections: 2, TurnOffered: 1, Stage: "open_transport"})
+	mgr.RecordCallSupport(generation, diag.CallSnapshot{Connections: 1, TurnUsable: 1, RelayAvailable: true, ICE: "completed", Stage: "connected"})
+
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/support-report", nil))
+	var out supportReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Calls.Connections != 1 || out.Calls.TurnOffered != 0 || !out.Calls.RelayAvailable || out.Calls.Stage != "connected" {
+		t.Fatalf("calls = %+v, want only the latest call", out.Calls)
+	}
+
+	// A new authorization starts from nothing, and a late completion from the
+	// old one records nothing at all.
+	old := generation
+	mgr.RecordSupport(old, diag.SupportUpload, "", 0, 0, nil)
+	mgr.RecordCallSupport(old, diag.CallSnapshot{Connections: 4})
+	if out.Calls.Connections != 1 {
+		t.Fatalf("a late completion changed the current summary: %+v", out.Calls)
+	}
+}

@@ -111,3 +111,83 @@ func TestSupportResponseHasOnlyBoundedCurrentProfileFields(t *testing.T) {
 		t.Fatal("build allowlist did not reject free text or removed a legitimate revision")
 	}
 }
+
+// The call summary is the one part of a support paste that describes a live
+// feature nobody has exercised yet, so it has to be owned by the manager that
+// placed the call, bounded, and free of anything that names a peer, an address
+// or a credential.
+func TestSupportReportCarriesOneBoundedCallSummaryPerManager(t *testing.T) {
+	type fixture struct {
+		mgr *tg.Manager
+		api http.Handler
+	}
+	create := func() fixture {
+		dir := t.TempDir()
+		st, err := store.Open(filepath.Join(dir, "cache.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		cfg, hub := config.Default(), tg.NewHub()
+		mgr := tg.New(dir, cfg, st, hub)
+		return fixture{mgr, New(cfg, dir, st, mgr, hub, nil).Handler()}
+	}
+	first, other := create(), create()
+
+	report := func(api http.Handler) (supportReport, string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/support-report", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var out supportReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out, rec.Body.String()
+	}
+
+	generation := first.mgr.SupportCallsGeneration()
+	first.mgr.RecordCallSupport(generation, diag.CallSnapshot{
+		Connections: 2, TurnOffered: 1, TurnUsable: 0, Reflectors: 1,
+		RelayAvailable: false, ICE: "failed", Stage: "open_transport",
+	})
+
+	got, body := report(first.api)
+	if got.Calls.TurnOffered != 1 || got.Calls.TurnUsable != 0 || got.Calls.RelayAvailable {
+		t.Fatalf("calls = %+v, want the offered-but-unusable relay as recorded", got.Calls)
+	}
+	if got.Calls.ICE != "failed" || got.Calls.Stage != "open_transport" {
+		t.Fatalf("calls = %+v, want the stage the call stopped at", got.Calls)
+	}
+
+	// One manager's call is not another manager's report.
+	if otherReport, _ := report(other.api); otherReport.Calls != (diag.CallSnapshot{}) {
+		t.Fatalf("the other manager's report = %+v, want an empty call summary", otherReport.Calls)
+	}
+
+	// A former authorization's late completion is dropped, and a new
+	// authorization starts from nothing.
+	first.mgr.RecordCallSupport(generation-1, diag.CallSnapshot{Connections: 9, ICE: "completed"})
+	if after, _ := report(first.api); after.Calls.Connections != 2 || after.Calls.ICE != "failed" {
+		t.Fatalf("calls = %+v, a stale generation must not overwrite the current summary", after.Calls)
+	}
+
+	// Free text cannot ride in: the snapshot is counts and closed state names.
+	first.mgr.RecordCallSupport(first.mgr.SupportCallsGeneration(), diag.CallSnapshot{
+		Connections: 999, TurnUsable: 3, RelayAvailable: true, ICE: "203.0.113.9:3478", Stage: "user:123 secret",
+	})
+	got, body = report(first.api)
+	if got.Calls.Connections != 64 {
+		t.Fatalf("connections = %d, want the count clamped to 64", got.Calls.Connections)
+	}
+	if got.Calls.ICE != "other" || got.Calls.Stage != "other" {
+		t.Fatalf("calls = %+v, want state names outside the closed set to read as \"other\"", got.Calls)
+	}
+	for _, leak := range []string{"203.0.113.9", "user:123", "secret"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("support report carried %q", leak)
+		}
+	}
+}

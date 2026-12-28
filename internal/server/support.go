@@ -23,6 +23,10 @@ type supportReport struct {
 	Connection string               `json:"connection"`
 	Counts     *supportCounts       `json:"counts"`
 	Operations diag.SupportSnapshot `json:"operations"`
+	// Calls is the last call's bounded summary: what Telegram offered, whether
+	// a relay was usable, how far the transport got and where it stopped. It is
+	// typed and manager-owned, not the process-wide log ring.
+	Calls diag.CallSnapshot `json:"calls"`
 }
 
 var (
@@ -72,6 +76,7 @@ func (s *Server) handleSupportReport(w http.ResponseWriter, r *http.Request) {
 		Schema: 1, Version: safeSupportBuild(Version, supportVersion), Revision: revision,
 		Build: build, Platform: platform, Connection: supportConnection(s.mgr.Status().State),
 		Operations: s.mgr.SupportOperations(),
+		Calls:      s.mgr.SupportCalls(),
 	}
 	if dialogs, peers, err := s.st.SupportCounts(r.Context(), diag.SupportLimit); err == nil {
 		out.Counts = &supportCounts{Dialogs: dialogs, Peers: peers}

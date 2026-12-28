@@ -169,3 +169,94 @@ func supportRPC(code int, name string) (int, string) {
 		return code, ""
 	}
 }
+
+// CallSnapshot is the story of the last call on one manager: what Telegram
+// offered, whether a relay was usable, how far the transport got and where it
+// stopped. Counts and fixed state names only. No address, peer, credential or
+// error text travels here, because this is the one part of the app whose state
+// leaves the machine in a support paste.
+type CallSnapshot struct {
+	Connections    int    `json:"connections"`
+	TurnOffered    int    `json:"turn_offered"`
+	TurnUsable     int    `json:"turn_usable"`
+	Reflectors     int    `json:"reflector"`
+	RelayAvailable bool   `json:"relay_available"`
+	ICE            string `json:"ice,omitempty"`
+	DTLS           string `json:"dtls,omitempty"`
+	Stage          string `json:"stage,omitempty"`
+}
+
+// CallSupport is owned by one manager and guarded by the same generation rule
+// as the upload summaries: a call that finishes after a new authorization
+// records nothing, so the report always describes the session a person is in.
+// It holds one call, overwritten in place, so it cannot grow.
+type CallSupport struct {
+	mu         sync.Mutex
+	generation uint64
+	value      CallSnapshot
+}
+
+func (c *CallSupport) Generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
+func (c *CallSupport) Record(generation uint64, value CallSnapshot) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if generation != c.generation {
+		return // A former authorization finished this call late.
+	}
+	c.value = callSnapshotBounds(value)
+}
+
+func (c *CallSupport) Snapshot() CallSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.value
+}
+
+func (c *CallSupport) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.generation++
+	c.value = CallSnapshot{}
+}
+
+// callSnapshotBounds keeps the report to facts the code can stand behind: counts
+// inside a range one call can produce, and state names from a closed set. An
+// unknown name becomes "other" rather than travelling as free text.
+func callSnapshotBounds(v CallSnapshot) CallSnapshot {
+	v.Connections = boundCount(v.Connections)
+	v.TurnOffered = boundCount(v.TurnOffered)
+	v.TurnUsable = boundCount(v.TurnUsable)
+	v.Reflectors = boundCount(v.Reflectors)
+	v.RelayAvailable = v.RelayAvailable && v.TurnUsable > 0
+	v.ICE = callState(v.ICE, "checking", "connected", "completed", "failed", "closed")
+	v.DTLS = callState(v.DTLS, "connecting", "connected", "failed", "closed")
+	v.Stage = callState(v.Stage, "request", "waiting_for_accept", "open_transport", "start_transport", "connected", "discarded")
+	return v
+}
+
+func boundCount(n int) int {
+	switch {
+	case n <= 0:
+		return 0
+	case n > 64:
+		return 64
+	}
+	return n
+}
+
+func callState(value string, allowed ...string) string {
+	if value == "" {
+		return ""
+	}
+	for _, a := range allowed {
+		if value == a {
+			return value
+		}
+	}
+	return "other"
+}

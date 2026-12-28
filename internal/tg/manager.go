@@ -156,8 +156,9 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
-	mediaUse sync.RWMutex
-	support  diag.ProfileSupport
+	mediaUse    sync.RWMutex
+	support     diag.ProfileSupport
+	callSupport diag.CallSupport
 
 	// streams holds the media being fetched while they are watched, so a second
 	// request for the same video joins the fetch already running instead of
@@ -1257,6 +1258,7 @@ func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) 
 		return err
 	}
 	m.support.Clear() // A new authorization must not reuse the old session report.
+	m.callSupport.Clear()
 	m.setState(StateReady, "")
 	m.applyGhostOnline(ctx)
 	m.mu.Lock()

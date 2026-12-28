@@ -5,38 +5,8 @@ import (
 	"testing"
 
 	"github.com/gotd/td/tg"
-
-	"uno/internal/diag"
 )
 
-func TestNoteCallLandsInThePasteRing(t *testing.T) {
-	diag.Reset()
-	t.Cleanup(diag.Reset)
-
-	noteCall("offered", "connections=1", "relay_available=false")
-
-	entries := diag.Entries()
-	if len(entries) == 0 {
-		t.Fatal("noteCall left nothing in the diag ring")
-	}
-	last := entries[len(entries)-1]
-	if last.Op != "call" {
-		t.Fatalf("op = %q, want %q", last.Op, "call")
-	}
-	if last.Level != diag.LevelWarn.String() {
-		t.Fatalf("level = %q, want %q: a call line has to survive the default Warn level", last.Level, diag.LevelWarn.String())
-	}
-	if last.Peer != "" {
-		t.Fatalf("peer = %q, want empty: the summary carries no identity", last.Peer)
-	}
-	if !strings.HasPrefix(last.Msg, "offered: ") {
-		t.Fatalf("msg = %q, want it to start with the stage", last.Msg)
-	}
-}
-
-// A call Telegram offers no TURN endpoint for cannot start, because the
-// transport is relay-only. The summary has to say so; that is the difference
-// between "the call failed" and "Telegram offered no relay".
 func TestOfferedLineNamesAMissingRelay(t *testing.T) {
 	noRelay := []tg.PhoneConnectionClass{
 		&tg.PhoneConnectionWebrtc{Stun: true, IP: "1.2.3.4", Port: 3478},
@@ -60,25 +30,71 @@ func TestOfferedLineSeparatesOfferedFromUsableRelay(t *testing.T) {
 	credentialless := []tg.PhoneConnectionClass{
 		&tg.PhoneConnectionWebrtc{Turn: true, IP: "9.9.9.9", Port: 3478},
 	}
-	got := offeredLine(credentialless)
-	if !strings.Contains(got, "turn_offered=1") {
-		t.Fatalf("offeredLine = %q, want turn_offered=1", got)
-	}
-	if !strings.Contains(got, "turn_usable=0") || !strings.Contains(got, "relay_available=false") {
-		t.Fatalf("offeredLine = %q, want an offered TURN entry with no credentials to read as unusable", got)
-	}
 	if len(relayServers(credentialless)) != 0 {
 		t.Fatalf("relayServers accepted an entry it is meant to reject; the fixture no longer proves the point")
+	}
+	c := &Client{}
+	c.noteOffered(credentialless)
+	if c.summary.TurnOffered != 1 || c.summary.TurnUsable != 0 || c.summary.RelayAvailable {
+		t.Fatalf("summary = %+v, want an offered TURN entry with no credentials to read as unusable", c.summary)
 	}
 
 	usable := []tg.PhoneConnectionClass{
 		&tg.PhoneConnectionWebrtc{Turn: true, IP: "9.9.9.9", Port: 3478, Username: "u", Password: "p"},
 	}
-	got = offeredLine(usable)
-	if !strings.Contains(got, "turn_usable=1") || !strings.Contains(got, "relay_available=true") {
-		t.Fatalf("offeredLine = %q, want a credentialed TURN entry to read as usable", got)
+	c = &Client{}
+	c.noteOffered(usable)
+	if c.summary.TurnUsable != 1 || !c.summary.RelayAvailable {
+		t.Fatalf("summary = %+v, want a credentialed TURN entry to read as usable", c.summary)
 	}
 	if got := offeredLine(usable); strings.Contains(got, "9.9.9.9") || strings.Contains(got, "u:p") {
 		t.Fatalf("offeredLine leaked an address or credential: %q", got)
+	}
+}
+
+// The callback fires more than once, and a late failure must not erase a
+// connection that already happened. Completed is the state that matters and it
+// used to be dropped entirely.
+func TestAdvanceKeepsTheFurthestStateOnce(t *testing.T) {
+	ice := advanceICE("", "connected")
+	if ice != "connected" {
+		t.Fatalf("ICE = %q, want connected", ice)
+	}
+	if ice = advanceICE(ice, "completed"); ice != "completed" {
+		t.Fatalf("ICE = %q, want completed", ice)
+	}
+	if ice = advanceICE(ice, "failed"); ice != "completed" {
+		t.Fatalf("ICE = %q, a failure after a connection must not overwrite it", ice)
+	}
+	if got := advanceICE("", "failed"); got != "failed" {
+		t.Fatalf("ICE = %q, want failed when nothing connected", got)
+	}
+	if dtls := advanceDTLS(advanceDTLS("", "connected"), "failed"); dtls != "connected" {
+		t.Fatalf("DTLS = %q, a failure after a connection must not overwrite it", dtls)
+	}
+}
+
+// The summary is what leaves the machine in a support paste, so it is counts
+// and closed state names: the milestone calls must never carry an address or a
+// credential into it.
+func TestNoteEmitsABoundedSummaryWithoutAddresses(t *testing.T) {
+	var seen []Summary
+	c := &Client{summarize: func(s Summary) { seen = append(seen, s) }}
+	c.noteOffered([]tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Turn: true, IP: "203.0.113.9", Port: 3478, Username: "user", Password: "secret"},
+	})
+	c.note(func(s *Summary) { s.Stage = StageOpenTransport })
+	if len(seen) != 2 {
+		t.Fatalf("emitted %d summaries, want one per milestone", len(seen))
+	}
+	last := seen[len(seen)-1]
+	if last.TurnUsable != 1 || !last.RelayAvailable || last.Stage != StageOpenTransport {
+		t.Fatalf("summary = %+v, want the offered counts and the stage", last)
+	}
+	flat := last.ICE + last.DTLS + last.Stage
+	for _, leak := range []string{"203.0.113.9", "user", "secret", "3478"} {
+		if strings.Contains(flat, leak) {
+			t.Fatalf("summary carried %q: %+v", leak, last)
+		}
 	}
 }

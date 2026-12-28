@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  scale:
+  scale-webview:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,3 +15,23 @@ jobs:
       - name: Ordinary display scale and actual HWND measurement
         shell: pwsh
         run: ./test/windows/layout-probe/dpi-feasibility.ps1
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Actual 120 DPI WebView2 supporting layout proof
+        shell: pwsh
+        run: |
+          python -m py_compile test/windows/layout-probe/layout_probe.py
+          if ($LASTEXITCODE -ne 0) { throw 'layout fixture syntax failed' }
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-layout-proof
+          if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
+          python test/windows/layout-probe/layout_probe.py --root $PWD --shell (Join-Path $PWD 'target-layout-proof/release/uno-shell.exe') --sha ${{ github.sha }} --out out/native-layout
+          if ($LASTEXITCODE -ne 0) { throw 'native 120 DPI matrix did not finish' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-120dpi-layout-proof
+          path: out/native-layout/
+          if-no-files-found: warn
+          retention-days: 7

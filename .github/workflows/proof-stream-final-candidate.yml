@@ -1,0 +1,31 @@
+name: Proof-only stream final retry candidate
+on:
+  push:
+    branches: ['dot33/proof-stream-final-candidate-20261228']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify exact proof parent and product
+        run: |
+          git log -1 --format='%H %T %P'
+          test "$(git rev-parse HEAD~1)" = "8ff05e7497b3c57a44b394d9f56f07b03c03c5dd"
+          git rm --cached .github/workflows/proof-stream-final-candidate.yml internal/tg/proof_stream_wait_lease_test.go internal/tg/proof_stream_final_retry_test.go >/dev/null
+          test "$(git write-tree)" = "3542d456a57658bee3487c0c8f7a0264da176cd5"
+          git reset -q HEAD
+      - name: Actual package synthetic race tests
+        shell: bash
+        run: |
+          gofmt -d internal/tg/media_stream.go internal/tg/media_stream_test.go
+          go test -race -count=1 -v ./internal/tg -run '^Test(AShortWriteDoesNotLandAPart|AFailedFetchIsRetriedRatherThanKept|WritersReadersAndCloseRunTogether|ACancelledReadStopsAtOnce|AFetchNobodyWaitsOnIsStopped|AFetchSomebodyWaitsOnIsKept|ACleanupDoesNotRemoveANewerRunForTheSameRange|SweepingKeepsEveryRunThatSomebodyWaitsOn|ACappedRetryReleasesTheWait|FinalStreamAttemptCompletesOrCancels|FinalStreamAttemptWaitsForSharedLaterRange|ProofMultiRunSweep|ProofRetryCapReleasesWait|ProofFinalAttemptObserved)$'

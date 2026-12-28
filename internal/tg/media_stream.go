@@ -212,46 +212,51 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 	if end > s.size {
 		end = s.size
 	}
+	// A reader owns its exact requested part range until it returns. Wakes
+	// from unrelated writes or fetches must not temporarily orphan its run.
+	first, last := off/streamPart, (end-1)/streamPart
+	s.mu.Lock()
+	s.holdWaitLocked(first, last)
+	defer func() {
+		s.releaseWaitLocked(first, last)
+		s.mu.Unlock()
+	}()
 	tries := 0
 	for {
-		s.mu.Lock()
 		if s.closed {
-			s.mu.Unlock()
 			return errStreamClosed
 		}
-		// A reader that has gone is not a reason to start a fetch: the browser
-		// cancels a range request when the player closes or seeks away.
+		// A reader that has gone is not a reason to start a fetch.
 		if err := ctx.Err(); err != nil {
-			s.mu.Unlock()
 			return err
+		}
+		if s.ctx.Err() != nil {
+			return errStreamClosed
 		}
 		lo, hi, missing := s.missingLocked(off, end)
 		if !missing {
-			s.mu.Unlock()
 			return nil
 		}
-		// A run that has to be started is an attempt, and a run already being
-		// fetched is only waited on. A fetch that failed is retried rather than
-		// kept as a verdict on the file: the bytes already here stay readable,
-		// and the next request starts again instead of joining a dead fetch.
-		// The parts this reader is waiting on are marked as waited on for as
-		// long as it waits, so a fetch for a position somebody left - the
-		// middle of a scrub - can be stopped instead of running on.
-		s.holdWaitLocked(lo, hi)
-		if s.startFetchLocked(lo, hi) {
+		// The cap limits starts, not completed waits: the last attempt
+		// must have a chance to deliver its bytes. Other readers' relevant
+		// in-flight parts are also safe to wait for without starting more.
+		if tries < streamTries && s.startFetchLocked(lo, hi) {
 			tries++
 		}
-		lastErr := s.err
 		if tries >= streamTries {
-			// The wait this reader held is released before it leaves: a waiter
-			// left behind is a part that looks watched for ever, and the fetch
-			// on it can then never be swept - the thing this change is for.
-			s.releaseWaitLocked(lo, hi)
-			s.mu.Unlock()
-			if lastErr == nil {
-				lastErr = errors.New("this media could not be fetched")
+			pending := false
+			for i := first; i <= last && i < int64(len(s.inflight)); i++ {
+				if !s.have[i] && s.inflight[i] {
+					pending = true
+					break
+				}
 			}
-			return lastErr
+			if !pending {
+				if s.err != nil {
+					return s.err
+				}
+				return errors.New("this media could not be fetched")
+			}
 		}
 		changed := s.changed
 		s.mu.Unlock()
@@ -264,8 +269,6 @@ func (s *MediaStream) ensure(ctx context.Context, off, want int64) error {
 		case <-changed:
 		}
 		s.mu.Lock()
-		s.releaseWaitLocked(lo, hi)
-		s.mu.Unlock()
 		if waited != nil {
 			return waited
 		}

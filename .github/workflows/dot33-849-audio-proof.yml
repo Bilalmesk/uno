@@ -1,0 +1,56 @@
+name: Dot33 exact audio autoplay ordering
+on:
+  push:
+    branches: ['dot33/proof-849-audio-order-20261228']
+permissions:
+  contents: read
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            ref: '27d441a1f02523d1b1581188109eb5548fadc249'
+          - label: candidate
+            ref: '971aa0b4395312f66719d87468d21b464e412395'
+    name: ${{ matrix.label }} exact audio
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proof
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: target
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: target
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.ref }}'
+          git rev-parse HEAD HEAD^{tree}
+          npm ci --prefix test/ui --no-audit --no-fund
+          cp ../proof/test/proof/849-audio-original-order.js test/ui/__audio-old.js
+          cp ../proof/test/proof/849-audio-forced-settled.js test/ui/__audio-forced.js
+          cp ../proof/test/proof/849-audio-settled.js test/ui/__audio-fixed.js
+          set +e
+          node test/ui/__audio-old.js >old.log 2>&1
+          old=$?
+          set -e
+          cat old.log
+          test "$old" = 1
+          grep -q 'CONTROL before toggle.*"paused":false' old.log
+          grep -q 'CONTROL after toggle.*"paused":true' old.log
+          grep -q 'FAIL.*the harness reached its own end (en@1200).*Waiting failed: 5000ms exceeded' old.log
+          echo 'FORCED ORIGINAL ORDER RED CONFIRMED'
+          node test/ui/__audio-forced.js
+          echo 'FORCED SETTLED ORDER GREEN'
+          node test/ui/__audio-fixed.js
+          echo 'NORMAL SETTLED ORDER GREEN'
+          git diff --exit-code

@@ -1,0 +1,33 @@
+name: Dot33 exact bot command attachment guard
+on:
+  push:
+    branches: ['dot33/proof-bot-command-attachment-20261228']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '6f21a4f274b10316d74e236a5bf15669013c9c89'
+          test "$(git rev-parse HEAD^^{tree})" = '49635545ca99b8e6423c202c4b87e607defc6802'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-bot-attachment-proof.yml' 'test/ui/bot-commands.js' | sort)
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check test/ui/bot-commands.js
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8901 app >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -n 35 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          node test/ui/bot-commands.js http://127.0.0.1:8901/
+          git diff --exit-code

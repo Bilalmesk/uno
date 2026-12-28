@@ -44,13 +44,15 @@ const run = new Function('assert', `
   // nobody has read is read to 0 - so the line belongs above the first message;
   // a row that stated nothing gives no line at all, and the two must not be
   // conflated.
-  state.topicPeer = key; state.topic = 7; state.topicList = {peer:key, load:1, asked:true, error:'',
-    list:[{id:7, read_inbox:0}]};
   const first = {peer_key:key, msg_id:9, out:false};
-  assert.equal(boundary(first), true, 'a zero floor draws the line above the first message');
-  const read = {peer_key:key, msg_id:9, out:false};
+  state.topicPeer = key; state.topic = 7;
+  // A zero floor is stated, but the window still has to contain the floor for
+  // the line to be the real boundary: with nothing at or below 0 loaded, the
+  // first unread message is somewhere older and the line would claim it here.
+  state.topicList = {peer:key, load:1, asked:true, error:'', list:[{id:7, read_inbox:0}]};
+  assert.equal(boundary(first), false, 'a zero floor without its boundary loaded draws nothing');
   state.topicList.list = [{id:7, read_inbox:9}];
-  assert.equal(boundary(read), false, 'a message at the floor is already read');
+  assert.equal(boundary(first), false, 'a message at the floor is already read');
   state.topicList.list = [{id:7, read_inbox:null}];
   assert.equal(boundary(first), false, 'an unstated floor draws nothing');
   state.topicList.list = [{id:7}];
@@ -60,9 +62,38 @@ const run = new Function('assert', `
   // list arrives. So it draws nothing rather than something stale.
   state.topicList = {peer:key, load:2, asked:true, error:'', list:[{id:7, read_inbox:0}]};
   assert.equal(boundary(first), false, 'a list from another window draws nothing');
-  state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:0}]};
+  // This window's list answers, and the window contains the floor: the line is
+  // the real boundary and is drawn.
+  state.messages = [{peer_key:key, msg_id:5, out:false}, first];
+  state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:5}]};
   assert.equal(boundary(first), true, 'a list from this window draws the line');
-  state.topicPeer = ''; state.topic = 0; state.topicList = null;
+  // A line needs evidence that something is unread, the way the peer-wide view
+  // does. His own messages past the floor are not unread, and a topic that says
+  // nothing is unread draws nothing even though the floor is known.
+  const floorAt = (floor, unread) => ({peer:key, load:state.chatLoad, asked:true, error:'',
+    list:[{id:7, read_inbox:floor, unread}]});
+  const read0 = {peer_key:key, msg_id:470, out:false}, out1 = {peer_key:key, msg_id:471, out:true};
+  state.messages = [read0, out1];
+  state.topicList = floorAt(470, 0);
+  assert.equal(boundary(out1), false, 'outgoing-only beyond the floor draws nothing');
+  assert.equal(boundary(read0), false, 'a message at the floor is read');
+  // With a stated count above zero there is something unread, and the line goes
+  // on the first message past the floor even when that message is his own - the
+  // same rule the peer-wide view keeps, where skipping his own messages put the
+  // line below ones already read.
+  state.topicList = floorAt(470, 2);
+  assert.equal(boundary(out1), true, 'a stated count puts the line on the first message past the floor');
+  state.messages = [read0, {peer_key:key, msg_id:472, out:false}];
+  state.topicList = floorAt(470, null);
+  assert.equal(boundary(read0), false, 'still nothing at the floor itself');
+  assert.equal(boundary(state.messages[1]), true, 'an incoming message past the floor draws the line');
+  // The window has to reach the floor: a newest-page window that starts above it
+  // has its real boundary somewhere older, and a line at the oldest row would
+  // claim a boundary nobody has seen.
+  state.messages = [{peer_key:key, msg_id:510, out:false}, {peer_key:key, msg_id:559, out:false}];
+  state.topicList = floorAt(470, 3);
+  assert.equal(boundary(state.messages[0]), false, 'a window above the floor draws nothing');
+  state.topicPeer = ''; state.topic = 0; state.topicList = null; state.messages = [outgoing];
   assert.equal(paints,0,'identical unknown snapshot needs no redraw');
   applyHistory(key,{...reply,read_inbox_known:true},[]);
   assert.equal(state.readInboxKnown,true,'confirmed zero is known');

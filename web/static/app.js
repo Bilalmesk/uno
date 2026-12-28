@@ -12028,23 +12028,56 @@ const MESSAGE_PAGE = 50;
 // gives null, and a topic view with no floor draws no line, because a divider on
 // the wrong message is worse than none.
 function topicFloor() {
+  const read = topicReadState();
+  return read ? read.floor : null;
+}
+
+// topicReadState is what the topic says about being read: the floor it states,
+// and how many messages it says are unread. The list belongs to the window it
+// was read for - a list from the previous visit answers with the previous
+// visit's floor, which draws a line that is wrong until the new one arrives - so
+// a list that is not this window's is no answer at all.
+function topicReadState() {
   if (state.topicPeer !== state.active || state.topic <= 0) return null;
-  // The list belongs to the window it was read for. A list from the previous
-  // visit answers with the previous visit's floor, which draws a line that is
-  // wrong until the new one arrives - so a list that is not this window's is
-  // no answer at all.
   const list = state.topicList?.peer === state.active && state.topicList.load === state.chatLoad
     ? state.topicList.list : null;
   const row = Array.isArray(list) ? list.find((topic) => topic?.id === state.topic) : null;
-  const floor = row?.read_inbox;
-  return typeof floor === 'number' && Number.isSafeInteger(floor) && floor >= 0 ? floor : null;
+  if (!row) return null;
+  const floor = row.read_inbox;
+  if (typeof floor !== 'number' || !Number.isSafeInteger(floor) || floor < 0) return null;
+  const unread = row.unread;
+  return { floor, unread: typeof unread === 'number' && Number.isSafeInteger(unread) ? unread : null };
+}
+
+// topicUnreadEvidence is the same rule the peer-wide view keeps: a line is drawn
+// where something is actually unread, not merely where the floor happens to sit.
+// Either the topic states a count above zero, or an incoming message in the
+// window is past the floor. His own messages past the floor are not unread.
+function topicUnreadEvidence(read) {
+  if (!read) return false;
+  if (read.unread !== null) return read.unread > 0;
+  return state.messages.some((m) => m.peer_key === state.active && !m.out && !m.deleted &&
+    telegramCursor(m.msg_id) > read.floor);
+}
+
+// topicFloorInWindow says the window reaches the floor, so the first message
+// past it is really the first unread one. A window that starts above the floor
+// has its true boundary somewhere older and not loaded, and drawing the line
+// above the oldest row would claim a boundary nobody has seen.
+function topicFloorInWindow(read) {
+  if (!read) return false;
+  return state.messages.some((m) => m.peer_key === state.active &&
+    telegramCursor(m.msg_id) > 0 && telegramCursor(m.msg_id) <= read.floor);
 }
 
 function hasUnreadBoundary() {
   if (!state.active) return false;
   // A topic's line comes from the topic's own floor, which the chat's marker
   // cannot answer for: a read done in another topic says nothing about this one.
-  if (state.topicPeer === state.active && state.topic > 0) return topicFloor() !== null;
+  if (state.topicPeer === state.active && state.topic > 0) {
+    const read = topicReadState();
+    return Boolean(read) && topicUnreadEvidence(read) && topicFloorInWindow(read);
+  }
   if (!state.readInboxKnown) return false;
   const dialog = state.dialogs.find(d => d.peer.key === state.active)?.dialog;
   if ((dialog?.unread || 0) > 0) return true;
@@ -12063,8 +12096,11 @@ function hasUnreadBoundary() {
 function newMsgCtx() {
   // Asked once per pass, not once per message: the floor is a lookup in the
   // topic list and the pass draws every row.
+  const read = topicReadState();
   return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false,
-    unreadEligible: hasUnreadBoundary(), topicFloor: topicFloor() };
+    unreadEligible: hasUnreadBoundary(),
+    topicFloor: read ? read.floor : null,
+    topicLine: Boolean(read) && topicUnreadEvidence(read) && topicFloorInWindow(read) };
 }
 
 // The divider belongs to the first message past the read floor, whichever way
@@ -12078,7 +12114,7 @@ function unreadBoundary(m, ctx) {
   // never called unread, or hide it behind a read done in another topic.
   if (state.topicPeer === m.peer_key && state.topic > 0) {
     const floor = ctx.topicFloor;
-    if (floor === null) return false;
+    if (floor === null || !ctx.topicLine) return false;
     return telegramCursor(m.msg_id) > floor &&
       !(peerOf(m.peer_key)?.self === true || m.peer_key === savedMessagesKey());
   }

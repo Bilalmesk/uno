@@ -1,0 +1,66 @@
+name: Dot33 exact waiting fixture and audio comparison
+on:
+  push:
+    branches: ['dot33/proof-849-waiting-contrast-20261228']
+permissions:
+  contents: read
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            ref: '27d441a1f02523d1b1581188109eb5548fadc249'
+          - label: candidate
+            ref: '971aa0b4395312f66719d87468d21b464e412395'
+    name: ${{ matrix.label }} exact comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proof
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: target
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Controlled order, original contrast, settled contrast, unchanged audio
+        working-directory: target
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.ref }}'
+          git rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          cp ../proof/test/proof/849-wait-control.js test/ui/__wait-control.js
+          cp ../proof/test/proof/849-wait-settled.js test/ui/__wait-settled.js
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8907 app >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -n 30 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          node test/ui/__wait-control.js
+          set +e
+          node test/ui/waiting-contrast.js http://127.0.0.1:8907/#peer=user:1
+          original=$?
+          set -e
+          echo "ORIGINAL CONTRAST EXIT=$original"
+          node test/ui/__wait-settled.js http://127.0.0.1:8907/#peer=user:1
+          echo "SETTLED CONTRAST EXIT=0"
+          set +e
+          node test/ui/audio-player.js
+          audio1=$?
+          echo "UNCHANGED AUDIO FIRST EXIT=$audio1"
+          if [ "$audio1" != 0 ]; then
+            node test/ui/audio-player.js
+            echo "UNCHANGED AUDIO RETRY EXIT=$?"
+          fi
+          set -e
+          git diff --exit-code

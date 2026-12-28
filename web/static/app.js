@@ -215,6 +215,7 @@ const AR = {
   'contact': 'جهة اتصال',
 
   'Support report': 'تقرير الدعم',
+  'This device’s database is not in write-ahead mode, so a write can fail while Uno is reading. That can lose a message you have already sent.': 'قاعدة بيانات هذا الجهاز ليست في وضع السجل المسبق، لذا قد تفشل الكتابة أثناء قراءة أونو. وقد يؤدي ذلك إلى فقدان رسالة أرسلتها بالفعل.',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It also holds the last call’s summary: what Telegram offered, whether a relay was usable, how far the call got and where it stopped, with no address or identity in it. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ويحتوي أيضًا على ملخّص آخر مكالمة: ما عرضه تيليجرام، وهل كان المرحّل صالحًا للاستخدام، وإلى أي مرحلة وصلت المكالمة وأين توقّفت، دون أي عنوان أو هوية. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
@@ -18416,6 +18417,12 @@ function supportReportText(info) {
     platform: known(info.platform, ['windows', 'linux', 'darwin', 'freebsd']),
     connection: known(info.connection, ['ready', 'connecting', 'setup_needed', 'sign_in_needed', 'unavailable']),
     counts: info.counts ? { dialogs: count(info.counts.dialogs), peers: count(info.counts.peers) } : null,
+    // How the local database writes its journal. "rollback" means SQLite
+    // refused write-ahead logging, and then a write can fail while the app is
+    // reading - which is the difference between a slow moment and a message
+    // that never lands. The value travels so support can see it, and a line
+    // above the report says so in the reader's own language.
+    journal: known(info.journal || 'unknown', ['wal', 'rollback', 'unknown']),
     // The last call, bounded the same way as everything else here. Three
     // states a reader has to be able to tell apart: a response from before
     // this field existed (null), a session that placed no call (placed: false),
@@ -18443,7 +18450,9 @@ function supportReportText(info) {
       thumbnail: operation(info.operations.thumbnail),
     },
   };
-  return t('Support report') + '\n' + JSON.stringify(report, null, 2);
+  const journalWarning = report.journal === 'wal' ? ''
+    : t('This device’s database is not in write-ahead mode, so a write can fail while Uno is reading. That can lose a message you have already sent.') + '\n';
+  return t('Support report') + '\n' + journalWarning + JSON.stringify(report, null, 2);
 }
 
 function bindSupportView(root) {

@@ -216,6 +216,11 @@ type Message struct {
 // Store wraps the SQLite database.
 type Store struct {
 	db *sql.DB
+	// journalMode is how this database writes its journal, read once at open.
+	// The connection string asks for WAL, and SQLite can silently refuse -
+	// a synced or redirected folder is the usual reason - so the app records
+	// what it actually got instead of assuming it got what it asked for.
+	journalMode string
 
 	dialogMu        sync.Mutex
 	dialogSequence  uint64
@@ -721,12 +726,32 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	st := &Store{db: db}
+	st := &Store{db: db, journalMode: readJournalMode(db)}
 	if err := st.foldSearchIndex(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return st, nil
+}
+
+// JournalMode is how this database writes its journal: "wal" when write-ahead
+// logging took, "rollback" when the pragma did not, "unknown" when it could not
+// be read. In rollback mode every write is one open reader away from a
+// five-second SQLITE_BUSY, which is a fault a person can see and report.
+func (s *Store) JournalMode() string { return s.journalMode }
+
+func readJournalMode(db *sql.DB) string {
+	var mode string
+	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+		return "unknown"
+	}
+	switch strings.ToLower(mode) {
+	case "wal":
+		return "wal"
+	case "", "unknown":
+		return "unknown"
+	}
+	return "rollback"
 }
 
 // searchFoldVersion is the fold the search index was built with. A cache written

@@ -43,6 +43,7 @@ const second = 'b'.repeat(32);
             calls: { connections: 2, turn_offered: 1, turn_usable: 0, reflector: 1,
               relay_available: false, ice: 'failed', dtls: 'none', stage: 'open_transport',
               address: '203.0.113.9:3478', credential: 'PRIVATE_SYNTHETIC' },
+            journal: fixture.journal || 'wal',
             data_dir: 'PRIVATE_SYNTHETIC', status: { self: { phone: 'PRIVATE_SYNTHETIC' } },
           };
           window.supportFixture = { paths: [], scope, ready, delay: false, old: false };
@@ -170,6 +171,17 @@ const second = 'b'.repeat(32);
         await page.evaluate(() => { window.supportFixture.callMode = 'none'; });
         const empty = await capture(3, older);
         assert.match(empty, /"placed": false/, 'a session with no call did not say so plainly');
+        // The journal mode is the one fact that separates a slow write from a
+        // lost message, so a person is told when it is not write-ahead logging -
+        // and is told nothing when it is.
+        await page.evaluate(() => { window.supportFixture.callMode = 'normal'; window.supportFixture.journal = 'rollback'; });
+        const rolledBack = await capture(3, empty);
+        assert.match(rolledBack, /not in write-ahead mode/, 'a rollback-journal database was not reported to the person');
+        assert.match(rolledBack, /"journal": "rollback"/, 'the journal mode did not travel in the report');
+        await page.evaluate(() => { window.supportFixture.journal = 'wal'; });
+        const healthy = await capture(3, rolledBack);
+        assert.equal(healthy.includes('write-ahead'), false, 'a healthy database still warned about its journal');
+        assert.match(healthy, /"journal": "wal"/, 'the journal mode did not travel in the report');
         await page.evaluate(() => { window.supportFixture.callMode = 'normal'; });
         // Those captures copied their own reports; the rest of this harness
         // asserts that the clipboard still holds the first one.

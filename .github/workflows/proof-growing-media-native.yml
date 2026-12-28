@@ -1,0 +1,60 @@
+name: Proof only growing media native WebView2
+on:
+  push:
+    branches: [dot33/proof-growing-media-native-20261228]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          if ! command -v ffmpeg; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          mkdir clips
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -t 24 -an -c:v libx264 -preset fast -crf 20 -pix_fmt yuv420p -movflags +faststart clips/fast.mp4
+          ffmpeg -loglevel error -i clips/fast.mp4 -c copy clips/tail.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-silent-clips
+          path: clips/
+          retention-days: 5
+  native:
+    needs: fixtures
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-silent-clips
+          path: clips
+      - shell: pwsh
+        run: |
+          if ((git rev-parse HEAD^) -ne 'ba44f9ddf373f43fb6f4b0ffa6b07316547471fe') { throw 'wrong parent' }
+          if ((git rev-parse 'HEAD^^{tree}') -ne 'c1b686ffee0e676c5ab80fcb346049a80163ea57') { throw 'wrong tree' }
+          go test ./internal/stream
+          if ($LASTEXITCODE -ne 0) { throw 'stream tests failed' }
+          go build -o grow-fixture.exe ./test/grow-proof
+          if ($LASTEXITCODE -ne 0) { throw 'fixture compile failed' }
+          dotnet build test/windows/growing-native -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'native fixture build failed' }
+          $p=Start-Process -FilePath (Join-Path $PWD 'grow-fixture.exe') -ArgumentList @('clips/fast.mp4','clips/tail.mp4') -RedirectStandardOutput grow-url.txt -RedirectStandardError grow-errors.txt -PassThru
+          try {
+            for ($i=0; $i -lt 100 -and (!(Test-Path grow-url.txt) -or !(Get-Content grow-url.txt)); $i++) { Start-Sleep -Milliseconds 100 }
+            $url=(Get-Content grow-url.txt -First 1)
+            if (!$url) { throw 'fixture did not start' }
+            dotnet run --no-build -c Release --project test/windows/growing-native -- $url clips/fast.mp4 clips/tail.mp4
+            if ($LASTEXITCODE -ne 0) { throw 'native probe failed' }
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id }
+          }

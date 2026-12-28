@@ -211,8 +211,21 @@ const sel = (id) => ({
           const p = document.querySelector(s);
           return p && Number.isFinite(p.duration) && Math.round(p.duration) === 30;
         }, { timeout: 15000 }, sel(id).audio);
+        // Duration becomes known before canplay may finish the player's initial
+        // autoplay. Wait for its exact settled UI before pausing, or a late
+        // autoplay may turn the next trusted Play press into a Pause press.
+        await page.waitForFunction(s => {
+          const p = document.querySelector(s.audio), card = document.querySelector(s.player);
+          const ready = p && p.readyState >= 3;
+          const status = document.querySelector(s.bubble)?.textContent || '';
+          return ready && (card?.dataset.state === 'playing' ||
+            status.includes(t('Audio ready. Press Play in the player.')));
+        }, { timeout: 15000 }, sel(id));
         await page.evaluate((s) => document.querySelector(s).pause(), sel(id).audio);
-        await sleep(150);
+        await page.waitForFunction(s => {
+          const p = document.querySelector(s.audio), card = document.querySelector(s.player);
+          return p?.paused && card?.dataset.state === 'paused';
+        }, { timeout: 5000 }, sel(id));
       };
       const state = (id) => page.evaluate((s) => {
         const scrub = document.querySelector(s.scrub);
@@ -286,6 +299,10 @@ const sel = (id) => ({
       //    rather than in one jump - four updates a second is what the old
       //    timeupdate-driven bar did, and it is what made it look like a step.
       await page.evaluate((s) => { const p = document.querySelector(s); p.currentTime = 0; }, sel(601).audio);
+      await page.waitForFunction(s => {
+        const p = document.querySelector(s.audio), card = document.querySelector(s.player);
+        return p?.paused && card?.dataset.state === 'paused';
+      }, { timeout: 5000 }, sel(601));
       await page.click(sel(601).toggle);
       await page.waitForFunction((s) => !document.querySelector(s).paused, { timeout: 5000 }, sel(601).audio);
       const samples = [];

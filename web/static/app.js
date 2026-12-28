@@ -118,6 +118,13 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Commands': 'الأوامر', 'Bot commands': 'أوامر البوت',
+  'Loading bot commands…': 'جارٍ تحميل أوامر البوت…',
+  'Choose a command to add to your draft.': 'اختر أمرًا لإضافته إلى المسودة.',
+  'No commands are available for this bot.': 'لا تتوفر أوامر لهذا البوت.',
+  'This bot’s custom menu is not supported.': 'القائمة المخصصة لهذا البوت غير مدعومة.',
+  'Bot commands are unavailable. Close and reopen to retry.': 'أوامر البوت غير متاحة. أغلق القائمة وافتحها لإعادة المحاولة.',
+  'Keep your draft or clear it before choosing a command.': 'احتفظ بمسودتك أو امسحها قبل اختيار أمر.',
   'Unavailable': 'غير متاح',
   'Repair connection proxy': 'إصلاح وكيل الاتصال',
   'The saved proxy is unreadable. Enter a replacement or explicitly turn it off.': 'تعذرت قراءة الوكيل المحفوظ. أدخل بديلاً أو أوقف استخدامه.',
@@ -2079,7 +2086,10 @@ function renderLogin(status) {
   // A sign-in that reuses the same numeric account id is still a new session, so
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
-  if (status?.state !== 'ready') retireChosenTopics();
+  if (status?.state !== 'ready') {
+    retireChosenTopics();
+    retireBotCommands();
+  }
   if (emojiCurrent && !emojiCurrent()) closeEmoji();
   const login = $('#login');
   const app = $('#app');
@@ -13426,6 +13436,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   if (vaultIndexView && vaultIndexView.peer !== key) closeVault();
   // Reading a chat is the end of needing to be told about it.
   dropNotificationsFor(key);
+  closeBotCommands();
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
   // Opening an unread chat lands the reader on its first unread message, the
   // way Telegram does, instead of the bottom: the newest messages stay unread
@@ -14126,6 +14137,127 @@ function appendMessage(msg, edited = false) {
 let botIntroView = null;
 let botLinkView = null;
 
+// A direct bot's command menu is not a reply keyboard or a Start action.
+// Its metadata is read only when the reader explicitly opens the menu.
+let botCommandsView = null;
+let botCommandsMinimumLoad = 0;
+
+function retireBotCommands() {
+  // A fresh ready status with the same numeric user ID must have a fresh chat
+  // visit before this control can read that account’s bot metadata again.
+  botCommandsMinimumLoad = state.chatLoad + 1;
+  closeBotCommands();
+  const button = $('#btn-bot-commands');
+  if (button) button.hidden = true;
+}
+
+function botCommandTarget() {
+  const account = signedInAccount(), peer = peerOf(state.active);
+  if (!account || accountView.changing || state.chatLoad < botCommandsMinimumLoad || state.searchTarget || topicReadOnly() ||
+      state.editing || state.selectMode || voiceRecording || botLinkView ||
+      peer?.kind !== 'user' || !peer.bot || peer.self || isDeletedPeer(peer) ||
+      peer.key === savedMessagesKey() || !state.messages.length ||
+      state.messages[0]?.peer_key !== peer.key) return null;
+  return { key: peer.key, account, load: state.chatLoad, scope: chatMenuScope() };
+}
+
+function closeBotCommands(focus = false) {
+  botCommandsView = null;
+  const panel = $('#bot-commands-panel'), button = $('#btn-bot-commands');
+  if (!panel || !button) return;
+  panel.hidden = true;
+  $('#bot-commands-list').replaceChildren();
+  $('#bot-commands-status').textContent = '';
+  button.setAttribute('aria-expanded', 'false');
+  if (focus && !button.hidden) button.focus({ preventScroll: true });
+}
+
+function paintBotCommandControl() {
+  const button = $('#btn-bot-commands');
+  if (!button) return;
+  const target = botCommandTarget();
+  button.hidden = !target;
+  button.textContent = t('Commands');
+  button.setAttribute('aria-label', t('Bot commands'));
+  if (botCommandsView && !sameBotView(botCommandsView.target, target)) closeBotCommands();
+}
+
+function botCommandsCurrent(view) {
+  return view === botCommandsView && sameBotView(view.target, botCommandTarget());
+}
+
+async function toggleBotCommands() {
+  if (botCommandsView) {
+    closeBotCommands(true);
+    return;
+  }
+  const target = botCommandTarget();
+  if (!target) return;
+  const view = { target };
+  botCommandsView = view;
+  const panel = $('#bot-commands-panel'), status = $('#bot-commands-status');
+  const list = $('#bot-commands-list');
+  panel.hidden = false;
+  $('#btn-bot-commands').setAttribute('aria-expanded', 'true');
+  $('#bot-commands-title').textContent = t('Bot commands');
+  $('#bot-commands-close').textContent = t('Close');
+  status.textContent = t('Loading bot commands…');
+  status.focus({ preventScroll: true });
+  try {
+    const result = await api('/api/bot/commands?peer=' + encodeURIComponent(target.key));
+    if (!botCommandsCurrent(view)) return;
+    if (result?.peer !== target.key || !['default', 'commands', 'web_app', 'unsupported'].includes(result.menu) ||
+        !Array.isArray(result.commands) || result.commands.length > 100) throw Error('invalid command list');
+    const seen = new Set();
+    for (const item of result.commands) {
+      if (!/^[a-z0-9_]{1,32}$/.test(item?.command || '') || seen.has(item.command) ||
+          typeof item.description !== 'string' || item.description.length > 1024) throw Error('invalid command');
+      seen.add(item.command);
+    }
+    for (const item of result.commands) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      const command = document.createElement('strong'), description = document.createElement('span');
+      command.dir = 'ltr';
+      command.textContent = '/' + item.command;
+      description.dir = 'auto';
+      description.textContent = item.description;
+      row.append(command, description);
+      row.addEventListener('click', () => chooseBotCommand(view, item.command));
+      list.append(row);
+    }
+    status.textContent = result.commands.length ? t('Choose a command to add to your draft.') : t('No commands are available for this bot.');
+    if (result.menu === 'web_app' || result.menu === 'unsupported') {
+      status.textContent += ' ' + t('This bot’s custom menu is not supported.');
+    }
+  } catch (_) {
+    if (!botCommandsCurrent(view)) return;
+    list.replaceChildren();
+    status.textContent = t('Bot commands are unavailable. Close and reopen to retry.');
+  }
+}
+
+function chooseBotCommand(view, command) {
+  const box = $('#composer');
+  if (!botCommandsCurrent(view) || !/^[a-z0-9_]{1,32}$/.test(command) || box.disabled) return;
+  if (box.value !== '' || state.replyTo || pendingAttachment) {
+    $('#bot-commands-status').textContent = t('Keep your draft or clear it before choosing a command.');
+    $('#bot-commands-status').focus({ preventScroll: true });
+    return;
+  }
+  closeBotCommands();
+  box.value = '/' + command;
+  composerTextChanged();
+  setComposerFormat([]);
+  box.style.height = 'auto';
+  box.style.height = Math.min(box.scrollHeight, 160) + 'px';
+  updateComposerCount();
+  scheduleDraftSave();
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+
+
 function botLinkTarget() {
   const account = state.status?.self?.id;
   const peer = peerOf(state.active);
@@ -14213,6 +14345,7 @@ function paintJumpRow() {
 }
 
 function paintMessageListState() {
+  paintBotCommandControl();
   const box = $('#messages');
   if (!box) return;
   // The attribute has to be absent, not empty: the rule is an attribute
@@ -14707,6 +14840,7 @@ function sendWaitBlocks(peer = state.active) {
 }
 
 function paintComposerControls() {
+  paintBotCommandControl();
   const mic = $('#btn-mic');
   const send = $('#btn-send');
   const bar = $('#voice-bar');
@@ -18640,6 +18774,7 @@ function handleEvent(name, payload) {
       }
       state.status = payload;
       if (signedInAccount() !== previousSupportOwner) {
+        retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
         clearStoriesView();
@@ -23331,6 +23466,11 @@ function bindApp() {
     if (event.target.closest('#bot-start')) startCurrentBot();
   });
 
+  $('#btn-bot-commands').addEventListener('click', toggleBotCommands);
+  $('#bot-commands-close').addEventListener('click', () => closeBotCommands(true));
+  $('#bot-commands-panel').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeBotCommands(true); }
+  });
   $('#bot-link-confirm').addEventListener('click', startLinkedBot);
   $('#channel-join-btn').addEventListener('click', joinPublicChannel);
   $('#folder-add-toggle').addEventListener('click', toggleFolderAddAll);

@@ -1,0 +1,37 @@
+name: Dot33 keyboard full Store regression proof (synthetic)
+on:
+  push:
+    branches: ['dot33/proof-reply-keyboard-full-store-20261228']
+permissions:
+  contents: read
+jobs:
+  store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          set -euo pipefail
+          go version
+          go test -race -count=1 -v ./internal/store
+          git diff --exit-code
+  tg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          set -euo pipefail
+          go version
+          go test -race -count=1 -v ./internal/tg -run '^(TestReplyKeyboard|TestDot33BotCommands)'
+          git diff --exit-code

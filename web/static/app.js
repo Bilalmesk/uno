@@ -118,6 +118,15 @@ const state = {
 // screen, and nothing needs to remember which words were already swapped.
 const LANGS = { en: 'English', ar: 'العربية' };
 const AR = {
+  'Reply keyboard preview': 'معاينة لوحة مفاتيح الرد',
+  'Loading reply keyboard…': 'جارٍ تحميل لوحة مفاتيح الرد…',
+  'Preview only. These buttons cannot send messages yet.': 'معاينة فقط. لا يمكن لهذه الأزرار إرسال الرسائل بعد.',
+  'Keyboard from message {id}.': 'لوحة المفاتيح من الرسالة {id}.',
+  'The bot hid its reply keyboard.': 'أخفى البوت لوحة مفاتيح الرد.',
+  'The bot requested a reply; this action is not supported.': 'طلب البوت ردًا؛ هذا الإجراء غير مدعوم.',
+  'This reply keyboard is not supported.': 'لوحة مفاتيح الرد هذه غير مدعومة.',
+  'Could not verify the current reply keyboard.': 'تعذّر التحقق من لوحة مفاتيح الرد الحالية.',
+  'No reply keyboard is available.': 'لا تتوفر لوحة مفاتيح رد.',
   'Commands': 'الأوامر', 'Bot commands': 'أوامر البوت',
   'Loading bot commands…': 'جارٍ تحميل أوامر البوت…',
   'Choose a command to add to your draft.': 'اختر أمرًا لإضافته إلى المسودة.',
@@ -13437,6 +13446,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   // Reading a chat is the end of needing to be told about it.
   dropNotificationsFor(key);
   closeBotCommands();
+  closeReplyKeyboardPreview();
   const focusLatestHistory = !around && document.activeElement === $('#search-latest');
   // Opening an unread chat lands the reader on its first unread message, the
   // way Telegram does, instead of the bottom: the newest messages stay unread
@@ -14147,6 +14157,9 @@ function retireBotCommands() {
   // visit before this control can read that account’s bot metadata again.
   botCommandsMinimumLoad = state.chatLoad + 1;
   closeBotCommands();
+  closeReplyKeyboardPreview();
+  const preview = $('#btn-bot-reply-keyboard');
+  if (preview) preview.hidden = true;
   const button = $('#btn-bot-commands');
   if (button) button.hidden = true;
 }
@@ -14180,6 +14193,7 @@ function paintBotCommandControl() {
   button.textContent = t('Commands');
   button.setAttribute('aria-label', t('Bot commands'));
   if (botCommandsView && !sameBotView(botCommandsView.target, target)) closeBotCommands();
+  paintReplyKeyboardPreviewControl(target);
 }
 
 function botCommandsCurrent(view) {
@@ -14193,6 +14207,7 @@ async function toggleBotCommands() {
   }
   const target = botCommandTarget();
   if (!target) return;
+  closeReplyKeyboardPreview();
   const view = { target };
   botCommandsView = view;
   const panel = $('#bot-commands-panel'), status = $('#bot-commands-status');
@@ -14257,6 +14272,125 @@ function chooseBotCommand(view, command) {
   box.setSelectionRange(box.value.length, box.value.length);
 }
 
+
+// Reply keyboard metadata is a separate, explicitly opened preview. It is
+// never a message action, and it cannot insert into or overwrite a draft.
+let replyKeyboardPreview = null;
+
+function closeReplyKeyboardPreview(focus = false) {
+  replyKeyboardPreview = null;
+  const panel = $('#bot-reply-keyboard-panel'), button = $('#btn-bot-reply-keyboard');
+  if (!panel || !button) return;
+  panel.hidden = true;
+  $('#bot-reply-keyboard-list').replaceChildren();
+  $('#bot-reply-keyboard-status').textContent = '';
+  button.setAttribute('aria-expanded', 'false');
+  if (focus && !button.hidden) button.focus({ preventScroll: true });
+}
+
+function paintReplyKeyboardPreviewControl(target = botCommandTarget()) {
+  const button = $('#btn-bot-reply-keyboard');
+  if (!button) return;
+  button.hidden = !target;
+  button.textContent = t('Reply keyboard preview');
+  if (replyKeyboardPreview && !sameBotView(replyKeyboardPreview.target, target)) closeReplyKeyboardPreview();
+}
+
+function replyKeyboardPreviewCurrent(view) {
+  return view === replyKeyboardPreview && sameBotView(view.target, botCommandTarget());
+}
+
+function retireReplyKeyboardOnEvent(name, payload) {
+  const view = replyKeyboardPreview;
+  if (!view) return;
+  if (['core_exit', 'reset', 'dialogs'].includes(name) ||
+      (name === 'notice' && (!payload || payload.kind === 'catch-up-fallback'))) {
+    closeReplyKeyboardPreview();
+    return;
+  }
+  if (!['message', 'service_added', 'service_updated', 'message_gone', 'delete', 'peer_deleted', 'dialog_cleared', 'dialog_removed', 'dialog_meta'].includes(name)) return;
+  const peer = payload?.peer_key;
+  // Missing/mismatched identity or common-sequence deletion is ambiguous.
+  // A message in a separately identified chat does not affect this snapshot.
+  if (!peer || peer === view.target.key ||
+      (payload?.message && payload.message.peer_key !== peer)) closeReplyKeyboardPreview();
+}
+
+function validReplyKeyboardPreview(result, key) {
+  if (!result || result.peer !== key || !['active', 'hidden', 'force_reply', 'unsupported', 'unknown', 'absent'].includes(result.state) ||
+      !Array.isArray(result.rows) || result.rows.length > 12 ||
+      Object.keys(result).some(k => !['peer', 'state', 'source', 'rows'].includes(k))) return false;
+  const source = result.source;
+  if (result.state === 'absent' || result.state === 'unknown') return source === undefined && result.rows.length === 0;
+  if (!source || !Number.isSafeInteger(source.message_id) || source.message_id <= 0 ||
+      !Number.isSafeInteger(source.date) || source.date <= 0 || !Number.isSafeInteger(source.edit_date) ||
+      source.edit_date < 0 || (source.edit_date !== 0 && source.edit_date < source.date) ||
+      Object.keys(source).some(k => !['message_id', 'date', 'edit_date'].includes(k))) return false;
+  if (result.state !== 'active') return result.rows.length === 0;
+  let count = 0;
+  for (const row of result.rows) {
+    if (!Array.isArray(row) || !row.length || row.length > 12) return false;
+    count += row.length;
+    if (count > 64) return false;
+    for (const label of row) {
+      if (typeof label !== 'string' || !label.trim() || new TextEncoder().encode(label).length > 512 ||
+          /[\p{Cc}\p{Cf}]/u.test(label)) return false;
+    }
+  }
+  return count > 0;
+}
+
+async function toggleReplyKeyboardPreview() {
+  if (replyKeyboardPreview) {
+    closeReplyKeyboardPreview(true);
+    return;
+  }
+  const target = botCommandTarget();
+  if (!target) return;
+  closeBotCommands();
+  const view = { target };
+  replyKeyboardPreview = view;
+  const panel = $('#bot-reply-keyboard-panel'), status = $('#bot-reply-keyboard-status'), list = $('#bot-reply-keyboard-list');
+  panel.hidden = false;
+  $('#btn-bot-reply-keyboard').setAttribute('aria-expanded', 'true');
+  $('#bot-reply-keyboard-title').textContent = t('Reply keyboard preview');
+  $('#bot-reply-keyboard-close').textContent = t('Close');
+  status.textContent = t('Loading reply keyboard…');
+  status.focus({ preventScroll: true });
+  try {
+    const result = await api('/api/bot/reply-keyboard?peer=' + encodeURIComponent(target.key));
+    if (!replyKeyboardPreviewCurrent(view)) return;
+    if (!validReplyKeyboardPreview(result, target.key)) throw Error('invalid reply keyboard preview');
+    const phrases = {
+      active: 'Preview only. These buttons cannot send messages yet.',
+      hidden: 'The bot hid its reply keyboard.',
+      force_reply: 'The bot requested a reply; this action is not supported.',
+      unsupported: 'This reply keyboard is not supported.',
+      unknown: 'Could not verify the current reply keyboard.',
+      absent: 'No reply keyboard is available.',
+    };
+    status.textContent = t(phrases[result.state]);
+    if (result.source) status.textContent += ' ' + t('Keyboard from message {id}.').replace('{id}', String(result.source.message_id));
+    if (result.state !== 'active') return;
+    for (const labels of result.rows) {
+      const row = document.createElement('div');
+      row.className = 'reply-keyboard-preview-row';
+      for (const label of labels) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.disabled = true;
+        button.dir = 'auto';
+        button.textContent = label;
+        row.append(button);
+      }
+      list.append(row);
+    }
+  } catch (_) {
+    if (!replyKeyboardPreviewCurrent(view)) return;
+    list.replaceChildren();
+    status.textContent = t('Could not verify the current reply keyboard.');
+  }
+}
 
 function botLinkTarget() {
   const account = state.status?.self?.id;
@@ -18741,6 +18875,7 @@ async function renderEffectList() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
+  retireReplyKeyboardOnEvent(name, payload);
   switch (name) {
     case 'outgoing_call':
       callPhase(payload);
@@ -19114,7 +19249,7 @@ function connectEvents() {
       handleEvent(name, payload);
     });
   }
-  src.onerror = () => { $('#sync-dot').classList.add('off'); };
+  src.onerror = () => { closeReplyKeyboardPreview(); $('#sync-dot').classList.add('off'); };
 }
 
 // A failure to load chats is shown, never swallowed: an empty list that hides
@@ -23467,6 +23602,11 @@ function bindApp() {
   });
 
   $('#btn-bot-commands').addEventListener('click', toggleBotCommands);
+  $('#btn-bot-reply-keyboard').addEventListener('click', toggleReplyKeyboardPreview);
+  $('#bot-reply-keyboard-close').addEventListener('click', () => closeReplyKeyboardPreview(true));
+  $('#bot-reply-keyboard-panel').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeReplyKeyboardPreview(true); }
+  });
   $('#bot-commands-close').addEventListener('click', () => closeBotCommands(true));
   $('#bot-commands-panel').addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeBotCommands(true); }
@@ -24760,6 +24900,8 @@ function setAccountSwitchBusy(busy) {
     closeScheduled();
   }
   accountView.changing = busy;
+  if (busy) closeReplyKeyboardPreview();
+  paintReplyKeyboardPreviewControl();
   if (busy) {
     ++linkNavigation;
     closeChannelJoin();
@@ -24870,6 +25012,7 @@ function setBootStep(text) {
 }
 
 function bootFailed(err) {
+  closeReplyKeyboardPreview();
   // The independent preview overlay is outside #app. A core failure must
   // retire its bytes and any held authorization before hiding the main pane.
   retireMessageShot();

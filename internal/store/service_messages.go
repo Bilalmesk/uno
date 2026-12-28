@@ -17,7 +17,11 @@ ON CONFLICT(peer_key, msg_id) DO NOTHING`
 func (s *Store) InsertServiceMessage(m Message) (ServiceChange, error) {
 	s.refillMu.Lock()
 	defer s.refillMu.Unlock()
-	return s.insertServiceMessage(m)
+	change, err := s.insertServiceMessage(m)
+	if err == nil {
+		s.retireReplyKeyboardReadsLocked(m.PeerKey)
+	}
+	return change, err
 }
 
 // ServiceChange describes what actually changed, so replays cannot notify

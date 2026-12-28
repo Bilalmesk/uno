@@ -352,6 +352,14 @@
             <span id="reply-text"></span>
             <button type="button" class="icon-btn small" id="reply-cancel" title="Cancel reply" aria-label="Cancel reply"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
           </div>
+          <div class="reply-keyboard-preview-trigger" id="reply-keyboard-preview-trigger">
+            <button type="button" class="bot-commands-trigger" id="btn-bot-reply-keyboard" aria-controls="bot-reply-keyboard-panel" aria-expanded="false" hidden>Reply keyboard preview</button>
+          </div>
+          <section id="bot-reply-keyboard-panel" class="bot-commands-panel" aria-labelledby="bot-reply-keyboard-title" hidden>
+            <div class="bot-commands-head"><strong id="bot-reply-keyboard-title">Reply keyboard preview</strong><button type="button" class="btn-ghost" id="bot-reply-keyboard-close">Close</button></div>
+            <p id="bot-reply-keyboard-status" role="status" tabindex="-1"></p>
+            <div id="bot-reply-keyboard-list" class="reply-keyboard-preview-list"></div>
+          </section>
           <section id="bot-commands-panel" class="bot-commands-panel" aria-labelledby="bot-commands-title" hidden>
             <div class="bot-commands-head"><strong id="bot-commands-title">Bot commands</strong><button type="button" class="btn-ghost" id="bot-commands-close">Close</button></div>
             <p id="bot-commands-status" role="status" tabindex="-1"></p>

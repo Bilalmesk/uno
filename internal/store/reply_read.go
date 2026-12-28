@@ -10,8 +10,9 @@ const maxActiveReplyReads = 64
 
 var ErrReplyReadBusy = errors.New("Too many quote previews are loading. Try again.")
 
-// ReplyRead owns a single in-flight remote quote source for this Store.
-// All fields are read or written under refillMu. No identity remains after
+// ReplyRead owns an exact remote quote (id > 0) or a separate peer-wide
+// keyboard prefix (id = 0) for this Store. All fields are guarded by
+// refillMu. No identity remains after
 // EndReplyRead, and the cap applies even when retired RPCs have not returned.
 type ReplyRead struct {
 	peer    string
@@ -46,7 +47,7 @@ func (s *Store) EndReplyRead(read *ReplyRead) {
 
 func (s *Store) replyReadCurrentLocked(read *ReplyRead) bool {
 	_, active := s.replyReads[read]
-	return active && !read.retired && read.epoch <= s.autoDeleteEpoch && read.epoch >= s.droppedGen &&
+	return active && read.id > 0 && !read.retired && read.epoch <= s.autoDeleteEpoch && read.epoch >= s.droppedGen &&
 		!s.removedAfterLocked(read.epoch, read.peer, read.id)
 }
 
@@ -90,7 +91,7 @@ func (s *Store) ReplyReadPreview(ctx context.Context, read *ReplyRead) (ReplyPre
 // These helpers are called under refillMu after the relevant database commit.
 func (s *Store) retireReplyReadsLocked(peer string, id int) {
 	for read := range s.replyReads {
-		if read.peer == peer && read.id == id {
+		if read.peer == peer && (read.id == id || read.id == 0) {
 			read.retired = true
 		}
 	}
@@ -109,7 +110,12 @@ func (s *Store) retirePeerReplyReadsLocked(peer string) {
 
 func (s *Store) keepReplyReadsLocked(peer string, id int) {
 	for read := range s.replyReads {
-		if read.peer == peer && read.id == id {
+		if read.peer != peer {
+			continue
+		}
+		if read.id == 0 {
+			read.retired = true // A retained deleted row is not keyboard authority.
+		} else if read.id == id {
 			read.kept = true
 		}
 	}
@@ -124,7 +130,11 @@ func (s *Store) retireCommonReplyReadsLocked(ids []int, exceptPeer string) {
 	byID := make(map[int][]*ReplyRead)
 	for read := range s.replyReads {
 		if read.peer != exceptPeer && (strings.HasPrefix(read.peer, "user:") || strings.HasPrefix(read.peer, "chat:")) {
-			byID[read.id] = append(byID[read.id], read)
+			if read.id == 0 && len(ids) != 0 {
+				read.retired = true // Common-sequence deletion may change a direct bot keyboard.
+			} else {
+				byID[read.id] = append(byID[read.id], read)
+			}
 		}
 	}
 	for _, id := range ids {

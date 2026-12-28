@@ -1,0 +1,58 @@
+name: Dot33 disposable exact relay media proof
+on:
+  push:
+    branches: ['dot33/proof-calls-rtp-isolated-20261228']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify exact combined tree excluding this workflow
+        run: |
+          set -euo pipefail
+          idx="$(mktemp)"
+          rm "$idx"
+          GIT_INDEX_FILE="$idx" git read-tree HEAD
+          GIT_INDEX_FILE="$idx" git update-index --force-remove .github/workflows/dot33-relay-media-proof.yml
+          test "$(GIT_INDEX_FILE="$idx" git write-tree)" = '5172161812abf0e7f386b867d9a69c0201b3edce'
+          rm "$idx"
+          git rev-parse HEAD HEAD^{tree}
+      - name: Fetch pinned dependencies only
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+      - name: Run unchanged isolated proof within an additional closed network boundary
+        run: |
+          set -euo pipefail
+          res="$(mktemp)"
+          trap 'rm -f "$res"' EXIT
+          printf 'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n' > "$res"
+          sudo timeout 1500s unshare --net --mount --propagation private bash -euc '
+            set -o pipefail
+            export PATH="$1" HOME="$2" GOMODCACHE="$3" GOCACHE="$4"
+            export GOPROXY=off GOSUMDB=off GOFLAGS="" GOTOOLCHAIN=local GOWORK=off
+            ip link set lo up
+            ip link add outercall0 type dummy
+            ip addr add 192.0.2.20/24 dev outercall0
+            ip link set outercall0 up
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            test "$(ip -o link show | wc -l)" -eq 2
+            mount --bind "$5" /etc/resolv.conf
+            echo "OUTER PROOF: isolated namespace, two owned interfaces, no default routes; dependency network disabled"
+            bash test/calls/prove-product-stun.sh
+          ' -- "$PATH" "$HOME" "$(go env GOMODCACHE)" "$(go env GOCACHE)" "$res"
+          git diff --exit-code

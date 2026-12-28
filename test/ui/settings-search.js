@@ -316,6 +316,50 @@ const puppeteer = require('puppeteer-core');
     assert.equal(reviewed.hasExtra, false, 'an unlisted field reached the reviewed report');
     assert.equal(reviewed.hasVersion, true, 'the reviewed report lost its own fields');
 
+    // Storage's two toggle labels wrap their inputs instead of naming a
+    // 'for' attribute. Both are real label associations, and should be
+    // searchable in English and Arabic by label or by the stable alias.
+    const implicitFailures = [];
+    const searchPosts = [];
+    page.on('request', req => { if (req.method() === 'POST') searchPosts.push(new URL(req.url()).pathname); });
+    const implicitSearch = async lang => {
+      for (const id of ['auto-download-videos', 'auto-download-voice']) {
+        const info = await page.$eval('#' + id, el => ({
+          label: el.labels[0].textContent.trim(),
+          implicit: !el.labels[0].hasAttribute('for') && el.labels[0].control === el,
+          checked: el.checked,
+        }));
+        assert.equal(info.implicit, true);
+        if (lang === 'ar') assert.match(info.label, /[\u0600-\u06ff]/);
+        else assert.doesNotMatch(info.label, /[\u0600-\u06ff]/);
+        for (const [query, key] of [[id.replace(/-/g, ' '), true], [info.label, false]]) {
+          await search(query);
+          const list = (await results()).map(r => r.id);
+          if (!list.includes(id)) {
+            implicitFailures.push({lang, id, query, list});
+            continue;
+          }
+          const selector = '#settings-control-results [data-setting-control="' + id + '"]';
+          if (key) {
+            assert.deepEqual(list, [id], 'unique alias has one direct result');
+            await page.keyboard.press('Enter');
+          } else {
+            const fits = await page.$eval(selector, el => {
+              const r = el.getBoundingClientRect();
+              return r.left >= 0 && r.right <= innerWidth && r.width > 24;
+            });
+            assert.equal(fits, true, 'direct result fits the viewport');
+            await page.click(selector);
+          }
+          assert.equal(await focusedTab(), id, lang + ' finds and focuses the exact switch');
+          assert.equal(await page.$eval('#' + id, el => el.checked), info.checked, 'search never toggles a switch');
+        }
+      }
+      await page.focus('#settings-search');
+      await page.keyboard.press('Escape');
+    };
+    await implicitSearch('en');
+
     // Exercise actual translated panel labels, not just the direction flag.
     await page.setViewport({ width: 390, height: 660 });
     await page.evaluate(() => { LANG = 'ar'; applyLocale(); });
@@ -351,6 +395,11 @@ const puppeteer = require('puppeteer-core');
     await page.focus('#settings-search');
     await page.keyboard.press('Escape');
     assert.equal((await results()).length, 0);
+
+    await implicitSearch('ar');
+    assert.deepEqual(searchPosts, [], 'implicit label search sends no mutation');
+    assert.deepEqual(implicitFailures, [], 'implicit label searches must offer their real controls: ' + JSON.stringify(implicitFailures));
+
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

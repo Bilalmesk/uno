@@ -36,13 +36,20 @@ jobs:
         run: cargo build --locked --release --features probe --manifest-path shell/Cargo.toml
       - name: Press the keys and read what the page saw
         shell: pwsh
-        run: ./test/windows/keystroke-probe.ps1 -Shell shell\target\release\uno-shell.exe
-      - name: Keep the shell log and the probe's own output
+        # The shell's own log is the context for a failure - it says whether the
+        # policy landed and whether the page ever spoke to the core - so it is
+        # copied out here, before the process that owns it goes away.
+        run: |
+          try {
+            ./test/windows/keystroke-probe.ps1 -Shell shell\target\release\uno-shell.exe
+          } finally {
+            Copy-Item "$env:APPDATA\uno\uno.log" uno-shell.log -ErrorAction SilentlyContinue
+          }
+      - name: Keep the shell log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: keystroke-probe-log
-          path: |
-            ${{ env.APPDATA }}/uno/uno.log
+          path: uno-shell.log
           if-no-files-found: ignore
           retention-days: 7

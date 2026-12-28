@@ -122,21 +122,33 @@ try {
   $script:pending = @{}
   $script:navigations = 0
   $buffer = New-Object byte[] 65536
+  # One receive at a time, and never abandoned: a second ReceiveAsync while one
+  # is outstanding fails the socket, which is what made the first run of this
+  # script time out on its very first call with no answer to Page.enable.
+  $script:recv = $null
+
+  function Read-One([int]$timeoutMs) {
+    if ($null -eq $script:recv) {
+      $script:recv = $ws.ReceiveAsync([ArraySegment[byte]]::new($buffer), [Threading.CancellationToken]::None)
+    }
+    if (-not $script:recv.Wait($timeoutMs)) { return $null }
+    $count = $script:recv.Result.Count
+    $script:recv = $null
+    return [Text.Encoding]::UTF8.GetString($buffer, 0, $count)
+  }
 
   function Read-Pending {
-    # Drain whatever the socket has, keeping events and answering calls. A
-    # navigation event after the first load is the engine reloading the page.
-    while ($ws.State -eq 'Open') {
-      $task = $ws.ReceiveAsync([ArraySegment[byte]]::new($buffer), [Threading.CancellationToken]::None)
-      if (-not $task.Wait(150)) { return }
-      $text = [Text.Encoding]::UTF8.GetString($buffer, 0, $task.Result.Count)
-      if ($text.Trim()) {
-        foreach ($line in ($text -split "`n")) {
-          if (-not $line.Trim()) { continue }
-          $msg = $line | ConvertFrom-Json
-          if ($msg.method -eq 'Page.frameNavigated') { $script:navigations++ }
-          if ($msg.id -and $script:pending.ContainsKey($msg.id)) { $script:pending[$msg.id] = $msg; return }
-        }
+    # Drain whatever the socket has. A navigation event after the first load is
+    # the engine reloading the page, and a response is stored for its caller.
+    while ($true) {
+      $text = Read-One 150
+      if ($null -eq $text) { return }
+      if (-not $text.Trim()) { continue }
+      foreach ($line in ($text -split "`n")) {
+        if (-not $line.Trim()) { continue }
+        try { $msg = $line | ConvertFrom-Json } catch { continue }
+        if ($msg.method -eq 'Page.frameNavigated') { $script:navigations++ }
+        if ($msg.id) { $script:pending["$($msg.id)"] = $msg }
       }
     }
   }
@@ -147,10 +159,10 @@ try {
     $payload = @{ id = $id; method = $method; params = $params } | ConvertTo-Json -Compress -Depth 8
     $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
     $ws.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, [Threading.CancellationToken]::None).Wait(5000) | Out-Null
-    $deadline = (Get-Date).AddSeconds(10)
+    $deadline = (Get-Date).AddSeconds(15)
     while ((Get-Date) -lt $deadline) {
       Read-Pending
-      if ($script:pending.ContainsKey($id)) { return $script:pending[$id] }
+      if ($script:pending.ContainsKey("$id")) { return $script:pending["$id"] }
       Start-Sleep -Milliseconds 50
     }
     throw "no answer to $method"
@@ -158,6 +170,8 @@ try {
 
   function Eval([string]$expression) {
     $r = Invoke-Cdp 'Runtime.evaluate' @{ expression = $expression; returnByValue = $true }
+    if ($r.error) { throw "the page refused $expression : $($r.error.message)" }
+    if ($r.result.exceptionDetails) { throw "the page threw on $expression : $($r.result.exceptionDetails.text)" }
     return $r.result.result.value
   }
 

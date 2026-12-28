@@ -28,7 +28,8 @@ const run = new Function('assert', `
     updateReadOutbox=()=>{}, rememberPeers=()=>{},
     isDeletedPeer=()=>false, renderMessages=()=>{paints++}, peerOf=()=>({}), savedMessagesKey=()=>saved,
     withdrawShellToast=()=>{}, confirmChannelFinalRead=()=>{}, renderDialogs=()=>{};
-  ${segment('function topicFloor(', 'function hasUnreadBoundary(')}
+  ${segment('function topicFloor(', 'function historyWindow(')}
+  ${segment('function historyWindow(', 'function hasUnreadBoundary(')}
   ${segment(from, '// stepCtx')}
   ${segment('function telegramCursor(', 'function touchDialog(')}
   ${segment('function applyHistory(', '\nasync function openPeer(')}
@@ -95,8 +96,15 @@ const run = new Function('assert', `
   assert.equal(boundary(state.messages[0]), false, 'a window above the floor draws nothing');
   // But an exhausted window holds the topic's first message: when the core says
   // nothing is older, the oldest row here is the first unread one.
-  state.hasMore = false;
+  state.historyBefore = 0;
   assert.equal(boundary(state.messages[0]), true, 'an exhausted window draws above its first row');
+  // A held request or an arrival must not be read as exhaustion: the flag starts
+  // false, so only the core's accepted cursor proves there is nothing older.
+  state.historyBefore = null;
+  state.hasMore = false;
+  assert.equal(boundary(state.messages[0]), false, 'the load flag alone is not exhaustion');
+  state.historyBefore = 510;
+  assert.equal(boundary(state.messages[0]), false, 'a partial cursor keeps the claim off');
   state.hasMore = true;
   // A snapshot that says nothing is unread still answers for messages that
   // arrived after it: a message newer than the snapshot top is fresh evidence,
@@ -106,6 +114,10 @@ const run = new Function('assert', `
   assert.equal(boundary(state.messages[1]), true, 'a message newer than the snapshot is unread');
   state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:470, unread:0, top:471}]};
   assert.equal(boundary(state.messages[1]), false, 'a message the snapshot already counted is not fresh');
+  // Overriding a stated zero needs a known top to compare against: without one
+  // there is no way to tell a fresh arrival from one the snapshot counted.
+  state.topicList = {peer:key, load:state.chatLoad, asked:true, error:'', list:[{id:7, read_inbox:470, unread:0}]};
+  assert.equal(boundary(state.messages[1]), false, 'an unknown top cannot override a stated zero');
   state.topicPeer = ''; state.topic = 0; state.topicList = null; state.messages = [outgoing];
   assert.equal(paints,0,'identical unknown snapshot needs no redraw');
   applyHistory(key,{...reply,read_inbox_known:true},[]);

@@ -12062,7 +12062,7 @@ function topicUnreadEvidence(read) {
     !m.out && !m.deleted && telegramCursor(m.msg_id) > read.floor &&
     // A message newer than the snapshot the list was read from arrived after
     // it, so the count that snapshot carried cannot speak for that message.
-    (!freshOnly || read.top === null || telegramCursor(m.msg_id) > read.top));
+    (!freshOnly || (read.top !== null && telegramCursor(m.msg_id) > read.top)));
   // A stated count is the answer when there is one: above zero is unread, and
   // zero is a snapshot saying nothing is. A message that arrived after that
   // snapshot is newer evidence than the snapshot, so it counts either way.
@@ -12075,15 +12075,29 @@ function topicUnreadEvidence(read) {
 // past it is really the first unread one. A window that starts above the floor
 // has its true boundary somewhere older and not loaded, and drawing the line
 // above the oldest row would claim a boundary nobody has seen.
+// historyWindow is the one answer to "has this window's history been accepted,
+// and what is the oldest thing it holds". The accepted cursor is written where
+// the core's answer is applied and cleared when the window or the topic changes;
+// the load flags beside it (hasMore, pending arrivals) say something else and
+// must not be read as this, which is how six edges in a row came from a rule
+// that was true only once history existed being asked of state that had none.
+function historyWindow() {
+  const cursor = state.historyBefore;
+  const accepted = typeof cursor === 'number' && Number.isSafeInteger(cursor);
+  return { accepted, oldest: accepted ? cursor : null };
+}
+
 function topicFloorInWindow(read) {
   if (!read) return false;
   if (state.messages.some((m) => m.peer_key === state.active &&
       telegramCursor(m.msg_id) > 0 && telegramCursor(m.msg_id) <= read.floor)) return true;
-  // An exhausted window holds the topic's first message, so when the core says
-  // there is nothing older, the oldest row here is the first unread one and the
-  // line belongs above it. A window with older pages waiting does not get that
-  // claim: its real boundary is somewhere not loaded.
-  return state.hasMore === false;
+  // An exhausted window holds the topic's first message, so when the core has
+  // said there is nothing older the oldest row here is the first unread one and
+  // the line belongs above it. The proof is the accepted cursor, not the page's
+  // "more to load" flag: that flag starts false before any history is accepted,
+  // and a held request or an incremental arrival must not be read as exhaustion.
+  const window = historyWindow();
+  return window.accepted && window.oldest === 0;
 }
 
 function hasUnreadBoundary() {
@@ -18775,10 +18789,20 @@ function handleEvent(name, payload) {
       const topicHere = state.topicPeer === state.active ? state.topic : 0;
       const inThisTopic = messageInTopic(msg, topicHere);
       if (msg.peer_key === state.active && inThisTopic) {
+        // Whether this arrival is the first unread one is decided before it is
+        // appended: if it is, the line that was missing has to be drawn, and an
+        // append alone never re-runs the pass that draws it.
+        const read = topicReadState();
+        const boundary = Boolean(read) && !msg.out && !msg.deleted &&
+          telegramCursor(msg.msg_id) > read.floor &&
+          (read.top === null || telegramCursor(msg.msg_id) > read.top) &&
+          !state.messages.some((m) => m.peer_key === state.active && !m.out && !m.deleted &&
+            telegramCursor(m.msg_id) > read.floor);
         state.pendingHistory?.push({ message: msg, edited });
         retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
         refreshQuoteSourceRows(msg.peer_key, msg.msg_id);
+        if (boundary) renderMessages();
       }
       // Two numbers, so a delay names its side rather than being guessed at:
       // the core's lag from Telegram's own timestamp on the message, and the gap

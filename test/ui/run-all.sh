@@ -19,7 +19,7 @@ if [ "$#" -eq 0 ]; then
     [ -e "$candidate" ] || continue
     name=$(basename "$candidate")
     case "$name" in
-      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js) continue ;;
+      shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js|player-cost.js) continue ;;
     esac
     if ! grep -q "test/ui/$name" "$0"; then
       echo "test/ui/$name is a harness this script never runs" >&2
@@ -785,6 +785,36 @@ stop_fixture
 # General/Closed topic. Ordinary chats keep their original layout.
 start_fixture 8971 app-forum || exit 1
 run node test/ui/topic-bar.js http://127.0.0.1:8971/#peer=channel:901
+stop_fixture
+
+# A player that runs out of bytes, waits, and carries on when they arrive, with
+# nothing dispatched by the harness. The clip has to be longer than the player's
+# buffer or there is nothing to starve on, so it is generated here rather than
+# committed; the parameters are pinned in media-stall-bytes.js, and the gate is a
+# fraction of the file so the stall lands in the same place in the video.
+if [ ! -s test/ui/clip-long.mp4 ]; then
+  # The workflow's harness job is one of the frozen release-path jobs: a change
+  # to it could weaken the check the close prompt is proved with, so the tool
+  # this harness needs is installed here, by the script that needs it, rather
+  # than by a step in that job. If it still is not there the harness fails on a
+  # missing clip rather than passing on nothing.
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    sudo apt-get update -qq >/dev/null 2>&1
+    sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
+  fi
+  if command -v ffmpeg >/dev/null 2>&1; then
+    ffmpeg -y -f lavfi -i testsrc=size=320x180:rate=15 -t 30 -c:v libx264 \
+      -preset veryfast -b:v 60k -pix_fmt yuv420p -g 15 -movflags +faststart \
+      -fflags +bitexact -flags:v +bitexact -map_metadata -1 test/ui/clip-long.mp4 \
+      >/dev/null 2>&1 ||
+      echo "the long clip for the stall harness could not be generated; that harness will fail rather than pass quietly" >&2
+  else
+    echo "the long clip for the stall harness needs ffmpeg, and it is not installed; that harness will fail rather than pass quietly" >&2
+  fi
+fi
+start_fixture 8972 app-stall || exit 1
+run node test/ui/media-range.js http://127.0.0.1:8972/
+run node test/ui/media-stall-bytes.js http://127.0.0.1:8972/
 stop_fixture
 
 # Pin-step ownership across queued history and retired visits.

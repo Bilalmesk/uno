@@ -34,3 +34,6 @@ __pycache__/
 
 # a clone of this repository inside it is not project content
 origin/
+
+# the long clip the stall harness generates at the start of a run
+test/ui/clip-long.mp4

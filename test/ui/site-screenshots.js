@@ -123,16 +123,39 @@ const seed = 1731589200;
           const method = (options?.method || 'GET').toUpperCase();
           if (url.origin !== location.origin) return unexpected(method, url);
           if (url.pathname === '/api/read' && method === 'POST') {
+            // Any modelled chat, not only the group and the library: the demo
+            // opens a person, and a person's chat is read like any other.
             const receipt = JSON.parse(options.body);
-            if ([group, vault].includes(receipt.peer) && receipt.max_id > 0) return Response.json({ok:true});
+            if (peers[receipt.peer] && receipt.max_id > 0) return Response.json({ok:true});
             return unexpected(method, url);
           }
+          // Nobody in this fictional account has posted a story.
+          if (url.pathname === '/api/stories') return Response.json({peers:[]});
           if (url.pathname.startsWith('/api/') && method !== 'GET') return unexpected(method, url);
           switch (url.pathname) {
             case '/api/about': return Response.json({name:'Uno', version:'dev'});
             case '/api/premium': return Response.json({enabled:false});
             case '/api/state':
-              return Response.json({state:'ready', self:{id:90, first_name:'Uno', last_name:'Demo', photo_id:1}, configured:true});
+              // A normal build reports outgoing_calls, and the profile and chat
+              // header draw their call buttons from it. The demo left it out,
+              // so every picture the site and the README showed had no call
+              // buttons at all - which is how a person came to ask whether they
+              // had been forgotten.
+              return Response.json({state:'ready', caps:{voice:true, outgoing_calls:true},
+                self:{id:90, first_name:'Uno', last_name:'Demo', photo_id:1}, configured:true});
+            case '/api/peer-profile': {
+              // Every peer the demo models, not only the four people: the page
+              // asks for the profile of whatever is open, and answering 501 for
+              // a group or the account left the chat list short of its six rows
+              // and the capture failing on a check that had nothing to do with
+              // this picture.
+              const asked = url.searchParams.get('peer') || '';
+              const peer = peers[asked];
+              if (!peer) return unexpected(method, url);
+              const kind = peer.kind === 'chat' ? 'supergroup' : peer.kind;
+              return Response.json({peer:asked, kind, live:true, name:peer.title || '',
+                username: String(peer.title || '').split(' ')[0].toLowerCase()});
+            }
             case '/api/dialogs': return Response.json({dialogs:items, peers});
             case '/api/messages': {
               const peer = url.searchParams.get('peer') || group;
@@ -186,22 +209,51 @@ const seed = 1731589200;
     }
 
     async function checkContacts(page) {
+      // Say what was actually there when the list is not what the picture
+      // expects: a bare timeout says nothing about which half failed, and this
+      // capture had been failing for reasons nobody could see from the message.
       await page.waitForFunction(() => {
         const rows = [...document.querySelectorAll('#chatlist .row[data-peer]')];
-        return rows.length === 6 && rows.every(row => {
+        // Seven, not six: the list draws Saved Messages first from the account's
+        // own peer, with the bookmark shape instead of a photo. The demo fixture
+        // had never modelled that row, so this capture had been failing on a
+        // count that was right about the app and wrong about the fixture.
+        return rows.length === 7 && rows.every(row => {
+          if (row.querySelector('[data-saved-avatar]')) return true;
           const img = row.querySelector('.avatar img');
           return img?.complete && img.naturalWidth > 0;
         });
+      }, {timeout: 15000}).catch(async () => {
+        // Say what was actually there. A bare timeout does not say whether the
+        // list had five rows, six without pictures, or a different markup
+        // altogether, and this capture failed for a while with only the timeout.
+        const seen = await page.evaluate(() => [...document.querySelectorAll('#chatlist .row[data-peer]')].map(row => ({
+          peer: row.dataset.peer,
+          img: !!row.querySelector('.avatar img'),
+          done: !!row.querySelector('.avatar img')?.complete,
+          w: row.querySelector('.avatar img')?.naturalWidth || 0,
+        })));
+        console.error('the chat list is not the demo list:', JSON.stringify(seen));
+        throw new Error('the chat list did not settle on seven rows with loaded avatars');
       });
       const rows = await page.$$eval('#chatlist .row[data-peer]', nodes => nodes.map(node => ({
-        peer: node.dataset.peer, name: node.querySelector('.row-name').textContent, src: node.querySelector('.avatar img').src,
+        peer: node.dataset.peer, name: node.querySelector('.row-name').textContent,
+        src: node.querySelector('.avatar img')?.src || '', saved: !!node.querySelector('[data-saved-avatar]'),
       })));
       assert.equal(new Set(rows.map(row => row.peer)).size, rows.length);
       assert.equal(new Set(rows.map(row => row.name)).size, rows.length);
-      assert.deepEqual(rows, [
-        {peer:group, name:'Uno Demo Group', src:avatars[group]},
-        ...people.map(person => ({peer:person.key, name:person.title, src:avatars[person.key]})),
-        {peer:vault, name:'Sample Media Library', src:avatars[vault]},
+      // The account's own row is the app's Saved Messages row: its name is the
+      // account's, and its face is the bookmark, not a photo. It sorts by its own
+      // empty timestamp, so it is found by key rather than by position.
+      const saved = rows.filter(row => row.peer === account);
+      assert.deepEqual(saved.map(row => ({peer: row.peer, saved: row.saved, src: row.src})),
+        [{peer: account, saved: true, src: ''}], 'the account row is not the Saved Messages row');
+      assert.ok(saved[0].name, 'the Saved Messages row has no name');
+      const contacts = rows.filter(row => row.peer !== account);
+      assert.deepEqual(contacts, [
+        {peer:group, name:'Uno Demo Group', src:avatars[group], saved:false},
+        ...people.map(person => ({peer:person.key, name:person.title, src:avatars[person.key], saved:false})),
+        {peer:vault, name:'Sample Media Library', src:avatars[vault], saved:false},
       ]);
     }
 
@@ -211,13 +263,30 @@ const seed = 1731589200;
         ...window.demoCaptureAudit,
         visibleError: document.querySelector('#toasts .toast.bad')?.textContent || '',
       }));
-      assert.deepEqual(audit, {requests:[], toasts:[], visibleError:''}, 'Do not capture a failed demo state.');
+      assert.deepEqual(audit, {requests:[], toasts:[], visibleError:''}, 'Do not capture a failed demo state: ' + JSON.stringify(audit));
       assert.deepEqual(errors, [], 'Fix asset loading or page errors before capturing screenshots.');
       return page.screenshot({type:'webp', quality});
     }
 
     const english = await openDemo('en');
+    // The hero opens a person rather than the group: a person's header is the
+    // one that carries the two call icons, and a picture of the group would
+    // hide them for the same reason the app does.
+    await english.evaluate(peer => openPeer(peer), people[1].key);
+    await english.waitForFunction(peer => document.querySelector('#chat-avatar')?.dataset.avatar === peer, {}, people[1].key);
     const chatShot = await capture(english, 90);
+    // The profile panel, with the two call buttons the rule draws when the
+    // account is settled and the profile is a person's.
+    await english.click('#btn-peer-profile');
+    await english.waitForSelector('#peer-profile-calls:not([hidden])', { timeout: 8000 });
+    const callable = await english.evaluate(() => {
+      const voice = document.querySelector('#peer-profile-voice'), video = document.querySelector('#peer-profile-video');
+      return !!voice && !!video && !voice.disabled && !video.disabled &&
+        getComputedStyle(document.querySelector('#peer-profile-calls')).display !== 'none';
+    });
+    assert.ok(callable, 'the profile picture must show the voice and video buttons, or it repeats the mistake it exists to fix');
+    const profileShot = await capture(english, 92);
+    await english.keyboard.press('Escape');
     await english.evaluate(peer => openPeer(peer), vault);
     await english.waitForFunction(peer => document.querySelector('#chat-avatar')?.dataset.avatar === peer, {}, vault);
     await english.click('#btn-vault');
@@ -230,9 +299,9 @@ const seed = 1731589200;
     assert.equal(await arabic.$eval('html', el => el.dir), 'rtl');
     const arabicShot = await capture(arabic, 90);
     assert.deepEqual(errors, []);
-    for (const [name, shot] of [['chat', chatShot], ['vault', vaultShot], ['arabic', arabicShot]]) {
+    for (const [name, shot] of [['chat', chatShot], ['profile', profileShot], ['vault', vaultShot], ['arabic', arabicShot]]) {
       fs.writeFileSync(path.join(root, 'demo-' + name + '.webp'), shot);
     }
-    console.log('Captured three demos with unique contacts and matching avatars in English, Arabic, and Vault.');
+    console.log('Captured four demos with unique contacts and matching avatars in English, Arabic, Vault and the profile panel.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

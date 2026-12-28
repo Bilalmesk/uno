@@ -39,17 +39,22 @@ func (m *Manager) readReplyKeyboardHistory(ctx context.Context, st *store.Store,
 	if err != nil || !eligibleCommandBot(peer, key, account) {
 		return unavailableReplyKeyboard()
 	}
+	read, err := st.BeginReplyKeyboardRead(key)
+	if err != nil {
+		return unavailableReplyKeyboard()
+	}
+	defer st.EndReplyRead(read)
 	epoch := st.CollectRefillEpoch()
 	// A peer replacement, timer deletion, or session retirement invalidates
 	// this entire prospective snapshot. Never consult cached message bodies.
 	stillCurrent := func() bool {
-		if ctx.Err() != nil || !current() || st.CollectRefillEpoch() != epoch {
+		if ctx.Err() != nil || !current() || st.CollectRefillEpoch() != epoch || !st.ReplyKeyboardReadCurrent(read) {
 			return false
 		}
 		now, err := st.GetPeer(key)
 		return err == nil && eligibleCommandBot(now, key, account) &&
 			now.ID == peer.ID && now.AccessHash == peer.AccessHash && current() && ctx.Err() == nil &&
-			st.CollectRefillEpoch() == epoch
+			st.CollectRefillEpoch() == epoch && st.ReplyKeyboardReadCurrent(read)
 	}
 	if !stillCurrent() {
 		return unavailableReplyKeyboard()
@@ -73,6 +78,12 @@ func (m *Manager) readReplyKeyboardHistory(ctx context.Context, st *store.Store,
 		return unavailableReplyKeyboard()
 	}
 	out := reduceReplyKeyboard(snapshot)
+	if out.MessageID != 0 {
+		visible, err := st.ReplyKeyboardReadVisible(read, out.MessageID, int64(out.Date), int64(out.EditDate))
+		if err != nil || !visible {
+			return unavailableReplyKeyboard()
+		}
+	}
 	if !stillCurrent() {
 		return unavailableReplyKeyboard()
 	}

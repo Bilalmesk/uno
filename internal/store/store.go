@@ -1069,6 +1069,14 @@ type priorRow struct {
 func boolPtr(v bool) *bool { return &v }
 
 func (s *Store) upsertMessage(m Message) (removed bool, err error) {
+	// A keyboard snapshot depends on the entire newest prefix, even when an
+	// edit reuses its second-resolution edit timestamp. Retire only admitted
+	// keyboard reads after a successful local commit, not quote source reads.
+	defer func() {
+		if err == nil {
+			s.retireReplyKeyboardReadsLocked(m.PeerKey)
+		}
+	}()
 	if m.MediaKind == "service" && m.Text == "" {
 		change, err := s.insertServiceMessage(m)
 		return change == ServiceHidden, err

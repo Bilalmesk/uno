@@ -1,0 +1,22 @@
+name: Dot33 reply keyboard source visibility proof (synthetic)
+on:
+  push:
+    branches: ['dot33/proof-reply-keyboard-visibility-20261228']
+permissions:
+  contents: read
+jobs:
+  visibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          set -euo pipefail
+          gofmt -d internal/store/{reply_read,reply_keyboard_read,reply_keyboard_read_test,store,hide,service_messages}.go internal/tg/reply_keyboard_history{,_test}.go
+          go test -race -v ./internal/store ./internal/tg -run '^(TestReplyKeyboard|TestReplyRead|TestDot33BotCommands)'
+          git diff --exit-code

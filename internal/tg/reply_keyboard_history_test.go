@@ -3,6 +3,7 @@ package tg
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
@@ -47,6 +48,13 @@ func keyboardHistorySlice(rows []tg.MessageClass, count int) *tg.MessagesMessage
 	return s
 }
 
+func cacheReplyKeyboardSource(t *testing.T, st *store.Store, id int, date, edit int64) {
+	t.Helper()
+	if err := st.UpsertMessage(store.Message{PeerKey: "user:7", SenderKey: "user:7", MsgID: id, TS: date, EditTS: edit, Text: "LOCAL SENTINEL, not a keyboard"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReplyKeyboardFreshHistoryProjection(t *testing.T) {
 	var partial []tg.MessageClass
 	for i := 1000; i > 900; i-- {
@@ -68,12 +76,19 @@ func TestReplyKeyboardFreshHistoryProjection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := commandManager(t)
+			if tc.id != 0 {
+				cacheReplyKeyboardSource(t, m.st, tc.id, 100, 0)
+			}
+			before, err := m.st.Messages("user:7", 0, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
 			got, err := m.readReplyKeyboardHistory(t.Context(), m.st, verifiedKeyboardHistory(t, tc.res), "user:7", 99, func() bool { return true })
 			if err != nil || got.State != tc.want || got.MessageID != tc.id || got.AccountID != 99 || got.BotID != 7 {
 				t.Fatalf("fresh history: %+v %v", got, err)
 			}
 			rows, err := m.st.Messages("user:7", 0, 100)
-			if err != nil || len(rows) != 1 || rows[0].MsgID != 12 || rows[0].Text != "Existing conversation" {
+			if err != nil || !reflect.DeepEqual(rows, before) {
 				t.Fatalf("history reader wrote or used cache: %+v %v", rows, err)
 			}
 		})
@@ -289,6 +304,7 @@ func TestReplyKeyboardFreshHistoryHeldSession(t *testing.T) {
 
 func TestReplyKeyboardFreshHistoryFloodGate(t *testing.T) {
 	m := commandManager(t)
+	cacheReplyKeyboardSource(t, m.st, 10, 100, 0)
 	rpc := verifiedKeyboardHistory(t, &tg.MessagesMessages{Messages: []tg.MessageClass{keyboardPlain(10)}})
 	call := rpc.historyWireFunc
 	calls := 0
@@ -305,5 +321,132 @@ func TestReplyKeyboardFreshHistoryFloodGate(t *testing.T) {
 	}
 	if _, reason := m.gate.Until(); reason != "history flood wait" {
 		t.Fatalf("no shared gate receipt: %q", reason)
+	}
+}
+
+func TestReplyKeyboardFreshHistoryLocalVisibility(t *testing.T) {
+	for _, mode := range []string{"visible", "missing", "hidden", "kept", "wrong sender", "wrong date", "newer edit", "outgoing", "forwarded", "ttl", "auto delete", "wrong kind"} {
+		t.Run(mode, func(t *testing.T) {
+			m := commandManager(t)
+			row := store.Message{PeerKey: "user:7", SenderKey: "user:7", MsgID: 30, TS: 100, EditTS: 110, Text: "LOCAL SENTINEL"}
+			switch mode {
+			case "wrong sender":
+				row.SenderKey = "user:8"
+			case "wrong date":
+				row.TS++
+			case "newer edit":
+				row.EditTS++
+			case "outgoing":
+				row.Out = true
+			case "forwarded":
+				row.Forwarded = true
+			case "ttl":
+				row.TTL = 1
+			case "auto delete":
+				row.AutoDelete = true
+			case "wrong kind":
+				row.MediaKind = "service"
+			}
+			if mode != "missing" {
+				if err := m.st.UpsertMessage(row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "hidden" {
+				if ok, err := m.st.HideMessage("user:7", 30, true); err != nil || !ok {
+					t.Fatalf("hide: %v %v", ok, err)
+				}
+			}
+			if mode == "kept" {
+				if ok, err := m.st.MarkDeleted("user:7", 30, 120); err != nil || !ok {
+					t.Fatalf("keep: %v %v", ok, err)
+				}
+			}
+			wire := keyboardPlain(30)
+			wire.EditDate = 110
+			got, err := m.readReplyKeyboardHistory(t.Context(), m.st, verifiedKeyboardHistory(t, &tg.MessagesMessages{Messages: []tg.MessageClass{wire}}), "user:7", 99, func() bool { return true })
+			if mode == "visible" {
+				if err != nil || got.State != replyKeyboardActive || len(got.Rows) != 1 || got.Rows[0][0].Text != "Help" {
+					t.Fatalf("wire projection: %+v %v", got, err)
+				}
+			} else if !errors.Is(err, errReplyKeyboardUnavailable) || got.State != replyKeyboardUnknown || len(got.Rows) != 0 {
+				t.Fatalf("local source policy bypassed: %+v %v", got, err)
+			}
+		})
+	}
+}
+
+func TestReplyKeyboardFreshHistoryHeldLocalMutation(t *testing.T) {
+	for _, mode := range []string{"same-second edit", "new message", "hide", "hide and unhide", "kept", "exact delete", "absent delete", "common delete", "common kept", "clear", "remove", "other peer", "other account"} {
+		t.Run(mode, func(t *testing.T) {
+			m := commandManager(t)
+			cacheReplyKeyboardSource(t, m.st, 30, 100, 110)
+			wire := keyboardPlain(30)
+			wire.EditDate = 110
+			res := &tg.MessagesMessages{Messages: []tg.MessageClass{wire}}
+			entered, release := make(chan struct{}), make(chan struct{})
+			rpc := verifiedKeyboardHistory(t, res)
+			rpc.historyWireFunc = func(context.Context, *tg.MessagesGetHistoryRequest) (tg.MessagesMessagesClass, error) {
+				close(entered)
+				<-release
+				return res, nil
+			}
+			type result struct {
+				out replyKeyboardProjection
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				out, err := m.readReplyKeyboardHistory(t.Context(), m.st, rpc, "user:7", 99, func() bool { return true })
+				done <- result{out, err}
+			}()
+			<-entered
+			var err error
+			switch mode {
+			case "same-second edit":
+				err = m.st.UpsertMessage(store.Message{PeerKey: "user:7", SenderKey: "user:7", MsgID: 30, TS: 100, EditTS: 110, Text: "LOCAL SENTINEL, not a keyboard"})
+			case "new message":
+				err = m.st.UpsertMessage(store.Message{PeerKey: "user:7", SenderKey: "user:7", MsgID: 31, TS: 120, Text: "Later"})
+			case "hide":
+				_, err = m.st.HideMessage("user:7", 30, true)
+			case "hide and unhide":
+				_, err = m.st.HideMessage("user:7", 30, true)
+				if err == nil {
+					_, err = m.st.HideMessage("user:7", 30, false)
+				}
+			case "kept":
+				_, err = m.st.MarkDeleted("user:7", 30, 120)
+			case "exact delete":
+				err = m.st.DeleteMessage("user:7", 30)
+			case "absent delete":
+				err = m.st.DeleteMessage("user:7", 31)
+			case "common delete":
+				err = m.st.DeleteCommonMessages([]int{30})
+			case "common kept":
+				_, _, _, err = m.st.MarkCommonDeleted(30, 120)
+			case "clear":
+				err = m.st.ClearDialogHistory("user:7")
+			case "remove":
+				err = m.st.DeleteDialog("user:7")
+			case "other peer":
+				err = m.st.UpsertMessage(store.Message{PeerKey: "user:8", SenderKey: "user:8", MsgID: 30, TS: 100, EditTS: 110, Text: "Other peer"})
+			case "other account":
+				other := commandManager(t)
+				cacheReplyKeyboardSource(t, other.st, 30, 100, 110)
+				err = other.st.DeleteMessage("user:7", 30)
+			}
+			close(release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := <-done
+			if mode == "other peer" || mode == "other account" {
+				if got.err != nil || got.out.State != replyKeyboardActive {
+					t.Fatalf("unrelated mutation retired snapshot: %+v", got)
+				}
+			} else if !errors.Is(got.err, errReplyKeyboardUnavailable) || got.out.State != replyKeyboardUnknown || len(got.out.Rows) != 0 {
+				t.Fatalf("stale wire projection survived mutation: %+v", got)
+			}
+		})
 	}
 }

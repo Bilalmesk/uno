@@ -14,6 +14,8 @@ package store
 // the cache and then reads again starts unhidden, which is why clearing a chat's
 // history forgets its hides as well.
 func (s *Store) HideMessage(peerKey string, msgID int, hidden bool) (bool, error) {
+	s.refillMu.Lock()
+	defer s.refillMu.Unlock()
 	value := 0
 	if hidden {
 		value = 1
@@ -25,6 +27,9 @@ func (s *Store) HideMessage(peerKey string, msgID int, hidden bool) (bool, error
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, err
+	}
+	if n > 0 {
+		s.retireReplyKeyboardReadsLocked(peerKey)
 	}
 	return n > 0, nil
 }

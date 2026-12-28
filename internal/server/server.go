@@ -59,9 +59,14 @@ type Server struct {
 	// running can be driven by a fake: whether a redundant refresh waits for
 	// that walk or answers from the cache is the difference between a window
 	// that says "busy" to everything and one that keeps working.
-	dialogSync  func(context.Context) error
-	joinReq     joinRequestManager
-	peerActions peerActionManager
+	dialogSync func(context.Context) error
+	// historyReload answers what a reload of one chat actually recovered. A
+	// field for the same reason as the rest: "nothing to recover", "recovered
+	// all of it" and "recovered part of it" are three different things to tell
+	// the reader, and the route's answer to each is a contract.
+	historyReload func(context.Context, string) (tg.ChannelRecovery, error)
+	joinReq       joinRequestManager
+	peerActions   peerActionManager
 	// protection answers whether a message may leave the app. A field rather
 	// than a direct call on mgr so the route's fail-closed behaviour can be
 	// driven by a fake: an answer that could not be obtained must withhold, and
@@ -129,6 +134,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
+	s.mux.HandleFunc("POST /api/history/reload", s.handleHistoryReload)
 	s.mux.HandleFunc("GET /api/messages/oldest", s.handleOldestHistory)
 	s.mux.HandleFunc("POST /api/message-protection", s.handleMessageProtection)
 	s.mux.HandleFunc("POST /api/translate", s.handleTranslate)

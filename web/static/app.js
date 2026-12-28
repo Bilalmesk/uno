@@ -775,6 +775,8 @@ const AR = {
   /* An album is one post, and it says how many pieces it has. */
   '{count} photos': '{count} صور', '{count} in this album': '{count} في هذا الألبوم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
+  'Recovered {n} messages.': 'تم استرجاع {n} رسالة.',
+  'Recovered {n} messages, {m} updates still behind.': 'تم استرجاع {n} رسالة، وما زال {m} تحديثًا في الانتظار.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
   'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
@@ -13252,11 +13254,42 @@ function scanVisibleUnread() {
 
 function reloadCurrentHistory() {
   const view = linkedPostView;
+  const peer = view ? view.peer : state.active;
+  if (!peer) return;
+  if (view && !linkedPostCurrent(view)) return;
+  void reloadHistoryThen(peer, view);
+}
+
+// A reload has to re-establish what the chat is missing before it opens the
+// page, or it asks Telegram for the same window again and gets the same answer.
+// The numbers it comes back with are what the reader is told: how much came
+// back, and when the walk could not reach known ground, how far behind the chat
+// still is. That is information, not an apology, and it is the difference
+// between the app saying what happened and saying it is sorry.
+async function reloadHistoryThen(peer, view) {
+  let result = null;
+  try {
+    result = await api('/api/history/reload', {
+      method: 'POST',
+      body: JSON.stringify({ peer }),
+    });
+  } catch (_) {
+    // The page still opens below, and its own state says why if it cannot.
+    result = null;
+  }
+  if (result?.ran && result.recovered > 0) {
+    if (result.reached) {
+      toast(t('Recovered {n} messages.').replace('{n}', result.recovered));
+    } else {
+      toast(t('Recovered {n} messages, {m} updates still behind.')
+        .replace('{n}', result.recovered).replace('{m}', Math.max(0, result.pts_behind || 0)), true);
+    }
+  }
   if (view) {
-    if (linkedPostCurrent(view)) void openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
+    if (linkedPostCurrent(view)) await openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
     return;
   }
-  if (state.active) void openPeer(state.active);
+  await openPeer(peer);
 }
 
 // A load that failed with no connection is not Telegram refusing to answer:

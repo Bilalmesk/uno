@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strconv"
+	"strings"
 
 	"github.com/gotd/td/tg"
 )
@@ -159,4 +161,89 @@ func (m *Manager) recoverChannelGap(ctx context.Context, job channelGapJob) (fet
 	// The budget ran out with ground still to cover: the cursor goes back with
 	// the gap so the next pass continues from here.
 	return fetched, false, before, nil
+}
+
+// ChannelRecovery is what one chat's reload actually did, in the numbers the
+// reader is shown. Ran is false when there was no queued gap for that channel,
+// which is not a failure: a chat with nothing missing has nothing to recover,
+// and the page it opens is already live.
+type ChannelRecovery struct {
+	Ran       bool `json:"ran"`
+	Recovered int  `json:"recovered"`
+	Reached   bool `json:"reached"`
+	PtsBehind int  `json:"pts_behind"`
+}
+
+// ReloadHistory re-establishes the update state behind one chat and says what
+// it reached.
+//
+// This is the half of the reload button that was missing. Asking Telegram for
+// the same page again over a gapped channel returns the same stale window,
+// because the gap sits behind the pts; the messages only come back by paging
+// the channel's history from its top message. When a gap for that channel is
+// still queued it is taken out of the queue and recovered here, now, rather
+// than waiting for the next background pass. A gap that fails goes back in the
+// queue so the next pass still has it.
+func (m *Manager) ReloadHistory(ctx context.Context, peerKey string) (ChannelRecovery, error) {
+	channelID, ok := channelIDFromPeerKey(peerKey)
+	if !ok {
+		return ChannelRecovery{}, nil
+	}
+	m.updaterMu.Lock()
+	gaps := m.gaps
+	m.updaterMu.Unlock()
+	if gaps == nil {
+		return ChannelRecovery{}, nil
+	}
+	job, ok := gaps.takeChannel(channelID)
+	if !ok {
+		return ChannelRecovery{}, nil
+	}
+	gap := job.gap
+	m.channelRecoveryMu.Lock()
+	defer m.channelRecoveryMu.Unlock()
+	fetched, reached, before, err := m.recoverChannelGap(ctx, job)
+	rec := ChannelRecovery{
+		Ran:       true,
+		Recovered: fetched,
+		Reached:   reached,
+		PtsBehind: gap.RemotePts - gap.LocalPts,
+	}
+	if err != nil {
+		// The pass did not finish, so the gap goes back in the queue with the
+		// ground it did cover: the next one carries on from there.
+		if before > 0 {
+			job.before = before
+		}
+		gaps.requestChannel(job.gap)
+		log.Printf("uno: reload could not recover channel=%d local_pts=%d remote_pts=%d top=%d fetched=%d: %v",
+			gap.ChannelID, gap.LocalPts, gap.RemotePts, gap.TopMessage, fetched, err)
+		return rec, err
+	}
+	if !reached {
+		// The walk stopped at the budget with ground still to cover, so the gap
+		// goes back in the queue carrying the cursor it stopped at: the next
+		// pass continues from there instead of from the top message.
+		gaps.requestChannel(job.gap)
+		if before > 0 {
+			gaps.keepProgress(job, before)
+		}
+	}
+	log.Printf("uno: reload recovered channel=%d local_pts=%d remote_pts=%d pts_lost=%d top=%d fetched=%d reached=%t",
+		gap.ChannelID, gap.LocalPts, gap.RemotePts, rec.PtsBehind, gap.TopMessage, fetched, reached)
+	return rec, nil
+}
+
+// channelIDFromPeerKey reads the channel id out of a peer key, which is the
+// only form the page and the store pass around.
+func channelIDFromPeerKey(peerKey string) (int64, bool) {
+	rest, ok := strings.CutPrefix(peerKey, "channel:")
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
 }

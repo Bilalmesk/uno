@@ -93,6 +93,27 @@ func (g *gapRecovery) requestChannel(gap updates.ChannelGap) {
 	}
 }
 
+// pendingChannel is the queued job for one channel, if there is one.
+func (g *gapRecovery) pendingChannel(channelID int64) (channelGapJob, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	job, ok := g.channels[channelID]
+	return job, ok
+}
+
+// takeChannel removes and returns the queued job for one channel, so a reload
+// the reader asked for runs that gap now instead of waiting for the next pass,
+// and the pass cannot run it at the same time.
+func (g *gapRecovery) takeChannel(channelID int64) (channelGapJob, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	job, ok := g.channels[channelID]
+	if ok {
+		delete(g.channels, channelID)
+	}
+	return job, ok
+}
+
 // channelSnapshot is the gaps this pass should recover, in a stable order.
 // Taking a copy rather than clearing the map means a pass that fails keeps them
 // queued for the next one.

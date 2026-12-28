@@ -215,7 +215,11 @@ try {
     Write-Error 'the keys would go to another window, so nothing below would mean anything'
     exit 1
   }
-  $before = (Get-TopWindows | Where-Object { $_.Class -eq '#32770' }).Count
+  # By handle, not by count: the runner already has a dialog-class window of
+  # its own, so a count that starts at one can hide a second one appearing.
+  # Whatever is there now is named, so a reader can see it is not ours.
+  $beforeDialogs = @(Get-TopWindows | Where-Object { $_.Class -eq '#32770' })
+  foreach ($d in $beforeDialogs) { Write-Host "note  a dialog-class window is already open before any key: handle=$($d.Handle) title='$($d.Title)'" }
 
   function Seen([string]$combo) {
     # How many times the page itself saw that combination. This is the
@@ -250,7 +254,8 @@ try {
   $seen = Seen 'ctrl+p'
   Check 'Ctrl+P reaches the app' ($seen -ge 1) "page keydowns=$seen"
   $dialogs = @(Get-TopWindows | Where-Object { $_.Class -eq '#32770' })
-  Check 'Ctrl+P does not open the engine print dialog' ($dialogs.Count -le $before) "dialogs=$($dialogs.Count) before=$before"
+  $new = @($dialogs | Where-Object { $h = $_.Handle; -not ($beforeDialogs | Where-Object { $_.Handle -eq $h }) })
+  Check 'Ctrl+P does not open the engine print dialog' ($new.Count -eq 0) "new dialogs=$($new.Count) all=$($dialogs.Count) before=$($beforeDialogs.Count)"
 
   # ---- right-click -------------------------------------------------------
   $rect = New-Object UnoKey.Native+RECT

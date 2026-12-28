@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 
-	"github.com/gotd/td/telegram/updates"
 	"github.com/gotd/td/tg"
 )
 

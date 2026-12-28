@@ -77,10 +77,11 @@ func (g *gapRecovery) requestChannel(gap updates.ChannelGap) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pending |= gapChannel
-	// A gap for the same range keeps the walk's progress; a newer one starts
-	// from its own top message, because the range it covers is not the same.
+	// A gap with the same top message covers the same messages, whatever its
+	// pts says, so the walk's progress still means what it meant. A gap whose
+	// top has moved is a different range and starts from its own top.
 	if job, ok := g.channels[gap.ChannelID]; ok &&
-		job.gap.RemotePts == gap.RemotePts && job.gap.TopMessage == gap.TopMessage {
+		job.gap.TopMessage == gap.TopMessage {
 		job.gap = gap
 		g.channels[gap.ChannelID] = job
 	} else {
@@ -122,7 +123,7 @@ func (g *gapRecovery) clearChannel(job channelGapJob) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	current, ok := g.channels[job.gap.ChannelID]
-	if !ok || current.gap.RemotePts != job.gap.RemotePts || current.gap.TopMessage != job.gap.TopMessage {
+	if !ok || current.gap.TopMessage != job.gap.TopMessage {
 		return
 	}
 	delete(g.channels, job.gap.ChannelID)
@@ -133,7 +134,7 @@ func (g *gapRecovery) keepProgress(job channelGapJob, before int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	current, ok := g.channels[job.gap.ChannelID]
-	if !ok || current.gap.RemotePts != job.gap.RemotePts || current.gap.TopMessage != job.gap.TopMessage {
+	if !ok || current.gap.TopMessage != job.gap.TopMessage {
 		return
 	}
 	current.before = before

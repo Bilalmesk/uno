@@ -88,8 +88,9 @@ func TestChannelGapStopsAtTheBudgetAndResumes(t *testing.T) {
 	if fetched != channelGapBudget {
 		t.Fatalf("fetched %d messages, want the %d budget", fetched, channelGapBudget)
 	}
-	if resume != 100000-channelGapBudget {
-		t.Fatalf("resume cursor %d, want %d", resume, 100000-channelGapBudget)
+	if resume != 100001-channelGapBudget {
+		t.Fatalf("resume cursor %d, want %d: ten pages from 100001 cover 100000 down to 99001",
+			resume, 100001-channelGapBudget)
 	}
 
 	// The next pass carries the cursor and continues below it.
@@ -141,13 +142,23 @@ func TestChannelGapsAreKeptPerChannelAndCoalesced(t *testing.T) {
 	}
 
 	// A gap that arrives for the same range while a walk is under way keeps the
-	// progress that walk made; a newer gap for the channel starts fresh.
+	// progress that walk made, even when its pts moved: the top message is what
+	// decides the range, and a later pts with the same top carries no new
+	// messages above it.
 	first := pending[0]
 	gaps.keepProgress(first, 400)
 	gaps.requestChannel(updates.ChannelGap{ChannelID: 5, LocalPts: 7, RemotePts: 9, TopMessage: 30})
 	kept := gaps.channelSnapshot()
 	if kept[0].before != 400 {
 		t.Fatalf("progress reset to %d by a duplicate gap for the same range, want 400", kept[0].before)
+	}
+
+	// A gap whose top has moved is a different range: the walk starts from the
+	// new top rather than from a cursor that would skip the messages above it.
+	gaps.requestChannel(updates.ChannelGap{ChannelID: 5, LocalPts: 9, RemotePts: 12, TopMessage: 44})
+	moved := gaps.channelSnapshot()
+	if moved[0].before != 0 {
+		t.Fatalf("a gap with a new top kept the old cursor %d, want a walk from the new top", moved[0].before)
 	}
 
 	// Clearing is per channel and only for a finished walk: the other channel's

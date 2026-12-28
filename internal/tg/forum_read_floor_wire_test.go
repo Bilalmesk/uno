@@ -46,7 +46,7 @@ func TestTopicReadFloorWireContract(t *testing.T) {
 		{"short stale count only", true, 0, 3, false},
 		{"short zero fields", true, 0, 0, false},
 		{"malformed negative floor", false, -1, 3, false},
-		{"maximum signed wire floor", false, 1<<31-1, 0, true},
+		{"maximum signed wire floor", false, 1<<31 - 1, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := forumManager(t)

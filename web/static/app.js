@@ -12017,8 +12017,24 @@ const MESSAGE_PAGE = 50;
 // The floor alone cannot mark an outgoing-only tail as unread. Use a scoped
 // positive badge or an actual incoming row beyond the confirmed cursor. This
 // is computed once per window, not once per row or per dialog.
+// A topic's read floor is Telegram's own: the topic object carries the id this
+// account has read it to, so the line is drawn from a marker rather than from a
+// count. Zero means the list did not say - a topic view then draws no line,
+// because a divider on the wrong message is worse than none.
+function topicFloor() {
+  if (state.topicPeer !== state.active || state.topic <= 0) return 0;
+  const list = state.topicList?.peer === state.active ? state.topicList.list : null;
+  const row = Array.isArray(list) ? list.find((topic) => topic?.id === state.topic) : null;
+  const floor = Number(row?.read_inbox);
+  return Number.isSafeInteger(floor) && floor > 0 ? floor : 0;
+}
+
 function hasUnreadBoundary() {
-  if (!state.readInboxKnown || !state.active) return false;
+  if (!state.active) return false;
+  // A topic's line comes from the topic's own floor, which the chat's marker
+  // cannot answer for: a read done in another topic says nothing about this one.
+  if (state.topicPeer === state.active && state.topic > 0) return topicFloor() > 0;
+  if (!state.readInboxKnown) return false;
   const dialog = state.dialogs.find(d => d.peer.key === state.active)?.dialog;
   if ((dialog?.unread || 0) > 0) return true;
   // History is chronological, with local placeholders at the end. Scan only
@@ -12034,7 +12050,10 @@ function hasUnreadBoundary() {
 }
 
 function newMsgCtx() {
-  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false, unreadEligible: hasUnreadBoundary() };
+  // Asked once per pass, not once per message: the floor is a lookup in the
+  // topic list and the pass draws every row.
+  return { lastDay: '', lastSender: '', lastTs: 0, unreadMarked: false,
+    unreadEligible: hasUnreadBoundary(), topicFloor: topicFloor() };
 }
 
 // The divider belongs to the first message past the read floor, whichever way
@@ -12042,12 +12061,17 @@ function newMsgCtx() {
 // divider below messages that were already read. Saved Messages has no unread
 // side at all, so it never gets one.
 function unreadBoundary(m, ctx) {
-  if (!ctx.unreadEligible || m.peer_key !== state.active || telegramCursor(m.msg_id) <= state.readInbox) return false;
-  // A topic view has no read floor of its own: the marker this would use is the
-  // forum's, so a divider drawn from it points at a message that is not this
-  // topic's first unread. The topic's count stays in the bar; the line waits for
-  // the floor.
-  if (state.topicPeer === m.peer_key && state.topic > 0) return false;
+  if (!ctx.unreadEligible || m.peer_key !== state.active) return false;
+  // A topic view uses the topic's own floor, not the forum's: the chat's marker
+  // covers the whole forum, so it would put the line on a message this topic
+  // never called unread, or hide it behind a read done in another topic.
+  if (state.topicPeer === m.peer_key && state.topic > 0) {
+    const floor = ctx.topicFloor;
+    if (!floor) return false;
+    return telegramCursor(m.msg_id) > floor &&
+      !(peerOf(m.peer_key)?.self === true || m.peer_key === savedMessagesKey());
+  }
+  if (telegramCursor(m.msg_id) <= state.readInbox) return false;
   // Saved Messages is the account's own chat and has no unread side, and it is
   // recognised the same way the rest of the page recognises it: the self flag
   // or the account's own key, because a row for it can arrive without the flag.

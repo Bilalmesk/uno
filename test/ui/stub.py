@@ -1396,7 +1396,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # the behaviour this fixture exists to exercise.
                 return self._json({"topics": [
                     {"id": 1, "title": "General", "top": 472, "unread": 2},
-                    {"id": 7, "title": "Off topic", "closed": True, "top": 471},
+                    {"id": 7, "title": "Off topic", "closed": True, "top": 471, "read_inbox": 470},
                 ], "total": 2, "complete": True})
             return self._json_error(409, "This chat is not a forum.")
         if p == '/api/reply-source':

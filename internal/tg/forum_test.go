@@ -443,3 +443,36 @@ func TestTopicsCoherentWalkRemainsBounded(t *testing.T) {
 		t.Fatalf("unbounded or falsely complete: %+v calls=%d err=%v", list, len(api.calls), err)
 	}
 }
+
+// The read floor a topic is drawn against is Telegram's own statement on the
+// topic object. Without it the page falls back to the forum's marker, which is
+// a different chat's read position and puts the line on a message this topic
+// never called unread.
+func TestTopicsCarryTheTopicsOwnReadFloor(t *testing.T) {
+	m := forumManager(t)
+	rows := []*wire.ForumTopic{
+		topicRow(11, 20, "Announcements", 3),
+		topicRow(12, 20, "Off topic", 0),
+	}
+	rows[0].ReadInboxMaxID = 105
+	api := &fakeTopicRPC{pages: []*wire.MessagesForumTopics{{
+		Count:    2,
+		Topics:   []wire.ForumTopicClass{rows[0], rows[1]},
+		Messages: witness(rows...),
+	}}}
+	list, err := m.topics(context.Background(), api, live(), "channel:20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Topics) != 2 {
+		t.Fatalf("list = %+v, want two topics", list)
+	}
+	if list.Topics[0].ReadInbox != 105 {
+		t.Fatalf("read floor = %d, want the 105 Telegram stated", list.Topics[0].ReadInbox)
+	}
+	// A topic Telegram said nothing about keeps zero, which the page reads as
+	// "no line" rather than as "read to the start".
+	if list.Topics[1].ReadInbox != 0 {
+		t.Fatalf("silent topic read floor = %d, want 0", list.Topics[1].ReadInbox)
+	}
+}

@@ -154,6 +154,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // topic the fixture has.
   check('All topics and the named topics are offered', menuAfter.length === 2, JSON.stringify(menuAfter));
 
+  // A topic's line comes from the topic's own floor, which Telegram states on
+  // the topic object: the fixture says Off topic is read to 470, so the line
+  // belongs above 471 and not above 470.
+  const divider = await page.evaluate(async () => {
+    document.querySelector('#topic-bar-open').click();
+    await new Promise(r => setTimeout(r, 250));
+    const items = [...document.querySelectorAll('#topic-menu [role="menuitemradio"]')];
+    const target = items.find(el => !el.textContent.trim().startsWith('All')) || items[items.length - 1];
+    target.click();
+    for (let i = 0; i < 40 && !document.querySelector('#messages .msg'); i++) {
+      await new Promise(r => setTimeout(r, 100));
+    }
+    await new Promise(r => setTimeout(r, 400));
+    const rows = [...document.querySelectorAll('#messages > *')];
+    const at = rows.findIndex(el => el.classList.contains('divider') && el.classList.contains('unread'));
+    const after = at >= 0 ? rows.slice(at + 1).find(el => el.classList.contains('msg')) : null;
+    return {
+      chosen: document.querySelector('#topic-bar-name')?.textContent.trim() || '',
+      lines: rows.filter(el => el.classList.contains('divider') && el.classList.contains('unread')).length,
+      next: after ? after.dataset.id : '',
+    };
+  });
+  check('a topic draws its unread line from the topic floor, not the chat marker',
+    divider.lines === 1 && divider.next === '471', JSON.stringify(divider));
+
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : '  -> ' + r.detail}`);
   if (errors.length) { console.error('page errors:', errors); process.exitCode = 1; }

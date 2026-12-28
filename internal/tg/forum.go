@@ -41,6 +41,13 @@ type Topic struct {
 	// TopMessage is the newest message in the topic, which is what opening the
 	// topic lands near.
 	TopMessage int `json:"top,omitempty"`
+	// ReadInbox is the id this account has read this topic to, as Telegram
+	// states it on the topic itself. It is the only read floor a topic has: the
+	// chat's marker belongs to the whole forum, so a divider drawn from that
+	// points at a message this topic never called unread. Zero means Telegram
+	// did not say, and a view with no floor draws no line rather than a guessed
+	// one.
+	ReadInbox int `json:"read_inbox,omitempty"`
 }
 
 // TopicList is a forum's topics, as far as this call could read them.
@@ -231,6 +238,7 @@ func topicRows(result *tg.MessagesForumTopics, key string, seen, deleted map[int
 			Pinned:     row.Pinned,
 			Unread:     row.UnreadCount,
 			TopMessage: row.TopMessage,
+			ReadInbox:  row.ReadInboxMaxID,
 		})
 	}
 	if last == nil || last.TopMessage <= 0 {

@@ -346,7 +346,7 @@ func (s *MediaStream) spawnLocked(from, to int) {
 // finishRunLocked takes one run out of the books and frees the parts only it
 // was fetching. It matches the run by its own identity, never by its range.
 func (s *MediaStream) finishRunLocked(id int, begin, finish int64) {
-	kept := s.runs[:0]
+	kept := make([]streamRun, 0, len(s.runs))
 	for _, run := range s.runs {
 		if run.id == id {
 			continue
@@ -375,7 +375,11 @@ func (s *MediaStream) coveredLocked(part int) bool {
 // background pass always has a waiter - it is the loop that started it - so
 // this only ever stops the fetch a seek left behind.
 func (s *MediaStream) sweepOrphansLocked() {
-	kept := s.runs[:0]
+	// The orphans are collected first and cancelled afterwards: cancelling one
+	// inside the walk rewrites the slice the walk is reading, and the run after
+	// it is then dropped from the books or listed twice.
+	var orphans []streamRun
+	kept := make([]streamRun, 0, len(s.runs))
 	for _, run := range s.runs {
 		orphan := true
 		for i := run.from; i < run.to && i < len(s.waiting); i++ {
@@ -385,13 +389,16 @@ func (s *MediaStream) sweepOrphansLocked() {
 			}
 		}
 		if orphan {
-			run.cancel()
-			s.finishRunLocked(run.id, int64(run.from)*streamPart, int64(run.to)*streamPart)
+			orphans = append(orphans, run)
 			continue
 		}
 		kept = append(kept, run)
 	}
 	s.runs = kept
+	for _, run := range orphans {
+		run.cancel()
+		s.finishRunLocked(run.id, int64(run.from)*streamPart, int64(run.to)*streamPart)
+	}
 }
 
 // fetch downloads [begin, finish) into the file. begin is on a part boundary.

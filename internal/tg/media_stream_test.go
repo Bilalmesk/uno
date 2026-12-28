@@ -261,3 +261,84 @@ func TestACleanupDoesNotRemoveANewerRunForTheSameRange(t *testing.T) {
 		t.Fatal("the newer run's part was freed by the older run's cleanup")
 	}
 }
+
+// Three runs with one orphaned, and the survivor either side of it must both
+// still be in the books, once each. The shape that fails is a leading orphan:
+// the old sweep cancelled inside the walk that reuses the same array, and the
+// books came out [3 3] - the middle run dropped and the last one listed twice.
+// That run can then never be swept again, which is the thing this change is
+// for. Reproduced outside the package before the fix.
+func TestSweepingKeepsEveryRunThatSomebodyWaitsOn(t *testing.T) {
+	for _, lead := range []bool{true, false} {
+		name := "leading orphan"
+		if !lead {
+			name = "middle orphan"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newTestStream(t, 6*streamPart)
+			cancelled := make([]bool, 3)
+			cancels := make([]context.CancelFunc, 3)
+			for i := 0; i < 3; i++ {
+				index := i
+				ctx, cancel := context.WithCancel(s.ctx)
+				cancels[i] = cancel
+				go func() {
+					<-ctx.Done()
+					s.mu.Lock()
+					cancelled[index] = true
+					s.mu.Unlock()
+				}()
+			}
+			defer func() {
+				for _, cancel := range cancels {
+					cancel()
+				}
+			}()
+			runs := []streamRun{
+				{id: 1, from: 0, to: 1, cancel: cancels[0]},
+				{id: 2, from: 2, to: 3, cancel: cancels[1]},
+				{id: 3, from: 4, to: 5, cancel: cancels[2]},
+			}
+			orphan := 0
+			if !lead {
+				orphan = 1
+			}
+			s.mu.Lock()
+			s.runs = runs
+			for i, run := range runs {
+				if i == orphan {
+					continue
+				}
+				s.waiting[run.from] = 1
+			}
+			s.sweepOrphansLocked()
+			ids := make([]int, 0, len(s.runs))
+			for _, run := range s.runs {
+				ids = append(ids, run.id)
+			}
+			s.mu.Unlock()
+			want := []int{2, 3}
+			if lead {
+				want = []int{2, 3}
+			} else {
+				want = []int{1, 3}
+			}
+			if len(ids) != len(want) || ids[0] != want[0] || ids[1] != want[1] {
+				t.Fatalf("runs after the sweep are %v, want %v", ids, want)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				s.mu.Lock()
+				gone := cancelled[orphan]
+				s.mu.Unlock()
+				if gone {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the orphaned run was never cancelled")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}

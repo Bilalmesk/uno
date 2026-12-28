@@ -176,12 +176,15 @@ const second = 'b'.repeat(32);
         // lost message, so a person is told when it is not write-ahead logging -
         // and is told nothing when it is.
         await page.evaluate(() => { window.supportFixture.callMode = 'normal'; window.supportFixture.journal = 'rollback'; });
+        // The warning is the page's own sentence, so it is asserted in the
+        // language the page is running in rather than in English always.
+        const journalWarning = lang === 'en' ? /not in write-ahead mode/ : /السجل المسبق/;
         const rolledBack = await capture(3, empty);
-        assert.match(rolledBack, /not in write-ahead mode/, 'a rollback-journal database was not reported to the person');
+        assert.match(rolledBack, journalWarning, 'a rollback-journal database was not reported to the person');
         assert.match(rolledBack, /"journal": "rollback"/, 'the journal mode did not travel in the report');
         await page.evaluate(() => { window.supportFixture.journal = 'wal'; });
         const healthy = await capture(3, rolledBack);
-        assert.equal(healthy.includes('write-ahead'), false, 'a healthy database still warned about its journal');
+        assert.equal(journalWarning.test(healthy), false, 'a healthy database still warned about its journal');
         assert.match(healthy, /"journal": "wal"/, 'the journal mode did not travel in the report');
         await page.evaluate(() => { window.supportFixture.callMode = 'normal'; });
         // Those captures copied their own reports; the rest of this harness

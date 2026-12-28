@@ -1,0 +1,95 @@
+name: Dot33 owned relay expiry observation (immediate RED retained)
+on:
+  push:
+    branches: ['dot33/proof-owned-relay-expiry-20261228']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [lost]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify exact product tree
+        run: |
+          set -euo pipefail
+          idx="$(mktemp)"
+          rm "$idx"
+          GIT_INDEX_FILE="$idx" git read-tree HEAD
+          GIT_INDEX_FILE="$idx" git update-index --force-remove .github/workflows/dot33-relay-cancel-diagnostic.yml test/proof/cancel-dedicated-connection.go.txt test/proof/cancel-dedicated-worker.go.txt test/proof/cancel-dedicated-held.go.txt test/proof/cancel-dedicated-lost.go.txt
+          test "$(GIT_INDEX_FILE="$idx" git write-tree)" = '1435cab8df74a77c2b597b72c38fe70b8393f59c'
+          rm "$idx"
+          git rev-parse HEAD HEAD^{tree}
+      - name: Fetch pinned dependencies only
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          go mod download
+          go mod verify
+      - name: Run exact bounded cancellation case three times inside closed namespaces
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'sudo rm -rf "$tmp"' EXIT
+          printf 'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n' > "$tmp/resolv.conf"
+          mode='${{ matrix.mode }}'
+          if [ "$mode" != full ]; then
+            cp test/proof/cancel-dedicated-connection.go.txt internal/remote/calls/connection.go
+            cp test/proof/cancel-dedicated-worker.go.txt internal/tg/outgoing_call.go
+            cp "test/proof/cancel-dedicated-$mode.go.txt" internal/tg/outgoing_stun_network_test.go
+            gofmt -w internal/remote/calls/connection.go internal/tg/outgoing_call.go internal/tg/outgoing_stun_network_test.go
+          fi
+          sudo timeout 1200s unshare --net --mount --propagation private bash -euc '
+            set -o pipefail
+            export PATH="$1" HOME="$2" GOMODCACHE="$3" GOCACHE="$4"
+            export GOPROXY=off GOSUMDB=off GOFLAGS="" GOTOOLCHAIN=local GOWORK=off
+            ip link set lo up
+            ip link add outercall0 type dummy
+            ip addr add 192.0.2.20/24 dev outercall0
+            ip link set outercall0 up
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            test "$(ip -o link show | wc -l)" -eq 2
+            mount --bind "$5/resolv.conf" /etc/resolv.conf
+            echo "OUTER PROOF: isolated namespace, two owned interfaces, no default routes; dependency network disabled"
+            if [ "$6" = full ]; then
+              bash test/calls/prove-product-stun.sh
+              exit $?
+            fi
+            go test -c -o "$5/uno-tg.test" ./internal/tg
+            failed=0
+            for repeat in 1 2 3; do
+              echo "CANCEL_DIAG repetition $repeat"
+              if sudo timeout 120s unshare --net --mount --propagation private bash -euc '\''
+                set -o pipefail
+                ip link set lo up
+                ip link add calltest0 type dummy
+                ip addr add 192.0.2.10/24 dev calltest0
+                ip link set calltest0 up
+                test -z "$(ip -4 route show default)"
+                test -z "$(ip -6 route show default)"
+                test "$(ip -o link show | wc -l)" -eq 2
+                mount --bind "$1/resolv.conf" /etc/resolv.conf
+                echo "PROOF: isolated namespace, two owned interfaces, no default routes"
+                UNO_ISOLATED_CALL_TEST=1 GODEBUG=netdns=go "$1/uno-tg.test" -test.v -test.run "^TestOutgoingRelayCancellation$" -test.timeout=75s -test.count=1
+              '\'' -- "$5" > "$5/run-$repeat.log" 2>&1; then
+                cat "$5/run-$repeat.log"
+                if ! grep -q "^--- PASS: TestOutgoingRelayCancellation " "$5/run-$repeat.log"; then failed=1; fi
+              else
+                cat "$5/run-$repeat.log"
+                failed=1
+              fi
+            done
+            exit "$failed"
+          ' -- "$PATH" "$HOME" "$(go env GOMODCACHE)" "$(go env GOCACHE)" "$tmp" "$mode"

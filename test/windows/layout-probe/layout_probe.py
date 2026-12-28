@@ -291,6 +291,19 @@ def run(app,out,lang,results):
         try:
             keyboard(cdp,"F10","F10",121,8)
             v.await_(lambda:cdp.js("!document.querySelector('#folder-menu').hidden"),"top context menu failed")
+            # Ordinary rendered-menu interaction is a separate receipt from the
+            # immediate pre-render input failure. Allow two actual frames and
+            # require the visible rect to equal the final inline placement,
+            # not a fixed sleep or a retry of the click.
+            ready=cdp.call("Runtime.evaluate",expression="""(async()=>{
+              const m=document.querySelector('#folder-menu'),target=folderMenuTarget?.chip;
+              await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+              const r=m.getBoundingClientRect(),c=getComputedStyle(m);
+              return {inline:[parseFloat(m.style.left),parseFloat(m.style.top)],computed:[parseFloat(c.left),parseFloat(c.top)],rect:[r.x,r.y],same:target===folderMenuTarget?.chip,hidden:m.hidden};
+            })()""",awaitPromise=True,returnByValue=True)["result"]["value"]
+            v.require(ready["same"] and not ready["hidden"] and all(abs(i-c)<.1 and abs(i-r)<.1 for i,c,r in zip(ready["inline"],ready["computed"],ready["rect"])),"rendered menu placement does not equal inline target")
+            print("DPI ordinary rendered menu",lang,width,theme,json.dumps(ready),flush=True)
+            screenshot(cdp,out/f"{lang}-{width}-{theme}-context-rendered.png")
             # Instrument one real pointer action; before/after snapshots use
             # CSS coordinates, exactly the coordinate space of CDP Input.
             point=cdp.js("""(() => {

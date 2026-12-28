@@ -190,14 +190,17 @@ const second = 'b'.repeat(32);
         // Modes that are not a rollback journal carry no sentence, and neither
         // does a core too old to send the field: the page must not describe a
         // device it has not measured.
+        let previous = healthy;
         for (const mode of ['off', 'unknown']) {
           await page.evaluate(mode => { window.supportFixture.journal = mode; }, mode);
-          const quiet = await capture(3, healthy);
-          assert.equal(journalWarning.test(quiet), false, `journal ${mode} drew the rollback warning`);
-          assert.match(quiet, new RegExp(`"journal": "${mode}"`), `journal ${mode} did not travel in the report`);
+          // Each capture asserts the clipboard still holds the report the last
+          // one copied, so the chain has to carry forward rather than reset.
+          previous = await capture(3, previous);
+          assert.equal(journalWarning.test(previous), false, `journal ${mode} drew the rollback warning`);
+          assert.match(previous, new RegExp(`"journal": "${mode}"`), `journal ${mode} did not travel in the report`);
         }
         await page.evaluate(() => { delete window.supportFixture.journal; });
-        const absent = await capture(3, healthy);
+        const absent = await capture(3, previous);
         assert.equal(journalWarning.test(absent), false, 'a report with no journal field drew the rollback warning');
         assert.match(absent, /"journal": "unknown"/, 'a missing journal field did not read as unknown');
         await page.evaluate(() => { window.supportFixture.callMode = 'normal'; });

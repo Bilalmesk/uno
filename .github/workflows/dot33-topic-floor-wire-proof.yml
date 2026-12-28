@@ -1,0 +1,22 @@
+name: Dot33 topic floor wire contract proof (synthetic)
+on:
+  push:
+    branches: ['dot33/proof-forum-topic-floor-wire-20261228']
+permissions:
+  contents: read
+jobs:
+  wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          set -euo pipefail
+          gofmt -d internal/tg/forum_read_floor_wire_test.go
+          go test -race -v ./internal/tg -run '^TestTopicReadFloorWire'
+          git diff --exit-code

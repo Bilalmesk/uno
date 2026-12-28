@@ -243,6 +243,7 @@ run node test/ui/folder-context-menu.js http://127.0.0.1:8901/
 run node test/ui/folder-position.js http://127.0.0.1:8901/
 run node test/ui/dialog-edits.js http://127.0.0.1:8901/
 run node test/ui/bot-intro.js http://127.0.0.1:8901/
+run node test/ui/bot-commands.js http://127.0.0.1:8901/
 # Every marker on the message list and its rows must match what is on screen: the
 # check that makes the class-driven markers a guarantee rather than a convention.
 run node test/ui/message-markers.js http://127.0.0.1:8901/

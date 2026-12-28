@@ -1,0 +1,81 @@
+name: Dot33 exact integrated bot menu and unread proof
+on:
+  push:
+    branches: ['dot33/proof-849-integrated-20261228']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Exact integrated tree, scoped Go race
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '93b0c43a18fd1715b3b5235e0696ab8487e6a9b8'
+          test "$(git rev-parse HEAD:internal/store/read_clear_test.go)" = 'd0dc48d6f5ac338a1a6d40179c689f9a6788a3b2'
+          index=$(mktemp); rm -f "$index"
+          GIT_INDEX_FILE="$index" git read-tree HEAD
+          GIT_INDEX_FILE="$index" git update-index --force-remove '.github/workflows/dot33-849-integrated-proof.yml'
+          actual=$(GIT_INDEX_FILE="$index" git write-tree)
+          rm -f "$index"
+          echo "Integrated product tree: $actual"
+          test "$actual" = '49635545ca99b8e6423c202c4b87e607defc6802'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-849-integrated-proof.yml' 'internal/server/bot_commands.go' 'internal/server/bot_commands_test.go' 'internal/server/server.go' 'internal/tg/bot_commands.go' 'internal/tg/bot_commands_test.go' 'test/ui/audio-player.js' 'test/ui/bot-commands.js' 'test/ui/run-all.sh' 'test/ui/waiting-contrast.js' 'web/static/app.css' 'web/static/app.js' 'web/static/index.html' | sort)
+          test -z "$(gofmt -l internal/tg/bot_commands.go internal/tg/bot_commands_test.go internal/server/bot_commands.go internal/server/bot_commands_test.go internal/server/server.go internal/store/read_clear_test.go)"
+          go test -race -v ./internal/tg ./internal/server ./internal/store -run '^(TestDot33BotCommands|TestReadingABusyChatClearsTheCountAndItStaysClear|TestAReadRepairsACursorLeftPastTheBoundAndClearsTheCount|TestBotIntro|Test.*Topic)'
+          git diff --exit-code
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact integrated browser controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '93b0c43a18fd1715b3b5235e0696ab8487e6a9b8'
+          test "$(git rev-parse HEAD:internal/store/read_clear_test.go)" = 'd0dc48d6f5ac338a1a6d40179c689f9a6788a3b2'
+          index=$(mktemp); rm -f "$index"
+          GIT_INDEX_FILE="$index" git read-tree HEAD
+          GIT_INDEX_FILE="$index" git update-index --force-remove '.github/workflows/dot33-849-integrated-proof.yml'
+          actual=$(GIT_INDEX_FILE="$index" git write-tree)
+          rm -f "$index"
+          echo "Integrated product tree: $actual"
+          test "$actual" = '49635545ca99b8e6423c202c4b87e607defc6802'
+          git diff --name-only HEAD^ HEAD | sort | diff - <(printf '%s\n' '.github/workflows/dot33-849-integrated-proof.yml' 'internal/server/bot_commands.go' 'internal/server/bot_commands_test.go' 'internal/server/server.go' 'internal/tg/bot_commands.go' 'internal/tg/bot_commands_test.go' 'test/ui/audio-player.js' 'test/ui/bot-commands.js' 'test/ui/run-all.sh' 'test/ui/waiting-contrast.js' 'web/static/app.css' 'web/static/app.js' 'web/static/index.html' | sort)
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check web/static/app.js
+          fixture=$(mktemp -d)
+          pid=
+          trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi; tail -n 30 "$fixture/log" 2>/dev/null || true; rm -rf "$fixture"' EXIT
+          start_fixture() {
+            rm -f "$fixture/ready"
+            UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py "$1" "$2" >"$fixture/log" 2>&1 &
+            pid=$!
+            for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+            test -f "$fixture/ready"
+          }
+          stop_fixture() { kill "$pid"; wait "$pid" || true; pid=; }
+          start_fixture 8907 app
+          node test/ui/bot-commands.js http://127.0.0.1:8907/
+          node test/ui/bot-intro.js http://127.0.0.1:8907/
+          node test/ui/waiting-contrast.js http://127.0.0.1:8907/#peer=user:1
+          node test/ui/audio-player.js
+          stop_fixture
+          start_fixture 8971 app-forum
+          node test/ui/topic-bar.js http://127.0.0.1:8971/#peer=channel:901
+          stop_fixture
+          git diff --exit-code

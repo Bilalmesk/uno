@@ -231,7 +231,12 @@ const menuState = (page) => page.evaluate(() => {
         const menu = document.querySelector('#message-menu');
         return { hidden: menu ? menu.hidden : null, row: !!document.querySelector('.msg[data-id="601"]') };
       });
-      check('the menu closes when its message is deleted', gone.hidden === true, JSON.stringify(gone));
+      // Named for what it actually covers: the delete action closes the menu it
+      // was used from, which it does on main too. It does NOT exercise the
+      // message-vanishing path - with the observer's close disabled this stays
+      // green - so the case above, driven by the stream, is the one that covers
+      // a message going away underneath an open menu.
+      check('the delete action closes the menu it was used from', gone.hidden === true, JSON.stringify(gone));
     }
 
     check('no page errors', errors.length === 0, errors.join(' | '));

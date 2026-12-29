@@ -80,8 +80,44 @@ def assert_order(app, mutant):
     print("W07 "+("Mutant" if mutant else "Normal")+"PolicyBeforeFirstPage "+str(int(policy[0]<first[0])),flush=True)
     print("W07 "+("Mutant" if mutant else "Normal")+"PolicyAndPageBeforeInput 1",flush=True)
 
+def selection_in_shipped_engine(app,results):
+    # The one question a Chrome harness cannot answer. In Chrome a dialog in the
+    # top layer computes user-select: text even when the window sets none, which
+    # is why the release notes could not be proved broken there; Uno ships
+    # WebView2, so the same two surfaces are read here, in the engine a person
+    # actually has. Closed first, then open, because the open state is the one
+    # somebody copies from and the top-layer override is what is in question.
+    read=app.cdp.js("""(() => {
+      const notes=document.querySelector('#update-details-notes');
+      const notesDialog=document.querySelector('#update-details');
+      const caption=document.querySelector('#story-viewer-caption-text');
+      const storyDialog=document.querySelector('#story-viewer');
+      if(!notes||!notesDialog||!caption||!storyDialog) return null;
+      const state=(el)=>getComputedStyle(el).userSelect;
+      const closed=state(notes);
+      const storyClosed=state(caption);
+      if(!notesDialog.open) notesDialog.showModal();
+      const open=state(notes);
+      if(notesDialog.open) notesDialog.close();
+      if(!storyDialog.open) storyDialog.showModal();
+      const storyOpen=state(caption);
+      if(storyDialog.open) storyDialog.close();
+      return {closed,open,storyClosed,storyOpen};
+    })()""")
+    require(read is not None,"the release notes or the story caption is missing from the page")
+    results["notes_closed"]=read.get("closed")
+    results["notes_open"]=read.get("open")
+    results["caption_closed"]=read.get("storyClosed")
+    results["caption_open"]=read.get("storyOpen")
+    for name,key in (("ReleaseNotes","notes_open"),("StoryCaption","caption_open")):
+        print("W07 "+name+"Selectable "+str(int(read.get(key)!="none")),flush=True)
+    require(read.get("open")!="none","the release notes are unselectable in WebView2 with their dialog open")
+    require(read.get("storyOpen")!="none","a story caption is unselectable in WebView2 with its dialog open")
+    print("W07 SelectionProbeNotesClosed "+str(read.get("closed"))+" CaptionClosed "+str(read.get("storyClosed")),flush=True)
+
 def normal(app,results):
     assert_order(app,False)
+    selection_in_shipped_engine(app,results)
     for stage in ("First","Reloaded"):
         arm(app)
         dispatch(app,[0x11,0x52]) # actual Ctrl+R; no synthetic JS key

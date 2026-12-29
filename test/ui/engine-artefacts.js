@@ -288,6 +288,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     selection.rules.length === 1 && /^::selection\b/.test(selection.rules[0]), JSON.stringify(selection.rules));
 
   // --- the two surfaces that regressed, copied for real --------------------
+  // Read the two cases below for what they are. They DESCRIBE the property a
+  // person relies on - drag across the text, Ctrl+C, the copy event carries it -
+  // and they pass on the previous head as well, because in Chrome a dialog in
+  // the top layer computes user-select: text even when the window sets none.
+  // What DISCRIMINATES the rule are the three cases above: the two named style
+  // checks and the document walk. A green round trip here is not proof the rule
+  // is right, and a red one is not proof it is wrong; the style cases are the
+  // ones that fail when the rule regresses.
   // A computed style saying "selectable" is not a person copying the text. These
   // are the pair the allowlist broke - the release notes and a story's caption -
   // so each goes through the same pointer-and-Ctrl+C round trip as a message

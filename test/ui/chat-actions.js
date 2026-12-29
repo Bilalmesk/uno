@@ -139,13 +139,18 @@ async function runLanguage(context, width, height, lang) {
     (actions.length > before ? 'request sent without a confirmation' : 'no confirmation appeared') + ' for ' + what);
   // Dismissing a confirmation must send nothing. The count around the click
   // proves it: a request that went out behind the prompt would land here.
+  const answer = async accept => {
+    await page.waitForSelector('#action-confirm[open]', { timeout: 2500 });
+    const text = await page.$eval('#action-confirm-description', el => el.textContent);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'action-confirm-cancel');
+    if (accept) await page.click('#action-confirm-approve');
+    else await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !confirmingAction);
+    return text;
+  };
   const dismissedConfirm = async (needle, click) => {
     const before = actions.length;
-    const seen = new Promise(resolve => page.once('dialog', async d => {
-      const text = d.message();
-      await d.dismiss();
-      resolve(text);
-    }));
+    const seen = answer(false);
     await click();
     let text;
     try {
@@ -160,11 +165,7 @@ async function runLanguage(context, width, height, lang) {
   };
   const acceptedConfirm = async (needle, click) => {
     const before = actions.length;
-    const seen = new Promise(resolve => page.once('dialog', async d => {
-      const text = d.message();
-      await d.accept();
-      resolve(text);
-    }));
+    const seen = answer(true);
     await click();
     let text;
     try {
@@ -210,6 +211,7 @@ async function runLanguage(context, width, height, lang) {
   await page.evaluate(sel => document.querySelector(sel).click(), item('delete'));
   await page.evaluate(() => new Promise(r => setTimeout(r, 250)));
   page.off('dialog', scriptedHandler);
+  assert.equal(await page.$('#action-confirm[open]'), null);
   assert.equal(scriptedDialog, null, 'a scripted click must not reach the delete confirmation');
   assert.equal(actions.length, beforeScripted, 'a scripted click must send no request');
   assert.ok(await page.$(item('delete')), 'the menu stays open after a scripted click');
@@ -252,9 +254,23 @@ async function runLanguage(context, width, height, lang) {
   await hidden();
 
   // Clear history asks first; dismissing sends nothing.
+  const beforeRefresh = actions.length;
+  await open('user:1');
+  await activate('clear_history');
+  await page.waitForSelector('#action-confirm[open]');
+  await page.evaluate(() => {
+    window.previousDialogs = state.dialogs;
+    state.dialogs = state.dialogs.filter(entry => entry.peer.key !== 'user:1');
+    renderDialogs();
+  });
+  await page.click('#action-confirm-approve');
+  await page.waitForFunction(() => !confirmingAction);
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), false);
+  await page.evaluate(() => { state.dialogs = window.previousDialogs; renderDialogs(); });
+  assert.equal(actions.length, beforeRefresh, 'removed target cannot be cleared');
   const beforeMissed = actions.length;
   await open('user:1');
-  const prompt = new Promise(resolve => page.once('dialog', async d => { await d.dismiss(); resolve(d.message()); }));
+  const prompt = answer(false);
   await activate('clear_history');
   let clearQuestion;
   try {
@@ -369,6 +385,61 @@ async function runLanguage(context, width, height, lang) {
   await hidden();
   await page.evaluate(() => { accountView.snapshot = null; });
   assert.equal(actions.length, count, 'stale scope cannot mute');
+
+  // The modal lives outside #app. Session changes must erase the question
+  // synchronously, including when the old account id comes back immediately.
+  await open('user:6');
+  await activate('delete');
+  // The trusted click closes the dialog, but its close event has not run.
+  // Lose and regain the same owner in that window. The click must expire.
+  await page.$eval('#action-confirm-approve', button => {
+    button.addEventListener('click', () => {
+      const previous = state.status;
+      handleEvent('state', { ...previous, self: { ...previous.self, id: 888881 } });
+      handleEvent('state', previous);
+    }, { once: true });
+  });
+  await page.click('#action-confirm-approve');
+  await page.waitForFunction(() => !confirmingAction);
+  assert.equal(actions.length, count, 'owner change invalidates a queued approval');
+  for (const transition of ['owner', 'scope', 'switch', 'session', 'failure']) {
+    await page.waitForSelector(row('user:6'), { visible: true });
+    await open('user:6');
+    await activate('delete');
+    await page.waitForSelector('#action-confirm[open]');
+    assert.match(await page.$eval('#action-confirm-description', el => el.textContent), /Hamza/);
+    const retired = await page.evaluate(change => {
+      const previous = state.status;
+      if (change === 'owner') {
+        handleEvent('state', { ...previous, self: { ...previous.self, id: 888881 } });
+        handleEvent('state', previous);
+      } else if (change === 'scope') {
+        const saved = accountView.snapshot;
+        applyAccountSnapshot({ ...saved, scope: 'a'.repeat(32) });
+        accountView.snapshot = saved;
+      } else if (change === 'switch') {
+        setAccountSwitchBusy(true);
+        setAccountSwitchBusy(false);
+      } else if (change === 'session') {
+        handleEvent('state', { state: 'phone' });
+        handleEvent('state', previous);
+      } else {
+        bootFailed(new Error('fixture core stopped'));
+      }
+      document.querySelector('#action-confirm-approve').click();
+      return [document.querySelector('#action-confirm').open,
+        document.querySelector('#action-confirm-description').textContent];
+    }, transition);
+    assert.deepEqual(retired, [false, ''], transition + ' retires the question immediately');
+    await page.waitForFunction(() => !confirmingAction);
+    assert.equal(actions.length, count, transition + ' cannot send the old action');
+  }
+  await page.goto(base, { waitUntil: 'networkidle2' });
+  await page.waitForSelector(row('user:6'), { visible: true });
+  await open('user:6');
+  await acceptedConfirm(/Hamza/, () => activate('delete'));
+  await page.waitForSelector(row('user:6'), { hidden: true });
+  assert.deepEqual(actions.slice(count), [{ peer: 'user:6', action: 'delete' }]);
   assert.deepEqual(errors, [], `no page errors in ${lang}`);
 }
 

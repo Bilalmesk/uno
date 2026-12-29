@@ -36,7 +36,13 @@ const SECOND = {
   media_json: '{}', text: 'a second message', out: true, reply_to: 0, edit_ts: 0, reactions: '',
 };
 
+const THIRD = {
+  peer_key: 'user:1', msg_id: 603, sender_key: 'user:1', ts: NOW + 120, media_kind: '',
+  media_json: '{}', text: 'a third message', out: true, reply_to: 0, edit_ts: 0, reactions: '',
+};
+
 function serve(behaviour) {
+  const streams = [];
   const json = (res, obj, code = 200) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -53,13 +59,14 @@ function serve(behaviour) {
       return json(res, { dialogs: [{ peer: PEER, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 601, read_outbox: 0, read_inbox: 0, folder: 0, order_ts: CAPTIONED.ts }, last: CAPTIONED }] });
     }
     if (p === '/api/messages') {
-      return json(res, { messages: [CAPTIONED, SECOND], peers: { 'user:1': PEER }, read_outbox: 0, read_inbox: 0 });
+      return json(res, { messages: [CAPTIONED, SECOND, THIRD], peers: { 'user:1': PEER }, read_outbox: 0, read_inbox: 0 });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
     if (p === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(': open\n\n');
+      streams.push(res);
       return;
     }
     if (p === '/api/edit' && req.method === 'POST') {
@@ -86,7 +93,7 @@ function serve(behaviour) {
     res.writeHead(200, { 'Content-Type': type });
     fs.createReadStream(file).pipe(res);
   });
-  return { server, edits };
+  return { server, edits, streams };
 }
 
 
@@ -130,7 +137,7 @@ const menuState = (page) => page.evaluate(() => {
     defaultViewport: { width: 1200, height: 900 },
   });
 
-  const { server } = serve('accept');
+  const { server, streams } = serve('accept');
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const page = await browser.newPage();
   page.setDefaultTimeout(20000);
@@ -189,6 +196,25 @@ const menuState = (page) => page.evaluate(() => {
       return { hidden: menu ? menu.hidden : null, actions: menu ? menu.querySelectorAll('[data-message-menu-action]').length : 0 };
     });
     check('the menu closes when its row leaves the list', dropped.hidden === true, JSON.stringify(dropped));
+
+    // Case: the message is deleted somewhere else and the deletion arrives on
+    // the stream, with the menu open and nothing else touching it. This is the
+    // real path - a message deleted on his phone while the menu sits open on his
+    // PC - and the one a re-anchor could get wrong by holding on to a row that no
+    // longer has a message behind it.
+    await openMenuAtBody(page, 603);
+    const streamed = await page.evaluate(() => ({ before: document.querySelectorAll('#messages .msg[data-id="603"]').length }));
+    streams[0].write('event: delete\ndata: ' + JSON.stringify({ ids: [603], peer_key: 'user:1' }) + '\n\n');
+    await sleep(500);
+    const afterStream = await page.evaluate(() => {
+      const menu = document.querySelector('#message-menu');
+      return {
+        hidden: menu ? menu.hidden : null,
+        row: !!document.querySelector('#messages .msg[data-id="603"]'),
+      };
+    });
+    check('the menu closes when the deletion arrives on the stream',
+      streamed.before === 1 && afterStream.hidden === true, JSON.stringify({ ...streamed, ...afterStream }));
 
     // Case: the message is deleted while its menu is open. That is the one loss
     // that must stay, and it is driven through the app's own delete action.

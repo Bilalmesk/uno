@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -23,7 +23,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "89ae8c97a05ec7cc3c1cc94dabc324c1d1792e3b"
-          git diff --exit-code HEAD^ HEAD -- web/static/app.js test/ui/arabic-strings.js
+          git merge-base --is-ancestor "89ae8c97a05ec7cc3c1cc94dabc324c1d1792e3b" HEAD
+          git cat-file -e a883b93d7152b4ff568dc0f82882b6ab1e6cc5b4^{commit}
+          git diff --exit-code 89ae8c97a05ec7cc3c1cc94dabc324c1d1792e3b HEAD -- web/static/app.js test/ui/arabic-strings.js
       - name: LF and CRLF positives, scope and original guard controls
         run: node test/ui/dot33-vault-crlf-proof.js

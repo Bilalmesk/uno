@@ -124,7 +124,7 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.equal(await text(page, '#vault-channels-sub'), 'The channel list is not available right now.',
         'an unreadable list is named as a state, not as Uno failing at a read');
       const body = await page.$eval('#vault-channels-body', (node) => node.textContent);
-      assert.match(body, /will be read again when it is/);
+      assert.match(body, /Try again in a moment/);
       assert.doesNotMatch(body, /No channels are in your chat list or the Vault index yet\./,
         'a failed read must never be shown as an account with no channels');
       assert.deepEqual(await rows(page), []);
@@ -219,7 +219,7 @@ const waitText = (page, selector, expected) => page.waitForFunction(
     // ---- English: offline is a state, not a failure of ours
     await usePage(browser, 'en', async (page) => {
       await page.evaluateOnNewDocument(() => {
-        Object.defineProperty(navigator, 'onLine', { get: () => false });
+        Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true });
       });
       await page.reload({ waitUntil: 'networkidle2' });
       await page.waitForSelector('.msg');
@@ -234,6 +234,22 @@ const waitText = (page, selector, expected) => page.waitForFunction(
         'offline says when the list will be read, not that Uno failed');
       assert.doesNotMatch(body, /not available right now|could not read/,
         'offline does not borrow the unavailable-read sentence');
+
+      // The offline sentence promises the list will be read when the connection
+      // returns, so the connection returning has to do exactly that.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true });
+        window.dispatchEvent(new Event('online'));
+      });
+      // Bounded, then asserted: waiting on the count alone would turn "it never
+      // read again" into a timeout instead of a sentence that says what broke.
+      await page.waitForFunction(() => window.fixtureChannels.length === 2, { timeout: 3000 }).catch(() => {});
+      assert.equal(await requestCount(page), 2, 'coming back online reads the list again without a tap');
+      await finish(page, 1, { channels: [SCANNED] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 1);
+      assert.equal(await text(page, '#vault-channels-sub'),
+        'Every channel in your chat list, plus channels the Vault has already indexed.',
+        'coming back online reads the list again without a tap');
     });
 
     // ---- Arabic: the same screen, with no English sentence in it

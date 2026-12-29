@@ -171,7 +171,7 @@ const AR = {
   'Reading the channel list…': 'جارٍ قراءة قائمة القنوات…',
   'No channels are in your chat list or the Vault index yet.': 'لا توجد قنوات في قائمة محادثاتك ولا في فهرس الخزنة بعد.',
   'The channel list is not available right now.': 'قائمة القنوات غير متاحة الآن.',
-  'It will be read again when it is.': 'ستُقرأ مرة أخرى عند توفّرها.',
+  'Try again in a moment.': 'حاول مرة أخرى بعد قليل.',
   'The channel list will be read when the connection returns.': 'ستُقرأ قائمة القنوات عند عودة الاتصال.',
   'Last scan finished {date}.': 'اكتمل آخر فحص في {date}.',
   'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: {posts} منشورًا، {variants} نسخة، {size}.',
@@ -20782,7 +20782,7 @@ function renderVaultChannels() {
       : t('The channel list is not available right now.');
     body.innerHTML = `<p class="vault-empty">${esc(offline
       ? t('The channel list will be read when the connection returns.')
-      : t('It will be read again when it is.'))}</p><button type="button" class="ghost-btn" id="vault-channels-retry">${esc(t('Retry'))}</button>`;
+      : t('Try again in a moment.'))}</p><button type="button" class="ghost-btn" id="vault-channels-retry">${esc(t('Retry'))}</button>`;
     const retry = body.querySelector('#vault-channels-retry');
     if (retry) retry.addEventListener('click', () => void requestVaultChannels());
     return;
@@ -24006,6 +24006,13 @@ function bindApp() {
   if (vaultChannelsOpen) vaultChannelsOpen.addEventListener('click', () => void openVaultChannels());
   const vaultChannelsClose = $('#vault-channels-close');
   if (vaultChannelsClose) vaultChannelsClose.addEventListener('click', closeVaultChannels);
+  // A state needs a way out, and the offline sentence makes a promise the page
+  // has to keep: when the connection returns, the list is read again by itself.
+  // Every other unreadable state is a tap on Retry, which is what its sentence
+  // says. Neither is a dead end.
+  window.addEventListener('online', () => {
+    if (vaultChannelsState.open && vaultChannelsState.failed && !offlineNow()) void requestVaultChannels();
+  });
   $('#vault-index-toggle').addEventListener('click', toggleVaultIndex);
   $('#vault-index-retry').addEventListener('click', () => {
     $('#vault-index-toggle').focus();

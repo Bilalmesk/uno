@@ -92,21 +92,37 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
 
     // 2. A confirmed delete paints at once, selection or not: waiting would
     //    leave removed content on screen and copyable.
-    const deleted = await page.evaluate(async () => {
-      const realFetch = window.fetch, realConfirm = window.confirm;
-      window.confirm = () => true;
-      window.fetch = (target, init) => String(target).includes('/api/delete')
-        ? Promise.resolve(Response.json({ ok: true })) : realFetch(target, init);
-      try {
-        const selected = __paint.select(406, 5);
-        __paint.mark();
-        await deleteMessage(406, false);
-        return { selected, rows: __paint.rows(), pending: __paint.pending(), marks: __paint.marks(),
-          inState: state.messages.some((m) => m.msg_id === 406), live: __paint.live() };
-      } finally {
-        window.fetch = realFetch; window.confirm = realConfirm;
-      }
+    await page.evaluate(() => {
+      const realFetch = window.fetch;
+      __paint.deletes = [];
+      __paint.restore = () => { window.fetch = realFetch; };
+      window.fetch = (target, init) => {
+        if (!String(target).includes('/api/delete')) return realFetch(target, init);
+        __paint.deletes.push(JSON.parse(init.body));
+        return new Promise(resolve => { __paint.release = () => resolve(Response.json({ ok: true })); });
+      };
+      __paint.deleting = deleteMessage(406, true);
     });
+    await page.waitForSelector('#action-confirm[open]');
+    assert.equal(await page.evaluate(() => __paint.deletes.length), 0);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => __paint.deleting);
+    assert.equal(await page.evaluate(() => __paint.deletes.length), 0, 'cancel sends no delete');
+    await page.evaluate(() => { __paint.deleting = deleteMessage(406, true); });
+    await page.click('#action-confirm[open] #action-confirm-approve');
+    await page.waitForFunction(() => !!__paint.release);
+    const deleted = await page.evaluate(async () => {
+      // Make the selection after the trusted click so it is still live when
+      // the server confirms deletion, even if the click cleared a selection.
+      const selected = __paint.select(406, 5);
+      __paint.mark();
+      __paint.release();
+      await __paint.deleting;
+      __paint.restore();
+      return { selected, rows: __paint.rows(), pending: __paint.pending(), marks: __paint.marks(),
+        inState: state.messages.some((m) => m.msg_id === 406), deletes: __paint.deletes };
+    });
+    assert.deepEqual(deleted.deletes, [{ peer: 'user:1', ids: [406], revoke: true }]);
     assert.ok(deleted.selected.length > 0, 'the delete case starts from a live selection');
     assert.equal(deleted.inState, false, 'the deleted message left the list');
     assert.ok(!deleted.rows.includes('406'), `the deleted row is gone from the screen: ${JSON.stringify(deleted.rows)}`);

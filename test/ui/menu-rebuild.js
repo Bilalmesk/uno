@@ -138,13 +138,15 @@ const menuState = (page) => page.evaluate(() => {
   });
 
   const { server, streams } = serve('accept');
+  const deletes = [];
+  server.on('request', req => {
+    if (req.method === 'POST' && req.url === '/api/delete') deletes.push(req.url);
+  });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const page = await browser.newPage();
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  // Deleting asks the window to confirm; an unanswered dialog blocks the page.
-  page.on('dialog', (d) => d.accept().catch(() => {}));
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
     await openMenuAtBody(page);
@@ -225,8 +227,18 @@ const menuState = (page) => page.evaluate(() => {
     });
     check('the open menu offers a delete action to drive', !!del, String(del));
     if (del) {
-      await page.click(`#message-menu [data-message-menu-action="${del}"]`, { timeout: 2000 }).catch(() => {});
-      await sleep(600);
+      await page.click(`#message-menu [data-message-menu-action="${del}"]`);
+      await page.waitForSelector('#action-confirm[open]');
+      check('no delete before approval', deletes.length === 0, String(deletes.length));
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !confirmingAction);
+      check('cancel leaves the row and sends nothing', deletes.length === 0 &&
+        !!await page.$('#messages .msg[data-id="601"]'), String(deletes.length));
+      await openMenuAtBody(page);
+      await page.click(`#message-menu [data-message-menu-action="${del}"]`);
+      await page.click('#action-confirm[open] #action-confirm-approve');
+      await page.waitForSelector('#messages .msg[data-id="601"]', { hidden: true });
+      check('one delete after approval', deletes.length === 1, String(deletes.length));
       const gone = await page.evaluate(() => {
         const menu = document.querySelector('#message-menu');
         const list = document.querySelector('#messages');

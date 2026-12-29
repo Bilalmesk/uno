@@ -163,6 +163,24 @@ const AR = {
   'Reading the Vault index…': 'جارٍ قراءة فهرس الخزنة…',
   'Waiting for the channel scan to finish…': 'في انتظار انتهاء فحص القناة…',
   'Uno could not read the Vault index.': 'تعذّرت قراءة فهرس الخزنة.',
+  // The channels screen. Same rule as every other vault string: a sentence the
+  // reader meets goes through the table, so an Arabic window cannot show half a
+  // sentence in English.
+  'All channels': 'كل القنوات',
+  'Every channel in your chat list, plus channels the Vault has already indexed.': 'كل قناة في قائمة محادثاتك، إضافة إلى القنوات المفهرسة في الخزنة.',
+  'Reading the channel list…': 'جارٍ قراءة قائمة القنوات…',
+  'No channels are in your chat list or the Vault index yet.': 'لا توجد قنوات في قائمة محادثاتك ولا في فهرس الخزنة بعد.',
+  'The channel list is not available right now.': 'قائمة القنوات غير متاحة الآن.',
+  'Try again in a moment.': 'أعد المحاولة بعد قليل.',
+  'The channel list will be read when the connection returns.': 'ستُقرأ قائمة القنوات عند عودة الاتصال.',
+  'Last scan finished {date}.': 'اكتمل آخر فحص في {date}.',
+  // Agreement-safe by construction: "عدد المنشورات" carries the plural, so the
+  // line is right for 1, 3, 11 and 100 rather than only for the counts after 11.
+  // Each placeholder is wrapped in a Unicode isolate (U+2066..U+2069) because
+  // {size} arrives as Latin letters and a unit inside a right-to-left line, and
+  // without isolation the run reorders and the unit lands on the wrong side.
+  'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: عدد المنشورات \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم \u2066{size}\u2069.',
+  '{count} variants have no recorded size.': 'عدد النسخ بلا حجم مسجّل: \u2066{count}\u2069.',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -483,7 +501,7 @@ const AR = {
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
   'Search results': 'نتائج البحث',
   'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
-  'Could not search cached messages. Try again.': 'تعذّر البحث في الرسائل المحفوظة. حاول مجددًا.',
+  'The local search could not answer.': 'تعذّر على البحث المحلي الإجابة.',
   'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
   'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
@@ -694,6 +712,7 @@ const AR = {
   'The download list could not be read.': 'تعذّرت قراءة قائمة التنزيلات.', 'That download could not be queued.': 'تعذّر إضافة هذا التنزيل إلى القائمة.',
   'The download action could not be confirmed.': 'تعذّر تأكيد إجراء التنزيل.', 'Downloading…': 'جارٍ التنزيل…', 'Download complete': 'اكتمل التنزيل',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  'Close the channel list': 'إغلاق قائمة القنوات',
   'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
   'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
   'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
@@ -775,6 +794,8 @@ const AR = {
   /* An album is one post, and it says how many pieces it has. */
   '{count} photos': '{count} صور', '{count} in this album': '{count} في هذا الألبوم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
+  'Recovered {n} messages.': 'تم استرجاع {n} رسالة.',
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': 'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
   'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
@@ -858,7 +879,6 @@ const AR = {
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
-  'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
@@ -1080,6 +1100,49 @@ function pickLang() {
 }
 let LANG = pickLang();
 function t(en) { return LANG === 'ar' && AR[en] ? AR[en] : en; }
+
+// Arabic counts four ways: one, two, a few (3 to 10), and the singular again
+// from 11 up. A sentence with a number in it needs the form that matches the
+// number - "3 رسالة" reads as a mistake to anyone who speaks it - so a count-bearing
+// string carries its forms here and tn() picks one.
+//
+// It is a second table rather than a shape inside AR because AR maps a key to a
+// sentence and t() hands that sentence straight to the page: a key whose value
+// was an object would reach a label as [object Object]. The plain AR entry stays
+// as the fallback for a language with no forms, and as the entry the Arabic
+// coverage check reads.
+const AR_PLURAL = {
+  'Recovered {n} messages.': [
+    'تم استرجاع رسالة واحدة.',
+    'تم استرجاع رسالتين.',
+    'تم استرجاع {n} رسائل.',
+    'تم استرجاع {n} رسالة.',
+  ],
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': [
+    'تم استرجاع رسالة واحدة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع رسالتين حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسائل حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+  ],
+};
+
+// arabicPluralForm is the index into those four: one, two, a few, the rest.
+function arabicPluralForm(n) {
+  const count = Math.abs(Math.trunc(Number(n) || 0));
+  if (count === 1) return 0;
+  if (count === 2) return 1;
+  if (count >= 3 && count <= 10) return 2;
+  return 3;
+}
+
+// tn is t() for a sentence with a count in it. The count is substituted into
+// whichever form is chosen; a form that names the number itself (one, two) has
+// no {n} and the substitution is a no-op.
+function tn(en, n) {
+  const count = Math.max(0, Math.trunc(Number(n) || 0));
+  const forms = LANG === 'ar' ? AR_PLURAL[en] : null;
+  return (forms ? forms[arabicPluralForm(count)] : t(en)).replace('{n}', count);
+}
 function dateLocale() { return MONTH_LOCALE[LANG]; }
 
 // applyLocale translates what is already in the document and sets the
@@ -1403,6 +1466,7 @@ const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
+
 // A link dragged out of the window is a browser gesture: it hands the address
 // to the desktop and leaves a ghost of the row behind. The window is an app, so
 // a link only ever opens the way the app opens one - a click that the app
@@ -1410,6 +1474,26 @@ const toastSeen = new Map();
 document.addEventListener('dragstart', (event) => {
   const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
   if (target) event.preventDefault();
+}, true);
+
+// The events that end a wait a selection started: the selection collapsing, the
+// window losing focus, a press outside the conversation, and the release of the
+// drag that made the selection. Each one releases a held paint, and between them
+// the list cannot stay stale for as long as a selection does.
+document.addEventListener('selectionchange', () => {
+  if (!selectionLiveInMessages()) flushMessagesPaint();
+});
+window.addEventListener('blur', () => settleMessagesPaint());
+window.addEventListener('pointerup', () => settleMessagesPaint(), true);
+document.addEventListener('pointerdown', (event) => {
+  const box = document.getElementById('messages');
+  // A press inside the conversation starts a selection gesture, so a wait that
+  // was about to end now belongs to the new one.
+  if (box && event.target instanceof Node && box.contains(event.target)) {
+    if (messagesPaintSettle) { clearTimeout(messagesPaintSettle); messagesPaintSettle = 0; }
+    return;
+  }
+  settleMessagesPaint();
 }, true);
 
 function toast(text, bad) {
@@ -2092,6 +2176,7 @@ function renderLogin(status) {
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
   if (status?.state !== 'ready') {
+    retireActionConfirm();
     retireChosenTopics();
     retireBotCommands();
   }
@@ -4390,7 +4475,80 @@ const chatMenuIcons = {
 };
 let chatMenuTarget = null;
 const pendingChatMenuActions = new Set();
-const pendingChatMenuConfirm = new Map();
+let confirmingAction = null;
+
+// The native close event runs later. Invalidate even an already clicked
+// approval now, before a replacement session can reuse the same account id.
+function retireActionConfirm() {
+  if (!confirmingAction) return;
+  confirmingAction.retired = true;
+  $('#action-confirm-approve').onclick = null;
+  $('#action-confirm-description').textContent = '';
+  $('#action-confirm').close();
+}
+
+// A native modal keeps the rest of the window inert. Only a deliberate press
+// of the action button approves. All other exits (including a reset) cancel.
+async function confirmAction(label, question, icon = 'delete') {
+  const dialog = $('#action-confirm');
+  const account = signedInAccount(), scope = chatMenuScope();
+  const peer = state.active, load = state.chatLoad;
+  if (confirmingAction || $('#app').hidden || $('dialog[open]') || !dialogActionCurrent(scope)) return false;
+  const opener = document.activeElement;
+  const pending = { retired: false };
+  confirmingAction = pending;
+  try {
+    $('svg', dialog).innerHTML = chatMenuIcons[icon];
+    $('#action-confirm-title').textContent = t(label);
+    $('#action-confirm-description').textContent = question;
+    $('#action-confirm-cancel').textContent = t('Cancel');
+    const approve = $('#action-confirm-approve');
+    approve.textContent = t(label);
+    let approved = false;
+    approve.onclick = event => {
+      if (!event.isTrusted || !dialog.open || document.querySelector('dialog[open]:not(#action-confirm)')) return;
+      approved = true;
+      dialog.close();
+    };
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    if (pending.retired || $('#app').hidden) return false;
+    if ((!opener.isConnected || document.activeElement === document.body || dialog.contains(document.activeElement)) &&
+        !$('dialog[open]')) {
+      for (const selector of ['#chatlist .row[data-peer]', '#messages', '#btn-notifications', '#search']) {
+        const fallback = $(selector);
+        fallback?.focus({ preventScroll: true });
+        if (fallback === document.activeElement) break;
+      }
+    }
+    return approved && dialogActionCurrent(scope) && account === signedInAccount() &&
+      peer === state.active && load === state.chatLoad;
+  } finally {
+    confirmingAction = null;
+    $('#action-confirm-approve').onclick = null;
+    $('#action-confirm-description').textContent = '';
+  }
+}
+
+function setupActionConfirm() {
+  const dialog = $('#action-confirm');
+  $('#action-confirm-cancel').onclick = () => dialog.close();
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+  });
+  // Older WebView2 versions predate closedby="any".
+  if (!('closedBy' in dialog)) {
+    const outside = event => {
+      const rect = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
+        event.clientY < rect.top || event.clientY >= rect.bottom);
+    };
+    let backdrop = false;
+    dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
+    dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
+  }
+}
 
 function chatMenuScope() {
   return accountView.snapshot?.scope || signedInAccount() || '';
@@ -4761,12 +4919,12 @@ async function runChatMenuAction(action) {
             ? "Leave {name}? Uno will try to clear the channel's history and downloaded media from your account."
             : "Leave {name}? Uno will try to clear the group's history and downloaded media from your account.";
     const question = t(key).split('{name}').join(title);
-    const confirmKey = target.scope + '|' + target.peer;
-    if (pendingChatMenuConfirm.has(confirmKey)) return;
-    pendingChatMenuConfirm.set(confirmKey, true);
-    let ok = false;
-    try { ok = confirm(question); } finally { pendingChatMenuConfirm.delete(confirmKey); }
-    if (!ok || !current()) return;
+    const label = action === 'leave' ? chatMenuLeaveLabel(dialog.peer) : chatMenuLabels[action];
+    const { kind, group } = dialog.peer;
+    if (!await confirmAction(label, question, action) || !current()) return;
+    const live = state.dialogs.find(entry => entry.peer.key === target.peer);
+    if (!live || !chatMenuActions(live).includes(action) || live.peer.kind !== kind ||
+        live.peer.group !== group || peerTitle(live.peer, t('Unnamed')) !== title) return;
   }
   const actionKey = target.scope + '|' + target.peer;
   pendingChatMenuActions.add(actionKey);
@@ -4914,6 +5072,27 @@ async function runArchive({ peer, scope }, action, button) {
     button?.removeAttribute('aria-busy');
   }
 }
+
+// Escape belongs to the topmost thing that owns the keyboard. A context menu is
+// that thing whenever it is open and no dialog is over it - including when a
+// repaint has taken the focus out of the menu, which is how a menu ends up open
+// but deaf: its own keydown never fires, Escape does nothing, and the menu then
+// takes the next click that was meant for whatever is under it. The menus' own
+// handlers stop the event when they do hold the keyboard, so this only sees the
+// case they cannot.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+  if (topOpenDialog()) return;
+  if (chatMenuTarget) {
+    event.preventDefault();
+    closeChatRowMenu(true);
+    return;
+  }
+  if (messageMenuTarget) {
+    event.preventDefault();
+    closeMessageMenu(true);
+  }
+});
 
 function bindChatRowMenu() {
   const list = $('#chatlist');
@@ -5536,10 +5715,26 @@ async function pinMessage(msgID, pin) {
   }
 }
 
+// A row node is not the message. A refresh, a photo finishing, a message
+// arriving or a scroll settling replaces row nodes while a menu can be open, and
+// treating "this node is gone" as "this message is gone" loses a click the
+// reader did make: the handler opened nothing, or the menu closed itself a few
+// milliseconds after it appeared. Resolve a detached row to the row for the same
+// message that is on screen instead.
+function liveMessageRow(row) {
+  const history = $('#messages');
+  if (!row || !history) return null;
+  if (row.isConnected && history.contains(row)) return row;
+  const id = Number(row.dataset?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  return $(`.msg[data-id="${id}"]`, history);
+}
+
 function messageMenuMessage(row) {
-  if (!row?.isConnected || !$('#messages').contains(row) || state.searchTarget || state.selectMode || accountView.changing ||
+  const live = liveMessageRow(row);
+  if (!live || state.searchTarget || state.selectMode || accountView.changing ||
       state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
-  const id = Number(row.dataset.id);
+  const id = Number(live.dataset.id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   return message && !message.deleted && !message.pending && !message.failed ? message : null;
@@ -5870,8 +6065,30 @@ function bindMessageMenu() {
     closeMessageMenu(true);
   }, { passive: true });
   window.addEventListener('resize', () => closeMessageMenu(true));
+  // The open menu follows its message across a rebuild. Closing is only right
+  // when the message itself is gone from the list - deleted, or scrolled out of
+  // the loaded window - not when the node that drew it was replaced.
   new MutationObserver(() => {
-    if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
+    const target = messageMenuTarget;
+    if (!target || target.row.isConnected) return;
+    const live = liveMessageRow(target.row);
+    const message = live ? messageMenuMessage(live) : null;
+    if (!live || !message) { closeMessageMenu(true); return; }
+    target.row = live;
+    target.message = message;
+    target.id = message.msg_id;
+    if (target.trigger && !target.trigger.isConnected) {
+      // The trigger contract moves with the menu: the button that controls an
+      // open menu has to say so, or a screen reader is told it is collapsed while
+      // the menu sits open under it. The old node is detached by the rebuild, so
+      // there is nothing left on it to correct.
+      target.trigger = target.preview
+        ? $('.play.video[data-kind="video"]:not([hidden])', live) || $(messageMenuTrigger, live)
+        : $(messageMenuTrigger, live);
+    }
+    target.trigger?.setAttribute('aria-expanded', 'true');
+    const menu = $('#message-menu');
+    if (menu && !menu.hidden) positionMessageMenu(menu, live, null, target.trigger || null);
   }).observe(history, { childList: true, subtree: true });
   bindVideoPreviewMenu(history);
 }
@@ -8406,6 +8623,11 @@ function bindPeerProfile() {
 const VIDEO_FAST_START_MS = 1500;
 const VIDEO_OPEN_TIMEOUT_MS = 30000;
 const videoRequests = new Map();
+// Round videos waiting for a slot. The two-at-once limit exists so the
+// decoder and the pipe are not swamped, and it is the app's own limit: a
+// reader who taps a third note has not asked for anything unreasonable, so
+// it waits its turn instead of being told to come back.
+const videoWaiters = [];
 let videoIntent = null;
 
 function videoSurface(intent) {
@@ -9110,7 +9332,10 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   let job = videoRequests.get(key);
   if (!job) {
     job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
-      .finally(() => videoRequests.delete(key));
+      .finally(() => {
+        videoRequests.delete(key);
+        pumpVideoWaiters();
+      });
     videoRequests.set(key, job);
   }
   job.then((result) => {
@@ -9460,6 +9685,28 @@ function bindVideoPlayer() {
   });
 }
 
+// queueVideo holds a third round video until a slot frees. The card shows the
+// same ring it shows while a video is being fetched, because that is what is
+// true: it is waiting, not refused. No sentence is involved.
+function queueVideo(btn, key) {
+  if (videoWaiters.some((w) => w.key === key)) return;
+  videoWaiters.push({ btn, key });
+  btn.closest('.video-card, .video-surface')?.classList.add('is-preparing');
+}
+
+// pumpVideoWaiters starts whatever has been waiting, in the order it was
+// asked for. It runs when a slot frees rather than on a timer, so a queue of
+// one starts as soon as the one ahead of it finishes.
+function pumpVideoWaiters() {
+  while (videoRequests.size < 2 && videoWaiters.length) {
+    const next = videoWaiters.shift();
+    const btn = next?.btn;
+    if (!btn || !btn.isConnected) continue;
+    btn.closest('.video-card, .video-surface')?.classList.remove('is-preparing');
+    void playVideo(btn);
+  }
+}
+
 async function playVideo(btn) {
   const { peer, id, kind } = btn.dataset;
   const scope = chatMenuScope();
@@ -9473,12 +9720,15 @@ async function playVideo(btn) {
   if (videoIntent) stopVideoWait(videoIntent);
   let job = videoRequests.get(key);
   if (!job && videoRequests.size >= 2) {
-    $('.video-status', btn.parentElement).textContent = t('Another video is still being prepared. Try again shortly.');
+    queueVideo(btn, key);
     return;
   }
   if (!job) {
     job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
-      .finally(() => videoRequests.delete(key));
+      .finally(() => {
+        videoRequests.delete(key);
+        pumpVideoWaiters();
+      });
     videoRequests.set(key, job);
   }
   // Nothing is said while the file is fetched. The card shows that it is
@@ -12044,6 +12294,8 @@ async function saveEdit() {
   }
 }
 
+const deletingMessages = new Set();
+
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   const peer = state.active;
@@ -12061,15 +12313,26 @@ async function deleteMessage(msgID, forEveryone = true) {
   const question = local
     ? t('Remove this message from this device? It stays on your other devices.')
     : t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
-  if (!confirm(question) || !current()) return;
+  const label = local ? 'Delete from this device' : forEveryone ? 'Delete for everyone' : 'Delete for me';
+  const key = scope + '|' + peer + '|' + msgID;
+  const outgoing = target.out === true;
+  const eligible = () => {
+    const live = state.messages.find(m => m.msg_id === msgID);
+    return current() && !topicReadOnly() && selectableMessage(live) && (live.out === true) === outgoing &&
+      (outgoing || !forEveryone && peerOf(peer)?.kind !== 'channel') && !deletingMessages.has(key);
+  };
+  if (!eligible() || !await confirmAction(label, question) || !eligible()) return;
+  deletingMessages.add(key);
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
-    renderMessages();
+    paintMessagesNow();
     toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
+  } finally {
+    deletingMessages.delete(key);
   }
 }
 
@@ -12113,7 +12376,7 @@ async function hideMessage(message, hidden) {
     }
     retireQuoteSource(peer, message.msg_id, false, true, hidden);
     if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
-    renderMessages();
+    paintMessagesNow();
     toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
   } catch (err) {
     if (current()) toast(err.message, true);
@@ -12662,7 +12925,131 @@ function restoreMessageAnchor(box, anchors) {
 
 // renderMessages redraws the window. forceFrom puts the window somewhere
 // specific, which is how a jump to an old message lands on it.
+// A live text selection belongs to the DOM nodes renderMessages replaces, so a
+// repaint under it drops the selection in the middle of the gesture. While one
+// is live the list waits, and the newest state is painted once when it is gone.
+//
+// The wait is bounded, and it only ever covers a refresh the reader is reading
+// past:
+//   * the held paint belongs to one account, one chat and one load of it. When
+//     any of those changes the rows on screen belong to something else, and the
+//     paint goes through;
+//   * a removal, a hide or a retired session paints at once, because waiting
+//     would leave removed content on screen and copyable;
+//   * an explicit jump paints at once, because the reader asked to be moved.
+// What is left is the benign refresh - a message arriving, an edit, a read
+// floor - and even that cannot wait for ever: the end of the selection gesture,
+// the window losing focus, a press outside the conversation, or thirty seconds
+// of holding all paint the newest state, selection or not. A list that never
+// paints again is a worse fault than a lost selection.
+//
+// The deadline is the safety net and nothing more, so it is long: a reader in a
+// busy chat is holding that selection while messages arrive, and a bound short
+// enough to fire during the hold would take the feature away from exactly the
+// chats he reads. Every way a person actually leaves a selection is an exit
+// above; the deadline is for a selection that never ends and a reader who never
+// clicks.
+const MESSAGES_PAINT_SETTLE_MS = 700;
+const MESSAGES_PAINT_HOLD_MAX_MS = 30000;
+
+let messagesPaintPending = false;
+let messagesPaintForce = false;
+let messagesPaintOwner = '';
+// messagesPaintedOwner is the list that was last painted. It is what the rows
+// on screen belong to, and it is tracked apart from the held paint: a selection
+// made in one chat and a repaint for another must not be mistaken for the same
+// list just because nothing is waiting at that moment.
+let messagesPaintedOwner = '';
+let messagesPaintSettle = 0;
+let messagesPaintDeadline = 0;
+
+function selectionLiveInMessages() {
+  const box = document.getElementById('messages');
+  const selection = window.getSelection();
+  if (!box || !selection || selection.isCollapsed || !selection.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  return box.contains(range.startContainer) || box.contains(range.endContainer);
+}
+
+// messagesPaintKey names the state a held paint belongs to. A different account,
+// a different chat, or another load of the same chat is not the list the
+// selection was made in, so painting through it is the point.
+function messagesPaintKey() {
+  return [signedInAccount(), chatMenuScope(), state.active || '', state.chatLoad || 0].join('\u0000');
+}
+
+function clearMessagesPaintWait() {
+  if (messagesPaintSettle) { clearTimeout(messagesPaintSettle); messagesPaintSettle = 0; }
+  if (messagesPaintDeadline) { clearTimeout(messagesPaintDeadline); messagesPaintDeadline = 0; }
+}
+
+// holdMessagesPaint records that the newest state is waiting for the selection
+// to end, and starts the clock that stops it waiting for ever.
+function holdMessagesPaint(key) {
+  messagesPaintPending = true;
+  messagesPaintOwner = key;
+  if (!messagesPaintDeadline) {
+    messagesPaintDeadline = setTimeout(() => { messagesPaintDeadline = 0; flushMessagesPaint(true); },
+      MESSAGES_PAINT_HOLD_MAX_MS);
+  }
+}
+
+// flushMessagesPaint paints the state a selection held back. It does nothing
+// when nothing is waiting, or when a selection is still live - unless the caller
+// says the wait is over anyway.
+function flushMessagesPaint(over) {
+  if (!messagesPaintPending || (!over && selectionLiveInMessages())) return;
+  messagesPaintPending = false;
+  clearMessagesPaintWait();
+  forceMessagesPaint();
+}
+
+// settleMessagesPaint paints shortly after the selection gesture ends, or after
+// the window stops being the one the reader is selecting in, even when the
+// browser keeps the selection alive.
+function settleMessagesPaint() {
+  if (!messagesPaintPending || messagesPaintSettle) return;
+  messagesPaintSettle = setTimeout(() => { messagesPaintSettle = 0; flushMessagesPaint(true); },
+    MESSAGES_PAINT_SETTLE_MS);
+}
+
+// forceMessagesPaint paints now, through a live selection, for the updates a
+// reader is waiting on rather than reading past.
+function forceMessagesPaint() {
+  messagesPaintPending = false;
+  messagesPaintForce = true;
+  try {
+    renderMessages();
+  } finally {
+    messagesPaintForce = false;
+  }
+}
+
+// paintMessagesNow paints through a live selection for a change the reader must
+// not be reading past: something was removed, hidden, or the session retired.
+function paintMessagesNow() {
+  messagesPaintPending = false;
+  clearMessagesPaintWait();
+  forceMessagesPaint();
+}
+
 function renderMessages(forceFrom) {
+  // forceFrom is the explicit jump. It is a position, and 0 is a real one, so
+  // the test is for an argument rather than for a truthy value.
+  if (!messagesPaintForce && forceFrom == null && selectionLiveInMessages()) {
+    const key = messagesPaintKey();
+    // The list the selection belongs to is the one a held paint is waiting for,
+    // or - when nothing is waiting - the one last painted. A paint for any
+    // other list is not that one, so it goes through, and a wait that belonged
+    // to the old list is retired with it rather than left to fire against the
+    // new one.
+    if ((messagesPaintPending ? messagesPaintOwner : messagesPaintedOwner) === key) {
+      holdMessagesPaint(key);
+      return;
+    }
+    messagesPaintPending = false;
+    clearMessagesPaintWait();
+  }
   const box = $('#messages');
   const focusedInline = captureInlineFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
@@ -12728,6 +13115,9 @@ function renderMessages(forceFrom) {
     box.scrollTop = wasScroll;
     restoreMessageAnchor(box, anchors);
   }
+  messagesPaintPending = false;
+  messagesPaintedOwner = messagesPaintKey();
+  clearMessagesPaintWait();
   if (state.selectMode) {
     // Prune messages that disappeared in a refresh/deletion. Restoring focus
     // without scrolling keeps the keyboard reader anchored near the old row.
@@ -13252,11 +13642,46 @@ function scanVisibleUnread() {
 
 function reloadCurrentHistory() {
   const view = linkedPostView;
+  const peer = view ? view.peer : state.active;
+  if (!peer) return;
+  if (view && !linkedPostCurrent(view)) return;
+  void reloadHistoryThen(peer, view);
+}
+
+// A reload has to re-establish what the chat is missing before it opens the
+// page, or it asks Telegram for the same window again and gets the same answer.
+// The numbers it comes back with are what the reader is told: how much came
+// back, and when the walk could not reach known ground, how far behind the chat
+// still is. That is information, not an apology, and it is the difference
+// between the app saying what happened and saying it is sorry.
+async function reloadHistoryThen(peer, view) {
+  let result = null;
+  try {
+    result = await api('/api/history/reload', {
+      method: 'POST',
+      body: JSON.stringify({ peer }),
+    });
+  } catch (_) {
+    // The page still opens below, and its own state says why if it cannot.
+    result = null;
+  }
+  if (result?.ran && result.recovered > 0) {
+    if (result.reached) {
+      toast(tn('Recovered {n} messages.', result.recovered));
+    } else {
+      // The walk stopped before it reached what this machine already had. The
+      // pts it is behind by is not a number to show: updates are not messages,
+      // and "12,000 updates behind" reads as twelve thousand missing messages,
+      // which is neither true nor calming. Say the plain thing instead.
+      toast(tn('Recovered {n} messages so far; the rest of this chat’s history is still loading.',
+        result.recovered), true);
+    }
+  }
   if (view) {
-    if (linkedPostCurrent(view)) void openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
+    if (linkedPostCurrent(view)) await openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
     return;
   }
-  if (state.active) void openPeer(state.active);
+  await openPeer(peer);
 }
 
 // A load that failed with no connection is not Telegram refusing to answer:
@@ -13314,6 +13739,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  retireActionConfirm();
   translator?.retire?.(); retireMessageShot();
   sharedMedia?.close(false);
   endOutgoingCall();
@@ -15274,7 +15700,7 @@ async function sendMessage() {
   // them there and the bubble is drawn where they will look for it.
   if (state.memTo < state.messages.length - 1) {
     state.pinBottom = true;
-    renderMessages();
+    forceMessagesPaint();
   } else {
     appendDOM([pending]);
     scrollToLatest();
@@ -16230,7 +16656,7 @@ function renderSearchResults() {
     return;
   }
   if (view.phase === 'failed') {
-    status('Could not search cached messages. Try again.');
+    status('The local search could not answer.');
     return;
   }
   if (!view.hits.length) {
@@ -16302,22 +16728,31 @@ async function runSearch(view) {
   if (!searchSnapshotCurrent(view) || !view.query.trim() || !view.account) return;
   const params = new URLSearchParams({ q: view.query });
   if (view.peer) params.set('peer', view.peer);
-  try {
-    const data = await api('/api/search?' + params);
-    if (!searchSnapshotCurrent(view)) return;
-    if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
-      view.phase = 'failed';
-    } else {
-      const hits = data.hits || [];
-      view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
-        /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
-        Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
-      view.full = hits.length >= 40;
-      view.phase = 'ready';
+  // A local store read that fails is the app's own fault and the core answers
+  // it as one - 500, with the reason in diag. It is worth one more ask, because
+  // a store busy for a moment answers the second time; a 4xx is the question
+  // being wrong, and asking it again would only be wrong twice. After the
+  // retry the panel says where it stands in a quiet line, with no toast: the
+  // reader can do nothing about the store, and the failure happened here.
+  let data = null;
+  for (let attempt = 0; attempt < 2 && !data; attempt++) {
+    try {
+      data = await api('/api/search?' + params);
+    } catch (err) {
+      if (!searchSnapshotCurrent(view)) return;
+      if (err && typeof err.status === 'number' && err.status >= 400 && err.status < 500) break;
     }
-  } catch {
-    if (!searchSnapshotCurrent(view)) return;
+  }
+  if (!searchSnapshotCurrent(view)) return;
+  if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
     view.phase = 'failed';
+  } else {
+    const hits = data.hits || [];
+    view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
+      /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
+      Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
+    view.full = hits.length >= 40;
+    view.phase = 'ready';
   }
   renderSearchResults();
 }
@@ -18987,6 +19422,7 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        retireActionConfirm();
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
         retireInlineAnimationMedia();
@@ -19163,7 +19599,7 @@ function handleEvent(name, payload) {
       if (payload && payload.peer_key === state.active) {
         state.pendingHistory?.push({ ids: [payload.msg_id] });
         state.messages = state.messages.filter((m) => m.msg_id !== payload.msg_id);
-        renderMessages();
+        paintMessagesNow();
       }
       break;
     }
@@ -19281,7 +19717,7 @@ function handleEvent(name, payload) {
         if (payload.peer_key === state.active) {
           for (const id of ids) retireQuoteSource(state.active, id, true);
           state.messages = state.messages.filter((m) => !hiddenTimedService(m));
-          renderMessages();
+          paintMessagesNow();
         }
         break;
       }
@@ -19300,7 +19736,7 @@ function handleEvent(name, payload) {
       } else {
         state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
       }
-      if (state.active) renderMessages();
+      if (state.active) paintMessagesNow();
       break;
     }
     case 'read': {
@@ -20326,11 +20762,244 @@ async function openVault(peer) {
 
 function closeVault() {
   closeVaultMenu(false);
+  // The channel list sits over this view, so it goes with it: an overlay left up
+  // would outlive the screen it was opened from and keep its read alive.
+  closeVaultChannels();
   const box = $('#vault');
   if (box) box.hidden = true;
   vaultIndexView = null;
   renderVaultIndex();
   ++vaultState.request;
+}
+
+// The channels screen: every channel in the account, what its index holds, and
+// whether a scan ever finished for it.
+//
+// The series view answers "what is in this channel". This answers "which
+// channels have anything in them, and which were ever scanned", which is the
+// question that decides where to scan next. It is a read of one local route, so
+// it shows the failure rather than an empty list when the read does not land: an
+// empty list is a claim about the account, and a failed fetch is not.
+// `epoch` is the generation of the screen, not the request: it moves on every
+// open and every close, so a reply or a click that was prepared for one owner
+// cannot land on another. `pending` only tells two requests apart inside one
+// generation, which is a different question.
+const vaultChannelsState = { open: false, data: null, pending: null, failed: false, owner: '', epoch: 0 };
+
+function vaultChannelsCurrent(owner, epoch) {
+  const box = $('#vault-channels');
+  return vaultChannelsState.open && vaultChannelsState.epoch === epoch && !!box && !box.hidden &&
+    !accountView.changing && owner === signedInAccount();
+}
+
+// A row is accepted only if every field the row prints is the shape the route
+// promises. A count that is not a count renders "NaN" and a scan time that is
+// not a time renders 1970, and both read as facts about the channel rather than
+// as a broken reply, so a row the page cannot read is never drawn.
+//
+// Such a row is dropped and the rest of the list stays usable: a shape the page
+// and the core disagree about is our bug, not something the reader did, so it
+// does not become a message in front of him, and a list missing one channel is
+// still more use to him than no list at all. Only a reply that carries rows and
+// none of them readable fails the read, which is the offline and core-down case
+// and the one worth telling him about.
+function vaultChannelRows(data) {
+  if (!Array.isArray(data?.channels)) throw new Error();
+  const count = (n) => Number.isSafeInteger(n) && n >= 0;
+  const label = (v) => v === undefined || v === null || typeof v === 'string';
+  // The route answers channels and chats, and a peer key there is the kind and
+  // a decimal id, whole: channel then colon then 12. A user peer in this list
+  // is a reply that is not the shape it claims, and drawing it would put a
+  // person in a list of channels. The id must be digits and the key must end
+  // there, so a non-numeric id, a second colon and a trailing space are refused
+  // rather than carried into a list the route cannot serve.
+  const peer = (v) => typeof v === 'string' && /^(channel|chat):\d+$/.test(v);
+  // A scan time is seconds, and the formatter throws a RangeError on anything a
+  // Date cannot represent - which used to take the whole screen down with it.
+  const scanTime = (n) => count(n) && n * 1000 <= 8640000000000000;
+  const rows = data.channels.map((channel) => {
+    if (!channel || typeof channel !== 'object') return null;
+    if (!peer(channel.peer_key)) return null;
+    if (!count(channel.indexed_posts) || !count(channel.indexed_variants) ||
+        !count(channel.known_bytes) || !count(channel.unknown_size_variants)) return null;
+    if (typeof channel.scan_completed !== 'boolean') return null;
+    if (!scanTime(channel.scanned_at)) return null;
+    if (channel.scan_completed && channel.scanned_at <= 0) return null;
+    if (!label(channel.title) || !label(channel.username)) return null;
+    return {
+      peer_key: channel.peer_key,
+      title: channel.title || '',
+      username: channel.username || '',
+      indexed_posts: channel.indexed_posts,
+      indexed_variants: channel.indexed_variants,
+      known_bytes: channel.known_bytes,
+      unknown_size_variants: channel.unknown_size_variants,
+      scan_completed: channel.scan_completed,
+      scanned_at: channel.scanned_at,
+    };
+  });
+  const readable = rows.filter(Boolean);
+  if (readable.length !== rows.length) {
+    // Not shown to him, but not silent either: a dropped row is a page and core
+    // that disagree about the shape, and the log is where that is found.
+    console.warn('vault channels: dropped unreadable rows', rows.length - readable.length);
+  }
+  if (data.channels.length && !readable.length) throw new Error();
+  return readable;
+}
+
+function vaultChannelDate(seconds) {
+  // The scan time is stored in seconds; a zero is "never", and is never printed
+  // as a date because the caller says so in words instead.
+  return new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium' })
+    .format(new Date(seconds * 1000));
+}
+
+function vaultChannelCounts(channel) {
+  const number = new Intl.NumberFormat(dateLocale());
+  const line = t('Indexed: {posts} posts, {variants} variants, {size}.')
+    .replace('{posts}', number.format(channel.indexed_posts))
+    .replace('{variants}', number.format(channel.indexed_variants))
+    .replace('{size}', vaultIndexSize(channel.known_bytes));
+  if (!channel.unknown_size_variants) return line;
+  return line + ' ' + t('{count} variants have no recorded size.')
+    .replace('{count}', number.format(channel.unknown_size_variants));
+}
+
+function vaultChannelScanLine(channel) {
+  if (channel.scan_completed) {
+    return t('Last scan finished {date}.').replace('{date}', vaultChannelDate(channel.scanned_at));
+  }
+  // Never scanned is said in words, not drawn as a zero: a count of zero and a
+  // scan that never ran are different facts about a channel.
+  return channel.indexed_posts > 0
+    ? t('Showing indexed posts before a scan has finished.')
+    : t('No scan has finished for this channel yet.');
+}
+
+function renderVaultChannels() {
+  const box = $('#vault-channels');
+  if (!box || box.hidden) return;
+  try {
+    paintVaultChannels(box);
+  } catch (err) {
+    // Whatever a row carries, a screen with no way out is worse than any of it.
+    // If painting throws - from a formatter, a lookup, anything - the panel
+    // falls back to the state it shows when the list cannot be read, which
+    // always carries a Retry, so the next malformed field leaves him somewhere
+    // he can act rather than at a heading over an empty body.
+    console.error('vault channels: the list could not be drawn', err);
+    vaultChannelsState.failed = true;
+    try {
+      paintVaultChannels(box);
+    } catch (_) {
+      // The state branch writes two sentences and a button; nothing to add.
+    }
+  }
+}
+
+function paintVaultChannels(box) {
+  const state = vaultChannelsState;
+  const body = $('#vault-channels-body');
+  $('#vault-channels-title').textContent = t('All channels');
+  if (state.failed) {
+    // Two situations, two sentences, and neither of them is Uno failing at
+    // something the reader asked for. Being offline is a state, and a list that
+    // cannot be read right now is a state too: the sentence says what is true
+    // and when it will change, rather than reporting a fault of ours. The list
+    // still never falls back to "no channels", which would be a claim the page
+    // has not checked.
+    const offline = offlineNow();
+    $('#vault-channels-sub').textContent = offline
+      ? t('You are not connected.')
+      : t('The channel list is not available right now.');
+    body.innerHTML = `<p class="vault-empty">${esc(offline
+      ? t('The channel list will be read when the connection returns.')
+      : t('Try again in a moment.'))}</p><button type="button" class="ghost-btn" id="vault-channels-retry">${esc(t('Retry'))}</button>`;
+    const retry = body.querySelector('#vault-channels-retry');
+    if (retry) retry.addEventListener('click', () => void requestVaultChannels());
+    return;
+  }
+  if (!state.data) {
+    $('#vault-channels-sub').textContent = t('Reading the channel list…');
+    body.innerHTML = '';
+    return;
+  }
+  $('#vault-channels-sub').textContent = t('Every channel in your chat list, plus channels the Vault has already indexed.');
+  if (!state.data.length) {
+    body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in your chat list or the Vault index yet.'))}</p>`;
+    return;
+  }
+  const rows = state.data.map((channel) => `<button type="button" class="vault-channel" data-peer="${esc(channel.peer_key)}">
+      <span class="vault-channel-title"><bdi>${esc(channel.title || channel.username || channel.peer_key)}</bdi></span>
+      <span class="vault-channel-counts">${esc(vaultChannelCounts(channel))}</span>
+      <span class="vault-channel-scan">${esc(vaultChannelScanLine(channel))}</span>
+    </button>`).join('');
+  body.innerHTML = `<div class="vault-channels-list">${rows}</div>`;
+  const drawn = state.epoch;
+  for (const button of body.querySelectorAll('[data-peer]')) {
+    button.addEventListener('click', () => {
+      // A row is a fact about the list it was drawn from. If the screen has been
+      // reopened, closed or given to another account since, the click belongs to
+      // no list and is ignored rather than opening a channel for a stale owner.
+      if (vaultChannelsState.epoch !== drawn || !vaultChannelsState.open) return;
+      // One channel from the list opens the series view on that channel, which
+      // is the same view the chat header opens.
+      closeVaultChannels();
+      void openVault(button.dataset.peer);
+    });
+  }
+}
+
+async function requestVaultChannels() {
+  const owner = vaultChannelsState.owner;
+  const epoch = vaultChannelsState.epoch;
+  const receipt = {};
+  vaultChannelsState.pending = receipt;
+  vaultChannelsState.failed = false;
+  vaultChannelsState.data = null;
+  renderVaultChannels();
+  try {
+    const data = await api('/api/vault/channels');
+    if (vaultChannelsState.pending !== receipt || !vaultChannelsCurrent(owner, epoch)) return;
+    vaultChannelsState.data = vaultChannelRows(data);
+  } catch (_) {
+    if (vaultChannelsState.pending === receipt && vaultChannelsCurrent(owner, epoch)) vaultChannelsState.failed = true;
+  } finally {
+    if (vaultChannelsState.pending === receipt) {
+      vaultChannelsState.pending = null;
+      if (vaultChannelsCurrent(owner, epoch)) renderVaultChannels();
+    }
+  }
+}
+
+async function openVaultChannels() {
+  const box = $('#vault-channels');
+  if (!box) return;
+  vaultChannelsState.open = true;
+  vaultChannelsState.epoch += 1;
+  vaultChannelsState.owner = signedInAccount();
+  box.hidden = false;
+  $('#vault-channels-close').focus({ preventScroll: true });
+  await requestVaultChannels();
+}
+
+function closeVaultChannels() {
+  vaultChannelsState.epoch += 1;
+  const box = $('#vault-channels');
+  if (box) {
+    box.hidden = true;
+    // The rows are the account's data, so closing the overlay clears them rather
+    // than leaving them in the document for anything that un-hides the node.
+    const body = $('#vault-channels-body');
+    if (body) body.innerHTML = '';
+    const sub = $('#vault-channels-sub');
+    if (sub) sub.textContent = '';
+  }
+  vaultChannelsState.open = false;
+  vaultChannelsState.pending = null;
+  vaultChannelsState.data = null;
+  vaultChannelsState.failed = false;
 }
 
 async function refreshVault(scannedPosts) {
@@ -23474,6 +24143,17 @@ function bindApp() {
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
   if (vaultClose) vaultClose.addEventListener('click', closeVault);
+  const vaultChannelsOpen = $('#vault-channels-open');
+  if (vaultChannelsOpen) vaultChannelsOpen.addEventListener('click', () => void openVaultChannels());
+  const vaultChannelsClose = $('#vault-channels-close');
+  if (vaultChannelsClose) vaultChannelsClose.addEventListener('click', closeVaultChannels);
+  // A state needs a way out, and the offline sentence makes a promise the page
+  // has to keep: when the connection returns, the list is read again by itself.
+  // Every other unreadable state is a tap on Retry, which is what its sentence
+  // says. Neither is a dead end.
+  window.addEventListener('online', () => {
+    if (vaultChannelsState.open && vaultChannelsState.failed && !offlineNow()) void requestVaultChannels();
+  });
   $('#vault-index-toggle').addEventListener('click', toggleVaultIndex);
   $('#vault-index-retry').addEventListener('click', () => {
     $('#vault-index-toggle').focus();
@@ -24044,6 +24724,7 @@ function bindApp() {
     const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void pinMessage(id, false);
   });
+  setupActionConfirm();
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
@@ -24095,7 +24776,13 @@ function bindApp() {
     const everyone = act === 'delete-all';
     const question = t(everyone ? 'Delete {count} message(s) for everyone?' : 'Delete {count} message(s) for you?')
       .replace('{count}', new Intl.NumberFormat(dateLocale()).format(ids.length));
-    if (!confirm(question) || !current()) return;
+    const label = everyone ? 'Delete for everyone' : 'Delete for me';
+    const keys = ids.map(id => scope + '|' + peer + '|' + id);
+    const eligible = () => current() && !topicReadOnly() && selectionBusy !== selection && selection.size === ids.length &&
+      ids.every(id => selection.has(id)) && !keys.some(key => deletingMessages.has(key)) &&
+      state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).length === ids.length;
+    if (!eligible() || !await confirmAction(label, question) || !eligible()) return;
+    keys.forEach(key => deletingMessages.add(key));
     selectionBusy = selection;
     $('#sel-bar [data-sel="cancel"]').focus();
     renderSelection();
@@ -24103,12 +24790,13 @@ function bindApp() {
       await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids, revoke: everyone }) });
       if (!current()) return;
       state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
-      renderMessages();
+      paintMessagesNow();
       stopSelect(true);
       toast(t('Deleted'));
     } catch (err) {
       if (current()) toast(err.message, true);
     } finally {
+      keys.forEach(key => deletingMessages.delete(key));
       if (selectionBusy === selection) selectionBusy = null;
       if (current()) renderSelection();
     }
@@ -24822,7 +25510,7 @@ function bindApp() {
 
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if ($('#outgoing-call').open || $('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#action-confirm').open || $('#outgoing-call').open || $('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -24897,6 +25585,12 @@ function withTimeout(promise, ms, message) {
       (err) => { clearTimeout(timer); reject(err); },
     );
   });
+}
+
+function applyAccountSnapshot(data) {
+  const previous = accountView.snapshot;
+  if (previous?.scope !== data.scope || previous?.active !== data.active) retireActionConfirm();
+  accountView.snapshot = data;
 }
 
 function validAccountSnapshot(data) {
@@ -24974,7 +25668,7 @@ function openAccountSwitcher(origin) {
     if (!dialog.open || accountView.changing || !validAccountSnapshot(data) || data.scope !== scope) return;
     if (JSON.stringify(data.profiles) === JSON.stringify(accountView.snapshot.profiles)) return;
     const focused = document.activeElement?.dataset.profile;
-    accountView.snapshot = data;
+    applyAccountSnapshot(data);
     renderAccountSwitcher();
     if (focused) $$('.account-switch-row', dialog).find((button) => button.dataset.profile === focused)?.focus();
   }).catch(() => {}); // A local refresh failure never empties the usable list.
@@ -24982,11 +25676,13 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    retireActionConfirm();
     translator?.retire?.(); retireMessageShot();
     hideCompactFolderTip();
     sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
     if (vaultIndexView) closeVault();
+    closeVaultChannels();
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();
@@ -25101,11 +25797,38 @@ function setBootStep(text) {
   setWaiting($('#boot-step'), text);
 }
 
+// Overlays that live outside #app, because hiding #app does not hide them.
+// Every one of them has to be retired on a core failure, and the list is the
+// place a new one is added: enumerating them by name inside bootFailed is how
+// the channels overlay was missed while the preview overlay was remembered.
+const OUTSIDE_APP_OVERLAYS = [
+  { name: 'message shot', retire: () => retireMessageShot() },
+  { name: 'inline animation media', retire: () => retireInlineAnimationMedia() },
+  { name: 'vault channels', retire: () => closeVaultChannels() },
+  { name: 'vault', retire: () => closeVault() },
+];
+
+// retireOverlays takes down everything that is not inside #app, so a core
+// failure cannot leave one of them holding the previous account's data over the
+// boot screen.
+function retireOverlays() {
+  for (const overlay of OUTSIDE_APP_OVERLAYS) {
+    try {
+      overlay.retire();
+    } catch (err) {
+      console.error('could not retire the ' + overlay.name + ' overlay', err);
+    }
+  }
+}
+
 function bootFailed(err) {
-  // The independent preview overlay is outside #app. A core failure must
-  // retire its bytes and any held authorization before hiding the main pane.
-  retireMessageShot();
-  retireInlineAnimationMedia();
+  retireActionConfirm();
+  // A core failure must retire every overlay outside #app - their bytes, their
+  // held authorizations and the account's data - before hiding the main pane.
+  // retireOverlays covers the message shot, inline animation media and both
+  // vault views; retireActionConfirm is the confirmation dialog, which holds a
+  // token rather than bytes and is retired synchronously before the rest.
+  retireOverlays();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;
@@ -25145,7 +25868,7 @@ async function boot() {
         if (useBridge()) {
           try {
             const data = await withTimeout(api('/api/accounts/bootstrap'), 4000, 'Uno could not read the selected account.');
-            if (validAccountSnapshot(data)) accountView.snapshot = data;
+            if (validAccountSnapshot(data)) applyAccountSnapshot(data);
             else if (data?.active || data?.scope) throw new Error('Uno received an invalid account profile.');
           } catch (err) {
             if (err.status !== 404) throw err; // An older shell-test core has no account API.

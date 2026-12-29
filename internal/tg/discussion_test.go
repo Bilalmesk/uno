@@ -288,3 +288,44 @@ func TestDiscussionDoesNotConfuseTheOriginalForwardWithTheChannelPost(t *testing
 		})
 	}
 }
+
+func TestDiscussionGroupedMediaUsesOnlyTheRoot(t *testing.T) {
+	// A newer sibling is part of the same album, but it cannot supply the
+	// root's sender or post id. Only the last row names the comment thread.
+	copyOf := func(id, post int) *wire.Message {
+		m := &wire.Message{ID: id, PeerID: &wire.PeerChannel{ChannelID: 99}}
+		m.SetFromID(&wire.PeerChannel{ChannelID: 10})
+		m.SetGroupedID(123456)
+		var f wire.MessageFwdHeader
+		f.SetChannelPost(post)
+		m.SetFwdFrom(f)
+		return m
+	}
+	for _, tc := range []struct {
+		name          string
+		sibling, root int
+		want          bool
+	}{
+		{"root matches", 18, 17, true},
+		{"only sibling matches", 17, 18, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := discussionManager(t)
+			api := &fakeDiscussionRPC{reply: &wire.MessagesDiscussionMessage{
+				Messages: []wire.MessageClass{copyOf(556, tc.sibling), copyOf(555, tc.root)},
+				Chats:    []wire.ChatClass{&wire.Channel{ID: 99, Megagroup: true, AccessHash: 42}},
+			}}
+			got, err := m.discussion(context.Background(), api, live(), "channel:10", 17)
+			if len(api.calls) != 1 {
+				t.Fatalf("got %d calls for a single album", len(api.calls))
+			}
+			if tc.want {
+				if err != nil || got != (DiscussionTarget{PeerKey: "channel:99", MsgID: 555}) {
+					t.Fatalf("album target=%+v err=%v", got, err)
+				}
+			} else if !errors.Is(err, ErrCommentsClosed) || got != (DiscussionTarget{}) {
+				t.Fatalf("sibling authorized an unrelated root: %+v, %v", got, err)
+			}
+		})
+	}
+}

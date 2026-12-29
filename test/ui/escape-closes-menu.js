@@ -140,6 +140,55 @@ const blurToBody = (page) => page.evaluate(() => {
     const afterDeaf = await menuState(page);
     check('Escape closes an open menu even when the focus is not in it', afterDeaf.msgOpen === false, JSON.stringify(afterDeaf));
 
+    // A separate fresh document: no message menu can consume the first click.
+    const chatPage = await browser.newPage();
+    chatPage.on('pageerror', e => errors.push(String(e)));
+    try {
+      await chatPage.goto(`http://127.0.0.1:${server.address().port}/#peer=user:1`, {waitUntil:'domcontentloaded'});
+      const row = '#chatlist .row[data-peer="user:1"]';
+      await chatPage.waitForSelector(row,{visible:true,timeout:20000});
+      const openChat = async () => {
+        await chatPage.click(row,{button:'right'});
+        await chatPage.waitForFunction(() => !document.querySelector('#chat-row-menu').hidden &&
+          document.querySelector('#chat-row-menu').contains(document.activeElement),{timeout:5000});
+      };
+      const state = () => chatPage.evaluate(() => {
+        const menu = document.querySelector('#chat-row-menu');
+        const row = document.querySelector('#chatlist .row[data-peer="user:1"]');
+        return {open:!menu.hidden, actions:menu.querySelectorAll('[data-chat-action]').length,
+          focusIn:menu.contains(document.activeElement), expanded:row.getAttribute('aria-expanded'),
+          focusedRow:document.activeElement===row};
+      });
+      await openChat();
+      let st=await state();
+      check('chat row trusted menu open and focused',st.open&&st.focusIn&&st.actions>0&&st.expanded==='true',JSON.stringify(st));
+      await chatPage.keyboard.press('Escape');
+      await sleep(100);
+      st=await state();
+      check('chat row ordinary Escape closes and restores focus',!st.open&&st.focusedRow&&st.expanded===null,JSON.stringify(st));
+      await openChat();
+      await blurToBody(chatPage);
+      st=await state();
+      check('chat row remains open after blur',st.open&&!st.focusIn&&st.expanded==='true',JSON.stringify(st));
+      // Synthetic events exercise the admission gates only. The final Escape is trusted.
+      const ignored=await chatPage.evaluate(() => {
+        const first=new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});
+        first.preventDefault();
+        document.body.dispatchEvent(first);
+        const prevented=!document.querySelector('#chat-row-menu').hidden;
+        const second=new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true,isComposing:true});
+        document.body.dispatchEvent(second);
+        return {prevented,composing:!document.querySelector('#chat-row-menu').hidden};
+      });
+      check('chat row ignores consumed and composing Escape',ignored.prevented&&ignored.composing,JSON.stringify(ignored));
+      await chatPage.keyboard.press('Escape');
+      await sleep(120);
+      st=await state();
+      check('chat row blurred Escape closes and restores focus',!st.open&&st.focusedRow&&st.expanded===null,JSON.stringify(st));
+    } finally {
+      await chatPage.close();
+    }
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await page.close();

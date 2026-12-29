@@ -1,0 +1,36 @@
+name: Dot33 chat menu Escape proof
+on:
+  push:
+    branches: ['dot33/proof-chat-menu-escape-20261229']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact candidate and baseline negative control
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          test "$(git rev-parse HEAD^)" = "871a1fd0640ae32ad0d16ea9ba4f04f50ddfc62f"
+          git diff --exit-code HEAD^ HEAD -- web/static/app.js
+          google-chrome --version
+          node test/ui/escape-closes-menu.js
+          git show 3f8aeb28eb3aa4997ee457422745a40afa1d732f:web/static/app.js > web/static/app.js
+          set +e
+          node test/ui/escape-closes-menu.js > /tmp/escape-base.log 2>&1
+          base=$?
+          set -e
+          cat /tmp/escape-base.log
+          test "$base" -ne 0
+          grep -q 'FAIL.*chat row blurred Escape closes and restores focus' /tmp/escape-base.log
+          grep -q 'ok.*chat row ordinary Escape closes and restores focus' /tmp/escape-base.log

@@ -574,8 +574,30 @@ async function open(browser, port, lang) {
             await targetPage.$eval('#message-menu', el => el.hidden) && state.asked.length === beforePhoto);
           await targetPage.keyboard.press('Escape');
           const caption = await openCaptionMenu(targetPage, 601);
+          // Wait beyond the new preview quiet period: an action that appeared
+          // for one frame is not usable. Keep the actual trusted pointer.
+          await sleep(220);
           check(locale + ' actual caption pointer opens Translate', caption &&
+            await targetPage.$eval('#message-menu', el => !el.hidden) &&
             (await menuActions(targetPage)).includes('translate'));
+          const noMove = await targetPage.evaluate(() => {
+            const list = document.getElementById('messages');
+            const before = {top:list.scrollTop,left:list.scrollLeft};
+            list.dispatchEvent(new Event('scroll'));
+            return {before, after:{top:list.scrollTop,left:list.scrollLeft},
+              hidden:document.getElementById('message-menu').hidden};
+          });
+          check(locale + ' stationary queued scroll keeps same pointer menu', !noMove.hidden &&
+            noMove.before.top === noMove.after.top && noMove.before.left === noMove.after.left &&
+            (await menuActions(targetPage)).includes('translate'), JSON.stringify(noMove));
+          const movement = await targetPage.evaluate(() => {
+            const list=document.getElementById('messages'),before=list.scrollTop;
+            list.scrollTop=before>0?0:Math.min(30,list.scrollHeight-list.clientHeight);
+            return {before,after:list.scrollTop};
+          });
+          await sleep(180);
+          check(locale + ' real scroll closes same pointer menu', movement.before !== movement.after &&
+            await targetPage.$eval('#message-menu', el => el.hidden),JSON.stringify(movement));
           await targetPage.keyboard.press('Escape');
           check(locale + ' actual row keyboard opens photo caption menu', await openRowMenuByKeyboard(targetPage, 601));
         } else {

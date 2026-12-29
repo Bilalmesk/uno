@@ -1,0 +1,45 @@
+name: Dot33 caption scroll ownership proof
+on:
+  push:
+    branches: ['dot33/proof-caption-scroll-ownership-20261229']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser driver
+        run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact candidate, real caption pointer and actual scroll closure
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          test "$(git rev-parse HEAD^)" = "1c7a6be798622d912764e8c72d5007223c34804f" || exit 1
+          git diff --name-only HEAD^ HEAD
+          node --check web/static/app.js
+          google-chrome --version
+          rc=0
+          for n in 1 2 3; do
+            echo "CANDIDATE RUN $n"
+            node test/ui/translate.js || rc=1
+          done
+          echo "BASELINE MUTATION"
+          git show HEAD^:web/static/app.js > web/static/app.js
+          set +e
+          node test/ui/translate.js > /tmp/caption-baseline.log 2>&1
+          baseline=$?
+          set -e
+          cat /tmp/caption-baseline.log
+          if [ "$baseline" -eq 0 ] || ! grep -q 'FAIL.*stationary queued scroll keeps same pointer menu' /tmp/caption-baseline.log; then
+            echo "The baseline did not fail the named regression"
+            rc=1
+          fi
+          exit "$rc"

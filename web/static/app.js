@@ -5778,6 +5778,16 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
   messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
     load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+  // A scroll event may have been queued before this pointer opened the
+  // menu. Record its actual anchor; a notification without any movement
+  // is not a reason to dismiss a still-current menu.
+  if (!keyboard && point) {
+    const history = $('#messages'), bubble = $('.bubble', row);
+    if (history && bubble) messageMenuTarget.pointerAnchor = {
+      top: history.scrollTop, left: history.scrollLeft,
+      rect: bubble.getBoundingClientRect(),
+    };
+  }
   const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
@@ -6001,6 +6011,13 @@ function bindMessageMenu() {
     // Tab can queue a scroll before Enter opens the menu. Follow the same
     // visible keyboard trigger, but never carry actions to a replacement row.
     const { trigger, row } = target;
+    const anchor = target.pointerAnchor;
+    if (anchor && messageMenuCurrent(target) && messageMenuMessage(row) === target.message) {
+      const bubble = $('.bubble', row), rect = bubble?.getBoundingClientRect();
+      if (rect && history.scrollTop === anchor.top && history.scrollLeft === anchor.left &&
+          rect.top === anchor.rect.top && rect.bottom === anchor.rect.bottom &&
+          rect.left === anchor.rect.left && rect.right === anchor.rect.right) return;
+    }
     if (target.keyboard && trigger && row.contains(trigger) && messageMenuCurrent(target) &&
         messageMenuMessage(row) === target.message) {
       const box = history.getBoundingClientRect();

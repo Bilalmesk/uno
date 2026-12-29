@@ -93,6 +93,31 @@ const menuState = (page) => page.evaluate(() => {
   };
 });
 
+// showMessageMenu unhides the menu first and takes the keyboard on the next
+// frame, so the claim "opens with the keyboard in it" is the state after that
+// frame. Reading activeElement the instant the node un-hides makes this a coin
+// toss on a loaded runner, which is how it failed twice in CI on 6ec42662.
+//
+// This returns whether the message menu itself took the keyboard, and a timeout
+// is false rather than silence. Silence was the defect in the first version of
+// this helper: it caught the timeout and carried on, so a second open that never
+// took the keyboard blurred an unfocused page and "the focus out of it" passed
+// for the wrong reason. The claim is asserted at both call sites, because a
+// general property asserted from one call site is not a property.
+const waitForMessageMenuFocus = async (page) => {
+  try {
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('#message-menu');
+      if (!menu || menu.hidden) return false;
+      const first = menu.querySelector('[role="menuitem"]');
+      return !!first && document.activeElement === first;
+    }, { timeout: 3000 });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const blurToBody = (page) => page.evaluate(() => {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 });
@@ -123,8 +148,9 @@ const blurToBody = (page) => page.evaluate(() => {
 
     await page.mouse.click(box.x, box.y, { button: 'right' });
     await page.waitForFunction(() => !document.querySelector('#message-menu').hidden, { timeout: 5000 }).catch(() => {});
+    const openedFocus = await waitForMessageMenuFocus(page);
     const opened = await menuState(page);
-    check('a right-click opens the message menu with the keyboard in it', opened.msgOpen && opened.focusInMenu, JSON.stringify(opened));
+    check('a right-click opens the message menu with the keyboard in it', openedFocus && opened.msgOpen && opened.focusInMenu, JSON.stringify({ ...opened, openedFocus }));
     await page.keyboard.press('Escape');
     await sleep(150);
     const closed = await menuState(page);
@@ -132,6 +158,8 @@ const blurToBody = (page) => page.evaluate(() => {
 
     await page.mouse.click(box.x, box.y, { button: 'right' });
     await page.waitForFunction(() => !document.querySelector('#message-menu').hidden, { timeout: 5000 }).catch(() => {});
+    const reopenedFocus = await waitForMessageMenuFocus(page);
+    check('the reopened message menu holds the keyboard before deliberate blur', reopenedFocus, JSON.stringify({ reopenedFocus }));
     await blurToBody(page);
     const deaf = await menuState(page);
     check('the menu is still open with the focus out of it', deaf.msgOpen === true && deaf.focusInMenu === false, JSON.stringify(deaf));

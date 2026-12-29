@@ -186,19 +186,31 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       // series view is still open underneath, so this is its own button.
       await page.click('#vault-channels-open');
       await waitRequest(page, 4);
-      await finish(page, 3, { channels: [{ ...SCANNED, scanned_at: 'yesterday' }] });
-      await waitText(page, '#vault-channels-sub', 'Uno could not read the Vault channels.');
+      // One unreadable row among readable ones is a shape the page and the core
+      // disagree about, which is ours and not something he did: the row is not
+      // drawn, the rest of the list stays usable, and no message reaches him. A
+      // row drawn from it would say "Invalid Date" or print 1970.
+      await finish(page, 3, { channels: [SCANNED, { ...SCANNED, peer_key: 'channel:9', scanned_at: 'yesterday' }] });
+      // Wait for the reply to have been applied - the subtitle only appears once
+      // the list exists - rather than for the row count this test expects: a
+      // wait on the expected count turns a wrong answer into a timeout, and a
+      // timeout says nothing about which row was drawn.
+      await waitText(page, '#vault-channels-sub', 'Every channel in your chat list, plus channels the Vault has already indexed.');
       const broken = await page.$eval('#vault-channels-body', (node) => node.textContent);
       assert.doesNotMatch(broken, /NaN|1970|Invalid Date/, 'a malformed row is not formatted');
-      assert.deepEqual(await rows(page), [], 'and it draws no row');
+      assert.deepEqual((await rows(page)).map((row) => row.peer), ['channel:1'],
+        'the readable row is drawn and the unreadable one is not');
 
-      // A finished scan dated zero is the same defect wearing a real shape.
-      await page.click('#vault-channels-retry');
+      // A reply where nothing at all can be read is the case worth telling him
+      // about, and a finished scan dated zero is one of the shapes that gets
+      // there: it is refused rather than printed as 1970.
+      await page.click('#vault-channels-close');
+      await page.click('#vault-channels-open');
       await waitRequest(page, 5);
       await finish(page, 4, { channels: [{ ...SCANNED, scan_completed: true, scanned_at: 0 }] });
       await waitText(page, '#vault-channels-sub', 'Uno could not read the Vault channels.');
       const zeroed = await page.$eval('#vault-channels-body', (node) => node.textContent);
-      assert.doesNotMatch(zeroed, /1970/, 'a finished scan dated zero is refused, not printed');
+      assert.doesNotMatch(zeroed, /1970/, 'a finished scan dated zero is never printed');
     });
 
     // ---- Arabic: the same screen, with no English sentence in it

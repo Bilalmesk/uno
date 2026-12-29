@@ -1,0 +1,39 @@
+name: Dot33 trusted profile selection and copy
+on:
+  push:
+    branches: ['dot33/proof-profile-copy-20261229']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "65fcfe787e405766afe27fdd578f5269903b51d4"
+          git diff --exit-code HEAD^ HEAD -- web/static
+          npm ci --prefix test/ui --no-audit --no-fund
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8908 >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; git restore --source=HEAD -- web/static/app.css; tail -n 15 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          node test/ui/proof-profile-copy-dot33.js http://127.0.0.1:8908/
+          git show HEAD^^:web/static/app.css > web/static/app.css
+          set +e
+          node test/ui/proof-profile-copy-dot33.js http://127.0.0.1:8908/ > "$fixture/negative" 2>&1
+          rc=$?
+          set -e
+          cat "$fixture/negative"
+          test "$rc" != 0
+          grep -q '^FAIL en' "$fixture/negative"
+          grep -q '^FAIL ar' "$fixture/negative"

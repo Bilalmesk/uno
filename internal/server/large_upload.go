@@ -58,28 +58,41 @@ func (stages *uploadStages) notifyFreedLocked() {
 	}
 }
 
-// acquireStage takes the one staging slot, waiting for it while another file
-// holds it. One large attachment is prepared at a time, which is the app's own
-// limit rather than something Telegram asked for, so a second file has done
-// nothing wrong and waits its turn. It reports false when the request ended
-// while waiting, in which case there is nobody left to answer.
-func (stages *uploadStages) acquireStage(ctx context.Context) (uint64, bool) {
+// admissionRevision pins the account revision before reading or waiting on a
+// request. A slow request must not adopt a later account's staging revision.
+func (stages *uploadStages) admissionRevision() uint64 {
+	stages.mu.Lock()
+	defer stages.mu.Unlock()
+	return stages.revision
+}
+
+// acquireStage takes the one staging slot, waiting while another file holds
+// it. An ordinary release lets waiters proceed, but retirement invalidates
+// every admission from the old revision, including those still parked.
+func (stages *uploadStages) acquireStage(ctx context.Context, revision uint64) error {
 	for {
 		stages.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			stages.mu.Unlock()
+			return err
+		}
+		if stages.revision != revision {
+			stages.mu.Unlock()
+			return tg.ErrLargeUploadChanged
+		}
 		if stages.stage != nil && stages.stage.sending == nil && !stages.stage.grant.Current() {
 			stages.dropLocked()
 		}
 		if !stages.preparing && stages.stage == nil {
 			stages.preparing = true
-			revision := stages.revision
 			stages.mu.Unlock()
-			return revision, true
+			return nil
 		}
 		wait := stages.freeSignalLocked()
 		stages.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return 0, false
+			return ctx.Err()
 		case <-wait:
 		}
 	}
@@ -177,6 +190,10 @@ func (stages *uploadStages) cancel() {
 	stages.mu.Lock()
 	defer stages.mu.Unlock()
 	stages.revision++
+	// A retired waiter must wake even if the preparing or sending holder
+	// cannot release its slot yet. Its revision check, not the slot, decides
+	// whether it may proceed.
+	stages.notifyFreedLocked()
 	if stages.stage != nil && stages.stage.sending != nil {
 		stages.stage.sending()
 	} else {
@@ -192,6 +209,7 @@ func (s *Server) handleLargeUploadBegin(w http.ResponseWriter, r *http.Request) 
 
 func startLargeUpload(w http.ResponseWriter, r *http.Request, dir string, stages *uploadStages,
 	authorize func(context.Context, string, int64) (largeUploadAuthorization, error)) {
+	revision := stages.admissionRevision()
 	var req beginLargeUpload
 	if !decodeLargeUpload(w, r, 16<<10, &req) {
 		return
@@ -210,10 +228,12 @@ func startLargeUpload(w http.ResponseWriter, r *http.Request, dir string, stages
 		req.Mime = "application/octet-stream"
 	}
 
-	revision, acquired := stages.acquireStage(r.Context())
-	if !acquired {
-		// The request ended while it was waiting for the slot. Nothing was
-		// staged, and there is nobody left to tell.
+	if err := stages.acquireStage(r.Context(), revision); err != nil {
+		if errors.Is(err, tg.ErrLargeUploadChanged) {
+			rejectLargeAuthorization(w, err)
+		}
+		// A cancelled request has nobody left to answer. A retired request
+		// cannot acquire a slot, obtain a grant or allocate an attachment.
 		return
 	}
 	defer stages.releaseStage()

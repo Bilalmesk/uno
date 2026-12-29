@@ -1,0 +1,22 @@
+name: Dot33 harness annotation proof
+on:
+  push:
+    branches: [dot33/proof-harness-annotation-20261229]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact unmodified candidate helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "4eec37725506ee3a71ce6533a198936bb92ff5e9"
+          git diff --exit-code HEAD^ HEAD -- test/ui/run-all.sh
+      - name: Attempt isolation, encoding, recovery and trailing PASS control
+        run: bash test/ui/dot33-annotation-proof.sh

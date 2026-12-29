@@ -20805,15 +20805,22 @@ function vaultChannelsCurrent(owner, epoch) {
 // and the one worth telling him about.
 function vaultChannelRows(data) {
   if (!Array.isArray(data?.channels)) throw new Error();
-  const count = (n) => Number.isInteger(n) && n >= 0;
+  const count = (n) => Number.isSafeInteger(n) && n >= 0;
   const label = (v) => v === undefined || v === null || typeof v === 'string';
+  // The route answers channels and chats. A user peer in this list is a reply
+  // that is not the shape it claims, and drawing it would put a person in a
+  // list of channels.
+  const peer = (v) => typeof v === 'string' && /^(channel|chat):[^:]/.test(v);
+  // A scan time is seconds, and the formatter throws a RangeError on anything a
+  // Date cannot represent - which used to take the whole screen down with it.
+  const scanTime = (n) => count(n) && n * 1000 <= 8640000000000000;
   const rows = data.channels.map((channel) => {
     if (!channel || typeof channel !== 'object') return null;
-    if (typeof channel.peer_key !== 'string' || !channel.peer_key) return null;
+    if (!peer(channel.peer_key)) return null;
     if (!count(channel.indexed_posts) || !count(channel.indexed_variants) ||
         !count(channel.known_bytes) || !count(channel.unknown_size_variants)) return null;
     if (typeof channel.scan_completed !== 'boolean') return null;
-    if (!count(channel.scanned_at)) return null;
+    if (!scanTime(channel.scanned_at)) return null;
     if (channel.scan_completed && channel.scanned_at <= 0) return null;
     if (!label(channel.title) || !label(channel.username)) return null;
     return {
@@ -20829,6 +20836,11 @@ function vaultChannelRows(data) {
     };
   });
   const readable = rows.filter(Boolean);
+  if (readable.length !== rows.length) {
+    // Not shown to him, but not silent either: a dropped row is a page and core
+    // that disagree about the shape, and the log is where that is found.
+    console.warn('vault channels: dropped unreadable rows', rows.length - readable.length);
+  }
   if (data.channels.length && !readable.length) throw new Error();
   return readable;
 }
@@ -20865,6 +20877,25 @@ function vaultChannelScanLine(channel) {
 function renderVaultChannels() {
   const box = $('#vault-channels');
   if (!box || box.hidden) return;
+  try {
+    paintVaultChannels(box);
+  } catch (err) {
+    // Whatever a row carries, a screen with no way out is worse than any of it.
+    // If painting throws - from a formatter, a lookup, anything - the panel
+    // falls back to the state it shows when the list cannot be read, which
+    // always carries a Retry, so the next malformed field leaves him somewhere
+    // he can act rather than at a heading over an empty body.
+    console.error('vault channels: the list could not be drawn', err);
+    vaultChannelsState.failed = true;
+    try {
+      paintVaultChannels(box);
+    } catch (_) {
+      // The state branch writes two sentences and a button; nothing to add.
+    }
+  }
+}
+
+function paintVaultChannels(box) {
   const state = vaultChannelsState;
   const body = $('#vault-channels-body');
   $('#vault-channels-title').textContent = t('All channels');
@@ -20953,7 +20984,15 @@ async function openVaultChannels() {
 function closeVaultChannels() {
   vaultChannelsState.epoch += 1;
   const box = $('#vault-channels');
-  if (box) box.hidden = true;
+  if (box) {
+    box.hidden = true;
+    // The rows are the account's data, so closing the overlay clears them rather
+    // than leaving them in the document for anything that un-hides the node.
+    const body = $('#vault-channels-body');
+    if (body) body.innerHTML = '';
+    const sub = $('#vault-channels-sub');
+    if (sub) sub.textContent = '';
+  }
   vaultChannelsState.open = false;
   vaultChannelsState.pending = null;
   vaultChannelsState.data = null;
@@ -25755,12 +25794,38 @@ function setBootStep(text) {
   setWaiting($('#boot-step'), text);
 }
 
+// Overlays that live outside #app, because hiding #app does not hide them.
+// Every one of them has to be retired on a core failure, and the list is the
+// place a new one is added: enumerating them by name inside bootFailed is how
+// the channels overlay was missed while the preview overlay was remembered.
+const OUTSIDE_APP_OVERLAYS = [
+  { name: 'message shot', retire: () => retireMessageShot() },
+  { name: 'inline animation media', retire: () => retireInlineAnimationMedia() },
+  { name: 'vault channels', retire: () => closeVaultChannels() },
+  { name: 'vault', retire: () => closeVault() },
+];
+
+// retireOverlays takes down everything that is not inside #app, so a core
+// failure cannot leave one of them holding the previous account's data over the
+// boot screen.
+function retireOverlays() {
+  for (const overlay of OUTSIDE_APP_OVERLAYS) {
+    try {
+      overlay.retire();
+    } catch (err) {
+      console.error('could not retire the ' + overlay.name + ' overlay', err);
+    }
+  }
+}
+
 function bootFailed(err) {
   retireActionConfirm();
-  // The independent preview overlay is outside #app. A core failure must
-  // retire its bytes and any held authorization before hiding the main pane.
-  retireMessageShot();
-  retireInlineAnimationMedia();
+  // A core failure must retire every overlay outside #app - their bytes, their
+  // held authorizations and the account's data - before hiding the main pane.
+  // retireOverlays covers the message shot, inline animation media and both
+  // vault views; retireActionConfirm is the confirmation dialog, which holds a
+  // token rather than bytes and is retired synchronously before the rest.
+  retireOverlays();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;

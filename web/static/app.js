@@ -1448,12 +1448,15 @@ const toastSeen = new Map();
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
 
-// A link dragged out of the window is a browser gesture: it hands the address
-// to the desktop and leaves a ghost of the row behind. The window is an app, so
-// a link only ever opens the way the app opens one - a click that the app
-// answers itself.
+// A link or a picture dragged out of the window is a browser gesture: it hands
+// the address or the file to the desktop and leaves a ghost of the element
+// behind. The window is an app, so a link only ever opens the way the app opens
+// one - a click that the app answers itself - and a picture stays where it is.
+// The page marks the pictures it draws as not draggable; this catches whatever
+// is drawn without that mark, so the gesture is shut for the whole window
+// rather than for the elements somebody remembered.
 document.addEventListener('dragstart', (event) => {
-  const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  const target = event.target instanceof Element ? event.target.closest('a[href], img') : null;
   if (target) event.preventDefault();
 }, true);
 
@@ -10357,7 +10360,7 @@ function videoPoster(m, info, icon, length, size) {
     : '';
   const facts = [length, size].filter(Boolean).join(' · ');
   return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ' data-state="new"' : ''}>
-    ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
+    ${thumbnail ? `<img data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
     <span class="play-ico">${icon}</span>
     ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
@@ -10401,9 +10404,9 @@ function inlineImage(m, kind) {
   const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
   return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
-      <img data-media="${esc(src)}" alt="" hidden />
+      <img data-media="${esc(src)}" alt="" draggable="false" hidden />
     </button>
-    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" />` : ''}
+    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" draggable="false" />` : ''}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
@@ -11115,7 +11118,7 @@ function pagePreviewHTML(m) {
   const host = linkHost(url);
   const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
   const media = picture
-    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" hidden /></span>`
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
     : '';
   const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
     (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
@@ -11610,7 +11613,7 @@ function drawCustomEmoji(el, one) {
   el.textContent = '';
   const media = isVideo
     ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
-    : Object.assign(document.createElement('img'), { src, alt: '' });
+    : Object.assign(document.createElement('img'), { src, alt: '', draggable: false });
   el.append(media);
   el.dataset.painted = '1';
 }

@@ -62,6 +62,8 @@ This is written down because it happened. A sweep of 542 branches was computed a
 
 **Record the refs before you delete them.** A deletion list without the tips it deletes cannot be undone exactly. Before an authorized batch, write down each ref name and its current full tip SHA, and make sure each of those objects survives the deletion - prove the tip is reachable from protected `main`, or keep a separate retained archive you have verified. Immediately before each deletion, re-read the actual refs, the open pull requests, the claims and the holds, and skip any ref that changed or that you cannot verify. A list is only as good as the moment it was measured.
 
+**Name the authorization.** "An authorized batch" means one person's message, on a dated linkable thread, that names the scope being deleted - quoted in the batch's own record with who said it and when. Without that the phrase has no referent, and the next person cannot tell whether they are allowed to run a sweep or are reading about one that already happened.
+
 ### Restoring a branch that was deleted
 
 Two different facts decide whether a deleted branch can come back exactly, and they are not the same fact.
@@ -79,7 +81,9 @@ Restore from the strongest record you have, in this order.
 
 2. **Check the ref does not already exist first.** Never overwrite a ref that is present or that has moved since the deletion: recreate only a ref that is absent, and verify its full SHA afterwards.
 
-3. **A pull request's head is a fallback, not the procedure.** It is the best candidate when no pre-delete record exists:
+3. **When the recorded tip and a pull request head disagree, the recorded tip wins**, and the pull request that restores it says so: the head it recorded was a different sha, and why. That disagreement is information about how the branch moved, not a reason to prefer the record that happens to be easier to find.
+
+4. **A pull request's head is a fallback, not the procedure.** It is the best candidate when no pre-delete record exists:
 
        gh pr list --state all --head <branch> --json headRefOid,state,number
 

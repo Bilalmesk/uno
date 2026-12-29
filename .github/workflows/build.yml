@@ -1974,6 +1974,10 @@ jobs:
         if: always()
         with:
           name: harness-screenshots-${{ matrix.shard }}
+          # freeze-repair: harness-failure-summary
+          # The shards write the failing case's name beside the screenshots, so a
+          # red run says which case failed instead of only which shard. Reviewed
+          # in #865; the gate job echoes it.
           path: |
             shots/*.png
             shots/harness-failures-*.txt

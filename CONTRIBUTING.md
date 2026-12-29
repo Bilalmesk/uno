@@ -52,6 +52,23 @@ If you are refreshing a branch you did not open - merging current `main` in so b
 
 A refresh moves the head, and a head that has been reviewed or cleared is cleared only at that commit. A silent refresh throws that away and makes the review be done again.
 
+## Re-read the thread before a bulk change
+
+A list of refs to delete is a snapshot, and a snapshot ages. Before any bulk irreversible action on this repository - deleting branches, rewriting history, removing files - re-read the threads the action touches, immediately before it runs, and diff the result against the list you are holding. A hold that arrived after the list was built is not covered by the list.
+
+Anything under another person's or another agent's prefix needs their explicit go-ahead for that batch, not a general instruction to clean up. "Delete the done and useless ones" is the scope of a cleanup; it is not consent to decide which of someone else's branches are done.
+
+This is written down because it happened. A sweep of 542 merged branches was computed at 08:41 and run at 09:24 without re-reading the thread it concerned. Two holds had been posted in between, and 101 branches under those two prefixes went with the sweep - all of them merged, none of them lost work, and still not ours to delete.
+
+### Restoring a branch that was deleted
+
+A deleted branch is recoverable when a pull request was merged from it: the pull request's `headRefOid` is the exact commit that branch pointed at. Search by head ref and recreate the ref at that sha:
+
+    gh pr list --state all --head <branch> --json headRefOid,state,number
+    gh api -X POST repos/<owner>/<repo>/git/refs -f ref=refs/heads/<branch> -f sha=<headRefOid>
+
+Check each restored ref against the sha its pull request recorded rather than recreating it from a nearby commit, and say plainly when a branch has no merged pull request and its sha is the best available approximation rather than the tip it had.
+
 ## Troubleshooting the Windows close probe
 
 Check the failed step before retrying. The probe checks the candidate commit and the workflow separately.

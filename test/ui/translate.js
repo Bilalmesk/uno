@@ -137,8 +137,43 @@ async function openCaptionMenu(page, id) {
   });
   if (!point) return false;
   await page.mouse.click(point.x, point.y, { button: 'right' });
-  await sleep(250);
-  return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+  // The app builds the menu's actions and only then unhides it, so what it
+  // promises is a visible menu with actions in it - not that both are true in
+  // the same tick as the click. Reading the menu immediately was asserting the
+  // timing of an implementation detail, and it failed about once in seventy
+  // runs, in both languages, on a page that defers image loads by up to 120 ms.
+  // The bound is on the promise, not on the assertion: if the menu never opens
+  // this still fails, and the assertion that follows still has to find the
+  // caption's own action.
+  try {
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('#message-menu');
+      return !!menu && !menu.hidden && !!menu.querySelector('[data-message-menu-action]');
+    }, { timeout: 2000 });
+    return true;
+  } catch (err) {
+    // The click did not open a menu. Say what the pointer was over at the
+    // moment it was sent, and what the caption's row looked like then, rather
+    // than only that a menu failed to appear.
+    const miss = await page.evaluate(({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      const row = document.querySelector('.msg[data-id="601"]');
+      const body = row && row.querySelector('.bubble .body');
+      const img = row && row.querySelector('.shot img[data-media]');
+      return {
+        hit: hit ? hit.tagName + '.' + (hit.className || '') : null,
+        rowTop: row ? Math.round(row.getBoundingClientRect().top) : null,
+        bodyTop: body ? Math.round(body.getBoundingClientRect().top) : null,
+        imgVisible: !!(img && !img.hidden),
+        selCollapsed: window.getSelection() ? window.getSelection().isCollapsed : null,
+        selText: String(window.getSelection() ? window.getSelection().toString() : '').slice(0, 40),
+        menuHidden: document.getElementById('message-menu')?.hidden ?? null,
+        x: Math.round(x), y: Math.round(y),
+      };
+    }, { x: point.x, y: point.y });
+    console.log('CAPTIONMISS ' + JSON.stringify(miss));
+    return false;
+  }
 }
 
 async function openRowMenuByKeyboard(page, id) {

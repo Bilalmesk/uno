@@ -2157,6 +2157,7 @@ function renderLogin(status) {
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
   if (status?.state !== 'ready') {
+    retireActionConfirm();
     retireChosenTopics();
     retireBotCommands();
   }
@@ -4455,7 +4456,17 @@ const chatMenuIcons = {
 };
 let chatMenuTarget = null;
 const pendingChatMenuActions = new Set();
-let confirmingAction = false;
+let confirmingAction = null;
+
+// The native close event runs later. Invalidate even an already clicked
+// approval now, before a replacement session can reuse the same account id.
+function retireActionConfirm() {
+  if (!confirmingAction) return;
+  confirmingAction.retired = true;
+  $('#action-confirm-approve').onclick = null;
+  $('#action-confirm-description').textContent = '';
+  $('#action-confirm').close();
+}
 
 // A native modal keeps the rest of the window inert. Only a deliberate press
 // of the action button approves. All other exits (including a reset) cancel.
@@ -4463,9 +4474,10 @@ async function confirmAction(label, question, icon = 'delete') {
   const dialog = $('#action-confirm');
   const account = signedInAccount(), scope = chatMenuScope();
   const peer = state.active, load = state.chatLoad;
-  if (confirmingAction || $('dialog[open]') || !dialogActionCurrent(scope)) return false;
+  if (confirmingAction || $('#app').hidden || $('dialog[open]') || !dialogActionCurrent(scope)) return false;
   const opener = document.activeElement;
-  confirmingAction = true;
+  const pending = { retired: false };
+  confirmingAction = pending;
   try {
     $('svg', dialog).innerHTML = chatMenuIcons[icon];
     $('#action-confirm-title').textContent = t(label);
@@ -4481,8 +4493,9 @@ async function confirmAction(label, question, icon = 'delete') {
     };
     dialog.showModal();
     await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    if (pending.retired || $('#app').hidden) return false;
     if ((!opener.isConnected || document.activeElement === document.body || dialog.contains(document.activeElement)) &&
-        !$('#app').hidden && !$('dialog[open]')) {
+        !$('dialog[open]')) {
       for (const selector of ['#chatlist .row[data-peer]', '#messages', '#btn-notifications', '#search']) {
         const fallback = $(selector);
         fallback?.focus({ preventScroll: true });
@@ -4492,7 +4505,7 @@ async function confirmAction(label, question, icon = 'delete') {
     return approved && dialogActionCurrent(scope) && account === signedInAccount() &&
       peer === state.active && load === state.chatLoad;
   } finally {
-    confirmingAction = false;
+    confirmingAction = null;
     $('#action-confirm-approve').onclick = null;
     $('#action-confirm-description').textContent = '';
   }
@@ -13707,7 +13720,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
-  $('#action-confirm').close();
+  retireActionConfirm();
   translator?.retire?.(); retireMessageShot();
   sharedMedia?.close(false);
   endOutgoingCall();
@@ -19390,6 +19403,7 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        retireActionConfirm();
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
         retireInlineAnimationMedia();
@@ -25310,6 +25324,12 @@ function withTimeout(promise, ms, message) {
   });
 }
 
+function applyAccountSnapshot(data) {
+  const previous = accountView.snapshot;
+  if (previous?.scope !== data.scope || previous?.active !== data.active) retireActionConfirm();
+  accountView.snapshot = data;
+}
+
 function validAccountSnapshot(data) {
   return data && /^[a-f0-9]{32}$/.test(data.scope) &&
     /^(primary|[a-f0-9]{32})$/.test(data.active) && Array.isArray(data.profiles) &&
@@ -25385,7 +25405,7 @@ function openAccountSwitcher(origin) {
     if (!dialog.open || accountView.changing || !validAccountSnapshot(data) || data.scope !== scope) return;
     if (JSON.stringify(data.profiles) === JSON.stringify(accountView.snapshot.profiles)) return;
     const focused = document.activeElement?.dataset.profile;
-    accountView.snapshot = data;
+    applyAccountSnapshot(data);
     renderAccountSwitcher();
     if (focused) $$('.account-switch-row', dialog).find((button) => button.dataset.profile === focused)?.focus();
   }).catch(() => {}); // A local refresh failure never empties the usable list.
@@ -25393,6 +25413,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    retireActionConfirm();
     translator?.retire?.(); retireMessageShot();
     hideCompactFolderTip();
     sharedMedia?.close(false);
@@ -25513,6 +25534,7 @@ function setBootStep(text) {
 }
 
 function bootFailed(err) {
+  retireActionConfirm();
   // The independent preview overlay is outside #app. A core failure must
   // retire its bytes and any held authorization before hiding the main pane.
   retireMessageShot();
@@ -25556,7 +25578,7 @@ async function boot() {
         if (useBridge()) {
           try {
             const data = await withTimeout(api('/api/accounts/bootstrap'), 4000, 'Uno could not read the selected account.');
-            if (validAccountSnapshot(data)) accountView.snapshot = data;
+            if (validAccountSnapshot(data)) applyAccountSnapshot(data);
             else if (data?.active || data?.scope) throw new Error('Uno received an invalid account profile.');
           } catch (err) {
             if (err.status !== 404) throw err; // An older shell-test core has no account API.

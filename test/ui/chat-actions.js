@@ -385,6 +385,61 @@ async function runLanguage(context, width, height, lang) {
   await hidden();
   await page.evaluate(() => { accountView.snapshot = null; });
   assert.equal(actions.length, count, 'stale scope cannot mute');
+
+  // The modal lives outside #app. Session changes must erase the question
+  // synchronously, including when the old account id comes back immediately.
+  await open('user:6');
+  await activate('delete');
+  // The trusted click closes the dialog, but its close event has not run.
+  // Lose and regain the same owner in that window. The click must expire.
+  await page.$eval('#action-confirm-approve', button => {
+    button.addEventListener('click', () => {
+      const previous = state.status;
+      handleEvent('state', { ...previous, self: { ...previous.self, id: 888881 } });
+      handleEvent('state', previous);
+    }, { once: true });
+  });
+  await page.click('#action-confirm-approve');
+  await page.waitForFunction(() => !confirmingAction);
+  assert.equal(actions.length, count, 'owner change invalidates a queued approval');
+  for (const transition of ['owner', 'scope', 'switch', 'session', 'failure']) {
+    await page.waitForSelector(row('user:6'), { visible: true });
+    await open('user:6');
+    await activate('delete');
+    await page.waitForSelector('#action-confirm[open]');
+    assert.match(await page.$eval('#action-confirm-description', el => el.textContent), /Hamza/);
+    const retired = await page.evaluate(change => {
+      const previous = state.status;
+      if (change === 'owner') {
+        handleEvent('state', { ...previous, self: { ...previous.self, id: 888881 } });
+        handleEvent('state', previous);
+      } else if (change === 'scope') {
+        const saved = accountView.snapshot;
+        applyAccountSnapshot({ ...saved, scope: 'a'.repeat(32) });
+        accountView.snapshot = saved;
+      } else if (change === 'switch') {
+        setAccountSwitchBusy(true);
+        setAccountSwitchBusy(false);
+      } else if (change === 'session') {
+        handleEvent('state', { state: 'phone' });
+        handleEvent('state', previous);
+      } else {
+        bootFailed(new Error('fixture core stopped'));
+      }
+      document.querySelector('#action-confirm-approve').click();
+      return [document.querySelector('#action-confirm').open,
+        document.querySelector('#action-confirm-description').textContent];
+    }, transition);
+    assert.deepEqual(retired, [false, ''], transition + ' retires the question immediately');
+    await page.waitForFunction(() => !confirmingAction);
+    assert.equal(actions.length, count, transition + ' cannot send the old action');
+  }
+  await page.goto(base, { waitUntil: 'networkidle2' });
+  await page.waitForSelector(row('user:6'), { visible: true });
+  await open('user:6');
+  await acceptedConfirm(/Hamza/, () => activate('delete'));
+  await page.waitForSelector(row('user:6'), { hidden: true });
+  assert.deepEqual(actions.slice(count), [{ peer: 'user:6', action: 'delete' }]);
   assert.deepEqual(errors, [], `no page errors in ${lang}`);
 }
 

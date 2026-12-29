@@ -18,6 +18,8 @@ const puppeteer = require('puppeteer-core');
       await page.setViewport({ width: 1000, height: 760 });
       if (lang === 'ar') await page.evaluateOnNewDocument(() => localStorage.setItem('uno-lang', 'ar'));
       else await page.evaluateOnNewDocument(() => localStorage.removeItem('uno-lang'));
+      // Exercise the fallback separately from Chromium's native light dismiss.
+      if (own) await page.evaluateOnNewDocument(() => { delete HTMLDialogElement.prototype.closedBy; });
       await page.goto(TARGET, { waitUntil: 'networkidle2' });
       await page.waitForSelector('.msg[data-id="405"]', { visible: true });
       await page.waitForFunction(() => state.status?.state === 'ready');
@@ -39,7 +41,21 @@ const puppeteer = require('puppeteer-core');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'action-confirm-approve');
       await page.evaluate(() => document.querySelector('#action-confirm-approve').click());
       assert.ok(await page.$('#action-confirm[open]'));
-      if (own) await page.mouse.click(3, 3);
+      if (own) {
+        const padding = await page.$eval('#action-confirm', el => {
+          el.removeAttribute('closedby');
+          const rect = el.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + 6 };
+        });
+        await page.mouse.click(padding.x, padding.y);
+        assert.ok(await page.$('#action-confirm[open]'), 'padding does not count as the backdrop');
+        await page.mouse.move(padding.x, padding.y);
+        await page.mouse.down();
+        await page.mouse.move(3, 3);
+        await page.mouse.up();
+        assert.ok(await page.$('#action-confirm[open]'), 'dragging from inside does not dismiss');
+        await page.mouse.click(3, 3);
+      } else if (lang === 'ar') await page.mouse.click(3, 3);
       else await page.keyboard.press('Escape');
       await page.waitForSelector('#action-confirm', { hidden: true, timeout: 3000 });
       assert.ok(message, `${lang} own=${own}: the delete confirmation appeared`);

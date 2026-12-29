@@ -192,6 +192,91 @@ check('the scan names a literal in every shape it claims to catch',
   blind.length === 0,
   blind.length ? `blind to: ${blind.join(', ')}` : `${SHAPE_SAMPLES.length} shapes`);
 
+// Appended checks: interpolated English inside the vault region.
+//
+// The scan above reads literals that are whole words. It cannot see a sentence
+// assembled around a value, and that is the shape the vault screens are written
+// in: a template literal that puts a count, a size or a date into the middle of
+// an English sentence. `x.textContent = \`Showing ${n} channels\`` is English in
+// an Arabic window and every check above passes it, because there is no t() call
+// to read and no quoted label to compare.
+//
+// The rule for the region is the one the rest of the page already follows: the
+// sentence comes from the table, and only the value is interpolated. So a
+// template literal inside a vault function may hold markup and ${...}
+// expressions, and it may not hold English words of its own once the
+// expressions and the tags are taken out.
+const vaultFunctions = () => {
+  const found = [];
+  const lines = source.split('\n');
+  for (let n = 0; n < lines.length; n++) {
+    const sig = /^(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/.exec(lines[n]) ||
+      /^(?:const|let)\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?\(/.exec(lines[n]);
+    if (!sig || !/vault/i.test(sig[1])) continue;
+    let end = n + 1;
+    while (end < lines.length && lines[end] !== '}') end++;
+    found.push({ name: sig[1], body: lines.slice(n, end + 1).join('\n') });
+    n = end;
+  }
+  return found;
+};
+
+// Everything between ${ and its matching } is a value, not a word.
+function withoutValues(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '$' && text[i + 1] === '{') {
+      let depth = 1;
+      i += 2;
+      while (i < text.length && depth) {
+        if (text[i] === '{') depth++;
+        else if (text[i] === '}') depth--;
+        i++;
+      }
+      i--;
+      continue;
+    }
+    out += text[i];
+  }
+  return out;
+}
+
+function interpolatedEnglish(fn) {
+  const found = [];
+  for (const m of fn.body.matchAll(/`(?:[^`\\]|\\.)*`/gs)) {
+    const prose = withoutValues(m[0])
+      .replace(/<[^>]*>/g, ' ')
+      // A URL or a path is not a sentence: /api/vault/stats?peer= is an address,
+      // and its slashes and query mark are the reason it reads as words here.
+      .split(/\s+/)
+      .filter((token) => token && !/[/=?]/.test(token))
+      .join(' ')
+      .trim();
+    if (/\b[A-Za-z]{2,}\b(?:[\s,.:;!?]+\b[A-Za-z]{2,}\b)+/.test(prose)) found.push(`${fn.name}: ${prose.slice(0, 80)}`);
+  }
+  return found;
+}
+
+const vaultFns = vaultFunctions();
+check('the vault region was found', vaultFns.length >= 5, `${vaultFns.length} vault functions`);
+
+const interpolated = vaultFns.flatMap(interpolatedEnglish);
+check('no vault sentence is assembled in English around a value', interpolated.length === 0,
+  interpolated.length ? `${interpolated.length} interpolated: ${interpolated.join(' | ')}` : `${vaultFns.length} functions checked`);
+
+// The check's own test: the shape it claims to catch has to be caught, and the
+// translated shape beside it has to pass, or a guard that matches everything
+// would look green here while the region stayed English.
+const VAULT_SAMPLES = [
+  ['an interpolated sentence', 'function renderVaultThing() {\n  el.innerHTML = `<p>Showing ${n} channels</p>`;\n}', 1],
+  ['a translated sentence with a value', "function renderVaultThing() {\n  el.innerHTML = `<p>${t('Showing {count} channels.').replace('{count}', n)}</p>`;\n}", 0],
+  ['markup with no words of its own', 'function renderVaultThing() {\n  el.innerHTML = `<div class="vault-row"><span>${name}</span></div>`;\n}', 0],
+];
+const wrong = VAULT_SAMPLES.filter(([, snippet, want]) => interpolatedEnglish({ name: 'sample', body: snippet }).length !== want)
+  .map(([name]) => name);
+check('the interpolated scan catches a sentence and passes a translated one', wrong.length === 0,
+  wrong.length ? `wrong on: ${wrong.join(', ')}` : `${VAULT_SAMPLES.length} samples`);
+
 const failed = results.filter((r) => !r.ok);
 for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

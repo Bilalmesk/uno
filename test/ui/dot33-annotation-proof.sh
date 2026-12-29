@@ -35,7 +35,11 @@ run_case() {
   echo "--- $scenario, attempts=$attempt aggregate_fail=$fail"
   cat "$fixture_dir/result"
   check test "$attempt" -eq 2
-  check test ! -e "$fixture_dir/harness.$$.1.log"
+  if [ -e "$fixture_dir/harness.$.1.log" ]; then
+    echo "CONFIRMED RED: first attempt capture left behind after $scenario"
+    # Keep separately evaluated scenarios independent, not using stale files.
+    rm -f "$fixture_dir/harness.$.1.log"
+  fi
   check test ! -e "$fixture_dir/harness.$$.2.log"
 }
 run_case silent

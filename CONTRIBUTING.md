@@ -62,12 +62,18 @@ This is written down because it happened. A sweep of 542 merged branches was com
 
 ### Restoring a branch that was deleted
 
-A deleted branch is recoverable when a pull request was merged from it: the pull request's `headRefOid` is the exact commit that branch pointed at. Search by head ref and recreate the ref at that sha:
+Two different facts decide whether a deleted branch can come back exactly, and they are not the same fact.
+
+**Reachability** is whether the commits still exist in the repository. A commit that is an ancestor of `main` is reachable even when nothing points at it, so a deleted branch whose work was merged can always be restored to something real.
+
+**The pull request's own record** is the other fact, and it is the one that is easy to overstate. `headRefOid` is an exact record of that pull request's head - not proof that the branch tip was that sha when the branch was deleted. A branch can be moved after its pull request recorded a head, so a restore can land on a real commit that is not the one that was lost. A merged pull request is the best candidate for a restore; it is not the tip itself. Nor does the merge disposition settle reachability: a closed-unmerged pull request can still leave a tip that is an ancestor of `main`.
+
+So take the recorded head as the best candidate and treat it as a candidate:
 
     gh pr list --state all --head <branch> --json headRefOid,state,number
     gh api -X POST repos/<owner>/<repo>/git/refs -f ref=refs/heads/<branch> -f sha=<headRefOid>
 
-Check each restored ref against the sha its pull request recorded rather than recreating it from a nearby commit, and say plainly when a branch has no merged pull request and its sha is the best available approximation rather than the tip it had.
+Check the recreated ref against the sha you recorded, and say plainly where the only record is a pull request field: that is an approximation of the tip, not the tip. The same applies when the only candidate comes from a closed-unmerged pull request - name it as that rather than describing it as a merge.
 
 ## Troubleshooting the Windows close probe
 

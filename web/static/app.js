@@ -20707,15 +20707,15 @@ function vaultChannelRows(data) {
   if (!Array.isArray(data?.channels)) throw new Error();
   const count = (n) => Number.isInteger(n) && n >= 0;
   const label = (v) => v === undefined || v === null || typeof v === 'string';
-  return data.channels.map((channel) => {
-    if (!channel || typeof channel !== 'object') throw new Error();
-    if (typeof channel.peer_key !== 'string' || !channel.peer_key) throw new Error();
+  const rows = data.channels.map((channel) => {
+    if (!channel || typeof channel !== 'object') return null;
+    if (typeof channel.peer_key !== 'string' || !channel.peer_key) return null;
     if (!count(channel.indexed_posts) || !count(channel.indexed_variants) ||
-        !count(channel.known_bytes) || !count(channel.unknown_size_variants)) throw new Error();
-    if (typeof channel.scan_completed !== 'boolean') throw new Error();
-    if (!count(channel.scanned_at)) throw new Error();
-    if (channel.scan_completed && channel.scanned_at <= 0) throw new Error();
-    if (!label(channel.title) || !label(channel.username)) throw new Error();
+        !count(channel.known_bytes) || !count(channel.unknown_size_variants)) return null;
+    if (typeof channel.scan_completed !== 'boolean') return null;
+    if (!count(channel.scanned_at)) return null;
+    if (channel.scan_completed && channel.scanned_at <= 0) return null;
+    if (!label(channel.title) || !label(channel.username)) return null;
     return {
       peer_key: channel.peer_key,
       title: channel.title || '',
@@ -20728,6 +20728,9 @@ function vaultChannelRows(data) {
       scanned_at: channel.scanned_at,
     };
   });
+  const readable = rows.filter(Boolean);
+  if (data.channels.length && !readable.length) throw new Error();
+  return readable;
 }
 
 function vaultChannelDate(seconds) {

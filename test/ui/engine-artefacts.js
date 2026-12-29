@@ -63,7 +63,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const body = document.querySelector('#messages .msg[data-id="401"] .body');
     return body ? getComputedStyle(body).userSelect : 'missing';
   });
-  check('a message body is still selectable', bodySelect === 'text', bodySelect);
+  check('a message body is still selectable', bodySelect !== 'none' && bodySelect !== 'missing', bodySelect);
 
   const messageText = await page.evaluate(() => document.querySelector('#messages .msg[data-id="401"] .body').textContent.trim());
   const selected = await dragAcross('#messages .msg[data-id="401"] .body', 100, true);
@@ -91,9 +91,53 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const chromeSelect = await page.evaluate((selectors) => selectors.map((sel) => {
     const el = document.querySelector(sel);
     return [sel, el ? getComputedStyle(el).userSelect : 'missing'];
-  }), ['#chat-title', '#chat-sub', '#list-title-text', '.sidebar', '.chat-head', '.row .row-name', '.row .row-preview']);
+  }), ['#chat-title', '#chat-sub', '#list-title-text', '.sidebar', '#chat-list-pane', '.chat-head', '.titlebar',
+    '.row .row-name', '.row .row-preview']);
   const selectable = chromeSelect.filter(([, value]) => value !== 'none');
   check('no chrome surface is selectable', selectable.length === 0, JSON.stringify(selectable));
+
+  // The other half of that pair, and the half that was missing. An allowlist of
+  // what must stay selectable is always one surface short, and it fails quietly:
+  // the release notes and the story caption were both unselectable while the
+  // chrome case above passed. So the two named here are asserted by name, and
+  // then every text-bearing surface in the document is walked - a surface added
+  // next month fails this case instead of shipping unreadable.
+  const named = await page.evaluate(() => {
+    const read = (sel) => {
+      const el = document.querySelector(sel);
+      return el ? getComputedStyle(el).userSelect : 'missing';
+    };
+    return { notes: read('#update-details-notes'), story: read('#story-viewer-caption-text'), body: read('.bubble .body') };
+  });
+  check('the release notes are selectable', named.notes !== 'none' && named.notes !== 'missing', JSON.stringify(named));
+  check('and so is a story\'s caption', named.story !== 'none' && named.story !== 'missing', JSON.stringify(named));
+
+  const walk = await page.evaluate(() => {
+    // The chrome, by the selectors the stylesheet names. Everything outside it
+    // that carries text of its own has to stay selectable.
+    const chrome = '.titlebar, .sidebar, #chat-list-pane, .chat-head';
+    const offenders = [];
+    let counted = 0;
+    for (const el of document.querySelectorAll('body *')) {
+      if (el.closest(chrome)) continue;
+      // A preview of a message in Settings is not a message: it is painted
+      // behind pointer-events: none and is nothing anyone copies.
+      if (el.closest('.appearance-preview-body')) continue;
+      const own = [...el.childNodes]
+        .filter((node) => node.nodeType === 3)
+        .map((node) => node.textContent.trim())
+        .join(' ')
+        .trim();
+      if (own.length < 20) continue;
+      counted++;
+      if (getComputedStyle(el).userSelect === 'none') {
+        offenders.push((el.id || el.className || el.tagName) + ': ' + own.slice(0, 40));
+      }
+    }
+    return { counted, offenders };
+  });
+  check('every text surface outside the chrome stays selectable', walk.offenders.length === 0 && walk.counted > 20,
+    JSON.stringify(walk));
 
   // The sidebar's own heading is plain text with nothing over it, so a drag
   // across it is the gesture a person makes when they drag over a label. It

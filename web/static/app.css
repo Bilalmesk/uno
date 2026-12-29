@@ -74,12 +74,20 @@
 /* The window is not a document. Three gestures belong to a page rather than to
    an app, and Telegram Desktop has none of them because it draws all of this
    itself: dragging a selection across the labels, lifting a picture out of the
-   window as a file, and painting its own selection colour. Nothing in the shell
-   is text to be read and copied, so none of it is selectable; the places where
-   the text is the content say so again below. */
-body { user-select: none; }
-:is(.bubble .body, .composer, .viewer, .boot-error pre, #support-report-preview,
-  .error, input, textarea, select, [contenteditable], [contenteditable] *) { user-select: text; }
+   window as a file, and painting its own selection colour.
+
+   The chrome is named here; the content is not. An allowlist of the surfaces
+   that must stay selectable is always one surface short, and it fails silently:
+   the first version of this exempted `.viewer` while the story viewer is
+   `.story-viewer`, so the story caption and the release notes could no longer
+   be copied and every test still passed. Naming the chrome instead means a
+   surface added tomorrow is selectable without anyone remembering it, and
+   forgetting one here leaves a label that can be dragged over - visible and
+   harmless - rather than text nobody can copy. */
+.titlebar,
+.sidebar,
+#chat-list-pane,
+.chat-head { user-select: none; }
 ::selection { background: var(--selection-bg); }
 /* A picture is content, not a file to hand to the desktop: dragging one used to
    raise the engine's drag ghost. The page sets draggable where it draws pictures

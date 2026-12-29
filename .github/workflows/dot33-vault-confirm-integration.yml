@@ -1,0 +1,34 @@
+name: Dot33 Vault and confirmation integration
+on:
+  push:
+    branches: ['dot33/proof-vault-confirm-integration-20261229']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "984c1634f6c4e467584ed898a246a71982d0e1d2"
+          git diff --exit-code HEAD^ HEAD -- web/static internal
+          npm ci --prefix test/ui --no-audit --no-fund
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8908 >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -n 15 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          echo '=== independent Vault ownership and input validation ==='
+          node test/ui/proof-vault-channels-retirement.js http://127.0.0.1:8908/#peer=user:1
+          node test/ui/proof-vault-channel-validation.js http://127.0.0.1:8908/#peer=user:1
+          echo '=== independent confirmation ownership and trusted approval ==='
+          node test/ui/action-confirm-retire-dot33.test.js http://127.0.0.1:8908/

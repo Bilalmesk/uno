@@ -136,6 +136,34 @@ async function openCaptionMenu(page, id) {
     return null;
   });
   if (!point) return false;
+  // The pointer has to be over the caption, not over something the case left
+  // lying on top of it. The photo's own row menu is opened just before this and
+  // Escape only closes a menu that has the keyboard, so a menu left open here
+  // takes the click that was meant for the caption - which reads afterwards
+  // exactly like the app ignoring a right-click.
+  const overCaption = () => page.evaluate(({ x, y, body }) => {
+    const hit = document.elementFromPoint(x, y);
+    const el = document.querySelector(body);
+    return { inside: !!(hit && el && (hit === el || el.contains(hit))),
+      hit: hit ? hit.tagName + '.' + (hit.className || '') : null };
+  }, { x: point.x, y: point.y, body });
+  let where = await overCaption();
+  if (!where.inside) {
+    // Dismiss whatever is in the way, the way a person would: Escape first,
+    // then a click on the empty strip beside the menu.
+    await page.keyboard.press('Escape');
+    await sleep(50);
+    where = await overCaption();
+    if (!where.inside) {
+      await page.mouse.click(4, 4);
+      await sleep(50);
+      where = await overCaption();
+    }
+  }
+  if (!where.inside) {
+    console.log('CAPTIONBLOCKED ' + JSON.stringify(where));
+    return false;
+  }
   await page.mouse.click(point.x, point.y, { button: 'right' });
   // The app builds the menu's actions and only then unhides it, so what it
   // promises is a visible menu with actions in it - not that both are true in

@@ -163,6 +163,24 @@ const AR = {
   'Reading the Vault index…': 'جارٍ قراءة فهرس الخزنة…',
   'Waiting for the channel scan to finish…': 'في انتظار انتهاء فحص القناة…',
   'Uno could not read the Vault index.': 'تعذّرت قراءة فهرس الخزنة.',
+  // The channels screen. Same rule as every other vault string: a sentence the
+  // reader meets goes through the table, so an Arabic window cannot show half a
+  // sentence in English.
+  'All channels': 'كل القنوات',
+  'Every channel in your chat list, plus channels the Vault has already indexed.': 'كل قناة في قائمة محادثاتك، إضافة إلى القنوات المفهرسة في الخزنة.',
+  'Reading the channel list…': 'جارٍ قراءة قائمة القنوات…',
+  'No channels are in your chat list or the Vault index yet.': 'لا توجد قنوات في قائمة محادثاتك ولا في فهرس الخزنة بعد.',
+  'The channel list is not available right now.': 'قائمة القنوات غير متاحة الآن.',
+  'Try again in a moment.': 'أعد المحاولة بعد قليل.',
+  'The channel list will be read when the connection returns.': 'ستُقرأ قائمة القنوات عند عودة الاتصال.',
+  'Last scan finished {date}.': 'اكتمل آخر فحص في {date}.',
+  // Agreement-safe by construction: "عدد المنشورات" carries the plural, so the
+  // line is right for 1, 3, 11 and 100 rather than only for the counts after 11.
+  // Each placeholder is wrapped in a Unicode isolate (U+2066..U+2069) because
+  // {size} arrives as Latin letters and a unit inside a right-to-left line, and
+  // without isolation the run reorders and the unit lands on the wrong side.
+  'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: عدد المنشورات \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم \u2066{size}\u2069.',
+  '{count} variants have no recorded size.': 'عدد النسخ بلا حجم مسجّل: \u2066{count}\u2069.',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -694,6 +712,7 @@ const AR = {
   'The download list could not be read.': 'تعذّرت قراءة قائمة التنزيلات.', 'That download could not be queued.': 'تعذّر إضافة هذا التنزيل إلى القائمة.',
   'The download action could not be confirmed.': 'تعذّر تأكيد إجراء التنزيل.', 'Downloading…': 'جارٍ التنزيل…', 'Download complete': 'اكتمل التنزيل',
   'Close the series view': 'إغلاق عرض المسلسلات', 'Close the photo': 'إغلاق الصورة',
+  'Close the channel list': 'إغلاق قائمة القنوات',
   'Photo viewer': 'عارض الصور', 'Sticker viewer': 'عارض الملصقات', 'Close viewer': 'إغلاق العارض',
   'Open photo': 'فتح الصورة', 'Open sticker': 'فتح الملصق',
   'Loading full image…': 'جارٍ تحميل الصورة بالحجم الكامل…',
@@ -2157,6 +2176,7 @@ function renderLogin(status) {
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
   if (status?.state !== 'ready') {
+    retireActionConfirm();
     retireChosenTopics();
     retireBotCommands();
   }
@@ -4455,7 +4475,80 @@ const chatMenuIcons = {
 };
 let chatMenuTarget = null;
 const pendingChatMenuActions = new Set();
-const pendingChatMenuConfirm = new Map();
+let confirmingAction = null;
+
+// The native close event runs later. Invalidate even an already clicked
+// approval now, before a replacement session can reuse the same account id.
+function retireActionConfirm() {
+  if (!confirmingAction) return;
+  confirmingAction.retired = true;
+  $('#action-confirm-approve').onclick = null;
+  $('#action-confirm-description').textContent = '';
+  $('#action-confirm').close();
+}
+
+// A native modal keeps the rest of the window inert. Only a deliberate press
+// of the action button approves. All other exits (including a reset) cancel.
+async function confirmAction(label, question, icon = 'delete') {
+  const dialog = $('#action-confirm');
+  const account = signedInAccount(), scope = chatMenuScope();
+  const peer = state.active, load = state.chatLoad;
+  if (confirmingAction || $('#app').hidden || $('dialog[open]') || !dialogActionCurrent(scope)) return false;
+  const opener = document.activeElement;
+  const pending = { retired: false };
+  confirmingAction = pending;
+  try {
+    $('svg', dialog).innerHTML = chatMenuIcons[icon];
+    $('#action-confirm-title').textContent = t(label);
+    $('#action-confirm-description').textContent = question;
+    $('#action-confirm-cancel').textContent = t('Cancel');
+    const approve = $('#action-confirm-approve');
+    approve.textContent = t(label);
+    let approved = false;
+    approve.onclick = event => {
+      if (!event.isTrusted || !dialog.open || document.querySelector('dialog[open]:not(#action-confirm)')) return;
+      approved = true;
+      dialog.close();
+    };
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    if (pending.retired || $('#app').hidden) return false;
+    if ((!opener.isConnected || document.activeElement === document.body || dialog.contains(document.activeElement)) &&
+        !$('dialog[open]')) {
+      for (const selector of ['#chatlist .row[data-peer]', '#messages', '#btn-notifications', '#search']) {
+        const fallback = $(selector);
+        fallback?.focus({ preventScroll: true });
+        if (fallback === document.activeElement) break;
+      }
+    }
+    return approved && dialogActionCurrent(scope) && account === signedInAccount() &&
+      peer === state.active && load === state.chatLoad;
+  } finally {
+    confirmingAction = null;
+    $('#action-confirm-approve').onclick = null;
+    $('#action-confirm-description').textContent = '';
+  }
+}
+
+function setupActionConfirm() {
+  const dialog = $('#action-confirm');
+  $('#action-confirm-cancel').onclick = () => dialog.close();
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+  });
+  // Older WebView2 versions predate closedby="any".
+  if (!('closedBy' in dialog)) {
+    const outside = event => {
+      const rect = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
+        event.clientY < rect.top || event.clientY >= rect.bottom);
+    };
+    let backdrop = false;
+    dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
+    dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
+  }
+}
 
 function chatMenuScope() {
   return accountView.snapshot?.scope || signedInAccount() || '';
@@ -4826,12 +4919,12 @@ async function runChatMenuAction(action) {
             ? "Leave {name}? Uno will try to clear the channel's history and downloaded media from your account."
             : "Leave {name}? Uno will try to clear the group's history and downloaded media from your account.";
     const question = t(key).split('{name}').join(title);
-    const confirmKey = target.scope + '|' + target.peer;
-    if (pendingChatMenuConfirm.has(confirmKey)) return;
-    pendingChatMenuConfirm.set(confirmKey, true);
-    let ok = false;
-    try { ok = confirm(question); } finally { pendingChatMenuConfirm.delete(confirmKey); }
-    if (!ok || !current()) return;
+    const label = action === 'leave' ? chatMenuLeaveLabel(dialog.peer) : chatMenuLabels[action];
+    const { kind, group } = dialog.peer;
+    if (!await confirmAction(label, question, action) || !current()) return;
+    const live = state.dialogs.find(entry => entry.peer.key === target.peer);
+    if (!live || !chatMenuActions(live).includes(action) || live.peer.kind !== kind ||
+        live.peer.group !== group || peerTitle(live.peer, t('Unnamed')) !== title) return;
   }
   const actionKey = target.scope + '|' + target.peer;
   pendingChatMenuActions.add(actionKey);
@@ -12218,6 +12311,8 @@ async function saveEdit() {
   }
 }
 
+const deletingMessages = new Set();
+
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   const peer = state.active;
@@ -12235,7 +12330,16 @@ async function deleteMessage(msgID, forEveryone = true) {
   const question = local
     ? t('Remove this message from this device? It stays on your other devices.')
     : t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
-  if (!confirm(question) || !current()) return;
+  const label = local ? 'Delete from this device' : forEveryone ? 'Delete for everyone' : 'Delete for me';
+  const key = scope + '|' + peer + '|' + msgID;
+  const outgoing = target.out === true;
+  const eligible = () => {
+    const live = state.messages.find(m => m.msg_id === msgID);
+    return current() && !topicReadOnly() && selectableMessage(live) && (live.out === true) === outgoing &&
+      (outgoing || !forEveryone && peerOf(peer)?.kind !== 'channel') && !deletingMessages.has(key);
+  };
+  if (!eligible() || !await confirmAction(label, question) || !eligible()) return;
+  deletingMessages.add(key);
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
@@ -12244,6 +12348,8 @@ async function deleteMessage(msgID, forEveryone = true) {
     toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
+  } finally {
+    deletingMessages.delete(key);
   }
 }
 
@@ -13650,6 +13756,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  retireActionConfirm();
   translator?.retire?.(); retireMessageShot();
   sharedMedia?.close(false);
   endOutgoingCall();
@@ -19332,6 +19439,7 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        retireActionConfirm();
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
         retireInlineAnimationMedia();
@@ -20671,11 +20779,244 @@ async function openVault(peer) {
 
 function closeVault() {
   closeVaultMenu(false);
+  // The channel list sits over this view, so it goes with it: an overlay left up
+  // would outlive the screen it was opened from and keep its read alive.
+  closeVaultChannels();
   const box = $('#vault');
   if (box) box.hidden = true;
   vaultIndexView = null;
   renderVaultIndex();
   ++vaultState.request;
+}
+
+// The channels screen: every channel in the account, what its index holds, and
+// whether a scan ever finished for it.
+//
+// The series view answers "what is in this channel". This answers "which
+// channels have anything in them, and which were ever scanned", which is the
+// question that decides where to scan next. It is a read of one local route, so
+// it shows the failure rather than an empty list when the read does not land: an
+// empty list is a claim about the account, and a failed fetch is not.
+// `epoch` is the generation of the screen, not the request: it moves on every
+// open and every close, so a reply or a click that was prepared for one owner
+// cannot land on another. `pending` only tells two requests apart inside one
+// generation, which is a different question.
+const vaultChannelsState = { open: false, data: null, pending: null, failed: false, owner: '', epoch: 0 };
+
+function vaultChannelsCurrent(owner, epoch) {
+  const box = $('#vault-channels');
+  return vaultChannelsState.open && vaultChannelsState.epoch === epoch && !!box && !box.hidden &&
+    !accountView.changing && owner === signedInAccount();
+}
+
+// A row is accepted only if every field the row prints is the shape the route
+// promises. A count that is not a count renders "NaN" and a scan time that is
+// not a time renders 1970, and both read as facts about the channel rather than
+// as a broken reply, so a row the page cannot read is never drawn.
+//
+// Such a row is dropped and the rest of the list stays usable: a shape the page
+// and the core disagree about is our bug, not something the reader did, so it
+// does not become a message in front of him, and a list missing one channel is
+// still more use to him than no list at all. Only a reply that carries rows and
+// none of them readable fails the read, which is the offline and core-down case
+// and the one worth telling him about.
+function vaultChannelRows(data) {
+  if (!Array.isArray(data?.channels)) throw new Error();
+  const count = (n) => Number.isSafeInteger(n) && n >= 0;
+  const label = (v) => v === undefined || v === null || typeof v === 'string';
+  // The route answers channels and chats, and a peer key there is the kind and
+  // a decimal id, whole: channel then colon then 12. A user peer in this list
+  // is a reply that is not the shape it claims, and drawing it would put a
+  // person in a list of channels. The id must be digits and the key must end
+  // there, so a non-numeric id, a second colon and a trailing space are refused
+  // rather than carried into a list the route cannot serve.
+  const peer = (v) => typeof v === 'string' && /^(channel|chat):\d+$/.test(v);
+  // A scan time is seconds, and the formatter throws a RangeError on anything a
+  // Date cannot represent - which used to take the whole screen down with it.
+  const scanTime = (n) => count(n) && n * 1000 <= 8640000000000000;
+  const rows = data.channels.map((channel) => {
+    if (!channel || typeof channel !== 'object') return null;
+    if (!peer(channel.peer_key)) return null;
+    if (!count(channel.indexed_posts) || !count(channel.indexed_variants) ||
+        !count(channel.known_bytes) || !count(channel.unknown_size_variants)) return null;
+    if (typeof channel.scan_completed !== 'boolean') return null;
+    if (!scanTime(channel.scanned_at)) return null;
+    if (channel.scan_completed && channel.scanned_at <= 0) return null;
+    if (!label(channel.title) || !label(channel.username)) return null;
+    return {
+      peer_key: channel.peer_key,
+      title: channel.title || '',
+      username: channel.username || '',
+      indexed_posts: channel.indexed_posts,
+      indexed_variants: channel.indexed_variants,
+      known_bytes: channel.known_bytes,
+      unknown_size_variants: channel.unknown_size_variants,
+      scan_completed: channel.scan_completed,
+      scanned_at: channel.scanned_at,
+    };
+  });
+  const readable = rows.filter(Boolean);
+  if (readable.length !== rows.length) {
+    // Not shown to him, but not silent either: a dropped row is a page and core
+    // that disagree about the shape, and the log is where that is found.
+    console.warn('vault channels: dropped unreadable rows', rows.length - readable.length);
+  }
+  if (data.channels.length && !readable.length) throw new Error();
+  return readable;
+}
+
+function vaultChannelDate(seconds) {
+  // The scan time is stored in seconds; a zero is "never", and is never printed
+  // as a date because the caller says so in words instead.
+  return new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium' })
+    .format(new Date(seconds * 1000));
+}
+
+function vaultChannelCounts(channel) {
+  const number = new Intl.NumberFormat(dateLocale());
+  const line = t('Indexed: {posts} posts, {variants} variants, {size}.')
+    .replace('{posts}', number.format(channel.indexed_posts))
+    .replace('{variants}', number.format(channel.indexed_variants))
+    .replace('{size}', vaultIndexSize(channel.known_bytes));
+  if (!channel.unknown_size_variants) return line;
+  return line + ' ' + t('{count} variants have no recorded size.')
+    .replace('{count}', number.format(channel.unknown_size_variants));
+}
+
+function vaultChannelScanLine(channel) {
+  if (channel.scan_completed) {
+    return t('Last scan finished {date}.').replace('{date}', vaultChannelDate(channel.scanned_at));
+  }
+  // Never scanned is said in words, not drawn as a zero: a count of zero and a
+  // scan that never ran are different facts about a channel.
+  return channel.indexed_posts > 0
+    ? t('Showing indexed posts before a scan has finished.')
+    : t('No scan has finished for this channel yet.');
+}
+
+function renderVaultChannels() {
+  const box = $('#vault-channels');
+  if (!box || box.hidden) return;
+  try {
+    paintVaultChannels(box);
+  } catch (err) {
+    // Whatever a row carries, a screen with no way out is worse than any of it.
+    // If painting throws - from a formatter, a lookup, anything - the panel
+    // falls back to the state it shows when the list cannot be read, which
+    // always carries a Retry, so the next malformed field leaves him somewhere
+    // he can act rather than at a heading over an empty body.
+    console.error('vault channels: the list could not be drawn', err);
+    vaultChannelsState.failed = true;
+    try {
+      paintVaultChannels(box);
+    } catch (_) {
+      // The state branch writes two sentences and a button; nothing to add.
+    }
+  }
+}
+
+function paintVaultChannels(box) {
+  const state = vaultChannelsState;
+  const body = $('#vault-channels-body');
+  $('#vault-channels-title').textContent = t('All channels');
+  if (state.failed) {
+    // Two situations, two sentences, and neither of them is Uno failing at
+    // something the reader asked for. Being offline is a state, and a list that
+    // cannot be read right now is a state too: the sentence says what is true
+    // and when it will change, rather than reporting a fault of ours. The list
+    // still never falls back to "no channels", which would be a claim the page
+    // has not checked.
+    const offline = offlineNow();
+    $('#vault-channels-sub').textContent = offline
+      ? t('You are not connected.')
+      : t('The channel list is not available right now.');
+    body.innerHTML = `<p class="vault-empty">${esc(offline
+      ? t('The channel list will be read when the connection returns.')
+      : t('Try again in a moment.'))}</p><button type="button" class="ghost-btn" id="vault-channels-retry">${esc(t('Retry'))}</button>`;
+    const retry = body.querySelector('#vault-channels-retry');
+    if (retry) retry.addEventListener('click', () => void requestVaultChannels());
+    return;
+  }
+  if (!state.data) {
+    $('#vault-channels-sub').textContent = t('Reading the channel list…');
+    body.innerHTML = '';
+    return;
+  }
+  $('#vault-channels-sub').textContent = t('Every channel in your chat list, plus channels the Vault has already indexed.');
+  if (!state.data.length) {
+    body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in your chat list or the Vault index yet.'))}</p>`;
+    return;
+  }
+  const rows = state.data.map((channel) => `<button type="button" class="vault-channel" data-peer="${esc(channel.peer_key)}">
+      <span class="vault-channel-title"><bdi>${esc(channel.title || channel.username || channel.peer_key)}</bdi></span>
+      <span class="vault-channel-counts">${esc(vaultChannelCounts(channel))}</span>
+      <span class="vault-channel-scan">${esc(vaultChannelScanLine(channel))}</span>
+    </button>`).join('');
+  body.innerHTML = `<div class="vault-channels-list">${rows}</div>`;
+  const drawn = state.epoch;
+  for (const button of body.querySelectorAll('[data-peer]')) {
+    button.addEventListener('click', () => {
+      // A row is a fact about the list it was drawn from. If the screen has been
+      // reopened, closed or given to another account since, the click belongs to
+      // no list and is ignored rather than opening a channel for a stale owner.
+      if (vaultChannelsState.epoch !== drawn || !vaultChannelsState.open) return;
+      // One channel from the list opens the series view on that channel, which
+      // is the same view the chat header opens.
+      closeVaultChannels();
+      void openVault(button.dataset.peer);
+    });
+  }
+}
+
+async function requestVaultChannels() {
+  const owner = vaultChannelsState.owner;
+  const epoch = vaultChannelsState.epoch;
+  const receipt = {};
+  vaultChannelsState.pending = receipt;
+  vaultChannelsState.failed = false;
+  vaultChannelsState.data = null;
+  renderVaultChannels();
+  try {
+    const data = await api('/api/vault/channels');
+    if (vaultChannelsState.pending !== receipt || !vaultChannelsCurrent(owner, epoch)) return;
+    vaultChannelsState.data = vaultChannelRows(data);
+  } catch (_) {
+    if (vaultChannelsState.pending === receipt && vaultChannelsCurrent(owner, epoch)) vaultChannelsState.failed = true;
+  } finally {
+    if (vaultChannelsState.pending === receipt) {
+      vaultChannelsState.pending = null;
+      if (vaultChannelsCurrent(owner, epoch)) renderVaultChannels();
+    }
+  }
+}
+
+async function openVaultChannels() {
+  const box = $('#vault-channels');
+  if (!box) return;
+  vaultChannelsState.open = true;
+  vaultChannelsState.epoch += 1;
+  vaultChannelsState.owner = signedInAccount();
+  box.hidden = false;
+  $('#vault-channels-close').focus({ preventScroll: true });
+  await requestVaultChannels();
+}
+
+function closeVaultChannels() {
+  vaultChannelsState.epoch += 1;
+  const box = $('#vault-channels');
+  if (box) {
+    box.hidden = true;
+    // The rows are the account's data, so closing the overlay clears them rather
+    // than leaving them in the document for anything that un-hides the node.
+    const body = $('#vault-channels-body');
+    if (body) body.innerHTML = '';
+    const sub = $('#vault-channels-sub');
+    if (sub) sub.textContent = '';
+  }
+  vaultChannelsState.open = false;
+  vaultChannelsState.pending = null;
+  vaultChannelsState.data = null;
+  vaultChannelsState.failed = false;
 }
 
 async function refreshVault(scannedPosts) {
@@ -23819,6 +24160,17 @@ function bindApp() {
   if (vaultBtn) vaultBtn.addEventListener('click', () => openVault(state.active));
   const vaultClose = $('#vault-close');
   if (vaultClose) vaultClose.addEventListener('click', closeVault);
+  const vaultChannelsOpen = $('#vault-channels-open');
+  if (vaultChannelsOpen) vaultChannelsOpen.addEventListener('click', () => void openVaultChannels());
+  const vaultChannelsClose = $('#vault-channels-close');
+  if (vaultChannelsClose) vaultChannelsClose.addEventListener('click', closeVaultChannels);
+  // A state needs a way out, and the offline sentence makes a promise the page
+  // has to keep: when the connection returns, the list is read again by itself.
+  // Every other unreadable state is a tap on Retry, which is what its sentence
+  // says. Neither is a dead end.
+  window.addEventListener('online', () => {
+    if (vaultChannelsState.open && vaultChannelsState.failed && !offlineNow()) void requestVaultChannels();
+  });
   $('#vault-index-toggle').addEventListener('click', toggleVaultIndex);
   $('#vault-index-retry').addEventListener('click', () => {
     $('#vault-index-toggle').focus();
@@ -24389,6 +24741,7 @@ function bindApp() {
     const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void pinMessage(id, false);
   });
+  setupActionConfirm();
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
@@ -24440,7 +24793,13 @@ function bindApp() {
     const everyone = act === 'delete-all';
     const question = t(everyone ? 'Delete {count} message(s) for everyone?' : 'Delete {count} message(s) for you?')
       .replace('{count}', new Intl.NumberFormat(dateLocale()).format(ids.length));
-    if (!confirm(question) || !current()) return;
+    const label = everyone ? 'Delete for everyone' : 'Delete for me';
+    const keys = ids.map(id => scope + '|' + peer + '|' + id);
+    const eligible = () => current() && !topicReadOnly() && selectionBusy !== selection && selection.size === ids.length &&
+      ids.every(id => selection.has(id)) && !keys.some(key => deletingMessages.has(key)) &&
+      state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).length === ids.length;
+    if (!eligible() || !await confirmAction(label, question) || !eligible()) return;
+    keys.forEach(key => deletingMessages.add(key));
     selectionBusy = selection;
     $('#sel-bar [data-sel="cancel"]').focus();
     renderSelection();
@@ -24454,6 +24813,7 @@ function bindApp() {
     } catch (err) {
       if (current()) toast(err.message, true);
     } finally {
+      keys.forEach(key => deletingMessages.delete(key));
       if (selectionBusy === selection) selectionBusy = null;
       if (current()) renderSelection();
     }
@@ -25167,7 +25527,7 @@ function bindApp() {
 
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if ($('#outgoing-call').open || $('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#action-confirm').open || $('#outgoing-call').open || $('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -25242,6 +25602,12 @@ function withTimeout(promise, ms, message) {
       (err) => { clearTimeout(timer); reject(err); },
     );
   });
+}
+
+function applyAccountSnapshot(data) {
+  const previous = accountView.snapshot;
+  if (previous?.scope !== data.scope || previous?.active !== data.active) retireActionConfirm();
+  accountView.snapshot = data;
 }
 
 function validAccountSnapshot(data) {
@@ -25319,7 +25685,7 @@ function openAccountSwitcher(origin) {
     if (!dialog.open || accountView.changing || !validAccountSnapshot(data) || data.scope !== scope) return;
     if (JSON.stringify(data.profiles) === JSON.stringify(accountView.snapshot.profiles)) return;
     const focused = document.activeElement?.dataset.profile;
-    accountView.snapshot = data;
+    applyAccountSnapshot(data);
     renderAccountSwitcher();
     if (focused) $$('.account-switch-row', dialog).find((button) => button.dataset.profile === focused)?.focus();
   }).catch(() => {}); // A local refresh failure never empties the usable list.
@@ -25327,11 +25693,13 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    retireActionConfirm();
     translator?.retire?.(); retireMessageShot();
     hideCompactFolderTip();
     sharedMedia?.close(false);
     if (videoIntent) stopVideoWait(videoIntent);
     if (vaultIndexView) closeVault();
+    closeVaultChannels();
     cancelUnknownChatRefresh();
     closeViewer(false);
     closeScheduled();
@@ -25446,11 +25814,38 @@ function setBootStep(text) {
   setWaiting($('#boot-step'), text);
 }
 
+// Overlays that live outside #app, because hiding #app does not hide them.
+// Every one of them has to be retired on a core failure, and the list is the
+// place a new one is added: enumerating them by name inside bootFailed is how
+// the channels overlay was missed while the preview overlay was remembered.
+const OUTSIDE_APP_OVERLAYS = [
+  { name: 'message shot', retire: () => retireMessageShot() },
+  { name: 'inline animation media', retire: () => retireInlineAnimationMedia() },
+  { name: 'vault channels', retire: () => closeVaultChannels() },
+  { name: 'vault', retire: () => closeVault() },
+];
+
+// retireOverlays takes down everything that is not inside #app, so a core
+// failure cannot leave one of them holding the previous account's data over the
+// boot screen.
+function retireOverlays() {
+  for (const overlay of OUTSIDE_APP_OVERLAYS) {
+    try {
+      overlay.retire();
+    } catch (err) {
+      console.error('could not retire the ' + overlay.name + ' overlay', err);
+    }
+  }
+}
+
 function bootFailed(err) {
-  // The independent preview overlay is outside #app. A core failure must
-  // retire its bytes and any held authorization before hiding the main pane.
-  retireMessageShot();
-  retireInlineAnimationMedia();
+  retireActionConfirm();
+  // A core failure must retire every overlay outside #app - their bytes, their
+  // held authorizations and the account's data - before hiding the main pane.
+  // retireOverlays covers the message shot, inline animation media and both
+  // vault views; retireActionConfirm is the confirmation dialog, which holds a
+  // token rather than bytes and is retired synchronously before the rest.
+  retireOverlays();
   $('#boot').hidden = false;
   $('#app').hidden = true;
   $('#login').hidden = true;
@@ -25490,7 +25885,7 @@ async function boot() {
         if (useBridge()) {
           try {
             const data = await withTimeout(api('/api/accounts/bootstrap'), 4000, 'Uno could not read the selected account.');
-            if (validAccountSnapshot(data)) accountView.snapshot = data;
+            if (validAccountSnapshot(data)) applyAccountSnapshot(data);
             else if (data?.active || data?.scope) throw new Error('Uno received an invalid account profile.');
           } catch (err) {
             if (err.status !== 404) throw err; // An older shell-test core has no account API.

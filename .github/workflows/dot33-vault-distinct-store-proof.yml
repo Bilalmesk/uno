@@ -1,0 +1,25 @@
+name: Dot33 Vault distinct store ownership
+on:
+  push:
+    branches: ['dot33/proof-vault-distinct-account-stores-20261229']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Exact candidate local route and SQLite checks
+        run: |
+          test "$(git rev-parse HEAD^)" = "46c50e706e69251ad3f1ae611235a9e1e69b6269"
+          gofmt -w internal/server/vault_channels_distinct_dot33_test.go
+          go test -race -v ./internal/server -run '^(TestDot33VaultChannelsDistinctStores|TestVaultChannelsRouteListsOnlyThisAccountsChannels)$' -count=3
+          go test -race -v ./internal/store -run '^TestVaultChannels' -count=3

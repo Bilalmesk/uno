@@ -18,14 +18,16 @@ import (
 // and the ordinary channel read is the right call. If such a mode is ever added,
 // this branch has to be keyed on it, or it becomes the defect it fixes.
 
-// topicReadRPC is the one call a topic read makes.
-type topicReadRPC interface {
+// topicMarkReadRPC is the one call marking a topic read makes. It is named
+// apart from topicReadRPC in forum_history.go, which is the call that pages a
+// topic's history: both are about a topic and they are not the same request.
+type topicMarkReadRPC interface {
 	MessagesReadDiscussion(context.Context, *tg.MessagesReadDiscussionRequest) (bool, error)
 }
 
 // readTopicHistory marks one topic read up to maxID. root is the message that
 // started the thread, which is the id Telegram knows the topic by.
-func readTopicHistory(ctx context.Context, api topicReadRPC, peer tg.InputPeerClass, root, maxID int) error {
+func readTopicHistory(ctx context.Context, api topicMarkReadRPC, peer tg.InputPeerClass, root, maxID int) error {
 	if root <= 0 || root > 1<<31-1 {
 		return errors.New("a positive topic id is required")
 	}

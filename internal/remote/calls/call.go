@@ -24,6 +24,10 @@ type Client struct {
 
 	onIncoming func(*IncomingCall)
 
+	summarize func(Summary)
+	sumMu     sync.Mutex
+	summary   Summary
+
 	mu   sync.Mutex
 	call *call // current call, if any
 }
@@ -47,9 +51,10 @@ type call struct {
 func NewClient(api *tg.Client, opts Options) *Client {
 	opts.setDefaults()
 	return &Client{
-		api:  api,
-		log:  log.For(opts.Logger),
-		rand: opts.Random,
+		api:       api,
+		log:       log.For(opts.Logger),
+		rand:      opts.Random,
+		summarize: opts.Summarize,
 	}
 }
 
@@ -186,6 +191,7 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 		Protocol: callProtocol(),
 	})
 	if err != nil {
+		c.note(func(s *Summary) { s.Stage = StageRequest })
 		c.clearActive(cl)
 		return nil, errors.Wrap(err, "request call")
 	}
@@ -200,6 +206,7 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 	select {
 	case accepted = <-cl.accepted:
 	case d := <-cl.discarded:
+		c.note(func(s *Summary) { s.Stage = StageWaitingForAccept })
 		c.clearActive(cl)
 		return nil, discardedError(d)
 	case <-ctx.Done():
@@ -230,11 +237,15 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 		return nil, errors.Errorf("unexpected confirm-call response %T", confirm.PhoneCall)
 	}
 
+	c.noteOffered(obj.Connections)
+
 	return c.startCall(cl, key, obj.Connections)
 }
 
 func (c *Client) newCallConn(isCaller bool) *Conn {
-	return newConn(isCaller, c.log)
+	conn := newConn(isCaller, c.log)
+	conn.note = c.note
+	return conn
 }
 
 // startCall sets up the media connection and signaling, opens the transport and
@@ -267,10 +278,12 @@ func (c *Client) startCall(cl *call, key []byte, conns []tg.PhoneConnectionClass
 	c.mu.Unlock()
 
 	if err := conn.open(conns); err != nil {
+		c.note(func(s *Summary) { s.Stage = StageOpenTransport })
 		c.clearActive(cl)
 		return nil, errors.Wrap(err, "open transport")
 	}
 	if err := conn.start(); err != nil {
+		c.note(func(s *Summary) { s.Stage = StageStartTransport })
 		c.clearActive(cl)
 		return nil, errors.Wrap(err, "start transport")
 	}

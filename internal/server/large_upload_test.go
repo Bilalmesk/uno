@@ -223,7 +223,13 @@ func TestLargeUploadCancelledDuringSendRemovesFileAfterItCloses(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("send did not begin")
 	}
+	waitingReply, approvals, waitingDone := beginWaitingLargeStage(t, dir, stages)
+	waitLargeStageParked(t, stages, waitingDone)
 	stages.cancel()
+	// Retirement invalidates waiters promptly, but the sender still owns its
+	// open file until its cancellation has unwound.
+	waitLargeStageReply(t, waitingDone)
+	assertRetiredLargeStage(t, waitingReply, approvals)
 	if _, err := handle.Stat(); err != nil {
 		t.Fatalf("closed active file before its sender finished: %v", err)
 	}

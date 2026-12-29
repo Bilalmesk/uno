@@ -217,11 +217,18 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('Space');
       await menuReady();
       assert.equal(await page.$eval(more, el => el.getAttribute('aria-expanded')), 'true');
+      // A redraw of the same message no longer closes the popup: the menu belongs
+      // to the message, so it follows it to the redrawn row, keeps the keyboard
+      // inside itself, and the button that now controls it says so.
       await page.evaluate(() => renderMessages());
-      await page.waitForFunction(selector =>
-        document.querySelector('#message-menu').hidden && document.activeElement === document.querySelector(selector), {}, more);
-      assert.equal(await page.$eval(more, el => el.getAttribute('aria-expanded')), 'false',
-        'a same-message redraw closes the stale popup and restores the corresponding button');
+      await page.waitForFunction(selector => {
+        const menu = document.querySelector('#message-menu');
+        const button = document.querySelector(selector);
+        return !!menu && !menu.hidden && menu.contains(document.activeElement) &&
+          !!button && button.getAttribute('aria-expanded') === 'true';
+      }, {}, more);
+      assert.equal(await page.$eval(more, el => el.getAttribute('aria-expanded')), 'true',
+        'a same-message redraw keeps the popup open and the redrawn button reporting it');
 
       await page.$eval(more, el => el.scrollIntoView({block:'center'}));
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));

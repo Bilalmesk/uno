@@ -136,9 +136,72 @@ async function openCaptionMenu(page, id) {
     return null;
   });
   if (!point) return false;
+  // The pointer has to be over the caption, not over something the case left
+  // lying on top of it. The photo's own row menu is opened just before this and
+  // Escape only closes a menu that has the keyboard, so a menu left open here
+  // takes the click that was meant for the caption - which reads afterwards
+  // exactly like the app ignoring a right-click.
+  const overCaption = () => page.evaluate(({ x, y, body }) => {
+    const hit = document.elementFromPoint(x, y);
+    const el = document.querySelector(body);
+    return { inside: !!(hit && el && (hit === el || el.contains(hit))),
+      hit: hit ? hit.tagName + '.' + (hit.className || '') : null };
+  }, { x: point.x, y: point.y, body });
+  let where = await overCaption();
+  if (!where.inside) {
+    // Dismiss whatever is in the way, the way a person would: Escape first,
+    // then a click on the empty strip beside the menu.
+    await page.keyboard.press('Escape');
+    await sleep(50);
+    where = await overCaption();
+    if (!where.inside) {
+      await page.mouse.click(4, 4);
+      await sleep(50);
+      where = await overCaption();
+    }
+  }
+  if (!where.inside) {
+    console.log('CAPTIONBLOCKED ' + JSON.stringify(where));
+    return false;
+  }
   await page.mouse.click(point.x, point.y, { button: 'right' });
-  await sleep(250);
-  return page.evaluate(() => !document.querySelector('#message-menu').hidden);
+  // The app builds the menu's actions and only then unhides it, so what it
+  // promises is a visible menu with actions in it - not that both are true in
+  // the same tick as the click. Reading the menu immediately was asserting the
+  // timing of an implementation detail, and it failed about once in seventy
+  // runs, in both languages, on a page that defers image loads by up to 120 ms.
+  // The bound is on the promise, not on the assertion: if the menu never opens
+  // this still fails, and the assertion that follows still has to find the
+  // caption's own action.
+  try {
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('#message-menu');
+      return !!menu && !menu.hidden && !!menu.querySelector('[data-message-menu-action]');
+    }, { timeout: 2000 });
+    return true;
+  } catch (err) {
+    // The click did not open a menu. Say what the pointer was over at the
+    // moment it was sent, and what the caption's row looked like then, rather
+    // than only that a menu failed to appear.
+    const miss = await page.evaluate(({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      const row = document.querySelector('.msg[data-id="601"]');
+      const body = row && row.querySelector('.bubble .body');
+      const img = row && row.querySelector('.shot img[data-media]');
+      return {
+        hit: hit ? hit.tagName + '.' + (hit.className || '') : null,
+        rowTop: row ? Math.round(row.getBoundingClientRect().top) : null,
+        bodyTop: body ? Math.round(body.getBoundingClientRect().top) : null,
+        imgVisible: !!(img && !img.hidden),
+        selCollapsed: window.getSelection() ? window.getSelection().isCollapsed : null,
+        selText: String(window.getSelection() ? window.getSelection().toString() : '').slice(0, 40),
+        menuHidden: document.getElementById('message-menu')?.hidden ?? null,
+        x: Math.round(x), y: Math.round(y),
+      };
+    }, { x: point.x, y: point.y });
+    console.log('CAPTIONMISS ' + JSON.stringify(miss));
+    return false;
+  }
 }
 
 async function openRowMenuByKeyboard(page, id) {
@@ -511,8 +574,30 @@ async function open(browser, port, lang) {
             await targetPage.$eval('#message-menu', el => el.hidden) && state.asked.length === beforePhoto);
           await targetPage.keyboard.press('Escape');
           const caption = await openCaptionMenu(targetPage, 601);
+          // Wait beyond the new preview quiet period: an action that appeared
+          // for one frame is not usable. Keep the actual trusted pointer.
+          await sleep(220);
           check(locale + ' actual caption pointer opens Translate', caption &&
+            await targetPage.$eval('#message-menu', el => !el.hidden) &&
             (await menuActions(targetPage)).includes('translate'));
+          const noMove = await targetPage.evaluate(() => {
+            const list = document.getElementById('messages');
+            const before = {top:list.scrollTop,left:list.scrollLeft};
+            list.dispatchEvent(new Event('scroll'));
+            return {before, after:{top:list.scrollTop,left:list.scrollLeft},
+              hidden:document.getElementById('message-menu').hidden};
+          });
+          check(locale + ' stationary queued scroll keeps same pointer menu', !noMove.hidden &&
+            noMove.before.top === noMove.after.top && noMove.before.left === noMove.after.left &&
+            (await menuActions(targetPage)).includes('translate'), JSON.stringify(noMove));
+          const movement = await targetPage.evaluate(() => {
+            const list=document.getElementById('messages'),before=list.scrollTop;
+            list.scrollTop=before>0?0:Math.min(30,list.scrollHeight-list.clientHeight);
+            return {before,after:list.scrollTop};
+          });
+          await sleep(180);
+          check(locale + ' real scroll closes same pointer menu', movement.before !== movement.after &&
+            await targetPage.$eval('#message-menu', el => el.hidden),JSON.stringify(movement));
           await targetPage.keyboard.press('Escape');
           check(locale + ' actual row keyboard opens photo caption menu', await openRowMenuByKeyboard(targetPage, 601));
         } else {

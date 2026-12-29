@@ -89,7 +89,7 @@ client, not a live account.
 | Save as / open with | part | Video, photo and sticker save through the shell's native save (`internal/nativeexport`, `test/ui/video-save.js`). There is no open-with |
 | Media cache with dedupe | done | One row per message, path reuse on repeat views |
 | Thumbnail-first loading | done | Small size fetched for bubbles |
-| Auto-download rules | part | Settings → Storage offers separate video and voice-note switches (both on by default), with a 1–2000 MB limit (10 MB default). Only media with a known size under the configured limit is eligible; full photos, documents and unknown-size files wait for a click, and thumbnails are independent. Per-network and per-chat rules are not exposed. See `internal/server/auto_download_test.go` and `test/ui/auto-download-settings.js`. |
+| Auto-download rules | part | Settings → Storage exposes video and voice-note switches (both on by default), with a 1–2000 MB limit (10 MB default). The core's default policy also permits photos and disables files. Automatic full-media requests must be for an enabled kind with a known positive size at or below the limit; this is an eligibility gate, not a promise to proactively fetch every eligible item. Cached copies and thumbnail requests are not refused by this gate. Per-network and per-chat rules are not exposed. See `internal/tg/autodownload.go`, `internal/tg/autodownload_gate_test.go` and `test/ui/auto-download-settings.js`. |
 
 ## 5. Groups and channels
 

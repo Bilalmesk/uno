@@ -20808,11 +20808,11 @@ function vaultChannelRows(data) {
   const count = (n) => Number.isSafeInteger(n) && n >= 0;
   const label = (v) => v === undefined || v === null || typeof v === 'string';
   // The route answers channels and chats, and a peer key there is the kind and
-  // a decimal id, whole: `channel:12`, `chat:3`. A user peer in this list is a
-  // reply that is not the shape it claims, and drawing it would put a person in
-  // a list of channels. The id must be digits and the key must end there, so
-  // `channel:not-a-number`, `chat:abc`, `channel:12:34` and a trailing space are
-  // refused rather than carried into a list the route cannot serve.
+  // a decimal id, whole: channel then colon then 12. A user peer in this list
+  // is a reply that is not the shape it claims, and drawing it would put a
+  // person in a list of channels. The id must be digits and the key must end
+  // there, so a non-numeric id, a second colon and a trailing space are refused
+  // rather than carried into a list the route cannot serve.
   const peer = (v) => typeof v === 'string' && /^(channel|chat):\d+$/.test(v);
   // A scan time is seconds, and the formatter throws a RangeError on anything a
   // Date cannot represent - which used to take the whole screen down with it.

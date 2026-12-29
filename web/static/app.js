@@ -1746,7 +1746,7 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null, scope = '', animation = null) {
+function mediaSrc(path, retry = false, startAllowed = null, scope = '', { animation = null, priority = false } = {}) {
   const key = animation ? `animation:${animation.generation}:${scope}:${animation.account}\n${path}` : scope ? `${scope}\n${path}` : path;
   const old = mediaCache.get(key);
   if (old && (old.animationOwners ? animationSessionCurrent(old) : (!old.startAllowed || old.startAllowed())) &&
@@ -1764,7 +1764,9 @@ function mediaSrc(path, retry = false, startAllowed = null, scope = '', animatio
     trackAnimationOwner(entry, animation);
   }
   entry.promise = new Promise((resolve) => {
-    if (retry) mediaQueue.unshift({ path, key, entry, resolve });
+    // Opening the viewer gets the next free slot, without treating an
+    // ordinary open as a retry that bypasses the failure cooldown.
+    if (retry || priority) mediaQueue.unshift({ path, key, entry, resolve });
     else mediaQueue.push({ path, key, entry, resolve });
   });
   mediaCache.set(key, entry);
@@ -1804,7 +1806,7 @@ async function showInlineImage(card, retry = false) {
   if (button) button.hidden = true;
   const media = video || image;
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
-  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
+  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, { animation });
   if (!current()) return;
   if (!src || (video && accountView.changing)) {
     if (video) releaseAnimationOwner(video);
@@ -21759,7 +21761,7 @@ async function loadViewerImage(target, retry = false) {
   const path = viewerMediaPath(target.peer, target.id, false, target.revision);
   // A stamped image must never retry without its stamp. Refreshing the row is
   // what gives the viewer a new identity after Telegram replaces a photo.
-  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target), target.scope);
+  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target), target.scope, { priority: true });
   clearTimeout(waiting);
   if (viewerTarget !== target) return;
   if (!currentViewerMessage(target)) { refreshOpenViewer(); return; }

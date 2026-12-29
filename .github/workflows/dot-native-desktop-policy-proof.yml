@@ -12,6 +12,11 @@ name: Native desktop accelerator fixture (proof only)
 # and a proof that only runs on the branch it was written on stops proving
 # anything once it merges. This runs on a pull request that touches the shell or
 # the proof, and on demand.
+#
+# This job is not only about the switches. The probe drives the command palette
+# (#search, #palette-input, Ctrl+K to focus it, Escape to close it), so a change
+# to the palette under web/static turns this red with the switches untouched.
+# Read a red run there before reading it as a regression in the desktop policy.
 permissions:
   contents: read
 on:

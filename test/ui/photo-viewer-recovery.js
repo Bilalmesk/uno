@@ -36,7 +36,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
         if (url.pathname !== '/api/media-b64' || id < 901) return req.continue();
         if (url.searchParams.has('thumb')) {
           thumbs.push(id);
-          if (id === 909 || id === 910) { held.set(id, req); return; }
+          if ([909, 910, 912, 913].includes(id)) { held.set(id, req); return; }
           if (id === 901) assert.equal(url.searchParams.get('rev'), 'photo-901');
           if (id === 908 && thumbs.filter(x => x === id).length === 1) return req.respond(json(tiny));
           return req.continue();
@@ -220,41 +220,44 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
         p.endsWith('&id=906') && entry.until === Infinity));
       assert.equal(await page.$eval('#viewer-img', el => el.hidden && !el.getAttribute('src')), true);
       await scrollReady(907);
-      // Hold two media slots so this full-size GET cannot be issued yet.
-      await page.waitForFunction(() => mediaRequests === 0);
-      await page.evaluate(() => { mediaRequests = 2; });
-      await page.click(opener(907));
-      await page.waitForFunction(() => mediaQueue.some(entry => entry.path.endsWith('&id=907')));
-      await page.keyboard.press('Escape');
-      await page.evaluate(() => { mediaRequests = 0; drainMediaQueue(); });
-      assert.equal(await page.evaluate(() => ![...mediaCache.keys()].some(p => p.endsWith('&id=907'))), true);
-      assert.deepEqual(full, [901, 901, 903, 904, 905, 906], 'a closed viewer does not dispatch queued full image GETs');
-
-      // Occupy both slots with real requests, then queue one more thumbnail.
-      // Opening the viewer should win the next slot without starting a third.
+      // In both cases two actual requests hold the slots, with a thumbnail
+      // waiting before the user opens the viewer. Only the viewer's lifetime differs.
       const requestFor = (...ids) => page.waitForRequest(req => {
         const url = new URL(req.url());
         return url.pathname === '/api/media-b64' && ids.includes(Number(url.searchParams.get('id')));
       });
-      const started = Promise.all([requestFor(909), requestFor(910)]);
-      await page.evaluate(() => {
-        for (const id of [909, 910, 911]) {
-          void mediaSrc(viewerMediaPath('user:1', id, true), false, null, chatMenuScope());
+      for (const close of [true, false]) {
+        const first = close ? 912 : 909;
+        const queued = first + 2;
+        await page.waitForFunction(() => mediaRequests === 0);
+        const started = Promise.all([requestFor(first), requestFor(first + 1)]);
+        await page.evaluate(start => {
+          for (const id of [start, start + 1, start + 2]) {
+            void mediaSrc(viewerMediaPath('user:1', id, true), false, null, chatMenuScope());
+          }
+        }, first);
+        await started;
+        await page.click(opener(907));
+        await page.waitForFunction(() => mediaQueue.some(entry => entry.path.endsWith('&id=907')));
+        assert.equal(await page.evaluate(() => mediaRequests), 2);
+        assert.equal(full.includes(907) || thumbs.includes(queued), false);
+        if (close) await page.keyboard.press('Escape');
+        const next = requestFor(907, queued);
+        await held.get(first).respond(json(tiny));
+        assert.equal(new URL((await next).url()).searchParams.get('id'), String(close ? queued : 907),
+          'only an open photo precedes the queued thumbnail');
+        await held.get(first + 1).respond(json(tiny));
+        await page.waitForFunction(() => mediaRequests === 0);
+        assert.equal(thumbs.filter(id => id === queued).length, 1, 'the queued thumbnail still runs once');
+        if (close) {
+          assert.equal(await page.evaluate(() => ![...mediaCache.keys()].some(p => p.endsWith('&id=907'))), true);
+          assert.deepEqual(full, [901, 901, 903, 904, 905, 906], 'a closed viewer does not dispatch queued full image GETs');
+        } else {
+          await page.waitForFunction(() => document.querySelector('#viewer').dataset.state === 'ready');
+          assert.equal(full.filter(id => id === 907).length, 1);
+          await page.keyboard.press('Escape');
         }
-      });
-      await started;
-      await page.click(opener(907));
-      assert.equal(await page.evaluate(() => mediaRequests), 2);
-      assert.equal(full.includes(907) || thumbs.includes(911), false);
-      const next = requestFor(907, 911);
-      await held.get(909).respond(json(tiny));
-      assert.equal(new URL((await next).url()).searchParams.get('id'), '907',
-        'the open photo precedes the queued thumbnail');
-      await held.get(910).respond(json(tiny));
-      await page.waitForFunction(() => mediaRequests === 0 && document.querySelector('#viewer').dataset.state === 'ready');
-      assert.equal(thumbs.filter(id => id === 911).length, 1, 'the queued thumbnail still runs once');
-      assert.equal(full.filter(id => id === 907).length, 1);
-      await page.keyboard.press('Escape');
+      }
       const isolated = await page.evaluate(async () => {
         const path = viewerMediaPath('user:1', 908, true, 'rev-908');
         const previous = accountView.snapshot;

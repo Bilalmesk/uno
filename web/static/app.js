@@ -4980,6 +4980,27 @@ async function runArchive({ peer, scope }, action, button) {
   }
 }
 
+// Escape belongs to the topmost thing that owns the keyboard. A context menu is
+// that thing whenever it is open and no dialog is over it - including when a
+// repaint has taken the focus out of the menu, which is how a menu ends up open
+// but deaf: its own keydown never fires, Escape does nothing, and the menu then
+// takes the next click that was meant for whatever is under it. The menus' own
+// handlers stop the event when they do hold the keyboard, so this only sees the
+// case they cannot.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+  if (topOpenDialog()) return;
+  if (chatMenuTarget) {
+    event.preventDefault();
+    closeChatRowMenu(true);
+    return;
+  }
+  if (messageMenuTarget) {
+    event.preventDefault();
+    closeMessageMenu(true);
+  }
+});
+
 function bindChatRowMenu() {
   const list = $('#chatlist');
   const menu = $('#chat-row-menu');

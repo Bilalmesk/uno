@@ -171,11 +171,16 @@ const AR = {
   'Reading the channel list…': 'جارٍ قراءة قائمة القنوات…',
   'No channels are in your chat list or the Vault index yet.': 'لا توجد قنوات في قائمة محادثاتك ولا في فهرس الخزنة بعد.',
   'The channel list is not available right now.': 'قائمة القنوات غير متاحة الآن.',
-  'Try again in a moment.': 'حاول مرة أخرى بعد قليل.',
+  'Try again in a moment.': 'أعد المحاولة بعد قليل.',
   'The channel list will be read when the connection returns.': 'ستُقرأ قائمة القنوات عند عودة الاتصال.',
   'Last scan finished {date}.': 'اكتمل آخر فحص في {date}.',
-  'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: {posts} منشورًا، {variants} نسخة، {size}.',
-  '{count} variants have no recorded size.': '{count} نسخة بلا حجم مسجّل.',
+  // Agreement-safe by construction: "عدد المنشورات" carries the plural, so the
+  // line is right for 1, 3, 11 and 100 rather than only for the counts after 11.
+  // Each placeholder is wrapped in a Unicode isolate (U+2066..U+2069) because
+  // {size} arrives as Latin letters and a unit inside a right-to-left line, and
+  // without isolation the run reorders and the unit lands on the wrong side.
+  'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: عدد المنشورات \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم \u2066{size}\u2069.',
+  '{count} variants have no recorded size.': 'عدد النسخ بلا حجم مسجّل: \u2066{count}\u2069.',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',

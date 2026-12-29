@@ -27,7 +27,7 @@ const second = 'b'.repeat(32);
             // The version the fixture core reports. The test asserts it against
             // the version the stub reads from the core, so a missed bump goes
             // red here instead of drifting a version behind.
-            schema: 1, version: '0.1.80', revision: '1abcdef', build: 'revision',
+            schema: 1, version: '0.1.82', revision: '1abcdef', build: 'revision',
             platform: 'linux', connection: 'ready', counts: { dialogs: 2, peers: active === 'primary' ? 3 : 8 },
             operations: {
               upload: { successes: 1, failures: 2, last_failure: {category: 'refused', elapsed: '1s_to_10s', source_size: 'medium',
@@ -37,6 +37,12 @@ const second = 'b'.repeat(32);
                 chat: '01ab77cd', bytes: 0, rpc_code: 400, rpc_name: 'PRIVATE_SYNTHETIC_RPC_NAME',
                 error: 'FILE_REFERENCE_EXPIRED: open /fixture/Private Name/user-123_7.jpg: permission denied'} },
             },
+            // The last call: Telegram offered one TURN endpoint and it could
+            // not be used, so the call stopped at the transport. The address is
+            // in the fixture on purpose - it must not survive into the paste.
+            calls: { connections: 2, turn_offered: 1, turn_usable: 0, reflector: 1,
+              relay_available: false, ice: 'failed', dtls: 'none', stage: 'open_transport',
+              address: '203.0.113.9:3478', credential: 'PRIVATE_SYNTHETIC' },
             data_dir: 'PRIVATE_SYNTHETIC', status: { self: { phone: 'PRIVATE_SYNTHETIC' } },
           };
           window.supportFixture = { paths: [], scope, ready, delay: false, old: false };
@@ -58,7 +64,15 @@ const second = 'b'.repeat(32);
               const respond = () => {
                 fixture.release = null;
                 if (fixture.old === 'missing') return reply(404, {});
-                return reply(200, fixture.old === 'invalid' ? { status: { private: 'PRIVATE_SYNTHETIC' }, log: ['PRIVATE_SYNTHETIC'] } : report);
+                if (fixture.old === 'invalid') return reply(200, { status: { private: 'PRIVATE_SYNTHETIC' }, log: ['PRIVATE_SYNTHETIC'] });
+                const body = { ...report };
+                if (fixture.callMode === 'absent') delete body.calls;
+                if (fixture.callMode === 'none') body.calls = { connections: 0, turn_offered: 0, turn_usable: 0, reflector: 0, relay_available: false };
+                if (fixture.callMode === 'malformed') {
+                  body.calls = { connections: 9999, turn_offered: -3, turn_usable: 'lots', reflector: 1.5,
+                    relay_available: 'yes', ice: '203.0.113.9:3478', dtls: 'PRIVATE_SYNTHETIC', stage: 'user:123' };
+                }
+                return reply(200, body);
               };
               if (fixture.delay) { fixture.release = respond; return; }
               return respond();
@@ -127,6 +141,40 @@ const second = 'b'.repeat(32);
         await open();
         await write('clipboard before review');
         const first = await capture(3, 'clipboard before review');
+        // The last call's summary has to reach the person, so the assertion is
+        // on the copied text rather than on the response the page received.
+        assert.match(first, /"placed": true/, 'the reviewed report dropped the call summary');
+        assert.match(first, /"turn_offered": 1/, 'the reviewed report lost what Telegram offered');
+        assert.match(first, /"turn_usable": 0/, 'the reviewed report lost whether the relay was usable');
+        assert.match(first, /"relay_available": false/, 'the reviewed report lost the relay verdict');
+        assert.match(first, /"ice": "failed"/, 'the reviewed report lost the ICE state');
+        assert.match(first, /"stage": "open_transport"/, 'the reviewed report lost the stage the call stopped at');
+        assert.equal(/203\.0\.113\.9|3478|PRIVATE_SYNTHETIC/.test(first), false, 'a call address or credential reached the reviewed report');
+
+        // A malformed call block is bounded the same way as every other field.
+        await page.evaluate(() => { window.supportFixture.callMode = 'malformed'; });
+        const messy = await capture(3, first);
+        assert.match(messy, /"placed": true/, 'a malformed call block dropped the summary entirely');
+        assert.match(messy, /"connections": null/, 'an out-of-range connection count was not bounded');
+        assert.match(messy, /"turn_usable": null/, 'a non-numeric relay count was not bounded');
+        assert.match(messy, /"relay_available": false/, 'a non-boolean relay verdict was not bounded');
+        assert.match(messy, /"ice": "unknown"/, 'an unknown ICE state did not read as unknown');
+        assert.match(messy, /"stage": "unknown"/, 'an unknown stage did not read as unknown');
+        assert.equal(/203\.0\.113\.9|user:123|PRIVATE_SYNTHETIC/.test(messy), false, 'free text rode out in the call block');
+
+        // Three states a reader has to tell apart: unknown (older core), no
+        // call in this session, and a call with facts.
+        await page.evaluate(() => { window.supportFixture.callMode = 'absent'; });
+        const older = await capture(3, messy);
+        assert.match(older, /"calls": null/, 'a response from before the field existed did not read as unknown');
+        await page.evaluate(() => { window.supportFixture.callMode = 'none'; });
+        const empty = await capture(3, older);
+        assert.match(empty, /"placed": false/, 'a session with no call did not say so plainly');
+        await page.evaluate(() => { window.supportFixture.callMode = 'normal'; });
+        // Those captures copied their own reports; the rest of this harness
+        // asserts that the clipboard still holds the first one.
+        await write(first);
+
         assert.equal(await page.$eval('#private-log-opt-in', el => el.checked), false);
         assert.ok(!(await paths()).some(path => path === '/api/log' || path.startsWith('/__shell/')));
 

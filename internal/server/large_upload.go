@@ -35,6 +35,75 @@ type uploadStages struct {
 	preparing bool
 	reading   atomic.Bool
 	stage     *uploadStage
+	// freed carries the wait for the one staging slot. A second file arriving
+	// while the first is being prepared parks on it instead of being refused,
+	// and it is closed and replaced whenever the slot comes free.
+	freed chan struct{}
+}
+
+// freeSignalLocked is the channel a waiting upload parks on. It is created on
+// first use because the zero uploadStages has no slot held yet.
+func (stages *uploadStages) freeSignalLocked() chan struct{} {
+	if stages.freed == nil {
+		stages.freed = make(chan struct{})
+	}
+	return stages.freed
+}
+
+// notifyFreedLocked wakes everything waiting for the slot. Callers hold mu.
+func (stages *uploadStages) notifyFreedLocked() {
+	if stages.freed != nil {
+		close(stages.freed)
+		stages.freed = nil
+	}
+}
+
+// admissionRevision pins the account revision before reading or waiting on a
+// request. A slow request must not adopt a later account's staging revision.
+func (stages *uploadStages) admissionRevision() uint64 {
+	stages.mu.Lock()
+	defer stages.mu.Unlock()
+	return stages.revision
+}
+
+// acquireStage takes the one staging slot, waiting while another file holds
+// it. An ordinary release lets waiters proceed, but retirement invalidates
+// every admission from the old revision, including those still parked.
+func (stages *uploadStages) acquireStage(ctx context.Context, revision uint64) error {
+	for {
+		stages.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			stages.mu.Unlock()
+			return err
+		}
+		if stages.revision != revision {
+			stages.mu.Unlock()
+			return tg.ErrLargeUploadChanged
+		}
+		if stages.stage != nil && stages.stage.sending == nil && !stages.stage.grant.Current() {
+			stages.dropLocked()
+		}
+		if !stages.preparing && stages.stage == nil {
+			stages.preparing = true
+			stages.mu.Unlock()
+			return nil
+		}
+		wait := stages.freeSignalLocked()
+		stages.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-wait:
+		}
+	}
+}
+
+// releaseStage gives the slot back and wakes whoever is waiting for it.
+func (stages *uploadStages) releaseStage() {
+	stages.mu.Lock()
+	stages.preparing = false
+	stages.notifyFreedLocked()
+	stages.mu.Unlock()
 }
 
 type largeUploadAuthorization interface {
@@ -107,6 +176,7 @@ func (stages *uploadStages) dropLocked() {
 	if stage.file != nil {
 		_ = stage.file.Close()
 	}
+	stages.notifyFreedLocked()
 }
 
 // CancelStagedUploads is called during account switch, sign-out and shutdown.
@@ -120,6 +190,10 @@ func (stages *uploadStages) cancel() {
 	stages.mu.Lock()
 	defer stages.mu.Unlock()
 	stages.revision++
+	// A retired waiter must wake even if the preparing or sending holder
+	// cannot release its slot yet. Its revision check, not the slot, decides
+	// whether it may proceed.
+	stages.notifyFreedLocked()
 	if stages.stage != nil && stages.stage.sending != nil {
 		stages.stage.sending()
 	} else {
@@ -135,6 +209,7 @@ func (s *Server) handleLargeUploadBegin(w http.ResponseWriter, r *http.Request) 
 
 func startLargeUpload(w http.ResponseWriter, r *http.Request, dir string, stages *uploadStages,
 	authorize func(context.Context, string, int64) (largeUploadAuthorization, error)) {
+	revision := stages.admissionRevision()
 	var req beginLargeUpload
 	if !decodeLargeUpload(w, r, 16<<10, &req) {
 		return
@@ -153,24 +228,15 @@ func startLargeUpload(w http.ResponseWriter, r *http.Request, dir string, stages
 		req.Mime = "application/octet-stream"
 	}
 
-	stages.mu.Lock()
-	if stages.stage != nil && stages.stage.sending == nil && !stages.stage.grant.Current() {
-		stages.dropLocked()
-	}
-	revision, occupied := stages.revision, stages.preparing || stages.stage != nil
-	if !occupied {
-		stages.preparing = true
-	}
-	stages.mu.Unlock()
-	if occupied {
-		largeUploadReply(w, http.StatusServiceUnavailable, "upload_busy", "Another large attachment is already being prepared.")
+	if err := stages.acquireStage(r.Context(), revision); err != nil {
+		if errors.Is(err, tg.ErrLargeUploadChanged) {
+			rejectLargeAuthorization(w, err)
+		}
+		// A cancelled request has nobody left to answer. A retired request
+		// cannot acquire a slot, obtain a grant or allocate an attachment.
 		return
 	}
-	defer func() {
-		stages.mu.Lock()
-		stages.preparing = false
-		stages.mu.Unlock()
-	}()
+	defer stages.releaseStage()
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	grant, err := authorize(ctx, req.Peer, req.Size)

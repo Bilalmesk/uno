@@ -227,7 +227,7 @@ const AR = {
   'contact': 'جهة اتصال',
 
   'Support report': 'تقرير الدعم',
-  'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
+  'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It also holds the last call’s summary: what Telegram offered, whether a relay was usable, how far the call got and where it stopped, with no address or identity in it. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ويحتوي أيضًا على ملخّص آخر مكالمة: ما عرضه تيليجرام، وهل كان المرحّل صالحًا للاستخدام، وإلى أي مرحلة وصلت المكالمة وأين توقّفت، دون أي عنوان أو هوية. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
   'Report copied.': 'نُسخ التقرير.',
@@ -495,7 +495,7 @@ const AR = {
   'Filter results by attachment': 'تصفية النتائج حسب المرفق',
   'Search results': 'نتائج البحث',
   'Searching cached messages…': 'جارٍ البحث في الرسائل المحفوظة…',
-  'Could not search cached messages. Try again.': 'تعذّر البحث في الرسائل المحفوظة. حاول مجددًا.',
+  'The local search could not answer.': 'تعذّر على البحث المحلي الإجابة.',
   'No cached message of that kind in these matches.': 'لا رسالة محفوظة من هذا النوع في هذه النتائج.',
   'Filtered from the newest cached matches only.': 'مُصفّاة من أحدث الرسائل المحفوظة فقط.',
   'Search every message you have cached': 'ابحث في كل الرسائل المحفوظة محليًا',
@@ -788,6 +788,8 @@ const AR = {
   /* An album is one post, and it says how many pieces it has. */
   '{count} photos': '{count} صور', '{count} in this album': '{count} في هذا الألبوم',
   'Showing cached messages. Use Reload history to try again.': 'تُعرض الرسائل المحفوظة. أعد تحميل المحادثة للمحاولة مجددًا.',
+  'Recovered {n} messages.': 'تم استرجاع {n} رسالة.',
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': 'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
   'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
@@ -871,7 +873,6 @@ const AR = {
   'This video format cannot be played in Uno.': 'لا يمكن تشغيل تنسيق هذا الفيديو في أونو.',
   'Stop waiting': 'التوقف عن الانتظار', 'Stopped waiting. Press play to try again.': 'توقّف الانتظار. اضغط تشغيل للمحاولة مجددًا.',
   'Video player': 'مشغّل الفيديو', 'Pause video': 'إيقاف الفيديو مؤقتًا',
-  'Another video is still being prepared. Try again shortly.': 'جارٍ تجهيز فيديو آخر. حاول مجددًا بعد قليل.',
 };
 const MONTH_LOCALE = { en: [], ar: ['ar-u-nu-latn'] };
 
@@ -1093,6 +1094,49 @@ function pickLang() {
 }
 let LANG = pickLang();
 function t(en) { return LANG === 'ar' && AR[en] ? AR[en] : en; }
+
+// Arabic counts four ways: one, two, a few (3 to 10), and the singular again
+// from 11 up. A sentence with a number in it needs the form that matches the
+// number - "3 رسالة" reads as a mistake to anyone who speaks it - so a count-bearing
+// string carries its forms here and tn() picks one.
+//
+// It is a second table rather than a shape inside AR because AR maps a key to a
+// sentence and t() hands that sentence straight to the page: a key whose value
+// was an object would reach a label as [object Object]. The plain AR entry stays
+// as the fallback for a language with no forms, and as the entry the Arabic
+// coverage check reads.
+const AR_PLURAL = {
+  'Recovered {n} messages.': [
+    'تم استرجاع رسالة واحدة.',
+    'تم استرجاع رسالتين.',
+    'تم استرجاع {n} رسائل.',
+    'تم استرجاع {n} رسالة.',
+  ],
+  'Recovered {n} messages so far; the rest of this chat’s history is still loading.': [
+    'تم استرجاع رسالة واحدة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع رسالتين حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسائل حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+    'تم استرجاع {n} رسالة حتى الآن، ويستمر تحميل بقية سجل المحادثة.',
+  ],
+};
+
+// arabicPluralForm is the index into those four: one, two, a few, the rest.
+function arabicPluralForm(n) {
+  const count = Math.abs(Math.trunc(Number(n) || 0));
+  if (count === 1) return 0;
+  if (count === 2) return 1;
+  if (count >= 3 && count <= 10) return 2;
+  return 3;
+}
+
+// tn is t() for a sentence with a count in it. The count is substituted into
+// whichever form is chosen; a form that names the number itself (one, two) has
+// no {n} and the substitution is a no-op.
+function tn(en, n) {
+  const count = Math.max(0, Math.trunc(Number(n) || 0));
+  const forms = LANG === 'ar' ? AR_PLURAL[en] : null;
+  return (forms ? forms[arabicPluralForm(count)] : t(en)).replace('{n}', count);
+}
 function dateLocale() { return MONTH_LOCALE[LANG]; }
 
 // applyLocale translates what is already in the document and sets the
@@ -1416,6 +1460,7 @@ const toastSeen = new Map();
 
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
+
 // A link dragged out of the window is a browser gesture: it hands the address
 // to the desktop and leaves a ghost of the row behind. The window is an app, so
 // a link only ever opens the way the app opens one - a click that the app
@@ -1423,6 +1468,26 @@ const toastSeen = new Map();
 document.addEventListener('dragstart', (event) => {
   const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
   if (target) event.preventDefault();
+}, true);
+
+// The events that end a wait a selection started: the selection collapsing, the
+// window losing focus, a press outside the conversation, and the release of the
+// drag that made the selection. Each one releases a held paint, and between them
+// the list cannot stay stale for as long as a selection does.
+document.addEventListener('selectionchange', () => {
+  if (!selectionLiveInMessages()) flushMessagesPaint();
+});
+window.addEventListener('blur', () => settleMessagesPaint());
+window.addEventListener('pointerup', () => settleMessagesPaint(), true);
+document.addEventListener('pointerdown', (event) => {
+  const box = document.getElementById('messages');
+  // A press inside the conversation starts a selection gesture, so a wait that
+  // was about to end now belongs to the new one.
+  if (box && event.target instanceof Node && box.contains(event.target)) {
+    if (messagesPaintSettle) { clearTimeout(messagesPaintSettle); messagesPaintSettle = 0; }
+    return;
+  }
+  settleMessagesPaint();
 }, true);
 
 function toast(text, bad) {
@@ -4928,6 +4993,27 @@ async function runArchive({ peer, scope }, action, button) {
   }
 }
 
+// Escape belongs to the topmost thing that owns the keyboard. A context menu is
+// that thing whenever it is open and no dialog is over it - including when a
+// repaint has taken the focus out of the menu, which is how a menu ends up open
+// but deaf: its own keydown never fires, Escape does nothing, and the menu then
+// takes the next click that was meant for whatever is under it. The menus' own
+// handlers stop the event when they do hold the keyboard, so this only sees the
+// case they cannot.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+  if (topOpenDialog()) return;
+  if (chatMenuTarget) {
+    event.preventDefault();
+    closeChatRowMenu(true);
+    return;
+  }
+  if (messageMenuTarget) {
+    event.preventDefault();
+    closeMessageMenu(true);
+  }
+});
+
 function bindChatRowMenu() {
   const list = $('#chatlist');
   const menu = $('#chat-row-menu');
@@ -5549,10 +5635,26 @@ async function pinMessage(msgID, pin) {
   }
 }
 
+// A row node is not the message. A refresh, a photo finishing, a message
+// arriving or a scroll settling replaces row nodes while a menu can be open, and
+// treating "this node is gone" as "this message is gone" loses a click the
+// reader did make: the handler opened nothing, or the menu closed itself a few
+// milliseconds after it appeared. Resolve a detached row to the row for the same
+// message that is on screen instead.
+function liveMessageRow(row) {
+  const history = $('#messages');
+  if (!row || !history) return null;
+  if (row.isConnected && history.contains(row)) return row;
+  const id = Number(row.dataset?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  return $(`.msg[data-id="${id}"]`, history);
+}
+
 function messageMenuMessage(row) {
-  if (!row?.isConnected || !$('#messages').contains(row) || state.searchTarget || state.selectMode || accountView.changing ||
+  const live = liveMessageRow(row);
+  if (!live || state.searchTarget || state.selectMode || accountView.changing ||
       state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
-  const id = Number(row.dataset.id);
+  const id = Number(live.dataset.id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   return message && !message.deleted && !message.pending && !message.failed ? message : null;
@@ -5883,8 +5985,30 @@ function bindMessageMenu() {
     closeMessageMenu(true);
   }, { passive: true });
   window.addEventListener('resize', () => closeMessageMenu(true));
+  // The open menu follows its message across a rebuild. Closing is only right
+  // when the message itself is gone from the list - deleted, or scrolled out of
+  // the loaded window - not when the node that drew it was replaced.
   new MutationObserver(() => {
-    if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
+    const target = messageMenuTarget;
+    if (!target || target.row.isConnected) return;
+    const live = liveMessageRow(target.row);
+    const message = live ? messageMenuMessage(live) : null;
+    if (!live || !message) { closeMessageMenu(true); return; }
+    target.row = live;
+    target.message = message;
+    target.id = message.msg_id;
+    if (target.trigger && !target.trigger.isConnected) {
+      // The trigger contract moves with the menu: the button that controls an
+      // open menu has to say so, or a screen reader is told it is collapsed while
+      // the menu sits open under it. The old node is detached by the rebuild, so
+      // there is nothing left on it to correct.
+      target.trigger = target.preview
+        ? $('.play.video[data-kind="video"]:not([hidden])', live) || $(messageMenuTrigger, live)
+        : $(messageMenuTrigger, live);
+    }
+    target.trigger?.setAttribute('aria-expanded', 'true');
+    const menu = $('#message-menu');
+    if (menu && !menu.hidden) positionMessageMenu(menu, live, null, target.trigger || null);
   }).observe(history, { childList: true, subtree: true });
   bindVideoPreviewMenu(history);
 }
@@ -8419,6 +8543,11 @@ function bindPeerProfile() {
 const VIDEO_FAST_START_MS = 1500;
 const VIDEO_OPEN_TIMEOUT_MS = 30000;
 const videoRequests = new Map();
+// Round videos waiting for a slot. The two-at-once limit exists so the
+// decoder and the pipe are not swamped, and it is the app's own limit: a
+// reader who taps a third note has not asked for anything unreasonable, so
+// it waits its turn instead of being told to come back.
+const videoWaiters = [];
 let videoIntent = null;
 
 function videoSurface(intent) {
@@ -9123,7 +9252,10 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   let job = videoRequests.get(key);
   if (!job) {
     job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
-      .finally(() => videoRequests.delete(key));
+      .finally(() => {
+        videoRequests.delete(key);
+        pumpVideoWaiters();
+      });
     videoRequests.set(key, job);
   }
   job.then((result) => {
@@ -9473,6 +9605,28 @@ function bindVideoPlayer() {
   });
 }
 
+// queueVideo holds a third round video until a slot frees. The card shows the
+// same ring it shows while a video is being fetched, because that is what is
+// true: it is waiting, not refused. No sentence is involved.
+function queueVideo(btn, key) {
+  if (videoWaiters.some((w) => w.key === key)) return;
+  videoWaiters.push({ btn, key });
+  btn.closest('.video-card, .video-surface')?.classList.add('is-preparing');
+}
+
+// pumpVideoWaiters starts whatever has been waiting, in the order it was
+// asked for. It runs when a slot frees rather than on a timer, so a queue of
+// one starts as soon as the one ahead of it finishes.
+function pumpVideoWaiters() {
+  while (videoRequests.size < 2 && videoWaiters.length) {
+    const next = videoWaiters.shift();
+    const btn = next?.btn;
+    if (!btn || !btn.isConnected) continue;
+    btn.closest('.video-card, .video-surface')?.classList.remove('is-preparing');
+    void playVideo(btn);
+  }
+}
+
 async function playVideo(btn) {
   const { peer, id, kind } = btn.dataset;
   const scope = chatMenuScope();
@@ -9486,12 +9640,15 @@ async function playVideo(btn) {
   if (videoIntent) stopVideoWait(videoIntent);
   let job = videoRequests.get(key);
   if (!job && videoRequests.size >= 2) {
-    $('.video-status', btn.parentElement).textContent = t('Another video is still being prepared. Try again shortly.');
+    queueVideo(btn, key);
     return;
   }
   if (!job) {
     job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
-      .finally(() => videoRequests.delete(key));
+      .finally(() => {
+        videoRequests.delete(key);
+        pumpVideoWaiters();
+      });
     videoRequests.set(key, job);
   }
   // Nothing is said while the file is fetched. The card shows that it is
@@ -12079,7 +12236,7 @@ async function deleteMessage(msgID, forEveryone = true) {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
     state.messages = state.messages.filter((x) => x.msg_id !== msgID);
-    renderMessages();
+    paintMessagesNow();
     toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
@@ -12126,7 +12283,7 @@ async function hideMessage(message, hidden) {
     }
     retireQuoteSource(peer, message.msg_id, false, true, hidden);
     if (hidden && !showHidden(peer)) state.messages = state.messages.filter((m) => m !== message);
-    renderMessages();
+    paintMessagesNow();
     toast(t(hidden ? 'Hidden on this device' : 'Shown again'));
   } catch (err) {
     if (current()) toast(err.message, true);
@@ -12675,7 +12832,131 @@ function restoreMessageAnchor(box, anchors) {
 
 // renderMessages redraws the window. forceFrom puts the window somewhere
 // specific, which is how a jump to an old message lands on it.
+// A live text selection belongs to the DOM nodes renderMessages replaces, so a
+// repaint under it drops the selection in the middle of the gesture. While one
+// is live the list waits, and the newest state is painted once when it is gone.
+//
+// The wait is bounded, and it only ever covers a refresh the reader is reading
+// past:
+//   * the held paint belongs to one account, one chat and one load of it. When
+//     any of those changes the rows on screen belong to something else, and the
+//     paint goes through;
+//   * a removal, a hide or a retired session paints at once, because waiting
+//     would leave removed content on screen and copyable;
+//   * an explicit jump paints at once, because the reader asked to be moved.
+// What is left is the benign refresh - a message arriving, an edit, a read
+// floor - and even that cannot wait for ever: the end of the selection gesture,
+// the window losing focus, a press outside the conversation, or thirty seconds
+// of holding all paint the newest state, selection or not. A list that never
+// paints again is a worse fault than a lost selection.
+//
+// The deadline is the safety net and nothing more, so it is long: a reader in a
+// busy chat is holding that selection while messages arrive, and a bound short
+// enough to fire during the hold would take the feature away from exactly the
+// chats he reads. Every way a person actually leaves a selection is an exit
+// above; the deadline is for a selection that never ends and a reader who never
+// clicks.
+const MESSAGES_PAINT_SETTLE_MS = 700;
+const MESSAGES_PAINT_HOLD_MAX_MS = 30000;
+
+let messagesPaintPending = false;
+let messagesPaintForce = false;
+let messagesPaintOwner = '';
+// messagesPaintedOwner is the list that was last painted. It is what the rows
+// on screen belong to, and it is tracked apart from the held paint: a selection
+// made in one chat and a repaint for another must not be mistaken for the same
+// list just because nothing is waiting at that moment.
+let messagesPaintedOwner = '';
+let messagesPaintSettle = 0;
+let messagesPaintDeadline = 0;
+
+function selectionLiveInMessages() {
+  const box = document.getElementById('messages');
+  const selection = window.getSelection();
+  if (!box || !selection || selection.isCollapsed || !selection.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  return box.contains(range.startContainer) || box.contains(range.endContainer);
+}
+
+// messagesPaintKey names the state a held paint belongs to. A different account,
+// a different chat, or another load of the same chat is not the list the
+// selection was made in, so painting through it is the point.
+function messagesPaintKey() {
+  return [signedInAccount(), chatMenuScope(), state.active || '', state.chatLoad || 0].join('\u0000');
+}
+
+function clearMessagesPaintWait() {
+  if (messagesPaintSettle) { clearTimeout(messagesPaintSettle); messagesPaintSettle = 0; }
+  if (messagesPaintDeadline) { clearTimeout(messagesPaintDeadline); messagesPaintDeadline = 0; }
+}
+
+// holdMessagesPaint records that the newest state is waiting for the selection
+// to end, and starts the clock that stops it waiting for ever.
+function holdMessagesPaint(key) {
+  messagesPaintPending = true;
+  messagesPaintOwner = key;
+  if (!messagesPaintDeadline) {
+    messagesPaintDeadline = setTimeout(() => { messagesPaintDeadline = 0; flushMessagesPaint(true); },
+      MESSAGES_PAINT_HOLD_MAX_MS);
+  }
+}
+
+// flushMessagesPaint paints the state a selection held back. It does nothing
+// when nothing is waiting, or when a selection is still live - unless the caller
+// says the wait is over anyway.
+function flushMessagesPaint(over) {
+  if (!messagesPaintPending || (!over && selectionLiveInMessages())) return;
+  messagesPaintPending = false;
+  clearMessagesPaintWait();
+  forceMessagesPaint();
+}
+
+// settleMessagesPaint paints shortly after the selection gesture ends, or after
+// the window stops being the one the reader is selecting in, even when the
+// browser keeps the selection alive.
+function settleMessagesPaint() {
+  if (!messagesPaintPending || messagesPaintSettle) return;
+  messagesPaintSettle = setTimeout(() => { messagesPaintSettle = 0; flushMessagesPaint(true); },
+    MESSAGES_PAINT_SETTLE_MS);
+}
+
+// forceMessagesPaint paints now, through a live selection, for the updates a
+// reader is waiting on rather than reading past.
+function forceMessagesPaint() {
+  messagesPaintPending = false;
+  messagesPaintForce = true;
+  try {
+    renderMessages();
+  } finally {
+    messagesPaintForce = false;
+  }
+}
+
+// paintMessagesNow paints through a live selection for a change the reader must
+// not be reading past: something was removed, hidden, or the session retired.
+function paintMessagesNow() {
+  messagesPaintPending = false;
+  clearMessagesPaintWait();
+  forceMessagesPaint();
+}
+
 function renderMessages(forceFrom) {
+  // forceFrom is the explicit jump. It is a position, and 0 is a real one, so
+  // the test is for an argument rather than for a truthy value.
+  if (!messagesPaintForce && forceFrom == null && selectionLiveInMessages()) {
+    const key = messagesPaintKey();
+    // The list the selection belongs to is the one a held paint is waiting for,
+    // or - when nothing is waiting - the one last painted. A paint for any
+    // other list is not that one, so it goes through, and a wait that belonged
+    // to the old list is retired with it rather than left to fire against the
+    // new one.
+    if ((messagesPaintPending ? messagesPaintOwner : messagesPaintedOwner) === key) {
+      holdMessagesPaint(key);
+      return;
+    }
+    messagesPaintPending = false;
+    clearMessagesPaintWait();
+  }
   const box = $('#messages');
   const focusedInline = captureInlineFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
@@ -12741,6 +13022,9 @@ function renderMessages(forceFrom) {
     box.scrollTop = wasScroll;
     restoreMessageAnchor(box, anchors);
   }
+  messagesPaintPending = false;
+  messagesPaintedOwner = messagesPaintKey();
+  clearMessagesPaintWait();
   if (state.selectMode) {
     // Prune messages that disappeared in a refresh/deletion. Restoring focus
     // without scrolling keeps the keyboard reader anchored near the old row.
@@ -13265,11 +13549,46 @@ function scanVisibleUnread() {
 
 function reloadCurrentHistory() {
   const view = linkedPostView;
+  const peer = view ? view.peer : state.active;
+  if (!peer) return;
+  if (view && !linkedPostCurrent(view)) return;
+  void reloadHistoryThen(peer, view);
+}
+
+// A reload has to re-establish what the chat is missing before it opens the
+// page, or it asks Telegram for the same window again and gets the same answer.
+// The numbers it comes back with are what the reader is told: how much came
+// back, and when the walk could not reach known ground, how far behind the chat
+// still is. That is information, not an apology, and it is the difference
+// between the app saying what happened and saying it is sorry.
+async function reloadHistoryThen(peer, view) {
+  let result = null;
+  try {
+    result = await api('/api/history/reload', {
+      method: 'POST',
+      body: JSON.stringify({ peer }),
+    });
+  } catch (_) {
+    // The page still opens below, and its own state says why if it cannot.
+    result = null;
+  }
+  if (result?.ran && result.recovered > 0) {
+    if (result.reached) {
+      toast(tn('Recovered {n} messages.', result.recovered));
+    } else {
+      // The walk stopped before it reached what this machine already had. The
+      // pts it is behind by is not a number to show: updates are not messages,
+      // and "12,000 updates behind" reads as twelve thousand missing messages,
+      // which is neither true nor calming. Say the plain thing instead.
+      toast(tn('Recovered {n} messages so far; the rest of this chat’s history is still loading.',
+        result.recovered), true);
+    }
+  }
   if (view) {
-    if (linkedPostCurrent(view)) void openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
+    if (linkedPostCurrent(view)) await openPeer(view.peer, view.post, { verifyAccess: view.verifyAccess });
     return;
   }
-  if (state.active) void openPeer(state.active);
+  await openPeer(peer);
 }
 
 // A load that failed with no connection is not Telegram refusing to answer:
@@ -15287,7 +15606,7 @@ async function sendMessage() {
   // them there and the bubble is drawn where they will look for it.
   if (state.memTo < state.messages.length - 1) {
     state.pinBottom = true;
-    renderMessages();
+    forceMessagesPaint();
   } else {
     appendDOM([pending]);
     scrollToLatest();
@@ -16243,7 +16562,7 @@ function renderSearchResults() {
     return;
   }
   if (view.phase === 'failed') {
-    status('Could not search cached messages. Try again.');
+    status('The local search could not answer.');
     return;
   }
   if (!view.hits.length) {
@@ -16315,22 +16634,31 @@ async function runSearch(view) {
   if (!searchSnapshotCurrent(view) || !view.query.trim() || !view.account) return;
   const params = new URLSearchParams({ q: view.query });
   if (view.peer) params.set('peer', view.peer);
-  try {
-    const data = await api('/api/search?' + params);
-    if (!searchSnapshotCurrent(view)) return;
-    if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
-      view.phase = 'failed';
-    } else {
-      const hits = data.hits || [];
-      view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
-        /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
-        Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
-      view.full = hits.length >= 40;
-      view.phase = 'ready';
+  // A local store read that fails is the app's own fault and the core answers
+  // it as one - 500, with the reason in diag. It is worth one more ask, because
+  // a store busy for a moment answers the second time; a 4xx is the question
+  // being wrong, and asking it again would only be wrong twice. After the
+  // retry the panel says where it stands in a quiet line, with no toast: the
+  // reader can do nothing about the store, and the failure happened here.
+  let data = null;
+  for (let attempt = 0; attempt < 2 && !data; attempt++) {
+    try {
+      data = await api('/api/search?' + params);
+    } catch (err) {
+      if (!searchSnapshotCurrent(view)) return;
+      if (err && typeof err.status === 'number' && err.status >= 400 && err.status < 500) break;
     }
-  } catch {
-    if (!searchSnapshotCurrent(view)) return;
+  }
+  if (!searchSnapshotCurrent(view)) return;
+  if (!data || (data.hits !== null && !Array.isArray(data.hits))) {
     view.phase = 'failed';
+  } else {
+    const hits = data.hits || [];
+    view.hits = hits.filter(h => h && typeof h.peer_key === 'string' &&
+      /^(user|chat|channel):[1-9]\d*$/.test(h.peer_key) &&
+      Number.isSafeInteger(h.msg_id) && h.msg_id > 0 && (!view.peer || h.peer_key === view.peer));
+    view.full = hits.length >= 40;
+    view.phase = 'ready';
   }
   renderSearchResults();
 }
@@ -18335,7 +18663,7 @@ function renderSettings() {
       ${t('Made by')} ${esc(about.author)}. ${t('Licensed')} ${esc(about.license)}.<br/>
       ${esc(t(about.telegram))}<br/>
       ${esc(t('Uno is not affiliated with Telegram. It uses the Telegram API and is part of the Telegram ecosystem. You need your own api_id from my.telegram.org to sign in.'))}
-      <div class="diag-note">${esc(t('The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It holds nothing else about your messages, and the raw log is separate and off.'))}</div>
+      <div class="diag-note">${esc(t('The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It also holds the last call’s summary: what Telegram offered, whether a relay was usable, how far the call got and where it stopped, with no address or identity in it. It holds nothing else about your messages, and the raw log is separate and off.'))}</div>
       <button type="button" class="link-btn" id="review-support-report">${esc(t('Review support report'))}</button>
       <pre id="support-report-preview" dir="ltr" hidden></pre>
       <button type="button" class="link-btn" id="copy-support-report" disabled>${esc(t('Copy reviewed report'))}</button>
@@ -18429,6 +18757,28 @@ function supportReportText(info) {
     platform: known(info.platform, ['windows', 'linux', 'darwin', 'freebsd']),
     connection: known(info.connection, ['ready', 'connecting', 'setup_needed', 'sign_in_needed', 'unavailable']),
     counts: info.counts ? { dialogs: count(info.counts.dialogs), peers: count(info.counts.peers) } : null,
+    // The last call, bounded the same way as everything else here. Three
+    // states a reader has to be able to tell apart: a response from before
+    // this field existed (null), a session that placed no call (placed: false),
+    // and a call with the facts it reached (placed: true). A connected
+    // transport is reported as connected, never as a call that worked.
+    calls: (() => {
+      if (!info.calls || typeof info.calls !== 'object') return null;
+      const ice = known(info.calls.ice || 'none', ['none', 'checking', 'connected', 'completed', 'failed', 'closed', 'other']);
+      const dtls = known(info.calls.dtls || 'none', ['none', 'connecting', 'connected', 'failed', 'closed', 'other']);
+      const stage = known(info.calls.stage || 'none', ['none', 'request', 'waiting_for_accept', 'open_transport', 'start_transport', 'connected', 'discarded', 'other']);
+      const row = {
+        connections: count(info.calls.connections),
+        turn_offered: count(info.calls.turn_offered),
+        turn_usable: count(info.calls.turn_usable),
+        reflector: count(info.calls.reflector),
+        relay_available: info.calls.relay_available === true,
+        ice, dtls, stage,
+      };
+      const placed = row.connections || row.turn_offered || row.turn_usable || row.reflector ||
+        row.relay_available || ice !== 'none' || dtls !== 'none' || stage !== 'none';
+      return placed ? { placed: true, ...row } : { placed: false };
+    })(),
     operations: {
       upload: operation(info.operations.upload),
       thumbnail: operation(info.operations.thumbnail),
@@ -19154,7 +19504,7 @@ function handleEvent(name, payload) {
       if (payload && payload.peer_key === state.active) {
         state.pendingHistory?.push({ ids: [payload.msg_id] });
         state.messages = state.messages.filter((m) => m.msg_id !== payload.msg_id);
-        renderMessages();
+        paintMessagesNow();
       }
       break;
     }
@@ -19272,7 +19622,7 @@ function handleEvent(name, payload) {
         if (payload.peer_key === state.active) {
           for (const id of ids) retireQuoteSource(state.active, id, true);
           state.messages = state.messages.filter((m) => !hiddenTimedService(m));
-          renderMessages();
+          paintMessagesNow();
         }
         break;
       }
@@ -19291,7 +19641,7 @@ function handleEvent(name, payload) {
       } else {
         state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
       }
-      if (state.active) renderMessages();
+      if (state.active) paintMessagesNow();
       break;
     }
     case 'read': {
@@ -24225,7 +24575,7 @@ function bindApp() {
       await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids, revoke: everyone }) });
       if (!current()) return;
       state.messages = state.messages.filter((m) => !ids.includes(m.msg_id));
-      renderMessages();
+      paintMessagesNow();
       stopSelect(true);
       toast(t('Deleted'));
     } catch (err) {

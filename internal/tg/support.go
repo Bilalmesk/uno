@@ -12,6 +12,7 @@ import (
 	"github.com/gotd/td/tgerr"
 
 	"uno/internal/diag"
+	"uno/internal/remote/calls"
 )
 
 func (m *Manager) SupportGeneration() uint64 { return m.support.Generation() }
@@ -54,6 +55,32 @@ func (m *Manager) RecordSupport(generation uint64, op diag.SupportOperation, pee
 }
 
 func (m *Manager) SupportOperations() diag.SupportSnapshot { return m.support.Snapshot() }
+
+// SupportCalls is the bounded call summary for this manager's support paste.
+func (m *Manager) SupportCalls() diag.CallSnapshot { return m.callSupport.Snapshot() }
+
+// SupportCallsGeneration is the authorization the call summary belongs to.
+func (m *Manager) SupportCallsGeneration() uint64 { return m.callSupport.Generation() }
+
+// RecordCallSupport stores a call summary against the generation it started
+// under. A former authorization's late completion is dropped there.
+func (m *Manager) RecordCallSupport(generation uint64, s diag.CallSnapshot) {
+	m.callSupport.Record(generation, s)
+}
+
+// callSummarizer binds one call's milestones to the authorization that started
+// it, so a call that finishes after a new sign-in cannot write into the report
+// of the session a person is now in.
+func (m *Manager) callSummarizer() func(calls.Summary) {
+	generation := m.callSupport.Generation()
+	return func(s calls.Summary) {
+		m.callSupport.Record(generation, diag.CallSnapshot{
+			Connections: s.Connections, TurnOffered: s.TurnOffered, TurnUsable: s.TurnUsable,
+			Reflectors: s.Reflectors, RelayAvailable: s.RelayAvailable,
+			ICE: s.ICE, DTLS: s.DTLS, Stage: s.Stage,
+		})
+	}
+}
 
 // chatPseudonym is eight hex characters of a salted hash of the peer key. It
 // correlates two failures in the same chat inside one report, and it names

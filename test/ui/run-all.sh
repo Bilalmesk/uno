@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Runs every interface harness. A green build should mean the interface was
 # exercised, not just compiled.
+#
+# `set -u` and nothing else: no -e, no ERR trap. run_harness reads run_bounded's
+# status as `run_bounded "$out" "$@"; code=$?` at both call sites, which under
+# -e would abort the whole run at the first red harness instead of retrying it.
+# If -e is ever added, both sites become
+# `if run_bounded "$out" "$@"; then code=0; else code=$?; fi`.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 
@@ -59,12 +65,21 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
 fail=0
+# One bounded run of one harness: echoed to the step log as before, and kept
+# so a failure can name the case it died on.
+run_bounded() {
+  local out=$1; shift
+  setsid timeout -k 10 180 "$@" 2>&1 | tee -a "$out"
+  return "${PIPESTATUS[0]}"
+}
 run_harness() {
   # The arguments are printed as they are, and one of them is a harness mode
   # named "fail": a reader took that for the verdict once already, so the verdict
   # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
   local verdict=passed
+  local out="$fixture_dir/harness.$$.log"
+  local code=0 reason=passed last_case=
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -76,15 +91,44 @@ run_harness() {
   # next echo never appeared) cannot take this script down with it.
   # A single retry follows on the cleaned slate, matching the close probe's
   # answer to the same class of runner flake.
-  if ! setsid timeout -k 10 180 "$@"; then
+  run_bounded "$out" "$@"; code=$?
+  if [ "$code" -ne 0 ]; then
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    if ! setsid timeout -k 10 180 "$@"; then fail=1; verdict=failed; echo "FAILED: $*"; fi
+    run_bounded "$out" "$@"; code=$?
+    if [ "$code" -ne 0 ]; then fail=1; verdict=failed; echo "FAILED: $*"; fi
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
-  echo "harness verdict: $verdict"
+  # `timeout` answers 124 when its 180s bound expired, and 137 when the -k 10
+  # follow-up SIGKILL is what ended the harness. A killed case is not a failed
+  # case: it never reached its own assertion, so it prints no failure of its
+  # own, and without this line a red here reads as "exit code 1" with no case.
+  case "$code" in
+    0) reason= ;;
+    124) reason="killed at the 180s bound (timeout)" ;;
+    137) reason="killed after the 180s bound (timeout -k SIGKILL)" ;;
+    *) reason="failed (exit $code)" ;;
+  esac
+  echo "harness verdict: $verdict${reason:+ - $reason}"
+  if [ "$verdict" != passed ]; then
+    # Harnesses announce a case as PASS/FAIL, or ok/FAIL with a detail. Anything
+    # else is the last thing printed before it died.
+    if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+      # A killed harness never reached an assertion, so the last line it printed
+      # is the only statement about what it was doing.
+      last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+    else
+      last_case=$(grep -aE '^(PASS|FAIL|ok)[[:space:]]' "$out" 2>/dev/null | tail -1)
+      [ -n "$last_case" ] || last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+    fi
+    echo "last case started: ${last_case:-nothing was printed}"
+    echo "----- last lines from $* -----"
+    tail -15 "$out" 2>/dev/null
+    echo "----- end of $* -----"
+  fi
+  rm -f "$out"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.
@@ -228,6 +272,9 @@ run node test/ui/offline-state.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/catch-up-notice.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-search.js http://127.0.0.1:8901/#peer=user:1
+# A store failure is the server's own: a 5xx is asked twice, a 4xx once, and
+# the panel says so without a toast (#486).
+run node test/ui/search-store-failure.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/search-generation.js http://127.0.0.1:8901/
 # The public half of the search. It answers /api/search/public itself, so it
 # runs against the same stub as everything else rather than a port of its own.
@@ -425,6 +472,11 @@ run node test/ui/factory-deps.js
 # hit-testable - the class, not only the link case that was fixed.
 run node test/ui/toolbar-overlap.js
 run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
+# A live text selection holds a benign repaint, and nothing else: a delete, a
+# hide, an explicit jump, a blur, a press outside, another load of the chat and
+# five seconds of holding each end the wait. Last in the group because it hides
+# a message, and the fixture remembers that.
+run node test/ui/selection-paint.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
 start_fixture 8908 || exit 1
@@ -432,6 +484,9 @@ run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+# Every channel at once: the counts and the scan state, with "no scan has
+# finished" said in words, and a failed read never shown as an empty account.
+run node test/ui/vault-channels.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-subtitle.js http://127.0.0.1:8908/#peer=user:1
 # A whole season at one quality: priced before anything is queued, and the
 # answer counts what happened rather than what was planned (#495).
@@ -533,6 +588,7 @@ start_fixture 8920 app-paged || exit 1
 run node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
 run node test/ui/plain-quote.js
 run node test/ui/caption-clear.js
+run node test/ui/menu-rebuild.js
 stop_fixture
 # Self-contained: it serves web/static itself with a scripted paged history, so
 # a failing page, an empty advancing page, a chat switch and the 60-page cap can
@@ -820,6 +876,7 @@ stop_fixture
 # Pin-step ownership across queued history and retired visits.
 start_fixture 8968 app-pins || exit 1
 run node test/ui/pin-step-ownership.js http://127.0.0.1:8968/
+run node test/ui/escape-closes-menu.js
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

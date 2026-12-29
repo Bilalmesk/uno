@@ -275,14 +275,31 @@ const actionState = (page, id) => page.evaluate((msgId) => {
       row.replaceWith(replacement);
     }, textMore);
     await sleep(200);
-    const replacementFocus = await page.evaluate((selector) => ({
-      closed: document.querySelector('#message-menu').hidden,
-      focused: document.activeElement.matches(selector),
-      expanded: document.querySelector(selector).getAttribute('aria-expanded'),
-    }), textMore);
-    check('a replaced text message restores focus to its new More button',
-      replacementFocus.closed && replacementFocus.focused && replacementFocus.expanded === 'false',
-      JSON.stringify(replacementFocus));
+    // The menu belongs to the message, not to the node that drew it, so a
+    // rebuild must not take it away: it follows the message to the new row. What
+    // must not happen either is a menu that survives but stops being the thing
+    // the keyboard is in, or a trigger that says "collapsed" while the menu it
+    // controls sits open underneath it.
+    const replacementFocus = await page.evaluate((selector) => {
+      const menu = document.querySelector('#message-menu');
+      const trigger = document.querySelector(selector);
+      return {
+        open: !menu.hidden,
+        actions: menu.querySelectorAll('[data-message-menu-action]').length,
+        focusInMenu: menu.contains(document.activeElement),
+        focusedTrigger: document.activeElement.matches(selector),
+        expanded: trigger.getAttribute('aria-expanded'),
+        controls: trigger.getAttribute('aria-controls'),
+        haspopup: trigger.getAttribute('aria-haspopup'),
+      };
+    }, textMore);
+    check('a replaced text message keeps its menu open',
+      replacementFocus.open && replacementFocus.actions > 0, JSON.stringify(replacementFocus));
+    check('focus stays inside the open menu after the rebuild',
+      replacementFocus.focusInMenu, JSON.stringify(replacementFocus));
+    check('the replacement More button reports the menu it now controls',
+      replacementFocus.expanded === 'true' && replacementFocus.controls === 'message-menu' &&
+      replacementFocus.haspopup === 'menu', JSON.stringify(replacementFocus));
 
     // 9. The other person's message reaches delete-for-me the same way.
     await page.hover('.msg[data-id="601"] .bubble');

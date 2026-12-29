@@ -29,6 +29,10 @@ type Conn struct {
 	log        log.Helper
 	isOutgoing bool
 
+	// note records a milestone into the call's summary. Nil on a Conn built
+	// without a Client, such as the loopback harness.
+	note func(func(*Summary))
+
 	// emit sends an encoded JSON signaling message to the peer.
 	emit func(payload []byte)
 
@@ -235,6 +239,10 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 	})
 	c.ice.OnConnectionStateChange(func(s webrtc.ICETransportState) {
 		c.log.Debug(context.Background(), "ICE state", log.Stringer("state", s))
+		if c.note != nil {
+			state := s.String()
+			c.note(func(sum *Summary) { sum.ICE = advanceICE(sum.ICE, state) })
+		}
 		c.mu.Lock()
 		c.iceConnected = s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateCompleted
 		c.mu.Unlock()
@@ -245,6 +253,10 @@ func (c *Conn) open(conns []tg.PhoneConnectionClass) error {
 	})
 	c.dtls.OnStateChange(func(s webrtc.DTLSTransportState) {
 		c.log.Debug(context.Background(), "DTLS state", log.Stringer("state", s))
+		if c.note != nil {
+			state := s.String()
+			c.note(func(sum *Summary) { sum.DTLS = advanceDTLS(sum.DTLS, state) })
+		}
 		c.mu.Lock()
 		c.dtlsConnected = s == webrtc.DTLSTransportStateConnected
 		c.mu.Unlock()

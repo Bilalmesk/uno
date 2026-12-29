@@ -1793,6 +1793,52 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    skimmed: --muted measured 3.3:1 on the dark palette and 2.3:1 on the light. */
 .hit-empty { padding: 26px; text-align: center; color: var(--text-2); font-size: 13px; }
 
+#action-confirm {
+  inline-size: min(390px, 92vw);
+  max-block-size: 90vh;
+  margin: auto;
+  padding: clamp(16px, 5vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#action-confirm:modal { overscroll-behavior: contain; }
+#action-confirm::backdrop {
+  background: rgb(0 0 0 / 48%);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.action-confirm-heading { display: flex; align-items: center; gap: 12px; }
+.action-confirm-heading svg {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  border-radius: 50%;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+#action-confirm-title { margin: 0; font-size: 18px; line-height: 1.35; }
+#action-confirm-description { margin: 14px 0 22px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
+.action-confirm-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.action-confirm-buttons button {
+  min-block-size: 42px;
+  max-inline-size: 100%;
+  padding: 8px 16px;
+  border-radius: 12px;
+  font-weight: 600;
+  white-space: normal;
+}
+#action-confirm-cancel { color: var(--text); }
+#action-confirm-cancel:hover { background: var(--line); }
+#action-confirm-approve { color: white; background: #bc273e; }
+#action-confirm-approve:hover { background: #a81e34; }
+.action-confirm-buttons button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
 .modal { width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); overflow: hidden; animation: rise .22s ease both; }
 .modal header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--line-soft); }
 .modal header h3 { margin: 0; font-size: 16px; }
@@ -2854,6 +2900,26 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
 .vault-index-totals dd { margin: 0; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
 .vault-body { flex: 1; overflow-y: auto; padding: 0 18px 12px; }
 .vault-empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+/* The channels screen sits over the series view, in the same panel shape, so
+   closing it returns to the channel that was open rather than to a chat. */
+.vault-channels { z-index: 41; }
+.vault-channels-list { display: flex; flex-direction: column; gap: 6px; }
+.vault-channel {
+  display: flex; flex-direction: column; align-items: stretch; gap: 3px;
+  inline-size: 100%; min-block-size: 44px; text-align: start; font: inherit;
+  padding: 9px 11px; border-radius: 9px; background: var(--fill-2);
+  border: 1px solid var(--line); color: var(--text); cursor: pointer;
+}
+.vault-channel:hover { border-color: var(--accent); }
+.vault-channel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vault-channel-title { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.vault-channel-counts { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
+.vault-channel-scan { font-size: 12.5px; color: var(--muted); }
+/* The channels subtitle is a sentence, not the subtitle-file badge. `.vault-sub`
+   is that badge - a tinted pill with an accent border - and reusing the class
+   here wrapped a paragraph in an outline that reads as a focus ring on
+   something nobody can click. */
+.vault-channels-sub { margin: 0; padding: 0 18px 10px; color: var(--muted); font-size: 12.5px; }
 .vault-series { border-top: 1px solid var(--line-soft); padding: 12px 0; }
 .vault-series-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-block-end: 8px; }
 .vault-series h4 { flex: 1 1 180px; min-inline-size: 0; font-size: 15px; line-height: 1.4; font-weight: 650; margin: 0; overflow-wrap: anywhere; }

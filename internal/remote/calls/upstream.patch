@@ -1,11 +1,59 @@
 --- a/call.go
 +++ b/call.go
-@@ -233,11 +233,15 @@
+@@ -24,6 +24,10 @@
+ 
+ 	onIncoming func(*IncomingCall)
+ 
++	summarize func(Summary)
++	sumMu     sync.Mutex
++	summary   Summary
++
+ 	mu   sync.Mutex
+ 	call *call // current call, if any
+ }
+@@ -47,9 +51,10 @@
+ func NewClient(api *tg.Client, opts Options) *Client {
+ 	opts.setDefaults()
+ 	return &Client{
+-		api:  api,
+-		log:  log.For(opts.Logger),
+-		rand: opts.Random,
++		api:       api,
++		log:       log.For(opts.Logger),
++		rand:      opts.Random,
++		summarize: opts.Summarize,
+ 	}
+ }
+ 
+@@ -186,6 +191,7 @@
+ 		Protocol: callProtocol(),
+ 	})
+ 	if err != nil {
++		c.note(func(s *Summary) { s.Stage = StageRequest })
+ 		c.clearActive(cl)
+ 		return nil, errors.Wrap(err, "request call")
+ 	}
+@@ -200,6 +206,7 @@
+ 	select {
+ 	case accepted = <-cl.accepted:
+ 	case d := <-cl.discarded:
++		c.note(func(s *Summary) { s.Stage = StageWaitingForAccept })
+ 		c.clearActive(cl)
+ 		return nil, discardedError(d)
+ 	case <-ctx.Done():
+@@ -230,14 +237,22 @@
+ 		return nil, errors.Errorf("unexpected confirm-call response %T", confirm.PhoneCall)
+ 	}
+ 
++	c.noteOffered(obj.Connections)
++
  	return c.startCall(cl, key, obj.Connections)
  }
  
 +func (c *Client) newCallConn(isCaller bool) *Conn {
-+	return newConn(isCaller, c.log)
++	conn := newConn(isCaller, c.log)
++	conn.note = c.note
++	return conn
 +}
 +
  // startCall sets up the media connection and signaling, opens the transport and
@@ -17,6 +65,19 @@
  	sig := newSignalingEncryption(key, cl.isCaller)
  
  	conn.emit = func(payload []byte) {
+@@ -263,10 +278,12 @@
+ 	c.mu.Unlock()
+ 
+ 	if err := conn.open(conns); err != nil {
++		c.note(func(s *Summary) { s.Stage = StageOpenTransport })
+ 		c.clearActive(cl)
+ 		return nil, errors.Wrap(err, "open transport")
+ 	}
+ 	if err := conn.start(); err != nil {
++		c.note(func(s *Summary) { s.Stage = StageStartTransport })
+ 		c.clearActive(cl)
+ 		return nil, errors.Wrap(err, "start transport")
+ 	}
 --- a/connection.go
 +++ b/connection.go
 @@ -6,7 +6,6 @@
@@ -27,7 +88,15 @@
  	"strings"
  	"sync"
  
-@@ -34,8 +33,8 @@
+@@ -30,12 +29,16 @@
+ 	log        log.Helper
+ 	isOutgoing bool
+ 
++	// note records a milestone into the call's summary. Nil on a Conn built
++	// without a Client, such as the loopback harness.
++	note func(func(*Summary))
++
+ 	// emit sends an encoded JSON signaling message to the peer.
  	emit func(payload []byte)
  
  	// net, when set, routes ICE/DTLS over a custom transport instead of the
@@ -38,7 +107,7 @@
  	net transport.Net
  
  	api      *webrtc.API
-@@ -65,10 +64,61 @@
+@@ -65,10 +68,61 @@
  	onDisconnected func()
  	onStateChange  func(state string)
  	onTrack        func(*webrtc.TrackRemote, *webrtc.RTPReceiver)
@@ -101,7 +170,7 @@
  }
  
  // AudioTrack returns the local audio track; write Opus RTP packets to it.
-@@ -122,9 +172,20 @@
+@@ -122,9 +176,20 @@
  	return c.state
  }
  
@@ -123,7 +192,7 @@
  	me, err := buildMediaEngine()
  	if err != nil {
  		return err
-@@ -135,12 +196,9 @@
+@@ -135,12 +200,9 @@
  	}
  
  	se := buildSettingEngine()
@@ -137,7 +206,7 @@
  	}
  
  	c.api = webrtc.NewAPI(
-@@ -149,7 +207,7 @@
+@@ -149,7 +211,7 @@
  		webrtc.WithSettingEngine(se),
  	)
  
@@ -146,7 +215,7 @@
  	if err != nil {
  		return errors.Wrap(err, "new ice gatherer")
  	}
-@@ -170,7 +228,8 @@
+@@ -170,12 +232,17 @@
  
  	c.gatherer.OnLocalCandidate(func(cand *webrtc.ICECandidate) {
  		if cand == nil {
@@ -156,7 +225,27 @@
  		}
  		c.sendCandidate(cand)
  	})
-@@ -473,16 +532,54 @@
+ 	c.ice.OnConnectionStateChange(func(s webrtc.ICETransportState) {
+ 		c.log.Debug(context.Background(), "ICE state", log.Stringer("state", s))
++		if c.note != nil {
++			state := s.String()
++			c.note(func(sum *Summary) { sum.ICE = advanceICE(sum.ICE, state) })
++		}
+ 		c.mu.Lock()
+ 		c.iceConnected = s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateCompleted
+ 		c.mu.Unlock()
+@@ -186,6 +253,10 @@
+ 	})
+ 	c.dtls.OnStateChange(func(s webrtc.DTLSTransportState) {
+ 		c.log.Debug(context.Background(), "DTLS state", log.Stringer("state", s))
++		if c.note != nil {
++			state := s.String()
++			c.note(func(sum *Summary) { sum.DTLS = advanceDTLS(sum.DTLS, state) })
++		}
+ 		c.mu.Lock()
+ 		c.dtlsConnected = s == webrtc.DTLSTransportStateConnected
+ 		c.mu.Unlock()
+@@ -473,16 +544,54 @@
  }
  
  func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
@@ -212,7 +301,7 @@
  func (c *Conn) emitJSON(v any) {
  	data, err := jsonMarshal(v)
  	if err != nil {
-@@ -644,41 +741,14 @@
+@@ -644,41 +753,14 @@
  	}
  }
  
@@ -362,7 +451,7 @@
  
 --- a/options.go
 +++ b/options.go
-@@ -8,6 +8,11 @@
+@@ -8,11 +8,20 @@
  )
  
  // Options configures a Client.
@@ -374,6 +463,15 @@
  type Options struct {
  	// Logger is used for diagnostics. Defaults to a no-op logger.
  	Logger log.Logger
+ 	// Random is the entropy source for DH exponents. Defaults to crypto/rand.
+ 	Random io.Reader
++	// Summarize receives the call's bounded summary at each milestone. The
++	// caller decides where it lands, so this package keeps no global state and
++	// a summary can be bound to the authorization that started the call.
++	Summarize func(Summary)
+ }
+ 
+ func (o *Options) setDefaults() {
 --- a/protocol.go
 +++ b/protocol.go
 @@ -24,9 +24,16 @@

@@ -1910,12 +1910,70 @@ function animControls(card, video) {
   bar.hidden = false;
 }
 
+// A picture is decoded when the list has stopped moving, not while it is being
+// scrolled past: a row the reader is throwing past is not one they are looking
+// at, and decoding it inside the scroll's own frames is what a fast scroll
+// through a photo-heavy chat feels as a hitch. The blur stands in until the
+// list settles, which is the same thing every other client shows. A list that
+// is not moving loads at once, so opening a chat is unchanged.
+const inlinePreviewQueue = new Set();
+let inlinePreviewQuiet = 0;
+function flushInlinePreviews() {
+  inlinePreviewQuiet = 0;
+  // A long scroll queues every picture it passes, and a card the reader scrolled
+  // past is not one they are waiting for: loading it puts the ones on screen
+  // behind a hundred others in the media queue. So the flush starts the cards
+  // that are on or near the screen, and hands the rest back to the observer to
+  // fetch if the reader ever comes back to them.
+  const list = document.getElementById('messages');
+  const bounds = list ? list.getBoundingClientRect() : null;
+  const nearScreen = (card) => {
+    if (!bounds) return true;
+    const box = card.getBoundingClientRect();
+    return box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
+  };
+  const step = () => {
+    let started = 0;
+    for (const card of inlinePreviewQueue) {
+      inlinePreviewQueue.delete(card);
+      if (!card.isConnected) continue;
+      if (!nearScreen(card)) { inlinePreviewObserver.observe(card); continue; }
+      void showInlineImage(card);
+      if (++started >= INLINE_PREVIEW_FLUSH_BATCH) break;
+    }
+    if (inlinePreviewQueue.size) requestAnimationFrame(step);
+  };
+  step();
+}
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   for (const { target, isIntersecting } of entries) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
-    if (target.isConnected && isIntersecting) void showInlineImage(target);
+    if (!target.isConnected || !isIntersecting) continue;
+    if (messagesScrolling) { inlinePreviewQueue.add(target); continue; }
+    void showInlineImage(target);
   }
 }, { rootMargin: '240px' });
+
+// Whether the message list is being scrolled right now. Set by the list's own
+// scroll events and cleared a moment after they stop, so a load queued during a
+// scroll is flushed once the reader has stopped rather than dropped.
+const INLINE_PREVIEW_QUIET_MS = 120;
+// How far outside the list a queued picture still counts as one the reader is
+// about to see, matching the observer's own root margin.
+const INLINE_PREVIEW_MARGIN = 240;
+// How many queued pictures may start in one frame once the list stops moving.
+const INLINE_PREVIEW_FLUSH_BATCH = 3;
+let messagesScrolling = 0;
+function noteMessagesScroll() {
+  // Re-armed on every event, not only the first: a scroll that lasts longer
+  // than the quiet window would otherwise stop being a scroll 120 ms in and
+  // start loading pictures again while the reader is still throwing the list.
+  clearTimeout(messagesScrolling);
+  messagesScrolling = setTimeout(() => { messagesScrolling = 0; }, INLINE_PREVIEW_QUIET_MS);
+  clearTimeout(inlinePreviewQuiet);
+  inlinePreviewQuiet = setTimeout(flushInlinePreviews, INLINE_PREVIEW_QUIET_MS);
+}
+document.getElementById('messages')?.addEventListener('scroll', noteMessagesScroll, { passive: true });
 
 // A preview's picture is a band inside a card, not a photo to open: it loads
 // when it is near the viewport, through the same queue and cache as every other

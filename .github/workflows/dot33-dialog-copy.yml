@@ -1,0 +1,36 @@
+name: Dot33 populated release and story copy
+on:
+  push:
+    branches: ['dot33/proof-dialog-copy-20261229']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "88cfe8dd53ebd3d404e3fb9f148c3871d9b26784"
+          git diff --exit-code HEAD^ HEAD -- web/static
+          npm ci --prefix test/ui --no-audit --no-fund
+          node test/ui/proof-dialog-copy-dot33.js
+          echo '#update-details-notes, #update-details-notes *, #story-viewer-caption-text { user-select: none !important; }' >> web/static/app.css
+          set +e
+          node test/ui/proof-dialog-copy-dot33.js > /tmp/dialog-copy-negative.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/dialog-copy-negative.log
+          git restore --source=HEAD -- web/static/app.css
+          test "$rc" != 0
+          grep -q '^FAIL en release' /tmp/dialog-copy-negative.log
+          grep -q '^FAIL ar release' /tmp/dialog-copy-negative.log
+          grep -q '^FAIL en story' /tmp/dialog-copy-negative.log
+          grep -q '^FAIL ar story' /tmp/dialog-copy-negative.log

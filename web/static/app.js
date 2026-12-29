@@ -5856,6 +5856,20 @@ function bindMessageActionPlacement(history) {
   if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(history);
 }
 
+// A pointer is not a keyboard. Chrome counts a clicked scroll container as
+// :focus-visible, so the history drew the app's focus ring after every click -
+// a ring no desktop app draws around its conversation. The mark below is what
+// tells the two apart: a press sets it, any key clears it, and losing focus
+// clears it, so the ring belongs to the keyboard and to nothing else.
+function bindHistoryFocusMark() {
+  const history = $('#messages');
+  const pointer = () => { history.dataset.pointerFocus = ''; };
+  const keyboard = () => { delete history.dataset.pointerFocus; };
+  history.addEventListener('pointerdown', pointer, true);
+  history.addEventListener('keydown', keyboard, true);
+  history.addEventListener('blur', keyboard);
+}
+
 function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
@@ -25497,6 +25511,7 @@ async function boot() {
         bindFolderIconPicker();
         bindChatRowMenu();
   bindMessageMenu();
+  bindHistoryFocusMark();
         bindChatHeaderMenu();
         bindScheduled();
   bindMembers();

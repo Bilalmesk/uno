@@ -136,18 +136,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('a link cannot start a drag', drags.messageLink === true, JSON.stringify(drags));
   check('and a picture drawn later without the mark cannot either', drags.laterImage === true, JSON.stringify(drags));
 
-  // --- the focus ring is the app's -----------------------------------------
-  // Tabbing is the only way the engine shows its ring, so the keyboard walks to
-  // the list the way a person would rather than calling focus().
+  // --- the focus ring is the keyboard's ------------------------------------
+  // The keyboard walks to the list the way a person would rather than calling
+  // focus(), because :focus-visible is what decides whether the engine draws
+  // anything at all.
+  await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
   let reached = null;
   for (let i = 0; i < 120 && !reached; i++) {
     await page.keyboard.press('Tab');
     reached = await page.evaluate(() => document.activeElement && document.activeElement.id === 'messages');
   }
-  // The ring is read after a frame: a harness that forces reduced motion makes
-  // every transition 1ms, so the same-frame value is the one it is leaving.
+  // Read after a frame: a harness that forces reduced motion makes every
+  // transition 1ms, so the same-frame value is the one it is leaving.
   await sleep(120);
-  const ring = await page.evaluate(() => {
+  const ringOf = () => page.evaluate(() => {
     const el = document.querySelector('#messages');
     const cs = getComputedStyle(el);
     const probe = document.createElement('span');
@@ -155,25 +157,40 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     document.body.append(probe);
     const accent = getComputedStyle(probe).color;
     probe.remove();
-    const matched = [];
-    for (const sheet of document.styleSheets) {
-      let rules = [];
-      try { rules = [...sheet.cssRules]; } catch { continue; }
-      for (const rule of rules) {
-        if (!rule.selectorText || !/outline/.test(rule.cssText)) continue;
-        let hit = false;
-        try { hit = el.matches(rule.selectorText); } catch { hit = false; }
-        if (hit) matched.push(rule.cssText.slice(0, 120));
-      }
-    }
-    return { focused: document.activeElement === el, fv: el.matches(':focus-visible'), active: document.activeElement.id || document.activeElement.className,
-      style: cs.outlineStyle, width: cs.outlineWidth, color: cs.outlineColor, offset: cs.outlineOffset, accent, matched };
+    return { focused: document.activeElement === el, fv: el.matches(':focus-visible'),
+      marked: el.hasAttribute('data-pointer-focus'), style: cs.outlineStyle, width: cs.outlineWidth,
+      color: cs.outlineColor, offset: cs.outlineOffset, accent };
   });
+  const ring = await ringOf();
   check('the keyboard can still reach the history', reached === true, JSON.stringify(ring));
   check('the engine\'s grey rectangle is gone', ring.style !== 'auto', JSON.stringify(ring));
   check('and the app draws its own ring in its accent instead',
     ring.style === 'solid' && ring.width === '2px' && ring.color === ring.accent && ring.color !== 'rgb(238, 238, 238)',
     JSON.stringify(ring));
+
+  // A press on the history while it already holds focus is the case the engine
+  // counts as keyboard-ish focus: the ring used to be drawn there, and a press
+  // is exactly when a desktop app draws nothing. Same focus, no ring.
+  const spot = await page.evaluate(() => {
+    const el = document.querySelector('#messages');
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width - 30, y: r.y + 20 };
+  });
+  await page.mouse.click(spot.x, spot.y);
+  await sleep(120);
+  const pressed = await ringOf();
+  check('a press marks the history as pointer-focused', pressed.marked === true && pressed.focused === true, JSON.stringify(pressed));
+  check('and a press draws no ring, while the engine still calls the focus keyboard-ish',
+    pressed.style === 'none' && pressed.fv === true, JSON.stringify(pressed));
+
+  // The next key is the keyboard again, so the ring comes back without the
+  // focus ever leaving: that is what tells the two apart rather than the ring
+  // simply being gone.
+  await page.keyboard.press('Shift');
+  await sleep(120);
+  const afterKey = await ringOf();
+  check('and the next key brings the ring back', afterKey.marked === false && afterKey.style === 'solid' && afterKey.width === '2px',
+    JSON.stringify(afterKey));
 
   // --- the end of the history is the end -----------------------------------
   const scroll = await page.evaluate(() => {

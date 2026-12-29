@@ -124,6 +124,14 @@ run_harness() {
       [ -n "$last_case" ] || last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
     fi
     echo "last case started: ${last_case:-nothing was printed}"
+    # A workflow command, not just a log line. GitHub turns ::error:: on stdout
+    # into a run annotation, and the annotation is readable where the job log is
+    # not: a red run then names its own failing case to anyone who opens it,
+    # without touching a workflow file. The harness and its arguments are in the
+    # title, the case it died on is the body.
+    local name=harness a
+    for a in "$@"; do case "$a" in *.js) name=${a##*/} ;; esac; done
+    printf '::error title=harness %s::%s\n' "$name" "${last_case:-nothing was printed}"
     echo "----- last lines from $* -----"
     tail -15 "$out" 2>/dev/null
     echo "----- end of $* -----"

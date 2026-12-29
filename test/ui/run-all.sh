@@ -65,6 +65,27 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
 fail=0
+
+# GitHub's workflow commands are line-based and percent-encoded: a % begins an
+# escape, a carriage return or newline ends the command, and a title ends at the
+# first colon or comma. A case line can carry all of them - a JSON payload with a
+# percentage, a multi-line detail - so both parts are encoded before they are
+# printed.
+escape_annotation_data() {
+  local s=$1
+  s=${s//'%'/'%25'}
+  s=${s//$'\r'/'%0D'}
+  s=${s//$'\n'/'%0A'}
+  printf '%s' "$s"
+}
+escape_annotation_title() {
+  local s
+  s=$(escape_annotation_data "$1")
+  s=${s//':'/'%3A'}
+  s=${s//','/'%2C'}
+  printf '%s' "$s"
+}
+
 # One bounded run of one harness: echoed to the step log as before, and kept
 # so a failure can name the case it died on.
 run_bounded() {
@@ -78,7 +99,11 @@ run_harness() {
   # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
   local verdict=passed
-  local out="$fixture_dir/harness.$$.log"
+  # One file per attempt. Both attempts used to append to one file, so the last
+  # line of a failing retry could be the first attempt's PASS - an annotation
+  # naming the wrong case, or a PASS that displaced a real FAIL.
+  local out="$fixture_dir/harness.$$.1.log"
+  local retry_out="$fixture_dir/harness.$$.2.log"
   local code=0 reason=passed last_case=
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
@@ -96,8 +121,10 @@ run_harness() {
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    run_bounded "$out" "$@"; code=$?
+    run_bounded "$retry_out" "$@"; code=$?
     if [ "$code" -ne 0 ]; then fail=1; verdict=failed; echo "FAILED: $*"; fi
+    # The attempt that decided the verdict is the one whose output names it.
+    out=$retry_out
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
@@ -131,12 +158,14 @@ run_harness() {
     # title, the case it died on is the body.
     local name=harness a
     for a in "$@"; do case "$a" in *.js) name=${a##*/} ;; esac; done
-    printf '::error title=harness %s last output::%s\n' "$name" "${last_case:-nothing was printed}"
+    printf '::error title=%s::%s\n' \
+      "$(escape_annotation_title "harness $name last output")" \
+      "$(escape_annotation_data "${last_case:-nothing was printed}")"
     echo "----- last lines from $* -----"
     tail -15 "$out" 2>/dev/null
     echo "----- end of $* -----"
   fi
-  rm -f "$out"
+  rm -f "$out" "$retry_out"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.

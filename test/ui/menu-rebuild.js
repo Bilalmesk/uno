@@ -31,6 +31,11 @@ const CAPTIONED = {
   media_json: JSON.stringify(MEDIA), text: 'listen to this', out: true, reply_to: 0, edit_ts: 0, reactions: '',
 };
 
+const SECOND = {
+  peer_key: 'user:1', msg_id: 602, sender_key: 'user:1', ts: NOW + 60, media_kind: '',
+  media_json: '{}', text: 'a second message', out: true, reply_to: 0, edit_ts: 0, reactions: '',
+};
+
 function serve(behaviour) {
   const json = (res, obj, code = 200) => {
     const body = Buffer.from(JSON.stringify(obj));
@@ -48,7 +53,7 @@ function serve(behaviour) {
       return json(res, { dialogs: [{ peer: PEER, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 601, read_outbox: 0, read_inbox: 0, folder: 0, order_ts: CAPTIONED.ts }, last: CAPTIONED }] });
     }
     if (p === '/api/messages') {
-      return json(res, { messages: [CAPTIONED], peers: { 'user:1': PEER }, read_outbox: 0, read_inbox: 0 });
+      return json(res, { messages: [CAPTIONED, SECOND], peers: { 'user:1': PEER }, read_outbox: 0, read_inbox: 0 });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -85,9 +90,9 @@ function serve(behaviour) {
 }
 
 
-async function openMenuAtBody(page) {
-  await page.waitForSelector('.msg[data-id="601"] .body', { timeout: 20000 });
-  const box = await page.$eval('.msg[data-id="601"] .body', (el) => {
+async function openMenuAtBody(page, id = 601) {
+  await page.waitForSelector(`.msg[data-id="${id}"] .body`, { timeout: 20000 });
+  const box = await page.$eval(`.msg[data-id="${id}"] .body`, (el) => {
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   });
@@ -131,9 +136,12 @@ const menuState = (page) => page.evaluate(() => {
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
+  // Deleting asks the window to confirm; an unanswered dialog blocks the page.
+  page.on('dialog', (d) => d.accept().catch(() => {}));
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
     await openMenuAtBody(page);
+
     const opened = await menuState(page);
     check('a right-click on the message opens its menu',
       !opened.hidden && opened.actions > 0, JSON.stringify(opened));
@@ -162,15 +170,55 @@ const menuState = (page) => page.evaluate(() => {
     const again = await menuState(page);
     check('the replacement row opens the menu again',
       !again.hidden && again.actions > 0, JSON.stringify(again));
+
+    // Re-anchoring means the menu now outlives its row, so what still ends it
+    // has to be tested or the fix has traded a menu that dies too easily for one
+    // that outlives its message.
+    //
+    // Case: the row leaves the list for a reason that is not a rebuild. The
+    // message still exists in the app's state, but there is nothing on screen to
+    // anchor to, so the menu closes rather than sitting over whatever row takes
+    // that place.
+    await page.keyboard.press('Escape');
+    await sleep(80);
+    await openMenuAtBody(page, 602);
+    await page.evaluate(() => { document.querySelector('.msg[data-id="602"]').remove(); });
+    await sleep(200);
+    const dropped = await page.evaluate(() => {
+      const menu = document.querySelector('#message-menu');
+      return { hidden: menu ? menu.hidden : null, actions: menu ? menu.querySelectorAll('[data-message-menu-action]').length : 0 };
+    });
+    check('the menu closes when its row leaves the list', dropped.hidden === true, JSON.stringify(dropped));
+
+    // Case: the message is deleted while its menu is open. That is the one loss
+    // that must stay, and it is driven through the app's own delete action.
+    await openMenuAtBody(page);
+    const del = await page.evaluate(() => {
+      const button = document.querySelector('#message-menu [data-message-menu-action^="delete"]');
+      return button ? button.dataset.messageMenuAction : null;
+    });
+    check('the open menu offers a delete action to drive', !!del, String(del));
+    if (del) {
+      await page.click(`#message-menu [data-message-menu-action="${del}"]`, { timeout: 2000 }).catch(() => {});
+      await sleep(600);
+      const gone = await page.evaluate(() => {
+        const menu = document.querySelector('#message-menu');
+        return { hidden: menu ? menu.hidden : null, row: !!document.querySelector('.msg[data-id="601"]') };
+      });
+      check('the menu closes when its message is deleted', gone.hidden === true, JSON.stringify(gone));
+    }
+
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await page.close();
-    server.close();
   }
 
   await browser.close();
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
-  if (failed.length) process.exitCode = 1;
+  // Exit explicitly: an open event-stream connection can otherwise keep the
+  // process alive after the browser is gone, and a harness that prints a green
+  // report and then hangs is a red harness under run-all.sh's 180s bound.
+  process.exit(failed.length ? 1 : 0);
 })();

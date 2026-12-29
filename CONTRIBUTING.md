@@ -86,7 +86,7 @@ Restore from the strongest record you have, in this order.
        git update-ref refs/heads/<branch> <recorded-tip> \
          0000000000000000000000000000000000000000
 
-   `git push origin <recorded-tip>:refs/heads/<branch>`, with no `--force`, is an acceptable second choice, but say what it is: create-or-fast-forward, not create-only, because it will move a ref that happens to be behind the sha you are pushing.
+   The remote create-ref operation is the only way to create it. A plain `git push <recorded-tip>:refs/heads/<branch>` is not an alternative even without `--force`: it is create-or-fast-forward, so if anyone recreates the ref at an ancestor between your absence check and your push, the push moves it. The absence check and the creation have to be one atomic step, which is what the API call is.
 
    A local ref is not the restoration. A local ref and a remote ref are different objects, and only the remote one is the thing that was deleted. The branch is restored when the remote ref exists at that sha.
 

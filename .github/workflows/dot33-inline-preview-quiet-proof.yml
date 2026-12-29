@@ -1,0 +1,20 @@
+name: Dot33 inline preview quiet proof
+on:
+  push:
+    branches: ['dot33/proof-inline-preview-quiet-20261229']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate and isolated scheduling
+        run: |
+          test "$(git rev-parse HEAD^)" = "31cfea77fbb1db59189f4b0f799222e3cda4cd7a" || exit 1
+          git diff --name-only HEAD^ HEAD
+          node --test test/ui/inline-preview-quiet-dot33.test.js

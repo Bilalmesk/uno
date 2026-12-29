@@ -1,0 +1,41 @@
+name: Dot33 current pointer menu regression
+on:
+  push:
+    branches: ['dot33/proof-pointer-menu-current-20261229']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund puppeteer-core
+      - name: Exact candidate and baseline negative control
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          test "$(git rev-parse HEAD^)" = "0a4725560892018af632238931edef9d447e5fb8"
+          node --check web/static/app.js
+          google-chrome --version
+          node test/ui/menu-rebuild.js
+          node test/ui/message-actions-keyboard.js
+          node test/ui/message-context-menu.js
+          node test/ui/translate.js
+          git show 3f8aeb28eb3aa4997ee457422745a40afa1d732f:web/static/app.js > web/static/app.js
+          set +e
+          node test/ui/translate.js > /tmp/pointer-base.log 2>&1
+          base=$?
+          set -e
+          cat /tmp/pointer-base.log
+          test "$base" -ne 0
+          grep -q 'FAIL.*en stationary queued scroll' /tmp/pointer-base.log
+          grep -q 'FAIL.*ar stationary queued scroll' /tmp/pointer-base.log
+          grep -q 'PASS.*en real scroll closes' /tmp/pointer-base.log
+          grep -q 'PASS.*ar real scroll closes' /tmp/pointer-base.log

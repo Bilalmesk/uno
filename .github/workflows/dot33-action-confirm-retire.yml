@@ -1,0 +1,44 @@
+name: Dot33 destructive confirmation retirement proof
+on:
+  push:
+    branches: ['dot33/proof-action-confirm-retire-20261229']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "cf167cbe6ce40b74bc2942c7b2d483861811eadb"
+          test "$(git rev-parse HEAD^^)" = "184d51c671866304058e2d1e5a85e894ee5f5a93"
+          git diff --exit-code HEAD^ HEAD -- web/static
+          npm ci --prefix test/ui --no-audit --no-fund
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8914 >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; git restore --source=HEAD -- web/static/app.js; tail -n 15 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          echo '=== exact corrected candidate ==='
+          node test/ui/action-confirm-retire-dot33.test.js http://127.0.0.1:8914/
+          echo '=== prior product negative control (local source only) ==='
+          git show HEAD^^:web/static/app.js >web/static/app.js
+          set +e
+          node test/ui/action-confirm-retire-dot33.test.js http://127.0.0.1:8914/ >"$fixture/negative" 2>&1
+          rc=$?
+          set -e
+          cat "$fixture/negative"
+          test "$rc" != 0
+          grep -q 'FAIL en owner synchronous retirement' "$fixture/negative"
+          grep -q 'FAIL ar owner synchronous retirement' "$fixture/negative"
+          grep -q 'FAIL en boot synchronous retirement' "$fixture/negative"
+          grep -q 'FAIL ar boot synchronous retirement' "$fixture/negative"

@@ -512,59 +512,103 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(implicitFailures, [], 'implicit label searches must offer their real controls: ' + JSON.stringify(implicitFailures));
 
 
-    // Dot's reproduction, as a case rather than a story. The rules are held,
-    // so the switch is disabled; activating its result must leave focus on the
-    // row, because a disabled control cannot take focus. Once the rules land,
-    // the same activation focuses the switch. This is the shape the Arabic
-    // assertion failed in twice inside one job, and the reason the case above
-    // now waits for an enabled switch instead of polling for a focus.
-    const held = await browser.newPage();
-    await held.setViewport({ width: 390, height: 660 });
-    let releaseRules = null;
-    await held.setRequestInterception(true);
-    held.on('request', (req) => {
-      const url = new URL(req.url());
-      if (url.pathname === '/api/auto-download' && !releaseRules) {
-        // Hold the answer the switch is waiting for. Nothing about the page
-        // changes until the release below, which is the point.
-        releaseRules = () => req.continue();
-        return;
-      }
-      req.continue();
-    });
-    await held.goto(process.argv[2], { waitUntil: 'domcontentloaded' });
-    await held.waitForFunction(() => state.status?.state === 'ready');
-    await held.evaluate(() => openSettingsAndExtras());
-    await held.waitForSelector('#settings-search', { visible: true });
-    const heldSearch = async (query) => {
+    // Dot's reproduction, as a case rather than a story, run once per locale
+    // explicitly. The rules are held, so the switch is disabled; activating its
+    // result must leave focus on the highlighted row that holds that exact
+    // switch, because a disabled control cannot take focus. Once the rules land,
+    // the same activation focuses the switch. Neither activation may change what
+    // the switch says or send anything: a switch found by a search is not a
+    // switch the search is allowed to flip.
+    const rules = await (await fetch(new URL('/api/auto-download', process.argv[2]))).json();
+    const heldCase = async (locale) => {
+      const held = await browser.newPage();
+      await held.setViewport({ width: 390, height: 660 });
+      let releaseRules = null;
+      const heldPosts = [];
+      held.on('request', (req) => { if (req.method() === 'POST') heldPosts.push(new URL(req.url()).pathname); });
+      await held.setRequestInterception(true);
+      held.on('request', (req) => {
+        const url = new URL(req.url());
+        if (url.pathname === '/api/auto-download' && !releaseRules) {
+          // Hold the answer the switch is waiting for. Nothing about the page
+          // changes until the release below, which is the point.
+          releaseRules = () => req.continue();
+          return;
+        }
+        req.continue();
+      });
+      await held.goto(process.argv[2], { waitUntil: 'domcontentloaded' });
+      await held.waitForFunction(() => state.status?.state === 'ready');
+      // The locale is set here rather than inherited: this page shares storage
+      // with the cases above, and a held case that quietly ran in the other
+      // language would be a different case wearing this one's name.
+      await held.evaluate((l) => { LANG = l; applyLocale(); }, locale);
+      await held.evaluate(() => openSettingsAndExtras());
+      await held.waitForSelector('#settings-search', { visible: true });
       await held.focus('#settings-search');
       await held.keyboard.down('Control');
       await held.keyboard.press('a');
       await held.keyboard.up('Control');
-      await held.keyboard.sendCharacter(query);
+      await held.keyboard.sendCharacter('auto download videos');
+      await held.waitForFunction(() => !!document.querySelector('#settings-control-results [data-setting-control="auto-download-videos"]'));
+      const rowState = () => held.evaluate(() => {
+        const sw = document.querySelector('#auto-download-videos');
+        const row = sw && sw.closest('.setting-row');
+        const focusedRow = document.activeElement && document.activeElement.closest('.setting-row');
+        return {
+          checked: sw ? !!sw.checked : null,
+          disabled: sw ? !!sw.disabled : null,
+          highlighted: row ? row.dataset.settingsSearchTarget === '1' : null,
+          holdsThisSwitch: !!(row && row.contains(sw)),
+          sameRow: !!(row && focusedRow === row),
+          focusId: document.activeElement ? (document.activeElement.id || document.activeElement.className || document.activeElement.tagName) : '',
+        };
+      });
+      const before = await rowState();
+      assert.equal(before.disabled, true,
+        `${locale}: the switch is disabled until the rules arrive, which is the state this case needs`);
+      assert.equal(before.holdsThisSwitch, true, `${locale}: the row holding this switch is the one the search found`);
+      await held.keyboard.press('Enter');
+      const during = await rowState();
+      assert.notEqual(during.focusId, 'auto-download-videos',
+        `${locale}: a disabled switch cannot take focus, so the activation must not claim it did: ${during.focusId}`);
+      assert.equal(during.sameRow, true,
+        `${locale}: focus stays on the highlighted row holding this switch while it is disabled (focus was on ${during.focusId})`);
+      // The highlight is the row the search revealed, not any row that happens
+      // to hold a control: it is set when the result is activated, and it must
+      // land on the switch's own row rather than a neighbouring one.
+      assert.equal(during.highlighted, true,
+        `${locale}: the revealed row is the highlighted one, and it is the row holding this switch`);
+      assert.equal(during.checked, before.checked, `${locale}: finding a switch does not change what it says`);
+      assert.equal(releaseRules !== null, true, `${locale}: the rules request was held rather than answered`);
+      releaseRules();
+      await held.waitForFunction(() => {
+        const el = document.querySelector('#auto-download-videos');
+        return !!el && !el.disabled;
+      }, { timeout: 10000 });
+      // The baseline comes from the rules that were actually returned, read
+      // after they landed: before the release there is nothing to compare to,
+      // which is why the held state only asserts that it did not change.
+      const released = await rowState();
+      assert.equal(released.checked, !!rules.videos,
+        `${locale}: the switch shows the rule that was returned, not a default`);
+      await held.focus('#settings-search');
+      await held.keyboard.press('Enter');
+      const after = await rowState();
+      assert.equal(after.focusId, 'auto-download-videos',
+        `${locale}: once the rules have arrived the same activation focuses the switch`);
+      assert.equal(after.checked, released.checked, `${locale}: activating the switch through the search does not flip it`);
+      // Zero writes to the switch's own route across both activations. Opening
+      // the chat posts /api/read, which is the page marking the chat read and
+      // nothing to do with the switch, so the assertion is scoped to the route
+      // a flipped switch would use and names everything else it saw.
+      const switchWrites = heldPosts.filter((p) => p === '/api/auto-download');
+      assert.deepEqual(switchWrites, [],
+        `${locale}: activating the switch through a search must not write it; posts seen: ${heldPosts.join(', ') || 'none'}`);
+      await held.close();
     };
-    const heldFocus = () => held.evaluate(() => document.activeElement.id);
-    await heldSearch('auto download videos');
-    await held.waitForFunction(() => !!document.querySelector('#settings-control-results [data-setting-control="auto-download-videos"]'));
-    assert.equal(await held.$eval('#auto-download-videos', (el) => el.disabled), true,
-      'the switch is disabled until the rules arrive, which is the state this case needs');
-    await held.keyboard.press('Enter');
-    const disabledFocus = await heldFocus();
-    const stayedOnRow = await held.evaluate(() => !!document.activeElement.closest('.setting-row'));
-    assert.notEqual(disabledFocus, 'auto-download-videos',
-      `a disabled switch cannot take focus, so the activation must not claim it did: ${disabledFocus}`);
-    assert.equal(stayedOnRow, true, 'focus stays on the highlighted row while the switch is disabled');
-    assert.equal(releaseRules !== null, true, 'the rules request was held rather than answered');
-    releaseRules();
-    await held.waitForFunction(() => {
-      const el = document.querySelector('#auto-download-videos');
-      return !!el && !el.disabled;
-    }, { timeout: 10000 });
-    await held.focus('#settings-search');
-    await held.keyboard.press('Enter');
-    assert.equal(await heldFocus(), 'auto-download-videos',
-      'once the rules have arrived the same activation focuses the switch');
-    await held.close();
+    await heldCase('en');
+    await heldCase('ar');
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' | ')}`);
     console.log('PASS settings search: finds a section by a control label, counts what it found, ' +

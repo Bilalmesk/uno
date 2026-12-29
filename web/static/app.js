@@ -20706,9 +20706,14 @@ function vaultChannelsCurrent(owner, epoch) {
 // A row is accepted only if every field the row prints is the shape the route
 // promises. A count that is not a count renders "NaN" and a scan time that is
 // not a time renders 1970, and both read as facts about the channel rather than
-// as a broken reply. One bad row fails the whole read instead of dropping the
-// row: a list missing a channel is a wrong answer to "which channels have
-// anything in them", and a wrong answer is worse than saying the read failed.
+// as a broken reply, so a row the page cannot read is never drawn.
+//
+// Such a row is dropped and the rest of the list stays usable: a shape the page
+// and the core disagree about is our bug, not something the reader did, so it
+// does not become a message in front of him, and a list missing one channel is
+// still more use to him than no list at all. Only a reply that carries rows and
+// none of them readable fails the read, which is the offline and core-down case
+// and the one worth telling him about.
 function vaultChannelRows(data) {
   if (!Array.isArray(data?.channels)) throw new Error();
   const count = (n) => Number.isInteger(n) && n >= 0;

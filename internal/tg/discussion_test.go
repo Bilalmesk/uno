@@ -260,7 +260,9 @@ func TestDiscussionDoesNotConfuseTheOriginalForwardWithTheChannelPost(t *testing
 		{"repost from earlier in the same channel", 10, 10, 400, 17, true},
 		{"same original number but wrong last hop", 70, 10, 17, 18, false},
 		{"wrong last-hop channel with same number", 70, 11, 17, 17, false},
-		{"known last-hop channel but unknown post", 70, 10, 400, 0, true},
+		{"explicit zero last-hop post", 70, 10, 400, 0, false},
+		{"invalid last hop despite matching original", 10, 10, 17, 0, false},
+		{"negative last-hop post", 70, 10, 400, -1, false},
 		{"foreign origin and no optional last hop", 70, 0, 400, 0, true},
 		{"known same-channel origin but different post", 10, 0, 400, 0, false},
 	} {
@@ -325,6 +327,46 @@ func TestDiscussionGroupedMediaUsesOnlyTheRoot(t *testing.T) {
 				}
 			} else if !errors.Is(err, ErrCommentsClosed) || got != (DiscussionTarget{}) {
 				t.Fatalf("sibling authorized an unrelated root: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestDiscussionChecksLinkedGroupOnlyForExactSourcePost(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		peer   int64
+		post   int
+		linked int64
+		want   bool
+	}{
+		{"same group", 10, 17, 99, true},
+		{"different group", 10, 17, 88, false},
+		{"same id in another channel", 11, 17, 88, true},
+		{"another post in the same channel", 10, 18, 88, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := discussionManager(t)
+			post := &wire.Message{ID: tc.post, PeerID: &wire.PeerChannel{ChannelID: tc.peer}}
+			replies := wire.MessageReplies{Comments: true, Replies: 2}
+			replies.SetChannelID(tc.linked)
+			post.SetReplies(replies)
+			root := &wire.Message{ID: 555, PeerID: &wire.PeerChannel{ChannelID: 99}}
+			root.SetFromID(&wire.PeerChannel{ChannelID: 10})
+			api := &fakeDiscussionRPC{reply: &wire.MessagesDiscussionMessage{
+				Messages: []wire.MessageClass{post, root},
+				Chats:    []wire.ChatClass{&wire.Channel{ID: 99, Megagroup: true, AccessHash: 42}},
+			}}
+			got, err := m.discussion(context.Background(), api, live(), "channel:10", 17)
+			if len(api.calls) != 1 {
+				t.Fatalf("got %d calls, want one", len(api.calls))
+			}
+			if tc.want {
+				if err != nil || got != (DiscussionTarget{PeerKey: "channel:99", MsgID: 555}) {
+					t.Fatalf("target=%+v err=%v", got, err)
+				}
+			} else if !errors.Is(err, ErrCommentsClosed) || got != (DiscussionTarget{}) {
+				t.Fatalf("unexpected target=%+v err=%v", got, err)
 			}
 		})
 	}

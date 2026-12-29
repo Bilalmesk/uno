@@ -119,6 +119,24 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 	if fwd, present := root.GetFwdFrom(); present && !discussionForwardMatches(fwd, source.ChannelID, id) {
 		return DiscussionTarget{}, ErrCommentsClosed
 	}
+	// A reply may also contain the exact channel post. Only that post's
+	// messageReplies.channel_id names its linked group (core.telegram.org/api/discussion).
+	// The store retains the comment count and flag, not that optional ID.
+	for _, item := range result.Messages[:len(result.Messages)-1] {
+		post, ok := item.(*tg.Message)
+		if !ok || post == nil || post.ID != id {
+			continue
+		}
+		owner, _ := post.PeerID.(*tg.PeerChannel)
+		if owner == nil || owner.ChannelID != source.ChannelID {
+			continue
+		}
+		if replies, present := post.GetReplies(); present {
+			if linked, known := replies.GetChannelID(); known && linked != group.ChannelID {
+				return DiscussionTarget{}, ErrCommentsClosed
+			}
+		}
+	}
 	for _, class := range result.Chats {
 		if ch, ok := class.(*tg.Channel); ok && ch != nil && ch.ID == group.ChannelID && ch.Megagroup && !ch.Broadcast {
 			key, _ := PeerKey(group)
@@ -136,8 +154,11 @@ func (m *Manager) discussion(ctx context.Context, api discussionRPC, current fun
 func discussionForwardMatches(fwd tg.MessageFwdHeader, channel int64, post int) bool {
 	if last, present := fwd.GetSavedFromPeer(); present {
 		ch, ok := last.(*tg.PeerChannel)
-		lastPost, _ := fwd.GetSavedFromMsgID() // same TL flag as saved_from_peer
-		return ok && ch != nil && ch.ChannelID == channel && (lastPost == 0 || lastPost == post)
+		// gotd v0.180.0 decodes both fields under flag 4. TDLib's
+		// MessageForwardInfo.cpp (61f2c63e, lines 25-30 and 145-162)
+		// validates the pair together. An explicit zero is not absence.
+		lastPost, _ := fwd.GetSavedFromMsgID()
+		return ok && ch != nil && ch.ChannelID == channel && lastPost == post
 	}
 	originalPost, present := fwd.GetChannelPost()
 	if !present {

@@ -139,13 +139,18 @@ async function runLanguage(context, width, height, lang) {
     (actions.length > before ? 'request sent without a confirmation' : 'no confirmation appeared') + ' for ' + what);
   // Dismissing a confirmation must send nothing. The count around the click
   // proves it: a request that went out behind the prompt would land here.
+  const answer = async accept => {
+    await page.waitForSelector('#action-confirm[open]', { timeout: 2500 });
+    const text = await page.$eval('#action-confirm-description', el => el.textContent);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'action-confirm-cancel');
+    if (accept) await page.click('#action-confirm-approve');
+    else await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !confirmingAction);
+    return text;
+  };
   const dismissedConfirm = async (needle, click) => {
     const before = actions.length;
-    const seen = new Promise(resolve => page.once('dialog', async d => {
-      const text = d.message();
-      await d.dismiss();
-      resolve(text);
-    }));
+    const seen = answer(false);
     await click();
     let text;
     try {
@@ -160,11 +165,7 @@ async function runLanguage(context, width, height, lang) {
   };
   const acceptedConfirm = async (needle, click) => {
     const before = actions.length;
-    const seen = new Promise(resolve => page.once('dialog', async d => {
-      const text = d.message();
-      await d.accept();
-      resolve(text);
-    }));
+    const seen = answer(true);
     await click();
     let text;
     try {
@@ -210,6 +211,7 @@ async function runLanguage(context, width, height, lang) {
   await page.evaluate(sel => document.querySelector(sel).click(), item('delete'));
   await page.evaluate(() => new Promise(r => setTimeout(r, 250)));
   page.off('dialog', scriptedHandler);
+  assert.equal(await page.$('#action-confirm[open]'), null);
   assert.equal(scriptedDialog, null, 'a scripted click must not reach the delete confirmation');
   assert.equal(actions.length, beforeScripted, 'a scripted click must send no request');
   assert.ok(await page.$(item('delete')), 'the menu stays open after a scripted click');
@@ -252,9 +254,23 @@ async function runLanguage(context, width, height, lang) {
   await hidden();
 
   // Clear history asks first; dismissing sends nothing.
+  const beforeRefresh = actions.length;
+  await open('user:1');
+  await activate('clear_history');
+  await page.waitForSelector('#action-confirm[open]');
+  await page.evaluate(() => {
+    window.previousDialogs = state.dialogs;
+    state.dialogs = state.dialogs.filter(entry => entry.peer.key !== 'user:1');
+    renderDialogs();
+  });
+  await page.click('#action-confirm-approve');
+  await page.waitForFunction(() => !confirmingAction);
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), false);
+  await page.evaluate(() => { state.dialogs = window.previousDialogs; renderDialogs(); });
+  assert.equal(actions.length, beforeRefresh, 'removed target cannot be cleared');
   const beforeMissed = actions.length;
   await open('user:1');
-  const prompt = new Promise(resolve => page.once('dialog', async d => { await d.dismiss(); resolve(d.message()); }));
+  const prompt = answer(false);
   await activate('clear_history');
   let clearQuestion;
   try {

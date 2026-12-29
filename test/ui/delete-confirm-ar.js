@@ -25,15 +25,23 @@ const puppeteer = require('puppeteer-core');
       // Delete lives in the message sheet the row's ellipsis opens now.
       const rowID = own ? '406' : '405';
       const selector = `#message-menu [data-message-menu-action="${own ? 'delete' : 'delete_me'}"]`;
-      let message = '';
-      page.once('dialog', async (d) => { message = d.message(); await d.dismiss(); });
       const bubble = own ? '.msg[data-id="406"] .bubble' : '.msg[data-id="405"] .bubble';
       await page.$eval(bubble, (el) => el.scrollIntoView({ block: 'center' }));
       await page.hover(bubble);
       await page.click(`.msg[data-id="${rowID}"] .msg-actions [data-act="menu"]`);
       await page.waitForSelector(selector, { visible: true, timeout: 4000 });
       await page.click(selector);
-      await new Promise((r) => setTimeout(r, 300));
+      await page.setViewport({ width: 320, height: 560 });
+      const message = await page.$eval('#action-confirm[open] #action-confirm-description', el => el.textContent);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'action-confirm-cancel');
+      assert.ok(await page.$eval('#action-confirm', el => el.scrollWidth <= el.clientWidth));
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'action-confirm-approve');
+      await page.evaluate(() => document.querySelector('#action-confirm-approve').click());
+      assert.ok(await page.$('#action-confirm[open]'));
+      if (own) await page.mouse.click(3, 3);
+      else await page.keyboard.press('Escape');
+      await page.waitForSelector('#action-confirm', { hidden: true, timeout: 3000 });
       assert.ok(message, `${lang} own=${own}: the delete confirmation appeared`);
       if (lang === 'ar') {
         assert.match(message, /[\u0600-\u06ff]/, `${lang} own=${own}: the confirmation is Arabic: ${message}`);

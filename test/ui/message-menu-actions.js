@@ -134,9 +134,9 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(copied, ['https://t.me/unonews/77'], `copy link wrote the URL: ${JSON.stringify(copied)}`);
 
     // 7. Delete from the menu asks the same confirmation and posts /api/delete.
-    let dialogText = '';
-    page.once('dialog', async (d) => { dialogText = d.message(); await d.dismiss(); });
     await activateMenuAction(null, { ...base, text: 'delete me' }, 'delete_me');
+    const dialogText = await page.$eval('#action-confirm[open] #action-confirm-description', el => el.textContent);
+    await page.click('#action-confirm-cancel');
     await new Promise((r) => setTimeout(r, 200));
     assert.match(dialogText, /Delete this message for you only\?/, `the delete confirms first: ${dialogText}`);
     assert.ok(!posts.includes('/api/delete'), 'dismissing the confirmation does not delete');
@@ -146,10 +146,10 @@ const puppeteer = require('puppeteer-core');
     //    stays and the refusal is what the reader is told.
     const refused = await page.evaluate(async () => {
       const realFetch = window.fetch;
-      const realConfirm = window.confirm;
+      const realConfirm = window.confirmAction;
       const realToast = window.toast;
       const toasts = [];
-      window.confirm = () => true;
+      window.confirmAction = () => true;
       window.toast = (text, isError) => { toasts.push({ text, isError: !!isError }); };
       window.fetch = (url, init) => {
         if (String(url).includes('/api/delete')) {
@@ -167,7 +167,7 @@ const puppeteer = require('puppeteer-core');
       await deleteMessage(1000000000004, true);
       const result = { toasts, still: state.messages.some((m) => m.msg_id === 1000000000004) };
       window.fetch = realFetch;
-      window.confirm = realConfirm;
+      window.confirmAction = realConfirm;
       window.toast = realToast;
       return result;
     });
@@ -204,9 +204,9 @@ const puppeteer = require('puppeteer-core');
       };
       window.__restoreRemoval = () => { window.fetch = realFetch; window.toast = realToast; };
     });
-    let removalText = '';
-    page.once('dialog', async (d) => { removalText = d.message(); await d.accept(); });
     await activateMenuAction(null, standInMessage, 'delete_here');
+    const removalText = await page.$eval('#action-confirm[open] #action-confirm-description', el => el.textContent);
+    await page.click('#action-confirm-approve');
     await new Promise((r) => setTimeout(r, 250));
     const removal = await page.evaluate((id) => {
       const out = { ...window.__removal, still: state.messages.some((m) => m.msg_id === id) };
@@ -226,9 +226,9 @@ const puppeteer = require('puppeteer-core');
     //    reload, the answer is ignored — no filter of the new chat, no toast.
     const stale = await page.evaluate(async () => {
       const realFetch = window.fetch;
-      const realConfirm = window.confirm;
+      const realConfirm = window.confirmAction;
       let release = null;
-      window.confirm = () => true;
+      window.confirmAction = () => true;
       window.fetch = (url, init) => {
         if (String(url).includes('/api/delete')) {
           return new Promise((resolve) => { release = () => resolve(Response.json({ ok: true })); });
@@ -240,6 +240,7 @@ const puppeteer = require('puppeteer-core');
       state.peers['user:2'] = state.peers['user:2'] || { key: 'user:2', kind: 'user', title: 'B' };
       state.active = 'user:1'; state.chatLoad = 11; state.messages = [mk('user:1', 501)];
       const pending = deleteMessage(501, false);
+      await Promise.resolve();
       // Switch to another chat that also holds message 501 before the answer lands.
       state.active = 'user:2'; state.chatLoad = 12; state.messages = [mk('user:2', 501)];
       release();
@@ -248,6 +249,7 @@ const puppeteer = require('puppeteer-core');
       // Account change after the request started.
       state.active = 'user:1'; state.chatLoad = 13; state.messages = [mk('user:1', 502)];
       const pending2 = deleteMessage(502, false);
+      await Promise.resolve();
       const before = accountView.snapshot;
       accountView.snapshot = { ...before, scope: 'b'.repeat(32), active: 'other' };
       release();
@@ -257,12 +259,13 @@ const puppeteer = require('puppeteer-core');
       // Chat reload with the same peer before the answer lands.
       state.active = 'user:1'; state.chatLoad = 14; state.messages = [mk('user:1', 503)];
       const pending3 = deleteMessage(503, false);
+      await Promise.resolve();
       state.chatLoad = 15; state.messages = [mk('user:1', 503)];
       release();
       await pending3;
       const afterReload = state.messages.length;
       window.fetch = realFetch;
-      window.confirm = realConfirm;
+      window.confirmAction = realConfirm;
       return { afterSwitch, afterAccount, afterReload };
     });
     assert.deepEqual(stale, { afterSwitch: 1, afterAccount: 1, afterReload: 1 },

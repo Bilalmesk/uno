@@ -1,0 +1,39 @@
+name: Dot33 deterministic stream lookup retirement
+on:
+  push:
+    branches: ['dot33/proof-stream-retire-reuse-20261229']
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "325c96b1233c32e3e0c94f12520f44c75a68d1d3"
+          git diff --exit-code HEAD^ HEAD -- internal/tg/media_stream.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/tg/media_stream.go')
+          s=p.read_text(); old='live.usePlay(play)'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'if dot33BeforeStreamReuse != nil { dot33BeforeStreamReuse(live) }\n\t\t'+old))
+          PY
+          trap 'git restore --source=HEAD -- internal/tg/media_stream.go' EXIT
+          gofmt -w internal/tg/media_stream_dot33_test.go internal/tg/media_stream.go
+          go test -race -v -count=3 ./internal/tg -run '^TestDot33StreamReuseLiveControl$'
+          set +e
+          go test -race -v -count=3 ./internal/tg -run '^TestDot33StreamReuseAfterRetirement$' > /tmp/retired.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/retired.log
+          test "$rc" != 0
+          test "$(grep -c 'OpenStream returned retired A as successful B:' /tmp/retired.log)" -eq 3

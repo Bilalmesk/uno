@@ -82,8 +82,20 @@ def peer(kind, i, title, username="", verified=False, bot=False):
 # A forum whose topic carries unread, so a topic read has something to clear.
 # A topic's read state is the server's: the core sends messages.readDiscussion
 # and this fixture answers the next topic list with that topic read, the way
-# Telegram would.
-FORUM_TOPICS = {"7": {"id": 7, "title": "Off topic", "top": 471, "unread": 3, "read_inbox": 460}}
+# Telegram would. This is the only copy of the fixture: both forum modes build
+# their rows through forum_topic_rows, because two copies that happen to agree
+# today are how the two modes came apart the first time.
+FORUM_READ = {"7": {"unread": 3, "read_inbox": 460}}
+
+
+def forum_topic_rows(closed=False):
+    row = {"id": 7, "title": "Off topic", "top": 471}
+    if closed:
+        row["closed"] = True
+    if FORUM_READ["7"]["unread"]:
+        row["unread"] = FORUM_READ["7"]["unread"]
+    row["read_inbox"] = FORUM_READ["7"]["read_inbox"]
+    return [{"id": 1, "title": "General", "top": 472, "unread": 2}, row]
 
 P = {
   # The demo conversations the site shows are about real work: the main chat is
@@ -970,6 +982,7 @@ class H(http.server.SimpleHTTPRequestHandler):
              'app-unread': STATE_READY, 'app-pinned': STATE_READY, 'app-saved': STATE_READY,
              'app-comments': STATE_READY, 'app-pins': STATE_READY, 'app-pins-paged': STATE_READY,
              'app-forum': STATE_READY,
+             'app-forum-read': STATE_READY,
              'app-long': STATE_READY,
              'app-shape': STATE_READY,
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
@@ -1177,6 +1190,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     "around": int((query.get('around') or ['0'])[0] or 0),
                 })
             if MODE in ('app-forum', 'app-forum-read') and asked == 'channel:901':
+                if not COMMENT_MESSAGES:
+                    raise AssertionError("the forum fixture has no messages for both forum modes")
                 # The forum's history: the messages of the topic it opens on, so
                 # the bar above them has something to sit above. Every other
                 # chat answers with the ordinary history.
@@ -1428,10 +1443,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             peer = (query.get('peer') or [''])[0]
             STATS.setdefault("topic_asks", []).append(peer)
             if MODE == 'app-forum-read' and peer == 'channel:901':
-                return self._json({"topics": [
-                    {"id": 1, "title": "General", "top": 472, "unread": 2},
-                    dict(FORUM_TOPICS["7"]),
-                ], "total": 2, "complete": True})
+                return self._json({"topics": forum_topic_rows(), "total": 2, "complete": True})
             if MODE in ('app-forum', 'app-forum-read') and peer == 'channel:901':
                 # General carries unread, so a switch to it lands on the topic's
                 # own first unread instead of the newest message: the landing is
@@ -1744,10 +1756,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS.setdefault("reads", []).append(body)
             topic = body.get('topic')
-            if topic and str(topic) in FORUM_TOPICS:
+            if topic and str(topic) in FORUM_READ:
                 # Telegram moved that topic's own read position. The chat's did
                 # not move, so nothing here touches a peer-level marker.
-                row = FORUM_TOPICS[str(topic)]
+                row = FORUM_READ[str(topic)]
                 row["unread"] = 0
                 row["read_inbox"] = int(body.get('max_id') or row["read_inbox"])
             return self._json({"ok": True})

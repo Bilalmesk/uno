@@ -91,8 +91,12 @@ func TestATopicReadFromAnotherDeviceIsApplied(t *testing.T) {
 	if got.Type != "topic_read" {
 		t.Fatalf("event type = %q", got.Type)
 	}
-	if got.Data["peer_key"] != "channel:20" || got.Data["topic"] != 77 || got.Data["read_inbox"] != 470 || got.Data["unread"] != 0 {
-		t.Fatalf("event = %+v", got.Data)
+	data, ok := got.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("event data is %T, not a map", got.Data)
+	}
+	if data["peer_key"] != "channel:20" || data["topic"] != 77 || data["read_inbox"] != 470 || data["unread"] != 0 {
+		t.Fatalf("event = %+v", data)
 	}
 	// The chat's own read marker is not what changed, so it must be where it was.
 	if read, _, top, found, err := m.st.DialogReadCursors(t.Context(), "channel:20"); err != nil || !found || read != 400 || top == 0 {

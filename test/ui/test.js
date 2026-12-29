@@ -30,7 +30,6 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
     // The stub has no avatars, so /api/avatar 404s on purpose.
     if (m.type() === 'error' && !/avatar|404/.test(t)) errors.push(t);
   });
-  page.on('dialog', async (d) => { await d.accept(); });
 
   // The fixture sends one typing update shortly after the SSE connection
   // opens. Hold that real HTTP request until this test is ready to observe
@@ -95,6 +94,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); }
   await page.click('.msg[data-id="404"] .msg-actions [data-act="menu"]');
   await page.waitForSelector('#message-menu [data-message-menu-action="delete"]', { timeout: 4000 });
   await page.click('#message-menu [data-message-menu-action="delete"]');
+  await page.click('#action-confirm-approve');
   await new Promise((r) => setTimeout(r, 500));
   const after = (await page.$$('.msg')).length;
   check('delete removes the message', after === before - 1, `${before} -> ${after}`);

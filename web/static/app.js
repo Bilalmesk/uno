@@ -2157,6 +2157,7 @@ function renderLogin(status) {
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
   if (status?.state !== 'ready') {
+    retireActionConfirm();
     retireChosenTopics();
     retireBotCommands();
   }
@@ -4455,7 +4456,80 @@ const chatMenuIcons = {
 };
 let chatMenuTarget = null;
 const pendingChatMenuActions = new Set();
-const pendingChatMenuConfirm = new Map();
+let confirmingAction = null;
+
+// The native close event runs later. Invalidate even an already clicked
+// approval now, before a replacement session can reuse the same account id.
+function retireActionConfirm() {
+  if (!confirmingAction) return;
+  confirmingAction.retired = true;
+  $('#action-confirm-approve').onclick = null;
+  $('#action-confirm-description').textContent = '';
+  $('#action-confirm').close();
+}
+
+// A native modal keeps the rest of the window inert. Only a deliberate press
+// of the action button approves. All other exits (including a reset) cancel.
+async function confirmAction(label, question, icon = 'delete') {
+  const dialog = $('#action-confirm');
+  const account = signedInAccount(), scope = chatMenuScope();
+  const peer = state.active, load = state.chatLoad;
+  if (confirmingAction || $('#app').hidden || $('dialog[open]') || !dialogActionCurrent(scope)) return false;
+  const opener = document.activeElement;
+  const pending = { retired: false };
+  confirmingAction = pending;
+  try {
+    $('svg', dialog).innerHTML = chatMenuIcons[icon];
+    $('#action-confirm-title').textContent = t(label);
+    $('#action-confirm-description').textContent = question;
+    $('#action-confirm-cancel').textContent = t('Cancel');
+    const approve = $('#action-confirm-approve');
+    approve.textContent = t(label);
+    let approved = false;
+    approve.onclick = event => {
+      if (!event.isTrusted || !dialog.open || document.querySelector('dialog[open]:not(#action-confirm)')) return;
+      approved = true;
+      dialog.close();
+    };
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    if (pending.retired || $('#app').hidden) return false;
+    if ((!opener.isConnected || document.activeElement === document.body || dialog.contains(document.activeElement)) &&
+        !$('dialog[open]')) {
+      for (const selector of ['#chatlist .row[data-peer]', '#messages', '#btn-notifications', '#search']) {
+        const fallback = $(selector);
+        fallback?.focus({ preventScroll: true });
+        if (fallback === document.activeElement) break;
+      }
+    }
+    return approved && dialogActionCurrent(scope) && account === signedInAccount() &&
+      peer === state.active && load === state.chatLoad;
+  } finally {
+    confirmingAction = null;
+    $('#action-confirm-approve').onclick = null;
+    $('#action-confirm-description').textContent = '';
+  }
+}
+
+function setupActionConfirm() {
+  const dialog = $('#action-confirm');
+  $('#action-confirm-cancel').onclick = () => dialog.close();
+  dialog.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+  });
+  // Older WebView2 versions predate closedby="any".
+  if (!('closedBy' in dialog)) {
+    const outside = event => {
+      const rect = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
+        event.clientY < rect.top || event.clientY >= rect.bottom);
+    };
+    let backdrop = false;
+    dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
+    dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
+  }
+}
 
 function chatMenuScope() {
   return accountView.snapshot?.scope || signedInAccount() || '';
@@ -4826,12 +4900,12 @@ async function runChatMenuAction(action) {
             ? "Leave {name}? Uno will try to clear the channel's history and downloaded media from your account."
             : "Leave {name}? Uno will try to clear the group's history and downloaded media from your account.";
     const question = t(key).split('{name}').join(title);
-    const confirmKey = target.scope + '|' + target.peer;
-    if (pendingChatMenuConfirm.has(confirmKey)) return;
-    pendingChatMenuConfirm.set(confirmKey, true);
-    let ok = false;
-    try { ok = confirm(question); } finally { pendingChatMenuConfirm.delete(confirmKey); }
-    if (!ok || !current()) return;
+    const label = action === 'leave' ? chatMenuLeaveLabel(dialog.peer) : chatMenuLabels[action];
+    const { kind, group } = dialog.peer;
+    if (!await confirmAction(label, question, action) || !current()) return;
+    const live = state.dialogs.find(entry => entry.peer.key === target.peer);
+    if (!live || !chatMenuActions(live).includes(action) || live.peer.kind !== kind ||
+        live.peer.group !== group || peerTitle(live.peer, t('Unnamed')) !== title) return;
   }
   const actionKey = target.scope + '|' + target.peer;
   pendingChatMenuActions.add(actionKey);
@@ -12201,6 +12275,8 @@ async function saveEdit() {
   }
 }
 
+const deletingMessages = new Set();
+
 async function deleteMessage(msgID, forEveryone = true) {
   const target = state.messages.find((x) => x.msg_id === msgID);
   const peer = state.active;
@@ -12218,7 +12294,16 @@ async function deleteMessage(msgID, forEveryone = true) {
   const question = local
     ? t('Remove this message from this device? It stays on your other devices.')
     : t(forEveryone ? 'Delete this message for everyone?' : 'Delete this message for you only?');
-  if (!confirm(question) || !current()) return;
+  const label = local ? 'Delete from this device' : forEveryone ? 'Delete for everyone' : 'Delete for me';
+  const key = scope + '|' + peer + '|' + msgID;
+  const outgoing = target.out === true;
+  const eligible = () => {
+    const live = state.messages.find(m => m.msg_id === msgID);
+    return current() && !topicReadOnly() && selectableMessage(live) && (live.out === true) === outgoing &&
+      (outgoing || !forEveryone && peerOf(peer)?.kind !== 'channel') && !deletingMessages.has(key);
+  };
+  if (!eligible() || !await confirmAction(label, question) || !eligible()) return;
+  deletingMessages.add(key);
   try {
     await api('/api/delete', { method: 'POST', body: JSON.stringify({ peer, ids: [msgID], revoke: forEveryone }) });
     if (!current()) return;
@@ -12227,6 +12312,8 @@ async function deleteMessage(msgID, forEveryone = true) {
     toast(t(local ? 'Removed from this device' : 'Deleted'));
   } catch (err) {
     if (current()) toast(err.message, true);
+  } finally {
+    deletingMessages.delete(key);
   }
 }
 
@@ -13633,6 +13720,7 @@ function chatHistoryFailure() {
 }
 
 function resetConversation() {
+  retireActionConfirm();
   translator?.retire?.(); retireMessageShot();
   sharedMedia?.close(false);
   endOutgoingCall();
@@ -19315,6 +19403,7 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        retireActionConfirm();
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
         retireInlineAnimationMedia();
@@ -24372,6 +24461,7 @@ function bindApp() {
     const id = currentBannerPin();
     if (Number.isSafeInteger(id) && id > 0) void pinMessage(id, false);
   });
+  setupActionConfirm();
   $('#sel-bar').addEventListener('click', async (e) => {
     const summary = e.target.closest('#sel-delete summary');
     if (summary?.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
@@ -24423,7 +24513,13 @@ function bindApp() {
     const everyone = act === 'delete-all';
     const question = t(everyone ? 'Delete {count} message(s) for everyone?' : 'Delete {count} message(s) for you?')
       .replace('{count}', new Intl.NumberFormat(dateLocale()).format(ids.length));
-    if (!confirm(question) || !current()) return;
+    const label = everyone ? 'Delete for everyone' : 'Delete for me';
+    const keys = ids.map(id => scope + '|' + peer + '|' + id);
+    const eligible = () => current() && !topicReadOnly() && selectionBusy !== selection && selection.size === ids.length &&
+      ids.every(id => selection.has(id)) && !keys.some(key => deletingMessages.has(key)) &&
+      state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).length === ids.length;
+    if (!eligible() || !await confirmAction(label, question) || !eligible()) return;
+    keys.forEach(key => deletingMessages.add(key));
     selectionBusy = selection;
     $('#sel-bar [data-sel="cancel"]').focus();
     renderSelection();
@@ -24437,6 +24533,7 @@ function bindApp() {
     } catch (err) {
       if (current()) toast(err.message, true);
     } finally {
+      keys.forEach(key => deletingMessages.delete(key));
       if (selectionBusy === selection) selectionBusy = null;
       if (current()) renderSelection();
     }
@@ -25150,7 +25247,7 @@ function bindApp() {
 
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if ($('#outgoing-call').open || $('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
+    if ($('#action-confirm').open || $('#outgoing-call').open || $('#scheduled').open || $('#alert-modal').open || $('#chat-invite').open || $('#viewer').open || $('#attachment-review').open || $('#update-details').open || $('#settings').open || $('#account-switcher').open) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openSearch();
@@ -25225,6 +25322,12 @@ function withTimeout(promise, ms, message) {
       (err) => { clearTimeout(timer); reject(err); },
     );
   });
+}
+
+function applyAccountSnapshot(data) {
+  const previous = accountView.snapshot;
+  if (previous?.scope !== data.scope || previous?.active !== data.active) retireActionConfirm();
+  accountView.snapshot = data;
 }
 
 function validAccountSnapshot(data) {
@@ -25302,7 +25405,7 @@ function openAccountSwitcher(origin) {
     if (!dialog.open || accountView.changing || !validAccountSnapshot(data) || data.scope !== scope) return;
     if (JSON.stringify(data.profiles) === JSON.stringify(accountView.snapshot.profiles)) return;
     const focused = document.activeElement?.dataset.profile;
-    accountView.snapshot = data;
+    applyAccountSnapshot(data);
     renderAccountSwitcher();
     if (focused) $$('.account-switch-row', dialog).find((button) => button.dataset.profile === focused)?.focus();
   }).catch(() => {}); // A local refresh failure never empties the usable list.
@@ -25310,6 +25413,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    retireActionConfirm();
     translator?.retire?.(); retireMessageShot();
     hideCompactFolderTip();
     sharedMedia?.close(false);
@@ -25430,6 +25534,7 @@ function setBootStep(text) {
 }
 
 function bootFailed(err) {
+  retireActionConfirm();
   // The independent preview overlay is outside #app. A core failure must
   // retire its bytes and any held authorization before hiding the main pane.
   retireMessageShot();
@@ -25473,7 +25578,7 @@ async function boot() {
         if (useBridge()) {
           try {
             const data = await withTimeout(api('/api/accounts/bootstrap'), 4000, 'Uno could not read the selected account.');
-            if (validAccountSnapshot(data)) accountView.snapshot = data;
+            if (validAccountSnapshot(data)) applyAccountSnapshot(data);
             else if (data?.active || data?.scope) throw new Error('Uno received an invalid account profile.');
           } catch (err) {
             if (err.status !== 404) throw err; // An older shell-test core has no account API.

@@ -1,0 +1,30 @@
+name: Dot33 held inline preview owner
+on:
+  push:
+    branches: ['dot33/proof-inline-preview-owner-20261229']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "0fbafce5a735af7933eee00777d9521296627172"
+          git diff --exit-code HEAD^ HEAD -- web/static/app.js
+          npm ci --prefix test/ui --no-audit --no-fund
+          fixture=$(mktemp -d)
+          UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8912 app-placeholder >"$fixture/log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -n 15 "$fixture/log"; rm -rf "$fixture"' EXIT
+          for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
+          test -f "$fixture/ready"
+          node test/ui/inline-preview-owner-dot33.test.js http://127.0.0.1:8912/#peer=user:1

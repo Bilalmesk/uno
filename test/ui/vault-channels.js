@@ -123,7 +123,7 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await waitText(page, '#vault-channels-sub', 'Uno could not read the Vault channels.');
       const body = await page.$eval('#vault-channels-body', (node) => node.textContent);
       assert.match(body, /not the same as an account with no channels/);
-      assert.doesNotMatch(body, /No channels are in this account yet\./,
+      assert.doesNotMatch(body, /No channels are in your chat list or the Vault index yet\./,
         'a failed read must never be shown as an account with no channels');
       assert.deepEqual(await rows(page), []);
 
@@ -132,9 +132,73 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await waitRequest(page, 2);
       assert.equal(await text(page, '#vault-channels-sub'), 'Reading the channel list…');
       await finish(page, 1, { channels: [] });
-      await waitText(page, '#vault-channels-sub', 'Every channel in this account and what its index holds.');
+      await waitText(page, '#vault-channels-sub', 'Every channel in your chat list, plus channels the Vault has already indexed.');
       const empty = await page.$eval('#vault-channels-body', (node) => node.textContent);
-      assert.match(empty, /No channels are in this account yet\./);
+      assert.match(empty, /No channels are in your chat list or the Vault index yet\./);
+    });
+
+    // ---- English: the four things this screen was held on
+    await usePage(browser, 'en', async (page) => {
+      // The overlay belongs to the series view: closing that retires this too,
+      // so a list cannot outlive the screen it was opened from.
+      await openList(page);
+      await waitRequest(page, 1);
+      await finish(page, 0, { channels: [SCANNED] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 1);
+      assert.equal(await text(page, '#vault-channels-sub'),
+        'Every channel in your chat list, plus channels the Vault has already indexed.',
+        'the subtitle says what the query actually returns');
+      // The list sits over the series view, so the gesture that retires the view
+      // from underneath it is opening another chat: closeVault() runs while the
+      // list is still up, and the list has to go with it.
+      await page.click('.row[data-peer]:not([data-peer="user:1"])');
+      await page.waitForFunction(() => document.querySelector('#vault').hidden);
+      assert.equal(await page.$eval('#vault-channels', (node) => node.hidden), true,
+        'opening another chat retires the channel list with the series view');
+
+      // A reply held across a close belongs to no screen: it paints nothing, and
+      // the read that replaced it is the only one that draws.
+      await openList(page);
+      await waitRequest(page, 2);
+      await page.click('#vault-channels-close');
+      await page.waitForFunction(() => document.querySelector('#vault-channels').hidden);
+      await page.click('#vault-channels-open');
+      await waitRequest(page, 3);
+      await finish(page, 1, { channels: [SCANNED, PARTIAL, NEVER] });
+      await waitText(page, '#vault-channels-sub', 'Reading the channel list…');
+      assert.deepEqual(await rows(page), [], 'a reply from before the reopen paints nothing');
+      await finish(page, 2, { channels: [SCANNED] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 1);
+
+      // A row is a fact about the list it was drawn from: once that list is
+      // retired, a click on it opens nothing.
+      const row = await page.$('.vault-channel');
+      await page.click('#vault-channels-close');
+      await page.waitForFunction(() => document.querySelector('#vault-channels').hidden);
+      const opened = await page.evaluate(() => window.vaultPeers.length);
+      await page.evaluate((node) => node.click(), row);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      assert.equal(await page.evaluate(() => window.vaultPeers.length), opened,
+        'a row click after the list was retired opens no channel');
+
+      // A malformed row is a broken reply, not a channel with a strange date:
+      // it must never render NaN or 1970, and it fails the read instead. The
+      // series view is still open underneath, so this is its own button.
+      await page.click('#vault-channels-open');
+      await waitRequest(page, 4);
+      await finish(page, 3, { channels: [{ ...SCANNED, scanned_at: 'yesterday' }] });
+      await waitText(page, '#vault-channels-sub', 'Uno could not read the Vault channels.');
+      const broken = await page.$eval('#vault-channels-body', (node) => node.textContent);
+      assert.doesNotMatch(broken, /NaN|1970|Invalid Date/, 'a malformed row is not formatted');
+      assert.deepEqual(await rows(page), [], 'and it draws no row');
+
+      // A finished scan dated zero is the same defect wearing a real shape.
+      await page.click('#vault-channels-retry');
+      await waitRequest(page, 5);
+      await finish(page, 4, { channels: [{ ...SCANNED, scan_completed: true, scanned_at: 0 }] });
+      await waitText(page, '#vault-channels-sub', 'Uno could not read the Vault channels.');
+      const zeroed = await page.$eval('#vault-channels-body', (node) => node.textContent);
+      assert.doesNotMatch(zeroed, /1970/, 'a finished scan dated zero is refused, not printed');
     });
 
     // ---- Arabic: the same screen, with no English sentence in it

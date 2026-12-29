@@ -51,7 +51,8 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
         if (id === 904) return req.continue(); // The stock stub returns a different 320px-wide valid PNG.
         return req.respond(json(tiny));
       });
-      await page.goto(url, { waitUntil: 'networkidle2' });
+      // Allow cold app startup its own budget. Keep viewer waits at seven seconds.
+      await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
       await page.waitForFunction(() => state.active === 'user:1' && state.messages.length > 0);
       // Ensure the compact caption actually overflows even with a narrow Arabic font.
       const caption = lang === 'ar' ? 'هذه صورة للاختبار وتبقى عبارتها قابلة للقراءة. '.repeat(24) :
@@ -70,6 +71,7 @@ const url = process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
       }, caption);
       const scrollReady = async id => {
         const source = row(id) + ' img[data-media]';
+        await page.waitForSelector(row(id) + ' .inline-preview');
         await page.$eval(row(id) + ' .inline-preview', el => {
           state.pinBottom = false;
           el.scrollIntoView({ block: 'center' });

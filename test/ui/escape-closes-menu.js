@@ -93,6 +93,17 @@ const menuState = (page) => page.evaluate(() => {
   };
 });
 
+// showMessageMenu unhides the menu first and takes the keyboard on the next
+// frame, so the claim "opens with the keyboard in it" is the state after that
+// frame. Reading activeElement the instant the node un-hides makes this a coin
+// toss on a loaded runner, which is how it failed twice in CI on 6ec42662.
+const waitForMenuFocus = (page) => page.waitForFunction(() => {
+  const menu = document.querySelector('#message-menu');
+  const row = document.querySelector('#chat-row-menu');
+  const active = document.activeElement;
+  return !!((menu && !menu.hidden && menu.contains(active)) || (row && !row.hidden && row.contains(active)));
+}, { timeout: 3000 }).catch(() => {});
+
 const blurToBody = (page) => page.evaluate(() => {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 });
@@ -123,6 +134,7 @@ const blurToBody = (page) => page.evaluate(() => {
 
     await page.mouse.click(box.x, box.y, { button: 'right' });
     await page.waitForFunction(() => !document.querySelector('#message-menu').hidden, { timeout: 5000 }).catch(() => {});
+    await waitForMenuFocus(page);
     const opened = await menuState(page);
     check('a right-click opens the message menu with the keyboard in it', opened.msgOpen && opened.focusInMenu, JSON.stringify(opened));
     await page.keyboard.press('Escape');
@@ -132,6 +144,7 @@ const blurToBody = (page) => page.evaluate(() => {
 
     await page.mouse.click(box.x, box.y, { button: 'right' });
     await page.waitForFunction(() => !document.querySelector('#message-menu').hidden, { timeout: 5000 }).catch(() => {});
+    await waitForMenuFocus(page);
     await blurToBody(page);
     const deaf = await menuState(page);
     check('the menu is still open with the focus out of it', deaf.msgOpen === true && deaf.focusInMenu === false, JSON.stringify(deaf));

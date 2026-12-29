@@ -1,0 +1,41 @@
+name: Dot33 decoded discussion identity
+on:
+  push:
+    branches: ['dot33/proof-discussion-wire-pair-20261229']
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "abc85459d39de6b543153b26c10272bea06970c9"
+          git diff --exit-code HEAD^ HEAD -- internal/tg/discussion.go
+          gofmt -w internal/tg/discussion_dot33_wire_test.go
+          go test -race -count=3 -v ./internal/tg -run '^TestDiscussionDot33DecodedPair$'
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('internal/tg/discussion.go')
+          s=p.read_text()
+          old='ch.ChannelID == channel && lastPost == post'
+          assert s.count(old)==1
+          p.write_text(s.replace(old, 'ch.ChannelID == channel && (lastPost == 0 || lastPost == post)'))
+          PY
+          set +e
+          go test -race -count=1 -v ./internal/tg -run '^TestDiscussionDot33DecodedPair$' > /tmp/negative.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/negative.log
+          git restore --source=HEAD -- internal/tg/discussion.go
+          test "$rc" != 0
+          grep -q 'FAIL: TestDiscussionDot33DecodedPair/explicit_zero_matching_original' /tmp/negative.log
+          grep -q 'FAIL: TestDiscussionDot33DecodedPair/explicit_zero_foreign_original' /tmp/negative.log

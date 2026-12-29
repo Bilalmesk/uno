@@ -72,6 +72,12 @@ run_bounded() {
   setsid timeout -k 10 180 "$@" 2>&1 | tee -a "$out"
   return "${PIPESTATUS[0]}"
 }
+# A red run must name the case that failed. Every failing harness records its
+# own line here, and the summary is printed at the end of the job and written to
+# the step summary, so a reader gets a sentence instead of an exit code.
+failures=()
+harnesses_run=0
+
 run_harness() {
   # The arguments are printed as they are, and one of them is a harness mode
   # named "fail": a reader took that for the verdict once already, so the verdict
@@ -127,7 +133,9 @@ run_harness() {
     echo "----- last lines from $* -----"
     tail -15 "$out" 2>/dev/null
     echo "----- end of $* -----"
+    failures+=("$* :: ${last_case:-nothing was printed}")
   fi
+  harnesses_run=$((harnesses_run + 1))
   rm -f "$out"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
@@ -917,5 +925,25 @@ for i in "${!groups[@]}"; do
   offset=$((offset + argc[i]))
 done
 reap_fixture
+
+# The summary, in the job output and in the step summary. The gate job echoes
+# the file this writes, so the required check carries the case name too rather
+# than only the shard's exit code.
+summary="harness summary: shard ${shard_index}/${shard_count}, ${harnesses_run} harnesses, ${#failures[@]} failed"
+{
+  echo "$summary"
+  if (( ${#failures[@]} )); then
+    for f in "${failures[@]}"; do echo "- $f"; done
+  fi
+} | tee "${SHOT_DIR:-/tmp}/harness-failures-${shard_index}.txt"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### $summary"
+    if (( ${#failures[@]} )); then
+      echo ""
+      for f in "${failures[@]}"; do echo "- \`$f\`"; done
+    fi
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
 echo "harness result: shard ${shard_index}/${shard_count}: $([ $fail -eq 0 ] && echo all passed || echo failures)"
 exit $fail

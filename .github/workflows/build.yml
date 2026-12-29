@@ -1976,6 +1976,7 @@ jobs:
           name: harness-screenshots-${{ matrix.shard }}
           path: |
             shots/*.png
+            shots/harness-failures-*.txt
           retention-days: 7
           if-no-files-found: ignore
 
@@ -1991,11 +1992,28 @@ jobs:
     # the shards did, and the step turns anything but success into a failure.
     if: always()
     steps:
+      # The shards write what failed into their artifact; the gate reads it back
+      # and says it here, so the required check carries the case name and not
+      # only an exit code. A missing artifact is not an error: the shards always
+      # upload, but a job cancelled before that must still let the gate report.
+      - name: Collect what each shard reported
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: harness-screenshots-*
+          path: shard-reports
+          merge-multiple: true
       - name: Every shard passed
         shell: bash
         env:
           SHARDS: ${{ needs.harness.result }}
         run: |
+          shopt -s nullglob
+          for report in shard-reports/harness-failures-*.txt; do
+            cat "$report"
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          done
           if [ "$SHARDS" != "success" ]; then
             echo "the interface shards did not all pass: $SHARDS"
             exit 1

@@ -86,7 +86,9 @@ Restore from the strongest record you have, in this order.
        git update-ref refs/heads/<branch> <recorded-tip> \
          0000000000000000000000000000000000000000
 
-   A local ref is not the restoration. The branch is restored when the remote ref exists at that sha.
+   `git push origin <recorded-tip>:refs/heads/<branch>`, with no `--force`, is an acceptable second choice, but say what it is: create-or-fast-forward, not create-only, because it will move a ref that happens to be behind the sha you are pushing.
+
+   A local ref is not the restoration. A local ref and a remote ref are different objects, and only the remote one is the thing that was deleted. The branch is restored when the remote ref exists at that sha.
 
 3. **Verify the ref that actually exists**, not the one you meant to create: `git ls-remote origin refs/heads/<branch>`, or `gh api repos/<owner>/<repo>/git/ref/heads/<branch>`, must return the recorded tip.
 

@@ -62,7 +62,7 @@ This is written down because it happened. A sweep of 542 branches was computed a
 
 **Record the refs before you delete them.** A deletion list without the tips it deletes cannot be undone exactly. Before an authorized batch, write down each ref name and its current full tip SHA, and make sure each of those objects survives the deletion - prove the tip is reachable from protected `main`, or keep a separate retained archive you have verified. Immediately before each deletion, re-read the actual refs, the open pull requests, the claims and the holds, and skip any ref that changed or that you cannot verify. A list is only as good as the moment it was measured.
 
-**Name the authorization.** "An authorized batch" means one person's message, on a dated linkable thread, that names the scope being deleted - quoted in the batch's own record with who said it and when. Without that the phrase has no referent, and the next person cannot tell whether they are allowed to run a sweep or are reading about one that already happened.
+**Name the authorization.** "An authorized batch" means the owner's message - the user, or whoever the user has authorised to decide - on a dated linkable thread, naming the scope being deleted, and with the consent of the owner of every prefix the batch touches. Quote it in the batch's own record with who said it and when. Without that the phrase has no referent, and the next person cannot tell whether they are allowed to run a sweep or are reading about one that already happened. A general instruction to tidy up is not that message, and it does not carry a prefix owner's consent.
 
 ### Restoring a branch that was deleted
 
@@ -74,16 +74,25 @@ Two different facts decide whether a deleted branch can come back exactly, and t
 
 Restore from the strongest record you have, in this order.
 
-1. **The tip you recorded before deleting** is the only exact source, so use it:
+1. **Check the ref is absent before you create anything.** A ref that is present, or one that has moved since the deletion, is not restored by overwriting it - it is replaced, which loses whatever it now points at.
 
-       git update-ref refs/heads/<branch> <recorded-tip>
-       git rev-parse refs/heads/<branch>          # must be the recorded tip
+2. **Create the ref at the recorded tip, and create it so that it can only create.** On the remote, use the operation that refuses an existing ref:
 
-2. **Check the ref does not already exist first.** Never overwrite a ref that is present or that has moved since the deletion: recreate only a ref that is absent, and verify its full SHA afterwards.
+       gh api -X POST repos/<owner>/<repo>/git/refs \
+         -f ref=refs/heads/<branch> -f sha=<recorded-tip>
 
-3. **When the recorded tip and a pull request head disagree, the recorded tip wins**, and the pull request that restores it says so: the head it recorded was a different sha, and why. That disagreement is information about how the branch moved, not a reason to prefer the record that happens to be easier to find.
+   It answers `422` when the ref already exists, which is the check you want rather than one you have to remember. If you work locally first, `git update-ref` takes the old value and refuses to move a ref that is not what you expected - all zeroes means "must not exist":
 
-4. **A pull request's head is a fallback, not the procedure.** It is the best candidate when no pre-delete record exists:
+       git update-ref refs/heads/<branch> <recorded-tip> \
+         0000000000000000000000000000000000000000
+
+   A local ref is not the restoration. The branch is restored when the remote ref exists at that sha.
+
+3. **Verify the ref that actually exists**, not the one you meant to create: `git ls-remote origin refs/heads/<branch>`, or `gh api repos/<owner>/<repo>/git/ref/heads/<branch>`, must return the recorded tip.
+
+4. **When the recorded tip and a pull request head disagree, the recorded tip wins**, and the pull request that restores it says so: the head it recorded was a different sha, and why. That disagreement is information about how the branch moved, not a reason to prefer the record that happens to be easier to find.
+
+5. **A pull request's head is a fallback, not the procedure.** It is the best candidate when no pre-delete record exists:
 
        gh pr list --state all --head <branch> --json headRefOid,state,number
 

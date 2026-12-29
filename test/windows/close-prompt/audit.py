@@ -224,18 +224,7 @@ FREEZE_REPAIR = {
     # baseline would then carry it and this tree would not.
     # Reviewed in #544, which split the interface job into three shards and put
     # harness-gate behind them.
-    #
-    # The second repair is the failing-case summary. A red shard used to say
-    # which shard failed and nothing about the case, and two reds on #865 each
-    # cost a full run and a wrong theory because of it. The shard now writes the
-    # case line it printed beside its screenshots and the gate echoes it, which
-    # is one line inside this job's artifact upload - and this job is frozen, so
-    # the change is declared rather than slipped in. Nothing the job runs
-    # changes: the same harnesses, the same command, the same gate behind them.
-    # A baseline that already carries the summary is compared byte for byte, so
-    # the exemption cannot be used twice.
-    # Reviewed in #865, which adds the summary and the gate step that reports it.
-    "harness": ("SHARD_COUNT: 3", "# freeze-repair: harness-failure-summary"),
+    "harness": "SHARD_COUNT: 3",
 
     # The uninstall check's positive precondition. A run where the app never
     # finished starting also ends with zero surviving processes, so "the

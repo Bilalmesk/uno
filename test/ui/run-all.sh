@@ -585,6 +585,7 @@ start_fixture 8920 app-paged || exit 1
 run node test/ui/quote-jump.js http://127.0.0.1:8920/#peer=user:1
 run node test/ui/plain-quote.js
 run node test/ui/caption-clear.js
+run node test/ui/menu-rebuild.js
 stop_fixture
 # Self-contained: it serves web/static itself with a scripted paged history, so
 # a failing page, an empty advancing page, a chat switch and the 60-page cap can

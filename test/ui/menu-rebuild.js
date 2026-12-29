@@ -1,0 +1,176 @@
+// An open message menu belongs to the message, not to the DOM node that happened
+// to draw it. A refresh, a photo finishing, a message arriving or a scroll
+// settling replaces row nodes while a menu can be open, and the app used to
+// treat "this node is gone" as "this message is gone": the menu either refused
+// to open (the handler found a detached row) or closed itself a few milliseconds
+// after it appeared. Both read to the reader as the app ignoring a right-click.
+//
+// The case constructs the rebuild deliberately instead of waiting for one: open
+// the menu on a message, replace its row with a fresh node, and require the menu
+// to still be open and still anchored to the row that is now on screen. This
+// fails on main before the fix, which is the point - it is the evidence that the
+// fault was real.
+//
+//   node test/ui/menu-rebuild.js
+//
+// Self-contained: it serves web/static and its own fixture, so no stub and no
+// fixed port.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+
+const ROOT = path.resolve(__dirname, '..', '..', 'web', 'static');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const PEER = { key: 'user:1', kind: 'user', id: 1, access_hash: 0, title: 'Hamza Amrani', username: 'hamza_a', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 };
+const NOW = Math.floor(Date.UTC(2026, 11, 18, 9, 14) / 1000);
+const MEDIA = { duration: 7, size: 900 };
+const CAPTIONED = {
+  peer_key: 'user:1', msg_id: 601, sender_key: 'user:1', ts: NOW, media_kind: 'voice',
+  media_json: JSON.stringify(MEDIA), text: 'listen to this', out: true, reply_to: 0, edit_ts: 0, reactions: '',
+};
+
+function serve(behaviour) {
+  const json = (res, obj, code = 200) => {
+    const body = Buffer.from(JSON.stringify(obj));
+    res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    res.end(body);
+  };
+  const edits = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+    if (p === '/api/state') {
+      return json(res, { state: 'ready', has_api_id: true, configured: true, device_name: 'Uno Desktop', self: { id: 5012345678, first_name: 'Bilal', last_name: '', username: 'Bilalmesk', phone: '', photo_id: 0 } });
+    }
+    if (p === '/api/dialogs') {
+      return json(res, { dialogs: [{ peer: PEER, dialog: { peer_key: 'user:1', pinned: false, unread: 0, top_message: 601, read_outbox: 0, read_inbox: 0, folder: 0, order_ts: CAPTIONED.ts }, last: CAPTIONED }] });
+    }
+    if (p === '/api/messages') {
+      return json(res, { messages: [CAPTIONED], peers: { 'user:1': PEER }, read_outbox: 0, read_inbox: 0 });
+    }
+    if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
+    if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': open\n\n');
+      return;
+    }
+    if (p === '/api/edit' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        edits.push(JSON.parse(body || '{}'));
+        if (behaviour === 'refuse') {
+          // What the core answers when Telegram says MESSAGE_EMPTY.
+          return json(res, { error: 'message is empty' }, 400);
+        }
+        return json(res, { message: { ...CAPTIONED, text: '', edit_ts: NOW + 60 } });
+      });
+      return;
+    }
+    if (req.method === 'POST') {
+      req.on('data', () => {});
+      req.on('end', () => json(res, { ok: true }));
+      return;
+    }
+    const file = path.join(ROOT, p === '/' ? 'index.html' : p.replace(/^\//, ''));
+    if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type });
+    fs.createReadStream(file).pipe(res);
+  });
+  return { server, edits };
+}
+
+
+async function openMenuAtBody(page) {
+  await page.waitForSelector('.msg[data-id="601"] .body', { timeout: 20000 });
+  const box = await page.$eval('.msg[data-id="601"] .body', (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(box.x, box.y, { button: 'right' });
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('#message-menu');
+    return !!menu && !menu.hidden && !!menu.querySelector('[data-message-menu-action]');
+  }, { timeout: 5000 }).catch(() => {});
+  return box;
+}
+
+const menuState = (page) => page.evaluate(() => {
+  const menu = document.querySelector('#message-menu');
+  const row = document.querySelector('.msg[data-id="601"]');
+  if (!menu || !row) return { menu: !!menu, row: !!row };
+  const m = menu.getBoundingClientRect(), r = row.getBoundingClientRect();
+  const overlapX = Math.min(m.right, r.right) - Math.max(m.left, r.left);
+  const overlapY = Math.min(m.bottom, r.bottom) - Math.max(m.top, r.top);
+  return {
+    menu: true, row: true, hidden: menu.hidden,
+    actions: menu.querySelectorAll('[data-message-menu-action]').length,
+    anchorX: Math.round(m.left), anchorY: Math.round(m.top),
+    rowTop: Math.round(r.top), rowBottom: Math.round(r.bottom),
+    withinRow: overlapX > 0 && overlapY > -8,
+  };
+});
+
+(async () => {
+  const results = [];
+  const check = (name, ok, detail) => results.push({ name, ok, detail: detail || '' });
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true,
+    args: ['--no-sandbox', '--disable-gpu', '--window-size=1200,900'],
+    defaultViewport: { width: 1200, height: 900 },
+  });
+
+  const { server } = serve('accept');
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const page = await browser.newPage();
+  page.setDefaultTimeout(20000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  try {
+    await page.goto(`http://127.0.0.1:${server.address().port}/#peer=user:1`, { waitUntil: 'domcontentloaded' });
+    await openMenuAtBody(page);
+    const opened = await menuState(page);
+    check('a right-click on the message opens its menu',
+      !opened.hidden && opened.actions > 0, JSON.stringify(opened));
+
+    // The rebuild: the row node for the same message is replaced with a fresh
+    // one, which is exactly what a refresh does. The message has not changed.
+    await page.evaluate(() => {
+      const old = document.querySelector('.msg[data-id="601"]');
+      const fresh = old.cloneNode(true);
+      old.replaceWith(fresh);
+    });
+    await sleep(200);
+
+    const after = await menuState(page);
+    check('the menu is still open after its row is replaced', after.hidden === false, JSON.stringify(after));
+    check('the menu still offers its actions after the row is replaced',
+      after.actions > 0, JSON.stringify(after));
+    check('the menu is anchored to the row that is now on screen',
+      after.withinRow === true, JSON.stringify(after));
+
+    // And the replacement row still opens a menu of its own: the app must not
+    // have gone deaf to the message just because its node is new.
+    await page.keyboard.press('Escape');
+    await sleep(80);
+    await openMenuAtBody(page);
+    const again = await menuState(page);
+    check('the replacement row opens the menu again',
+      !again.hidden && again.actions > 0, JSON.stringify(again));
+    check('no page errors', errors.length === 0, errors.join(' | '));
+  } finally {
+    await page.close();
+    server.close();
+  }
+
+  await browser.close();
+  const failed = results.filter((r) => !r.ok);
+  for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` [${r.detail}]` : ''}`);
+  console.log(`\n${results.length - failed.length}/${results.length} passed`);
+  if (failed.length) process.exitCode = 1;
+})();

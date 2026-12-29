@@ -5601,10 +5601,26 @@ async function pinMessage(msgID, pin) {
   }
 }
 
+// A row node is not the message. A refresh, a photo finishing, a message
+// arriving or a scroll settling replaces row nodes while a menu can be open, and
+// treating "this node is gone" as "this message is gone" loses a click the
+// reader did make: the handler opened nothing, or the menu closed itself a few
+// milliseconds after it appeared. Resolve a detached row to the row for the same
+// message that is on screen instead.
+function liveMessageRow(row) {
+  const history = $('#messages');
+  if (!row || !history) return null;
+  if (row.isConnected && history.contains(row)) return row;
+  const id = Number(row.dataset?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  return $(`.msg[data-id="${id}"]`, history);
+}
+
 function messageMenuMessage(row) {
-  if (!row?.isConnected || !$('#messages').contains(row) || state.searchTarget || state.selectMode || accountView.changing ||
+  const live = liveMessageRow(row);
+  if (!live || state.searchTarget || state.selectMode || accountView.changing ||
       state.status?.state !== 'ready' || !state.active || !chatMenuScope()) return null;
-  const id = Number(row.dataset.id);
+  const id = Number(live.dataset.id);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   const message = state.messages.find(m => m.msg_id === id && m.peer_key === state.active);
   return message && !message.deleted && !message.pending && !message.failed ? message : null;
@@ -5935,8 +5951,25 @@ function bindMessageMenu() {
     closeMessageMenu(true);
   }, { passive: true });
   window.addEventListener('resize', () => closeMessageMenu(true));
+  // The open menu follows its message across a rebuild. Closing is only right
+  // when the message itself is gone from the list - deleted, or scrolled out of
+  // the loaded window - not when the node that drew it was replaced.
   new MutationObserver(() => {
-    if (messageMenuTarget && !messageMenuTarget.row.isConnected) closeMessageMenu(true);
+    const target = messageMenuTarget;
+    if (!target || target.row.isConnected) return;
+    const live = liveMessageRow(target.row);
+    const message = live ? messageMenuMessage(live) : null;
+    if (!live || !message) { closeMessageMenu(true); return; }
+    target.row = live;
+    target.message = message;
+    target.id = message.msg_id;
+    if (target.trigger && !target.trigger.isConnected) {
+      target.trigger = target.preview
+        ? $('.play.video[data-kind="video"]:not([hidden])', live) || $(messageMenuTrigger, live)
+        : $(messageMenuTrigger, live);
+    }
+    const menu = $('#message-menu');
+    if (menu && !menu.hidden) positionMessageMenu(menu, live, null, target.trigger || null);
   }).observe(history, { childList: true, subtree: true });
   bindVideoPreviewMenu(history);
 }

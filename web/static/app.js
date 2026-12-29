@@ -170,8 +170,9 @@ const AR = {
   'Every channel in your chat list, plus channels the Vault has already indexed.': 'كل قناة في قائمة محادثاتك، إضافة إلى القنوات المفهرسة في الخزنة.',
   'Reading the channel list…': 'جارٍ قراءة قائمة القنوات…',
   'No channels are in your chat list or the Vault index yet.': 'لا توجد قنوات في قائمة محادثاتك ولا في فهرس الخزنة بعد.',
-  'Uno could not read the Vault channels.': 'تعذّرت قراءة قنوات الخزنة.',
-  'The channel list was not read, so this is not the same as an account with no channels.': 'لم تُقرأ قائمة القنوات، وهذا ليس مثل حساب لا قنوات فيه.',
+  'The channel list is not available right now.': 'قائمة القنوات غير متاحة الآن.',
+  'It will be read again when it is.': 'ستُقرأ مرة أخرى عند توفّرها.',
+  'The channel list will be read when the connection returns.': 'ستُقرأ قائمة القنوات عند عودة الاتصال.',
   'Last scan finished {date}.': 'اكتمل آخر فحص في {date}.',
   'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: {posts} منشورًا، {variants} نسخة، {size}.',
   '{count} variants have no recorded size.': '{count} نسخة بلا حجم مسجّل.',
@@ -20769,11 +20770,19 @@ function renderVaultChannels() {
   const body = $('#vault-channels-body');
   $('#vault-channels-title').textContent = t('All channels');
   if (state.failed) {
-    // A failed read is named as a failure, with the retry beside it: the list
-    // must never fall back to "no channels", which would be a claim the page
+    // Two situations, two sentences, and neither of them is Uno failing at
+    // something the reader asked for. Being offline is a state, and a list that
+    // cannot be read right now is a state too: the sentence says what is true
+    // and when it will change, rather than reporting a fault of ours. The list
+    // still never falls back to "no channels", which would be a claim the page
     // has not checked.
-    $('#vault-channels-sub').textContent = t('Uno could not read the Vault channels.');
-    body.innerHTML = `<p class="vault-empty">${esc(t('The channel list was not read, so this is not the same as an account with no channels.'))}</p><button type="button" class="ghost-btn" id="vault-channels-retry">${esc(t('Retry'))}</button>`;
+    const offline = offlineNow();
+    $('#vault-channels-sub').textContent = offline
+      ? t('You are not connected.')
+      : t('The channel list is not available right now.');
+    body.innerHTML = `<p class="vault-empty">${esc(offline
+      ? t('The channel list will be read when the connection returns.')
+      : t('It will be read again when it is.'))}</p><button type="button" class="ghost-btn" id="vault-channels-retry">${esc(t('Retry'))}</button>`;
     const retry = body.querySelector('#vault-channels-retry');
     if (retry) retry.addEventListener('click', () => void requestVaultChannels());
     return;

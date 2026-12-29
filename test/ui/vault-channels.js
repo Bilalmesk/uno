@@ -120,9 +120,11 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await openList(page);
       await waitRequest(page, 1);
       await finish(page, 0, { error: 'no' }, 500);
-      await waitText(page, '#vault-channels-sub', 'Uno could not read the Vault channels.');
+      await page.waitForSelector('#vault-channels-retry', { visible: true });
+      assert.equal(await text(page, '#vault-channels-sub'), 'The channel list is not available right now.',
+        'an unreadable list is named as a state, not as Uno failing at a read');
       const body = await page.$eval('#vault-channels-body', (node) => node.textContent);
-      assert.match(body, /not the same as an account with no channels/);
+      assert.match(body, /will be read again when it is/);
       assert.doesNotMatch(body, /No channels are in your chat list or the Vault index yet\./,
         'a failed read must never be shown as an account with no channels');
       assert.deepEqual(await rows(page), []);
@@ -208,9 +210,30 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await page.click('#vault-channels-open');
       await waitRequest(page, 5);
       await finish(page, 4, { channels: [{ ...SCANNED, scan_completed: true, scanned_at: 0 }] });
-      await waitText(page, '#vault-channels-sub', 'Uno could not read the Vault channels.');
+      await page.waitForSelector('#vault-channels-retry', { visible: true });
+      assert.equal(await text(page, '#vault-channels-sub'), 'The channel list is not available right now.');
       const zeroed = await page.$eval('#vault-channels-body', (node) => node.textContent);
       assert.doesNotMatch(zeroed, /1970/, 'a finished scan dated zero is never printed');
+    });
+
+    // ---- English: offline is a state, not a failure of ours
+    await usePage(browser, 'en', async (page) => {
+      await page.evaluateOnNewDocument(() => {
+        Object.defineProperty(navigator, 'onLine', { get: () => false });
+      });
+      await page.reload({ waitUntil: 'networkidle2' });
+      await page.waitForSelector('.msg');
+      await openList(page);
+      await waitRequest(page, 1);
+      await finish(page, 0, { error: 'no' }, 500);
+      await page.waitForSelector('#vault-channels-retry', { visible: true });
+      assert.equal(await text(page, '#vault-channels-sub'), 'You are not connected.',
+        'offline says it is offline rather than reporting a failed read');
+      const body = await page.$eval('#vault-channels-body', (node) => node.textContent);
+      assert.match(body, /read when the connection returns/,
+        'offline says when the list will be read, not that Uno failed');
+      assert.doesNotMatch(body, /not available right now|could not read/,
+        'offline does not borrow the unavailable-read sentence');
     });
 
     // ---- Arabic: the same screen, with no English sentence in it

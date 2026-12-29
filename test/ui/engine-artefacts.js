@@ -43,7 +43,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return { x: r.x, y: r.y, w: r.width, h: r.height };
     }, selector);
     if (!box) return null;
-    const y = box.y + box.h / 2;
+    // A third of the way down rather than the middle: a two-line caption's
+    // centre falls on the boundary between its lines, where a horizontal drag
+    // selects nothing and the case would fail on its own coordinates.
+    const y = box.y + box.h * 0.35;
     await page.mouse.move(box.x + 2, y);
     await page.mouse.down();
     await page.mouse.move(box.x + Math.min(box.w - 2, distance), y, { steps: 15 });
@@ -283,6 +286,60 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     JSON.stringify({ ...selection, expected }));
   check('and it is one rule for the whole window, not the composer\'s alone',
     selection.rules.length === 1 && /^::selection\b/.test(selection.rules[0]), JSON.stringify(selection.rules));
+
+  // --- the two surfaces that regressed, copied for real --------------------
+  // A computed style saying "selectable" is not a person copying the text. These
+  // are the pair the allowlist broke - the release notes and a story's caption -
+  // so each goes through the same pointer-and-Ctrl+C round trip as a message
+  // body, and the copy event is read rather than trusted.
+  const copyRoundTrip = async (selector) => {
+    await page.evaluate(() => {
+      window.__copied = null;
+      if (!window.__copyWatched) {
+        document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }, true);
+        window.__copyWatched = true;
+      }
+    });
+    const picked = await dragAcross(selector, 160, true);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('KeyC');
+    await page.keyboard.up('Control');
+    const carried = await page.evaluate(() => window.__copied);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    return { picked, carried };
+  };
+
+  const notes = await page.evaluate(() => {
+    const dialog = document.querySelector('#update-details');
+    const box = document.querySelector('#update-details-notes');
+    if (!dialog || !box) return null;
+    box.textContent = 'A release note is text a person copies out of the window: long enough to drag across and read back.';
+    if (!dialog.open) dialog.showModal();
+    return { open: dialog.open, text: box.textContent };
+  });
+  const notesTrip = await copyRoundTrip('#update-details-notes');
+  check('the release notes can be dragged across and copied',
+    Boolean(notes && notes.open) && notesTrip.picked.length > 0 &&
+      notesTrip.carried.trim() === notesTrip.picked.trim() && notes.text.includes(notesTrip.carried.trim()),
+    JSON.stringify({ notes, ...notesTrip }));
+  await page.evaluate(() => { const dialog = document.querySelector('#update-details'); if (dialog.open) dialog.close(); });
+
+  const story = await page.evaluate(() => {
+    const dialog = document.querySelector('#story-viewer');
+    const caption = document.querySelector('#story-viewer-caption');
+    const text = document.querySelector('#story-viewer-caption-text');
+    if (!dialog || !text) return null;
+    text.textContent = 'A story caption is text a person copies out of the window: long enough to drag across and read back.';
+    if (caption) caption.hidden = false;
+    if (!dialog.open) dialog.showModal();
+    return { open: dialog.open, text: text.textContent };
+  });
+  const storyTrip = await copyRoundTrip('#story-viewer-caption-text');
+  check('a story caption can be dragged across and copied',
+    Boolean(story && story.open) && storyTrip.picked.length > 0 &&
+      storyTrip.carried.trim() === storyTrip.picked.trim() && story.text.includes(storyTrip.carried.trim()),
+    JSON.stringify({ story, ...storyTrip }));
+  await page.evaluate(() => { const dialog = document.querySelector('#story-viewer'); if (dialog.open) dialog.close(); });
 
   // --- a file from the desktop still arrives -------------------------------
   // Last, because it opens the attachment review and the fixture is shared.

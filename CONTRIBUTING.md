@@ -52,6 +52,54 @@ If you are refreshing a branch you did not open - merging current `main` in so b
 
 A refresh moves the head, and a head that has been reviewed or cleared is cleared only at that commit. A silent refresh throws that away and makes the review be done again.
 
+## Re-read the thread before a bulk change
+
+A list of refs to delete is a snapshot, and a snapshot ages. Before any bulk irreversible action on this repository - deleting branches, rewriting history, removing files - re-read the threads the action touches, immediately before it runs, and diff the result against the list you are holding. A hold that arrived after the list was built is not covered by the list.
+
+Anything under another person's or another agent's prefix needs their explicit go-ahead for that batch, not a general instruction to clean up. "Delete the done and useless ones" is the scope of a cleanup; it is not consent to decide which of someone else's branches are done.
+
+This is written down because it happened. A sweep of 542 branches was computed at 08:41 and run at 09:24 without re-reading the thread it concerned. Two holds had been posted in between, and 101 branches under those two prefixes went with the sweep - every one of their recorded old tips was reachable from `main`, none of them lost work, and still not ours to delete.
+
+**Record the refs before you delete them.** A deletion list without the tips it deletes cannot be undone exactly. Before an authorized batch, write down each ref name and its current full tip SHA, and make sure each of those objects survives the deletion - prove the tip is reachable from protected `main`, or keep a separate retained archive you have verified. Immediately before each deletion, re-read the actual refs, the open pull requests, the claims and the holds, and skip any ref that changed or that you cannot verify. A list is only as good as the moment it was measured.
+
+**Name the authorization.** "An authorized batch" means the owner's message - the user, or whoever the user has authorised to decide - on a dated linkable thread, naming the scope being deleted, and with the consent of the owner of every prefix the batch touches. Quote it in the batch's own record with who said it and when. Without that the phrase has no referent, and the next person cannot tell whether they are allowed to run a sweep or are reading about one that already happened. A general instruction to tidy up is not that message, and it does not carry a prefix owner's consent.
+
+### Restoring a branch that was deleted
+
+Two different facts decide whether a deleted branch can come back exactly, and they are not the same fact.
+
+**Reachability** is whether the commits still exist in the repository. A commit that is an ancestor of `main` is reachable even when nothing points at it, so a deleted branch whose work was merged can always be restored to something real.
+
+**The pull request's own record** is the other fact, and it is the one that is easy to overstate. `headRefOid` is an exact record of that pull request's head - not proof that the branch tip was that sha when the branch was deleted. A branch can be moved after its pull request recorded a head, so a restore can land on a real commit that is not the one that was lost. A merged pull request is the best candidate for a restore; it is not the tip itself. Nor does the merge disposition settle reachability: a closed-unmerged pull request can still leave a tip that is an ancestor of `main`.
+
+Restore from the strongest record you have, in this order.
+
+1. **Check the ref is absent before you create anything.** A ref that is present, or one that has moved since the deletion, is not restored by overwriting it - it is replaced, which loses whatever it now points at.
+
+2. **Create the ref at the recorded tip, and create it so that it can only create.** On the remote, use the operation that refuses an existing ref:
+
+       gh api -X POST repos/<owner>/<repo>/git/refs \
+         -f ref=refs/heads/<branch> -f sha=<recorded-tip>
+
+   It answers `422` when the ref already exists, which is the check you want rather than one you have to remember. If you work locally first, `git update-ref` takes the old value and refuses to move a ref that is not what you expected - all zeroes means "must not exist":
+
+       git update-ref refs/heads/<branch> <recorded-tip> \
+         0000000000000000000000000000000000000000
+
+   The remote create-ref operation is the only way to create it. A plain `git push <recorded-tip>:refs/heads/<branch>` is not an alternative even without `--force`: it is create-or-fast-forward, so if anyone recreates the ref at an ancestor between your absence check and your push, the push moves it. The absence check and the creation have to be one atomic step, which is what the API call is.
+
+   A local ref is not the restoration. A local ref and a remote ref are different objects, and only the remote one is the thing that was deleted. The branch is restored when the remote ref exists at that sha.
+
+3. **Verify the ref that actually exists**, not the one you meant to create: `git ls-remote origin refs/heads/<branch>`, or `gh api repos/<owner>/<repo>/git/ref/heads/<branch>`, must return the recorded tip.
+
+4. **When the recorded tip and a pull request head disagree, the recorded tip wins**, and the pull request that restores it says so: the head it recorded was a different sha, and why. That disagreement is information about how the branch moved, not a reason to prefer the record that happens to be easier to find.
+
+5. **A pull request's head is a fallback, not the procedure.** It is the best candidate when no pre-delete record exists:
+
+       gh pr list --state all --head <branch> --json headRefOid,state,number
+
+   Recreate at that sha only when the original tip record is missing, and label the result approximate - a recorded pull request head is a fact about that pull request, not proof of the branch's tip at deletion time. The same applies when the only candidate comes from a closed-unmerged pull request: name it as that rather than describing it as a merge.
+
 ## Troubleshooting the Windows close probe
 
 Check the failed step before retrying. The probe checks the candidate commit and the workflow separately.

@@ -75,6 +75,12 @@ choose **Search TMDB**. Only this explicit lookup sends the search title and
 media type to TMDB; it does not send Telegram credentials, chats, or files.
 Nothing changes in the local catalog until you confirm a match.
 
+## Calls
+
+Uno can start a one-to-one voice or video call from a chat, with a verified account, after a confirmation step; video also asks once for the camera. It is built to refuse rather than half-connect: candidates that are not relay candidates are rejected, and a call is refused when Telegram hands it no usable TURN relay. A relayed call is relayed through Telegram, which sees both ends.
+
+What this does not do yet: incoming calls are not supported, group calls are not implemented, and no call has been placed to a real person on Telegram. The signalling boundary is tested synthetically and a loopback TURN test establishes a relay connection, so the part that is unproven is the live call, not the code around it. `calls_hold` builds disable calls entirely.
+
 ## Playback
 
 Video and voice messages play in the window, with seeking and volume. A video or a voice note is a card with a play button until you press it: nothing is downloaded until then, so a chat full of videos does not pull all of them at once.

@@ -45,6 +45,9 @@ type outgoingCall struct {
 	// relayDetail carries the endpoint counts of a relay refusal to the window,
 	// so the first real call says what Telegram actually offered.
 	relayDetail map[string]string
+	// record receives the call's bounded summary, bound to the authorization
+	// that started it.
+	record func(calls.Summary)
 }
 
 func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
@@ -62,7 +65,7 @@ func callUser(p store.Peer, key string, self int64) (tg.InputUser, error) {
 // address. A call Telegram gives no relay endpoint is refused, not dialled
 // directly.
 func newRemoteCallClient(c *outgoingCall) *calls.Client {
-	return calls.NewClient(tg.NewClient(c), calls.Options{})
+	return calls.NewClient(tg.NewClient(c), calls.Options{Summarize: c.record})
 }
 
 // authorizeOutgoingCallLocked is the same account/peer admission for the
@@ -98,6 +101,7 @@ func (m *Manager) StartOutgoingCall(ctx context.Context, id, account, key string
 	lifetime, cancel := context.WithCancel(m.runContext)
 	c := &outgoingCall{id: id, account: account, ctx: lifetime, stop: cancel, hub: m.hub,
 		user: user, video: video, rpc: m.client.API().Invoker(), signals: make(chan *tg.UpdatePhoneCallSignalingData, 64)}
+	c.record = m.callSummarizer()
 	c.client = newRemoteCallClient(c)
 	m.outgoing = c
 	// StopForAccount waits for this call to release the old profile.

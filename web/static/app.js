@@ -1918,8 +1918,16 @@ function animControls(card, video) {
 // is not moving loads at once, so opening a chat is unchanged.
 const inlinePreviewQueue = new Set();
 let inlinePreviewQuiet = 0;
+// Every scroll event starts a new generation. A flush scheduled for an earlier
+// one is dead: the list moved again, so the pictures it was about to start are
+// pictures the reader is now throwing past. Without this a renewed scroll lets
+// the previous flush carry on starting its batch during the renewed motion,
+// which is the one thing this gate exists to prevent.
+let inlinePreviewGeneration = 0;
+let inlinePreviewFrame = 0;
 function flushInlinePreviews() {
   inlinePreviewQuiet = 0;
+  const generation = inlinePreviewGeneration;
   // A long scroll queues every picture it passes, and a card the reader scrolled
   // past is not one they are waiting for: loading it puts the ones on screen
   // behind a hundred others in the media queue. So the flush starts the cards
@@ -1933,6 +1941,10 @@ function flushInlinePreviews() {
     return box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
   };
   const step = () => {
+    inlinePreviewFrame = 0;
+    // A scroll that began after this flush was scheduled ends it here: the
+    // cards still queued stay queued for the next quiet window.
+    if (generation !== inlinePreviewGeneration) return;
     let started = 0;
     for (const card of inlinePreviewQueue) {
       inlinePreviewQueue.delete(card);
@@ -1941,10 +1953,15 @@ function flushInlinePreviews() {
       void showInlineImage(card);
       if (++started >= INLINE_PREVIEW_FLUSH_BATCH) break;
     }
-    if (inlinePreviewQueue.size) requestAnimationFrame(step);
+    if (inlinePreviewQueue.size) inlinePreviewFrame = requestAnimationFrame(step);
   };
   step();
 }
+// The list is the scroll container, so it is the observer's root as well: the
+// 240 px margin below then means 240 px inside the list, which is what
+// nearScreen measures too. With the default viewport root the same number would
+// mean 240 px of window, and the two would disagree whenever the list is not
+// the whole window.
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   for (const { target, isIntersecting } of entries) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
@@ -1952,7 +1969,7 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
     if (messagesScrolling) { inlinePreviewQueue.add(target); continue; }
     void showInlineImage(target);
   }
-}, { rootMargin: '240px' });
+}, { root: document.getElementById('messages'), rootMargin: '240px' });
 
 // Whether the message list is being scrolled right now. Set by the list's own
 // scroll events and cleared a moment after they stop, so a load queued during a
@@ -1970,6 +1987,9 @@ function noteMessagesScroll() {
   // start loading pictures again while the reader is still throwing the list.
   clearTimeout(messagesScrolling);
   messagesScrolling = setTimeout(() => { messagesScrolling = 0; }, INLINE_PREVIEW_QUIET_MS);
+  // The new generation invalidates any flush already running or scheduled.
+  inlinePreviewGeneration++;
+  if (inlinePreviewFrame) { cancelAnimationFrame(inlinePreviewFrame); inlinePreviewFrame = 0; }
   clearTimeout(inlinePreviewQuiet);
   inlinePreviewQuiet = setTimeout(flushInlinePreviews, INLINE_PREVIEW_QUIET_MS);
 }

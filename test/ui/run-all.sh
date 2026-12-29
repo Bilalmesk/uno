@@ -131,7 +131,7 @@ run_harness() {
     # title, the case it died on is the body.
     local name=harness a
     for a in "$@"; do case "$a" in *.js) name=${a##*/} ;; esac; done
-    printf '::error title=harness %s::%s\n' "$name" "${last_case:-nothing was printed}"
+    printf '::error title=harness %s last output::%s\n' "$name" "${last_case:-nothing was printed}"
     echo "----- last lines from $* -----"
     tail -15 "$out" 2>/dev/null
     echo "----- end of $* -----"

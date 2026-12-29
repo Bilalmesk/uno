@@ -5964,10 +5964,15 @@ function bindMessageMenu() {
     target.message = message;
     target.id = message.msg_id;
     if (target.trigger && !target.trigger.isConnected) {
+      // The trigger contract moves with the menu: the button that controls an
+      // open menu has to say so, or a screen reader is told it is collapsed while
+      // the menu sits open under it. The old node is detached by the rebuild, so
+      // there is nothing left on it to correct.
       target.trigger = target.preview
         ? $('.play.video[data-kind="video"]:not([hidden])', live) || $(messageMenuTrigger, live)
         : $(messageMenuTrigger, live);
     }
+    target.trigger?.setAttribute('aria-expanded', 'true');
     const menu = $('#message-menu');
     if (menu && !menu.hidden) positionMessageMenu(menu, live, null, target.trigger || null);
   }).observe(history, { childList: true, subtree: true });

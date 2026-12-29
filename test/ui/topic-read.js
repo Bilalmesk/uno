@@ -1,0 +1,83 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+// Reading a topic sends the topic's own read - messages.readDiscussion on the
+// core's side - and never the chat's read, which carries no thread and would
+// clear every other topic in the forum on the server. The badge and the unread
+// line come from Telegram's topic list, so the list is re-read after a read
+// rather than counted down in the page.
+//
+//   node test/ui/topic-read.js http://127.0.0.1:8975/#peer=channel:901
+const TARGET = process.argv[2] || 'http://127.0.0.1:8975/#peer=channel:901';
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-prefers-reduced-motion'],
+    defaultViewport: { width: 1200, height: 800 },
+  });
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const reads = [];
+  page.on('request', (r) => {
+    const url = new URL(r.url());
+    if (url.pathname === '/api/read' && r.method() === 'POST') {
+      try { reads.push(JSON.parse(r.postData() || '{}')); } catch { reads.push({}); }
+    }
+  });
+  try {
+    await page.goto(TARGET, { waitUntil: 'networkidle2' });
+    await page.waitForSelector('.msg');
+
+    const bar = () => page.evaluate(() => ({
+      hidden: document.querySelector('#topic-bar').hidden,
+      name: document.querySelector('#topic-bar-name').textContent.trim(),
+      note: document.querySelector('#topic-bar-state').hidden ? '' : document.querySelector('#topic-bar-state').textContent.trim(),
+    }));
+
+    // The forum opens with no topic chosen: the bar is neutral and nothing has
+    // been read, because a peer-wide read from a forum is the defect itself.
+    const before = await bar();
+    assert.equal(before.name, 'Forum messages', 'the forum opens without a topic');
+    assert.equal(reads.length, 0, 'opening a forum does not send a read');
+
+    // Choosing the topic is what makes this window that conversation.
+    await page.evaluate(() => openPeer('channel:901', 0, null, { topic: 7 }));
+    await page.waitForSelector('.msg');
+    await page.waitForFunction(() => document.querySelector('#topic-bar-name').textContent.trim() === 'Off topic');
+    const chosen = await bar();
+    assert.equal(chosen.note, '3', 'the topic says how much of it is unread');
+
+    // Reaching the bottom of the topic is the read. It goes to the topic, and
+    // the chat's own read is never sent from a topic view.
+    await page.waitForFunction(() => true);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 800)));
+    const topicRead = reads.filter((r) => r.topic === 7);
+    assert.ok(topicRead.length >= 1, `no topic read was sent: ${JSON.stringify(reads)}`);
+    assert.ok(topicRead[0].max_id > 0, 'the read carries the position reached');
+    assert.ok(reads.every((r) => r.topic === 7), `a chat-level read escaped from a topic: ${JSON.stringify(reads)}`);
+
+    // The badge comes from Telegram's list, so the list is re-read and the
+    // topic comes back read rather than being counted down in the page.
+    await page.waitForFunction(() => {
+      const note = document.querySelector('#topic-bar-state');
+      return !note || note.hidden || note.textContent.trim() === '';
+    }, { timeout: 5000 });
+    const after = await bar();
+    assert.equal(after.note, '', 'the topic badge cleared once Telegram had it read');
+
+    // The same event from another device: the page is told which topic moved
+    // and re-reads the list, which is what makes the update apply rather than
+    // merely be acknowledged.
+    await page.evaluate(() => handleEvent('topic_read', { peer_key: 'channel:901', topic: 7, read_inbox: 471, unread: 0 }));
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+    assert.equal((await bar()).note, '', 'a topic read from another device leaves the badge cleared');
+
+    assert.deepEqual(errors, [], 'no page errors');
+    console.log('ok topic-read');
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => { console.error(err); process.exit(1); });

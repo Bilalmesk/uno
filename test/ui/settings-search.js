@@ -398,6 +398,36 @@ const puppeteer = require('puppeteer-core');
     // are read when the panel is visited, and a person reaches the switch by
     // opening that panel rather than by being talked into a state by a harness.
     const visitStorage = async () => {
+      // The harness owns this box. A query left in it narrows the panel, and a
+      // narrowed panel can hide the tab this function exists to open - so it is
+      // cleared here rather than left to whichever case ran before. A filter
+      // this file set is our mistake, not the app's.
+      await page.evaluate(() => {
+        const input = document.querySelector('#settings-search');
+        if (input && input.value) {
+          input.value = '';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      const state = await page.evaluate(() => {
+        const tab = document.querySelector('#settings-tab-storage');
+        const input = document.querySelector('#settings-search');
+        return {
+          tabExists: !!tab,
+          tabHidden: tab ? !!(tab.hidden || tab.closest('[hidden]')) : null,
+          laidOut: tab ? tab.getClientRects().length > 0 : false,
+          query: input ? input.value : null,
+        };
+      });
+      if (!state.laidOut) {
+        // Two different bugs read the same way from a browser: a filter the
+        // harness left set, and a panel the app did not draw. The message says
+        // which, and carries what it looked at.
+        const why = state.query ? `the search box still held "${state.query}"`
+          : !state.tabExists ? 'the settings panel has no Storage tab'
+            : 'the Storage tab was in the panel but not laid out';
+        throw new Error(`the Storage tab could not be opened, so the switch was never reachable: ${why} ${JSON.stringify(state)}`);
+      }
       await page.click('#settings-tab-storage');
       await page.waitForSelector('#auto-download-videos', { visible: true });
     };

@@ -1,0 +1,33 @@
+name: Dot33 upload retirement vs slot turnover
+on:
+  push:
+    branches: ['dot33/proof-staging-retirement-886-20261229']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Exact PR product, both opposing contracts
+        run: |
+          test "$(git rev-parse HEAD^)" = "136c44f0aeed2e5fb7d95f19b91924cfb15befb4"
+          git diff --exit-code HEAD^ HEAD -- internal/server/large_upload.go internal/server/large_upload_slot_test.go
+          go version
+          go test -race -v ./internal/server -run '^TestLargeUploadSecondFileWaitsForTheSlot$' -count=3
+          set +e
+          go test -race -v ./internal/server -run '^TestDot33WaitingLargeStageRetirement$' -count=3 > /tmp/retirement.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/retirement.log
+          test "$rc" -ne 0
+          test "$(grep -c 'retire=false originalRevision=0 currentRevision=0 authorizeCalls=1 staged=true status=200' /tmp/retirement.log)" -eq 3
+          test "$(grep -c 'retire=true originalRevision=0 currentRevision=1 authorizeCalls=1 staged=true status=200' /tmp/retirement.log)" -eq 3

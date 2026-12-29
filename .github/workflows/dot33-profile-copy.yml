@@ -12,14 +12,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "65fcfe787e405766afe27fdd578f5269903b51d4"
-          git diff --exit-code HEAD^ HEAD -- web/static
+          test "$(git rev-parse HEAD^^)" = "65fcfe787e405766afe27fdd578f5269903b51d4"
+          git diff --exit-code HEAD^^ HEAD -- web/static
           npm ci --prefix test/ui --no-audit --no-fund
           fixture=$(mktemp -d)
           UNO_UI_FIXTURE_READY="$fixture/ready" python3 test/ui/stub.py 8908 >"$fixture/log" 2>&1 &
@@ -28,7 +28,7 @@ jobs:
           for i in $(seq 1 50); do test -f "$fixture/ready" && break; sleep .2; done
           test -f "$fixture/ready"
           node test/ui/proof-profile-copy-dot33.js http://127.0.0.1:8908/
-          git show HEAD^^:web/static/app.css > web/static/app.css
+          git show HEAD^^^:web/static/app.css > web/static/app.css
           set +e
           node test/ui/proof-profile-copy-dot33.js http://127.0.0.1:8908/ > "$fixture/negative" 2>&1
           rc=$?

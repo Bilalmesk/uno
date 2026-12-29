@@ -176,8 +176,8 @@ const puppeteer = require('puppeteer-core');
       const fixtures=['@live_contact',lang==='ar'?'نبذة تجريبية للاختبار':'Synthetic profile biography','+12025550101'];
       for (const wanted of fixtures) {
         await page.$eval('#proof-copy-sink', el=>{el.value='DUMMY-OLD-CLIPBOARD';el.focus();});
-        await page.keyboard.press('Control+a');
-        await page.keyboard.press('Control+c');
+        await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control');
+        await page.keyboard.down('Control'); await page.keyboard.press('KeyC'); await page.keyboard.up('Control');
         const rect=await page.evaluate(w=>{
           getSelection().removeAllRanges();
           const dd=[...document.querySelectorAll('#peer-profile-rows dd')].find(el=>el.textContent===w);
@@ -192,9 +192,9 @@ const puppeteer = require('puppeteer-core');
         await page.mouse.move(rect.x+rect.w-1,rect.y,{steps:20});
         await page.mouse.up();
         const selection=await page.evaluate(()=>getSelection().toString().trim());
-        await page.keyboard.press('Control+c');
+        await page.keyboard.down('Control'); await page.keyboard.press('KeyC'); await page.keyboard.up('Control');
         await page.$eval('#proof-copy-sink',el=>{el.value='';el.focus();});
-        await page.keyboard.press('Control+v');
+        await page.keyboard.down('Control'); await page.keyboard.press('KeyV'); await page.keyboard.up('Control');
         const pasted=(await page.$eval('#proof-copy-sink',el=>el.value)).trim();
         const pass=selection.length>=3 && wanted.includes(selection) && pasted===selection;
         console.log(pass?'PASS':'FAIL',lang,JSON.stringify({wanted,selection,pasted,style:rect.style}));

@@ -46,6 +46,8 @@ const FAILED_QUERY = 'offline please';
 
 function serve() {
   const seen = { everywhere: [], around: [] };
+  let holdFirst = true, releaseFirst;
+  const responseGate = new Promise(resolve => { releaseFirst = resolve; });
   const json = (res, obj, status = 200) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -80,6 +82,11 @@ function serve() {
     if (p === '/api/search/everywhere') {
       const q = url.searchParams.get('q');
       seen.everywhere.push(q);
+      if (holdFirst && q === QUERY) {
+        holdFirst = false;
+        responseGate.then(() => json(res, { query: q, hits: HITS }));
+        return;
+      }
       if (q === WAIT_QUERY) {
         res.writeHead(429, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ retry_after: 30 }));
@@ -115,7 +122,7 @@ function serve() {
     res.writeHead(200, { 'Content-Type': type });
     fs.createReadStream(file).pipe(res);
   });
-  return { server, seen };
+  return { server, seen, releaseFirst };
 }
 
 const snapshot = (page) => page.evaluate(() => ({
@@ -203,8 +210,23 @@ const snapshot = (page) => page.evaluate(() => ({
     // 5. Enter asks once, and draws what came back.
     await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.type('#palette-input', QUERY);
+    const composing = await page.$eval('#palette-input', input => {
+      for (const flags of [{ isComposing: true }, { keyCode: 229 }]) {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...flags }));
+      }
+      return state.everywhereSnapshot.phase;
+    });
+    check('confirming an IME candidate does not submit the search', composing === 'idle', composing);
+    // A slow response gives a user time to press again. Keep the second
+    // press held after the answer arrives to exercise OS key repeat too.
+    const firstRequest = page.waitForRequest(req => new URL(req.url()).pathname === '/api/search/everywhere', { timeout: 6000 });
     await page.keyboard.press('Enter');
+    await firstRequest;
+    await page.keyboard.down('Enter');
+    app.releaseFirst();
     await page.waitForSelector('#palette-results .hit', { timeout: 6000 });
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
     await sleep(200);
     const drawn = await snapshot(page);
     check('Enter asks Telegram once, for the text in the field',
@@ -282,6 +304,10 @@ const snapshot = (page) => page.evaluate(() => ({
       JSON.stringify(reopened.scopes));
     check('the note that belongs to the message scope is gone', reopened.noteHidden, String(reopened.noteHidden));
 
+    // The later deliberate search (step 10) still runs. By this point all
+    // responses have completed; this checks actual HTTP traffic, not a timer.
+    check('held or repeated Enter never duplicates an in-flight global search',
+      app.seen.everywhere.filter(q => q === QUERY).length === 2, app.seen.everywhere.join(','));
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   } finally {

@@ -89,7 +89,7 @@ client, not a live account.
 | Save as / open with | part | Video, photo and sticker save through the shell's native save (`internal/nativeexport`, `test/ui/video-save.js`). There is no open-with |
 | Media cache with dedupe | done | One row per message, path reuse on repeat views |
 | Thumbnail-first loading | done | Small size fetched for bubbles |
-| Auto-download rules | missing | Data-and-storage settings |
+| Auto-download rules | part | Settings → Storage exposes video and voice-note switches (both on by default), with a 1–2000 MB limit (10 MB default). The core's default policy also permits photos and disables files. Automatic full-media requests must be for an enabled kind with a known positive size at or below the limit; this is an eligibility gate, not a promise to proactively fetch every eligible item. Cached copies and thumbnail requests are not refused by this gate. Per-network and per-chat rules are not exposed. See `internal/tg/autodownload.go`, `internal/tg/autodownload_gate_test.go` and `test/ui/auto-download-settings.js`. |
 
 ## 5. Groups and channels
 
@@ -116,13 +116,14 @@ client, not a live account.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Themes | done | Seven: Telegram Dark, Telegram Light, Uno, Graphite, Parchment, Tideline, Fern. Chosen in Settings and remembered per profile on this device. `test/ui/chat-contrast.js` and `test/ui/theme-state-contrast.js` hold text to 4.5:1 in all seven |
+| Themes | done | Eleven: Telegram Dark, Telegram Light, Uno, Graphite, Parchment, Tideline, Fern, OLED, Warm Light, Uno Mint and Cinema. Chosen in Settings and remembered per profile on this device. `test/ui/theme-state-contrast.js` checks selected interface states in all eleven; `test/ui/chat-contrast.js` checks message contrast in its nine-theme matrix. These are measured states, not a claim of complete accessibility. |
 | Language selection | part | English and Arabic in Settings, with the window mirroring for right to left. Static screens, chat list, composer, settings and the common messages are translated; the series view, the login explanations and error text from the core are still English. The Arabic was written without a native review. Telegram langpacks are not used |
 | Notification settings | part | Per-chat mute is available. The in-app alert list does not configure Windows notifications. |
 | Keyboard shortcut editor | part | Settings has a **Keyboard shortcuts** page listing the keys the app answers to today - search, close, send, list navigation, type-ahead and the row menu - with what each one does. It is a reference, not an editor: the keys are not rebindable. See `test/ui/settings-shortcuts.js` |
 | Proxy / MTProxy | done | Advanced holds one entry: MTProxy or SOCKS5, with an address, an MTProxy secret in base64 or hex, and SOCKS5 credentials. A proxy being switched on has to be usable when it is saved, and a stored proxy that cannot be built stops the connection instead of being routed around. Applies on the next connect. The test button dials the address and proves only that something answers; an MTProxy secret is proven when Uno connects. `test/ui/proxy-settings.js` |
 | Client identity | done | Advanced: report to Telegram as Uno (the default) or as an Android client. It changes the initConnection device strings and nothing else about the account, and applies on the next connect. `test/ui/client-identity.js` |
-| Data and storage | missing | |
+| Data and storage | part | Storage reports cached chats, downloaded files and cached media, with a separate clear-cached-media action and the auto-download controls above. See `test/ui/storage-clear.js` and `test/ui/auto-download-settings.js`. This is not a complete per-chat/per-media storage manager. |
+| Settings control search | done | Settings search finds sections by control names and aliases in English and Arabic. Choosing a result focuses the control or its row without changing its value. See `test/ui/settings-search.js`. Arabic optional-vowel matching is tracked separately. |
 | About screen with author and licence | done | Settings → About |
 
 ## 8. Search
@@ -197,11 +198,11 @@ for a while after you send something.
 
 | Feature | What it actually does | Status |
 | --- | --- | --- |
-| Streamer mode | Blurs names, numbers and avatars for screenshots | planned |
+| Streamer mode | Local Appearance toggle that blurs selected names, numbers and avatars. Message text stays readable, and blur is not redaction: check the screen before sharing. Nothing is sent to Telegram. | done (`test/ui/streamer-mode.js`) |
 | Message shot | Draws one message, or a run of selected ones, as a picture: chat title, sender, time, text, the reactions that arrived and a quoted reply, with the background, the date, the header, the reaction row, the coloured sender names and the spoilers each switchable, and a theme that is the app's, a fixed light or dark, or a custom accent. Copy puts a PNG on the clipboard, Save downloads one. A message the core marks protected is not offered the action, and a picture is drawn into the shot only when the core allows it. See `test/ui/message-shot.js` | done (a photo inside the shot needs the core's permission per message, so a refused one is drawn as its label; the spoiler option shows text the chat hid, which is what it is for) |
 | Wide messages | Off by default; the switch widens bubbles on this device only | done |
-| Show peer ID in profile | Prints the numeric id and access hash | planned |
-| Mono font / font customisation | Font family, size and spacing | part (themes done) |
+| Show peer ID in profile | Optional local Appearance toggle, off by default, displays only the numeric peer ID as a decimal string; never an access hash. | done (`test/ui/peer-id.js`) |
+| Mono font / font customisation | Local message font (System or Monospace) and text size (13–18 px); code remains monospace. Bubble radius and tails have separate controls. Custom font families and spacing are not exposed. | part (`test/ui/message-appearance.js`) |
 | Application icon picker | Swaps the window icon | planned |
 | Context menu customisation | Choose which actions appear | planned |
 | Colourful replies removal | Drops the coloured quote background | done (a reply is a bar, a name and the text; a faint tint only on hover) |

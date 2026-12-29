@@ -229,14 +229,29 @@ const menuState = (page) => page.evaluate(() => {
       await sleep(600);
       const gone = await page.evaluate(() => {
         const menu = document.querySelector('#message-menu');
-        return { hidden: menu ? menu.hidden : null, row: !!document.querySelector('.msg[data-id="601"]') };
+        const list = document.querySelector('#messages');
+        return {
+          hidden: menu ? menu.hidden : null,
+          actions: menu ? menu.querySelectorAll('[data-message-menu-action]').length : 0,
+          row: !!document.querySelector('#messages .msg[data-id="601"]'),
+          // The list has to be consistent afterwards: the other messages are
+          // still drawn, in order, and no stale expanded state is left behind on
+          // a trigger that no longer owns a menu.
+          others: Array.from(list.querySelectorAll('.msg')).map((el) => el.dataset.id).join(','),
+          staleExpanded: list.querySelectorAll('[aria-expanded="true"]').length,
+        };
       });
       // Named for what it actually covers: the delete action closes the menu it
       // was used from, which it does on main too. It does NOT exercise the
       // message-vanishing path - with the observer's close disabled this stays
       // green - so the case above, driven by the stream, is the one that covers
       // a message going away underneath an open menu.
-      check('the delete action closes the menu it was used from', gone.hidden === true, JSON.stringify(gone));
+      check('the delete action closes the menu it was used from',
+        gone.hidden === true && gone.actions === 0, JSON.stringify(gone));
+      // 601 goes with this action and 603 went with the stream case above, so
+      // the list is down to the message neither of them touched.
+      check('the deleted message is gone and the list stays consistent',
+        gone.row === false && gone.others === '602' && gone.staleExpanded === 0, JSON.stringify(gone));
     }
 
     check('no page errors', errors.length === 0, errors.join(' | '));

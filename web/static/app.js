@@ -167,9 +167,9 @@ const AR = {
   // reader meets goes through the table, so an Arabic window cannot show half a
   // sentence in English.
   'All channels': 'كل القنوات',
-  'Every channel in this account and what its index holds.': 'كل قناة في هذا الحساب وما يحتفظ به فهرسها.',
+  'Every channel in your chat list, plus channels the Vault has already indexed.': 'كل قناة في قائمة محادثاتك، إضافة إلى القنوات المفهرسة في الخزنة.',
   'Reading the channel list…': 'جارٍ قراءة قائمة القنوات…',
-  'No channels are in this account yet.': 'لا توجد قنوات في هذا الحساب بعد.',
+  'No channels are in your chat list or the Vault index yet.': 'لا توجد قنوات في قائمة محادثاتك ولا في فهرس الخزنة بعد.',
   'Uno could not read the Vault channels.': 'تعذّرت قراءة قنوات الخزنة.',
   'The channel list was not read, so this is not the same as an account with no channels.': 'لم تُقرأ قائمة القنوات، وهذا ليس مثل حساب لا قنوات فيه.',
   'Last scan finished {date}.': 'اكتمل آخر فحص في {date}.',
@@ -20756,6 +20756,9 @@ async function openVault(peer) {
 
 function closeVault() {
   closeVaultMenu(false);
+  // The channel list sits over this view, so it goes with it: an overlay left up
+  // would outlive the screen it was opened from and keep its read alive.
+  closeVaultChannels();
   const box = $('#vault');
   if (box) box.hidden = true;
   vaultIndexView = null;
@@ -20771,11 +20774,49 @@ function closeVault() {
 // question that decides where to scan next. It is a read of one local route, so
 // it shows the failure rather than an empty list when the read does not land: an
 // empty list is a claim about the account, and a failed fetch is not.
-const vaultChannelsState = { open: false, data: null, pending: null, failed: false, owner: '' };
+// `epoch` is the generation of the screen, not the request: it moves on every
+// open and every close, so a reply or a click that was prepared for one owner
+// cannot land on another. `pending` only tells two requests apart inside one
+// generation, which is a different question.
+const vaultChannelsState = { open: false, data: null, pending: null, failed: false, owner: '', epoch: 0 };
 
-function vaultChannelsCurrent(owner) {
+function vaultChannelsCurrent(owner, epoch) {
   const box = $('#vault-channels');
-  return vaultChannelsState.open && !!box && !box.hidden && !accountView.changing && owner === signedInAccount();
+  return vaultChannelsState.open && vaultChannelsState.epoch === epoch && !!box && !box.hidden &&
+    !accountView.changing && owner === signedInAccount();
+}
+
+// A row is accepted only if every field the row prints is the shape the route
+// promises. A count that is not a count renders "NaN" and a scan time that is
+// not a time renders 1970, and both read as facts about the channel rather than
+// as a broken reply. One bad row fails the whole read instead of dropping the
+// row: a list missing a channel is a wrong answer to "which channels have
+// anything in them", and a wrong answer is worse than saying the read failed.
+function vaultChannelRows(data) {
+  if (!Array.isArray(data?.channels)) throw new Error();
+  const count = (n) => Number.isInteger(n) && n >= 0;
+  const label = (v) => v === undefined || v === null || typeof v === 'string';
+  return data.channels.map((channel) => {
+    if (!channel || typeof channel !== 'object') throw new Error();
+    if (typeof channel.peer_key !== 'string' || !channel.peer_key) throw new Error();
+    if (!count(channel.indexed_posts) || !count(channel.indexed_variants) ||
+        !count(channel.known_bytes) || !count(channel.unknown_size_variants)) throw new Error();
+    if (typeof channel.scan_completed !== 'boolean') throw new Error();
+    if (!count(channel.scanned_at)) throw new Error();
+    if (channel.scan_completed && channel.scanned_at <= 0) throw new Error();
+    if (!label(channel.title) || !label(channel.username)) throw new Error();
+    return {
+      peer_key: channel.peer_key,
+      title: channel.title || '',
+      username: channel.username || '',
+      indexed_posts: channel.indexed_posts,
+      indexed_variants: channel.indexed_variants,
+      known_bytes: channel.known_bytes,
+      unknown_size_variants: channel.unknown_size_variants,
+      scan_completed: channel.scan_completed,
+      scanned_at: channel.scanned_at,
+    };
+  });
 }
 
 function vaultChannelDate(seconds) {
@@ -20828,9 +20869,9 @@ function renderVaultChannels() {
     body.innerHTML = '';
     return;
   }
-  $('#vault-channels-sub').textContent = t('Every channel in this account and what its index holds.');
+  $('#vault-channels-sub').textContent = t('Every channel in your chat list, plus channels the Vault has already indexed.');
   if (!state.data.length) {
-    body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in this account yet.'))}</p>`;
+    body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in your chat list or the Vault index yet.'))}</p>`;
     return;
   }
   const rows = state.data.map((channel) => `<button type="button" class="vault-channel" data-peer="${esc(channel.peer_key)}">
@@ -20839,8 +20880,13 @@ function renderVaultChannels() {
       <span class="vault-channel-scan">${esc(vaultChannelScanLine(channel))}</span>
     </button>`).join('');
   body.innerHTML = `<div class="vault-channels-list">${rows}</div>`;
+  const drawn = state.epoch;
   for (const button of body.querySelectorAll('[data-peer]')) {
     button.addEventListener('click', () => {
+      // A row is a fact about the list it was drawn from. If the screen has been
+      // reopened, closed or given to another account since, the click belongs to
+      // no list and is ignored rather than opening a channel for a stale owner.
+      if (vaultChannelsState.epoch !== drawn || !vaultChannelsState.open) return;
       // One channel from the list opens the series view on that channel, which
       // is the same view the chat header opens.
       closeVaultChannels();
@@ -20851,6 +20897,7 @@ function renderVaultChannels() {
 
 async function requestVaultChannels() {
   const owner = vaultChannelsState.owner;
+  const epoch = vaultChannelsState.epoch;
   const receipt = {};
   vaultChannelsState.pending = receipt;
   vaultChannelsState.failed = false;
@@ -20858,15 +20905,14 @@ async function requestVaultChannels() {
   renderVaultChannels();
   try {
     const data = await api('/api/vault/channels');
-    if (vaultChannelsState.pending !== receipt || !vaultChannelsCurrent(owner)) return;
-    if (!Array.isArray(data?.channels)) throw new Error();
-    vaultChannelsState.data = data.channels.filter((channel) => channel && typeof channel.peer_key === 'string');
+    if (vaultChannelsState.pending !== receipt || !vaultChannelsCurrent(owner, epoch)) return;
+    vaultChannelsState.data = vaultChannelRows(data);
   } catch (_) {
-    if (vaultChannelsState.pending === receipt && vaultChannelsCurrent(owner)) vaultChannelsState.failed = true;
+    if (vaultChannelsState.pending === receipt && vaultChannelsCurrent(owner, epoch)) vaultChannelsState.failed = true;
   } finally {
     if (vaultChannelsState.pending === receipt) {
       vaultChannelsState.pending = null;
-      if (vaultChannelsCurrent(owner)) renderVaultChannels();
+      if (vaultChannelsCurrent(owner, epoch)) renderVaultChannels();
     }
   }
 }
@@ -20875,6 +20921,7 @@ async function openVaultChannels() {
   const box = $('#vault-channels');
   if (!box) return;
   vaultChannelsState.open = true;
+  vaultChannelsState.epoch += 1;
   vaultChannelsState.owner = signedInAccount();
   box.hidden = false;
   $('#vault-channels-close').focus({ preventScroll: true });
@@ -20882,6 +20929,7 @@ async function openVaultChannels() {
 }
 
 function closeVaultChannels() {
+  vaultChannelsState.epoch += 1;
   const box = $('#vault-channels');
   if (box) box.hidden = true;
   vaultChannelsState.open = false;

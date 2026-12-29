@@ -214,15 +214,26 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.ok(logs.some((line) => /dropped unreadable rows/.test(line)),
         'and the drop is logged rather than silent');
 
-      // The three malformed shapes Dot33 found, each of which used to render as
-      // a fact or take the screen down: an out-of-range scan date threw a
+      // The malformed shapes found in review, each of which used to render as a
+      // fact or take the screen down: an out-of-range scan date threw a
       // RangeError from the formatter and left a heading over an empty body with
       // no Retry; a count past the safe-integer range was drawn as a count; and
-      // a user peer was drawn in a list that claims to be channels and groups.
+      // a peer key that is not a kind and a whole decimal id was drawn in a list
+      // that claims to be channels and groups.
+      //
+      // The peer keys are the whole shape, not one example: the kind must be
+      // channel or chat, the id must be digits, and the key must end after them.
+      // A validator that only rejected a `user:` kind and an empty suffix
+      // accepted every form below.
       for (const [name, bad] of [
         ['out-of-range scan date', { ...SCANNED, peer_key: 'channel:8', scanned_at: 8640000000001 }],
         ['unsafe count', { ...SCANNED, peer_key: 'channel:7', indexed_posts: 9007199254740992 }],
         ['user peer in a channel list', { ...SCANNED, peer_key: 'user:7' }],
+        ['empty suffix', { ...SCANNED, peer_key: 'channel:' }],
+        ['channel id that is not a number', { ...SCANNED, peer_key: 'channel:not-a-number' }],
+        ['chat id that is not a number', { ...SCANNED, peer_key: 'chat:abc' }],
+        ['two ids in one key', { ...SCANNED, peer_key: 'channel:12:34' }],
+        ['trailing space after the id', { ...SCANNED, peer_key: 'channel:1 ' }],
       ]) {
         const before = await requestCount(page);
         await page.click('#vault-channels-close');

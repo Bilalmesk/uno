@@ -873,6 +873,7 @@ stop_fixture
 # Pin-step ownership across queued history and retired visits.
 start_fixture 8968 app-pins || exit 1
 run node test/ui/pin-step-ownership.js http://127.0.0.1:8968/
+run node test/ui/escape-closes-menu.js
 stop_fixture
 
 if (( group != 0 || ${#groups[@]} == 0 )); then

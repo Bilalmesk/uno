@@ -194,6 +194,14 @@ const puppeteer = require('puppeteer-core');
         await page.waitForFunction(() => !confirmingAction);
         assert.equal(posts.some(([p]) => p === '/api/delete'), false);
         await page.evaluate(() => { state.selection.delete(406); state.selection.add(405); });
+        // Keep the same account, peer, ids and load while the view loses write access.
+        await page.click('[data-sel="delete-me"]');
+        await page.evaluate(() => { state.topicPeer = state.active; state.topic = 42; });
+        await page.click('#action-confirm-approve');
+        await page.waitForFunction(() => !confirmingAction);
+        assert.equal(await page.evaluate(() => state.selection.has(405)), true);
+        assert.equal(posts.some(([p]) => p === '/api/delete'), false, 'a read-only topic cannot be modified');
+        await page.evaluate(() => { state.topic = 0; state.topicPeer = null; });
         await page.click('[data-sel="delete-me"]');
         await page.click('#action-confirm-approve');
         await page.waitForSelector(bar, { hidden: true });

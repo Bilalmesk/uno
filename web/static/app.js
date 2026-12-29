@@ -12286,7 +12286,7 @@ async function deleteMessage(msgID, forEveryone = true) {
   const outgoing = target.out === true;
   const eligible = () => {
     const live = state.messages.find(m => m.msg_id === msgID);
-    return current() && selectableMessage(live) && (live.out === true) === outgoing &&
+    return current() && !topicReadOnly() && selectableMessage(live) && (live.out === true) === outgoing &&
       (outgoing || !forEveryone && peerOf(peer)?.kind !== 'channel') && !deletingMessages.has(key);
   };
   if (!eligible() || !await confirmAction(label, question) || !eligible()) return;
@@ -24501,7 +24501,7 @@ function bindApp() {
       .replace('{count}', new Intl.NumberFormat(dateLocale()).format(ids.length));
     const label = everyone ? 'Delete for everyone' : 'Delete for me';
     const keys = ids.map(id => scope + '|' + peer + '|' + id);
-    const eligible = () => current() && selectionBusy !== selection && selection.size === ids.length &&
+    const eligible = () => current() && !topicReadOnly() && selectionBusy !== selection && selection.size === ids.length &&
       ids.every(id => selection.has(id)) && !keys.some(key => deletingMessages.has(key)) &&
       state.messages.filter(m => selection.has(m.msg_id) && selectableMessage(m)).length === ids.length;
     if (!eligible() || !await confirmAction(label, question) || !eligible()) return;

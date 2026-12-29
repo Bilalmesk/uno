@@ -1806,7 +1806,12 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
   overflow: auto;
   overflow-wrap: anywhere;
 }
-#action-confirm::backdrop { background: rgb(0 0 0 / 48%); }
+#action-confirm:modal { overscroll-behavior: contain; }
+#action-confirm::backdrop {
+  background: rgb(0 0 0 / 48%);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
 .action-confirm-heading { display: flex; align-items: center; gap: 12px; }
 .action-confirm-heading svg {
   flex: none;

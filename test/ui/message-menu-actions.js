@@ -141,6 +141,14 @@ const puppeteer = require('puppeteer-core');
     assert.match(dialogText, /Delete this message for you only\?/, `the delete confirms first: ${dialogText}`);
     assert.ok(!posts.includes('/api/delete'), 'dismissing the confirmation does not delete');
 
+    // 8. The chat can become read-only while the confirmation is still open.
+    await activateMenuAction(null, { ...base, text: 'keep me' }, 'delete_me');
+    await page.evaluate(() => { state.topicPeer = state.active; state.topic = 42; });
+    await page.click('#action-confirm-approve');
+    await page.waitForFunction(() => !confirmingAction);
+    await page.evaluate(() => { state.topicPeer = null; state.topic = 0; });
+    assert.ok(!posts.includes('/api/delete'), 'a read-only topic cannot be modified');
+
     // 9. A message that is still a stand-in cannot be deleted for everyone: the
     //    server refuses, and the interface must not claim it went. The bubble
     //    stays and the refusal is what the reader is told.

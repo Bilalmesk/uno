@@ -1,0 +1,22 @@
+name: Dot33 exact renewed-scroll gate regression
+on:
+  push:
+    branches: ['dot33/proof-inline-preview-quiet-890-20261229']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          test "$(git rev-parse HEAD^)" = "0fbafce5a735af7933eee00777d9521296627172"
+          git diff --exit-code HEAD^ HEAD -- web/static/app.js
+          node --test test/ui/inline-preview-quiet-dot33.test.js

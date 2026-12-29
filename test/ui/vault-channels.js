@@ -157,6 +157,8 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await page.waitForFunction(() => document.querySelector('#vault').hidden);
       assert.equal(await page.$eval('#vault-channels', (node) => node.hidden), true,
         'opening another chat retires the channel list with the series view');
+      assert.deepEqual(await rows(page), [],
+        'and the previous account\'s rows are gone from the document, not merely hidden');
 
       // A reply held across a close belongs to no screen: it paints nothing, and
       // the read that replaced it is the only one that draws.
@@ -203,17 +205,77 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.deepEqual((await rows(page)).map((row) => row.peer), ['channel:1'],
         'the readable row is drawn and the unreadable one is not');
 
+      // The three malformed shapes Dot33 found, each of which used to render as
+      // a fact or take the screen down: an out-of-range scan date threw a
+      // RangeError from the formatter and left a heading over an empty body with
+      // no Retry; a count past the safe-integer range was drawn as a count; and
+      // a user peer was drawn in a list that claims to be channels and groups.
+      for (const [name, bad] of [
+        ['out-of-range scan date', { ...SCANNED, peer_key: 'channel:8', scanned_at: 8640000000001 }],
+        ['unsafe count', { ...SCANNED, peer_key: 'channel:7', indexed_posts: 9007199254740992 }],
+        ['user peer in a channel list', { ...SCANNED, peer_key: 'user:7' }],
+      ]) {
+        const before = await requestCount(page);
+        await page.click('#vault-channels-close');
+        await page.click('#vault-channels-open');
+        await waitRequest(page, before + 1);
+        await finish(page, before, { channels: [SCANNED, bad] });
+        await waitText(page, '#vault-channels-sub', 'Every channel in your chat list, plus channels the Vault has already indexed.');
+        assert.deepEqual((await rows(page)).map((row) => row.peer), ['channel:1'],
+          `${name}: the readable row is drawn and the malformed one is not`);
+        const shown = await page.$eval('#vault-channels-body', (node) => node.textContent);
+        assert.doesNotMatch(shown, /NaN|1970|Invalid Date/, `${name}: nothing is formatted from it`);
+      }
+
       // A reply where nothing at all can be read is the case worth telling him
       // about, and a finished scan dated zero is one of the shapes that gets
       // there: it is refused rather than printed as 1970.
+      const beforeZero = await requestCount(page);
       await page.click('#vault-channels-close');
       await page.click('#vault-channels-open');
-      await waitRequest(page, 5);
-      await finish(page, 4, { channels: [{ ...SCANNED, scan_completed: true, scanned_at: 0 }] });
+      await waitRequest(page, beforeZero + 1);
+      await finish(page, beforeZero, { channels: [{ ...SCANNED, scan_completed: true, scanned_at: 0 }] });
       await page.waitForSelector('#vault-channels-retry', { visible: true });
       assert.equal(await text(page, '#vault-channels-sub'), 'The channel list is not available right now.');
       const zeroed = await page.$eval('#vault-channels-body', (node) => node.textContent);
       assert.doesNotMatch(zeroed, /1970/, 'a finished scan dated zero is never printed');
+    });
+
+    // ---- English: a core failure takes the overlay with it
+    await usePage(browser, 'en', async (page) => {
+      await openList(page);
+      await waitRequest(page, 1);
+      await finish(page, 0, { channels: [SCANNED, PARTIAL] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 2);
+      // The overlay lives outside #app, so hiding the app does not hide it: the
+      // boot-failure path has to retire it, or the previous account's channel
+      // list sits over the boot error.
+      await page.evaluate(() => bootFailed(new Error('the core stopped')));
+      assert.equal(await page.$eval('#vault-channels', (node) => node.hidden), true,
+        'a core failure retires the channel list');
+      assert.deepEqual(await rows(page), [],
+        'and takes the account\'s rows out of the document with it');
+      assert.equal(await page.$eval('#app', (node) => node.hidden), true, 'and the app is hidden');
+      assert.equal(await page.$eval('#boot', (node) => node.hidden), false, 'and the boot error shows');
+    });
+
+    // ---- English: a render that throws still leaves a way out
+    await usePage(browser, 'en', async (page) => {
+      await openList(page);
+      await waitRequest(page, 1);
+      // A row that passes validation and then throws while being drawn: the
+      // formatter is the real one this happened to, so this proves the guard
+      // around the paint rather than around the filter.
+      await page.evaluate(() => {
+        // The formatter is what really threw when the scan time was out of range,
+        // so this makes the same function throw rather than inventing a fault.
+        window.vaultChannelDate = () => { throw new RangeError('Invalid time value'); };
+      });
+      await finish(page, 0, { channels: [SCANNED] });
+      await page.waitForSelector('#vault-channels-retry', { visible: true });
+      assert.equal(await text(page, '#vault-channels-sub'), 'The channel list is not available right now.',
+        'a render that throws lands on the state that has a way out');
+      assert.deepEqual(await rows(page), [], 'and draws nothing from the row it could not paint');
     });
 
     // ---- English: offline is a state, not a failure of ours

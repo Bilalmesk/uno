@@ -131,7 +131,45 @@ async function openCaptionMenu(page, id) {
     for (const rect of el.getClientRects()) {
       const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
       const hit = document.elementFromPoint(x, y);
-      if (hit === el || el.contains(hit)) return { x, y };
+      if (hit !== el && !el.contains(hit)) continue;
+      // Proof-only observer, fixture data: capture actual trusted dispatch, not
+      // a hit test performed two seconds after failure. No product calls.
+      const trace = [], row = el.closest('.msg'), list = document.getElementById('messages');
+      const menu = document.getElementById('message-menu');
+      const snapshot = (kind, target, extra={}) => ({
+        kind, ms: Math.round(performance.now()), targetTag: target?.tagName || null,
+        targetClass: typeof target?.className === 'string' ? target.className : null,
+        sameBody: target === el || !!(target && el.contains(target)),
+        sameRow: !!(target?.closest && target.closest('.msg') === row),
+        originalRowConnected: row.isConnected, originalBodyConnected: el.isConnected,
+        rowTop: Math.round(row.getBoundingClientRect().top),
+        bodyTop: Math.round(el.getBoundingClientRect().top),
+        scrollTop: Math.round(list.scrollTop), selectionCollapsed: window.getSelection()?.isCollapsed,
+        menuHidden: menu.hidden, actionCount: menu.querySelectorAll('[data-message-menu-action]').length,
+        ...extra,
+      });
+      trace.push(snapshot('sample', hit, {x:Math.round(x),y:Math.round(y)}));
+      const listener = e => trace.push(snapshot(e.type, e.target, {
+        trusted:e.isTrusted, x:e.clientX, y:e.clientY, button:e.button, defaultPrevented:e.defaultPrevented,
+      }));
+      const types=['pointerdown','mousedown','contextmenu','mouseup','pointerup'];
+      for(const type of types) document.addEventListener(type,listener,true);
+      const menuObserver = new MutationObserver(records=>{
+        for(const record of records) if(trace.length<80) trace.push(snapshot('menu-mutation',record.target,{
+          mutation:record.type,attribute:record.attributeName,oldHidden:record.attributeName==='hidden'?record.oldValue:null,
+        }));
+      });
+      menuObserver.observe(menu,{attributes:true,attributeOldValue:true,attributeFilter:['hidden'],childList:true,subtree:true});
+      const scrollListener = ()=>{if(trace.length<80)trace.push(snapshot('scroll',document.elementFromPoint(x,y)));};
+      list.addEventListener('scroll',scrollListener,{passive:true});
+      window.__dot33CaptionFinish = () => {
+        for(const type of types) document.removeEventListener(type,listener,true);
+        list.removeEventListener('scroll',scrollListener);
+        menuObserver.disconnect();
+        trace.push(snapshot('final',document.elementFromPoint(x,y)));
+        return trace;
+      };
+      return {x,y};
     }
     return null;
   });
@@ -546,8 +584,11 @@ async function open(browser, port, lang) {
             await targetPage.$eval('#message-menu', el => el.hidden) && state.asked.length === beforePhoto);
           await targetPage.keyboard.press('Escape');
           const caption = await openCaptionMenu(targetPage, 601);
-          check(locale + ' actual caption pointer opens Translate', caption &&
-            (await menuActions(targetPage)).includes('translate'));
+          const actualActions = caption ? await menuActions(targetPage) : [];
+          check(locale + ' actual caption pointer opens Translate', caption && actualActions.includes('translate'));
+          const trace = await targetPage.evaluate(() => window.__dot33CaptionFinish?.());
+          console.log('CAPTIONACTION ' + JSON.stringify({locale, caption, actualActions, trace}));
+
           await targetPage.keyboard.press('Escape');
           check(locale + ' actual row keyboard opens photo caption menu', await openRowMenuByKeyboard(targetPage, 601));
         } else {

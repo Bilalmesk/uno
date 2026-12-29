@@ -58,7 +58,9 @@ A list of refs to delete is a snapshot, and a snapshot ages. Before any bulk irr
 
 Anything under another person's or another agent's prefix needs their explicit go-ahead for that batch, not a general instruction to clean up. "Delete the done and useless ones" is the scope of a cleanup; it is not consent to decide which of someone else's branches are done.
 
-This is written down because it happened. A sweep of 542 merged branches was computed at 08:41 and run at 09:24 without re-reading the thread it concerned. Two holds had been posted in between, and 101 branches under those two prefixes went with the sweep - all of them merged, none of them lost work, and still not ours to delete.
+This is written down because it happened. A sweep of 542 branches was computed at 08:41 and run at 09:24 without re-reading the thread it concerned. Two holds had been posted in between, and 101 branches under those two prefixes went with the sweep - every one of their recorded old tips was reachable from `main`, none of them lost work, and still not ours to delete.
+
+**Record the refs before you delete them.** A deletion list without the tips it deletes cannot be undone exactly. Before an authorized batch, write down each ref name and its current full tip SHA, and make sure each of those objects survives the deletion - prove the tip is reachable from protected `main`, or keep a separate retained archive you have verified. Immediately before each deletion, re-read the actual refs, the open pull requests, the claims and the holds, and skip any ref that changed or that you cannot verify. A list is only as good as the moment it was measured.
 
 ### Restoring a branch that was deleted
 
@@ -68,12 +70,20 @@ Two different facts decide whether a deleted branch can come back exactly, and t
 
 **The pull request's own record** is the other fact, and it is the one that is easy to overstate. `headRefOid` is an exact record of that pull request's head - not proof that the branch tip was that sha when the branch was deleted. A branch can be moved after its pull request recorded a head, so a restore can land on a real commit that is not the one that was lost. A merged pull request is the best candidate for a restore; it is not the tip itself. Nor does the merge disposition settle reachability: a closed-unmerged pull request can still leave a tip that is an ancestor of `main`.
 
-So take the recorded head as the best candidate and treat it as a candidate:
+Restore from the strongest record you have, in this order.
 
-    gh pr list --state all --head <branch> --json headRefOid,state,number
-    gh api -X POST repos/<owner>/<repo>/git/refs -f ref=refs/heads/<branch> -f sha=<headRefOid>
+1. **The tip you recorded before deleting** is the only exact source, so use it:
 
-Check the recreated ref against the sha you recorded, and say plainly where the only record is a pull request field: that is an approximation of the tip, not the tip. The same applies when the only candidate comes from a closed-unmerged pull request - name it as that rather than describing it as a merge.
+       git update-ref refs/heads/<branch> <recorded-tip>
+       git rev-parse refs/heads/<branch>          # must be the recorded tip
+
+2. **Check the ref does not already exist first.** Never overwrite a ref that is present or that has moved since the deletion: recreate only a ref that is absent, and verify its full SHA afterwards.
+
+3. **A pull request's head is a fallback, not the procedure.** It is the best candidate when no pre-delete record exists:
+
+       gh pr list --state all --head <branch> --json headRefOid,state,number
+
+   Recreate at that sha only when the original tip record is missing, and label the result approximate - a recorded pull request head is a fact about that pull request, not proof of the branch's tip at deletion time. The same applies when the only candidate comes from a closed-unmerged pull request: name it as that rather than describing it as a merge.
 
 ## Troubleshooting the Windows close probe
 

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -21,12 +21,21 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
-          test "$(git rev-parse HEAD^)" = "0a4725560892018af632238931edef9d447e5fb8"
+          test "$(git rev-parse HEAD^^)" = "0a4725560892018af632238931edef9d447e5fb8"
           node --check web/static/app.js
           google-chrome --version
           node test/ui/menu-rebuild.js
           node test/ui/message-actions-keyboard.js
-          node test/ui/message-context-menu.js
+          python3 test/ui/stub.py 8907 app > /tmp/pointer-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true' EXIT
+          for n in $(seq 1 50); do
+            curl -fsS http://127.0.0.1:8907/api/state >/dev/null && break
+            sleep .2
+          done
+          node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
+          kill "$stub" 2>/dev/null || true
+          trap - EXIT
           node test/ui/translate.js
           git show 3f8aeb28eb3aa4997ee457422745a40afa1d732f:web/static/app.js > web/static/app.js
           set +e

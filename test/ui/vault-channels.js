@@ -194,6 +194,8 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       // disagree about, which is ours and not something he did: the row is not
       // drawn, the rest of the list stays usable, and no message reaches him. A
       // row drawn from it would say "Invalid Date" or print 1970.
+      const logs = [];
+      page.on('console', (message) => logs.push(message.text()));
       await finish(page, 3, { channels: [SCANNED, { ...SCANNED, peer_key: 'channel:9', scanned_at: 'yesterday' }] });
       // Wait for the reply to have been applied - the subtitle only appears once
       // the list exists - rather than for the row count this test expects: a
@@ -204,6 +206,13 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.doesNotMatch(broken, /NaN|1970|Invalid Date/, 'a malformed row is not formatted');
       assert.deepEqual((await rows(page)).map((row) => row.peer), ['channel:1'],
         'the readable row is drawn and the unreadable one is not');
+      // The decision, asserted in the positive direction: no completeness
+      // message reaches him, and the drop is logged so it stays diagnosable.
+      const panel = await page.$eval('#vault-channels', (node) => node.textContent);
+      assert.doesNotMatch(panel, /could not|not read|partial|some rows|unreadable/i,
+        'a dropped row never becomes a message in the panel');
+      assert.ok(logs.some((line) => /dropped unreadable rows/.test(line)),
+        'and the drop is logged rather than silent');
 
       // The three malformed shapes Dot33 found, each of which used to render as
       // a fact or take the screen down: an out-of-range scan date threw a

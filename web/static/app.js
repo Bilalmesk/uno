@@ -19637,6 +19637,11 @@ async function renderEffectList() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
+  // Recorded before it is applied, so the replay carries the same fact the page
+  // acted on rather than a later guess at it.
+  if (resyncJournal && resyncJournal.peer === state.active && RESYNC_JOURNAL_NAMES.has(name)) {
+    resyncJournal.entries.push({ name, payload });
+  }
   switch (name) {
     case 'outgoing_call':
       callPhase(payload);
@@ -20051,6 +20056,16 @@ const RESYNC_BANNER_AFTER_MS = 4000;
 const RESYNC_COOLDOWN_MS = 2000;
 const resyncState = { suspect: false, downSince: 0, running: false, cooldownUntil: 0, timer: 0, said: '', generation: 0 };
 
+// What the stream delivered while a window read was in flight. The merge adopts
+// the reply as if nothing happened in between, so an event that landed after the
+// read left is overwritten by a reply that predates it: a row the reader watched
+// disappear comes back. The journal is replayed after the merge, which makes the
+// newer fact win - the same shape fetchDialogSnapshot already uses for the list.
+// Only events that can change the open window are recorded; anything else is
+// applied as it arrives and does not need replaying.
+const RESYNC_JOURNAL_NAMES = new Set(['message', 'message_gone', 'delete', 'message_views']);
+let resyncJournal = null;
+
 function syncSyncDot() {
   const dot = $('#sync-dot');
   if (!dot) return;
@@ -20271,10 +20286,17 @@ async function resyncOpenWindow(topicAtStart = null) {
   const topic = topicForPeer(key);
   if (topic > 0) params.set('topic', String(topic));
   let data;
+  const journal = { peer: key, entries: [] };
+  resyncJournal = journal;
   try {
     data = await api('/api/messages?' + params);
   } catch (err) {
     return RESYNC.Failed;
+  } finally {
+    // The read is over; anything still arriving is an ordinary event and is
+    // applied by the page as it always was. The entries already recorded are
+    // replayed below, after the merge.
+    if (resyncJournal === journal) resyncJournal = null;
   }
   if (!current()) return RESYNC.Stale;
   // The core answers 200 with the cached page and refresh_failed when the live
@@ -20318,6 +20340,9 @@ async function resyncOpenWindow(topicAtStart = null) {
   for (const message of reply) if (!known.has(message.msg_id)) next.push(message);
   next.sort((a, b) => a.msg_id - b.msg_id);
   state.messages = next;
+  // The reply is the older fact for everything in the journal: replay what
+  // arrived while it was in flight so the newer fact wins.
+  for (const entry of journal.entries) handleEvent(entry.name, entry.payload);
   const indexOf = (id, fallback) => {
     const at = next.findIndex((m) => m.msg_id === id);
     return at < 0 ? fallback : at;

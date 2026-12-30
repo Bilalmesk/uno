@@ -1,0 +1,62 @@
+name: Dot33 demo local verdict evidence
+on:
+  push:
+    branches: [dot33/proof-demo-local-verdict-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "85583d07d6a91f7ca46a0f395bcbdc90bb962078"
+          git diff --exit-code HEAD^ HEAD -- test/ui web/static docs/assets .github/workflows/build.yml
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8665 app >/tmp/demo-local-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore web/static/app.css docs/assets/demo-vault.webp' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8665/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8665/test/version
+          CI=1 timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+          printf '\n#vault-channels-open { display: none !important; }\n' >> web/static/app.css
+          set +e
+          env -u CI timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/local-hidden.log 2>&1
+          localrc=$?
+          CI=1 timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/ci-hidden.log 2>&1
+          circ=$?
+          set -e
+          echo "HIDDEN_REAL_CONTROL_LOCAL exit=$localrc"
+          cat /tmp/local-hidden.log
+          echo "HIDDEN_REAL_CONTROL_CI exit=$circ"
+          cat /tmp/ci-hidden.log
+          test "$localrc" -eq 0
+          grep -F 'demo-vault.webp differs from this page' /tmp/local-hidden.log
+          grep -F 'reported and not failed' /tmp/local-hidden.log
+          test "$circ" -eq 1
+          grep -F 'FAIL  docs/assets/demo-vault.webp' /tmp/ci-hidden.log
+          test "$(grep -c '^FAIL  docs/assets/demo-' /tmp/ci-hidden.log)" -eq 1
+          git restore web/static/app.css
+          rm docs/assets/demo-vault.webp
+          set +e
+          env -u CI timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/local-missing.log 2>&1
+          rc=$?
+          set -e
+          echo "MISSING_FILE_LOCAL exit=$rc"
+          cat /tmp/local-missing.log
+          test "$rc" -eq 1
+          grep -F 'FAIL  docs/assets/demo-vault.webp' /tmp/local-missing.log
+          git restore docs/assets/demo-vault.webp
+          git diff --exit-code

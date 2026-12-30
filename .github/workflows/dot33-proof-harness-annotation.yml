@@ -1,0 +1,32 @@
+name: Dot33 exact harness annotation follow-up
+on:
+  push:
+    branches: [dot33/proof-harness-annotation-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - name: Verify exact unmodified candidate helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor c7bcf686b1d6031977b414fbf90863141bbfb5cc HEAD
+          git diff --exit-code c7bcf686b1d6031977b414fbf90863141bbfb5cc HEAD -- test/ui/run-all.sh
+      - name: Seven synthetic child outcomes on exact candidate
+        run: bash test/ui/dot33-annotation-proof.sh
+      - name: Old head must still fail independent cleanup assertion
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show 4eec37725506ee3a71ce6533a198936bb92ff5e9:test/ui/run-all.sh > /tmp/old-runner.sh
+          if bash test/ui/dot33-annotation-proof.sh /tmp/old-runner.sh > /tmp/old-proof.log 2>&1; then
+            echo 'Old code unexpectedly passed'; exit 1
+          fi
+          cat /tmp/old-proof.log
+          grep -Fq 'PROOF ASSERTION FAILED: test ! -e' /tmp/old-proof.log

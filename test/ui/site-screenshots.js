@@ -394,25 +394,38 @@ const seed = 1731589200;
     assert.equal(await arabic.$eval('html', el => el.dir), 'rtl');
     const arabicShot = await capture(arabic, 90);
     assert.deepEqual(errors, []);
-    // A browser capture is not byte-stable: the same page re-rasterises a glyph
-    // slightly differently from run to run. Measured on this harness, six
-    // captures of one head: the Vault picture differed from its committed twin
-    // in 16 pixels at a maximum channel difference of 3, the Arabic in 19 at 5,
-    // the Vault again in 2,546 at 11, and the profile - the widest - in 25,085
-    // at 36. None of those is a content change.
+    // A browser capture is not byte-stable across machines, and it is byte-stable
+    // on one. Measured, in this order:
+    //
+    // Six captures of one head on a development machine differed from their
+    // committed twins by up to a maximum channel difference of 36 - the widest
+    // was the profile at 25,085 pixels. The same page on the runner and on that
+    // machine differs by 81 to 91, which is why the committed pictures are now
+    // the runner's own renders, taken from the artifact this job uploads. Two
+    // consecutive runs of this job on that commit then produced pictures
+    // byte-identical to the committed ones: all four took the equals() fast
+    // path, so the run-to-run residual in the environment that checks them is
+    // 0 pixels at a maximum of 0.
     //
     // The defect this gate exists for is different in kind: the stale Vault
     // capture that started it differs from the current one in 27,947 pixels at
     // a maximum channel difference of 235, because a button appeared.
     //
+    // Re-measured when the tolerance moved: that stale capture, planted over the
+    // committed one, reds at 1,295,989 pixels and a maximum channel difference
+    // of 248 - the page has moved on since the first measurement, and the defect
+    // is larger, not smaller.
+    //
     // So the rule is a maximum channel difference, which is what a colour or a
     // shape changing looks like, and a fraction of the picture as a second net
-    // for something that moves without changing colour. 64 sits above every
-    // re-rasterisation maximum measured (36) and far below the defect (235); 5%
-    // sits above the widest noise fraction (1.9%) and is deliberately not the
-    // rule that catches the button, which is only 2.2% of the picture - the
-    // maximum is. A byte comparison is still the fast path for identical files.
-    const MAX_CHANNEL_DIFF = 64;
+    // for something that moves without changing colour. 24 sits above the
+    // measured run-to-run residual (0) with room for a glyph edge to land
+    // differently, and fifteen times below the defect (235); 5% sits above the
+    // widest noise fraction measured on the development machine (1.9%) and is
+    // deliberately not the rule that catches the button, which is only 2.2% of
+    // the picture - the maximum is. A byte comparison is still the fast path for
+    // identical files.
+    const MAX_CHANNEL_DIFF = 24;
     const MAX_CHANGED_FRACTION = 0.05;
     const compare = async (committed, shot) => {
       if (committed.equals(shot)) return { same: true };

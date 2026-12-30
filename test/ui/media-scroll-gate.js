@@ -1,0 +1,178 @@
+// The inline-preview gate: a picture starts when the list has settled, and not
+// while the reader is holding the list or reading a menu on its row.
+//
+// Every case is written to discriminate. The same behaviour is measured on a
+// tree without the deferral (web/static/app.js from main) and the cases must
+// fail there - a case that passes both ways tests nothing. The press is a real
+// pointer, not a dispatched event, because the finding this harness was written
+// for came from a trusted pointerdown.
+//
+//   node test/ui/media-scroll-gate.js [url]
+//
+// The page is served by test/ui/stub.py in app-media mode. Media requests are
+// counted at the network, so a card that merely claims to be waiting is not
+// mistaken for one that has not asked. Each case appends its own photo rows, so
+// the picture it measures has never been asked for by anything else.
+const puppeteer = require('puppeteer-core');
+
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const url = process.argv[2] || 'http://127.0.0.1:8920/';
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1040, height: 900 });
+
+  const asked = [];
+  page.on('request', (req) => {
+    const u = req.url();
+    if (!u.includes('/api/media')) return;
+    const m = /[?&]id=(\d+)/.exec(u);
+    asked.push({ at: Date.now(), id: m ? m[1] : '' });
+  });
+  // The ids arrive as numbers and the network reports strings: compare as
+  // strings, or every case reports zero asks and passes for the wrong reason.
+  const askedFor = (mark, ids) => {
+    const wanted = ids.map(String);
+    return asked.slice(mark).filter((r) => wanted.includes(r.id)).length;
+  };
+  const mark = () => asked.length;
+
+  let nextId = 9100;
+  // A photo row that has never been on screen. `appendMessage(msg, false)` is
+  // the arrival path: the second argument means "this is an edit", and an edit
+  // to a message the list does not hold is dropped.
+  const appendPhoto = async () => {
+    const id = nextId++;
+    const ok = await page.evaluate(({ id }) => {
+      if (typeof appendMessage !== 'function' || !state.active) return false;
+      const base = state.messages[state.messages.length - 1];
+      appendMessage({ ...base, msg_id: id, ts: Math.floor(Date.now() / 1000), text: '',
+        media_kind: 'photo', media_json: JSON.stringify({ kind: 'photo', photo_id: id, w: 640, h: 480, size: 1024 }),
+        entities: '', edit_ts: 0, out: false, noforwards: 'allowed', reply_to: 0, reactions: '' }, false);
+      return !!document.querySelector('.msg[data-id="' + id + '"]');
+    }, { id });
+    return ok ? id : null;
+  };
+  const toBottom = async () => {
+    await page.evaluate(() => { const l = document.getElementById('messages'); l.scrollTop = l.scrollHeight; });
+    await sleep(700);
+  };
+  const open = async () => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
+    await page.click('#chatlist .row[data-peer="user:1"]');
+    await page.waitForSelector('#messages .msg', { visible: true });
+    await sleep(1000);
+    await toBottom();
+  };
+  const centre = async () => page.$eval('#messages', (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+
+  try {
+    // ---- 1. a held pointer starts nothing ----------------------------------
+    await open();
+    const point = await centre();
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    const heldMark = mark();
+    const heldIds = [await appendPhoto(), await appendPhoto()].filter(Boolean);
+    await sleep(700);
+    const duringHold = askedFor(heldMark, heldIds);
+    await page.mouse.up();
+    await sleep(1400);
+    const afterRelease = askedFor(heldMark, heldIds);
+    check('a held pointer starts no picture', heldIds.length === 2 && duringHold === 0,
+      heldIds.join(',') + ' - asked ' + duringHold + ' while the pointer was down');
+    check('releasing the pointer starts the picture it held', afterRelease > 0,
+      'asked ' + afterRelease + ' after release');
+
+    // ---- 2. a scroll starts nothing until it settles -----------------------
+    await open();
+    // The rows are appended while the list is at the top, so they are below the
+    // viewport: the scroll is what brings them on screen, which is the sequence
+    // a reader produces. Appending them in view and then scrolling would let the
+    // observer fire before the first scroll event and measure the wrong thing.
+    await page.evaluate(() => { document.getElementById('messages').scrollTop = 0; });
+    await sleep(700);
+    const scrollIds = [await appendPhoto(), await appendPhoto(), await appendPhoto()].filter(Boolean);
+    const scrollMark = mark();
+    // Wheel until the last appended row is actually on screen, so "it never
+    // started" cannot mean "it was never scrolled into view".
+    // A real scroll of the list, in steps, the way a wheel delivers it: each
+    // assignment produces a browser-generated scroll event, not a dispatched
+    // one, and the steps keep the list moving for longer than the quiet window.
+    let inView = false;
+    for (let i = 0; i < 14 && !inView; i++) {
+      await page.evaluate(() => { const l = document.getElementById('messages'); l.scrollTop += 260; });
+      await sleep(30);
+      inView = await page.evaluate((id) => {
+        const row = document.querySelector('.msg[data-id="' + id + '"]');
+        const list = document.getElementById('messages');
+        if (!row) return false;
+        const r = row.getBoundingClientRect(), l = list.getBoundingClientRect();
+        return r.bottom > l.top && r.top < l.bottom;
+      }, scrollIds[scrollIds.length - 1]);
+    }
+    const duringScroll = askedFor(scrollMark, scrollIds);
+    await sleep(1600);
+    const afterScroll = askedFor(scrollMark, scrollIds);
+    check('a scroll starts no picture while it is moving', scrollIds.length === 3 && duringScroll === 0,
+      scrollIds.join(',') + ' - on screen: ' + inView + ', asked ' + duringScroll + ' during the scroll');
+    check('the picture starts once the list settles', afterScroll > 0,
+      'asked ' + afterScroll + ' after the list settled');
+
+    // ---- 3. a menu on the row holds its picture ----------------------------
+    await open();
+    const menuId = await appendPhoto();
+    const menuMark = mark();
+    if (menuId) {
+      // Queue it by scrolling, then open the menu on that row before the list
+      // settles. The keyboard path opens it so the case measures the menu's hold
+      // rather than a pointer landing on a media bubble, which opens the preview
+      // menu instead.
+      await page.mouse.wheel({ deltaY: 40 });
+      await page.mouse.wheel({ deltaY: -40 });
+      await page.evaluate((id) => {
+        const row = document.querySelector('.msg[data-id="' + id + '"]');
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+      }, menuId);
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('F10');
+      await page.keyboard.up('Shift');
+      await sleep(800);
+      const menuOpen = await page.evaluate(() => !document.querySelector('#message-menu').hidden);
+      const duringMenu = askedFor(menuMark, [menuId]);
+      check('a menu on the row holds the picture under it', menuOpen && duringMenu === 0,
+        'row ' + menuId + ', menu open: ' + menuOpen + ', asked ' + duringMenu + ' while it was open');
+      await page.keyboard.press('Escape');
+      await sleep(1400);
+      const afterMenu = askedFor(menuMark, [menuId]);
+      check('closing the menu starts the picture it held', afterMenu > 0,
+        'asked ' + afterMenu + ' after the menu closed');
+    } else {
+      check('a menu on the row holds the picture under it', false, 'the photo row could not be appended');
+      check('closing the menu starts the picture it held', false, 'the photo row could not be appended');
+    }
+  } catch (err) {
+    check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
+  } finally {
+    await browser.close();
+  }
+
+  let bad = 0;
+  for (const r of results) {
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  [' + r.detail + ']' : ''}`);
+    if (!r.ok) bad++;
+  }
+  process.exit(bad ? 1 : 0);
+})();

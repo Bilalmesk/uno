@@ -1110,17 +1110,30 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Peer  string `json:"peer"`
 		MaxID int    `json:"max_id"`
+		// Topic is the root message of the forum topic the reader is in, when
+		// they are in one. A topic's read state is its own on Telegram, so a
+		// topic read goes to messages.readDiscussion and the chat's marker is
+		// left alone. General (id 1) is the chat's own history and is not a
+		// thread: it takes the ordinary read.
+		Topic int `json:"topic"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF ||
-		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 {
+		!validDialogActionPeer(req.Peer) || req.MaxID <= 0 || req.MaxID > 1<<31-1 ||
+		req.Topic < 0 || req.Topic > 1<<31-1 {
 		fail(w, http.StatusBadRequest, errors.New("Select a chat and a valid Telegram message to mark as read."))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.MarkRead(ctx, req.Peer, req.MaxID); err != nil {
+	mark := func() error {
+		if req.Topic > 1 {
+			return s.mgr.MarkReadTopic(ctx, req.Peer, req.Topic, req.MaxID)
+		}
+		return s.mgr.MarkRead(ctx, req.Peer, req.MaxID)
+	}
+	if err := mark(); err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, tg.ErrReadOffline) {
 			status = http.StatusServiceUnavailable

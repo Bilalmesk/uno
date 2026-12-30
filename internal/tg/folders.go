@@ -227,7 +227,7 @@ func (m *Manager) folderUpdateHandlers() {
 	}
 	m.dispatcher.OnReadHistoryInbox(func(_ context.Context, _ tg.Entities, update *tg.UpdateReadHistoryInbox) error {
 		if update.TopMsgID != 0 {
-			return nil
+			return m.applyTopicReadInbox(update)
 		}
 		return read(update.Peer, update.MaxID, update.StillUnreadCount)
 	})

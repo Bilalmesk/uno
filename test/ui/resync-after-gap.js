@@ -201,12 +201,14 @@ const GAP_BANNER_AFTER_MS = 4000;
     await page.setViewport({ width: 1100, height: 800 });
     page.on('pageerror', (e) => errors.push(e.message));
     await open();
-    const armed = await post('/test/fail-state', { seconds: 8 });
+    await post('/test/fail-state', { seconds: 8 });
     const probe = await page.evaluate(() => fetch('/api/state').then((r) => r.status));
-    console.log('DBG armed ' + JSON.stringify(armed) + ' probe=' + probe);
-    const killResult = await kill();
-    const downNow = await page.evaluate(() => fetch('/test/stream-state').then((r) => r.json()));
-    console.log('DBG kill ' + JSON.stringify(killResult) + ' state=' + JSON.stringify(downNow));
+    await kill();
+    // The kill has to take effect before the restore, or the fixture never closes
+    // a stream and the page never sees an error: the stub reaps its streams every
+    // 50ms, and a restore that lands first leaves `down` false throughout. Case 3
+    // waits for the dot; this case waits for the same thing, for the same reason.
+    const wentDown = await waitFor(() => dotOff(), 5000);
     const t0 = Date.now();
     await restore();
     const suspect = await waitFor(async () => (await dotOff()) && (await banner()).shown, 12000);
@@ -214,8 +216,8 @@ const GAP_BANNER_AFTER_MS = 4000;
     await sleep(2000);
     const stillSaid = await banner();
     check('a resync that cannot read the status ends suspect and says so once',
-      suspect && said.shown && stillSaid.shown && stillSaid.text === said.text,
-      `suspect: ${suspect}, first: ${JSON.stringify(said)}, after 2s: ${JSON.stringify(stillSaid)}`);
+      wentDown && probe === 503 && suspect && said.shown && stillSaid.shown && stillSaid.text === said.text,
+      `down seen: ${wentDown}, armed read: ${probe}, suspect: ${suspect}, first: ${JSON.stringify(said)}, after 2s: ${JSON.stringify(stillSaid)}`);
     await post('/test/fail-state', { seconds: 0 });
 
     const log = await page.evaluate(() => window.__resyncLog || []);

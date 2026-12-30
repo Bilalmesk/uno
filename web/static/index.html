@@ -1424,7 +1424,7 @@
   <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
     <button type="button" id="viewer-close" aria-label="Close viewer" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     <div id="viewer-stage" class="viewer-stage">
-      <img id="viewer-img" alt="" hidden />
+      <img id="viewer-img" alt="" draggable="false" hidden />
       <output id="viewer-zoom" class="viewer-zoom" hidden aria-live="polite"></output>
       <div id="viewer-feedback" class="viewer-feedback" hidden>
         <p id="viewer-status" role="status"></p>
@@ -1444,7 +1444,7 @@
   <dialog id="player" class="player-box" aria-label="Video player" hidden>
     <div id="player-stage" class="player-stage" tabindex="-1">
       <div id="player-backdrop" class="player-backdrop" aria-hidden="true"></div>
-      <img id="player-poster" alt="" hidden />
+      <img id="player-poster" alt="" draggable="false" hidden />
       <video id="player-video" playsinline preload="auto"></video>
       <div id="player-error" class="player-error" hidden>
         <p id="player-error-text" role="status"></p>
@@ -1458,7 +1458,7 @@
           <button type="button" id="player-toggle" class="player-btn" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></button>
           <button type="button" id="player-back" class="player-btn" aria-label="Back 10 seconds"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 6 5 12l6 6"/><path d="M5 12h8a6 6 0 0 1 0 12"/></svg></button>
           <button type="button" id="player-forward" class="player-btn" aria-label="Forward 10 seconds"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m13 6 6 6-6 6"/><path d="M19 12h-8a6 6 0 0 0 0 12"/></svg></button>
-          <output id="player-time" class="player-time" dir="ltr">0:00 / 0:00</output>
+          <output id="player-time" class="player-time" dir="ltr" aria-live="off">0:00 / 0:00</output>
           <span id="player-resumed" class="player-resumed" hidden>
             <span id="player-resumed-text"></span>
             <button type="button" id="player-start-over" class="player-btn player-start-over"></button>
@@ -1534,7 +1534,7 @@
       </div>
     </div>
     <div class="story-viewer-stage" id="story-viewer-stage">
-      <img id="story-viewer-img" alt="" hidden />
+      <img id="story-viewer-img" alt="" draggable="false" hidden />
       <video id="story-viewer-video" playsinline muted hidden></video>
       <div class="story-viewer-side">
         <button type="button" class="story-viewer-nav story-viewer-prev" id="story-viewer-prev" aria-label="Previous story" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>

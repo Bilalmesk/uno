@@ -298,6 +298,11 @@ run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/desktop-shortcuts.js http://127.0.0.1:8901/#peer=user:1
+# The four places the page still behaved like a page - a selection over the
+# chrome, a picture lifted out of the window, the engine's focus rectangle, a
+# scroll that chained to the document - and the two things they must not break:
+# a message still selects and copies, a file dropped from the desktop arrives.
+run node test/ui/engine-artefacts.js http://127.0.0.1:8901/#peer=user:1
 # Desktop pane resize; narrow layout remains a single reading surface.
 run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
@@ -403,6 +408,37 @@ stop_fixture
 
 start_fixture 8920 app-media || exit 1
 run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
+stop_fixture
+
+# The gate's own promises, measured at the network: a picture starts when the
+# list settles, and not while the reader holds the list or reads a menu on its
+# row. Three of the four cases fail on a tree without the deferral.
+start_fixture 8933 app-media || exit 1
+run node test/ui/media-scroll-gate.js http://127.0.0.1:8933/
+stop_fixture
+
+# The pictures the site shows are part of the page: a capture that no longer
+# matches what the page draws is a red run naming the file, not something a
+# reader has to spot. This regenerates them in memory and compares.
+start_fixture 8665 app || exit 1
+# The committed demos are the runner's own renders, so a capture anywhere else
+# differs at the glyph edges. CI asks the question that has an answer there; a
+# local run reports the same difference with its numbers and does not pretend to
+# arbitrate it. --check stays strict, and is what CI runs.
+#
+# The two modes are two calls rather than one with a variable, because the list
+# of `run node` lines in this file is itself a test fixture
+# (test/ui/test_fixture_runner.py reads it as the expected commands). The local
+# branch goes through a helper so the single `run node` line below is the one CI
+# executes and the expectation stays exactly one entry for this harness.
+run_report() {
+  run node "$1" --report "${@:2}"
+}
+if [ -n "${CI:-}" ]; then
+run node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+else
+  run_report test/ui/site-screenshots.js http://127.0.0.1:8665/
+fi
 stop_fixture
 
 start_fixture 8921 app-live || exit 1

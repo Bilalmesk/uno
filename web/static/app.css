@@ -2427,6 +2427,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   padding: 4px;
 }
 .sticker-body button:hover { background: var(--fill-2); }
+.sticker-body button[aria-disabled="true"] { opacity: .6; cursor: progress; }
 .sticker-body img { inline-size: 100%; block-size: 100%; object-fit: contain; pointer-events: none; }
 .sticker-body .sticker-missing {
   inline-size: 100%;

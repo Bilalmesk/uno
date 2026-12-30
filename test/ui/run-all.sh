@@ -554,6 +554,13 @@ run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/selection-paint.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
+# A stream that stops and comes back: what the page missed has to arrive, and
+# what the reader was doing has to survive it. The gap is real - the fixture
+# closes its streams and changes the world while they are down.
+start_fixture 8970 || exit 1
+run node test/ui/resync-after-gap.js http://127.0.0.1:8970/#peer=user:1
+stop_fixture
+
 start_fixture 8908 || exit 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1

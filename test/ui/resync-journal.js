@@ -369,6 +369,52 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       secondHeld && secondGap && keptRow,
       `row on screen before the gap: ${hadRow}, first reply held: ${secondHeld}, second gap: ${secondGap}, still on screen after: ${keptRow}, page: ${JSON.stringify(afterSecond)}`);
 
+    // 13. The retry has to wait for the stream, not for the clock. The API answers
+    //     over HTTP while the event stream is still CONNECTING, so a retry that
+    //     runs inside the browser's own reconnect window reads, paints and clears
+    //     the suspect flag against a stream that is down - and the open that
+    //     follows then finds nothing left to do, so everything that landed
+    //     between that read and the open is never asked for. The gap here is held
+    //     past the retry deadline (RESYNC_COOLDOWN_MS, 2000ms) and three things
+    //     are required: still suspect, nothing painted, and the row that landed
+    //     after the deadline on screen once the stream is back.
+    await openChatAgain();
+    const retryPreGen = await generation();
+    await post('/test/stream-kill');
+    const retryFirstGap = await waitFor(async () => (await generation()) > retryPreGen, 5000);
+    await post('/test/window-hold');
+    await post('/test/stream-restore');
+    let retryHeld = false;
+    for (let i = 0; i < 40 && !retryHeld; i++) {
+      retryHeld = (await heldWaiting()) > 0 && (await subscribers()) > 0 &&
+        await page.evaluate(() => resyncState.running === true);
+      if (!retryHeld) { await sleep(400); await post('/test/window-hold').catch(() => {}); }
+    }
+    // The second gap, and this time the stream stays down.
+    const retryGen = await generation();
+    await post('/test/stream-kill');
+    const retrySecondGap = await waitFor(async () => (await generation()) > retryGen, 5000);
+    await post('/test/window-release');
+    await waitFor(async () => (await heldWaiting()) === 0, 5000);
+    // A row that lands while the stream is down, so a read here would paint it.
+    await post('/test/seed-window', { peer: 'user:1', ids: [4501], text: 'seeded while the stream was down' });
+    // Past the retry deadline with the stream still down: no read, no paint, no
+    // claim to be caught up.
+    await sleep(2600);
+    const retryDown = await page.evaluate(() => ({ suspect: resyncState.suspect, running: resyncState.running }));
+    const retryPainted = await rowShown(4501);
+    // A row that lands after the deadline: only the open can bring it.
+    await post('/test/seed-window', { peer: 'user:1', ids: [4502], text: 'seeded after the retry deadline' });
+    await post('/test/stream-restore');
+    const retryCame = await waitFor(() => rowShown(4502), 9000);
+    const retryCleared = await waitFor(() => page.evaluate(() => resyncState.suspect === false), 6000);
+    check('a retry while the stream is still down does not read, paint or claim to be caught up',
+      retryFirstGap && retryHeld && retrySecondGap && retryDown.suspect && !retryPainted &&
+      retryCame && retryCleared,
+      `first gap: ${retryFirstGap}, reply held: ${retryHeld}, second gap: ${retrySecondGap}, `
+      + `past the retry deadline: ${JSON.stringify(retryDown)}, row seeded while down painted: ${retryPainted}, `
+      + `row from the open: ${retryCame}, caught up after the open: ${retryCleared}`);
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

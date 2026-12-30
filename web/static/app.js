@@ -20209,11 +20209,29 @@ function setSuspect(on) {
 // that way must not leave the page waiting for an open that will never come.
 let eventRetryTimer = 0;
 
+// The stream this page is subscribed to, so the resync can ask whether the thing
+// it is catching up from is actually back. The API answers over HTTP whether or
+// not the event stream is open, so without this a retry that fires inside the
+// browser's own reconnect window reads and paints against a stream that is still
+// CONNECTING, and the open that follows has nothing left to ask for.
+let eventStream = null;
+
+function streamIsOpen() {
+  // The packaged app has no EventSource: its channel is the shell's pipe, and it
+  // never raises the error this mechanism answers, so there is nothing to wait
+  // for and nothing to consult.
+  if (useBridge()) return true;
+  // EventSource.OPEN is 1. CONNECTING (0) is the state a retry must not act in,
+  // and CLOSED (2) is the state the page's own reconnect below replaces.
+  return !!eventStream && eventStream.readyState === 1;
+}
+
 function connectEvents() {
   // In the packaged app the shell pushes events over its pipe; there is no
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
+  eventStream = src;
   for (const name of ['state', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
     src.addEventListener(name, (e) => {
       let payload = null;
@@ -20284,6 +20302,14 @@ const RESYNC = { Done: 'done', NoChat: 'nochat', Stale: 'stale', Failed: 'failed
 // whole mechanism exists to prevent.
 async function runResync() {
   if (resyncState.running) return;
+  // Both retries - the one that waits out the cooldown and the one at the end of
+  // a failed run - come through here, so this is the one place the question is
+  // asked: is the stream that dropped actually open again? While it is not, the
+  // page stays suspect and says so, and the open that eventually arrives does the
+  // catch-up. Reading here instead would clear the flag against a stream that is
+  // still down, and the open would then find nothing left to do - so everything
+  // that happened between that read and the open would never be asked for.
+  if (!streamIsOpen()) { syncSyncDot(); return; }
   if (Date.now() < resyncState.cooldownUntil) {
     // A stream that flaps reopens inside the cooldown. Dropping the resync there
     // would leave the page suspect with nothing coming to clear it, so it is

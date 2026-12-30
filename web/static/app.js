@@ -5975,9 +5975,11 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
   closeChatRowMenu();
   closeMessageMenu();
   const menu = $('#message-menu');
+  const list = $('#messages');
   messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
-    load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+    load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount(),
+    scrollTop: list ? list.scrollTop : 0, scrollLeft: list ? list.scrollLeft : 0 };
   const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
@@ -6198,6 +6200,11 @@ function bindMessageMenu() {
   history.addEventListener('scroll', () => {
     const target = messageMenuTarget;
     if (!target) return;
+    // A scroll that finished before this menu opened is delivered after it: the
+    // event lands on the next frame, so a click in between opens a menu and the
+    // scroll then closes it. Nothing moved since the menu was placed, so there
+    // is nothing to follow or to close.
+    if (history.scrollTop === target.scrollTop && history.scrollLeft === target.scrollLeft) return;
     // Tab can queue a scroll before Enter opens the menu. Follow the same
     // visible keyboard trigger, but never carry actions to a replacement row.
     const { trigger, row } = target;

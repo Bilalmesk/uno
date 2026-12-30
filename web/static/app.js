@@ -12013,7 +12013,15 @@ async function writeCopyPayload(payload, stillCurrent = () => true) {
   // flight must not write at all - the rejection is the newest fact about this
   // copy, not a licence to write the older payload.
   if (!stillCurrent()) return 'stale';
-  await navigator.clipboard.writeText(plain);
+  try {
+    await navigator.clipboard.writeText(plain);
+  } catch (_) {
+    // A refused plain write is the one failure the reader has to hear about:
+    // nothing reached the clipboard at all. It is reported as an answer rather
+    // than thrown, because a rejected promise nobody catches is a message
+    // nobody sees and an unhandled rejection in the page.
+    return 'failed';
+  }
   return stillCurrent() ? 'plain' : 'stale';
 }
 
@@ -23768,7 +23776,10 @@ async function exportWithPermission(message, action, row) {
     const wrote = await writeCopyPayload(copyPayload(message), stillCurrent);
     // Only a copy that is still this copy's clipboard says anything, and only
     // while it is still the newest one.
-    if (wrote !== 'stale' && intent === exportIntent) toast(t('Copied'));
+    if (intent === exportIntent) {
+      if (wrote === 'failed') toast(t('Could not copy'), true);
+      else if (wrote !== 'stale') toast(t('Copied'));
+    }
     return;
   }
   if (action === 'copy_image') {

@@ -54,7 +54,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     else document.addEventListener('DOMContentLoaded', watchToasts);
     window.__refuseWrite = false;
     const clip = navigator.clipboard || {};
+    window.__refuseText = false;
+    window.__unhandled = [];
+    window.addEventListener('unhandledrejection', (e) => {
+      window.__unhandled.push(String((e && e.reason && e.reason.message) || (e && e.reason) || 'rejection'));
+    });
     clip.writeText = (text) => {
+      if (window.__refuseText) return Promise.reject(new Error('clipboard refused the plain write'));
       window.__writes.push({ kind: 'writeText', types: ['text/plain'], plain: String(text), html: '' });
       return Promise.resolve();
     };
@@ -261,6 +267,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       `${writesBefore} -> ${afterLate.length} writes, stale fallbacks: ${JSON.stringify(lateFallbacks.map((w) => w.plain))}`);
     check('and it does not announce the stale copy as copied',
       copiedCalls.length === 1, `${copiedCalls.length} "Copied" announcements: ${JSON.stringify(copiedCalls)}`);
+
+    // 7b. A refused plain write is the one failure the reader has to hear
+    //     about: nothing reached the clipboard. It used to end in a rejected
+    //     promise nobody caught - no message, and an unhandled rejection in the
+    //     page - where the old one-line path said "Could not copy".
+    await putAndShow(rowFor(7109, 'a copy that will be refused', []));
+    await page.evaluate(() => { window.__refuseWrite = true; window.__refuseText = true; });
+    const callsBeforeRefusal = (await toastCalls()).length;
+    await useAction(7109, 'copy_text');
+    await sleep(700);
+    const refusalCalls = (await toastCalls()).slice(callsBeforeRefusal);
+    const unhandled = await page.evaluate(() => window.__unhandled.slice());
+    check('a refused plain write says it could not copy',
+      refusalCalls.some((t) => /could not copy/i.test(t)),
+      JSON.stringify(refusalCalls));
+    check('and it leaves no unhandled rejection behind', unhandled.length === 0, JSON.stringify(unhandled));
+    check('and it does not claim the copy happened',
+      !refusalCalls.some((t) => /^copied$/i.test(t.trim())), JSON.stringify(refusalCalls));
+    await page.evaluate(() => { window.__refuseWrite = false; window.__refuseText = false; });
 
     // 8. The same visible text with a different entity is a different message.
     //    An entity-only edit during the protection round trip used to paste the

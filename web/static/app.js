@@ -20377,6 +20377,13 @@ async function resyncOpenWindow(topicAtStart = null) {
   const known = new Set(next.map((m) => m.msg_id));
   for (const message of reply) if (!known.has(message.msg_id)) next.push(message);
   next.sort((a, b) => a.msg_id - b.msg_id);
+  // The generation is checked again here, at the last moment before the page is
+  // changed, and not only where the read returns. Everything from that check to
+  // this line is synchronous, so a second gap cannot land between them in the
+  // browser - this is an invariant rather than a fix, and no case can be made to
+  // fail without it. It is here so a future await added to the merge cannot
+  // quietly publish a reply that was already stale when it was applied.
+  if (!current()) return RESYNC.Stale;
   state.messages = next;
   // The reply is the older fact for everything in the journal: replay what
   // arrived while it was in flight so the newer fact wins.

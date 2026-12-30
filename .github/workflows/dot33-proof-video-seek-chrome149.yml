@@ -1,0 +1,78 @@
+name: Dot33 pinned Chrome 149 AX comparison
+on:
+  push:
+    branches: [dot33/proof-video-seek-chrome149-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "ecf03abecc67f714c2fa4b7a4fa89af6af9e5aad"
+          test "$(git rev-parse HEAD^^)" = "ee9381a4530f414938f0f9f29b385df77dc0ea76"
+          git diff --exit-code HEAD^ HEAD -- test/ui web/static
+          cat /etc/os-release
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          # Historical binary is for the isolated fictional localhost fixture only,
+          # not user browsing or a proposed product browser downgrade.
+          dir="$RUNNER_TEMP/chrome149"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 https://googlechromelabs.github.io/chrome-for-testing/149.0.7827.0.json > "$dir/version.json"
+          url="$(python3 - "$dir/version.json" <<'PY'
+          import json,sys
+          j=json.load(open(sys.argv[1]))
+          assert j['version']=='149.0.7827.0'
+          url=next(x['url'] for x in j['downloads']['chrome'] if x['platform']=='linux64')
+          assert url=='https://storage.googleapis.com/chrome-for-testing-public/149.0.7827.0/linux64/chrome-linux64.zip'
+          print(url)
+          PY
+          )"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 "$url" -o "$dir/chrome.zip"
+          sha256sum "$dir/chrome.zip"
+          unzip -q "$dir/chrome.zip" -d "$dir"
+          chrome="$dir/chrome-linux64/chrome"
+          "$chrome" --version | tee /tmp/chrome149-version
+          grep -F '149.0.7827.0' /tmp/chrome149-version
+          python3 test/ui/stub.py 8907 >/tmp/video149-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore web/static/app.js web/static/index.html' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8907/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8907/test/version
+          set +e
+          CHROME_PATH="$chrome" UNO_FOCUSED_VIDEO_ONLY=1 timeout 120 node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1 >/tmp/149-candidate.log 2>&1
+          cand=$?
+          set -e
+          echo "PINNED149_CANDIDATE exit=$cand"
+          cat /tmp/149-candidate.log
+          test "$cand" -eq 0
+          grep -F 'ok en Chromium slider exposes spoken value' /tmp/149-candidate.log
+          grep -F 'ok ar Chromium slider exposes spoken value' /tmp/149-candidate.log
+          test "$(grep -c '^FAIL ' /tmp/149-candidate.log || true)" -eq 0
+          git show "ee9381a4530f414938f0f9f29b385df77dc0ea76:web/static/app.js" > web/static/app.js
+          git show "ee9381a4530f414938f0f9f29b385df77dc0ea76:web/static/index.html" > web/static/index.html
+          set +e
+          CHROME_PATH="$chrome" UNO_FOCUSED_VIDEO_ONLY=1 timeout 120 node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1 >/tmp/149-baseline.log 2>&1
+          rc=$?
+          set -e
+          echo "PINNED149_MAIN_WITH_NEW_TEST exit=$rc"
+          cat /tmp/149-baseline.log
+          test "$rc" -eq 1
+          grep -F 'FAIL en Chromium slider exposes spoken value' /tmp/149-baseline.log
+          grep -F 'FAIL ar Chromium slider exposes spoken value' /tmp/149-baseline.log
+          grep -F 'accessible full video seek value' /tmp/149-baseline.log
+          git restore web/static/app.js web/static/index.html
+          git diff --exit-code

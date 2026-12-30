@@ -40,13 +40,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // measuring a page that had already captured the real one.
   await page.evaluateOnNewDocument(() => {
     window.__writes = [];
+    window.__toasts = [];
+    const watchToasts = () => {
+      new MutationObserver((records) => {
+        for (const r of records) {
+          for (const node of r.addedNodes) {
+            if (node.nodeType === 1 && /toast/i.test(node.className || '')) window.__toasts.push(node.textContent || '');
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.body) watchToasts();
+    else document.addEventListener('DOMContentLoaded', watchToasts);
     window.__refuseWrite = false;
     const clip = navigator.clipboard || {};
     clip.writeText = (text) => {
       window.__writes.push({ kind: 'writeText', types: ['text/plain'], plain: String(text), html: '' });
       return Promise.resolve();
     };
+    window.__writeCalls = 0;
+    window.__holdWrite = 0;
+    window.__releaseWrite = null;
     clip.write = async (items) => {
+      const call = ++window.__writeCalls;
+      if (window.__holdWrite === call) {
+        // Held open until the case releases it, so a rejection can be made to
+        // arrive after a newer copy has already written.
+        await new Promise((resolve, reject) => { window.__releaseWrite = reject; });
+      }
       if (window.__refuseWrite) throw new Error('clipboard refused this write');
       const item = items && items[0];
       const parts = (item && item.parts) || {};
@@ -205,6 +226,116 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await useAction(7101, 'copy_text');
     const after = (await writes()).length;
     check('one copy writes once', after === before + 1, `${before} -> ${after}`);
+
+    // 7. A rejection that arrives late must not write and must not announce.
+    //    The rich write is a promise, and it can reject after a newer copy has
+    //    already taken the clipboard or after the row it belonged to is gone.
+    //    The fallback is a second dispatch, so it has to ask the same question
+    //    the first one asked rather than run because a rejection arrived.
+    const toasts = () => page.evaluate(() => window.__toasts.slice());
+    // The page's own toast dedupes the same words within eight seconds, so the
+    // dom is not a count of announcements. This records the CALLS: a stale copy
+    // that announces itself is the defect, whether or not the reader sees a
+    // second identical box.
+    await page.evaluate(() => {
+      window.__toastCalls = [];
+      const real = window.toast;
+      window.toast = (text, bad) => { window.__toastCalls.push(String(text)); return real(text, bad); };
+    });
+    const toastCalls = () => page.evaluate(() => window.__toastCalls.slice());
+    await putAndShow(rowFor(7103, 'the first copy', []));
+    await putAndShow(rowFor(7104, 'the second copy', []));
+    const toastBefore = (await toasts()).length;
+    const writesBefore = (await writes()).length;
+    await page.evaluate(() => { window.__holdWrite = window.__writeCalls + 1; });
+    await useAction(7103, 'copy_text');            // A: its write is held
+    await useAction(7104, 'copy_text');            // B: writes and takes the clipboard
+    const afterB = await writes();
+    await page.evaluate(() => { if (window.__releaseWrite) window.__releaseWrite(new Error('refused late')); });
+    await sleep(900);
+    const afterLate = await writes();
+    const lateFallbacks = afterLate.slice(afterB.length).filter((w) => w.plain.includes('the first copy'));
+    const copiedCalls = (await toastCalls()).filter((t) => /^copied$/i.test(t.trim()));
+    check('a rejection that arrives after a newer copy does not write the stale fallback',
+      lateFallbacks.length === 0,
+      `${writesBefore} -> ${afterLate.length} writes, stale fallbacks: ${JSON.stringify(lateFallbacks.map((w) => w.plain))}`);
+    check('and it does not announce the stale copy as copied',
+      copiedCalls.length === 1, `${copiedCalls.length} "Copied" announcements: ${JSON.stringify(copiedCalls)}`);
+
+    // 8. The same visible text with a different entity is a different message.
+    //    An entity-only edit during the protection round trip used to paste the
+    //    address the row had before the edit, because the snapshot compared the
+    //    text and nothing else.
+    await putAndShow(rowFor(7105, 'the docs', [{ t: 'texturl', o: 0, l: 8, u: 'https://old.example/x' }]));
+    await page.evaluate(() => {
+      const real = window.fetch.bind(window);
+      let release = null;
+      window.__releaseProtection = () => { if (release) { const go = release; release = null; go(); } };
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/message-protection') && String((init && init.body) || '').includes('7105') && !window.__heldProt) {
+          window.__heldProt = true;
+          return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+        }
+        return real(input, init);
+      };
+    });
+    const beforeEdit = (await writes()).length;
+    const toastsBeforeEdit = (await toasts()).length;
+    const editDone = useAction(7105, 'copy_text').then(() => true);
+    await sleep(300);
+    // The same words, a different address, while the answer is still out. The
+    // row is REPLACED, which is what a live update does: the copy is holding
+    // the row it was asked about, and the page is holding a different one.
+    await page.evaluate(() => {
+      const at = state.messages.findIndex((m) => m.msg_id === 7105);
+      if (at >= 0) {
+        // The protection answer travels with the row, so the only thing that
+        // changed here is the entity: same words, same permission, new address.
+        state.messages[at] = { ...state.messages[at], noforwards: 'allowed',
+          entities: JSON.stringify([{ t: 'texturl', o: 0, l: 8, u: 'https://new.example/y' }]) };
+      }
+    });
+    await page.evaluate(() => window.__releaseProtection());
+    await editDone;
+    await sleep(700);
+    const afterEdit = (await writes()).slice(beforeEdit);
+    check('an entity-only edit during protection does not paste the previous address',
+      !afterEdit.some((w) => (w.plain || '').includes('old.example')),
+      JSON.stringify(afterEdit.map((w) => w.plain)));
+    const editToasts = (await toasts()).slice(toastsBeforeEdit);
+    check('and nothing is announced as copied when the row changed under the copy',
+      !editToasts.some((t) => /^copied$/i.test(t.trim())),
+      JSON.stringify(editToasts));
+
+    // 9. Equal-start nested spans are the case that produced crossed tags:
+    //    <b><i>ab</b> cd</i> is not html. The longer span opens first and the
+    //    inner one closes first, and the exact string is the assertion.
+    await putAndShow(rowFor(7106, 'ab cd', [
+      { t: 'bold', o: 0, l: 2 },
+      { t: 'italic', o: 0, l: 5 },
+    ]));
+    await useAction(7106, 'copy_text');
+    w = await lastWrite();
+    check('nested spans with the same start are not crossed',
+      !!w && w.html === '<i><b>ab</b> cd</i>', w ? JSON.stringify(w.html) : 'nothing was written');
+
+    await putAndShow(rowFor(7107, 'ab cd', [
+      { t: 'bold', o: 0, l: 5 },
+      { t: 'italic', o: 2, l: 3 },
+    ]));
+    await useAction(7107, 'copy_text');
+    w = await lastWrite();
+    check('nested spans with the same end are not crossed',
+      !!w && w.html === '<b>ab<i> cd</i></b>', w ? JSON.stringify(w.html) : 'nothing was written');
+
+    // 10. The quote entity the fixture sends, and a message with newlines.
+    await putAndShow(rowFor(7108, 'quoted line\nsecond line', [{ t: 'quote', o: 0, l: 23 }]));
+    await useAction(7108, 'copy_text');
+    w = await lastWrite();
+    check('a quote entity becomes a blockquote and the newline survives',
+      !!w && w.html === '<blockquote>quoted line\nsecond line</blockquote>' && w.plain === 'quoted line\nsecond line',
+      w ? JSON.stringify(w.html) : 'nothing was written');
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {

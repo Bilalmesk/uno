@@ -11875,6 +11875,9 @@ const COPY_TAGS = {
   bold: ['<b>', '</b>'], italic: ['<i>', '</i>'], underline: ['<u>', '</u>'],
   strike: ['<s>', '</s>'], code: ['<code>', '</code>'], pre: ['<pre>', '</pre>'],
   blockquote: ['<blockquote>', '</blockquote>'],
+  // The core sends `quote`, not `blockquote`; the bubble draws it as a block,
+  // so the paste does too.
+  quote: ['<blockquote>', '</blockquote>'],
 };
 
 function copyEntities(m) {
@@ -11923,36 +11926,53 @@ function copyPlainText(m) {
 
 function copyHTMLText(m) {
   const { text, ents } = copyEntities(m);
-  const marks = new Map();
-  const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
-  // Each mark remembers where it opened, so spans close in the order they
-  // opened, innermost first - otherwise a bold link emits </b></a>.
-  const open = (i, tag) => at(i).open.push({ at: i, tag });
-  const close = (i, tag, openedAt) => at(i).close.push({ at: openedAt, tag });
+  // The spans in the order the bubble opens them: an earlier start first, and
+  // at the same start the longer one outside, which is renderText's own rule.
+  // Equal starts are the case that produced crossed tags - <b><i>ab</b> cd</i>
+  // is not html - so the nesting is built with a stack rather than by emitting
+  // every open and every close at one offset and hoping the order agrees.
+  const spans = [];
   for (const e of ents) {
     if (e.t === 'spoiler') continue;
     const href = copyAddress(e, text);
+    let pair = null;
     if (href) {
       const safe = safeHref(href);
       if (!safe) continue;
-      open(e.o, `<a href="${esc(safe)}">`);
-      close(e.o + e.l, '</a>', e.o);
-      continue;
+      pair = [`<a href="${esc(safe)}">`, '</a>'];
+    } else {
+      pair = COPY_TAGS[e.t] || null;
     }
-    const tag = COPY_TAGS[e.t];
-    if (tag) { open(e.o, tag[0]); close(e.o + e.l, tag[1], e.o); }
+    if (!pair) continue;
+    spans.push({ start: e.o, end: e.o + e.l, open: pair[0], close: pair[1], seq: spans.length });
   }
-  const points = Array.from(marks.keys()).sort((a, b) => a - b);
+  spans.sort((a, b) => a.start - b.start || b.end - a.end || a.seq - b.seq);
+  const points = Array.from(new Set(spans.flatMap((s) => [s.start, s.end]))).sort((a, b) => a - b);
+  const byStart = new Map();
+  for (const sp of spans) {
+    if (!byStart.has(sp.start)) byStart.set(sp.start, []);
+    byStart.get(sp.start).push(sp);
+  }
+  const stack = [];
   let out = '';
   let cursor = 0;
   for (const p of points) {
     if (p > cursor) out += esc(text.slice(cursor, p));
-    const mk = marks.get(p);
-    out += mk.close.sort((a, b) => b.at - a.at).map((m) => m.tag).join('')
-      + mk.open.sort((a, b) => a.at - b.at).map((m) => m.tag).join('');
+    // Innermost first: the top of the stack is the span that opened last, so a
+    // span that ends here closes before the one that contains it.
+    while (stack.length && stack[stack.length - 1].end === p) out += stack.pop().close;
+    // A span ending here that is not on top means the input crosses itself.
+    // It is closed where it sits rather than left open past its end: the paste
+    // is a fragment, and a fragment with a span hanging past its own end is
+    // repaired by whoever parses it, differently from what the bubble draws.
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].end === p) out += stack.splice(i, 1)[0].close;
+    }
+    for (const sp of (byStart.get(p) || [])) { out += sp.open; stack.push(sp); }
     cursor = p;
   }
-  if (cursor < text.length) out += esc(text.slice(cursor, text.length));
+  while (stack.length) out += stack.pop().close;
+  if (cursor < text.length) out += esc(text.slice(cursor));
   // Block-level spans are closed around the whole message by the tags above, so
   // the payload is one fragment and never a document.
   return out;
@@ -11964,7 +11984,7 @@ function copyPayload(m) {
 
 // Write both flavours when the browser takes them, plain when it refuses
 // text/html: a refusal must degrade the paste, not lose it.
-async function writeCopyPayload(payload) {
+async function writeCopyPayload(payload, stillCurrent = () => true) {
   const plain = payload.plain || '';
   const html = payload.html || '';
   if (html && typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
@@ -11973,14 +11993,22 @@ async function writeCopyPayload(payload) {
         'text/plain': new Blob([plain], { type: 'text/plain' }),
         'text/html': new Blob([html], { type: 'text/html' }),
       })]);
-      return 'html';
+      // A write the clipboard already took cannot be taken back; what is asked
+      // here is whether it is still this copy's clipboard. If a newer copy owns
+      // it, this one says nothing rather than claiming the newer result.
+      return stillCurrent() ? 'html' : 'stale';
     } catch (_) {
       // The address is already in the plain flavour, so the fallback keeps the
       // destination the html flavour would have carried.
     }
   }
+  // The fallback is a SECOND dispatch, and it runs after an await. A copy that
+  // a newer one overtook, or whose row retired, while the first write was in
+  // flight must not write at all - the rejection is the newest fact about this
+  // copy, not a licence to write the older payload.
+  if (!stillCurrent()) return 'stale';
   await navigator.clipboard.writeText(plain);
-  return 'plain';
+  return stillCurrent() ? 'plain' : 'stale';
 }
 
 function renderText(m) {
@@ -23667,13 +23695,17 @@ async function selectionExportVerdict(peer, rows) {
 // not only "is this the same message": identity is not permission. A message
 // that became protected, or was removed, or turned one-time, while the bytes
 // were in flight must not be written, and the revision alone would never say so.
-function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision }) {
+function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision, text, entities }) {
   return () => {
     if (intent !== exportIntent || accountView.changing) return false;
     if (scope !== chatMenuScope() || load !== state.chatLoad || peer !== state.active) return false;
     const row = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
     if (!row || row.deleted || row.ttl || row.media_kind !== message.media_kind) return false;
     if (String(row.photo_revision || '') !== revision) return false;
+    // The content, not only the row's identity: an edit that changes where a
+    // link points keeps the words and changes the payload.
+    if (text !== undefined && (row.text || '') !== text) return false;
+    if (entities !== undefined && String(row.entities || '') !== entities) return false;
     // The answer that opened this export has to still be the answer: allowed,
     // and the row still allowed rather than protected or unknown.
     return verdictState === 'allowed' && row.noforwards === 'allowed';
@@ -23696,6 +23728,10 @@ async function exportWithPermission(message, action, row) {
   const scope = chatMenuScope(), load = state.chatLoad;
   const revision = String(message.photo_revision || '');
   const text = message.text || '';
+  // The entities are part of the content: a message edited to point at another
+  // address keeps the same words, so comparing the text alone would paste the
+  // address the row had before the edit.
+  const entities = String(message.entities || '');
   const verdict = await messageProtection(message);
   // A newer export owns the clipboard now, so this one says nothing at all -
   // neither a write nor a late "Copied" over the newer result.
@@ -23706,7 +23742,8 @@ async function exportWithPermission(message, action, row) {
   const now = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
   const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
     load !== state.chatLoad || now.media_kind !== message.media_kind ||
-    String(now.photo_revision || '') !== revision || (now.text || '') !== text || now.noforwards !== verdict.state;
+    String(now.photo_revision || '') !== revision || (now.text || '') !== text ||
+    String(now.entities || '') !== entities || now.noforwards !== verdict.state;
   if (moved) {
     toast(t('Could not confirm the result. Check the chat before trying again.'), true);
     return;
@@ -23719,7 +23756,13 @@ async function exportWithPermission(message, action, row) {
   if (action === 'copy_text') {
     // The address lives in the entity, not the text, so the payload is built
     // from both. A copy of a link message used to paste the label alone.
-    writeCopyPayload(copyPayload(message)).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    const stillCurrent = exportStillCurrent({
+      message, state: verdict.state, intent, scope, load, peer, revision, text, entities,
+    });
+    const wrote = await writeCopyPayload(copyPayload(message), stillCurrent);
+    // Only a copy that is still this copy's clipboard says anything, and only
+    // while it is still the newest one.
+    if (wrote !== 'stale' && intent === exportIntent) toast(t('Copied'));
     return;
   }
   if (action === 'copy_image') {

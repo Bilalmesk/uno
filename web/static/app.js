@@ -856,7 +856,7 @@ const AR = {
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
   // reused rather than re-invented here.
-  'Message details': 'تفاصيل الرسالة', 'Original post': 'المنشور الأصلي',
+  'Message details': 'تفاصيل الرسالة', 'Message ID': 'معرّف الرسالة', 'Original post': 'المنشور الأصلي',
   'Forwards': 'إعادة التوجيه', 'Name': 'الاسم', 'Size': 'الحجم', 'Type': 'النوع',
   'Resolution': 'الأبعاد', 'Duration': 'المدة', 'Data centre': 'مركز البيانات',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
@@ -868,6 +868,8 @@ const AR = {
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
   'Seek in the video': 'التقدّم داخل الفيديو',
+  '{elapsed} of {duration}': '{elapsed} من {duration}',
+  'Video duration unknown': 'مدة الفيديو غير معروفة',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   // The sentences this branch took out of the wait ("Preparing video…",
@@ -1468,12 +1470,15 @@ const toastSeen = new Map();
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
 
-// A link dragged out of the window is a browser gesture: it hands the address
-// to the desktop and leaves a ghost of the row behind. The window is an app, so
-// a link only ever opens the way the app opens one - a click that the app
-// answers itself.
+// A link or a picture dragged out of the window is a browser gesture: it hands
+// the address or the file to the desktop and leaves a ghost of the element
+// behind. The window is an app, so a link only ever opens the way the app opens
+// one - a click that the app answers itself - and a picture stays where it is.
+// The page marks the pictures it draws as not draggable; this catches whatever
+// is drawn without that mark, so the gesture is shut for the whole window
+// rather than for the elements somebody remembered.
 document.addEventListener('dragstart', (event) => {
-  const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  const target = event.target instanceof Element ? event.target.closest('a[href], img') : null;
   if (target) event.preventDefault();
 }, true);
 
@@ -1792,7 +1797,14 @@ function mediaSrc(path, retry = false, startAllowed = null, scope = '', animatio
   return entry.promise;
 }
 
-async function showInlineImage(card, retry = false) {
+async function showInlineImage(card, retry = false, owner = null) {
+  // The owner is the card's own, from its markup, unless a caller that already
+  // holds one passes it. There is no default from the session: a card with no
+  // owner cannot start a load, and a caller that does not hold one cannot give
+  // it one.
+  const bound = owner || inlinePreviewOwnerOf(card);
+  if (!bound) return;
+  const ownerStill = () => bound.account === signedInAccount() && bound.scope === chatMenuScope();
   if (card.dataset.state === 'loading') return;
   if (card.classList.contains('missing') && !retry) {
     // Nothing to ask for yet: the message says the file is gone, so a request
@@ -1812,9 +1824,9 @@ async function showInlineImage(card, retry = false) {
   const generation = inlineAnimationGeneration;
   const animationCurrent = () => card.isConnected && video?.isConnected &&
     !card.dataset.animationRetired && scope && account && scope === chatMenuScope() &&
-    account === signedInAccount() && generation === inlineAnimationGeneration;
+    account === signedInAccount() && generation === inlineAnimationGeneration && ownerStill();
   const current = () => video ? animationCurrent() : card.isConnected && (!photo ||
-    (scope && !accountView.changing && scope === chatMenuScope()));
+    (scope && !accountView.changing && scope === chatMenuScope())) && ownerStill();
   if (!current() || (video && accountView.changing)) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
@@ -1825,7 +1837,16 @@ async function showInlineImage(card, retry = false) {
   const media = video || image;
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
   const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
-  if (!current()) return;
+  if (!current() || !ownerStill()) return;
+  if (inlinePreviewMenuHolds(card)) {
+    // A menu is open on this row. Landing the picture now would replace the row
+    // under the menu and take it away, so the card goes back to the queue and
+    // the menu's own close starts it again.
+    delete card.dataset.state;
+    if (status) status.textContent = '';
+    inlinePreviewQueue.set(card, inlinePreviewOwner());
+    return;
+  }
   if (!src || (video && accountView.changing)) {
     if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
@@ -1930,12 +1951,203 @@ function animControls(card, video) {
   bar.hidden = false;
 }
 
+// A picture is decoded when the list has stopped moving, not while it is being
+// scrolled past: a row the reader is throwing past is not one they are looking
+// at, and decoding it inside the scroll's own frames is what a fast scroll
+// through a photo-heavy chat feels as a hitch. The blur stands in until the list
+// settles, which is the same thing every other client shows.
+//
+// Three rules keep that from costing the reader anything they did reach for:
+//   - the queue belongs to one scroll, so every scroll event bumps a generation
+//     and cancels the frame that was draining the last one; a stale frame cannot
+//     start anything;
+//   - a card's owner (account and chat scope) is recorded when it is admitted,
+//     and a card whose owner has retired is dropped rather than started, so a
+//     picture cannot be fetched for a chat or an account that is gone;
+//   - the drain never runs during a pointer gesture and never while a menu is
+//     open, because a load landing under an open menu is what closes it.
+const INLINE_PREVIEW_QUIET_MS = 120;
+// How far outside the list a queued picture still counts as one the reader is
+// about to see, matching the observer's own root margin.
+const INLINE_PREVIEW_MARGIN = 240;
+// How many queued pictures may start in one frame, and how many cards one frame
+// may look at: a long scroll can queue hundreds, and examining all of them in a
+// single turn is its own stall.
+const INLINE_PREVIEW_FLUSH_BATCH = 3;
+const INLINE_PREVIEW_SCAN_BUDGET = 24;
+const inlinePreviewQueue = new Map();
+let inlinePreviewGeneration = 0;
+let inlinePreviewFrame = 0;
+let inlinePreviewQuiet = 0;
+let inlinePreviewReleaseTimer = 0;
+let messagesScrolling = 0;
+// A press is a state, not an event: while one is held, nothing deferred may
+// start, and the observer below is as bound by that as the queue is. Every path
+// a press can end on clears it - release, cancel, a move with no buttons left
+// (the release we never saw), and the window losing focus.
+let inlinePreviewPressed = false;
+
+// The owner a card is born with. A row is built for the conversation that is
+// open, so the account and scope at build time are that conversation's - and
+// they are written into the markup, so the card carries them for the rest of its
+// life. Nothing downstream re-reads the session to find out whose card this is:
+// an account change after the row was built must not relabel it.
+function inlinePreviewOwner() {
+  const account = signedInAccount();
+  const scope = chatMenuScope();
+  return account && scope ? { account, scope } : null;
+}
+function inlinePreviewOwnerAttr() {
+  const owner = inlinePreviewOwner();
+  return owner ? `${owner.account}|${owner.scope}` : '';
+}
+function inlinePreviewOwnerOf(card) {
+  const raw = card?.dataset?.previewOwner || '';
+  const at = raw.indexOf('|');
+  if (at <= 0) return null;
+  const account = raw.slice(0, at);
+  const scope = raw.slice(at + 1);
+  return account && scope ? { account, scope } : null;
+}
+function inlinePreviewOwnerCurrent(owner) {
+  return Boolean(owner) && owner.account === signedInAccount() && owner.scope === chatMenuScope();
+}
+function inlinePreviewMenuOpen() {
+  return Boolean(messageMenuTarget || chatMenuTarget);
+}
+// Whether an open menu belongs to the row this card lives in: a load that lands
+// in that row is what takes the menu away, so it waits for the menu to close.
+function inlinePreviewMenuHolds(card) {
+  const row = messageMenuTarget && messageMenuTarget.row;
+  return Boolean(row && row.contains && row.contains(card));
+}
+function cancelInlinePreviewFrame() {
+  if (inlinePreviewFrame) { cancelAnimationFrame(inlinePreviewFrame); inlinePreviewFrame = 0; }
+}
+function stopInlinePreviews() {
+  inlinePreviewGeneration++;
+  cancelInlinePreviewFrame();
+  clearTimeout(inlinePreviewQuiet);
+  inlinePreviewQuiet = 0;
+}
+function scheduleInlinePreviewDrain() {
+  if (messagesScrolling || inlinePreviewPressed || inlinePreviewMenuOpen() || !inlinePreviewQueue.size) return;
+  cancelInlinePreviewFrame();
+  const generation = inlinePreviewGeneration;
+  inlinePreviewFrame = requestAnimationFrame(() => {
+    inlinePreviewFrame = 0;
+    if (generation !== inlinePreviewGeneration) return;
+    drainInlinePreviews(generation);
+  });
+}
+function drainInlinePreviews(generation) {
+  const list = document.getElementById('messages');
+  if (!list) { inlinePreviewQueue.clear(); return; }
+  // Read the list's own box every frame: a list that moved between frames makes
+  // last frame's rectangle the wrong answer for what is on screen now.
+  const bounds = list.getBoundingClientRect();
+  let started = 0;
+  let examined = 0;
+  for (const [card, owner] of inlinePreviewQueue) {
+    if (started >= INLINE_PREVIEW_FLUSH_BATCH || examined >= INLINE_PREVIEW_SCAN_BUDGET) break;
+    examined++;
+    inlinePreviewQueue.delete(card);
+    if (!card.isConnected) continue;
+    // An admission that had no account or scope to record is checked against
+    // the session at start instead, so a card is never stranded unloaded.
+    if (!inlinePreviewOwnerCurrent(owner)) continue;
+    // Every continuation re-checks what admission checked: a press that began
+    // while this frame was running, a menu that opened, or a new scroll all stop
+    // the start.
+    if (inlinePreviewPressed || inlinePreviewMenuOpen() || generation !== inlinePreviewGeneration) return;
+    const box = card.getBoundingClientRect();
+    const near = box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
+    if (!near) { inlinePreviewObserver.observe(card); continue; }
+    void showInlineImage(card, false, owner);
+    started++;
+  }
+  if (inlinePreviewQueue.size && generation === inlinePreviewGeneration &&
+      !inlinePreviewPressed && !inlinePreviewMenuOpen()) {
+    inlinePreviewFrame = requestAnimationFrame(() => {
+      inlinePreviewFrame = 0;
+      if (generation !== inlinePreviewGeneration) return;
+      if (inlinePreviewPressed || inlinePreviewMenuOpen()) return;
+      drainInlinePreviews(generation);
+    });
+  }
+}
+// The list's own scrolling, re-armed on every event: a scroll longer than the
+// quiet window must not stop counting as a scroll halfway through it.
+function noteMessagesScroll() {
+  inlinePreviewGeneration++;
+  cancelInlinePreviewFrame();
+  clearTimeout(messagesScrolling);
+  messagesScrolling = setTimeout(() => { messagesScrolling = 0; }, INLINE_PREVIEW_QUIET_MS);
+  clearTimeout(inlinePreviewQuiet);
+  inlinePreviewQuiet = setTimeout(() => {
+    inlinePreviewQuiet = 0;
+    scheduleInlinePreviewDrain();
+  }, INLINE_PREVIEW_QUIET_MS);
+}
+// A pointer is a stronger signal than a scroll: while one is down, nothing
+// deferred may start, so a load can never land between a press and the click it
+// becomes.
+function noteInlinePreviewPress() {
+  inlinePreviewPressed = true;
+  clearTimeout(inlinePreviewReleaseTimer);
+  inlinePreviewReleaseTimer = 0;
+  stopInlinePreviews();
+}
+function noteInlinePreviewRelease() {
+  inlinePreviewPressed = false;
+  clearTimeout(inlinePreviewReleaseTimer);
+  // A click or a context menu opens within a few milliseconds of the release,
+  // so the drain waits out the quiet window before it may start anything. The
+  // menu check inside scheduleInlinePreviewDrain then holds it until the menu
+  // is closed.
+  inlinePreviewReleaseTimer = setTimeout(() => {
+    inlinePreviewReleaseTimer = 0;
+    scheduleInlinePreviewDrain();
+  }, INLINE_PREVIEW_QUIET_MS);
+}
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   for (const { target, isIntersecting } of entries) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
-    if (target.isConnected && isIntersecting) void showInlineImage(target);
+    if (!target.isConnected || !isIntersecting) continue;
+    // One owner decides when a picture may start: while the list is moving or a
+    // pointer is held, the queue owns it and the observer only admits; with
+    // neither in play the observer starts it directly. The observer must not
+    // start what the press stopped, which is the hole this branch closes.
+    //
+    // The owner comes from the card, not from the session. A card built before
+    // an account change carries the account it was built for, and one built with
+    // no owner at all is refused rather than adopted by whoever is signed in by
+    // the time it comes on screen.
+    const owner = inlinePreviewOwnerOf(target);
+    if (!owner) continue;
+    if (messagesScrolling || inlinePreviewPressed) {
+      inlinePreviewQueue.set(target, owner);
+      continue;
+    }
+    void showInlineImage(target, false, owner);
   }
-}, { rootMargin: '240px' });
+}, { rootMargin: INLINE_PREVIEW_MARGIN + 'px' });
+
+const messagesList = document.getElementById('messages');
+messagesList?.addEventListener('scroll', noteMessagesScroll, { passive: true });
+messagesList?.addEventListener('pointerdown', noteInlinePreviewPress, { passive: true, capture: true });
+window.addEventListener('pointerup', noteInlinePreviewRelease, { passive: true });
+window.addEventListener('pointercancel', noteInlinePreviewRelease, { passive: true });
+// A release that never arrives - the pointer left the window, or the button came
+// up somewhere the page did not hear - would leave the press flag stuck and the
+// pictures with it. A move with no buttons down is that release, and a window
+// that lost focus has none to give.
+window.addEventListener('pointermove', (event) => {
+  if (inlinePreviewPressed && !event.buttons) noteInlinePreviewRelease();
+}, { passive: true });
+window.addEventListener('blur', () => {
+  if (inlinePreviewPressed) noteInlinePreviewRelease();
+});
 
 // A preview's picture is a band inside a card, not a photo to open: it loads
 // when it is near the viewport, through the same queue and cache as every other
@@ -4563,6 +4775,7 @@ function closeChatRowMenu(restore = false) {
   if (!chatMenuTarget) return;
   const target = chatMenuTarget;
   chatMenuTarget = null;
+  scheduleInlinePreviewDrain();
   $('#chat-row-menu').hidden = true;
   const row = chatMenuRow(target.peer);
   row?.removeAttribute('aria-expanded');
@@ -5753,6 +5966,7 @@ function closeMessageMenu(restore = false) {
   const target = messageMenuTarget;
   if (!target) return;
   messageMenuTarget = null;
+  scheduleInlinePreviewDrain();
   const menu = $('#message-menu');
   menu.hidden = true;
   menu.replaceChildren();
@@ -5790,16 +6004,27 @@ function closeMessageMenu(restore = false) {
 // fact the core already holds - nothing is asked of Telegram when it opens - and
 // a fact Telegram has not reported is left out rather than shown as a zero.
 function messageDetailLines(message) {
-  const stamp = ts => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(ts * 1000));
+  // Detail timestamps carry seconds in the reader's local timezone, independent
+  // of the compact clock preference used for conversation rows. Malformed
+  // dates are omitted; one invalid field must not hide the remaining facts.
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'medium' });
+  const stamp = ts => {
+    if (!Number.isSafeInteger(ts) || ts <= 0) return '';
+    const date = new Date(ts * 1000);
+    return Number.isFinite(date.getTime()) ? format.format(date) : '';
+  };
   const count = n => Number(n).toLocaleString(dateLocale());
   const lines = [];
   const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
-  add(t('Sent'), message.ts ? stamp(message.ts) : '');
-  add(t('Edited'), message.edit_ts ? stamp(message.edit_ts) : '');
+  // Telegram's actual message IDs are positive int32 values, scoped to the
+  // message's chat. Local stand-ins and malformed IDs are not Telegram IDs.
+  add(t('Message ID'), Number.isSafeInteger(message.msg_id) &&
+    message.msg_id > 0 && message.msg_id <= 2147483647 ? String(message.msg_id) : '');
+  add(t('Sent'), stamp(message.ts));
+  add(t('Edited'), stamp(message.edit_ts));
   // A forward's own header carries when the original was published, which is a
   // different question from when this copy arrived.
-  add(t('Original post'), message.fwd_date ? stamp(message.fwd_date) : '');
+  add(t('Original post'), stamp(message.fwd_date));
   add(t('views'), message.views ? count(message.views) : '');
   add(t('Forwards'), message.forwards ? count(message.forwards) : '');
   add(t('comments'), message.replies ? count(message.replies) : '');
@@ -5831,6 +6056,16 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
   messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
     load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+  // A scroll event may have been queued before this pointer opened the menu.
+  // Ignore a notification only when the current target and actual anchor did
+  // not move. A real scroll still dismisses the pointer menu.
+  if (!keyboard && point) {
+    const history = $('#messages'), bubble = $('.bubble', row);
+    if (history && bubble) messageMenuTarget.pointerAnchor = {
+      top: history.scrollTop, left: history.scrollLeft,
+      rect: bubble.getBoundingClientRect(),
+    };
+  }
   const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
@@ -5947,6 +6182,24 @@ function bindMessageActionPlacement(history) {
   if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(history);
 }
 
+// A pointer is not a keyboard. Chrome counts a clicked scroll container as
+// :focus-visible, so the history drew the app's focus ring after every click -
+// a ring no desktop app draws around its conversation. The mark below is what
+// tells the two apart: a press sets it, any key clears it, and losing focus
+// clears it, so the ring belongs to the keyboard and to nothing else.
+function bindHistoryFocusMark() {
+  const history = $('#messages');
+  // The last input decides, wherever it happened. Scoped to the history this
+  // went stale: a press that did not take focus left the mark set, and the Tab
+  // that later brought focus in fired on another element, so nothing cleared it
+  // and a keyboard reader got no ring. Document-wide there is no sequence that
+  // leaves the app believing a keyboard is a pointer.
+  const pointer = () => { history.dataset.pointerFocus = ''; };
+  const keyboard = () => { delete history.dataset.pointerFocus; };
+  document.addEventListener('pointerdown', pointer, true);
+  document.addEventListener('keydown', keyboard, true);
+}
+
 function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
@@ -6054,6 +6307,13 @@ function bindMessageMenu() {
     // Tab can queue a scroll before Enter opens the menu. Follow the same
     // visible keyboard trigger, but never carry actions to a replacement row.
     const { trigger, row } = target;
+    const anchor = target.pointerAnchor;
+    if (anchor && messageMenuCurrent(target) && messageMenuMessage(row) === target.message) {
+      const rect = $('.bubble', row)?.getBoundingClientRect();
+      if (rect && history.scrollTop === anchor.top && history.scrollLeft === anchor.left &&
+          rect.top === anchor.rect.top && rect.bottom === anchor.rect.bottom &&
+          rect.left === anchor.rect.left && rect.right === anchor.rect.right) return;
+    }
     if (target.keyboard && trigger && row.contains(trigger) && messageMenuCurrent(target) &&
         messageMenuMessage(row) === target.message) {
       const box = history.getBoundingClientRect();
@@ -8917,6 +9177,16 @@ function playerTime(seconds) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
+// Give the native slider a spoken clock rather than raw fractional seconds.
+// The thumb owns this value even during a pending drag. Change it only when
+// the spoken text changes, and never claim a total before metadata arrives.
+function paintPlayerSeekValue(seek, position, duration) {
+  const value = duration > 0 && Number.isFinite(duration)
+    ? t('{elapsed} of {duration}').replace('{elapsed}', playerTime(position)).replace('{duration}', playerTime(duration))
+    : t('Video duration unknown');
+  if (seek.getAttribute('aria-valuetext') !== value) seek.setAttribute('aria-valuetext', value);
+}
+
 /* The buffered range the transport draws. A seekable stream reports several
    ranges; the one under the playhead is the one worth showing. */
 function playerBufferedEnd(video, at) {
@@ -8963,6 +9233,7 @@ function paintPlayer() {
     seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
     seek.style.setProperty('--buffered', `${duration ? (playerBufferedEnd(video, at) / duration) * 100 : 0}%`);
   }
+  paintPlayerSeekValue(seek, playerView.dragging ? Number(seek.value) : at, duration);
   playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(duration)}`;
   const paused = video.paused;
   const toggle = playerNode('player-toggle');
@@ -9566,6 +9837,7 @@ function bindVideoPlayer() {
     const at = Number(seek.value) || 0;
     const duration = Number.isFinite(video.duration) ? video.duration : 0;
     seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
+    paintPlayerSeekValue(seek, at, duration);
     playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(video.duration || 0)}`;
   });
   const commitSeek = () => {
@@ -10450,8 +10722,8 @@ function videoPoster(m, info, icon, length, size) {
     ? `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&thumb=1`
     : '';
   const facts = [length, size].filter(Boolean).join(' · ');
-  return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ' data-state="new"' : ''}>
-    ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
+  return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ` data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"` : ''}>
+    ${thumbnail ? `<img data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
     <span class="play-ico">${icon}</span>
     ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
@@ -10493,11 +10765,11 @@ function inlineImage(m, kind) {
   // is what the placeholder shows instead of a grey block. Most photos carry
   // one; the ones that do not keep the plain placeholder rather than pretending.
   const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
-  return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
+  return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
-      <img data-media="${esc(src)}" alt="" hidden />
+      <img data-media="${esc(src)}" alt="" draggable="false" hidden />
     </button>
-    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" />` : ''}
+    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" draggable="false" />` : ''}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
@@ -10530,7 +10802,7 @@ function animationHTML(m, label) {
   const h = Number(info.h);
   const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
   const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
-  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">
@@ -11209,7 +11481,7 @@ function pagePreviewHTML(m) {
   const host = linkHost(url);
   const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
   const media = picture
-    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" hidden /></span>`
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
     : '';
   const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
     (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
@@ -11704,7 +11976,7 @@ function drawCustomEmoji(el, one) {
   el.textContent = '';
   const media = isVideo
     ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
-    : Object.assign(document.createElement('img'), { src, alt: '' });
+    : Object.assign(document.createElement('img'), { src, alt: '', draggable: false });
   el.append(media);
   el.dataset.painted = '1';
 }
@@ -18042,7 +18314,10 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  // Search Arabic labels with or without ordinary vowel marks and shadda.
+  // Keep letters (including hamza), other scripts and the displayed label intact.
+  return String(value || '').normalize('NFKC').replace(/[\u064b-\u0652]/g, '')
+    .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
 function settingsControlAvailable(node, panel) {
@@ -19455,7 +19730,10 @@ function handleEvent(name, payload) {
         retireInlineAnimationMedia();
       }
       state.status = payload;
-      if (signedInAccount() !== previousSupportOwner) {
+      const switchedAccount = signedInAccount() !== previousSupportOwner;
+      if (switchedAccount) {
+        ++dialogOwnerGeneration;
+        pendingDialogSnapshot = null;
         retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
@@ -19492,6 +19770,31 @@ function handleEvent(name, payload) {
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
+      } else if (switchedAccount && wasReady) {
+        // A switch that arrives while this page is already showing an account
+        // leaves the old account's rows, photos and conversation titles in front
+        // of whoever is signed in now, and their preview cards stay observable
+        // and fetchable. The login path retires them by hiding the app; this
+        // path never goes through the login, so it has to retire them itself.
+        // The conversation reset is the same one the not-ready branch does; the
+        // list is emptied with it because nothing else on this path repaints it.
+        state.peers = {};
+        resetConversation();
+        adoptReadyAccount();
+        state.dialogs = [];
+        state.messages = [];
+        $('#messages').replaceChildren();
+        $('#chat-pane').hidden = true;
+        $('#empty-chat').hidden = false;
+        $('#app').classList.remove('reading');
+        renderDialogs();
+        paintMessageListState();
+        // Retiring the rows is half the job: the new account's list has to be
+        // asked for. Nothing else on this path does it - the core sends a
+        // dialogs event when it syncs, and until it does the reader is looking
+        // at a list of one, the account's own Saved Messages row. refreshDialogs
+        // fetches the snapshot and syncs when the account has none yet.
+        void refreshDialogs();
       }
       break;
     }
@@ -19509,9 +19812,10 @@ function handleEvent(name, payload) {
       applyMediaProgress(payload);
       break;
     case 'folders': {
-      const session = state.status?.self?.id;
+      const current = dialogOwnerGuard();
+      if (!current()) break;
       api('/api/dialogs').then((data) => {
-        if (state.status?.state !== 'ready' || state.status?.self?.id !== session) return;
+        if (!current()) return;
         if (Object.hasOwn(data, 'chat_folders')) {
           applyChatFolders(data.chat_folders);
           renderDialogs();
@@ -20057,10 +20361,18 @@ function applyDialogs(data, changes = []) {
 }
 
 let pendingDialogSnapshot = null;
+let dialogOwnerGeneration = 0;
+
+// Two different ready identities can be announced under one bridge scope, and
+// the same identity can return later. Neither belongs to the previous refresh.
+function dialogOwnerGuard() {
+  const generation = dialogOwnerGeneration, owner = signedInAccount(), scope = chatMenuScope();
+  return () => generation === dialogOwnerGeneration && signedInAccount() === owner &&
+    state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+}
 
 async function fetchDialogSnapshot(stillCurrent = () => true) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current() || !stillCurrent()) return false;
   const request = { current, journal: [] };
   pendingDialogSnapshot = request;
@@ -20091,14 +20403,16 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
 }
 
 async function refreshDialogs(syncIfEmpty = true) {
+  const current = dialogOwnerGuard();
   try {
-    if (!await fetchDialogSnapshot()) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length && syncIfEmpty) {
       await loadChats();
     } else {
       hideListBanner();
     }
   } catch (err) {
+    if (!current()) return;
     showListBanner(t('Your chats did not load:') + ' ' + err.message, true);
   }
 }
@@ -20106,13 +20420,12 @@ async function refreshDialogs(syncIfEmpty = true) {
 // loadChats asks the core to pull the chat list now, retries a couple of times,
 // and says what happened when it cannot.
 async function loadChats(attempt = 1) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current()) return;
   showListBanner('', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
-    if (!await fetchDialogSnapshot(current)) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length) {
       showListBanner(t('Telegram says this account has no chats yet.'), false);
       return;
@@ -20128,12 +20441,13 @@ async function loadChats(attempt = 1) {
   }
 }
 
-async function enterApp() {
+function adoptReadyAccount() {
   const account = state.status?.self?.id ?? null;
   // The flood wait belongs to the account that earned it. A different account
   // must not inherit the previous one's countdown, and its timer must not
-  // resume a search from a session that has gone. Re-entering the same
-  // active session keeps its current waits.
+  // resume a search from a session that has gone. A same-account reconnect
+  // keeps the wait it is still serving, and re-entering the same active session
+  // keeps its current waits.
   if (state.worldAccount !== account) {
     state.worldAccount = account;
     retireRemoteSearch();
@@ -20152,11 +20466,6 @@ async function enterApp() {
     state.topicAccount = account;
     retireChosenTopics();
   }
-  $('#boot').hidden = true;
-  $('#login').hidden = true;
-  $('#app').hidden = false;
-  // Signed in: the empty pane says what to do next, not that you are signed out.
-  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
@@ -20166,6 +20475,10 @@ async function enterApp() {
       avatarCache.clear();
     }
     let face = el.querySelector('.sidebar-avatar');
+    if (face?.dataset.avatar && face.dataset.avatar !== key) {
+      face.remove(); // Never reuse an image or its pending hydration for the new owner.
+      face = null;
+    }
     if (!face) {
       face = document.createElement('span');
       face.className = 'sidebar-avatar';
@@ -20180,6 +20493,15 @@ async function enterApp() {
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
+}
+
+async function enterApp() {
+  adoptReadyAccount();
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  // Signed in: the empty pane says what to do next, not that you are signed out.
+  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   await refreshDialogs();
   void loadStories();
   try { state.about = await api('/api/about'); } catch (e) {}
@@ -25924,6 +26246,7 @@ async function boot() {
         bindFolderIconPicker();
         bindChatRowMenu();
   bindMessageMenu();
+  bindHistoryFocusMark();
         bindChatHeaderMenu();
         bindScheduled();
   bindMembers();

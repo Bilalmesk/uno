@@ -20222,7 +20222,13 @@ async function resyncOpenWindow() {
       next.push(edited ? mergeEditVisibility(message, fresh) : message);
       continue;
     }
-    const serverRow = !message.local && !isStandInID(message.msg_id) && message.peer_key === key;
+    // A row the reader made and the server has not answered: a send still in
+    // flight (`pending`), a copy the core gave back without an id (`local`), or
+    // one in the synthetic id space. Skipped by those facts, not by where it
+    // sits - a range is a proxy for "the server told me about this window", and
+    // this row is the one thing in the list the server has not told us about.
+    const mine = message.pending === true || message.local === true || isStandInID(message.msg_id);
+    const serverRow = !mine && message.peer_key === key;
     if (serverRow && message.msg_id >= low && message.msg_id <= high) continue;
     next.push(message);
   }

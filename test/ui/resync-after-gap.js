@@ -149,6 +149,90 @@ const GAP_BANNER_AFTER_MS = 4000;
       cleared && !dotAfter && !after.shown,
       `cleared: ${cleared}, dot still off: ${dotAfter}, banner: ${JSON.stringify(after)}`);
 
+    // ---- 3b. a pending send is not the server's to remove ------------------
+    // The reader pressed send while the stream was down. The page drew its own
+    // row; Telegram has not answered, so that row has no server id and is not in
+    // any reply. A resync that removed it would lose the message they wrote.
+    await open();
+    await kill();
+    const gapForSend = await waitFor(() => dotOff(), 5000);
+    await post('/test/hold-send', { hold: true });
+    await page.type('#composer', 'sent while the stream was down');
+    await page.keyboard.press('Enter');
+    // The app marks an unanswered send with `pending` and a negative id; that is
+    // the row's own identity, and the case reads the same flag the merge does.
+    const mine = () => page.evaluate(() =>
+      state.messages.filter((m) => m.pending === true || m.local === true)
+        .map((m) => ({ id: m.msg_id, text: m.text, pending: m.pending === true })));
+    const pendingRow = await waitFor(async () => (await mine())
+      .some((m) => /sent while the stream was down/.test(m.text || '')), 6000);
+    // Renumbered into the middle of the reply's range, on purpose. A pending row
+    // carries a negative id today, and a negative id is outside any reply's
+    // range - so the range would save it whatever the merge did, and the case
+    // would pass with the pending skip deleted. Sitting inside the range is the
+    // one place where only the row's own fact can save it.
+    const renumbered = await page.evaluate(() => {
+      const ids = state.messages.filter((m) => m.msg_id > 0).map((m) => m.msg_id);
+      const low = Math.min(...ids), high = Math.max(...ids);
+      const taken = new Set(ids);
+      let candidate = Math.floor((low + high) / 2);
+      while (taken.has(candidate) && candidate < high) candidate += 1;
+      const row = state.messages.find((m) => m.pending === true);
+      if (!row || candidate >= high) return 0;
+      row.msg_id = candidate;
+      return candidate;
+    });
+    const pendingBefore = await mine();
+    await restore();
+    const resyncedSend = await waitFor(async () => !(await dotOff()), 12000);
+    const pendingAfter = await mine();
+    const stillPending = pendingAfter.some((m) => /sent while the stream was down/.test(m.text || '') && m.pending);
+    check('a pending send survives a resync, and is still pending',
+      gapForSend && pendingRow && renumbered > 0 && resyncedSend && stillPending &&
+      pendingAfter.length === pendingBefore.length,
+      `gap: ${gapForSend}, id inside the range: ${renumbered}, pending before: ${JSON.stringify(pendingBefore)}, after: ${JSON.stringify(pendingAfter)}`);
+    await post('/test/hold-send', { hold: false });
+    await sleep(600);
+
+    // ---- 3c. an edit that happened during the gap wins ---------------------
+    await open();
+    const editTarget = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#messages .msg[data-id]')].map((el) => Number(el.dataset.id));
+      return rows.length > 1 ? rows[1] : 0;
+    });
+    await kill();
+    const gapForEdit = await waitFor(() => dotOff(), 5000);
+    await world({ edit: { id: editTarget, text: 'edited while you were away' } });
+    await restore();
+    const edited = await waitFor(async () => {
+      const r = await row(editTarget);
+      return !!r && /edited while you were away/.test(r.text);
+    }, 12000);
+    check('an edit that happened during the gap replaces the stale text',
+      gapForEdit && edited,
+      `id ${editTarget}, gap: ${gapForEdit}, replaced: ${edited}`);
+
+    // ---- 3d. a row outside the reply's range survives ---------------------
+    // The reply covers the latest page. A row the page holds from further back
+    // is legitimately absent from it, and treating "absent" as "deleted" would
+    // empty the reader's history on the first resync.
+    await open();
+    const oldRow = await page.evaluate(() => {
+      const lowest = Math.min(...state.messages.map((m) => m.msg_id));
+      const fake = { ...state.messages[0], msg_id: Math.max(1, lowest - 500), text: 'an older message outside the reply' };
+      state.messages.unshift(fake);
+      renderMessages();
+      return fake.msg_id;
+    });
+    await kill();
+    const gapForOld = await waitFor(() => dotOff(), 5000);
+    await restore();
+    const resyncedOld = await waitFor(async () => !(await dotOff()), 12000);
+    const oldSurvived = await page.evaluate((id) => state.messages.some((m) => m.msg_id === id), oldRow);
+    check('a row outside the reply\'s range survives the resync',
+      gapForOld && resyncedOld && oldSurvived,
+      `id ${oldRow}, gap: ${gapForOld}, survived: ${oldSurvived}`);
+
     // ---- 4. nothing the reader was doing is disturbed ----------------------
     await open();
     await page.evaluate(() => { document.getElementById('messages').scrollTop = 160; });
@@ -179,8 +263,11 @@ const GAP_BANNER_AFTER_MS = 4000;
     // happened at all.
     const gapSeen = await waitFor(() => dotOff(), 5000);
     await restore();
+    // The dot coming back on is the resync completing: it is cleared at the end
+    // of runResync, after the merge and the paint. Waiting for it rather than
+    // sleeping means a slow runner cannot pass this case with the composer
+    // clobbered and the resync still in flight.
     await waitFor(async () => !(await dotOff()), 12000);
-    await sleep(400);
     const kept = await page.evaluate(() => {
       const c = document.querySelector('#composer');
       return {

@@ -166,6 +166,12 @@ SUBSCRIBERS_LOCK = _threading.Lock()
 STREAM = {"down": False, "kills": 0}
 STREAM_LOCK = _threading.Lock()
 
+# A send that has not been answered yet. The page draws its own row the moment
+# the reader presses send, and that row is the one a resync must never remove:
+# it is a message they wrote, not one the server told the page about.
+SEND_HELD = _threading.Event()
+SEND_HELD.set()   # set means "the server answers": a send is only held on request
+
 # The world as it is only inside the gap window. While this is armed, the added
 # messages are withheld from every request that is not the window the page is
 # showing, and the deleted ones are still served to those requests. So a row
@@ -1779,6 +1785,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             changed = {"added": 0, "deleted": []}
             GAP_WORLD.update({"armed": True, "peer": body.get('peer') or 'user:1', "added": [],
                               "deleted": [], "deleted_rows": []})
+            if body.get('edit'):
+                want = int(body['edit'].get('id') or 0)
+                for m in MESSAGES:
+                    if m.get('msg_id') == want and m.get('peer_key', 'user:1') == (body.get('peer') or 'user:1'):
+                        m['text'] = body['edit'].get('text') or m.get('text')
+                        m['edit_ts'] = int(time.time())
+                        changed['edited'] = want
+                        break
             if body.get('add'):
                 new_id = max(m["msg_id"] for m in MESSAGES) + 1
                 MESSAGES.append(msg(new_id, int(time.time()), body.get('text') or 'while you were away'))
@@ -2022,7 +2036,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "text": "", "ts": int(_t.time()), "out": True, "silent": bool(body.get("silent")),
                 "media_kind": "sticker", "media_json": '{"sticker_id":%d}' % doc,
             }})
+        if route == '/test/hold-send':
+            body = json.loads(raw or b'{}')
+            if body.get('hold'):
+                SEND_HELD.clear()
+            else:
+                SEND_HELD.set()
+            return self._json({"held": not SEND_HELD.is_set()})
         if route == '/api/send':
+            # A held send is one the server has not answered: the page keeps its
+            # own row, which is what a resync has to leave alone.
+            if not SEND_HELD.is_set():
+                SEND_HELD.wait(30)
             # SEND_MODE: "settle" answers after a pause with the message the
             # server stored; "silent" answers with no message at all, the case
             # that used to tell the user to reopen the chat; "fail" is a real

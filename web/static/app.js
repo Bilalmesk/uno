@@ -5685,6 +5685,18 @@ function messageInTopic(msg, topic) {
   return !msg.reply_to_top && msg.reply_to === topic;
 }
 
+// What makes a message belong to the window that is open right now: the peer, the
+// topic the reader is in, and the two filters the window applies to its own rows.
+// The live path and the journal both ask this one question, so they cannot drift
+// into two rules that agree by coincidence - which is how the journal ended up
+// scoped by peer alone, then by peer and side effects, then by peer and topic.
+function inOpenWindow(msg) {
+  if (!msg || msg.peer_key !== state.active) return false;
+  if (hiddenTimedService(msg) || hiddenEffective(msg)) return false;
+  const topicHere = state.topicPeer === state.active ? state.topic : 0;
+  return messageInTopic(msg, topicHere);
+}
+
 function topicWriteBlocked(peer) {
   if (state.topicPeer !== peer || state.topic <= 0) return false;
   toast(t('Choose All topics to write here'));
@@ -17688,6 +17700,8 @@ Object.assign(AR, {
   'Could not confirm the change.': 'تعذّر تأكيد التغيير.',
   ' Reopen Settings to check the current value.': ' أعد فتح الإعدادات للتحقق من القيمة الحالية.',
   'Your chats did not load:': 'لم تُحمّل محادثاتك:',
+  'Your chats may be out of date; catching up.': 'قد تكون محادثاتك قديمة؛ جارٍ التحديث.',
+  'Your chats may be out of date.': 'قد تكون محادثاتك قديمة.',
   'Loading your chats…': 'جارٍ تحميل محادثاتك…',
   'Still loading your chats…': 'لا يزال تحميل محادثاتك جاريًا…',
   'Telegram says this account has no chats yet.': 'يقول تيليجرام إن هذا الحساب لا يحتوي على محادثات بعد.',
@@ -19891,6 +19905,9 @@ async function renderEffectList() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
+  // Recorded before it is applied, reduced to the window's part of it, so the
+  // replay carries the same fact the page acted on rather than a later guess.
+  resyncJournalRecord(name, payload);
   switch (name) {
     case 'outgoing_call':
       callPhase(payload);
@@ -19948,7 +19965,7 @@ function handleEvent(name, payload) {
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
-      $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
+      syncSyncDot();
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
@@ -20037,10 +20054,9 @@ function handleEvent(name, payload) {
       const edited = name === 'service_updated' || payload.edited === true;
       // A topic view shows one conversation. A live message for another root is
       // not this topic's, and appending it would put a sibling's text in the
-      // window - the core's own read drops the same rows.
-      const topicHere = state.topicPeer === state.active ? state.topic : 0;
-      const inThisTopic = messageInTopic(msg, topicHere);
-      if (msg.peer_key === state.active && inThisTopic) {
+      // window - the core's own read drops the same rows. The journal asks the
+      // same question through the same function.
+      if (inOpenWindow(msg)) {
         // Whether this arrival is the first unread one is decided before it is
         // appended: if it is, the line that was missing has to be drawn, and an
         // append alone never re-runs the pass that draws it.
@@ -20295,11 +20311,148 @@ function handleEvent(name, payload) {
   }
 }
 
+// A stream that stops and comes back leaves the page's model suspect until a
+// full resync completes. Three surfaces answer to one flag, so they cannot
+// disagree: the dot, the banner and the resync itself.
+//
+// The banner is debounced because a normal reconnect in this app takes about
+// three seconds (the browser's own EventSource retry, measured at 3010-3050ms),
+// and a banner that flashed on every ordinary hiccup would teach the reader to
+// ignore the one that matters. The dot is immediate: it is a dot, and it is
+// meant to go grey.
+const RESYNC_BANNER_AFTER_MS = 4000;
+const RESYNC_COOLDOWN_MS = 2000;
+const resyncState = { suspect: false, downSince: 0, running: false, cooldownUntil: 0, timer: 0, said: '', generation: 0 };
+
+// What the stream delivered while a window read was in flight. The merge adopts
+// the reply as if nothing happened in between, so an event that landed after the
+// read left is overwritten by a reply that predates it: a row the reader watched
+// disappear comes back. The journal is replayed after the merge, which makes the
+// newer fact win - the same shape fetchDialogSnapshot already uses for the list.
+//
+// It records the FACT reduced to its effect on the open window, and only when the
+// fact belongs to that window. Replaying the event through handleEvent would run
+// everything else it does a second time - a notification, a latency sample, the
+// unread work - for a message the reader has already been told about, which is a
+// side effect rather than a wrong pixel: a count that goes up twice.
+let resyncJournal = null;
+
+function resyncJournalRecord(name, payload) {
+  if (!resyncJournal) return;
+  // The window this journal was admitted for, not the one that is active now: a
+  // reader who moved to another chat while the reply was in flight must not have
+  // the event attributed to the window they moved to.
+  const peer = resyncJournal.peer;
+  const topic = resyncJournal.topic;
+  if (name === 'message' || name === 'service_updated') {
+    const msg = payload?.message;
+    // An upsert is the unsafe case without attribution: presence and content
+    // depend on which window it belongs to, and "which window" is the same
+    // question the live path asks, against the window this journal is for.
+    if (!msg || msg.peer_key !== peer) return;
+    if (hiddenTimedService(msg) || hiddenEffective(msg)) return;
+    if (!messageInTopic(msg, topic)) return;
+    resyncJournal.entries.push({ kind: 'upsert', msg, edited: payload.edited === true || name === 'service_updated' });
+    return;
+  }
+  if (name === 'message_gone') {
+    if (!payload || payload.peer_key !== peer) return;
+    resyncJournal.entries.push({ kind: 'remove', ids: [payload.msg_id] });
+    return;
+  }
+  if (name === 'delete') {
+    // A timed service is not a row in this window.
+    if (payload?.service_only) return;
+    // A delete with a peer is checked against this window. A delete without one
+    // is about the common ID sequence and is recorded anyway, because a removal
+    // is the one effect that is safe without attribution: it can only remove,
+    // and applying it twice is the same as applying it once. An upsert is the
+    // opposite - a row's presence and content depend on which chat it belongs
+    // to - which is why the scoping is right for upserts and wrong as a blanket
+    // rule for removals.
+    if (payload?.peer_key) {
+      if (payload.peer_key !== peer) return;
+    } else if (!/^(user|chat):/.test(peer)) {
+      // A delete with no peer is only about the shared user/basic-chat ID
+      // sequence - the same condition the live handler applies. In a channel or
+      // a supergroup an id means nothing on its own, and removing by it would
+      // take a row that has nothing to do with the delete.
+      return;
+    }
+    const ids = (payload.ids || []).filter((id) => Number.isSafeInteger(id) && id > 0);
+    if (!ids.length) return;
+    resyncJournal.entries.push({ kind: 'remove', ids, kept: payload.kept === true });
+  }
+}
+
+// The window's part of what was recorded, and nothing else.
+function resyncJournalReplay(entries) {
+  let changed = false;
+  for (const entry of entries) {
+    if (entry.kind === 'upsert') { appendMessage(entry.msg, entry.edited); changed = true; continue; }
+    if (entry.kind === 'remove') {
+      if (entry.kept) {
+        for (const m of state.messages) if (entry.ids.includes(m.msg_id)) m.deleted = true;
+      } else {
+        state.messages = state.messages.filter((m) => !entry.ids.includes(m.msg_id));
+      }
+      changed = true;
+    }
+  }
+  if (changed) paintMessagesNow();
+}
+
+function syncSyncDot() {
+  const dot = $('#sync-dot');
+  if (!dot) return;
+  dot.classList.toggle('off', state.status?.state !== 'ready' || resyncState.suspect);
+}
+
+function showResyncBanner(text) {
+  if (resyncState.said === text) return;
+  resyncState.said = text;
+  showListBanner(t(text), false);
+}
+
+function setSuspect(on) {
+  resyncState.suspect = !!on;
+  if (!on) {
+    clearTimeout(resyncState.timer);
+    resyncState.timer = 0;
+    resyncState.said = '';
+    hideListBanner();
+  }
+  syncSyncDot();
+}
+
+// The page's own reconnect, for the case the browser will not retry: an
+// EventSource that got a non-200 is closed for good, and a stream that closed
+// that way must not leave the page waiting for an open that will never come.
+let eventRetryTimer = 0;
+
+// The stream this page is subscribed to, so the resync can ask whether the thing
+// it is catching up from is actually back. The API answers over HTTP whether or
+// not the event stream is open, so without this a retry that fires inside the
+// browser's own reconnect window reads and paints against a stream that is still
+// CONNECTING, and the open that follows has nothing left to ask for.
+let eventStream = null;
+
+function streamIsOpen() {
+  // The packaged app has no EventSource: its channel is the shell's pipe, and it
+  // never raises the error this mechanism answers, so there is nothing to wait
+  // for and nothing to consult.
+  if (useBridge()) return true;
+  // EventSource.OPEN is 1. CONNECTING (0) is the state a retry must not act in,
+  // and CLOSED (2) is the state the page's own reconnect below replaces.
+  return !!eventStream && eventStream.readyState === 1;
+}
+
 function connectEvents() {
   // In the packaged app the shell pushes events over its pipe; there is no
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
+  eventStream = src;
   for (const name of ['state', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
     src.addEventListener(name, (e) => {
       let payload = null;
@@ -20307,7 +20460,269 @@ function connectEvents() {
       handleEvent(name, payload);
     });
   }
-  src.onerror = () => { $('#sync-dot').classList.add('off'); };
+  src.onerror = () => {
+    // Every error is a new generation, whether or not the page was already
+    // suspect: a second gap during a resync must invalidate the answers the
+    // first one is still waiting on, or a reply that left before the second gap
+    // is adopted as if nothing had happened since.
+    resyncState.generation += 1;
+    if (!resyncState.suspect) {
+      resyncState.suspect = true;
+      resyncState.downSince = Date.now();
+      resyncState.said = '';
+      clearTimeout(resyncState.timer);
+      resyncState.timer = setTimeout(() => {
+        // Only while it is still down: a gap that ended inside the window says
+        // nothing at all, which is the point of waiting.
+        // Only if nothing has been said yet: a resync that already failed has
+        // said its own sentence, and "catching up" must not overwrite it.
+        if (resyncState.suspect && !resyncState.running && !resyncState.said &&
+            state.status?.state === 'ready') {
+          showResyncBanner('Your chats may be out of date; catching up.');
+        }
+      }, RESYNC_BANNER_AFTER_MS);
+    }
+    syncSyncDot();
+    clearTimeout(eventRetryTimer);
+    eventRetryTimer = setTimeout(() => {
+      if (!resyncState.suspect || resyncState.running) return;
+      if (src.readyState === 2) {   // EventSource.CLOSED: the browser gave up.
+        try { src.close(); } catch (err) { /* already closed */ }
+        connectEvents();
+      }
+    }, 2500);
+  };
+  src.onopen = () => {
+    // The first open is the connection, not a gap: there is nothing to catch up
+    // on and the flag is already clear.
+    if (!resyncState.suspect) { syncSyncDot(); return; }
+    void runResync();
+  };
+}
+
+// What a window resync did, as a named answer rather than a boolean. A boolean
+// made one value stand for five states - no chat open, status not ready, the
+// read throwing, a superseded window, an empty reply - and the caller turned all
+// of them into "the window failed". That is why a gap with no chat open left the
+// page saying it was out of date forever: there was nothing to reconcile, the
+// condition never changed, and the retry could never succeed.
+//
+//   Done   - merged; the page is caught up.
+//   NoChat - nothing in the window to reconcile. This is a SUCCESS: the status
+//            and the dialog list are the reader's page, and both were read.
+//   Stale  - a second gap, an account change or a topic change overtook this
+//            reply. Not a failure: the answer is to the wrong question, and the
+//            newer run is already coming.
+//   Failed - the read threw or answered something unusable. Only this one is
+//            worth telling the reader about.
+const RESYNC = { Done: 'done', NoChat: 'nochat', Stale: 'stale', Failed: 'failed' };
+
+// One bounded resync at a time, with a cooldown so a stream that flaps cannot
+// start a storm of them. The suspect flag clears only when every step of it
+// completed: a half-reconciled page that claims to be connected is the lie this
+// whole mechanism exists to prevent.
+async function runResync() {
+  if (resyncState.running) return;
+  // Both retries - the one that waits out the cooldown and the one at the end of
+  // a failed run - come through here, so this is the one place the question is
+  // asked: is the stream that dropped actually open again? While it is not, the
+  // page stays suspect and says so, and the open that eventually arrives does the
+  // catch-up. Reading here instead would clear the flag against a stream that is
+  // still down, and the open would then find nothing left to do - so everything
+  // that happened between that read and the open would never be asked for.
+  if (!streamIsOpen()) { syncSyncDot(); return; }
+  if (Date.now() < resyncState.cooldownUntil) {
+    // A stream that flaps reopens inside the cooldown. Dropping the resync there
+    // would leave the page suspect with nothing coming to clear it, so it is
+    // scheduled for when the cooldown ends instead.
+    clearTimeout(resyncState.timer);
+    resyncState.timer = setTimeout(() => {
+      if (resyncState.suspect && !resyncState.running) void runResync();
+    }, Math.max(50, resyncState.cooldownUntil - Date.now()));
+    return;
+  }
+  if (state.status?.state !== 'ready' || accountView.changing) { syncSyncDot(); return; }
+  resyncState.running = true;
+  resyncState.cooldownUntil = Date.now() + RESYNC_COOLDOWN_MS;
+  // What this resync is answering for. A reply that left before any of these
+  // changed is an answer to a question nobody is asking any more, and adopting
+  // it would replace newer truth with older: a ready identity that arrived while
+  // the status was in flight, a topic the reader opened while the window was in
+  // flight, or a second gap after either.
+  const generation = resyncState.generation;
+  const owner = signedInAccount();
+  const topic = topicForPeer(state.active);
+  const superseded = () => generation !== resyncState.generation ||
+    signedInAccount() !== owner || topicForPeer(state.active) !== topic;
+  // A reply overtaken by a newer gap, account or topic is not a failure: it
+  // answered a question nobody is asking any more, and the newer run owns the
+  // answer. Marked so the catch can tell the two apart without reading the text.
+  const overtaken = () => Object.assign(new Error('superseded'), { stale: true });
+  try {
+    // The status is the payload itself, the same shape the boot read stores in
+    // state.status. `.app` is only there for a build that nests it.
+    const payload = await api('/api/state');
+    if (superseded()) throw overtaken();
+    const app = payload?.state ? payload : payload?.app;
+    if (!app || app.state !== 'ready') throw new Error('status');
+    if (String(app.self?.id ?? '') !== signedInAccount()) {
+      // The account changed while the stream was down. That is the reset's job,
+      // not a reconcile: adopt the new status and stop.
+      handleEvent('state', app);
+      setSuspect(false);
+      return;
+    }
+    const listed = await fetchDialogSnapshot();
+    // false means either "a newer run overtook this one" or "the read failed",
+    // and those two want opposite answers: one says nothing, the other says the
+    // page is out of date. Asking is cheap; guessing here is what put a failure
+    // sentence on a page that was only overtaken.
+    if (!listed) throw superseded() ? overtaken() : new Error('list');
+    if (superseded()) throw overtaken();
+    // A window read that failed is not a window that was reconciled: the page is
+    // still holding whatever it held before the gap, and saying it is caught up
+    // would be the one lie this mechanism exists to prevent. No chat open is not
+    // that case - there is no window to be wrong about, and the list the reader
+    // is looking at has just been read.
+    const window = await resyncOpenWindow(topic);
+    if (window === RESYNC.Failed) throw new Error('window');
+    if (window === RESYNC.Stale || superseded()) throw overtaken();
+    if (state.status?.state === 'ready' && chatMenuScope()) void loadStories();
+    setSuspect(false);
+  } catch (err) {
+    // The sentence changes once, plainly, and then it stays quiet: "catching up"
+    // that never finishes is worse than saying it could not. An overtaken run
+    // says nothing at all - the newer one is already answering, and a banner for
+    // it would claim the page is stuck when it is being reconciled.
+    if (!err?.stale) {
+      showResyncBanner('Your chats may be out of date.');
+      syncSyncDot();
+    }
+  } finally {
+    resyncState.running = false;
+    // A resync that failed - or was superseded by a second gap - leaves the page
+    // suspect, and nothing else is coming to clear it: the stream is back and
+    // will not error again. One retry per cooldown, so a core that is still
+    // restarting is asked again and a page that was overtaken is reconciled
+    // once the thing that overtook it has settled.
+    if (resyncState.suspect) {
+      clearTimeout(resyncState.timer);
+      resyncState.timer = setTimeout(() => {
+        if (resyncState.suspect && !resyncState.running) void runResync();
+      }, RESYNC_COOLDOWN_MS);
+    }
+  }
+}
+
+// The open chat's window, re-read without the open path.
+//
+// openPeer() is the one call that clears the composer: it resets state.messages,
+// replaces the rows and calls restoreDraft(). A resync that went through it
+// would lose a draft the reader was writing, so this function names none of
+// that - not openPeer, not restoreDraft, not a reset of state.messages, not
+// box.replaceChildren(). The wrong read is not guarded against here; it is not
+// expressible.
+//
+// It re-reads the latest page for the active peer and merges it: an id the page
+// already holds takes the reply's text when the reply's edit is newer, an id the
+// page does not hold is inserted in order, and an id INSIDE THE REPLY'S RANGE
+// that the reply does not contain is gone. A row this machine made - a stand-in
+// for a send Telegram has not confirmed - is never removed, whatever its
+// position: `local` and the synthetic id space are facts about the row, and a
+// range is only a proxy for "the server told me about this window".
+async function resyncOpenWindow(topicAtStart = null) {
+  const key = state.active;
+  // No chat open is not a failure and not an empty answer: the reader is looking
+  // at the list, and the list is what runResync has already reconciled.
+  if (!key) return RESYNC.NoChat;
+  if (state.status?.state !== 'ready' || accountView.changing) return RESYNC.Stale;
+  const scope = chatMenuScope();
+  const topicWanted = topicAtStart === null ? topicForPeer(key) : topicAtStart;
+  // The peer and the scope are not enough: a forum's topic is part of which
+  // window this is, and a reply for the same peer in another topic is a reply
+  // for a window the reader has left.
+  const current = () => state.active === key && chatMenuScope() === scope &&
+    topicForPeer(key) === topicWanted &&
+    state.status?.state === 'ready' && !accountView.changing;
+  const params = new URLSearchParams({ peer: key, limit: '50' });
+  const topic = topicForPeer(key);
+  if (topic > 0) params.set('topic', String(topic));
+  let data;
+  // The topic the live path would use for this window, which is the open topic
+  // view, not topicForPeer's remembered selection: the journal has to answer the
+  // same question the message handler answers or the two disagree about which
+  // window an arrival belongs to.
+  const journalTopic = state.topicPeer === key ? state.topic : 0;
+  const journal = { peer: key, topic: journalTopic, generation: resyncState.generation, entries: [] };
+  resyncJournal = journal;
+  try {
+    data = await api('/api/messages?' + params);
+  } catch (err) {
+    return RESYNC.Failed;
+  } finally {
+    // The read is over; anything still arriving is an ordinary event and is
+    // applied by the page as it always was. The entries already recorded are
+    // replayed below, after the merge.
+    if (resyncJournal === journal) resyncJournal = null;
+  }
+  if (!current()) return RESYNC.Stale;
+  // The core answers 200 with the cached page and refresh_failed when the live
+  // read did not happen, so a non-empty body is not evidence of a read. The
+  // ordinary load path names it rather than treating it as one; the resync has
+  // no "stale but shown" state and does not need one - Failed keeps what the
+  // page holds, stays suspect and retries, which is the only honest thing to say
+  // about a page nobody could refresh.
+  if (data && data.refresh_failed) return RESYNC.Failed;
+  const reply = (Array.isArray(data?.messages) ? data.messages : [])
+    .filter((m) => m && m.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
+      !hiddenTimedService(m) && !hiddenEffective(m))
+    .sort((a, b) => a.msg_id - b.msg_id);
+  // An empty window is an answer: the reader's window has nothing in it. It is
+  // not a read that failed, and treating it as one is what made an empty chat
+  // look like a broken connection.
+  if (!reply.length) return RESYNC.Done;
+  const byId = new Map(reply.map((m) => [m.msg_id, m]));
+  const low = reply[0].msg_id, high = reply[reply.length - 1].msg_id;
+  const fromId = state.messages[state.memFrom]?.msg_id;
+  const toId = state.messages[state.memTo - 1]?.msg_id;
+  const next = [];
+  for (const message of state.messages) {
+    const fresh = byId.get(message.msg_id);
+    if (fresh) {
+      const edited = Number(fresh.edit_ts || 0) > Number(message.edit_ts || 0);
+      next.push(edited ? mergeEditVisibility(message, fresh) : message);
+      continue;
+    }
+    // A row the reader made and the server has not answered: a send still in
+    // flight (`pending`), a copy the core gave back without an id (`local`), or
+    // one in the synthetic id space. Skipped by those facts, not by where it
+    // sits - a range is a proxy for "the server told me about this window", and
+    // this row is the one thing in the list the server has not told us about.
+    const mine = message.pending === true || message.local === true || isStandInID(message.msg_id);
+    const serverRow = !mine && message.peer_key === key;
+    if (serverRow && message.msg_id >= low && message.msg_id <= high) continue;
+    next.push(message);
+  }
+  const known = new Set(next.map((m) => m.msg_id));
+  for (const message of reply) if (!known.has(message.msg_id)) next.push(message);
+  next.sort((a, b) => a.msg_id - b.msg_id);
+  // The generation is checked against the one this read was admitted with, at the
+  // last moment before the page is changed: a second gap between the read and the
+  // apply makes the reply an answer to a question nobody is asking. Everything
+  // from that check to this line is synchronous, so it cannot move in between.
+  if (journal.generation !== resyncState.generation || !current()) return RESYNC.Stale;
+  state.messages = next;
+  // The reply is the older fact for everything in the journal: replay what
+  // arrived while it was in flight so the newer fact wins.
+  resyncJournalReplay(journal.entries);
+  const indexOf = (id, fallback) => {
+    const at = next.findIndex((m) => m.msg_id === id);
+    return at < 0 ? fallback : at;
+  };
+  state.memFrom = Math.max(0, Math.min(next.length, indexOf(fromId, state.memFrom)));
+  state.memTo = Math.max(state.memFrom, Math.min(next.length, indexOf(toId, state.memTo - 1) + 1));
+  renderMessages();
+  return RESYNC.Done;
 }
 
 // A failure to load chats is shown, never swallowed: an empty list that hides

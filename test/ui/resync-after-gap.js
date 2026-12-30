@@ -390,6 +390,36 @@ const GAP_BANNER_AFTER_MS = 4000;
       `down seen: ${wentDown}, armed read: ${probe}, suspect: ${suspect}, first: ${JSON.stringify(said)}, after 2s: ${JSON.stringify(stillSaid)}`);
     await post('/test/fail-state', { seconds: 0 });
 
+    // ---- 10. a gap with no chat open ---------------------------------------
+    // The reader is on the list, not in a chat. The stream blips and comes back:
+    // the page has to end up caught up and quiet. It used to end up saying
+    // "Your chats may be out of date. Retry" forever, because the window resync
+    // answered `false` for "there is no window" and the caller read that as the
+    // read having failed - a condition that never changes, so the retry could
+    // never succeed. The list is what the reader is looking at, so the change
+    // made during the gap is a dialog the page has never held.
+    const listUrl = root + '/';
+    await page.goto(listUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
+    await post('/test/resync-list', { text: 'posted while the stream was down' });
+    const listBefore = await page.evaluate(() =>
+      !!document.querySelector('#chatlist .row[data-peer="channel:904"]'));
+    await kill();
+    const listDown = await waitFor(() => dotOff(), 5000);
+    await post('/test/resync-list', { text: 'posted while the stream was down' });
+    await restore();
+    const listRow = await waitFor(() => page.evaluate(() =>
+      !!document.querySelector('#chatlist .row[data-peer="channel:904"]')), 12000);
+    // Settle: the resync runs in more than one step, and the banner is debounced
+    // 4000ms, so a page that was going to say something has said it by now.
+    await sleep(5000);
+    const listSaid = await banner();
+    const listDot = await dotOff();
+    check('a gap with no chat open comes back clean and the list is caught up',
+      listDown && !listBefore && listRow && !listSaid.shown && !listDot,
+      `down: ${listDown}, row before: ${listBefore}, row after: ${listRow}, banner: ${JSON.stringify(listSaid)}, dot off: ${listDot}`);
+    await post('/test/resync-list-clear').catch(() => {});
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

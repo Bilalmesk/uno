@@ -20131,6 +20131,23 @@ function connectEvents() {
   };
 }
 
+// What a window resync did, as a named answer rather than a boolean. A boolean
+// made one value stand for five states - no chat open, status not ready, the
+// read throwing, a superseded window, an empty reply - and the caller turned all
+// of them into "the window failed". That is why a gap with no chat open left the
+// page saying it was out of date forever: there was nothing to reconcile, the
+// condition never changed, and the retry could never succeed.
+//
+//   Done   - merged; the page is caught up.
+//   NoChat - nothing in the window to reconcile. This is a SUCCESS: the status
+//            and the dialog list are the reader's page, and both were read.
+//   Stale  - a second gap, an account change or a topic change overtook this
+//            reply. Not a failure: the answer is to the wrong question, and the
+//            newer run is already coming.
+//   Failed - the read threw or answered something unusable. Only this one is
+//            worth telling the reader about.
+const RESYNC = { Done: 'done', NoChat: 'nochat', Stale: 'stale', Failed: 'failed' };
+
 // One bounded resync at a time, with a cooldown so a stream that flaps cannot
 // start a storm of them. The suspect flag clears only when every step of it
 // completed: a half-reconciled page that claims to be connected is the lie this
@@ -20160,11 +20177,15 @@ async function runResync() {
   const topic = topicForPeer(state.active);
   const superseded = () => generation !== resyncState.generation ||
     signedInAccount() !== owner || topicForPeer(state.active) !== topic;
+  // A reply overtaken by a newer gap, account or topic is not a failure: it
+  // answered a question nobody is asking any more, and the newer run owns the
+  // answer. Marked so the catch can tell the two apart without reading the text.
+  const overtaken = () => Object.assign(new Error('superseded'), { stale: true });
   try {
     // The status is the payload itself, the same shape the boot read stores in
     // state.status. `.app` is only there for a build that nests it.
     const payload = await api('/api/state');
-    if (superseded()) throw new Error('superseded');
+    if (superseded()) throw overtaken();
     const app = payload?.state ? payload : payload?.app;
     if (!app || app.state !== 'ready') throw new Error('status');
     if (String(app.self?.id ?? '') !== signedInAccount()) {
@@ -20175,20 +20196,31 @@ async function runResync() {
       return;
     }
     const listed = await fetchDialogSnapshot();
-    if (!listed) throw new Error('list');
-    if (superseded()) throw new Error('superseded');
+    // false means either "a newer run overtook this one" or "the read failed",
+    // and those two want opposite answers: one says nothing, the other says the
+    // page is out of date. Asking is cheap; guessing here is what put a failure
+    // sentence on a page that was only overtaken.
+    if (!listed) throw superseded() ? overtaken() : new Error('list');
+    if (superseded()) throw overtaken();
     // A window read that failed is not a window that was reconciled: the page is
     // still holding whatever it held before the gap, and saying it is caught up
-    // would be the one lie this mechanism exists to prevent.
-    if (!await resyncOpenWindow(topic)) throw new Error('window');
-    if (superseded()) throw new Error('superseded');
+    // would be the one lie this mechanism exists to prevent. No chat open is not
+    // that case - there is no window to be wrong about, and the list the reader
+    // is looking at has just been read.
+    const window = await resyncOpenWindow(topic);
+    if (window === RESYNC.Failed) throw new Error('window');
+    if (window === RESYNC.Stale || superseded()) throw overtaken();
     if (state.status?.state === 'ready' && chatMenuScope()) void loadStories();
     setSuspect(false);
   } catch (err) {
     // The sentence changes once, plainly, and then it stays quiet: "catching up"
-    // that never finishes is worse than saying it could not.
-    showResyncBanner('Your chats may be out of date.');
-    syncSyncDot();
+    // that never finishes is worse than saying it could not. An overtaken run
+    // says nothing at all - the newer one is already answering, and a banner for
+    // it would claim the page is stuck when it is being reconciled.
+    if (!err?.stale) {
+      showResyncBanner('Your chats may be out of date.');
+      syncSyncDot();
+    }
   } finally {
     resyncState.running = false;
     // A resync that failed - or was superseded by a second gap - leaves the page
@@ -20223,7 +20255,10 @@ async function runResync() {
 // range is only a proxy for "the server told me about this window".
 async function resyncOpenWindow(topicAtStart = null) {
   const key = state.active;
-  if (!key || state.status?.state !== 'ready' || accountView.changing) return false;
+  // No chat open is not a failure and not an empty answer: the reader is looking
+  // at the list, and the list is what runResync has already reconciled.
+  if (!key) return RESYNC.NoChat;
+  if (state.status?.state !== 'ready' || accountView.changing) return RESYNC.Stale;
   const scope = chatMenuScope();
   const topicWanted = topicAtStart === null ? topicForPeer(key) : topicAtStart;
   // The peer and the scope are not enough: a forum's topic is part of which
@@ -20239,14 +20274,17 @@ async function resyncOpenWindow(topicAtStart = null) {
   try {
     data = await api('/api/messages?' + params);
   } catch (err) {
-    return false;
+    return RESYNC.Failed;
   }
-  if (!current()) return false;
+  if (!current()) return RESYNC.Stale;
   const reply = (Array.isArray(data?.messages) ? data.messages : [])
     .filter((m) => m && m.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
       !hiddenTimedService(m) && !hiddenEffective(m))
     .sort((a, b) => a.msg_id - b.msg_id);
-  if (!reply.length) return false;
+  // An empty window is an answer: the reader's window has nothing in it. It is
+  // not a read that failed, and treating it as one is what made an empty chat
+  // look like a broken connection.
+  if (!reply.length) return RESYNC.Done;
   const byId = new Map(reply.map((m) => [m.msg_id, m]));
   const low = reply[0].msg_id, high = reply[reply.length - 1].msg_id;
   const fromId = state.messages[state.memFrom]?.msg_id;
@@ -20280,7 +20318,7 @@ async function resyncOpenWindow(topicAtStart = null) {
   state.memFrom = Math.max(0, Math.min(next.length, indexOf(fromId, state.memFrom)));
   state.memTo = Math.max(state.memFrom, Math.min(next.length, indexOf(toId, state.memTo - 1) + 1));
   renderMessages();
-  return true;
+  return RESYNC.Done;
 }
 
 // A failure to load chats is shown, never swallowed: an empty list that hides

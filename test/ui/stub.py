@@ -1791,6 +1791,29 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['state_fail_until'] = time.time() + float(body.get('seconds') or 0)
             return self._json({"until": STATS['state_fail_until']})
+        if route == '/test/resync-list':
+            # The list changes while the stream is down, in a chat the reader is
+            # not in: channel:904 has a peer but no dialog, so the answer is a
+            # row the page has never held. Nothing publishes it - the stream is
+            # down - so only the resync's dialog read can find it. This is the
+            # change the no-chat case measures: with no window open, the list is
+            # the page, and a gap while browsing the list is exactly when it is
+            # stale.
+            body = json.loads(raw or b'{}')
+            text = body.get('text') or 'posted while the stream was down'
+            if not any(d["dialog"]["peer_key"] == "channel:904" for d in DIALOGS):
+                DIALOGS.append({
+                    "peer": P["channel:904"],
+                    "dialog": {"peer_key": "channel:904", "pinned": False, "unread": 1,
+                               "top_message": 9040, "folder": 0, "order_ts": int(time.time())},
+                    "last": {"peer_key": "channel:904", "msg_id": 9040, "sender_key": "channel:904",
+                             "ts": int(time.time()), "text": text, "media_kind": "",
+                             "media_json": "", "out": False, "reply_to": 0, "edit_ts": 0},
+                })
+            return self._json({"ok": True, "text": text, "peer": "channel:904"})
+        if route == '/test/resync-list-clear':
+            DIALOGS[:] = [d for d in DIALOGS if d["dialog"]["peer_key"] != "channel:904"]
+            return self._json({"ok": True})
         if route == '/test/resync-world-clear':
             GAP_WORLD.update({"armed": False, "added": [], "deleted": [], "deleted_rows": []})
             return self._json({"ok": True})

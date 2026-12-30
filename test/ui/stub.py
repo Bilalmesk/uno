@@ -186,6 +186,17 @@ def publish(name, payload):
         for queue in SUBSCRIBERS:
             queue.append((name, payload))
 
+# A window read that can be held open at a point the harness controls. Finding 1
+# of the resync journal - a reply that lands after an event it predates - only
+# bites when an event arrives while the read is in flight, so the interval has to
+# be deterministic: hold the read, deliver the event, release. A sleep would make
+# the case pass whenever the timing fell the wrong way.
+WINDOW_HOLD = _threading.Event()
+WINDOW_HOLD.set()
+WINDOW_HOLD_LOCK = _threading.Lock()
+WINDOW_HOLD_NEXT = {"armed": False}
+WINDOW_HOLD_STATE = {"waiting": 0}
+
 PINNED_MESSAGE_ID = 305
 
 MESSAGES = [
@@ -1155,6 +1166,19 @@ class H(http.server.SimpleHTTPRequestHandler):
                 })
             return self._json({"dialogs": dialogs})
         if p == '/api/messages':
+            with WINDOW_HOLD_LOCK:
+                hold = WINDOW_HOLD_NEXT["armed"]
+                WINDOW_HOLD_NEXT["armed"] = False
+            if hold:
+                # Held until the harness releases it. The timeout is a guard so a
+                # broken case cannot wedge the fixture, not a delay the case uses.
+                with WINDOW_HOLD_LOCK:
+                    WINDOW_HOLD_STATE["waiting"] += 1
+                try:
+                    WINDOW_HOLD.wait(timeout=30)
+                finally:
+                    with WINDOW_HOLD_LOCK:
+                        WINDOW_HOLD_STATE["waiting"] -= 1
             if STATS.get('window_fail_until', 0) > time.time():
                 # A window read that fails. The page must not call itself caught
                 # up on the strength of a read that never returned.
@@ -1802,6 +1826,28 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['state_fail_until'] = time.time() + float(body.get('seconds') or 0)
             return self._json({"until": STATS['state_fail_until']})
+        if route == '/test/window-hold':
+            # The next window read blocks until /test/window-release.
+            WINDOW_HOLD.clear()
+            with WINDOW_HOLD_LOCK:
+                WINDOW_HOLD_NEXT["armed"] = True
+            return self._json({"ok": True, "held": True})
+        if route == '/test/stream-state':
+            with SUBSCRIBERS_LOCK:
+                return self._json({"subscribers": len(SUBSCRIBERS), "down": STREAM["down"]})
+        if route == '/test/window-state':
+            with WINDOW_HOLD_LOCK:
+                return self._json({"waiting": WINDOW_HOLD_STATE["waiting"],
+                                   "armed": WINDOW_HOLD_NEXT["armed"]})
+        if route == '/test/window-release':
+            WINDOW_HOLD.set()
+            return self._json({"ok": True, "held": False})
+        if route == '/test/publish':
+            # Deliver a stream event while the page is mid-resync, the way the
+            # core does: to every open stream, at that moment.
+            body = json.loads(raw or b'{}')
+            publish(body.get('name') or 'message', body.get('payload') or {})
+            return self._json({"ok": True, "name": body.get('name') or 'message'})
         if route == '/test/resync-list':
             # The list changes while the stream is down, in a chat the reader is
             # not in: channel:904 has a peer but no dialog, so the answer is a

@@ -411,7 +411,13 @@ const GAP_BANNER_AFTER_MS = 4000;
     const listBefore = await page.evaluate(() =>
       !!document.querySelector('#chatlist .row[data-peer="channel:904"]'));
     await kill();
-    const listDown = await waitFor(() => dotOff(), 5000);
+    // The generation, not the dot. On the list the dot can be off for its own
+    // reasons, and a case that waits for it can run its whole assertion on a
+    // page that never saw a gap - which is what the first version did: it
+    // reported gen 0 and suspect false after the run. The generation only moves
+    // in the stream's error handler, so it is the one fact that says the gap
+    // happened.
+    const listDown = await waitFor(() => page.evaluate(() => resyncState.generation > 0), 5000);
     // Armed only after the stream is down, so the row cannot arrive from
     // anything the page did on its own.
     await post('/test/resync-list', { text: 'posted while the stream was down' });

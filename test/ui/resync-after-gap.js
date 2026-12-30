@@ -276,6 +276,37 @@ const GAP_BANNER_AFTER_MS = 4000;
       `gap: ${gapForWindow}, suspect and saying: ${windowFailed}, banner: ${JSON.stringify(windowSaid.text)}`);
     await post('/test/fail-window', { seconds: 0 });
 
+    // ---- 3f. a status that left before the identity changed does not win ----
+    // The reply is delayed, a newer identity arrives while it is in flight, and
+    // the page must end on the NEW identity rather than being reverted to the
+    // one the reply was written for.
+    await open();
+    const startId = await page.evaluate(() => String(state.status?.self?.id ?? ''));
+    await kill();
+    const gapForStatus = await waitFor(() => dotOff(), 5000);
+    await post('/test/state-delay', { ms: 5000 });
+    await restore();
+    // The event has to arrive over the stream, so the stream has to be back
+    // first - a published event with no subscriber is an event nobody gets. The
+    // status is held for five seconds so there is room for both.
+    const streamBack = await waitFor(() => page.evaluate(() =>
+      fetch('/test/stream-state').then((r) => r.json()).then((s) => s.subscribers > 0)), 9000);
+    await post('/test/state', { state: 'ready', self_id: 777001 });
+    const newerArrived = await waitFor(() => page.evaluate(() => String(state.status?.self?.id ?? '') === '777001'), 8000);
+    // Past the delayed reply, or the case reads the identity before the stale
+    // answer has landed and passes without ever exercising the guard.
+    await sleep(6000);
+    const settledId = await page.evaluate(() => String(state.status?.self?.id ?? ''));
+    await post('/test/state-delay', { ms: 0 });
+    check('a status that left before the identity changed does not replace it',
+      gapForStatus && streamBack && newerArrived && settledId === '777001' && startId !== '777001',
+      `start ${startId}, stream back: ${streamBack}, newer arrived: ${newerArrived}, settled on ${settledId}`);
+    // Back to the account the rest of the suite runs as: the switch retired the
+    // chat, and the cases after this one open it again.
+    await post('/test/state', { state: 'ready', self_id: Number(startId) });
+    await waitFor(() => page.evaluate((id) => String(state.status?.self?.id ?? '') === id, startId), 8000);
+    await sleep(400);
+
     // ---- 4. nothing the reader was doing is disturbed ----------------------
     await open();
     await page.evaluate(() => { document.getElementById('messages').scrollTop = 160; });

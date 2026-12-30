@@ -970,6 +970,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
+            delay = STATS.get('state_delay_ms', 0)
+            if delay:
+                # A status that is slow to answer, so a newer identity can arrive
+                # while it is in flight - the case where a reply that left before
+                # the change must not be adopted after it.
+                time.sleep(float(delay) / 1000.0)
             if STATS.get('state_fail_until', 0) > time.time():
                 # A resync that cannot read the status is the case where the page
                 # has to end up suspect and say so, rather than half-reconciled.
@@ -1520,7 +1526,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
         if p == '/test/version': return self._json({"version": VERSION})
-        if p == '/test/stream-state': return self._json({"down": STREAM["down"], "kills": STREAM["kills"]})
+        if p == '/test/stream-state':
+            with SUBSCRIBERS_LOCK:
+                return self._json({"down": STREAM["down"], "kills": STREAM["kills"],
+                                   "subscribers": len(SUBSCRIBERS)})
 
         if p == '/api/about': return self._json({"name": "Uno", "version": VERSION, "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
@@ -1763,6 +1772,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/test/state-delay':
+            body = json.loads(raw or b'{}')
+            STATS['state_delay_ms'] = int(body.get('ms') or 0)
+            return self._json({"ms": STATS['state_delay_ms']})
         if route == '/test/fail-window':
             body = json.loads(raw or b'{}')
             STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)

@@ -1,0 +1,58 @@
+name: Dot33 video seek accessibility proof
+on:
+  push:
+    branches: [dot33/proof-video-seek-ax-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "ecf03abecc67f714c2fa4b7a4fa89af6af9e5aad"
+          test "$(git rev-parse HEAD^^)" = "ee9381a4530f414938f0f9f29b385df77dc0ea76"
+          git diff --exit-code HEAD^ HEAD -- web/static test/ui
+          test "$(git rev-parse HEAD:web/static/app.js)" = "2ac744a213dd9de8eb4804e91bfab867914e07e8"
+          test "$(git rev-parse HEAD:web/static/index.html)" = "f6a1fd810b31628013f30057e037f44cd51340a3"
+          test "$(git rev-parse HEAD:test/ui/video-player.js)" = "94502a47a7729bb579bd57185775bcdbeb029f5c"
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          node --check web/static/app.js
+          node --check test/ui/video-player.js
+          python3 test/ui/stub.py 8907 >/tmp/video-seek-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore web/static/app.js web/static/index.html' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8907/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8907/test/version
+          UNO_FOCUSED_VIDEO_ONLY=1 timeout 120 node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1 | tee /tmp/candidate.log
+          grep -F 'ok en Chromium slider exposes spoken value' /tmp/candidate.log
+          grep -F 'ok ar Chromium slider exposes spoken value' /tmp/candidate.log
+          grep -F 'ok ar reopened video does not inherit the previous time value' /tmp/candidate.log
+          test "$(grep -c '^FAIL ' /tmp/candidate.log || true)" -eq 0
+          git show "ee9381a4530f414938f0f9f29b385df77dc0ea76:web/static/app.js" > web/static/app.js
+          git show "ee9381a4530f414938f0f9f29b385df77dc0ea76:web/static/index.html" > web/static/index.html
+          set +e
+          UNO_FOCUSED_VIDEO_ONLY=1 timeout 120 node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1 >/tmp/baseline.log 2>&1
+          rc=$?
+          set -e
+          echo "UNCHANGED_MAIN_WITH_NEW_TEST exit=$rc"
+          cat /tmp/baseline.log
+          test "$rc" -eq 1
+          grep -F 'FAIL en Chromium slider exposes spoken value' /tmp/baseline.log
+          grep -F 'FAIL ar Chromium slider exposes spoken value' /tmp/baseline.log
+          grep -F 'FAIL ar reopened video does not inherit the previous time value' /tmp/baseline.log
+          grep -F 'accessible full video seek value' /tmp/baseline.log
+          git restore web/static/app.js web/static/index.html
+          git diff --exit-code

@@ -18288,7 +18288,10 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  // Search Arabic labels with or without ordinary vowel marks and shadda.
+  // Keep letters (including hamza), other scripts and the displayed label intact.
+  return String(value || '').normalize('NFKC').replace(/[\u064b-\u0652]/g, '')
+    .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
 function settingsControlAvailable(node, panel) {

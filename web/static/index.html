@@ -1424,7 +1424,7 @@
   <dialog id="viewer" class="viewer" aria-label="Photo viewer" hidden>
     <button type="button" id="viewer-close" aria-label="Close viewer" autofocus><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     <div id="viewer-stage" class="viewer-stage">
-      <img id="viewer-img" alt="" hidden />
+      <img id="viewer-img" alt="" draggable="false" hidden />
       <output id="viewer-zoom" class="viewer-zoom" hidden aria-live="polite"></output>
       <div id="viewer-feedback" class="viewer-feedback" hidden>
         <p id="viewer-status" role="status"></p>
@@ -1444,7 +1444,7 @@
   <dialog id="player" class="player-box" aria-label="Video player" hidden>
     <div id="player-stage" class="player-stage" tabindex="-1">
       <div id="player-backdrop" class="player-backdrop" aria-hidden="true"></div>
-      <img id="player-poster" alt="" hidden />
+      <img id="player-poster" alt="" draggable="false" hidden />
       <video id="player-video" playsinline preload="auto"></video>
       <div id="player-error" class="player-error" hidden>
         <p id="player-error-text" role="status"></p>
@@ -1534,7 +1534,7 @@
       </div>
     </div>
     <div class="story-viewer-stage" id="story-viewer-stage">
-      <img id="story-viewer-img" alt="" hidden />
+      <img id="story-viewer-img" alt="" draggable="false" hidden />
       <video id="story-viewer-video" playsinline muted hidden></video>
       <div class="story-viewer-side">
         <button type="button" class="story-viewer-nav story-viewer-prev" id="story-viewer-prev" aria-label="Previous story" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>

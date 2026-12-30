@@ -298,6 +298,11 @@ run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/desktop-shortcuts.js http://127.0.0.1:8901/#peer=user:1
+# The four places the page still behaved like a page - a selection over the
+# chrome, a picture lifted out of the window, the engine's focus rectangle, a
+# scroll that chained to the document - and the two things they must not break:
+# a message still selects and copies, a file dropped from the desktop arrives.
+run node test/ui/engine-artefacts.js http://127.0.0.1:8901/#peer=user:1
 # Desktop pane resize; narrow layout remains a single reading surface.
 run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1

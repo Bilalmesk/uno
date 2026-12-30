@@ -6219,20 +6219,63 @@ function bindMessageMenu() {
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
-    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    // A held key repeats: the menu opens once, but a held arrow keeps moving
+    // down the conversation the way it does in every other list in the app.
+    if (request && event.repeat) return;
     if (request && window.getSelection()?.isCollapsed === false) return;
-    if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
+    // The conversation is one tab stop, so the arrows have to start the walk
+    // from the list itself: every other list in the app takes its arrows from
+    // its container, and this one only ever took them from a row that already
+    // had focus, which nothing but the Menu key could give it. A live selection
+    // owns the arrows, the same rule the menu handler above applies.
+    const step = ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key);
+    // A live selection owns the arrows wherever they are pressed, not only on
+    // the list: a row that already had focus would otherwise walk the
+    // conversation and leave the reader's selection behind.
+    if (step && window.getSelection()?.isCollapsed === false) return;
+    if (event.target === history && step && !event.shiftKey) {
+      const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      if (!rows.length) return;
+      const bounds = history.getBoundingClientRect();
+      const shown = rows.filter(row => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom > bounds.top && rect.top < bounds.bottom;
+      });
+      // Down and Up land on the same row the Menu key would: the two ways in
+      // must agree, or the menu and the arrows open on different messages.
+      const row = event.key === 'Home' ? (shown[0] || rows[0])
+        : event.key === 'End' ? (shown[shown.length - 1] || rows[rows.length - 1])
+        : visibleTarget();
+      if (!row) return;
+      event.preventDefault();
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      return;
+    }
+    if (!request && (!event.target.matches('.msg') ||
+      !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key))) return;
     const trigger = request && event.target.matches(messageMenuTrigger) ? event.target : null;
     const row = event.target === history ? visibleTarget() :
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
       if (showMessageMenu(row, null, trigger, true)) event.preventDefault();
-    } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    } else if (event.target !== history && !event.shiftKey &&
+      ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      const bounds = history.getBoundingClientRect();
+      const shown = rows.filter(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.bottom > bounds.top && rect.top < bounds.bottom;
+      });
       const index = rows.indexOf(row);
-      const next = index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
+      // Home and End mean the same thing from a row as from the list: the first
+      // and the last message on screen. The arrows keep their one-step walk.
+      const next = event.key === 'Home' ? (shown[0] || rows[0])
+        : event.key === 'End' ? (shown[shown.length - 1] || rows[rows.length - 1])
+        : index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
       if (next) { event.preventDefault(); next.tabIndex = -1; next.focus(); }
     }
   });
@@ -12940,6 +12983,43 @@ function restoreInlineFocus(box, target) {
   return true;
 }
 
+// A row is not a button, so the inline-focus path above never saw it: a full
+// re-render replaced every row and left focus on the document, which made the
+// arrows dead until the list was tabbed into again. A desktop list keeps its
+// place across a rebuild, so the row is found again by its message id.
+//
+// The id alone is not enough to find it. Message ids are per chat, so id 708
+// exists in every chat and in every load of the same chat, and a rebuild after
+// an account switch, a reload or a chat change would put the keyboard back on a
+// row the reader was never in. What has to match is the painted list: the id is
+// only used when the list the rows were painted for is still the list that is
+// current, and the identity is taken from that painted list rather than read at
+// the moment of capture - a capture during a change would record the new list
+// for a row that belongs to the old one.
+function captureRowFocus(box) {
+  const active = document.activeElement;
+  if (!signedInAccount() || !chatMenuScope() || !state.active || messagesPaintedOwner !== messagesPaintKey()) return null;
+  return active && active.matches('.msg') && box.contains(active) ? { id: active.dataset.id, owner: messagesPaintedOwner } : null;
+}
+
+function restoreRowFocus(box, target) {
+  // The owner has to be the list this render painted, and both comparisons are
+  // deliberate. At the only call site messagesPaintedOwner was set to
+  // messagesPaintKey() a few lines above, so the two agree there; they are kept
+  // because the captured owner is the painted one, so the painted key is what
+  // makes the guard true of the fact it recorded, and the current key is what
+  // makes it true of the list on screen now. A caller that had not just painted
+  // would need both, and this reads as the rule rather than as one call site's
+  // arithmetic.
+  if (!target || !signedInAccount() || target.owner !== messagesPaintKey() || target.owner !== messagesPaintedOwner || document.activeElement !== document.body) return false;
+  const id = target.id;
+  const row = $(`.msg[data-id="${CSS.escape(id)}"]`, box);
+  if (!row) return false;
+  row.tabIndex = -1;
+  row.focus({ preventScroll: true });
+  return true;
+}
+
 function setInlineButtonWaiting(btn, waiting) {
   if (waiting) {
     btn.setAttribute('aria-busy', 'true');
@@ -13331,6 +13411,7 @@ function renderMessages(forceFrom) {
   }
   const box = $('#messages');
   const focusedInline = captureInlineFocus(box);
+  const focusedRow = captureRowFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
   const focusedDownload = !state.selectMode && document.activeElement?.matches('#messages [data-video-save]')
     ? document.activeElement.dataset : null;
@@ -13404,7 +13485,8 @@ function renderMessages(forceFrom) {
     for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
     renderSelection();
     if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
-  } else if (!restoreInlineFocus(box, focusedInline) && focusedDownload?.peer === state.active) {
+  } else if (!restoreInlineFocus(box, focusedInline) && !restoreRowFocus(box, focusedRow) &&
+    focusedDownload?.peer === state.active) {
     const next = $$('.video-download', box).find((b) =>
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
@@ -13693,7 +13775,10 @@ function placeJumpRow() {
   const notice = $('#channel-join');
   const shown = (el) => Boolean(el && !el.hidden && el.getClientRects().length);
   const parent = shown(composer) ? composer : shown(notice) ? notice : composer;
-  if (parent && row.parentElement !== parent) parent.append(row);
+  // Prepended, not appended: the bubble floats above the composer, so the tab
+  // order has to reach it before the controls underneath it. It is positioned
+  // absolutely, so where it sits in the markup costs no layout.
+  if (parent && row.parentElement !== parent) parent.prepend(row);
 }
 
 function paintJumpVisibility() {

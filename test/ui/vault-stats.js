@@ -134,6 +134,12 @@ const open = async (page) => {
       assert.equal(await page.$eval('#vault', (el) => el.hidden), true);
       await send(page, 6, result(81));
       assert.equal(await value(page, '#vault-index-posts'), '');
+      // The switch retired the conversation and the header with it, so the Vault
+      // button is not on screen until a chat is open again. Reopen it rather than
+      // assume the old chat survived - it must not survive, that is the rule.
+      await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { timeout: 8000 });
+      await page.click('#chatlist .row[data-peer="user:1"]');
+      await page.waitForSelector('#btn-vault', { visible: true, timeout: 8000 });
       await open(page);
       await page.click('#vault-index-toggle');
       await waitCount(page, 8);

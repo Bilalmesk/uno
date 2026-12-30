@@ -29,7 +29,7 @@ const GAP_BANNER_AFTER_MS = 4000;
     headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   });
-  const page = await browser.newPage();
+  let page = await browser.newPage();
   await page.setViewport({ width: 1100, height: 800 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -190,8 +190,24 @@ const GAP_BANNER_AFTER_MS = 4000;
     await page.keyboard.press('Escape');
 
     // ---- 5. a resync that cannot read the status --------------------------
-    await post('/test/fail-state', { seconds: 8 });
-    await kill();
+    // A fresh page for this case: the earlier cases have each taken the stream
+    // down and up, and a case about the resync's failure path must not inherit
+    // whatever the browser's connection pool is doing after six gaps.
+    // A fresh tab, not a reload: a reload keeps the browser's connection pool for
+    // this origin, and after six gaps in one tab the seventh stream may never
+    // open. A new page starts with nothing pooled.
+    await page.close();
+    page = await browser.newPage();
+    await page.setViewport({ width: 1100, height: 800 });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await open();
+    const armed = await post('/test/fail-state', { seconds: 8 });
+    const probe = await page.evaluate(() => fetch('/api/state').then((r) => r.status));
+    console.log('DBG armed ' + JSON.stringify(armed) + ' probe=' + probe);
+    const killResult = await kill();
+    const downNow = await page.evaluate(() => fetch('/test/stream-state').then((r) => r.json()));
+    console.log('DBG kill ' + JSON.stringify(killResult) + ' state=' + JSON.stringify(downNow));
+    const t0 = Date.now();
     await restore();
     const suspect = await waitFor(async () => (await dotOff()) && (await banner()).shown, 12000);
     const said = await banner();
@@ -203,7 +219,7 @@ const GAP_BANNER_AFTER_MS = 4000;
     await post('/test/fail-state', { seconds: 0 });
 
     const log = await page.evaluate(() => window.__resyncLog || []);
-    console.log('RESYNC LOG ' + JSON.stringify(log.slice(-8)));
+    console.log('RESYNC LOG t0=' + (typeof t0 !== 'undefined' ? t0 : 'na') + ' ' + JSON.stringify(log));
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

@@ -1570,7 +1570,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                         self.wfile.flush()
                     _t.sleep(0.05)
                     idle += 1
-                    if idle % 200 == 0:
+                    if idle % 20 == 0:
+                        # Every second, not every ten: a page that reloaded or
+                        # navigated away leaves this thread writing to a socket
+                        # nobody reads, and a browser only allows six connections
+                        # to one host. A slow keep-alive parks a dead stream in
+                        # the pool and the next page's stream never opens.
                         self.wfile.write(b": keep-alive\n\n")
                         self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):

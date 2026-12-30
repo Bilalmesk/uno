@@ -20151,6 +20151,7 @@ async function runResync() {
     // The status is the payload itself, the same shape the boot read stores in
     // state.status. `.app` is only there for a build that nests it.
     const payload = await api('/api/state');
+    (window.__resyncLog = window.__resyncLog || []).push('status ' + (payload && payload.state) + ' @' + Date.now());
     const app = payload?.state ? payload : payload?.app;
     if (!app || app.state !== 'ready') throw new Error('status');
     if (String(app.self?.id ?? '') !== signedInAccount()) {

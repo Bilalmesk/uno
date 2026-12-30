@@ -1,0 +1,106 @@
+name: Dot33 Arabic demo font rendering proof
+on:
+  push:
+    branches: [dot33/proof-demo-arabic-font-20261230]
+permissions:
+  contents: read
+jobs:
+  font:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "2ea873f9a4eb9995b6cc930a26aab24bdfe82881"
+          git diff --exit-code HEAD^ HEAD -- web/static test/ui docs/assets
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8665 app >/tmp/arabic-demo-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore test/ui/site-screenshots.js' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8665/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8665/test/version
+          curl -fsS http://127.0.0.1:8665/test/capture-arabic.ttf -o /tmp/actual-font.ttf
+          cmp /tmp/actual-font.ttf test/ui/fixtures/noto-naskh-arabic.ttf
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/font-base.log 2>&1
+          rc=$?
+          set -e
+          echo "CURRENT_UNCHANGED exit=$rc"
+          cat /tmp/font-base.log
+          if [ "$rc" -ne 0 ]; then
+            test "$rc" -eq 1
+            grep -F 'committed picture(s) no longer match' /tmp/font-base.log
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("test/ui/site-screenshots.js")
+          s=p.read_text()
+          hook="      await pinArabic(page);"
+          extra="""      if(await page.evaluate(()=>document.documentElement.dir==='rtl')) {
+                  const marked=await page.evaluate(()=>{
+                    const leaves=[...document.querySelectorAll('body *')].filter(el=>{
+                      const r=el.getBoundingClientRect();
+                      return el.children.length===0&&/[\u0600-\u06ff]/.test(el.textContent||'')&&r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth&&getComputedStyle(el).visibility==='visible';
+                    }).slice(0,8);
+                    return leaves.map((el,i)=>{el.dataset.dot33FontProbe=String(i);return {tag:el.tagName,text:el.textContent.trim().slice(0,50),family:getComputedStyle(el).fontFamily};});
+                  });
+                  assert.ok(marked.length>=2,'no rendered Arabic leaves to inspect');
+                  const cdp=await page.createCDPSession();
+                  try {
+                    await cdp.send('DOM.enable');await cdp.send('CSS.enable');
+                    const {root}=await cdp.send('DOM.getDocument');
+                    let custom=0;
+                    for(let i=0;i<marked.length;i++){
+                      const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'[data-dot33-font-probe="'+i+'"]'});
+                      const {fonts}=await cdp.send('CSS.getPlatformFontsForNode',{nodeId});
+                      console.log('AR_RENDER_FONT',JSON.stringify({element:marked[i],fonts}));
+                      if(fonts.some(f=>f.isCustomFont&&f.glyphCount>0&&/Naskh/i.test(f.familyName+' '+f.postScriptName))) custom++;
+                    }
+                    assert.ok(custom>=2,'pinned face loaded but not used by visible Arabic leaves');
+                    console.log('AR_ACTUAL_CUSTOM_LEAVES',custom);
+                  } finally {await cdp.detach();}
+                }
+          """
+          assert s.count(hook)==1
+          p.write_text(s.replace(hook,hook+"\n"+extra))
+          PY
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/font-actual.log 2>&1
+          rc=$?
+          set -e
+          echo "ACTUAL_RENDER exit=$rc"
+          cat /tmp/font-actual.log
+          grep -F 'AR_ACTUAL_CUSTOM_LEAVES' /tmp/font-actual.log
+          if [ "$rc" -ne 0 ]; then
+            test "$rc" -eq 1
+            grep -F 'committed picture(s) no longer match' /tmp/font-actual.log
+          fi
+          git restore test/ui/site-screenshots.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("test/ui/site-screenshots.js");s=p.read_text()
+          old="/test/capture-arabic.ttf"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"/test/dot33-font-does-not-exist.ttf"))
+          PY
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/font-bad.log 2>&1
+          rc=$?
+          set -e
+          echo "MISSING_FONT exit=$rc"
+          cat /tmp/font-bad.log
+          test "$rc" -eq 1
+          grep -F 'the pinned Arabic font did not load' /tmp/font-bad.log
+          git restore test/ui/site-screenshots.js
+          git diff --exit-code

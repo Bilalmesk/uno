@@ -167,6 +167,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       detail: 'the stand-in is gone from the page state',
     });
 
+    // 4b. A delete with no peer. Telegram's common ID sequence carries these, and
+    //     a removal is the one effect that is safe without attribution: it can
+    //     only remove. Recording it is what keeps the reply from resurrecting a
+    //     row the reader watched go, and it is not the same decision as an upsert,
+    //     whose presence and content depend on which chat it belongs to.
+    await scenario('a delete with no peer still removes its row', {
+      publish: { name: 'delete', payload: { ids: [405] } },
+      observed: async () => !(await rowShown(405)),
+      settled: async () => !(await rowShown(405)),
+    });
+
     // 5. A message for ANOTHER chat, delivered while this window's reply is held.
     //    The journal must not replay it: replaying through the whole event path
     //    would run that chat's notification and latency work a second time, which

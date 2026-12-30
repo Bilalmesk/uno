@@ -20120,9 +20120,16 @@ function resyncJournalRecord(name, payload) {
     return;
   }
   if (name === 'delete') {
-    // A timed service is not a row in this window, and a delete without a peer
-    // is about the common ID sequence, which is not this journal's business.
-    if (payload?.service_only || !payload?.peer_key || payload.peer_key !== peer) return;
+    // A timed service is not a row in this window.
+    if (payload?.service_only) return;
+    // A delete with a peer is checked against this window. A delete without one
+    // is about the common ID sequence and is recorded anyway, because a removal
+    // is the one effect that is safe without attribution: it can only remove,
+    // and applying it twice is the same as applying it once. An upsert is the
+    // opposite - a row's presence and content depend on which chat it belongs
+    // to - which is why the scoping is right for upserts and wrong as a blanket
+    // rule for removals.
+    if (payload?.peer_key && payload.peer_key !== peer) return;
     const ids = (payload.ids || []).filter((id) => Number.isSafeInteger(id) && id > 0);
     if (!ids.length) return;
     resyncJournal.entries.push({ kind: 'remove', ids, kept: payload.kept === true });

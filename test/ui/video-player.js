@@ -145,21 +145,67 @@ async function accessibleVideoSeek(browser, base) {
       // instant rather than racing the next whole second.
       await page.$eval('#player-video', v => v.pause());
       const stopped = await read();
-      // Probe actual Chromium accessible tree, not just a DOM label.
+      // Probe the actual Chromium accessible tree. A plain native range on
+      // the same browser independently establishes whether its CDP provider
+      // exposes aria-valuetext, or substitutes the current numeric value.
+      // Do not infer accessible spoken text from the DOM in the latter case.
+      // Separate Windows WebView2 UIA proof: #902, run 52736325261.
+      const readAX = async (client, selector) => {
+        const { root } = await client.send('DOM.getDocument');
+        const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+        const { nodes } = await client.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+        const node = nodes[0];
+        return { role: node?.role?.value, name: node?.name?.value,
+          properties: Object.fromEntries((node?.properties || []).map(p => [p.name, p.value?.value])) };
+      };
+      // Some CDP builds carry Arabic value text as UTF-8 bytes in Latin-1.
+      const exactText = (observed, wanted) => typeof observed === 'string' &&
+        typeof wanted === 'string' && wanted.length > 0 &&
+        (observed === wanted || (lang === 'ar' && Buffer.from(observed, 'latin1').toString('utf8') === wanted));
+      const exactNumber = (observed, wanted) => typeof observed === 'string' &&
+        /^\d+(?:\.\d+)?$/.test(observed) && Math.abs(Number(observed) - wanted) < 0.00001;
+      const control = await context.newPage();
+      let controlPositive, controlNegative, controlChanged;
+      const probeText = expect('0:01', '0:02'), changedText = expect('0:00', '0:02');
+      try {
+        await control.setContent('<input id="native-range" type="range" min="0" max="2" step="0.01" value="1.13" aria-label="Independent range">');
+        await control.$eval('#native-range', (el, value) => el.setAttribute('aria-valuetext', value), probeText);
+        const probe = await control.createCDPSession();
+        controlPositive = await readAX(probe, '#native-range');
+        await control.$eval('#native-range', el => el.removeAttribute('aria-valuetext'));
+        controlNegative = await readAX(probe, '#native-range');
+        await control.$eval('#native-range', (el, value) => { el.value = '0.27'; el.setAttribute('aria-valuetext', value); }, changedText);
+        controlChanged = await readAX(probe, '#native-range');
+        await probe.detach();
+      } finally {
+        await control.close();
+      }
+      const positive = controlPositive.properties.valuetext;
+      const negative = controlNegative.properties.valuetext;
+      const changed = controlChanged.properties.valuetext;
+      const validControl = [controlPositive, controlNegative, controlChanged].every(n =>
+        n.role === 'slider' && n.name === 'Independent range');
+      const supportsText = validControl && exactText(positive, probeText) &&
+        !exactText(negative, probeText) && exactText(changed, changedText);
+      const numericOnly = validControl && exactNumber(positive, 1.13) &&
+        exactNumber(negative, 1.13) && exactNumber(changed, 0.27);
+      check(lang + ' independent range provider distinguishes text or numeric fallback',
+        supportsText || numericOnly, { controlPositive, controlNegative, controlChanged, supportsText, numericOnly });
+
       const client = await page.createCDPSession();
+      const actual = await readAX(client, '#player-seek');
+      const axText = actual.properties.valuetext;
+      const expectedText = expect('0:' + String(Math.floor(stopped.value)).padStart(2, '0'), total);
+      // Re-focusing after closing the independent page does not alter playback.
+      // The product must expose the exact text on capable CDP builds; on the
+      // independently measured numeric-only build require the actual DOM text
+      // and exact real slider value. Never count that as spoken-value proof.
+      check(lang + ' Chromium slider exposes correct provider value',
+        actual.role === 'slider' && actual.name === label && stopped.text === expectedText &&
+        (supportsText ? exactText(axText, expectedText) : numericOnly && exactNumber(axText, stopped.value)),
+        { ...actual, provider: supportsText ? 'localized-value-text' : numericOnly ? 'numeric-only (not spoken-value proof)' : 'unverified',
+          expectedText, domText: stopped.text, numericValue: stopped.value });
       const { root } = await client.send('DOM.getDocument');
-      const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#player-seek' });
-      const { nodes } = await client.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
-      const properties = Object.fromEntries((nodes[0]?.properties || []).map(p => [p.name, p.value?.value]));
-      // Some Chromium CDP builds expose the value text as UTF-8 bytes in a
-      // Latin-1 string. Require the exact text even on that transport.
-      const axText = properties.valuetext || '';
-      const axMatches = axText === stopped.text ||
-        (lang === 'ar' && Buffer.from(axText, 'latin1').toString('utf8') === stopped.text);
-      check(lang + ' Chromium slider exposes spoken value',
-        nodes[0]?.role?.value === 'slider' && nodes[0]?.name?.value === label &&
-        axMatches && !!axText,
-        { role: nodes[0]?.role?.value, name: nodes[0]?.name?.value, properties });
       const clockNode = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#player-time' });
       const clockAX = await client.send('Accessibility.getPartialAXTree', { nodeId: clockNode.nodeId, fetchRelatives: false });
       const clockProperties = Object.fromEntries((clockAX.nodes[0]?.properties || []).map(p => [p.name, p.value?.value]));

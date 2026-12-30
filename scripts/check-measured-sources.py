@@ -41,10 +41,41 @@ def working_text(path):
         return None
 
 
+def unrun_harnesses():
+    """A new harness the launcher never runs is a harness that never runs.
+
+    run-all.sh already refuses at run time when a test/ui/*.js is not named in
+    it, but that answer arrives in CI. Asking here means the commit is refused
+    instead, and the file that decides whether the suite can run at all is not
+    the one thing nobody invokes.
+    """
+    launcher = ROOT / "test" / "ui" / "run-all.sh"
+    try:
+        named = launcher.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+                            cwd=ROOT, capture_output=True, text=True)
+    if staged.returncode != 0:
+        return []
+    missing = []
+    for path in staged.stdout.splitlines():
+        if not path.startswith("test/ui/") or not path.endswith(".js"):
+            continue
+        name = path.rsplit("/", 1)[-1]
+        if f"test/ui/{name}" not in named:
+            missing.append(name)
+    return missing
+
+
 def main():
-    if not DECLARATION.exists():
-        return 0
     failures = 0
+    for name in unrun_harnesses():
+        print(f"check-measured-sources: test/ui/{name} is a harness run-all.sh never runs.",
+              file=sys.stderr)
+        failures += 1
+    if not DECLARATION.exists():
+        return 1 if failures else 0
     for line in DECLARATION.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):

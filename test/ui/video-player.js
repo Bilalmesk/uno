@@ -14,6 +14,225 @@ const video = '#player-video';
 const STATUS_WORDS = /Preparing video|Getting the video|Opening video|Video ready|downloading metadata|Buffering video/i;
 
 
+async function accessibleVideoSeek(browser, base) {
+  const failures = [];
+  const check = (label, ok, detail) => {
+    console.log((ok ? 'ok ' : 'FAIL ') + label + ' ' + JSON.stringify(detail));
+    if (!ok) failures.push(label);
+  };
+  for (const lang of ['en', 'ar']) {
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    await page.setViewport({ width: 1100, height: 720 });
+    page.setDefaultTimeout(12000);
+    await page.evaluateOnNewDocument(lang => localStorage.setItem('uno-lang', lang), lang);
+    let hold = true, held;
+    const outside = [];
+    const origin = new URL(base).origin;
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      const url = new URL(req.url());
+      if (url.origin !== origin && !['data:', 'blob:'].includes(url.protocol)) {
+        outside.push(url.origin);
+        return req.abort();
+      }
+      if (hold && url.pathname === '/api/play') { held = req; return; }
+      return req.continue();
+    });
+    const read = () => page.evaluate(() => {
+      const seek = document.querySelector('#player-seek');
+      const clock = document.querySelector('#player-time');
+      const v = document.querySelector('#player-video');
+      return {
+        locale: document.documentElement.lang,
+        text: seek.getAttribute('aria-valuetext'),
+        label: seek.getAttribute('aria-label'),
+        live: clock.getAttribute('aria-live'),
+        ownLive: seek.getAttribute('aria-live'),
+        visible: clock.textContent,
+        value: Number(seek.value), duration: v.duration, current: v.currentTime,
+        paused: v.paused, focused: document.activeElement === seek,
+      };
+    });
+    const expect = (at, total) => lang === 'ar' ? at + ' من ' + total : at + ' of ' + total;
+    const unknown = lang === 'ar' ? 'مدة الفيديو غير معروفة' : 'Video duration unknown';
+    const label = lang === 'ar' ? 'التقدّم داخل الفيديو' : 'Seek in the video';
+    try {
+      await page.goto(base, { waitUntil: 'networkidle2' });
+      await page.waitForSelector(card, { visible: true });
+      await page.click(card);
+      await page.waitForSelector(dialog, { visible: true });
+      await page.focus('#player-seek');
+      const opening = await read();
+      check(lang + ' focused seek before actual metadata', opening.locale === lang &&
+        opening.focused && opening.label === label && opening.duration === null &&
+        opening.text === unknown, opening);
+      check(lang + ' the separate clock is not a live region and slider has no aria-live',
+        opening.live === 'off' && opening.ownLive === null, opening);
+      assert.ok(held, 'stub play response is held before metadata');
+      hold = false;
+      await held.continue();
+      held = null;
+      await page.waitForFunction(() => document.querySelector('#player-video').readyState >= 2);
+      await page.evaluate(() => {
+        const v = document.querySelector('#player-video');
+        v.pause();
+        v.currentTime = 0;
+      });
+      await page.waitForFunction(() => !document.querySelector('#player-video').seeking);
+      const start = await read();
+      const total = start.visible.split(' / ')[1];
+      assert.ok(start.duration >= 1.5 && start.duration < 3, 'actual fixture metadata');
+      assert.ok(start.paused && start.focused && start.value === 0, 'the paused focused slider is at the start');
+      check(lang + ' metadata replaces the unknown value with elapsed and total',
+        start.text === expect('0:00', total), start);
+
+      // Use the existing input path while paused: the thumb previews a second
+      // distinct from the element's real place until change commits that seek.
+      await page.$eval('#player-seek', el => {
+        el.value = '1';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const preview = await read();
+      check(lang + ' paused scrub describes thumb before the seek is committed',
+        preview.text === expect('0:01', total) && preview.value === 1 &&
+        preview.current < 0.1 && preview.visible === '0:01 / ' + total, preview);
+
+      // A progress event can repaint underneath a held scrub. The accessible
+      // value still belongs to the thumb, not the media's old currentTime.
+      await page.$eval('#player-video', v => v.dispatchEvent(new Event('progress')));
+      const repaint = await read();
+      check(lang + ' held scrub retains the accessible thumb value through repaint',
+        repaint.text === expect('0:01', total) && repaint.value === 1 &&
+        repaint.current < 0.1, repaint);
+
+      await page.$eval('#player-seek', el => el.dispatchEvent(new Event('change', { bubbles: true })));
+      await page.waitForFunction(() => {
+        const v = document.querySelector('#player-video');
+        return !v.seeking && v.currentTime >= 0.99;
+      });
+      const committed = await read();
+      check(lang + ' paused committed seek keeps correct value text',
+        committed.paused && committed.text === expect('0:01', total) && committed.focused, committed);
+
+      // Media progress events can be frequent. Do not keep rewriting the
+      // same spoken second and provoking redundant accessibility events.
+      const writes = await page.evaluate(() => {
+        const seek = document.querySelector('#player-seek');
+        const v = document.querySelector('#player-video');
+        const observer = new MutationObserver(() => {});
+        observer.observe(seek, { attributes: true, attributeFilter: ['aria-valuetext'] });
+        for (let i = 0; i < 10; i++) v.dispatchEvent(new Event('progress'));
+        const count = observer.takeRecords().length;
+        observer.disconnect();
+        return count;
+      });
+      check(lang + ' unchanged spoken value is not rewritten on progress', writes === 0, writes);
+
+      await page.evaluate(async () => {
+        const v = document.querySelector('#player-video');
+        v.currentTime = 0;
+        v.playbackRate = 0.5;
+        await v.play();
+      });
+      await page.waitForFunction(() => document.querySelector('#player-time').textContent.startsWith('0:01 / ') &&
+        !document.querySelector('#player-video').paused);
+      const playing = await read();
+      check(lang + ' real playback updates the elapsed value text',
+        playing.text === expect(playing.visible.split(' / ')[0], total) &&
+        playing.value >= 1 && !playing.paused && playing.focused, playing);
+      // Hold the actual played position so the tree and DOM refer to the same
+      // instant rather than racing the next whole second.
+      await page.$eval('#player-video', v => v.pause());
+      const stopped = await read();
+      // Probe the actual Chromium accessible tree. A plain native range on
+      // the same browser independently establishes whether its CDP provider
+      // exposes aria-valuetext, or substitutes the current numeric value.
+      // Do not infer accessible spoken text from the DOM in the latter case.
+      // Separate Windows WebView2 UIA proof: #902, run 52736325261.
+      const readAX = async (client, selector) => {
+        const { root } = await client.send('DOM.getDocument');
+        const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+        const { nodes } = await client.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+        const node = nodes[0];
+        return { role: node?.role?.value, name: node?.name?.value,
+          properties: Object.fromEntries((node?.properties || []).map(p => [p.name, p.value?.value])) };
+      };
+      // Some CDP builds carry Arabic value text as UTF-8 bytes in Latin-1.
+      const exactText = (observed, wanted) => typeof observed === 'string' &&
+        typeof wanted === 'string' && wanted.length > 0 &&
+        (observed === wanted || (lang === 'ar' && Buffer.from(observed, 'latin1').toString('utf8') === wanted));
+      const exactNumber = (observed, wanted) => typeof observed === 'string' &&
+        /^\d+(?:\.\d+)?$/.test(observed) && Math.abs(Number(observed) - wanted) < 0.00001;
+      const control = await context.newPage();
+      let controlPositive, controlNegative, controlChanged;
+      const probeText = expect('0:01', '0:02'), changedText = expect('0:00', '0:02');
+      try {
+        await control.setContent('<input id="native-range" type="range" min="0" max="2" step="0.01" value="1.13" aria-label="Independent range">');
+        await control.$eval('#native-range', (el, value) => el.setAttribute('aria-valuetext', value), probeText);
+        const probe = await control.createCDPSession();
+        controlPositive = await readAX(probe, '#native-range');
+        await control.$eval('#native-range', el => el.removeAttribute('aria-valuetext'));
+        controlNegative = await readAX(probe, '#native-range');
+        await control.$eval('#native-range', (el, value) => { el.value = '0.27'; el.setAttribute('aria-valuetext', value); }, changedText);
+        controlChanged = await readAX(probe, '#native-range');
+        await probe.detach();
+      } finally {
+        await control.close();
+      }
+      const positive = controlPositive.properties.valuetext;
+      const negative = controlNegative.properties.valuetext;
+      const changed = controlChanged.properties.valuetext;
+      const validControl = [controlPositive, controlNegative, controlChanged].every(n =>
+        n.role === 'slider' && n.name === 'Independent range');
+      const supportsText = validControl && exactText(positive, probeText) &&
+        !exactText(negative, probeText) && exactText(changed, changedText);
+      const numericOnly = validControl && exactNumber(positive, 1.13) &&
+        exactNumber(negative, 1.13) && exactNumber(changed, 0.27);
+      check(lang + ' independent range provider distinguishes text or numeric fallback',
+        supportsText || numericOnly, { controlPositive, controlNegative, controlChanged, supportsText, numericOnly });
+
+      const client = await page.createCDPSession();
+      const actual = await readAX(client, '#player-seek');
+      const axText = actual.properties.valuetext;
+      const expectedText = expect('0:' + String(Math.floor(stopped.value)).padStart(2, '0'), total);
+      // Re-focusing after closing the independent page does not alter playback.
+      // The product must expose the exact text on capable CDP builds; on the
+      // independently measured numeric-only build require the actual DOM text
+      // and exact real slider value. Never count that as spoken-value proof.
+      check(lang + ' Chromium slider exposes correct provider value',
+        actual.role === 'slider' && actual.name === label && stopped.text === expectedText &&
+        (supportsText ? exactText(axText, expectedText) : numericOnly && exactNumber(axText, stopped.value)),
+        { ...actual, provider: supportsText ? 'localized-value-text' : numericOnly ? 'numeric-only (not spoken-value proof)' : 'unverified',
+          expectedText, domText: stopped.text, numericValue: stopped.value });
+      const { root } = await client.send('DOM.getDocument');
+      const clockNode = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#player-time' });
+      const clockAX = await client.send('Accessibility.getPartialAXTree', { nodeId: clockNode.nodeId, fetchRelatives: false });
+      const clockProperties = Object.fromEntries((clockAX.nodes[0]?.properties || []).map(p => [p.name, p.value?.value]));
+      check(lang + ' Chromium clock does not announce continuously',
+        !['polite', 'assertive'].includes(clockProperties.live), clockProperties);
+      await client.detach();
+
+      // Reopening must not expose the last video's value while metadata is
+      // missing. Hold the actual second response instead of simulating NaN.
+      await page.click('#player-close');
+      await page.waitForFunction(() => !document.querySelector('#player').open);
+      hold = true;
+      await page.click(card);
+      await page.waitForSelector(dialog, { visible: true });
+      await page.focus('#player-seek');
+      const reopened = await read();
+      check(lang + ' reopened video does not inherit the previous time value',
+        reopened.text === unknown && reopened.duration === null && reopened.focused, reopened);
+      if (held) await held.abort();
+      check(lang + ' refuses all non-fixture requests', outside.length === 0, outside);
+    } finally {
+      await context.close();
+    }
+  }
+  assert.deepEqual(failures, [], 'accessible full video seek value');
+}
+
 async function focusedVideoControls(browser, base) {
   // Independent fresh pages use actual locale selection and trusted keyboard
   // events. Continue after failures so the original handler produces evidence
@@ -155,6 +374,7 @@ async function focusedVideoControls(browser, base) {
   try {
     const base=process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1';
     if (process.env.UNO_FOCUSED_VIDEO_ONLY === '1') {
+      await accessibleVideoSeek(browser,base);
       await focusedVideoControls(browser,base);
       return;
     }
@@ -436,6 +656,7 @@ async function focusedVideoControls(browser, base) {
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(', '));
     console.log('Video player: opens on the click with the poster, plays with no status text, transport, keyboard, RTL, close and failure recovery passed.');
     await page.close();
+    await accessibleVideoSeek(browser,base);
     await focusedVideoControls(browser,base);
   } finally {
     await browser.close();

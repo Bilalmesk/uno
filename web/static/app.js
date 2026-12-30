@@ -5958,8 +5958,11 @@ function bindMessageMenu() {
     // had focus, which nothing but the Menu key could give it. A live selection
     // owns the arrows, the same rule the menu handler above applies.
     const step = ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key);
+    // A live selection owns the arrows wherever they are pressed, not only on
+    // the list: a row that already had focus would otherwise walk the
+    // conversation and leave the reader's selection behind.
+    if (step && window.getSelection()?.isCollapsed === false) return;
     if (event.target === history && step && !event.shiftKey) {
-      if (window.getSelection()?.isCollapsed === false) return;
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
       if (!rows.length) return;
       const bounds = history.getBoundingClientRect();

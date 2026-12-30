@@ -620,6 +620,41 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     check('the jump button comes before the composer controls in the tab order',
       jumpShown && jumpAt >= 0 && composerAt > jumpAt, `shown=${jumpShown} ${walk.join(' -> ')}`);
 
+    // A live text selection owns the arrows. A row that already had focus used
+    // to walk the conversation anyway, so pressing Down with a phrase selected
+    // moved the reader's focus and left the selection behind. The guard is one
+    // line in the keydown handler and this is the case that needs it: without
+    // it, focus lands on another message.
+    const selection = await page.evaluate(() => {
+      const row = document.querySelector('.msg[data-id="708"]') || document.querySelector('.msg');
+      if (!row) return null;
+      const body = row.querySelector('.bubble .body') || row.querySelector('.bubble');
+      if (!body) return null;
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      const range = document.createRange();
+      range.selectNodeContents(body);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return { id: row.dataset.id, focused: document.activeElement === row, collapsed: sel.isCollapsed,
+        text: String(sel).slice(0, 20) };
+    });
+    if (selection) {
+      await page.keyboard.press('ArrowDown');
+      await sleep(120);
+      const after = await page.evaluate(() => {
+        const el = document.activeElement;
+        return { id: el && el.dataset ? el.dataset.id : '', tag: el ? el.tagName : 'none',
+          collapsed: window.getSelection()?.isCollapsed, menu: !document.querySelector('#message-menu')?.hidden };
+      });
+      check('a live selection keeps the arrows from walking the conversation',
+        selection.focused && selection.collapsed === false && after.id === selection.id && !after.menu,
+        'selected "' + selection.text + '" on ' + selection.id + ', after ArrowDown focus is ' + (after.id || after.tag) + ', menu=' + after.menu);
+    } else {
+      check('a live selection keeps the arrows from walking the conversation', false, 'no message row to select in');
+    }
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   } finally {

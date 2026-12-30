@@ -34,6 +34,15 @@ for path in $staged; do
   esac
 done
 
+# A measurement swaps or reverts a file and the restore is never staged: the
+# commit then carries the tests without the change they measure, and the tests
+# pass because the behaviour they assert is what the old code already did. The
+# declaration in test/measured-sources.txt says what each test measures, and this
+# refuses the commit when the staged code no longer contains it.
+if ! python3 scripts/check-measured-sources.py; then
+  status=1
+fi
+
 if [ "$status" -ne 0 ]; then
   echo "pre-commit: nothing was committed. Add the paths you meant to change, not -A." >&2
 fi

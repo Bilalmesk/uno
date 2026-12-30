@@ -1790,7 +1790,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                 for m in MESSAGES:
                     if m.get('msg_id') == want and m.get('peer_key', 'user:1') == (body.get('peer') or 'user:1'):
                         m['text'] = body['edit'].get('text') or m.get('text')
-                        m['edit_ts'] = int(time.time())
+                        # An explicit edit_ts lets a case send an edit OLDER than
+                        # what the page holds, which must not win.
+                        # `0 or time.time()` is time.time(): an explicit zero is
+                        # a real value here, so it is tested for presence.
+                        given = body['edit'].get('edit_ts')
+                        m['edit_ts'] = int(given) if given is not None else int(time.time())
                         changed['edited'] = want
                         break
             if body.get('add'):

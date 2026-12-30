@@ -212,6 +212,27 @@ const GAP_BANNER_AFTER_MS = 4000;
       gapForEdit && edited,
       `id ${editTarget}, gap: ${gapForEdit}, replaced: ${edited}`);
 
+    // ---- 3c2. an edit OLDER than what the page holds does not win ----------
+    // The other direction of the same rule: a reply carrying stale text must not
+    // overwrite what the reader is looking at.
+    await open();
+    const staleTarget = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#messages .msg[data-id]')].map((el) => Number(el.dataset.id));
+      return rows.length > 2 ? rows[2] : 0;
+    });
+    const textBeforeStale = await page.evaluate((id) =>
+      (state.messages.find((m) => m.msg_id === id) || {}).text || '', staleTarget);
+    await kill();
+    const gapForStale = await waitFor(() => dotOff(), 5000);
+    await world({ edit: { id: staleTarget, text: 'stale text that must not win', edit_ts: 0 } });
+    await restore();
+    const staleResynced = await waitFor(async () => !(await dotOff()), 12000);
+    const textAfterStale = await page.evaluate((id) =>
+      (state.messages.find((m) => m.msg_id === id) || {}).text || '', staleTarget);
+    check('an older edit does not overwrite what the page holds',
+      gapForStale && staleResynced && textBeforeStale === textAfterStale,
+      `id ${staleTarget}, before: ${JSON.stringify(textBeforeStale)}, after: ${JSON.stringify(textAfterStale)}`);
+
     // ---- 3d. a row outside the reply's range survives ---------------------
     // The reply covers the latest page. A row the page holds from further back
     // is legitimately absent from it, and treating "absent" as "deleted" would
@@ -266,8 +287,11 @@ const GAP_BANNER_AFTER_MS = 4000;
     // The dot coming back on is the resync completing: it is cleared at the end
     // of runResync, after the merge and the paint. Waiting for it rather than
     // sleeping means a slow runner cannot pass this case with the composer
-    // clobbered and the resync still in flight.
-    await waitFor(async () => !(await dotOff()), 12000);
+    // clobbered and the resync still in flight - and the result is ASSERTED,
+    // because a wait whose boolean is thrown away passes when the thing never
+    // happens at all. This case has been trivially true three times for exactly
+    // that reason; the mutation that catches it is "the resync never completes".
+    const resyncFinished = await waitFor(async () => !(await dotOff()), 12000);
     const kept = await page.evaluate(() => {
       const c = document.querySelector('#composer');
       return {
@@ -278,9 +302,9 @@ const GAP_BANNER_AFTER_MS = 4000;
       };
     });
     check('a resync leaves the composer, the caret, the scroll and an open menu alone',
-      gapSeen && kept.value === typed.value && kept.caret === typed.caret &&
+      gapSeen && resyncFinished && kept.value === typed.value && kept.caret === typed.caret &&
       Math.abs(kept.scroll - typed.scroll) <= 2 && kept.menuOpen === menuOpenBefore,
-      `gap seen: ${gapSeen}, typed ${JSON.stringify(typed)}, kept ${JSON.stringify(kept)}, menu before: ${menuOpenBefore}`);
+      `gap seen: ${gapSeen}, resync finished: ${resyncFinished}, typed ${JSON.stringify(typed)}, kept ${JSON.stringify(kept)}, menu before: ${menuOpenBefore}`);
     await page.keyboard.press('Escape');
 
     // ---- 5. a resync that cannot read the status --------------------------

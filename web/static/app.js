@@ -1968,6 +1968,11 @@ let inlinePreviewFrame = 0;
 let inlinePreviewQuiet = 0;
 let inlinePreviewReleaseTimer = 0;
 let messagesScrolling = 0;
+// A press is a state, not an event: while one is held, nothing deferred may
+// start, and the observer below is as bound by that as the queue is. Every path
+// a press can end on clears it - release, cancel, a move with no buttons left
+// (the release we never saw), and the window losing focus.
+let inlinePreviewPressed = false;
 
 function inlinePreviewOwner() {
   return { account: signedInAccount(), scope: chatMenuScope() };
@@ -1994,7 +1999,7 @@ function stopInlinePreviews() {
   inlinePreviewQuiet = 0;
 }
 function scheduleInlinePreviewDrain() {
-  if (messagesScrolling || inlinePreviewMenuOpen() || !inlinePreviewQueue.size) return;
+  if (messagesScrolling || inlinePreviewPressed || inlinePreviewMenuOpen() || !inlinePreviewQueue.size) return;
   cancelInlinePreviewFrame();
   const generation = inlinePreviewGeneration;
   inlinePreviewFrame = requestAnimationFrame(() => {
@@ -2016,7 +2021,9 @@ function drainInlinePreviews(generation) {
     examined++;
     inlinePreviewQueue.delete(card);
     if (!card.isConnected) continue;
-    if (!inlinePreviewOwnerCurrent(owner)) continue;
+    // An admission that had no account or scope to record is checked against
+    // the session at start instead, so a card is never stranded unloaded.
+    if (!inlinePreviewOwnerCurrent(owner || inlinePreviewOwner())) continue;
     const box = card.getBoundingClientRect();
     const near = box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
     if (!near) { inlinePreviewObserver.observe(card); continue; }
@@ -2048,11 +2055,13 @@ function noteMessagesScroll() {
 // deferred may start, so a load can never land between a press and the click it
 // becomes.
 function noteInlinePreviewPress() {
+  inlinePreviewPressed = true;
   clearTimeout(inlinePreviewReleaseTimer);
   inlinePreviewReleaseTimer = 0;
   stopInlinePreviews();
 }
 function noteInlinePreviewRelease() {
+  inlinePreviewPressed = false;
   clearTimeout(inlinePreviewReleaseTimer);
   // A click or a context menu opens within a few milliseconds of the release,
   // so the drain waits out the quiet window before it may start anything. The
@@ -2067,9 +2076,13 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   for (const { target, isIntersecting } of entries) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
     if (!target.isConnected || !isIntersecting) continue;
+    // One owner decides when a picture may start: while the list is moving or a
+    // pointer is held, the queue owns it and the observer only admits; with
+    // neither in play the observer starts it directly. The observer must not
+    // start what the press stopped, which is the hole this branch closes.
     const owner = inlinePreviewOwner();
-    if (messagesScrolling && owner.account && owner.scope) {
-      inlinePreviewQueue.set(target, owner);
+    if (messagesScrolling || inlinePreviewPressed) {
+      inlinePreviewQueue.set(target, owner.account && owner.scope ? owner : null);
       continue;
     }
     void showInlineImage(target);
@@ -2081,6 +2094,16 @@ messagesList?.addEventListener('scroll', noteMessagesScroll, { passive: true });
 messagesList?.addEventListener('pointerdown', noteInlinePreviewPress, { passive: true, capture: true });
 window.addEventListener('pointerup', noteInlinePreviewRelease, { passive: true });
 window.addEventListener('pointercancel', noteInlinePreviewRelease, { passive: true });
+// A release that never arrives - the pointer left the window, or the button came
+// up somewhere the page did not hear - would leave the press flag stuck and the
+// pictures with it. A move with no buttons down is that release, and a window
+// that lost focus has none to give.
+window.addEventListener('pointermove', (event) => {
+  if (inlinePreviewPressed && !event.buttons) noteInlinePreviewRelease();
+}, { passive: true });
+window.addEventListener('blur', () => {
+  if (inlinePreviewPressed) noteInlinePreviewRelease();
+});
 
 // A preview's picture is a band inside a card, not a photo to open: it loads
 // when it is near the viewport, through the same queue and cache as every other

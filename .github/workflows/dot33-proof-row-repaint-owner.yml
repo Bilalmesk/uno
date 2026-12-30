@@ -11,14 +11,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "e44585093f48ced11ff62b723caa3383f7942c98"
-          git diff --exit-code HEAD^ HEAD -- web/static/app.js
+          git merge-base --is-ancestor e44585093f48ced11ff62b723caa3383f7942c98 HEAD
+          git diff --exit-code e44585093f48ced11ff62b723caa3383f7942c98 HEAD -- web/static/app.js
           npm ci --prefix test/ui --no-audit --no-fund
+          if node test/ui/dot33-row-repaint-owner-proof.js > /tmp/row-repaint-before.log 2>&1; then
+            echo 'unexpected baseline green'; exit 1
+          fi
+          cat /tmp/row-repaint-before.log
+          grep -Fq 'Summary: 2/8 pass' /tmp/row-repaint-before.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('web/static/app.js')
+          text = p.read_text()
+          a = "  return active && active.matches('.msg') && box.contains(active) ? active.dataset.id : null;"
+          b = "  if (!signedInAccount() || !chatMenuScope() || !state.active || messagesPaintedOwner !== messagesPaintKey()) return null;\n  return active && active.matches('.msg') && box.contains(active) ? { id: active.dataset.id, owner: messagesPaintedOwner } : null;"
+          assert text.count(a) == 1
+          text = text.replace(a,b)
+          # Use a smaller unambiguous prefix, keeping the existing row lookup.
+          old = "function restoreRowFocus(box, id) {\n  if (!id || document.activeElement !== document.body) return false;"
+          new = "function restoreRowFocus(box, target) {\n  if (!target || !signedInAccount() || target.owner !== messagesPaintKey() || target.owner !== messagesPaintedOwner || document.activeElement !== document.body) return false;\n  const id = target.id;"
+          assert text.count(old) == 1
+          p.write_text(text.replace(old,new))
+          PY
+          git diff --stat
           node test/ui/dot33-row-repaint-owner-proof.js
+          node test/ui/message-actions-keyboard.js
+          git restore -- web/static/app.js
+          git diff --exit-code HEAD -- web/static/app.js

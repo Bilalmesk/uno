@@ -12741,6 +12741,14 @@ function captureRowFocus(box) {
 }
 
 function restoreRowFocus(box, target) {
+  // The owner has to be the list this render painted, and both comparisons are
+  // deliberate. At the only call site messagesPaintedOwner was set to
+  // messagesPaintKey() a few lines above, so the two agree there; they are kept
+  // because the captured owner is the painted one, so the painted key is what
+  // makes the guard true of the fact it recorded, and the current key is what
+  // makes it true of the list on screen now. A caller that had not just painted
+  // would need both, and this reads as the rule rather than as one call site's
+  // arithmetic.
   if (!target || !signedInAccount() || target.owner !== messagesPaintKey() || target.owner !== messagesPaintedOwner || document.activeElement !== document.body) return false;
   const id = target.id;
   const row = $(`.msg[data-id="${CSS.escape(id)}"]`, box);

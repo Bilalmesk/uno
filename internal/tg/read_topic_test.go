@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/gotd/td/tg"
+
+	"uno/internal/store"
 )
 
 type fakeTopicReadRPC struct {
@@ -71,6 +73,13 @@ func TestReadTopicHistoryReportsARefusal(t *testing.T) {
 // nothing.
 func TestATopicReadFromAnotherDeviceIsApplied(t *testing.T) {
 	m := forumManager(t)
+	// SetDialogReadInbox updates a row and does not create one, so the chat has
+	// to exist before the read is applied - otherwise this test asserts that a
+	// marker it never set did not move, which passes for the wrong reason and
+	// failed here for the right one.
+	if err := m.st.UpsertDialog(store.Dialog{PeerKey: "channel:20", TopMessage: 900, ReadInbox: 400, OrderTS: 10}); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.st.SetDialogReadInbox("channel:20", 400, 5); err != nil {
 		t.Fatal(err)
 	}

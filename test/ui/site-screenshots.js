@@ -269,28 +269,45 @@ const seed = 1731589200;
     // happens to have. Two machines then capture two different pictures - 16% of
     // the Arabic capture differed between the author's box and the runner - and a
     // stale-picture gate that has to tolerate that would tolerate a real change.
+    //
     // The font is bundled with this harness, not with the app, and is pinned for
     // the capture only, by unicode range so Latin keeps the app's own families.
+    // It is served from this fixture's own origin rather than as a data: URL
+    // because the page sets `font-src 'self'`: a data: URL is refused before it
+    // is used, and a font that silently fails to load leaves the picture stable
+    // on one machine and different on the next - the exact bug this guards.
     // Noto Naskh Arabic, SIL Open Font License 1.1.
-    const arabicFont = fs.readFileSync(path.join(__dirname, 'fixtures', 'noto-naskh-arabic.ttf')).toString('base64');
     const pinArabic = async (page) => {
-      await page.evaluate(async (font) => {
+      const loaded = await page.evaluate(async () => {
         if (!document.getElementById('capture-arabic-font')) {
           const style = document.createElement('style');
           style.id = 'capture-arabic-font';
           style.textContent = "@font-face{font-family:'Capture Arabic';font-style:normal;font-weight:400;" +
-            "src:url(data:font/ttf;base64," + font + ") format('truetype');" +
+            "src:url('/test/capture-arabic.ttf') format('truetype');" +
             'unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F;}';
           document.head.appendChild(style);
         }
-        await document.fonts.load("16px 'Capture Arabic'");
+        // load() rejects when the font cannot be fetched, and a rejected
+        // promise here would fail with a network error that says nothing about
+        // what went wrong. Swallowed, so the assertions below name it.
+        try { await document.fonts.load("16px 'Capture Arabic'", '\u0645\u0631\u062d\u0628\u0627'); } catch {}
         await document.fonts.ready;
         for (const element of document.querySelectorAll('*')) {
           const family = getComputedStyle(element).fontFamily;
           if (!family.includes('Capture Arabic')) element.style.fontFamily = "'Capture Arabic', " + family;
         }
         await document.fonts.ready;
-      }, arabicFont);
+        const face = [...document.fonts].find((f) => f.family.replace(/['"]/g, '') === 'Capture Arabic');
+        return {
+          state: face ? face.status : 'missing',
+          check: document.fonts.check("16px 'Capture Arabic'", '\u0645\u0631\u062d\u0628\u0627'),
+        };
+      });
+      // A capture that quietly falls back to the system font is stable on any one
+      // machine and different on the next, so "the picture matched" is not
+      // evidence that the pin worked. This is.
+      assert.equal(loaded.state, 'loaded', 'the pinned Arabic font did not load - the capture would fall back to the system font');
+      assert.equal(loaded.check, true, 'the pinned Arabic font is not usable for Arabic text');
     };
 
     async function capture(page, quality) {

@@ -278,36 +278,79 @@ const seed = 1731589200;
     // on one machine and different on the next - the exact bug this guards.
     // Noto Naskh Arabic, SIL Open Font License 1.1.
     const pinArabic = async (page) => {
-      const loaded = await page.evaluate(async () => {
+      const report = await page.evaluate(async () => {
         if (!document.getElementById('capture-arabic-font')) {
+          // The app's own value has to be read and written back explicitly: a
+          // custom property that references itself is cyclic and becomes invalid,
+          // which drops the page to the browser's default font rather than
+          // prepending anything. That mistake is why the Arabic text was drawn in
+          // DejaVu Sans while the font was loaded and measurable.
+          const appFont = getComputedStyle(document.documentElement).getPropertyValue('--font').trim();
           const style = document.createElement('style');
           style.id = 'capture-arabic-font';
           style.textContent = "@font-face{font-family:'Capture Arabic';font-style:normal;font-weight:400;" +
             "src:url('/test/capture-arabic.ttf') format('truetype');" +
-            'unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F;}';
+            'unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F;}' +
+            // The app draws its text with var(--font), so overriding the variable
+            // once reaches every rule that uses it and survives any re-render. An
+            // inline family set on the elements that exist right now does neither:
+            // anything drawn afterwards loses it, which is a picture that depends
+            // on when it was taken.
+            ":root{--font:'Capture Arabic', " + appFont + " !important;}" +
+            // A synthetic bold is drawn by the platform, not by the font, so two
+            // machines embolden differently. The capture uses the face as drawn.
+            '*{font-synthesis:none !important;}';
           document.head.appendChild(style);
         }
-        // load() rejects when the font cannot be fetched, and a rejected
-        // promise here would fail with a network error that says nothing about
-        // what went wrong. Swallowed, so the assertions below name it.
         try { await document.fonts.load("16px 'Capture Arabic'", '\u0645\u0631\u062d\u0628\u0627'); } catch {}
         await document.fonts.ready;
-        for (const element of document.querySelectorAll('*')) {
-          const family = getComputedStyle(element).fontFamily;
-          if (!family.includes('Capture Arabic')) element.style.fontFamily = "'Capture Arabic', " + family;
-        }
-        await document.fonts.ready;
-        const face = [...document.fonts].find((f) => f.family.replace(/['"]/g, '') === 'Capture Arabic');
+        const face = [...document.fonts].find((f) => f.family.replace(/["']/g, '') === 'Capture Arabic');
+        const probe = [...document.querySelectorAll('*')].find((el) => {
+          if (el.children.length || !/[\u0600-\u06FF]/.test(el.textContent || '')) return false;
+          const box = el.getBoundingClientRect();
+          return box.width > 0 && box.height > 0;
+        });
+        if (probe) probe.id = 'capture-arabic-probe';
+        const measure = (family) => {
+          const span = document.createElement('span');
+          span.textContent = '\u0645\u062d\u0645\u062f \u0631\u0633\u0627\u0644\u0629';
+          span.style.cssText = 'position:absolute;visibility:hidden;font-size:16px;font-family:' + family;
+          document.body.appendChild(span);
+          const width = span.getBoundingClientRect().width;
+          span.remove();
+          return Math.round(width * 100) / 100;
+        };
         return {
           state: face ? face.status : 'missing',
           check: document.fonts.check("16px 'Capture Arabic'", '\u0645\u0631\u062d\u0628\u0627'),
+          probe: probe ? 'yes' : 'no Arabic text on the page',
+          pinnedWidth: measure("'Capture Arabic'"),
+          fallbackWidth: measure('sans-serif'),
         };
       });
-      // A capture that quietly falls back to the system font is stable on any one
-      // machine and different on the next, so "the picture matched" is not
-      // evidence that the pin worked. This is.
-      assert.equal(loaded.state, 'loaded', 'the pinned Arabic font did not load - the capture would fall back to the system font');
-      assert.equal(loaded.check, true, 'the pinned Arabic font is not usable for Arabic text');
+      assert.equal(report.state, 'loaded', 'the pinned Arabic font did not load - the capture would fall back to the system font');
+      assert.equal(report.check, true, 'the pinned Arabic font is not usable for Arabic text');
+      // What the machine actually drew with, rather than what a pixel count
+      // implies. Chrome reports the platform face behind a node.
+      // The pinned face is in play when its metrics differ from the system
+      // fallback: if the font were missing, the measured span would fall through
+      // to sans-serif and the two widths would agree.
+      assert.ok(Math.abs(report.pinnedWidth - report.fallbackWidth) > 0.5,
+        `the pinned face is not in play - its metrics match the system fallback (${report.pinnedWidth} vs ${report.fallbackWidth})`);
+      if (report.probe === 'yes') {
+        const client = await page.createCDPSession();
+        try {
+          await client.send('DOM.enable');
+          await client.send('CSS.enable');
+          const { root } = await client.send('DOM.getDocument', { depth: -1 });
+          const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#capture-arabic-probe' });
+          const { fonts } = nodeId ? await client.send('CSS.getPlatformFontsForNode', { nodeId }) : { fonts: [] };
+          const drawn = fonts.map((f) => `${f.familyName}${f.isCustomFont ? ' (webfont)' : ''} x${f.glyphCount}`).join(', ');
+          console.log(`note  Arabic drawn with: ${drawn || 'nothing reported'}; widths pinned ${report.pinnedWidth} vs sans-serif ${report.fallbackWidth}`);
+          assert.ok(fonts.some((f) => f.isCustomFont && /Noto Naskh Arabic/.test(f.familyName)),
+            'the Arabic on the page is not drawn with the pinned face: ' + (drawn || 'no faces reported'));
+        } finally { await client.detach().catch(() => {}); }
+      }
     };
 
     async function capture(page, quality) {

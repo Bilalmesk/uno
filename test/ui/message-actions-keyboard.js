@@ -651,6 +651,10 @@ const actionState = (page, id) => page.evaluate((msgId) => {
       check('a live selection keeps the arrows from walking the conversation',
         selection.focused && selection.collapsed === false && after.id === selection.id && !after.menu,
         'selected "' + selection.text + '" on ' + selection.id + ', after ArrowDown focus is ' + (after.id || after.tag) + ', menu=' + after.menu);
+      // Leave no selection behind: a later case that presses an arrow would be
+      // stopped by the very guard this one exercises, and would fail for a
+      // reason that has nothing to do with what it is testing.
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
     } else {
       check('a live selection keeps the arrows from walking the conversation', false, 'no message row to select in');
     }

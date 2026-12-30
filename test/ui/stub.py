@@ -159,6 +159,13 @@ PENDING_EVENTS = []
 SUBSCRIBERS = []
 SUBSCRIBERS_LOCK = _threading.Lock()
 
+# The stream can be taken down and brought back. That is the only way to produce
+# a real gap: the page has to MISS events, not be handed a synthetic one. While
+# it is down, /api/events closes as soon as it opens and every stream already
+# open stops writing, the way a core that restarted would.
+STREAM = {"down": False, "kills": 0}
+STREAM_LOCK = _threading.Lock()
+
 
 def publish(name, payload):
     with SUBSCRIBERS_LOCK:
@@ -949,6 +956,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
+            if STATS.get('state_fails'):
+                # A resync that cannot read the status is the case where the page
+                # has to end up suspect and say so, rather than half-reconciled.
+                STATS['state_fails'] -= 1
+                return self._json_error(503, "The core is restarting.")
             if MODE == 'app-protection-probe':
                 # The build's protection probe: the core tells the page this
                 # launch is one, and the page is expected to ask once.
@@ -1459,12 +1471,18 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/diagnostics': return self._json(DIAGNOSTICS)
         if p == '/api/log': return self._json({"lines": ["2026-12-15T09:57:00Z uno: starting, data in /tmp/uno", "2026-12-15T09:58:11Z upload: refused"]})
         if p == '/test/version': return self._json({"version": VERSION})
+        if p == '/test/stream-state': return self._json({"down": STREAM["down"], "kills": STREAM["kills"]})
+
         if p == '/api/about': return self._json({"name": "Uno", "version": VERSION, "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-cache')
             self.end_headers()
+            if STREAM["down"]:
+                # Down means the connection closes immediately, so the page's
+                # EventSource is in error and retrying rather than quietly idle.
+                return
             import time as _t
             _t.sleep(0.2)
             st = json.dumps({"peer_key": "user:1", "status": "online", "status_at": 0})
@@ -1495,6 +1513,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 SUBSCRIBERS.append(queue)
             try:
                 while True:
+                    if STREAM["down"]:
+                        return
                     while queue:
                         name, payload = queue.pop(0)
                         self.wfile.write(("event: " + name + "\ndata: " + json.dumps(payload) + "\n\n").encode())
@@ -1679,6 +1699,38 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/test/stream-kill':
+            with STREAM_LOCK:
+                STREAM["down"] = True
+                STREAM["kills"] += 1
+            return self._json({"ok": True, "kills": STREAM["kills"]})
+        if route == '/test/fail-state':
+            # A resync that cannot read the status is the case where the page has
+            # to end up suspect and say so, rather than half-reconciled and quiet.
+            body = json.loads(raw or b'{}')
+            STATS['state_fails'] = int(body.get('count') or 0)
+            return self._json({"fails": STATS['state_fails']})
+        if route == '/test/stream-restore':
+            with STREAM_LOCK:
+                STREAM["down"] = False
+            return self._json({"ok": True})
+        if route == '/test/resync-world':
+            # The world changes while the stream is down: a message arrives in
+            # the open chat, or one already on screen is deleted. Neither is
+            # published, which is the point - only a resync can find either.
+            body = json.loads(raw or b'{}')
+            changed = {"added": 0, "deleted": []}
+            if body.get('add'):
+                new_id = max(m["msg_id"] for m in MESSAGES) + 1
+                MESSAGES.append(msg(new_id, int(time.time()), body.get('text') or 'while you were away'))
+                changed["added"] = new_id
+            for one in body.get('delete') or []:
+                before = len(MESSAGES)
+                MESSAGES[:] = [m for m in MESSAGES
+                               if not (m.get('msg_id') == int(one) and m.get('peer_key', 'user:1') == 'user:1')]
+                if len(MESSAGES) != before:
+                    changed["deleted"].append(int(one))
+            return self._json({"ok": True, **changed})
         if route == '/api/message-protection':
             # The core answers whether a message may leave the app. Here it
             # answers from the fixture's own state, and it answers twice for the

@@ -1,0 +1,189 @@
+// The stream stops and comes back: what the page shows has to catch up with the
+// world it missed, without disturbing what the reader was doing.
+//
+// The gap is real, not synthetic: the fixture closes its event streams and keeps
+// them closed, the world changes on the server while they are down, and then the
+// stream comes back. Nothing is published to the page during the gap, so only a
+// resync can find the change - which is the claim this harness measures.
+//
+//   node test/ui/resync-after-gap.js http://127.0.0.1:PORT/#peer=user:1
+//
+// The fixture is test/ui/stub.py in `app` mode, which serves /test/stream-kill,
+// /test/stream-restore, /test/resync-world and /test/fail-state.
+const puppeteer = require('puppeteer-core');
+
+const results = [];
+const check = (name, ok, detail) => results.push({ name, ok: !!ok, detail: detail || '' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Measured, not chosen: a normal reconnect in this fixture takes 3010-3050ms
+// (the browser's own EventSource retry), so a banner that appears before 4s
+// would flash on every ordinary hiccup. See the commit message.
+const GAP_BANNER_AFTER_MS = 4000;
+
+(async () => {
+  const url = process.argv[2] || 'http://127.0.0.1:8970/#peer=user:1';
+  const root = new URL(url).origin;
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1100, height: 800 });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  const post = (path, body) => page.evaluate(({ root, path, body }) =>
+    fetch(root + path, { method: 'POST', body: JSON.stringify(body || {}) }).then((r) => r.json()),
+    { root, path, body });
+
+  const kill = () => post('/test/stream-kill');
+  const restore = () => post('/test/stream-restore');
+  const world = (body) => post('/test/resync-world', body);
+
+  const row = (id) => page.evaluate((id) => {
+    const el = document.querySelector(`#messages .msg[data-id="${id}"]`);
+    return el ? { text: el.textContent, connected: el.isConnected } : null;
+  }, id);
+
+  const dotOff = () => page.evaluate(() => document.querySelector('#sync-dot').classList.contains('off'));
+  const banner = () => page.evaluate(() => {
+    const el = document.querySelector('#list-banner');
+    if (!el || el.hidden) return { shown: false, text: '' };
+    return { shown: true, text: el.textContent.trim(), classes: [...el.classList] };
+  });
+
+  const waitFor = async (fn, ms, label) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn()) return true;
+      await sleep(100);
+    }
+    return false;
+  };
+
+  const open = async () => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
+    await page.click('#chatlist .row[data-peer="user:1"]');
+    await page.waitForSelector('#messages .msg', { visible: true });
+    await sleep(600);
+  };
+
+  try {
+    // ---- 1. a message that arrives while the stream is down -----------------
+    await open();
+    const before = await page.evaluate(() => Math.max(...state.messages.map((m) => m.msg_id)));
+    await kill();
+    const added = await world({ add: true, text: 'while you were away' });
+    await sleep(1200);
+    const staleBeforeRestore = await row(added.added);
+    await restore();
+    const arrived = await waitFor(async () => !!(await row(added.added)), 10000);
+    check('a message that arrived while the stream was down is on screen after the resync',
+      added.added > before && staleBeforeRestore === null && arrived,
+      `id ${added.added}, on screen before restore: ${!!staleBeforeRestore}, after: ${arrived}`);
+
+    // ---- 2. a message deleted while the stream is down ----------------------
+    const doomed = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#messages .msg[data-id]')].map((el) => Number(el.dataset.id));
+      return rows.length > 2 ? rows[Math.floor(rows.length / 2)] : 0;
+    });
+    await kill();
+    const gone = await world({ delete: [doomed] });
+    await sleep(1200);
+    const staleRow = await row(doomed);
+    await restore();
+    const removed = await waitFor(async () => !(await row(doomed)), 10000);
+    check('a message deleted while the stream was down leaves the page after the resync',
+      gone.deleted.includes(doomed) && !!staleRow && removed,
+      `id ${doomed}, still on screen before restore: ${!!staleRow}, gone after: ${removed}`);
+
+    // ---- 3. the gap is reported while it lasts, and cleared when it ends ----
+    await kill();
+    const dotWithinOneSecond = await waitFor(() => dotOff(), 1000);
+    await sleep(Math.max(0, GAP_BANNER_AFTER_MS - 2000));
+    const early = await banner();
+    await sleep(1500);
+    const late = await banner();
+    await restore();
+    const cleared = await waitFor(async () => !(await banner()).shown && !(await dotOff()), 12000);
+    const after = await banner();
+    const dotAfter = await dotOff();
+    check('the gap greys the dot at once and says nothing before it has lasted',
+      dotWithinOneSecond && !early.shown,
+      `dot off within 1s: ${dotWithinOneSecond}, banner at ~${GAP_BANNER_AFTER_MS - 2000}ms: ${JSON.stringify(early)}`);
+    check('a gap that lasts is reported in a neutral sentence',
+      late.shown && /may be out of date|catching up/i.test(late.text),
+      JSON.stringify(late));
+    check('the dot and the banner agree once the resync completes',
+      cleared && !dotAfter && !after.shown,
+      `cleared: ${cleared}, dot still off: ${dotAfter}, banner: ${JSON.stringify(after)}`);
+
+    // ---- 4. nothing the reader was doing is disturbed ----------------------
+    await open();
+    await page.evaluate(() => { document.getElementById('messages').scrollTop = 160; });
+    await page.click('#composer');
+    await page.type('#composer', 'half a thought');
+    const typed = await page.evaluate(() => {
+      const c = document.querySelector('#composer');
+      c.setSelectionRange(6, 6);
+      return { value: c.value, caret: c.selectionStart, scroll: document.getElementById('messages').scrollTop };
+    });
+    const menuId = await page.evaluate(() => {
+      const el = document.querySelector('#messages .msg[data-id]');
+      if (!el) return 0;
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+      return Number(el.dataset.id);
+    });
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('F10');
+    await page.keyboard.up('Shift');
+    await sleep(200);
+    const menuOpenBefore = await page.evaluate(() => !document.querySelector('#message-menu').hidden);
+    await kill();
+    await restore();
+    await sleep(2500);
+    const kept = await page.evaluate(() => {
+      const c = document.querySelector('#composer');
+      return {
+        value: c.value,
+        caret: c.selectionStart,
+        scroll: document.getElementById('messages').scrollTop,
+        menuOpen: !document.querySelector('#message-menu').hidden,
+      };
+    });
+    check('a resync leaves the composer, the caret, the scroll and an open menu alone',
+      kept.value === typed.value && kept.caret === typed.caret &&
+      Math.abs(kept.scroll - typed.scroll) <= 2 && kept.menuOpen === menuOpenBefore,
+      `typed ${JSON.stringify(typed)}, kept ${JSON.stringify(kept)}, menu before: ${menuOpenBefore}`);
+    await page.keyboard.press('Escape');
+
+    // ---- 5. a resync that cannot read the status --------------------------
+    await post('/test/fail-state', { count: 1 });
+    await kill();
+    await restore();
+    const suspect = await waitFor(async () => (await dotOff()) && (await banner()).shown, 12000);
+    const said = await banner();
+    await sleep(2000);
+    const stillSaid = await banner();
+    check('a resync that cannot read the status ends suspect and says so once',
+      suspect && said.shown && stillSaid.shown && stillSaid.text === said.text,
+      `suspect: ${suspect}, first: ${JSON.stringify(said)}, after 2s: ${JSON.stringify(stillSaid)}`);
+    await post('/test/fail-state', { count: 0 });
+
+    check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+  } catch (err) {
+    check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
+  } finally {
+    await restore().catch(() => {});
+    await browser.close();
+  }
+
+  for (const r of results) console.log((r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.detail ? '  [' + r.detail + ']' : ''));
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} passed`);
+  if (failed) process.exitCode = 1;
+})();

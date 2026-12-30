@@ -11,14 +11,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "7161e61518722aa3df70e3e4069694a433198a9d"
-          git diff --exit-code HEAD^ HEAD -- web/static/app.js
+          git merge-base --is-ancestor 7161e61518722aa3df70e3e4069694a433198a9d HEAD
+          git diff --exit-code 7161e61518722aa3df70e3e4069694a433198a9d HEAD -- web/static/app.js
           npm ci --prefix test/ui --no-audit --no-fund
+          if node test/ui/dot33-row-selection-proof.js > /tmp/selection-before.log 2>&1; then
+            echo 'unexpected baseline green'; exit 1
+          fi
+          cat /tmp/selection-before.log
+          test "$(grep -c '^FAIL .* row-selection ' /tmp/selection-before.log)" = 8
+          grep -Fq 'Summary: 18/26 pass' /tmp/selection-before.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('web/static/app.js')
+          text = p.read_text()
+          old = "    const step = ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key);\n    if (event.target === history"
+          new = "    const step = ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key);\n    if (step && window.getSelection()?.isCollapsed === false) return;\n    if (event.target === history"
+          assert text.count(old) == 1
+          p.write_text(text.replace(old, new))
+          PY
+          git diff --stat
           node test/ui/dot33-row-selection-proof.js
+          node test/ui/message-actions-keyboard.js
+          git restore -- web/static/app.js
+          git diff --exit-code HEAD -- web/static/app.js

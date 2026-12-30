@@ -409,7 +409,15 @@ stop_fixture
 # matches what the page draws is a red run naming the file, not something a
 # reader has to spot. This regenerates them in memory and compares.
 start_fixture 8665 app || exit 1
-run node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+# The committed demos are the runner's own renders, so a capture anywhere else
+# differs at the glyph edges. CI asks the question that has an answer there; a
+# local run reports the same difference with its numbers and does not pretend to
+# arbitrate it. --check stays strict, and is what CI runs.
+if [ -n "${CI:-}" ]; then
+  run node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+else
+  run node test/ui/site-screenshots.js --report http://127.0.0.1:8665/
+fi
 stop_fixture
 
 start_fixture 8921 app-live || exit 1

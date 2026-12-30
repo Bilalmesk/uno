@@ -9,7 +9,23 @@ const root = path.resolve(__dirname, '../../docs/assets');
 // the file named, rather than something a reader has to notice by eye: the
 // Vault header gained an "All channels" button and the committed capture did not
 // have it for as long as nothing compared the two.
+//
+// --report runs the same comparison and never fails on a difference: it prints
+// every difference with its numbers and says that the verdict is CI's. It exists
+// because the committed pictures are the runner's own renders - a capture from
+// another machine differs at the glyph edges by 81 to 91 - so a local run cannot
+// arbitrate. It is a separate mode rather than an exemption inside --check,
+// because an exemption cannot tell a different rasteriser from a button that was
+// removed: with one, hiding the real "All channels" button locally produced
+// 24,940 pixels at a maximum of 234 and the run passed and called it
+// rasterisation. --check stays strict everywhere, and a difference it reports is
+// a difference wherever it is run.
 const check = process.argv.includes('--check');
+const report = !check && process.argv.includes('--report');
+if (check && process.argv.includes('--report')) {
+  console.error('--check and --report are different questions; pass one');
+  process.exit(2);
+}
 const base = process.argv.slice(2).find((arg) => /^https?:\/\//.test(arg)) || 'http://127.0.0.1:8665/';
 const readFixture = name => 'data:image/webp;base64,' + fs.readFileSync(path.join(__dirname, 'fixtures', name)).toString('base64');
 const people = [
@@ -434,12 +450,8 @@ const seed = 1731589200;
     // arbitrate a difference. A local run can still regenerate the pictures and
     // look at them, but it cannot say whether the committed ones are wrong.
     //
-    // So in CI a difference fails, as it does now; everywhere else it is
-    // reported with its numbers and does not fail, because a gate that is red
-    // on every machine that is not the runner teaches people to ignore the whole
-    // run, and a quiet check is worth less than an honest one. Nothing is
-    // dropped and nothing is loosened: the same thresholds, the same comparison,
-    // the same verdict where the verdict means something.
+    // So --check fails on a difference wherever it runs, and --report reports
+    // one and says the verdict is CI's. The thresholds are the same in both.
     const CI = Boolean(process.env.CI);
     const compare = async (committed, shot) => {
       if (committed.equals(shot)) return { same: true };
@@ -499,25 +511,40 @@ const seed = 1731589200;
     let stale = 0;
     for (const [name, shot] of [['chat', chatShot], ['profile', profileShot], ['vault', vaultShot], ['arabic', arabicShot]]) {
       const file = path.join(root, 'demo-' + name + '.webp');
-      if (!check) { fs.writeFileSync(file, shot); continue; }
+      if (!check && !report) { fs.writeFileSync(file, shot); continue; }
       const committed = fs.existsSync(file) ? fs.readFileSync(file) : null;
-      const result = committed ? await compare(committed, shot) : { same: false, missing: true };
-      if (result.same) continue;
-      const fraction = result.pixels ? result.changed / result.pixels : 1;
-      const failed = !committed || result.resized ||
-        result.max > MAX_CHANNEL_DIFF || fraction > MAX_CHANGED_FRACTION;
-      if (!failed) {
-        console.log(`note  docs/assets/demo-${name}.webp differs only by re-rasterisation ` +
-          `(${result.changed} pixels, maximum channel difference ${result.max})`);
+      if (!committed) {
+        // A picture that is not in the tree is a fact about the tree, not a
+        // pixel count, and it is wrong in both modes.
+        stale++;
+        console.error(`FAIL  docs/assets/demo-${name}.webp is not in the tree - ` +
+          `capture it with: node test/ui/site-screenshots.js ${base}`);
         continue;
       }
-      // A picture that is missing or a different size is wrong everywhere. A
-      // picture that merely differs is judged only in CI, for the reason above.
-      if (!CI && committed && !result.resized) {
-        console.log(`note  docs/assets/demo-${name}.webp differs from this page ` +
-          `(${result.changed} pixels, maximum channel difference ${result.max}) - the committed ` +
-          `pictures are captured in CI and a capture here will differ by rasterisation, so this ` +
-          `is reported and not failed. CI is where a difference is a verdict.`);
+      const result = await compare(committed, shot);
+      if (result.same) continue;
+      if (result.resized) {
+        stale++;
+        console.error(`FAIL  docs/assets/demo-${name}.webp is a different size from the page - ` +
+          `capture it with: node test/ui/site-screenshots.js ${base}`);
+        continue;
+      }
+      const fraction = result.pixels ? result.changed / result.pixels : 1;
+      const overThreshold = result.max > MAX_CHANNEL_DIFF || fraction > MAX_CHANGED_FRACTION;
+      const detail = `${result.changed} pixels differ, maximum channel difference ${result.max}` +
+        (result.region ? `, changed region x${result.region.x} y${result.region.y} ` +
+          `${result.region.w}x${result.region.h}` : '');
+      if (!overThreshold) {
+        console.log(`note  docs/assets/demo-${name}.webp differs only by re-rasterisation (${detail})`);
+        continue;
+      }
+      if (report) {
+        // Reported, not failed, and never called rasterisation: this mode knows
+        // the difference is real and does not know whether it is a different
+        // renderer or a different page. That is CI's question.
+        console.log(`note  docs/assets/demo-${name}.webp differs (${detail}) - reported, not failed. ` +
+          `The committed pictures are captured in CI, so a capture here differs by rasterisation; ` +
+          `this mode cannot tell that from a page that changed, and CI can.`);
         continue;
       }
       stale++;
@@ -545,11 +572,11 @@ const seed = 1731589200;
         (result.resized ? ' (the picture changed size)' :
           ` (${result.changed} pixels differ, maximum channel difference ${result.max}${where})`));
     }
-    if (check) {
+    if (check || report) {
       assert.equal(stale, 0, `${stale} committed picture(s) no longer match the page they show`);
-      console.log(CI
-        ? 'The four committed demos match what the page draws today.'
-        : 'The picture comparison ran; any difference from the committed demos is reported above, and only CI fails on one.');
+      console.log(report
+        ? 'The picture comparison ran in report mode; any difference from the committed demos is printed above with its numbers, and the verdict on one is CI\'s.'
+        : 'The four committed demos match what the page draws today.');
       return;
     }
     console.log('Captured four demos with unique contacts and matching avatars in English, Arabic, Vault and the profile panel.');

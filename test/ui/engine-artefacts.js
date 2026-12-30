@@ -276,26 +276,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     JSON.stringify(afterKey));
 
   // --- a stale pointer modality --------------------------------------------
-  // A press that does not take focus used to leave the history marked as
-  // pointer-focused, and the Tab that later brought focus in fired on another
-  // element, so nothing cleared it and the ring never drew - a keyboard reader
-  // with no idea where they were, which is the defect this whole change is for.
-  // The press here is synthetic because in Chrome a real press inside the
-  // history always takes focus, which is what hid the state; the sequence is the
-  // one reported: pointer, then the header, then the keyboard.
-  await page.evaluate(() => {
-    document.querySelector('#composer').focus();
-    const box = document.querySelector('#messages');
-    box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+  // A real path a person takes: press a link inside a message, then the header.
+  // The press does not move focus into the history (the app answers the link
+  // itself), so the history never blurs, and a mark cleared only by a key or a
+  // blur on the history itself stayed set. The Tab that then brings focus in
+  // fires on the header, clears nothing, and the ring never draws - a keyboard
+  // reader with no idea where they are, which is the defect this change exists
+  // to remove. Any press anywhere now makes the pointer the modality and any
+  // key anywhere makes the keyboard one, so no sequence can leave it stale.
+  const linkPoint = await page.evaluate(() => {
+    const link = document.querySelector('#messages .msg[data-id="408"] a[href]');
+    if (!link) return null;
+    link.scrollIntoView({ block: 'center' });
+    const r = link.getBoundingClientRect();
+    return { x: r.x + Math.min(6, r.width / 2), y: r.y + r.height * 0.5 };
   });
-  await page.click('#btn-chat-actions');
+  await page.evaluate(() => document.querySelector('#composer').focus());
+  if (linkPoint) await page.mouse.click(linkPoint.x, linkPoint.y);
   await sleep(200);
-  await page.keyboard.press('Escape');
-  await sleep(150);
   const staleBefore = await page.evaluate(() => ({
     marked: document.querySelector('#messages').hasAttribute('data-pointer-focus'),
     active: document.activeElement.id || document.activeElement.className || document.activeElement.tagName,
   }));
+  await page.click('#btn-chat-actions');
+  await sleep(200);
+  await page.keyboard.press('Escape');
+  await sleep(150);
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press('Tab');
     if (await page.evaluate(() => document.activeElement && document.activeElement.id === 'messages')) break;
@@ -306,8 +312,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return { focused: document.activeElement === el, marked: el.hasAttribute('data-pointer-focus'),
       style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth };
   });
-  check('a keyboard entry after a press still draws the ring',
-    staleAfter.focused && staleAfter.marked === false && staleAfter.style === 'solid' && staleAfter.width === '2px',
+  check('a keyboard entry after a press on a link still draws the ring',
+    Boolean(linkPoint) && staleAfter.focused && staleAfter.marked === false &&
+      staleAfter.style === 'solid' && staleAfter.width === '2px',
     JSON.stringify({ staleBefore, staleAfter }));
 
   // --- the end of the history is the end -----------------------------------

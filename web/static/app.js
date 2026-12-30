@@ -7740,6 +7740,7 @@ function closeStickers(restore = false) {
   pop.hidden = true;
   $('#sticker-packs').replaceChildren();
   $('#sticker-body').replaceChildren();
+  $('#sticker-body').removeAttribute('aria-labelledby');
   const trigger = $('#btn-sticker');
   trigger.setAttribute('aria-expanded', 'false');
   if (restore) trigger.focus({ preventScroll: true });
@@ -7763,7 +7764,10 @@ function stickerButtons() {
 function paintStickerPacks() {
   const strip = $('#sticker-packs');
   strip.hidden = stickerPacks.length === 0;
-  strip.innerHTML = stickerPacks.map((pack) => `<button type="button" role="tab" tabindex="${pack.id === stickerOpenSet ? '0' : '-1'}" data-sticker-set="${esc(String(pack.id))}" aria-controls="sticker-body" aria-selected="${String(pack.id === stickerOpenSet)}" title="${esc(pack.title)}">${esc(pack.title)}</button>`).join('');
+  strip.innerHTML = stickerPacks.map((pack) => `<button type="button" id="sticker-tab-${esc(String(pack.id))}" role="tab" tabindex="${pack.id === stickerOpenSet ? '0' : '-1'}" data-sticker-set="${esc(String(pack.id))}" aria-controls="sticker-body" aria-selected="${String(pack.id === stickerOpenSet)}" title="${esc(pack.title)}">${esc(pack.title)}</button>`).join('');
+  const selected = strip.querySelector('[aria-selected="true"]');
+  if (selected) $('#sticker-body').setAttribute('aria-labelledby', selected.id);
+  else $('#sticker-body').removeAttribute('aria-labelledby');
 }
 
 function paintStickerGrid(docs) {
@@ -7772,9 +7776,9 @@ function paintStickerGrid(docs) {
     body.innerHTML = `<p class="sticker-empty">${esc(t('This pack has no stickers.'))}</p>`;
     return;
   }
-  body.innerHTML = docs.map((doc) => {
+  body.innerHTML = docs.map((doc, i) => {
     const name = doc.alt || t('Sticker');
-    return `<button type="button" tabindex="-1" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
+    return `<button type="button" tabindex="${i === 0 ? 0 : -1}" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
   }).join('');
   for (const button of stickerButtons()) {
     const art = stickerArt.get(button.dataset.stickerDoc);
@@ -7880,8 +7884,10 @@ async function sendSticker(docID) {
   if (!current?.() || isDeletedPeer(peerOf(peer))) return closeStickers();
   if (!stickerID(docID)) return;
   const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
-  if (!button || button.disabled) return;
-  button.disabled = true;
+  if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+  // Native disabled drops keyboard focus to the document. Guard repeat
+  // activation here without moving focus, including when the server refuses.
+  button.setAttribute('aria-disabled', 'true');
   stickerStatus('');
   try {
     const data = await api('/api/send-sticker', {
@@ -7899,7 +7905,7 @@ async function sendSticker(docID) {
     }
   } catch (err) {
     if (!current() || load !== stickerLoad) return;
-    button.disabled = false;
+    button.removeAttribute('aria-disabled');
     stickerStatus(err.message);
   }
 }
@@ -25592,6 +25598,53 @@ function bindApp() {
     openStickers();
     pop.focus({ preventScroll: true });
   });
+  // Pack tabs use manual activation: moving focus must not download a pack.
+  // The strip sits below the pictures. Up enters the grid; Down past its
+  // last row returns to the selected pack. Native buttons handle Enter/Space.
+  $('#sticker-pop').addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey ||
+        event.metaKey || event.shiftKey || !stickerCurrent?.()) return;
+    const key = event.key;
+    if (!['Home', 'End', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+    const pack = event.target.closest('[data-sticker-set]');
+    const cell = event.target.closest('[data-sticker-doc]');
+    if (!pack && !cell) return;
+    const strip = $('#sticker-packs');
+    const activeTab = strip.querySelector('[aria-selected="true"]');
+    const body = $('#sticker-body');
+    const dir = getComputedStyle(pack ? strip : body).direction === 'rtl' ? -1 : 1;
+    const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+    const step = key === 'ArrowRight' ? dir : -dir;
+    let target;
+    if (pack) {
+      const tabs = [...strip.querySelectorAll('[data-sticker-set]')];
+      const at = tabs.indexOf(pack);
+      if (horizontal) target = tabs[(at + step + tabs.length) % tabs.length];
+      else if (key === 'Home') target = tabs[0];
+      else if (key === 'End') target = tabs.at(-1);
+      else if (key === 'ArrowUp' && pack === activeTab) target = body.querySelector('[data-sticker-doc]');
+    } else {
+      const cells = stickerButtons();
+      const at = cells.indexOf(cell);
+      const columns = getComputedStyle(body).gridTemplateColumns.split(' ').length;
+      if (horizontal) {
+        const next = cells[at + step];
+        if (next?.offsetTop === cell.offsetTop) target = next;
+      } else if (key === 'Home') target = cells[0];
+      else if (key === 'End') target = cells.at(-1);
+      else if (key === 'ArrowUp') target = cells[at - columns];
+      else if (key === 'ArrowDown') target = cells[at + columns] ||
+        (Math.floor(at / columns) === Math.floor((cells.length - 1) / columns) ? activeTab : cells.at(-1));
+    }
+    event.preventDefault();
+    if (target && !target.disabled) {
+      const group = target.hasAttribute('data-sticker-set') ? strip : body;
+      const previous = group.querySelector('[tabindex="0"]');
+      if (previous) previous.tabIndex = -1;
+      target.tabIndex = 0;
+      target.focus();
+    }
+  });
   $('#sticker-pop').addEventListener('click', (ev) => {
     const pack = ev.target.closest('[data-sticker-set]');
     if (pack) {
@@ -25599,7 +25652,10 @@ function bindApp() {
       const id = pack.dataset.stickerSet;
       if (!stickerID(id) || id === stickerOpenSet) return;
       localStorage.setItem(profileKey('sticker-pack'), id);
+      const keepFocus = document.activeElement === pack;
       openStickerSet(id);
+      // Selecting repaints the tabs synchronously, before the network reply.
+      if (keepFocus) $('#sticker-packs [aria-selected="true"]')?.focus();
       return;
     }
     const sticker = ev.target.closest('button[data-sticker-doc]');

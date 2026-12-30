@@ -163,6 +163,50 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       check('a menu on the row holds the picture under it', false, 'the photo row could not be appended');
       check('closing the menu starts the picture it held', false, 'the photo row could not be appended');
     }
+    // ---- 4. SYNTHETIC: a release the page never hears ----------------------
+    // The real cases above use real input. This one cannot: it is about a
+    // release that is never delivered - the pointer left the window, or the
+    // button came up where the page did not hear - and the only way to reach
+    // that state is to hold a real press and then send the event the page would
+    // have got. It is labelled SYNTHETIC so nobody reads it as a real-input
+    // case, and it asserts the outcome (the pictures start) rather than the
+    // event, so a synthetic event that never reached the handler fails here
+    // instead of passing quietly.
+    await open();
+    const point2 = await centre();
+    await page.mouse.move(point2.x, point2.y);
+    await page.mouse.down();
+    const syntheticMark = mark();
+    const syntheticIds = [await appendPhoto(), await appendPhoto()].filter(Boolean);
+    await sleep(600);
+    const heldBeforeMove = askedFor(syntheticMark, syntheticIds);
+    await page.evaluate(() => {
+      window.dispatchEvent(new PointerEvent('pointermove', { buttons: 0, bubbles: true }));
+    });
+    await sleep(1400);
+    const afterPointerMove = askedFor(syntheticMark, syntheticIds);
+    check('SYNTHETIC pointermove with no buttons clears a press the page never heard end',
+      heldBeforeMove === 0 && afterPointerMove > 0,
+      syntheticIds.join(',') + ' - asked ' + heldBeforeMove + ' while held, ' + afterPointerMove + ' after the synthetic move');
+    await page.mouse.up();
+
+    // ---- 5. SYNTHETIC: the window losing focus during a press --------------
+    await open();
+    const point3 = await centre();
+    await page.mouse.move(point3.x, point3.y);
+    await page.mouse.down();
+    const blurMark = mark();
+    const blurIds = [await appendPhoto(), await appendPhoto()].filter(Boolean);
+    await sleep(600);
+    const heldBeforeBlur = askedFor(blurMark, blurIds);
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+    await sleep(1400);
+    const afterBlur = askedFor(blurMark, blurIds);
+    check('SYNTHETIC window blur clears a press in progress',
+      heldBeforeBlur === 0 && afterBlur > 0,
+      blurIds.join(',') + ' - asked ' + heldBeforeBlur + ' while held, ' + afterBlur + ' after the synthetic blur');
+    await page.mouse.up();
+
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
   } finally {

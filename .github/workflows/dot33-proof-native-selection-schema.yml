@@ -1,0 +1,46 @@
+name: Dot33 native selection receipt schema proof
+on:
+  push:
+    branches: [dot33/proof-native-selection-schema-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare exact original and checkout-only explicit schema guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "e88fad92271d7d26645c3104d269db19d244e811"
+          git diff --exit-code HEAD^ HEAD -- test/windows/desktop-policy-proof/policy_probe.py
+          if python3 test/windows/desktop-policy-proof/dot33-selection-schema-proof.py >/tmp/schema-before.log; then
+            echo 'unexpected baseline pass'; exit 1
+          fi
+          cat /tmp/schema-before.log
+          grep -Fq 'Summary: 2/7 pass' /tmp/schema-before.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('test/windows/desktop-policy-proof/policy_probe.py')
+          s=p.read_text()
+          start=s.index('    for name,key in (("ReleaseNotes","notes_open"),("StoryCaption","caption_open")):')
+          end=s.index('    print("W07 SelectionProbeNotesClosed',start)
+          replace='''    for name,key in (("ReleaseNotes","open"),("StoryCaption","storyOpen")):
+                  value=read.get(key)
+                  selectable=isinstance(value,str) and value in {"auto","text","all"}
+                  print("W07 "+name+"Selectable "+str(int(selectable)),flush=True)
+                  print("W07 "+name+"Raw "+repr(value),flush=True)
+                  require(selectable,name+" has missing or nonselectable computed user-select: "+repr(value))
+          '''
+          # Heredoc indentation is normalized by YAML; normalize the replacement
+          # explicitly to match the function body and nested loop.
+          replace='\n'.join(('    '+line.strip() if i==0 else '        '+line.strip()) for i,line in enumerate(replace.strip().splitlines()))+'\n'
+          p.write_text(s[:start]+replace+s[end:])
+          PY
+          python3 test/windows/desktop-policy-proof/dot33-selection-schema-proof.py
+          git restore -- test/windows/desktop-policy-proof/policy_probe.py
+          git diff --exit-code HEAD -- test/windows/desktop-policy-proof/policy_probe.py

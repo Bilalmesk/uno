@@ -139,20 +139,48 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       // settles. The keyboard path opens it so the case measures the menu's hold
       // rather than a pointer landing on a media bubble, which opens the preview
       // menu instead.
-      await page.mouse.wheel({ deltaY: 40 });
-      await page.mouse.wheel({ deltaY: -40 });
-      await page.evaluate((id) => {
-        const row = document.querySelector('.msg[data-id="' + id + '"]');
-        row.tabIndex = -1;
-        row.focus({ preventScroll: true });
-      }, menuId);
-      await page.keyboard.down('Shift');
-      await page.keyboard.press('F10');
-      await page.keyboard.up('Shift');
-      await sleep(800);
-      const menuOpen = await page.evaluate(() => !document.querySelector('#message-menu').hidden);
-      const duringMenu = askedFor(menuMark, [menuId]);
-      check('a menu on the row holds the picture under it', menuOpen && duringMenu === 0,
+      //
+      // Staging, not assertion. The picture's queue starts at the last scroll
+      // event, so the menu has to be open before that queue expires or the case
+      // measures nothing - and a wheel at the bottom of the list can produce no
+      // scroll event at all, which is how this case came to fail with "asked 1"
+      // in one CI run and pass with "asked 0" in another. Whether the staging
+      // worked is a fact the harness can read: the ask count at the moment the
+      // menu opens. An attempt whose queue had already expired is restaged, and
+      // the assertion is unchanged - with the menu open and the picture still
+      // unasked at that moment, no ask may appear while the menu stays open.
+      let menuOpen = false;
+      let duringMenu = -1;
+      let staged = false;
+      for (let attempt = 0; attempt < 3 && !staged; attempt++) {
+        // The queue is started by a scroll, and a wheel at the bottom can
+        // deliver none: the wheel pair below is the original staging, kept
+        // because a larger scroll re-renders the row and drops its focus before
+        // the keyboard path can open the menu.
+        await page.mouse.wheel({ deltaY: 40 });
+        await page.mouse.wheel({ deltaY: -40 });
+        await page.evaluate((id) => {
+          const row = document.querySelector('.msg[data-id="' + id + '"]');
+          row.tabIndex = -1;
+          row.focus({ preventScroll: true });
+        }, menuId);
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('F10');
+        await page.keyboard.up('Shift');
+        menuOpen = await page.evaluate(() => !document.querySelector('#message-menu').hidden);
+        const atOpen = askedFor(menuMark, [menuId]);
+        if (!menuOpen || atOpen > 0) {
+          // The staging failed, not the product: either the menu never opened or
+          // the queue expired before it did. Put the page back and try again.
+          if (menuOpen) await page.keyboard.press('Escape');
+          await sleep(1500);
+          continue;
+        }
+        await sleep(800);
+        duringMenu = askedFor(menuMark, [menuId]);
+        staged = true;
+      }
+      check('a menu on the row holds the picture under it', staged && duringMenu === 0,
         'row ' + menuId + ', menu open: ' + menuOpen + ', asked ' + duringMenu + ' while it was open');
       await page.keyboard.press('Escape');
       await sleep(1400);

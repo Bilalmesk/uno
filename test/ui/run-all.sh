@@ -559,6 +559,21 @@ run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/selection-paint.js http://127.0.0.1:8907/#peer=user:1
 stop_fixture
 
+# A stream that stops and comes back: what the page missed has to arrive, and
+# what the reader was doing has to survive it. The gap is real - the fixture
+# closes its streams and changes the world while they are down.
+start_fixture 8970 || exit 1
+run node test/ui/resync-after-gap.js http://127.0.0.1:8970/#peer=user:1
+stop_fixture
+
+# A reply that lands on top of events it predates. The window read is held open
+# by the fixture, an event is delivered while it is held, and the reply is
+# released on top of it: the event's fact has to survive. Four kinds, because a
+# journal written around one of them is usually a journal of that one.
+start_fixture 8973 || exit 1
+run node test/ui/resync-journal.js http://127.0.0.1:8973/#peer=user:1
+stop_fixture
+
 start_fixture 8908 || exit 1
 run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1

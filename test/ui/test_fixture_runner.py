@@ -17,7 +17,7 @@ import urllib.request
 
 HERE = Path(__file__).resolve().parent
 SYSTEM_PYTHON = sys.executable
-PORTS = re.compile(r"\b(?:8666|89[0-9]{2})\b")
+PORTS = re.compile(r"\b(?:8665|8666|89[0-9]{2})\b")
 
 
 class ForeignHandler(http.server.BaseHTTPRequestHandler):
@@ -64,6 +64,16 @@ class FixtureRunnerTest(unittest.TestCase):
             PORTS.sub(lambda m: ports[m[0]], line.removeprefix("run "))
             for line in original.splitlines() if line.startswith("run node ")
         ]
+        # run-all.sh asks the screenshot comparison the question that has an
+        # answer where it runs: --check in CI, --report everywhere else. The
+        # `run node` line is the CI one, so the expectation carries the mode this
+        # environment would choose - otherwise the test only passes on a runner
+        # and reds on the machine of anyone debugging it.
+        if not os.environ.get("CI"):
+            self.expected = [
+                line.replace("site-screenshots.js --check", "site-screenshots.js --report")
+                for line in self.expected
+            ]
         self.expected_modes = []
         for line in original.splitlines():
             if "start_fixture " not in line or not line.endswith("|| exit 1"):

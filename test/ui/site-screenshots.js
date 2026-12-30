@@ -263,7 +263,38 @@ const seed = 1731589200;
       ]);
     }
 
+    // Arabic is the one script the app's stack leaves to the system: Segoe UI,
+    // SF Pro, Inter, Roboto, Helvetica, Arial and generic sans-serif, none of
+    // which is an Arabic family, so the glyphs come from whatever the machine
+    // happens to have. Two machines then capture two different pictures - 16% of
+    // the Arabic capture differed between the author's box and the runner - and a
+    // stale-picture gate that has to tolerate that would tolerate a real change.
+    // The font is bundled with this harness, not with the app, and is pinned for
+    // the capture only, by unicode range so Latin keeps the app's own families.
+    // Noto Naskh Arabic, SIL Open Font License 1.1.
+    const arabicFont = fs.readFileSync(path.join(__dirname, 'fixtures', 'noto-naskh-arabic.ttf')).toString('base64');
+    const pinArabic = async (page) => {
+      await page.evaluate(async (font) => {
+        if (!document.getElementById('capture-arabic-font')) {
+          const style = document.createElement('style');
+          style.id = 'capture-arabic-font';
+          style.textContent = "@font-face{font-family:'Capture Arabic';font-style:normal;font-weight:400;" +
+            "src:url(data:font/ttf;base64," + font + ") format('truetype');" +
+            'unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F;}';
+          document.head.appendChild(style);
+        }
+        await document.fonts.load("16px 'Capture Arabic'");
+        await document.fonts.ready;
+        for (const element of document.querySelectorAll('*')) {
+          const family = getComputedStyle(element).fontFamily;
+          if (!family.includes('Capture Arabic')) element.style.fontFamily = "'Capture Arabic', " + family;
+        }
+        await document.fonts.ready;
+      }, arabicFont);
+    };
+
     async function capture(page, quality) {
+      await pinArabic(page);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const audit = await page.evaluate(() => ({
         ...window.demoCaptureAudit,

@@ -1791,7 +1791,14 @@ function mediaSrc(path, retry = false, startAllowed = null, scope = '', animatio
   return entry.promise;
 }
 
-async function showInlineImage(card, retry = false) {
+async function showInlineImage(card, retry = false, owner = null) {
+  // The owner is the card's own, from its markup, unless a caller that already
+  // holds one passes it. There is no default from the session: a card with no
+  // owner cannot start a load, and a caller that does not hold one cannot give
+  // it one.
+  const bound = owner || inlinePreviewOwnerOf(card);
+  if (!bound) return;
+  const ownerStill = () => bound.account === signedInAccount() && bound.scope === chatMenuScope();
   if (card.dataset.state === 'loading') return;
   if (card.classList.contains('missing') && !retry) {
     // Nothing to ask for yet: the message says the file is gone, so a request
@@ -1811,9 +1818,9 @@ async function showInlineImage(card, retry = false) {
   const generation = inlineAnimationGeneration;
   const animationCurrent = () => card.isConnected && video?.isConnected &&
     !card.dataset.animationRetired && scope && account && scope === chatMenuScope() &&
-    account === signedInAccount() && generation === inlineAnimationGeneration;
+    account === signedInAccount() && generation === inlineAnimationGeneration && ownerStill();
   const current = () => video ? animationCurrent() : card.isConnected && (!photo ||
-    (scope && !accountView.changing && scope === chatMenuScope()));
+    (scope && !accountView.changing && scope === chatMenuScope())) && ownerStill();
   if (!current() || (video && accountView.changing)) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
@@ -1824,7 +1831,8 @@ async function showInlineImage(card, retry = false) {
   const media = video || image;
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
   const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
-  if (!current()) return;
+  if (!current() || !ownerStill()) return;
+  if (!ownerStill()) return;
   if (inlinePreviewMenuHolds(card)) {
     // A menu is open on this row. Landing the picture now would replace the row
     // under the menu and take it away, so the card goes back to the queue and
@@ -1974,8 +1982,27 @@ let messagesScrolling = 0;
 // (the release we never saw), and the window losing focus.
 let inlinePreviewPressed = false;
 
+// The owner a card is born with. A row is built for the conversation that is
+// open, so the account and scope at build time are that conversation's - and
+// they are written into the markup, so the card carries them for the rest of its
+// life. Nothing downstream re-reads the session to find out whose card this is:
+// an account change after the row was built must not relabel it.
 function inlinePreviewOwner() {
-  return { account: signedInAccount(), scope: chatMenuScope() };
+  const account = signedInAccount();
+  const scope = chatMenuScope();
+  return account && scope ? { account, scope } : null;
+}
+function inlinePreviewOwnerAttr() {
+  const owner = inlinePreviewOwner();
+  return owner ? `${owner.account}|${owner.scope}` : '';
+}
+function inlinePreviewOwnerOf(card) {
+  const raw = card?.dataset?.previewOwner || '';
+  const at = raw.indexOf('|');
+  if (at <= 0) return null;
+  const account = raw.slice(0, at);
+  const scope = raw.slice(at + 1);
+  return account && scope ? { account, scope } : null;
 }
 function inlinePreviewOwnerCurrent(owner) {
   return Boolean(owner) && owner.account === signedInAccount() && owner.scope === chatMenuScope();
@@ -2023,17 +2050,23 @@ function drainInlinePreviews(generation) {
     if (!card.isConnected) continue;
     // An admission that had no account or scope to record is checked against
     // the session at start instead, so a card is never stranded unloaded.
-    if (!inlinePreviewOwnerCurrent(owner || inlinePreviewOwner())) continue;
+    if (!inlinePreviewOwnerCurrent(owner)) continue;
+    // Every continuation re-checks what admission checked: a press that began
+    // while this frame was running, a menu that opened, or a new scroll all stop
+    // the start.
+    if (inlinePreviewPressed || inlinePreviewMenuOpen() || generation !== inlinePreviewGeneration) return;
     const box = card.getBoundingClientRect();
     const near = box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
     if (!near) { inlinePreviewObserver.observe(card); continue; }
-    void showInlineImage(card);
+    void showInlineImage(card, false, owner);
     started++;
   }
-  if (inlinePreviewQueue.size && generation === inlinePreviewGeneration) {
+  if (inlinePreviewQueue.size && generation === inlinePreviewGeneration &&
+      !inlinePreviewPressed && !inlinePreviewMenuOpen()) {
     inlinePreviewFrame = requestAnimationFrame(() => {
       inlinePreviewFrame = 0;
       if (generation !== inlinePreviewGeneration) return;
+      if (inlinePreviewPressed || inlinePreviewMenuOpen()) return;
       drainInlinePreviews(generation);
     });
   }
@@ -2080,12 +2113,18 @@ const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
     // pointer is held, the queue owns it and the observer only admits; with
     // neither in play the observer starts it directly. The observer must not
     // start what the press stopped, which is the hole this branch closes.
-    const owner = inlinePreviewOwner();
+    //
+    // The owner comes from the card, not from the session. A card built before
+    // an account change carries the account it was built for, and one built with
+    // no owner at all is refused rather than adopted by whoever is signed in by
+    // the time it comes on screen.
+    const owner = inlinePreviewOwnerOf(target);
+    if (!owner) continue;
     if (messagesScrolling || inlinePreviewPressed) {
-      inlinePreviewQueue.set(target, owner.account && owner.scope ? owner : null);
+      inlinePreviewQueue.set(target, owner);
       continue;
     }
-    void showInlineImage(target);
+    void showInlineImage(target, false, owner);
   }
 }, { rootMargin: INLINE_PREVIEW_MARGIN + 'px' });
 
@@ -10637,7 +10676,7 @@ function videoPoster(m, info, icon, length, size) {
     ? `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&thumb=1`
     : '';
   const facts = [length, size].filter(Boolean).join(' · ');
-  return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ' data-state="new"' : ''}>
+  return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ` data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"` : ''}>
     ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
     <span class="play-ico">${icon}</span>
     ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
@@ -10680,7 +10719,7 @@ function inlineImage(m, kind) {
   // is what the placeholder shows instead of a grey block. Most photos carry
   // one; the ones that do not keep the plain placeholder rather than pretending.
   const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
-  return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
+  return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
       <img data-media="${esc(src)}" alt="" hidden />
     </button>
@@ -10717,7 +10756,7 @@ function animationHTML(m, label) {
   const h = Number(info.h);
   const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
   const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
-  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">

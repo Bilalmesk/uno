@@ -855,7 +855,7 @@ const AR = {
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
   // reused rather than re-invented here.
-  'Message details': 'تفاصيل الرسالة', 'Original post': 'المنشور الأصلي',
+  'Message details': 'تفاصيل الرسالة', 'Message ID': 'معرّف الرسالة', 'Original post': 'المنشور الأصلي',
   'Forwards': 'إعادة التوجيه', 'Name': 'الاسم', 'Size': 'الحجم', 'Type': 'النوع',
   'Resolution': 'الأبعاد', 'Duration': 'المدة', 'Data centre': 'مركز البيانات',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
@@ -5789,16 +5789,27 @@ function closeMessageMenu(restore = false) {
 // fact the core already holds - nothing is asked of Telegram when it opens - and
 // a fact Telegram has not reported is left out rather than shown as a zero.
 function messageDetailLines(message) {
-  const stamp = ts => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(ts * 1000));
+  // Detail timestamps carry seconds in the reader's local timezone, independent
+  // of the compact clock preference used for conversation rows. Malformed
+  // dates are omitted; one invalid field must not hide the remaining facts.
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'medium' });
+  const stamp = ts => {
+    if (!Number.isSafeInteger(ts) || ts <= 0) return '';
+    const date = new Date(ts * 1000);
+    return Number.isFinite(date.getTime()) ? format.format(date) : '';
+  };
   const count = n => Number(n).toLocaleString(dateLocale());
   const lines = [];
   const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
-  add(t('Sent'), message.ts ? stamp(message.ts) : '');
-  add(t('Edited'), message.edit_ts ? stamp(message.edit_ts) : '');
+  // Telegram's actual message IDs are positive int32 values, scoped to the
+  // message's chat. Local stand-ins and malformed IDs are not Telegram IDs.
+  add(t('Message ID'), Number.isSafeInteger(message.msg_id) &&
+    message.msg_id > 0 && message.msg_id <= 2147483647 ? String(message.msg_id) : '');
+  add(t('Sent'), stamp(message.ts));
+  add(t('Edited'), stamp(message.edit_ts));
   // A forward's own header carries when the original was published, which is a
   // different question from when this copy arrived.
-  add(t('Original post'), message.fwd_date ? stamp(message.fwd_date) : '');
+  add(t('Original post'), stamp(message.fwd_date));
   add(t('views'), message.views ? count(message.views) : '');
   add(t('Forwards'), message.forwards ? count(message.forwards) : '');
   add(t('comments'), message.replies ? count(message.replies) : '');

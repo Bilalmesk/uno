@@ -1,0 +1,61 @@
+name: Dot33 demo font variable proof
+on:
+  push:
+    branches: [dot33/proof-demo-font-variable-20261230]
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "9a7f049a07eeb7473be24c20876a465ddac6119d"
+          git diff --exit-code HEAD^ HEAD -- test/ui web/static docs/assets
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8665 app >/tmp/demo-variable-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore test/ui/site-screenshots.js' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8665/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8665/test/version
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/font-current.log 2>&1
+          rc=$?
+          set -e
+          echo "ROOT_FONT_BASELINE exit=$rc"
+          cat /tmp/font-current.log
+          grep -F 'Arabic drawn with: Noto Naskh Arabic (webfont)' /tmp/font-current.log
+          if [ "$rc" -ne 0 ]; then
+            test "$rc" -eq 1
+            grep -F 'committed picture(s) no longer match' /tmp/font-current.log
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("test/ui/site-screenshots.js")
+          s=p.read_text()
+          old='":root{--font:\'Capture Arabic\', " + appFont + " !important;}" +'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'"" +'))
+          PY
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/font-unapplied.log 2>&1
+          rc=$?
+          set -e
+          echo "LOADED_BUT_UNAPPLIED exit=$rc"
+          cat /tmp/font-unapplied.log
+          test "$rc" -eq 1
+          grep -F 'the Arabic on the page is not drawn with the pinned face' /tmp/font-unapplied.log
+          git restore test/ui/site-screenshots.js
+          git diff --exit-code

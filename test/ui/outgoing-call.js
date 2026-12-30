@@ -160,6 +160,13 @@ const puppeteer = require('puppeteer-core');
       await page.waitForFunction(() => captured.at(-1).getTracks().every(t => t.readyState === 'ended'));
       assert.equal(await page.evaluate(() => dials.length), 2, 'late device grant does not dial after account change');
       await page.evaluate(status => handleEvent('state', status), originalStatus);
+      // The switch retired the previous account's conversation, so the header is
+      // back to its list state and the call buttons are hidden until a chat is
+      // open again. Reopen it instead of assuming the old one survived - the old
+      // one must not survive, that is the rule this branch added.
+      await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { timeout: 8000 });
+      await page.click('#chatlist .row[data-peer="user:1"]');
+      await page.waitForSelector('#btn-voice-call', { visible: true, timeout: 8000 });
 
       // The same account can start a new normal attempt after both late
       // grants have been retired; its own fake dial and cleanup still work.

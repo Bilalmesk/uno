@@ -134,6 +134,161 @@ const { overflow } = require('./overflow');
       await page.waitForSelector('#sticker-pop[hidden]');
       check(`${label}: Escape closes the picker`, await page.$eval('#sticker-pop', (el) => el.hidden));
 
+      // Plain keyboard input, not clicks/focus on the controls under test. The
+      // tabs sit below the grid; moving focus alone must not fetch a pack or send.
+      const setLoads = [];
+      page.on('request', req => {
+        const url = new URL(req.url());
+        if (url.pathname === '/api/sticker-set') setLoads.push(url.searchParams.get('set'));
+      });
+      const focus = () => page.evaluate(() => document.activeElement?.dataset.stickerSet ||
+        document.activeElement?.dataset.stickerDoc || document.activeElement?.id);
+      const first = packs[0].id, second = packs[1].id;
+      const stops = () => page.$$eval('#sticker-pop [tabindex="0"]', nodes =>
+        nodes.map(node => node.dataset.stickerDoc || node.dataset.stickerSet));
+      const panelPack = () => page.$eval('#sticker-body', panel =>
+        document.getElementById(panel.getAttribute('aria-labelledby'))?.dataset.stickerSet);
+      await page.keyboard.press('Enter'); // Escape above returned to the original trigger.
+      await page.waitForSelector('#sticker-body [data-sticker-doc="7361600000000000001"]');
+      await page.keyboard.press('Tab');
+      assert.equal(await focus(), '7361600000000000001', label + ': Tab reaches a sendable sticker');
+      await page.keyboard.press('Tab');
+      assert.equal(await focus(), second, label + ': a second Tab reaches the pack strip');
+      assert.deepEqual(await stops(), ['7361600000000000001', second]);
+      assert.equal(await panelPack(), second);
+      const before = setLoads.length;
+      await page.keyboard.press(lang === 'ar' ? 'ArrowRight' : 'ArrowLeft');
+      assert.equal(await focus(), first, label + ': arrow reaches the neighboring pack');
+      assert.deepEqual(await stops(), ['7361600000000000001', first]);
+      assert.equal(await panelPack(), second, 'focus is not activation');
+      assert.equal(await page.$eval('#sticker-packs [aria-selected="true"]', el => el.dataset.stickerSet), second);
+      await page.keyboard.press('End');
+      assert.equal(await focus(), second);
+      await page.keyboard.press('Home');
+      assert.equal(await focus(), first);
+      assert.equal(setLoads.length, before, label + ': moving between tabs fetched no packs');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#sticker-body [data-sticker-doc="6361600000000000001"]');
+      assert.equal(await focus(), first, label + ': activating a pack kept keyboard focus');
+      assert.equal(await panelPack(), first);
+      assert.deepEqual(setLoads.slice(before), [first]);
+      const forward = lang === 'ar' ? 'ArrowLeft' : 'ArrowRight';
+      await page.keyboard.press('ArrowUp');
+      assert.equal(await focus(), cells[0].doc);
+      await page.keyboard.press(forward);
+      assert.equal(await focus(), cells[1].doc, label + ': physical direction follows the grid');
+      assert.deepEqual(await stops(), [cells[1].doc, first]);
+      await page.keyboard.press('End');
+      assert.equal(await focus(), cells.at(-1).doc);
+      await page.keyboard.press(forward);
+      assert.equal(await focus(), cells.at(-1).doc, label + ': the row does not wrap');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await focus(), first, label + ': below the last row is the selected pack');
+
+      // A second, partial row exercises vertical moves and non-wrapping row
+      // boundaries in the production grid, using two extra synthetic stickers.
+      await page.evaluate(docs => paintStickerGrid(docs.map(doc => ({ doc }))),
+        [...cells.map(cell => cell.doc), '60005', '60006']);
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await focus(), '60005');
+      await page.keyboard.press(forward);
+      assert.equal(await focus(), '60006');
+      await page.keyboard.press('ArrowUp');
+      assert.equal(await focus(), cells[1].doc);
+      await page.keyboard.press(forward);
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await focus(), '60006', label + ': missing column clamps to the last cell');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await focus(), first);
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('End');
+      await page.keyboard.up('Shift');
+      assert.equal(await focus(), first);
+      await page.keyboard.press('ArrowUp');
+      assert.equal(await focus(), cells[0].doc);
+      await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'End', keyCode: 229, bubbles: true, cancelable: true,
+      })));
+      assert.equal(await focus(), cells[0].doc, 'IME processing leaves focus alone');
+      assert.deepEqual(setLoads.slice(before), [first], 'grid navigation did not reload the pack');
+      assert.equal(sends.length, 1, label + ': navigation never sends');
+      await page.keyboard.press(forward);
+      await page.keyboard.press('Space');
+      await page.waitForSelector('#sticker-pop[hidden]');
+      assert.equal(sends.length, 2, label + ': native Space sent exactly one additional sticker');
+      assert.equal(sends[1].doc, cells[1].doc);
+      assert.equal(await focus(), 'btn-sticker');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#sticker-body [data-sticker-doc="6361600000000000001"]');
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      assert.equal(await focus(), first);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.$eval('#sticker-pop', el => el.contains(document.activeElement)), false,
+        label + ': Tab can leave the picker; no focus trap');
+      assert.equal(sends.length, 2);
+      console.log('ok  ' + label + ': keyboard-only pack switching and sticker selection/send');
+
+      if (width === 1000 && lang === 'en') {
+        // Hold the real synthetic send. Repeated activations must not double
+        // send; a server error must leave the cell available for a keyboard retry.
+        await page.focus('#composer');
+        await page.focus('#btn-sticker');
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('#sticker-body [data-sticker-doc="6361600000000000001"]');
+        await page.keyboard.press('Tab');
+        const pending = [];
+        await page.setRequestInterception(true);
+        const intercept = req => {
+          if (new URL(req.url()).pathname === '/api/send-sticker') pending.push(req);
+          else void req.continue();
+        };
+        page.on('request', intercept);
+        try {
+          for (const action of ['stay', 'next cell', 'change pack']) {
+            await page.keyboard.press('Home');
+            const start = sends.length;
+            const sent = page.waitForRequest(req => new URL(req.url()).pathname === '/api/send-sticker');
+            await page.keyboard.press('Space');
+            await sent;
+            assert.equal(await focus(), cells[0].doc, 'focused sticker stays reachable while sending');
+            assert.equal(await page.$eval('#sticker-body :focus', el => el.getAttribute('aria-disabled')), 'true');
+            await page.keyboard.press('Space');
+            await page.keyboard.press('Enter');
+            if (action === 'next cell') await page.keyboard.press(forward);
+            if (action === 'change pack') {
+              await page.keyboard.press('ArrowDown');
+              await page.keyboard.press('End');
+              await page.keyboard.press('Enter');
+              await page.waitForSelector('#sticker-body [data-sticker-doc="7361600000000000001"]');
+            }
+            assert.equal(pending.length, 1, 'only the explicit first send is pending');
+            const done = page.waitForResponse(r => new URL(r.url()).pathname === '/api/send-sticker');
+            await pending.shift().respond({ status: 502, contentType: 'application/json',
+              body: JSON.stringify({ error: 'Fixture: send refused' }) });
+            await (await done).text();
+            if (action === 'change pack') {
+              await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+              assert.equal(await focus(), second);
+              assert.equal(await panelPack(), second);
+              assert.equal(await page.$eval('#sticker-status', el => el.hidden), true, 'stale error stays out of the new pack');
+            } else {
+              await page.waitForFunction(() => !document.querySelector('#sticker-status').hidden);
+              assert.equal(await focus(), cells[action === 'next cell' ? 1 : 0].doc, 'failure neither loses nor takes focus');
+            }
+            assert.equal(sends.length, start + 1);
+          }
+        } finally {
+          for (const req of pending) await req.abort().catch(() => {});
+          page.off('request', intercept);
+          await page.setRequestInterception(false);
+        }
+        await page.keyboard.press('Escape');
+        assert.equal(await focus(), 'btn-sticker');
+        console.log('ok   refused sends: guarded activation, keyboard retry, moved focus and stale pack');
+      }
+
       // A late response for the very same set must lose to a newer opening.
       if (width === 1000 && lang === 'en') {
         const races = await page.evaluate(async () => {

@@ -1825,6 +1825,15 @@ async function showInlineImage(card, retry = false) {
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
   const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
   if (!current()) return;
+  if (inlinePreviewMenuHolds(card)) {
+    // A menu is open on this row. Landing the picture now would replace the row
+    // under the menu and take it away, so the card goes back to the queue and
+    // the menu's own close starts it again.
+    delete card.dataset.state;
+    if (status) status.textContent = '';
+    inlinePreviewQueue.set(card, inlinePreviewOwner());
+    return;
+  }
   if (!src || (video && accountView.changing)) {
     if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
@@ -1929,12 +1938,149 @@ function animControls(card, video) {
   bar.hidden = false;
 }
 
+// A picture is decoded when the list has stopped moving, not while it is being
+// scrolled past: a row the reader is throwing past is not one they are looking
+// at, and decoding it inside the scroll's own frames is what a fast scroll
+// through a photo-heavy chat feels as a hitch. The blur stands in until the list
+// settles, which is the same thing every other client shows.
+//
+// Three rules keep that from costing the reader anything they did reach for:
+//   - the queue belongs to one scroll, so every scroll event bumps a generation
+//     and cancels the frame that was draining the last one; a stale frame cannot
+//     start anything;
+//   - a card's owner (account and chat scope) is recorded when it is admitted,
+//     and a card whose owner has retired is dropped rather than started, so a
+//     picture cannot be fetched for a chat or an account that is gone;
+//   - the drain never runs during a pointer gesture and never while a menu is
+//     open, because a load landing under an open menu is what closes it.
+const INLINE_PREVIEW_QUIET_MS = 120;
+// How far outside the list a queued picture still counts as one the reader is
+// about to see, matching the observer's own root margin.
+const INLINE_PREVIEW_MARGIN = 240;
+// How many queued pictures may start in one frame, and how many cards one frame
+// may look at: a long scroll can queue hundreds, and examining all of them in a
+// single turn is its own stall.
+const INLINE_PREVIEW_FLUSH_BATCH = 3;
+const INLINE_PREVIEW_SCAN_BUDGET = 24;
+const inlinePreviewQueue = new Map();
+let inlinePreviewGeneration = 0;
+let inlinePreviewFrame = 0;
+let inlinePreviewQuiet = 0;
+let inlinePreviewReleaseTimer = 0;
+let messagesScrolling = 0;
+
+function inlinePreviewOwner() {
+  return { account: signedInAccount(), scope: chatMenuScope() };
+}
+function inlinePreviewOwnerCurrent(owner) {
+  return Boolean(owner) && owner.account === signedInAccount() && owner.scope === chatMenuScope();
+}
+function inlinePreviewMenuOpen() {
+  return Boolean(messageMenuTarget || chatMenuTarget);
+}
+// Whether an open menu belongs to the row this card lives in: a load that lands
+// in that row is what takes the menu away, so it waits for the menu to close.
+function inlinePreviewMenuHolds(card) {
+  const row = messageMenuTarget && messageMenuTarget.row;
+  return Boolean(row && row.contains && row.contains(card));
+}
+function cancelInlinePreviewFrame() {
+  if (inlinePreviewFrame) { cancelAnimationFrame(inlinePreviewFrame); inlinePreviewFrame = 0; }
+}
+function stopInlinePreviews() {
+  inlinePreviewGeneration++;
+  cancelInlinePreviewFrame();
+  clearTimeout(inlinePreviewQuiet);
+  inlinePreviewQuiet = 0;
+}
+function scheduleInlinePreviewDrain() {
+  if (messagesScrolling || inlinePreviewMenuOpen() || !inlinePreviewQueue.size) return;
+  cancelInlinePreviewFrame();
+  const generation = inlinePreviewGeneration;
+  inlinePreviewFrame = requestAnimationFrame(() => {
+    inlinePreviewFrame = 0;
+    if (generation !== inlinePreviewGeneration) return;
+    drainInlinePreviews(generation);
+  });
+}
+function drainInlinePreviews(generation) {
+  const list = document.getElementById('messages');
+  if (!list) { inlinePreviewQueue.clear(); return; }
+  // Read the list's own box every frame: a list that moved between frames makes
+  // last frame's rectangle the wrong answer for what is on screen now.
+  const bounds = list.getBoundingClientRect();
+  let started = 0;
+  let examined = 0;
+  for (const [card, owner] of inlinePreviewQueue) {
+    if (started >= INLINE_PREVIEW_FLUSH_BATCH || examined >= INLINE_PREVIEW_SCAN_BUDGET) break;
+    examined++;
+    inlinePreviewQueue.delete(card);
+    if (!card.isConnected) continue;
+    if (!inlinePreviewOwnerCurrent(owner)) continue;
+    const box = card.getBoundingClientRect();
+    const near = box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
+    if (!near) { inlinePreviewObserver.observe(card); continue; }
+    void showInlineImage(card);
+    started++;
+  }
+  if (inlinePreviewQueue.size && generation === inlinePreviewGeneration) {
+    inlinePreviewFrame = requestAnimationFrame(() => {
+      inlinePreviewFrame = 0;
+      if (generation !== inlinePreviewGeneration) return;
+      drainInlinePreviews(generation);
+    });
+  }
+}
+// The list's own scrolling, re-armed on every event: a scroll longer than the
+// quiet window must not stop counting as a scroll halfway through it.
+function noteMessagesScroll() {
+  inlinePreviewGeneration++;
+  cancelInlinePreviewFrame();
+  clearTimeout(messagesScrolling);
+  messagesScrolling = setTimeout(() => { messagesScrolling = 0; }, INLINE_PREVIEW_QUIET_MS);
+  clearTimeout(inlinePreviewQuiet);
+  inlinePreviewQuiet = setTimeout(() => {
+    inlinePreviewQuiet = 0;
+    scheduleInlinePreviewDrain();
+  }, INLINE_PREVIEW_QUIET_MS);
+}
+// A pointer is a stronger signal than a scroll: while one is down, nothing
+// deferred may start, so a load can never land between a press and the click it
+// becomes.
+function noteInlinePreviewPress() {
+  clearTimeout(inlinePreviewReleaseTimer);
+  inlinePreviewReleaseTimer = 0;
+  stopInlinePreviews();
+}
+function noteInlinePreviewRelease() {
+  clearTimeout(inlinePreviewReleaseTimer);
+  // A click or a context menu opens within a few milliseconds of the release,
+  // so the drain waits out the quiet window before it may start anything. The
+  // menu check inside scheduleInlinePreviewDrain then holds it until the menu
+  // is closed.
+  inlinePreviewReleaseTimer = setTimeout(() => {
+    inlinePreviewReleaseTimer = 0;
+    scheduleInlinePreviewDrain();
+  }, INLINE_PREVIEW_QUIET_MS);
+}
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   for (const { target, isIntersecting } of entries) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
-    if (target.isConnected && isIntersecting) void showInlineImage(target);
+    if (!target.isConnected || !isIntersecting) continue;
+    const owner = inlinePreviewOwner();
+    if (messagesScrolling && owner.account && owner.scope) {
+      inlinePreviewQueue.set(target, owner);
+      continue;
+    }
+    void showInlineImage(target);
   }
-}, { rootMargin: '240px' });
+}, { rootMargin: INLINE_PREVIEW_MARGIN + 'px' });
+
+const messagesList = document.getElementById('messages');
+messagesList?.addEventListener('scroll', noteMessagesScroll, { passive: true });
+messagesList?.addEventListener('pointerdown', noteInlinePreviewPress, { passive: true, capture: true });
+window.addEventListener('pointerup', noteInlinePreviewRelease, { passive: true });
+window.addEventListener('pointercancel', noteInlinePreviewRelease, { passive: true });
 
 // A preview's picture is a band inside a card, not a photo to open: it loads
 // when it is near the viewport, through the same queue and cache as every other
@@ -4562,6 +4708,7 @@ function closeChatRowMenu(restore = false) {
   if (!chatMenuTarget) return;
   const target = chatMenuTarget;
   chatMenuTarget = null;
+  scheduleInlinePreviewDrain();
   $('#chat-row-menu').hidden = true;
   const row = chatMenuRow(target.peer);
   row?.removeAttribute('aria-expanded');
@@ -5752,6 +5899,7 @@ function closeMessageMenu(restore = false) {
   const target = messageMenuTarget;
   if (!target) return;
   messageMenuTarget = null;
+  scheduleInlinePreviewDrain();
   const menu = $('#message-menu');
   menu.hidden = true;
   menu.replaceChildren();

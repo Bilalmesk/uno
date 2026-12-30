@@ -1,0 +1,53 @@
+name: Dot33 journal omission fixture proof
+on:
+  push:
+    branches: [dot33/proof-journal-missing-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "6ac8c0a2ff8928e022111a958b41e1633ecfcba0"
+          git diff --exit-code HEAD^ HEAD -- test/ui/diagnostics.js web/static/app.js
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8901 > /tmp/dot33-journal-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore test/ui/diagnostics.js' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8901/test/version; then break; fi
+            sleep 0.25
+          done
+          curl -fsS http://127.0.0.1:8901/test/version
+          set +e
+          timeout 90 node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1 > /tmp/before.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/before.log
+          test "$rc" -eq 1
+          grep -F 'a missing journal field did not read as unknown' /tmp/before.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("test/ui/diagnostics.js")
+          s = p.read_text()
+          old1 = "window.supportFixture = { paths: [], scope, ready, delay: false, old: false };"
+          new1 = "window.supportFixture = { paths: [], scope, ready, delay: false, old: false, journal: 'wal' };"
+          old2 = "body.journal = fixture.journal || 'wal';"
+          new2 = "if (Object.hasOwn(fixture, 'journal')) body.journal = fixture.journal; else delete body.journal;"
+          assert s.count(old1) == s.count(old2) == 1
+          p.write_text(s.replace(old1, new1).replace(old2, new2))
+          PY
+          git diff -- test/ui/diagnostics.js
+          timeout 90 node test/ui/diagnostics.js http://127.0.0.1:8901/#peer=user:1
+          git restore test/ui/diagnostics.js
+          git diff --exit-code

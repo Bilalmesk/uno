@@ -19711,6 +19711,12 @@ function handleEvent(name, payload) {
         $('#app').classList.remove('reading');
         renderDialogs();
         paintMessageListState();
+        // Retiring the rows is half the job: the new account's list has to be
+        // asked for. Nothing else on this path does it - the core sends a
+        // dialogs event when it syncs, and until it does the reader is looking
+        // at a list of one, the account's own Saved Messages row. refreshDialogs
+        // fetches the snapshot and syncs when the account has none yet.
+        void refreshDialogs();
       }
       break;
     }

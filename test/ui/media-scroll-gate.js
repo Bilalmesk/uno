@@ -390,8 +390,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const queuedId10 = await appendPhoto();
     await sleep(300);
     const depth10 = await page.evaluate(() => (typeof mediaQueue === 'undefined' ? -1 : mediaQueue.length));
-    // The account changes; the chat and its scope do not.
-    await page.evaluate(() => { state.status.self.id = 999000555; });
+    // The account changes; the chat and its scope do not. The snapshot is pinned
+    // to the previous account's id first, because chatMenuScope() prefers the
+    // snapshot's scope over signedInAccount(): without it the scope term is the
+    // account term and refuses the start before ownerStill() is ever asked, and
+    // deleting ownerStill() then changes nothing. With the scope pinned, the
+    // owner comparison is the only thing left that can refuse the card - which
+    // is the state the guard exists for, staged at the layer the guard lives at.
+    // Staging found by the watch; it discriminates where the unstaged version
+    // did not.
+    await page.evaluate(() => {
+      const old = String(state.status.self.id);
+      accountView.snapshot = Object.assign({}, accountView.snapshot || {}, { scope: old });
+      state.status.self.id = 999000555;
+    });
     await sleep(150);
     for (const req of held10.splice(0)) req.continue().catch(() => {});
     await sleep(2200);

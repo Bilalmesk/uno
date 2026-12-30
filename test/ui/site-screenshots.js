@@ -297,9 +297,7 @@ const seed = 1731589200;
             // anything drawn afterwards loses it, which is a picture that depends
             // on when it was taken.
             ":root{--font:'Capture Arabic', " + appFont + " !important;}" +
-            // A synthetic bold is drawn by the platform, not by the font, so two
-            // machines embolden differently. The capture uses the face as drawn.
-            '*{font-synthesis:none !important;}';
+            '';
           document.head.appendChild(style);
         }
         try { await document.fonts.load("16px 'Capture Arabic'", '\u0645\u0631\u062d\u0628\u0627'); } catch {}

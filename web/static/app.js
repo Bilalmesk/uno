@@ -867,6 +867,8 @@ const AR = {
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
   'Seek in the video': 'التقدّم داخل الفيديو',
+  '{elapsed} of {duration}': '{elapsed} من {duration}',
+  'Video duration unknown': 'مدة الفيديو غير معروفة',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   // The sentences this branch took out of the wait ("Preparing video…",
@@ -9142,6 +9144,16 @@ function playerTime(seconds) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
+// Give the native slider a spoken clock rather than raw fractional seconds.
+// The thumb owns this value even during a pending drag. Change it only when
+// the spoken text changes, and never claim a total before metadata arrives.
+function paintPlayerSeekValue(seek, position, duration) {
+  const value = duration > 0 && Number.isFinite(duration)
+    ? t('{elapsed} of {duration}').replace('{elapsed}', playerTime(position)).replace('{duration}', playerTime(duration))
+    : t('Video duration unknown');
+  if (seek.getAttribute('aria-valuetext') !== value) seek.setAttribute('aria-valuetext', value);
+}
+
 /* The buffered range the transport draws. A seekable stream reports several
    ranges; the one under the playhead is the one worth showing. */
 function playerBufferedEnd(video, at) {
@@ -9188,6 +9200,7 @@ function paintPlayer() {
     seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
     seek.style.setProperty('--buffered', `${duration ? (playerBufferedEnd(video, at) / duration) * 100 : 0}%`);
   }
+  paintPlayerSeekValue(seek, playerView.dragging ? Number(seek.value) : at, duration);
   playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(duration)}`;
   const paused = video.paused;
   const toggle = playerNode('player-toggle');
@@ -9791,6 +9804,7 @@ function bindVideoPlayer() {
     const at = Number(seek.value) || 0;
     const duration = Number.isFinite(video.duration) ? video.duration : 0;
     seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
+    paintPlayerSeekValue(seek, at, duration);
     playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(video.duration || 0)}`;
   });
   const commitSeek = () => {

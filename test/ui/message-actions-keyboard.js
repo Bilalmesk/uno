@@ -734,6 +734,23 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     });
     await sleep(200);
 
+    // A row with no recorded list. The stamp is set on focusin, so a row that
+    // took focus some other way - focus the browser restored, focus set before
+    // the listener existed - has none. The honest answer for it is the list it
+    // was painted in, not the list that is current now: taking the current one
+    // would restore across exactly the change this refuses. The state is staged
+    // by clearing the recorded stamp rather than by disabling the listener,
+    // because disabling the listener would test the harness instead of the page.
+    await focusRow('708');
+    await page.evaluate(() => { window.__savedStamp = rowFocusStamp; rowFocusStamp = null; });
+    await page.evaluate(() => { state.status.self.id = 999000444; });
+    await rerender();
+    const afterUnstamped = await focusedId();
+    check('SYNTHETIC a row with no recorded list is not restored across a change',
+      !/^\d+$/.test(afterUnstamped), 'focused now: ' + afterUnstamped);
+    await page.evaluate(() => { state.status.self.id = 5012345678; rowFocusStamp = window.__savedStamp; delete window.__savedStamp; });
+    await rerender();
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   } finally {

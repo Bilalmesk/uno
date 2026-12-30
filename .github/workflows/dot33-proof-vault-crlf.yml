@@ -1,0 +1,32 @@
+name: Dot33 Vault CRLF boundary proof
+on:
+  push:
+    branches: [dot33/proof-vault-crlf-20261230-current]
+permissions:
+  contents: read
+jobs:
+  boundary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact parent and unchanged tested product
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "53692b74d3f8295a49355e4d98850b245fa4b05d"
+          git cat-file -e 18b66641c11a655b7a6db51d03ca9ce472da73ea^{commit}
+          git diff --exit-code "53692b74d3f8295a49355e4d98850b245fa4b05d" HEAD -- web/static/app.js test/ui/arabic-strings.js
+          git diff --exit-code "18b66641c11a655b7a6db51d03ca9ce472da73ea" HEAD -- web/static/app.js
+          git diff --exit-code 89ae8c97a05ec7cc3c1cc94dabc324c1d1792e3b HEAD -- test/ui/arabic-strings.js
+      - name: LF and CRLF positives, scope and original guard controls
+        run: node test/ui/dot33-vault-crlf-proof.js

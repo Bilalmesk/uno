@@ -65,6 +65,27 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
 fail=0
+
+# GitHub's workflow commands are line-based and percent-encoded: a % begins an
+# escape, a carriage return or newline ends the command, and a title ends at the
+# first colon or comma. A case line can carry all of them - a JSON payload with a
+# percentage, a multi-line detail - so both parts are encoded before they are
+# printed.
+escape_annotation_data() {
+  local s=$1
+  s=${s//'%'/'%25'}
+  s=${s//$'\r'/'%0D'}
+  s=${s//$'\n'/'%0A'}
+  printf '%s' "$s"
+}
+escape_annotation_title() {
+  local s
+  s=$(escape_annotation_data "$1")
+  s=${s//':'/'%3A'}
+  s=${s//','/'%2C'}
+  printf '%s' "$s"
+}
+
 # One bounded run of one harness: echoed to the step log as before, and kept
 # so a failure can name the case it died on.
 run_bounded() {
@@ -78,8 +99,13 @@ run_harness() {
   # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
   local verdict=passed
-  local out="$fixture_dir/harness.$$.log"
-  local code=0 reason=passed last_case=
+  # One file per attempt. Both attempts used to append to one file, so the last
+  # line of a failing retry could be the first attempt's PASS - an annotation
+  # naming the wrong case, or a PASS that displaced a real FAIL.
+  local first_out="$fixture_dir/harness.$$.1.log"
+  local retry_out="$fixture_dir/harness.$$.2.log"
+  local out=$first_out
+  local code=0 reason=passed last_case= case_label="last output"
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -96,8 +122,10 @@ run_harness() {
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    run_bounded "$out" "$@"; code=$?
+    run_bounded "$retry_out" "$@"; code=$?
     if [ "$code" -ne 0 ]; then fail=1; verdict=failed; echo "FAILED: $*"; fi
+    # The attempt that decided the verdict is the one whose output names it.
+    out=$retry_out
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
@@ -120,15 +148,31 @@ run_harness() {
       # is the only statement about what it was doing.
       last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
     else
-      last_case=$(grep -aE '^(PASS|FAIL|ok)[[:space:]]' "$out" 2>/dev/null | tail -1)
-      [ -n "$last_case" ] || last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+      # The case that failed, not the last case that ran: a harness can print a
+      # failure and then print ok, and naming the ok line sends the reader to a
+      # case that passed. Only when no line says FAIL is the last output used,
+      # and then it is described as the last output rather than the failing case.
+      last_case=$(grep -aE '^FAIL[[:space:]]' "$out" 2>/dev/null | tail -1)
+      if [ -n "$last_case" ]; then case_label="failing case"; else
+        last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+      fi
     fi
     echo "last case started: ${last_case:-nothing was printed}"
+    # A workflow command, not just a log line. GitHub turns ::error:: on stdout
+    # into a run annotation, and the annotation is readable where the job log is
+    # not: a red run then names its own failing case to anyone who opens it,
+    # without touching a workflow file. The harness and its arguments are in the
+    # title, the case it died on is the body.
+    local name=harness a
+    for a in "$@"; do case "$a" in *.js) name=${a##*/} ;; esac; done
+    printf '::error title=%s::%s\n' \
+      "$(escape_annotation_title "harness $name $case_label")" \
+      "$(escape_annotation_data "${last_case:-nothing was printed}")"
     echo "----- last lines from $* -----"
     tail -15 "$out" 2>/dev/null
     echo "----- end of $* -----"
   fi
-  rm -f "$out"
+  rm -f "$first_out" "$retry_out"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.
@@ -484,6 +528,9 @@ run node test/ui/vault.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/download-progress.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-tmdb.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-stats.js http://127.0.0.1:8908/#peer=user:1
+# Every channel at once: the counts and the scan state, with "no scan has
+# finished" said in words, and a failed read never shown as an empty account.
+run node test/ui/vault-channels.js http://127.0.0.1:8908/#peer=user:1
 run node test/ui/vault-subtitle.js http://127.0.0.1:8908/#peer=user:1
 # A whole season at one quality: priced before anything is queued, and the
 # answer counts what happened rather than what was planned (#495).

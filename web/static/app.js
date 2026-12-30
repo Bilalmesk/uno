@@ -233,6 +233,7 @@ const AR = {
   'contact': 'جهة اتصال',
 
   'Support report': 'تقرير الدعم',
+  'Uno asked this device’s database for write-ahead logging and did not get it, so it is using a rollback journal. In that mode a write waits behind an open reader and fails once the busy timeout runs out.': 'طلب أونو من قاعدة بيانات هذا الجهاز تفعيل السجل المسبق ولم يحصل عليه، لذا فهي تستخدم سجل التراجع. في هذا الوضع تنتظر الكتابة خلف قارئ مفتوح وتفشل عند انتهاء مهلة الانشغال.',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It also holds the last call’s summary: what Telegram offered, whether a relay was usable, how far the call got and where it stopped, with no address or identity in it. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ويحتوي أيضًا على ملخّص آخر مكالمة: ما عرضه تيليجرام، وهل كان المرحّل صالحًا للاستخدام، وإلى أي مرحلة وصلت المكالمة وأين توقّفت، دون أي عنوان أو هوية. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
@@ -855,7 +856,7 @@ const AR = {
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
   // reused rather than re-invented here.
-  'Message details': 'تفاصيل الرسالة', 'Original post': 'المنشور الأصلي',
+  'Message details': 'تفاصيل الرسالة', 'Message ID': 'معرّف الرسالة', 'Original post': 'المنشور الأصلي',
   'Forwards': 'إعادة التوجيه', 'Name': 'الاسم', 'Size': 'الحجم', 'Type': 'النوع',
   'Resolution': 'الأبعاد', 'Duration': 'المدة', 'Data centre': 'مركز البيانات',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
@@ -6003,16 +6004,27 @@ function closeMessageMenu(restore = false) {
 // fact the core already holds - nothing is asked of Telegram when it opens - and
 // a fact Telegram has not reported is left out rather than shown as a zero.
 function messageDetailLines(message) {
-  const stamp = ts => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(ts * 1000));
+  // Detail timestamps carry seconds in the reader's local timezone, independent
+  // of the compact clock preference used for conversation rows. Malformed
+  // dates are omitted; one invalid field must not hide the remaining facts.
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'medium' });
+  const stamp = ts => {
+    if (!Number.isSafeInteger(ts) || ts <= 0) return '';
+    const date = new Date(ts * 1000);
+    return Number.isFinite(date.getTime()) ? format.format(date) : '';
+  };
   const count = n => Number(n).toLocaleString(dateLocale());
   const lines = [];
   const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
-  add(t('Sent'), message.ts ? stamp(message.ts) : '');
-  add(t('Edited'), message.edit_ts ? stamp(message.edit_ts) : '');
+  // Telegram's actual message IDs are positive int32 values, scoped to the
+  // message's chat. Local stand-ins and malformed IDs are not Telegram IDs.
+  add(t('Message ID'), Number.isSafeInteger(message.msg_id) &&
+    message.msg_id > 0 && message.msg_id <= 2147483647 ? String(message.msg_id) : '');
+  add(t('Sent'), stamp(message.ts));
+  add(t('Edited'), stamp(message.edit_ts));
   // A forward's own header carries when the original was published, which is a
   // different question from when this copy arrived.
-  add(t('Original post'), message.fwd_date ? stamp(message.fwd_date) : '');
+  add(t('Original post'), stamp(message.fwd_date));
   add(t('views'), message.views ? count(message.views) : '');
   add(t('Forwards'), message.forwards ? count(message.forwards) : '');
   add(t('comments'), message.replies ? count(message.replies) : '');
@@ -6207,20 +6219,63 @@ function bindMessageMenu() {
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
-    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    // A held key repeats: the menu opens once, but a held arrow keeps moving
+    // down the conversation the way it does in every other list in the app.
+    if (request && event.repeat) return;
     if (request && window.getSelection()?.isCollapsed === false) return;
-    if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
+    // The conversation is one tab stop, so the arrows have to start the walk
+    // from the list itself: every other list in the app takes its arrows from
+    // its container, and this one only ever took them from a row that already
+    // had focus, which nothing but the Menu key could give it. A live selection
+    // owns the arrows, the same rule the menu handler above applies.
+    const step = ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key);
+    // A live selection owns the arrows wherever they are pressed, not only on
+    // the list: a row that already had focus would otherwise walk the
+    // conversation and leave the reader's selection behind.
+    if (step && window.getSelection()?.isCollapsed === false) return;
+    if (event.target === history && step && !event.shiftKey) {
+      const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      if (!rows.length) return;
+      const bounds = history.getBoundingClientRect();
+      const shown = rows.filter(row => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom > bounds.top && rect.top < bounds.bottom;
+      });
+      // Down and Up land on the same row the Menu key would: the two ways in
+      // must agree, or the menu and the arrows open on different messages.
+      const row = event.key === 'Home' ? (shown[0] || rows[0])
+        : event.key === 'End' ? (shown[shown.length - 1] || rows[rows.length - 1])
+        : visibleTarget();
+      if (!row) return;
+      event.preventDefault();
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      return;
+    }
+    if (!request && (!event.target.matches('.msg') ||
+      !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key))) return;
     const trigger = request && event.target.matches(messageMenuTrigger) ? event.target : null;
     const row = event.target === history ? visibleTarget() :
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
       if (showMessageMenu(row, null, trigger, true)) event.preventDefault();
-    } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    } else if (event.target !== history && !event.shiftKey &&
+      ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      const bounds = history.getBoundingClientRect();
+      const shown = rows.filter(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.bottom > bounds.top && rect.top < bounds.bottom;
+      });
       const index = rows.indexOf(row);
-      const next = index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
+      // Home and End mean the same thing from a row as from the list: the first
+      // and the last message on screen. The arrows keep their one-step walk.
+      const next = event.key === 'Home' ? (shown[0] || rows[0])
+        : event.key === 'End' ? (shown[shown.length - 1] || rows[rows.length - 1])
+        : index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
       if (next) { event.preventDefault(); next.tabIndex = -1; next.focus(); }
     }
   });
@@ -13045,6 +13100,43 @@ function restoreInlineFocus(box, target) {
   return true;
 }
 
+// A row is not a button, so the inline-focus path above never saw it: a full
+// re-render replaced every row and left focus on the document, which made the
+// arrows dead until the list was tabbed into again. A desktop list keeps its
+// place across a rebuild, so the row is found again by its message id.
+//
+// The id alone is not enough to find it. Message ids are per chat, so id 708
+// exists in every chat and in every load of the same chat, and a rebuild after
+// an account switch, a reload or a chat change would put the keyboard back on a
+// row the reader was never in. What has to match is the painted list: the id is
+// only used when the list the rows were painted for is still the list that is
+// current, and the identity is taken from that painted list rather than read at
+// the moment of capture - a capture during a change would record the new list
+// for a row that belongs to the old one.
+function captureRowFocus(box) {
+  const active = document.activeElement;
+  if (!signedInAccount() || !chatMenuScope() || !state.active || messagesPaintedOwner !== messagesPaintKey()) return null;
+  return active && active.matches('.msg') && box.contains(active) ? { id: active.dataset.id, owner: messagesPaintedOwner } : null;
+}
+
+function restoreRowFocus(box, target) {
+  // The owner has to be the list this render painted, and both comparisons are
+  // deliberate. At the only call site messagesPaintedOwner was set to
+  // messagesPaintKey() a few lines above, so the two agree there; they are kept
+  // because the captured owner is the painted one, so the painted key is what
+  // makes the guard true of the fact it recorded, and the current key is what
+  // makes it true of the list on screen now. A caller that had not just painted
+  // would need both, and this reads as the rule rather than as one call site's
+  // arithmetic.
+  if (!target || !signedInAccount() || target.owner !== messagesPaintKey() || target.owner !== messagesPaintedOwner || document.activeElement !== document.body) return false;
+  const id = target.id;
+  const row = $(`.msg[data-id="${CSS.escape(id)}"]`, box);
+  if (!row) return false;
+  row.tabIndex = -1;
+  row.focus({ preventScroll: true });
+  return true;
+}
+
 function setInlineButtonWaiting(btn, waiting) {
   if (waiting) {
     btn.setAttribute('aria-busy', 'true');
@@ -13436,6 +13528,7 @@ function renderMessages(forceFrom) {
   }
   const box = $('#messages');
   const focusedInline = captureInlineFocus(box);
+  const focusedRow = captureRowFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
   const focusedDownload = !state.selectMode && document.activeElement?.matches('#messages [data-video-save]')
     ? document.activeElement.dataset : null;
@@ -13509,7 +13602,8 @@ function renderMessages(forceFrom) {
     for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
     renderSelection();
     if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
-  } else if (!restoreInlineFocus(box, focusedInline) && focusedDownload?.peer === state.active) {
+  } else if (!restoreInlineFocus(box, focusedInline) && !restoreRowFocus(box, focusedRow) &&
+    focusedDownload?.peer === state.active) {
     const next = $$('.video-download', box).find((b) =>
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
@@ -13798,7 +13892,10 @@ function placeJumpRow() {
   const notice = $('#channel-join');
   const shown = (el) => Boolean(el && !el.hidden && el.getClientRects().length);
   const parent = shown(composer) ? composer : shown(notice) ? notice : composer;
-  if (parent && row.parentElement !== parent) parent.append(row);
+  // Prepended, not appended: the bubble floats above the composer, so the tab
+  // order has to reach it before the controls underneath it. It is positioned
+  // absolutely, so where it sits in the markup costs no layout.
+  if (parent && row.parentElement !== parent) parent.prepend(row);
 }
 
 function paintJumpVisibility() {
@@ -18400,7 +18497,10 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  // Search Arabic labels with or without ordinary vowel marks and shadda.
+  // Keep letters (including hamza), other scripts and the displayed label intact.
+  return String(value || '').normalize('NFKC').replace(/[\u064b-\u0652]/g, '')
+    .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
 function settingsControlAvailable(node, panel) {
@@ -19235,6 +19335,12 @@ function supportReportText(info) {
     platform: known(info.platform, ['windows', 'linux', 'darwin', 'freebsd']),
     connection: known(info.connection, ['ready', 'connecting', 'setup_needed', 'sign_in_needed', 'unavailable']),
     counts: info.counts ? { dialogs: count(info.counts.dialogs), peers: count(info.counts.peers) } : null,
+    // How the local database writes its journal. "rollback" means SQLite
+    // refused write-ahead logging, and then a write can fail while the app is
+    // reading - which is the difference between a slow moment and a message
+    // that never lands. The value travels so support can see it, and a line
+    // above the report says so in the reader's own language.
+    journal: known(info.journal || 'unknown', ['wal', 'rollback', 'off', 'memory', 'other', 'unknown']),
     // The last call, bounded the same way as everything else here. Three
     // states a reader has to be able to tell apart: a response from before
     // this field existed (null), a session that placed no call (placed: false),
@@ -19262,7 +19368,13 @@ function supportReportText(info) {
       thumbnail: operation(info.operations.thumbnail),
     },
   };
-  return t('Support report') + '\n' + JSON.stringify(report, null, 2);
+  // Only the rollback family carries this consequence. An older core that does
+  // not send the field, or a mode this build does not know, is not evidence
+  // about this device and gets no sentence.
+  const journalWarning = report.journal === 'rollback'
+    ? t('Uno asked this device’s database for write-ahead logging and did not get it, so it is using a rollback journal. In that mode a write waits behind an open reader and fails once the busy timeout runs out.') + '\n'
+    : '';
+  return t('Support report') + '\n' + journalWarning + JSON.stringify(report, null, 2);
 }
 
 function bindSupportView(root) {
@@ -19814,6 +19926,8 @@ function handleEvent(name, payload) {
       state.status = payload;
       const switchedAccount = signedInAccount() !== previousSupportOwner;
       if (switchedAccount) {
+        ++dialogOwnerGeneration;
+        pendingDialogSnapshot = null;
         retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
@@ -19860,7 +19974,7 @@ function handleEvent(name, payload) {
         // list is emptied with it because nothing else on this path repaints it.
         state.peers = {};
         resetConversation();
-        resetCustomEmojiCache();
+        adoptReadyAccount();
         state.dialogs = [];
         state.messages = [];
         $('#messages').replaceChildren();
@@ -19892,9 +20006,10 @@ function handleEvent(name, payload) {
       applyMediaProgress(payload);
       break;
     case 'folders': {
-      const session = state.status?.self?.id;
+      const current = dialogOwnerGuard();
+      if (!current()) break;
       api('/api/dialogs').then((data) => {
-        if (state.status?.state !== 'ready' || state.status?.self?.id !== session) return;
+        if (!current()) return;
         if (Object.hasOwn(data, 'chat_folders')) {
           applyChatFolders(data.chat_folders);
           renderDialogs();
@@ -20440,10 +20555,18 @@ function applyDialogs(data, changes = []) {
 }
 
 let pendingDialogSnapshot = null;
+let dialogOwnerGeneration = 0;
+
+// Two different ready identities can be announced under one bridge scope, and
+// the same identity can return later. Neither belongs to the previous refresh.
+function dialogOwnerGuard() {
+  const generation = dialogOwnerGeneration, owner = signedInAccount(), scope = chatMenuScope();
+  return () => generation === dialogOwnerGeneration && signedInAccount() === owner &&
+    state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+}
 
 async function fetchDialogSnapshot(stillCurrent = () => true) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current() || !stillCurrent()) return false;
   const request = { current, journal: [] };
   pendingDialogSnapshot = request;
@@ -20474,14 +20597,16 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
 }
 
 async function refreshDialogs(syncIfEmpty = true) {
+  const current = dialogOwnerGuard();
   try {
-    if (!await fetchDialogSnapshot()) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length && syncIfEmpty) {
       await loadChats();
     } else {
       hideListBanner();
     }
   } catch (err) {
+    if (!current()) return;
     showListBanner(t('Your chats did not load:') + ' ' + err.message, true);
   }
 }
@@ -20489,13 +20614,12 @@ async function refreshDialogs(syncIfEmpty = true) {
 // loadChats asks the core to pull the chat list now, retries a couple of times,
 // and says what happened when it cannot.
 async function loadChats(attempt = 1) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current()) return;
   showListBanner('', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
-    if (!await fetchDialogSnapshot(current)) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length) {
       showListBanner(t('Telegram says this account has no chats yet.'), false);
       return;
@@ -20511,13 +20635,12 @@ async function loadChats(attempt = 1) {
   }
 }
 
-async function enterApp() {
+function adoptReadyAccount() {
   const account = state.status?.self?.id ?? null;
   // The flood wait belongs to the account that earned it. A different account
   // must not inherit the previous one's countdown, and its timer must not
-  // resume a search from a session that has gone. This is the one place a
-  // session is adopted, so it is the one place the wait is dropped; a reconnect
-  // with the same account keeps the wait it is still serving.
+  // resume a search from a session that has gone. A same-account reconnect
+  // keeps the wait it is still serving.
   if (state.worldAccount !== account) {
     state.worldAccount = account;
     clearWorldWait();
@@ -20536,11 +20659,6 @@ async function enterApp() {
     state.topicAccount = account;
     retireChosenTopics();
   }
-  $('#boot').hidden = true;
-  $('#login').hidden = true;
-  $('#app').hidden = false;
-  // Signed in: the empty pane says what to do next, not that you are signed out.
-  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
@@ -20550,6 +20668,10 @@ async function enterApp() {
       avatarCache.clear();
     }
     let face = el.querySelector('.sidebar-avatar');
+    if (face?.dataset.avatar && face.dataset.avatar !== key) {
+      face.remove(); // Never reuse an image or its pending hydration for the new owner.
+      face = null;
+    }
     if (!face) {
       face = document.createElement('span');
       face.className = 'sidebar-avatar';
@@ -20564,6 +20686,15 @@ async function enterApp() {
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
+}
+
+async function enterApp() {
+  adoptReadyAccount();
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  // Signed in: the empty pane says what to do next, not that you are signed out.
+  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   await refreshDialogs();
   void loadStories();
   try { state.about = await api('/api/about'); } catch (e) {}

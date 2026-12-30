@@ -34,6 +34,18 @@ const PEER = {
 // messages carry.
 const MESSAGES = [
   {
+    peer_key: 'user:1', msg_id: 605, sender_key: 'user:1', ts: 1700000605,
+    text: 'Five, newest', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 604, sender_key: 'user:1', ts: 1700000604,
+    text: 'Four', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 603, sender_key: 'user:1', ts: 1700000603,
+    text: 'Three', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
     peer_key: 'user:1', msg_id: 602, sender_key: 'user:1', ts: 1700000602,
     text: 'Mine: edit and delete for everyone live here', media_kind: '', media_json: '',
     entities: '', out: true, reply_to: 0, edit_ts: 0, reactions: '',
@@ -42,6 +54,109 @@ const MESSAGES = [
     peer_key: 'user:1', msg_id: 601, sender_key: 'user:1', ts: 1700000601,
     text: 'Reply and forward have to be reachable from the keyboard alone',
     media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  // Older messages, so the conversation is longer than the pane: without a
+  // scrollable history the jump bubble never appears, and the tab order it sits
+  // in cannot be walked.
+  {
+    peer_key: 'user:1', msg_id: 700, sender_key: 'user:1', ts: 1700000500,
+    text: 'Older message 700', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 701, sender_key: 'user:1', ts: 1700000501,
+    text: 'Older message 701', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 702, sender_key: 'user:1', ts: 1700000502,
+    text: 'Older message 702', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 703, sender_key: 'user:1', ts: 1700000503,
+    text: 'Older message 703', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 704, sender_key: 'user:1', ts: 1700000504,
+    text: 'Older message 704', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 705, sender_key: 'user:1', ts: 1700000505,
+    text: 'Older message 705', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 706, sender_key: 'user:1', ts: 1700000506,
+    text: 'Older message 706', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 707, sender_key: 'user:1', ts: 1700000507,
+    text: 'Older message 707', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 708, sender_key: 'user:1', ts: 1700000508,
+    text: 'Older message 708', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 709, sender_key: 'user:1', ts: 1700000509,
+    text: 'Older message 709', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 710, sender_key: 'user:1', ts: 1700000510,
+    text: 'Older message 710', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 711, sender_key: 'user:1', ts: 1700000511,
+    text: 'Older message 711', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 712, sender_key: 'user:1', ts: 1700000512,
+    text: 'Older message 712', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 713, sender_key: 'user:1', ts: 1700000513,
+    text: 'Older message 713', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 714, sender_key: 'user:1', ts: 1700000514,
+    text: 'Older message 714', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 715, sender_key: 'user:1', ts: 1700000515,
+    text: 'Older message 715', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 716, sender_key: 'user:1', ts: 1700000516,
+    text: 'Older message 716', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 717, sender_key: 'user:1', ts: 1700000517,
+    text: 'Older message 717', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 718, sender_key: 'user:1', ts: 1700000518,
+    text: 'Older message 718', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 719, sender_key: 'user:1', ts: 1700000519,
+    text: 'Older message 719', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 720, sender_key: 'user:1', ts: 1700000520,
+    text: 'Older message 720', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 721, sender_key: 'user:1', ts: 1700000521,
+    text: 'Older message 721', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 722, sender_key: 'user:1', ts: 1700000522,
+    text: 'Older message 722', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 723, sender_key: 'user:1', ts: 1700000523,
+    text: 'Older message 723', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
+  },
+  {
+    peer_key: 'user:1', msg_id: 724, sender_key: 'user:1', ts: 1700000524,
+    text: 'Older message 724', media_kind: '', media_json: '', entities: '', out: false, reply_to: 0, edit_ts: 0, reactions: '',
   },
 ];
 
@@ -312,6 +427,349 @@ const actionState = (page, id) => page.evaluate((msgId) => {
       incoming.includes('delete_me'), incoming.join(','));
     await page.keyboard.press('Escape');
     await sleep(200);
+
+    // The arrows have to start the walk from the list, the way they do in every
+    // other list in the app, and they have to behave the way a desktop list
+    // does rather than the way a page does: a held key keeps moving, the ends
+    // are ends, a live selection owns the arrows, a dialog keeps them, and a
+    // rebuild does not drop the place.
+    const focusedRow = () => page.evaluate(() => {
+      const el = document.activeElement;
+      return { id: el && el.classList && el.classList.contains('msg') ? el.getAttribute('data-id') : '',
+        isRow: Boolean(el && el.classList && el.classList.contains('msg')),
+        tag: el ? el.tagName + (el.id ? '#' + el.id : '') : null };
+    });
+    const visibleRows = () => page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      const bounds = box.getBoundingClientRect();
+      return [...box.querySelectorAll('.msg')].filter((row) => {
+        const r = row.getBoundingClientRect();
+        return r.bottom > bounds.top && r.top < bounds.bottom;
+      }).map((row) => row.getAttribute('data-id'));
+    });
+    const allRows = () => page.evaluate(() => [...document.querySelectorAll('#messages .msg')]
+      .map((row) => row.getAttribute('data-id')));
+
+    await page.focus('#messages');
+    await page.keyboard.press('ArrowDown');
+    await sleep(120);
+    const down = await focusedRow();
+    const afterDown = await visibleRows();
+    check('ArrowDown from the history starts the walk on the newest visible message',
+      down.isRow && down.id === afterDown[afterDown.length - 1], `${JSON.stringify(down)} visible=${afterDown.join(',')}`);
+
+    const order = await allRows();
+    await page.keyboard.press('ArrowDown');
+    await sleep(120);
+    const nextDown = await focusedRow();
+    const expectedNext = order[order.indexOf(down.id) + 1] || down.id;
+    check('ArrowDown again moves one message down', nextDown.id === expectedNext,
+      `${down.id} -> ${nextDown.id}, expected ${expectedNext}`);
+
+    await page.keyboard.press('ArrowUp');
+    await sleep(120);
+    const backUp = await focusedRow();
+    check('ArrowUp moves one message back up', down.isRow && backUp.id === down.id, `${nextDown.id} -> ${backUp.id}`);
+
+    // The ends are ends: an arrow past the last message, and past the first,
+    // stays where it is instead of wrapping or falling out of the list.
+    await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#messages .msg')];
+      const last = rows[rows.length - 1];
+      last.tabIndex = -1;
+      last.focus({ preventScroll: true });
+    });
+    await page.keyboard.press('ArrowDown');
+    await sleep(120);
+    const pastEnd = await focusedRow();
+    check('an arrow at the last message stays there', pastEnd.id === order[order.length - 1],
+      `${JSON.stringify(pastEnd)} last=${order[order.length - 1]}`);
+
+    await page.evaluate(() => {
+      const first = document.querySelector('#messages .msg');
+      first.tabIndex = -1;
+      first.focus({ preventScroll: true });
+    });
+    await page.keyboard.press('ArrowUp');
+    await sleep(120);
+    const pastStart = await focusedRow();
+    check('an arrow at the first message stays there', pastStart.id === order[0],
+      `${JSON.stringify(pastStart)} first=${order[0]}`);
+
+    // Read the screen before the press: focusing does not scroll, so the list
+    // that decides where Home and End go is the one on screen at the press.
+    // End runs from the top row the previous case left focus on, and Home runs
+    // back from the bottom, so each has to have moved to pass.
+    const beforeEnd = await visibleRows();
+    await page.keyboard.press('End');
+    await sleep(120);
+    const end = await focusedRow();
+    check('End lands on the last visible message',
+      end.id === beforeEnd[beforeEnd.length - 1] && end.id !== pastStart.id,
+      `${pastStart.id} -> ${JSON.stringify(end)} visible=${beforeEnd.join(',')}`);
+    const beforeHome = await visibleRows();
+    await page.keyboard.press('Home');
+    await sleep(120);
+    const home = await focusedRow();
+    check('Home lands on the first visible message',
+      home.id === beforeHome[0] && home.id !== end.id,
+      `${end.id} -> ${JSON.stringify(home)} visible=${beforeHome.join(',')}`);
+
+    // A held key is a repeat: the menu opens once, but the movement keeps going.
+    await page.evaluate(() => {
+      const first = document.querySelector('#messages .msg');
+      first.tabIndex = -1;
+      first.focus({ preventScroll: true });
+    });
+    const heldStart = await focusedRow();
+    await page.keyboard.down('ArrowDown');
+    await page.keyboard.down('ArrowDown');
+    await page.keyboard.down('ArrowDown');
+    await page.keyboard.up('ArrowDown');
+    await sleep(150);
+    const held = await focusedRow();
+    check('a held arrow keeps moving instead of stopping at the first repeat',
+      held.isRow && order.indexOf(held.id) >= order.indexOf(heldStart.id) + 2,
+      `${heldStart.id} -> ${held.id}`);
+
+    // A live selection owns the arrows: moving the caret must not move focus.
+    await page.evaluate(() => {
+      const body = document.querySelector('#messages .msg[data-id="601"] .body');
+      const range = document.createRange();
+      range.selectNodeContents(body);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.querySelector('#messages').focus();
+    });
+    await page.keyboard.press('ArrowDown');
+    await sleep(120);
+    const withSelection = await page.evaluate(() => ({
+      selectionLive: getSelection().isCollapsed === false,
+      rowFocused: document.activeElement.classList.contains('msg'),
+    }));
+    check('an arrow with a live selection does not take the walk',
+      withSelection.selectionLive && !withSelection.rowFocused, JSON.stringify(withSelection));
+    await page.evaluate(() => getSelection().removeAllRanges());
+
+    // A dialog keeps the arrows: a message must not take focus out from under it.
+    await page.click('#btn-settings');
+    await sleep(400);
+    const dialogOpen = await page.evaluate(() => {
+      const dialog = document.querySelector('#settings');
+      return Boolean(dialog && dialog.open);
+    });
+    if (dialogOpen) {
+      await page.keyboard.press('ArrowDown');
+      await sleep(150);
+      const inDialog = await page.evaluate(() => {
+        const dialog = document.querySelector('#settings');
+        return { inside: dialog.contains(document.activeElement), row: document.activeElement.classList.contains('msg') };
+      });
+      check('an arrow while a dialog is open does not move into the conversation',
+        inDialog.inside && !inDialog.row, JSON.stringify(inDialog));
+      await page.keyboard.press('Escape');
+      await sleep(300);
+    } else {
+      check('an arrow while a dialog is open does not move into the conversation', false, 'the settings dialog did not open');
+    }
+
+    // A rebuild under the keyboard: the rows are replaced, and the place is kept.
+    await page.focus('#messages');
+    await page.keyboard.press('ArrowUp');
+    await sleep(150);
+    const beforeRebuild = await focusedRow();
+    await page.evaluate(() => renderMessages());
+    await sleep(400);
+    const afterRebuild = await focusedRow();
+    check('a rebuild under the keyboard puts focus back on the same message',
+      afterRebuild.isRow && afterRebuild.id === beforeRebuild.id,
+      `${beforeRebuild.id} -> ${JSON.stringify(afterRebuild)}`);
+    await page.keyboard.press('ArrowUp');
+    await sleep(150);
+    const afterRebuildStep = await focusedRow();
+    check('and the arrows still move after the rebuild',
+      afterRebuildStep.isRow && afterRebuildStep.id !== afterRebuild.id,
+      `${afterRebuild.id} -> ${JSON.stringify(afterRebuildStep)}`);
+
+    // The tab order inside the pane follows the screen. The jump bubble floats
+    // above the composer, so Tab has to reach it before the controls that sit
+    // under it - proved by walking the keyboard, not by reading the markup.
+    await page.evaluate(() => {
+      const box = document.querySelector('#messages');
+      box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight - 240);
+      box.dispatchEvent(new Event('scroll'));
+    });
+    await sleep(400);
+    const jumpShown = await page.evaluate(() => {
+      const jump = document.querySelector('#jump');
+      return Boolean(jump && !jump.hidden && jump.getClientRects().length);
+    });
+    await page.focus('#messages');
+    const walk = [];
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('Tab');
+      walk.push(await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el) return 'none';
+        return el.id || el.className || el.tagName;
+      }));
+    }
+    const jumpAt = walk.indexOf('jump');
+    const composerAt = walk.findIndex((step) => /composer|btn-attach|btn-emoji|btn-effect|btn-send|btn-voice|btn-edit/.test(step));
+    check('the jump button comes before the composer controls in the tab order',
+      jumpShown && jumpAt >= 0 && composerAt > jumpAt, `shown=${jumpShown} ${walk.join(' -> ')}`);
+
+    // A live text selection owns the arrows. A row that already had focus used
+    // to walk the conversation anyway, so pressing an arrow with a phrase
+    // selected moved the reader's focus and left the selection behind. The guard
+    // is one line in the keydown handler and this is the case that needs it.
+    // Four keys, because a guard defended by one key is one refactor away from
+    // being undefended.
+    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+      const selection = await page.evaluate(() => {
+        const row = document.querySelector('.msg[data-id="708"]') || document.querySelector('.msg');
+        if (!row) return null;
+        const body = row.querySelector('.bubble .body') || row.querySelector('.bubble');
+        if (!body) return null;
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+        const range = document.createRange();
+        range.selectNodeContents(body);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return { id: row.dataset.id, focused: document.activeElement === row, collapsed: sel.isCollapsed,
+          text: String(sel).slice(0, 20) };
+      });
+      if (!selection) {
+        check('a live selection keeps ' + key + ' from walking the conversation', false, 'no message row to select in');
+        continue;
+      }
+      await page.keyboard.press(key);
+      await sleep(120);
+      const after = await page.evaluate(() => {
+        const el = document.activeElement;
+        return { id: el && el.dataset ? el.dataset.id : '', tag: el ? el.tagName : 'none',
+          collapsed: window.getSelection()?.isCollapsed, menu: !document.querySelector('#message-menu')?.hidden };
+      });
+      check('a live selection keeps ' + key + ' from walking the conversation',
+        selection.focused && selection.collapsed === false && after.id === selection.id && !after.menu,
+        'selected "' + selection.text + '" on ' + selection.id + ', after ' + key + ' focus is ' + (after.id || after.tag) + ', menu=' + after.menu);
+      // Leave no selection behind: a later case that presses an arrow would be
+      // stopped by the very guard this one exercises, and would fail for a
+      // reason that has nothing to do with what it is testing.
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    }
+
+    // A re-render replaces every row, so focus is put back by message id. That
+    // is right within one list and wrong across two: a different account, a
+    // different chat, or another load of the same chat is not the list the
+    // focus was in, and carrying it over lands the reader on a row they never
+    // reached. The positive case asserts the ID rather than the position,
+    // because the bug is a node replaced by a rebuild and a position-based
+    // assertion passes on the broken tree.
+    const focusRow = async (id) => page.evaluate((id) => {
+      const row = document.querySelector('.msg[data-id="' + id + '"]');
+      if (!row) return false;
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      return document.activeElement === row;
+    }, id);
+    const focusedId = () => page.evaluate(() => {
+      const el = document.activeElement;
+      return el && el.matches && el.matches('.msg') ? el.dataset.id : (el ? el.tagName : 'none');
+    });
+    const rerender = async () => { await page.evaluate(() => renderMessages(true)); await sleep(150); };
+
+    const positiveFocus = await focusRow('708');
+    await rerender();
+    check('a re-render of the same list keeps focus on the same message id',
+      positiveFocus && (await focusedId()) === '708', 'focused now: ' + (await focusedId()));
+
+    // Control 1: another load of the same chat.
+    await focusRow('708');
+    await page.evaluate(() => { state.chatLoad = (state.chatLoad || 0) + 1; });
+    await rerender();
+    const afterLoad = await focusedId();
+    check('another load of the same chat does not carry the focus over',
+      afterLoad !== '708' && !/^\d+$/.test(afterLoad), 'focused now: ' + afterLoad);
+    await page.evaluate(() => { state.chatLoad = Math.max(0, (state.chatLoad || 1) - 1); });
+
+    // Control 2: a different account.
+    await focusRow('708');
+    await page.evaluate(() => { state.status.self.id = 999000333; });
+    await rerender();
+    const afterAccount = await focusedId();
+    check('a different account does not carry the focus over',
+      afterAccount !== '708' && !/^\d+$/.test(afterAccount), 'focused now: ' + afterAccount);
+    await page.evaluate(() => { state.status.self.id = 5012345678; });
+
+    // Control 3: a different chat. Message ids are per chat, so id 708 exists
+    // in every chat - which is exactly why restoring by id alone is unsafe. The
+    // other chat is staged as the app's own state: another peer, and one message
+    // carrying the same id. The list is rebuilt through renderMessages, so the
+    // path is the real one even though the messages are synthetic.
+    await focusRow('708');
+    const peerStaged = await page.evaluate(() => {
+      if (typeof renderMessages !== 'function' || !state.messages.length) return false;
+      window.__savedPeer = state.active;
+      window.__savedMessages = state.messages;
+      const base = state.messages.find((m) => String(m.msg_id) === '708') || state.messages[0];
+      state.active = 'user:2';
+      state.messages = [{ ...base, peer_key: 'user:2', msg_id: 708, text: 'a message in the other chat' }];
+      renderMessages(true);
+      return true;
+    });
+    await sleep(200);
+    const afterPeer = await focusedId();
+    check('a different chat does not carry the focus over',
+      peerStaged && !/^\d+$/.test(afterPeer), 'focused now: ' + afterPeer);
+    await page.evaluate(() => {
+      state.active = window.__savedPeer;
+      state.messages = window.__savedMessages;
+      delete window.__savedPeer;
+      delete window.__savedMessages;
+      renderMessages(true);
+    });
+    await sleep(200);
+
+    // A focus that arrives in the middle of a change. The row is focused after
+    // the account, the chat or the load has moved but before the list has been
+    // painted for it, so there is no painted identity to attribute the row to.
+    // The guard refuses to capture at all in that state, which is the answer:
+    // the fact needed is who the row belongs to, and mid-change it is not yet
+    // true. Every one of these carried focus across before the guard.
+    const lateFocus = async (name, change, undo) => {
+      await focusRow('708');
+      // The row has to lose focus first, or focusing it again fires no focusin
+      // and the case stages nothing: a late focus is a NEW focus, arriving
+      // after the change and before the paint.
+      await page.evaluate(() => document.activeElement.blur());
+      await page.evaluate(change);
+      await focusRow('708');
+      await rerender();
+      const after = await focusedId();
+      check(name, !/^\d+$/.test(after), 'focused now: ' + after);
+      await page.evaluate(undo);
+      await rerender();
+    };
+    await lateFocus('SYNTHETIC a focus that arrives after an account change does not carry over',
+      () => { state.status.self.id = 999000555; }, () => { state.status.self.id = 5012345678; });
+    await lateFocus('SYNTHETIC a focus that arrives after a load change does not carry over',
+      () => { state.chatLoad = (state.chatLoad || 0) + 1; }, () => { state.chatLoad = Math.max(0, (state.chatLoad || 1) - 1); });
+    await lateFocus('SYNTHETIC a focus that arrives after the chat changes does not carry over',
+      () => { window.__peer = state.active; state.active = 'user:2'; }, () => { state.active = window.__peer; delete window.__peer; });
+
+    // Not ready: a stale self.id is still in state while the session is not.
+    await focusRow('708');
+    await page.evaluate(() => { window.__readyState = state.status.state; state.status.state = 'need_phone'; });
+    await rerender();
+    const afterNotReady = await focusedId();
+    check('SYNTHETIC a session that is not ready does not carry the focus over',
+      !/^\d+$/.test(afterNotReady), 'focused now: ' + afterNotReady);
+    await page.evaluate(() => { state.status.state = window.__readyState; delete window.__readyState; });
+    await rerender();
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

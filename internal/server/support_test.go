@@ -233,3 +233,27 @@ func TestSupportReportKeepsOnlyTheLatestCall(t *testing.T) {
 		t.Fatalf("calls = %+v, want the record that came last", got)
 	}
 }
+
+// The journal mode travels in the report, because it is the one fact that
+// separates a slow write from a lost message and nothing else in the app says it.
+func TestSupportReportCarriesTheJournalMode(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg, hub := config.Default(), tg.NewHub()
+	mgr := tg.New(dir, cfg, st, hub)
+	api := New(cfg, dir, st, mgr, hub, nil).Handler()
+
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/support-report", nil))
+	var out supportReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Journal != "wal" {
+		t.Fatalf("journal = %q, want wal for a store this test just created", out.Journal)
+	}
+}

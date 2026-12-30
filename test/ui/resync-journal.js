@@ -178,6 +178,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       settled: async () => !(await rowShown(405)),
     });
 
+    // 4c. The same peer, a different topic. A forum's topic is part of which
+    //     window is open, so an upsert from a sibling topic belongs to a window
+    //     the reader is not looking at - the live path drops it with
+    //     messageInTopic, and the journal has to ask the same question rather
+    //     than the one that was noticed last.
+    const inLatency = (id) => page.evaluate((id) =>
+      (Array.isArray(window.__unoLatency) ? window.__unoLatency : []).some((s) => s.msgID === id), id);
+    const inWindow = (id) => page.evaluate((id) => state.messages.some((m) => m.msg_id === id), id);
+    const topicMessage = (id, root) => ({ name: 'message', payload: { peer_key: 'user:1', lag_ms: 9,
+      received_at: Date.now(), message: { peer_key: 'user:1', msg_id: id, text: 'a topic row ' + id,
+        sender_key: 'user:1', ts: Math.floor(Date.now() / 1000), edit_ts: 0, media_kind: '',
+        media_json: '', out: false, reply_to: root, reply_to_top: root, forum_topic: 1, reactions: '' } } });
+
+    await page.evaluate(() => { state.topicPeer = state.active; state.topic = 7; });
+    await scenario('a message from another topic is not replayed into this one', {
+      publish: topicMessage(9401, 99),
+      observed: async () => inLatency(9401),
+      settled: async () => !(await inWindow(9401)),
+      detail: 'delivered, and not in the window the reader is in',
+    });
+    await scenario('a message from this topic is replayed into it', {
+      publish: topicMessage(9402, 7),
+      observed: async () => inLatency(9402),
+      settled: async () => inWindow(9402),
+      detail: 'delivered, and in the window the reader is in',
+    });
+    await page.evaluate(() => { state.topic = 0; state.topicPeer = ''; });
+
     // 5. A message for ANOTHER chat, delivered while this window's reply is held.
     //    The journal must not replay it: replaying through the whole event path
     //    would run that chat's notification and latency work a second time, which

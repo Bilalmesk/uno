@@ -5684,6 +5684,18 @@ function messageInTopic(msg, topic) {
   return !msg.reply_to_top && msg.reply_to === topic;
 }
 
+// What makes a message belong to the window that is open right now: the peer, the
+// topic the reader is in, and the two filters the window applies to its own rows.
+// The live path and the journal both ask this one question, so they cannot drift
+// into two rules that agree by coincidence - which is how the journal ended up
+// scoped by peer alone, then by peer and side effects, then by peer and topic.
+function inOpenWindow(msg) {
+  if (!msg || msg.peer_key !== state.active) return false;
+  if (hiddenTimedService(msg) || hiddenEffective(msg)) return false;
+  const topicHere = state.topicPeer === state.active ? state.topic : 0;
+  return messageInTopic(msg, topicHere);
+}
+
 function topicWriteBlocked(peer) {
   if (state.topicPeer !== peer || state.topic <= 0) return false;
   toast(t('Choose All topics to write here'));
@@ -19821,10 +19833,9 @@ function handleEvent(name, payload) {
       const edited = name === 'service_updated' || payload.edited === true;
       // A topic view shows one conversation. A live message for another root is
       // not this topic's, and appending it would put a sibling's text in the
-      // window - the core's own read drops the same rows.
-      const topicHere = state.topicPeer === state.active ? state.topic : 0;
-      const inThisTopic = messageInTopic(msg, topicHere);
-      if (msg.peer_key === state.active && inThisTopic) {
+      // window - the core's own read drops the same rows. The journal asks the
+      // same question through the same function.
+      if (inOpenWindow(msg)) {
         // Whether this arrival is the first unread one is decided before it is
         // appended: if it is, the line that was missing has to be drawn, and an
         // append alone never re-runs the pass that draws it.
@@ -20110,7 +20121,10 @@ function resyncJournalRecord(name, payload) {
   const peer = resyncJournal.peer;
   if (name === 'message' || name === 'service_updated') {
     const msg = payload?.message;
-    if (!msg || msg.peer_key !== peer) return;
+    // An upsert is the unsafe case without attribution: presence and content
+    // depend on which window it belongs to, and "which window" is the predicate
+    // the live path uses, not a field list kept by hand here.
+    if (!inOpenWindow(msg)) return;
     resyncJournal.entries.push({ kind: 'upsert', msg, edited: payload.edited === true || name === 'service_updated' });
     return;
   }

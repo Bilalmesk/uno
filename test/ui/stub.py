@@ -969,6 +969,19 @@ class H(http.server.SimpleHTTPRequestHandler):
              'login': STATE_PHONE, '2fa': STATE_2FA, 'setup': STATE_SETUP,
              'code': STATE_CODE, 'codeapp': STATE_CODE_APP, 'signup': STATE_SIGNUP,
              '2fahint': STATE_2FA_HINT}.get(MODE, STATE_PHONE))
+        if p == '/test/capture-arabic.ttf':
+            # The capture harness pins an Arabic family, and the page's own CSP
+            # is font-src 'self' - so the font has to come from this origin, not
+            # from a data: URL, which the policy refuses before it is used.
+            with open(os.path.join(HERE, 'fixtures', 'noto-naskh-arabic.ttf'), 'rb') as f:
+                font = f.read()
+            self.send_response(200)
+            self.send_header('Content-Type', 'font/ttf')
+            self.send_header('Content-Length', str(len(font)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(font)
+            return
         if p == '/__probe/clip':
             total = CLIP_SIZE
             present = int(os.environ.get('CLIP_PRESENT', '0')) or CLIP_PRESENT_DEFAULT or total

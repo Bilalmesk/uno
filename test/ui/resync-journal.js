@@ -68,6 +68,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // turns out to be a journal of that one: a delete says "this id is gone", and
   // a retired stand-in says "this row became that row", which is not the same
   // statement.
+  // The channel cases move state.active; the chat window has to be opened again
+  // the way a reader would, or the next case measures a window nobody is in.
+  const openChatAgain = async () => {
+    // A goto to the same path with a different hash does not reload the page, so
+    // the channel window the previous case left open would still be open. The
+    // reload is what puts the reader back in the chat.
+    await page.evaluate(() => { location.hash = '#peer=user:1'; });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#messages .msg', { visible: true });
+    await sleep(600);
+  };
   const scenario = async (name, { prepare, publish, observed, settled, detail }) => {
     if (prepare) await prepare();
     // The generation is cumulative, so each scenario has to see it move from
@@ -254,14 +265,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       + `held, the same delivery moved samples by ${after.samples - once.samples} and notifications by ${after.notifs - once.notifs}`
       + `, read held: ${crossHeld}`);
 
-    // The channel-window cases are NOT here, on purpose. Instrumented, the
-    // recorder was never called for a channel window at all (calls: 0 for all
-    // three), so the journal does not cover channel or supergroup windows and the
-    // cases were green because the code path never executed - the same fault as a
-    // print that cannot tell "no rows" from "the branch was never taken". They
-    // come back when the path does, and one of them has to assert that a replay
-    // happened rather than that a row survived.
-
     // 9. A peer-less delete in a CHANNEL window. Telegram's common ID sequence
     //    is the user/basic-chat one: in a channel an id means nothing on its own,
     //    and the live handler refuses a peer-less delete there. The journal
@@ -329,6 +332,42 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       detail: 'the named row went, the other stayed',
     });
     await page.evaluate(() => { state.active = 'user:1'; });
+
+    // 12. A second gap while the reply is held. The reply that arrives after it is
+    //     an answer to a question nobody is asking any more: it must not be
+    //     published. The row is dropped from the fixture first, so a reply that was
+    //     applied would take it off the page - which is what the mutation does.
+    // A row seeded for this case and loaded before it is dropped: the page has to
+    // be holding it for a reply that omits it to be able to take it away, and a
+    // row from the shared fixture may already be gone by this point in the run.
+    await post('/test/seed-window', { peer: 'user:1', ids: [411], text: 'the row the stale reply would drop' });
+    await openChatAgain();
+    await post('/test/drop-row', { msg_id: 411 });
+    const hadRow = await rowShown(411);
+    const secondGen = await generation();
+    await post('/test/stream-kill');
+    await waitFor(async () => (await generation()) > secondGen, 5000);
+    await post('/test/window-hold');
+    await post('/test/stream-restore');
+    let secondHeld = false;
+    for (let i = 0; i < 40 && !secondHeld; i++) {
+      secondHeld = (await heldWaiting()) > 0 && (await subscribers()) > 0 &&
+        await page.evaluate(() => resyncState.running === true);
+      if (!secondHeld) { await sleep(400); await post('/test/window-hold').catch(() => {}); }
+    }
+    // The second gap, while the first reply is still in flight.
+    const gapGen = await generation();
+    await post('/test/stream-kill');
+    const secondGap = await waitFor(async () => (await generation()) > gapGen, 5000);
+    await post('/test/stream-restore');
+    await post('/test/window-release');
+    await waitFor(async () => (await heldWaiting()) === 0, 5000);
+    await sleep(1500);
+    const keptRow = await rowShown(411);
+    const afterSecond = await page.evaluate(() => ({ gen: resyncState.generation, suspect: resyncState.suspect }));
+    check('a second gap while the reply is held does not publish that reply',
+      secondHeld && secondGap && keptRow,
+      `row on screen before the gap: ${hadRow}, first reply held: ${secondHeld}, second gap: ${secondGap}, still on screen after: ${keptRow}, page: ${JSON.stringify(afterSecond)}`);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {

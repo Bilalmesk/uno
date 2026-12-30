@@ -1818,7 +1818,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             peer_key = body.get('peer') or 'channel:901'
             ids = body.get('ids') or []
-            MESSAGES[:] = [m for m in MESSAGES if m.get('peer_key') != peer_key]
+            # Only the ids being seeded are replaced: clearing the whole peer would
+            # take the window the page already holds away from it.
+            MESSAGES[:] = [m for m in MESSAGES
+                           if not (m.get('peer_key') == peer_key and m.get('msg_id') in ids)]
             for one in ids:
                 row = msg(int(one), int(time.time()) - 60, body.get('text') or ('row ' + str(one)),
                           sender=peer_key)

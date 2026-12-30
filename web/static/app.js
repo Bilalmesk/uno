@@ -11793,6 +11793,104 @@ function bindPollVotes() {
 // Apply filtering only to visible runs after slicing at entity boundaries.
 // The original offsets, link destinations and message data stay unchanged.
 const ZALGO_RUN = /([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])\1{3,}/gu;
+// ---- the clipboard payload -------------------------------------------------
+// Telegram keeps a link's address in the entity, not in the text, so a copy that
+// writes message.text hands over the label and drops the destination. The
+// payload is built from both: the plain flavour carries the address after the
+// label, the html flavour carries the spans the bubble draws.
+//
+// A spoiler is included, untagged: it hides text from someone looking over the
+// reader's shoulder, and the reader can reveal it with one tap, so omitting it
+// would drop content from a paste they asked for. The protection gate is the
+// control for content the sender restricted, and it is checked before any of
+// this runs. A label that already IS the address is not appended twice.
+const COPY_TAGS = {
+  bold: ['<b>', '</b>'], italic: ['<i>', '</i>'], underline: ['<u>', '</u>'],
+  strike: ['<s>', '</s>'], code: ['<code>', '</code>'], pre: ['<pre>', '</pre>'],
+  blockquote: ['<blockquote>', '</blockquote>'],
+};
+
+function copyEntities(m) {
+  const text = m?.text || '';
+  let ents = [];
+  try { ents = JSON.parse(m?.entities || '[]') || []; } catch (e) { ents = []; }
+  return { text, ents: ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length) };
+}
+
+// The address an entity stands for, in the form a paste should carry: a
+// texturl's own url, a bare url's text, mailto: and tel: for the two that have
+// no url field of their own.
+function copyAddress(e, text) {
+  if (e.t === 'texturl' || e.t === 'text_link') return e.url || '';
+  const raw = text.slice(e.o, e.o + e.l);
+  if (e.t === 'url') return raw;
+  if (e.t === 'email') return 'mailto:' + raw;
+  if (e.t === 'phone') return 'tel:' + raw;
+  return '';
+}
+
+function copyPlainText(m) {
+  const { text, ents } = copyEntities(m);
+  const edits = [];
+  for (const e of ents) {
+    if (e.t === 'spoiler') continue;   // copied as plain text, untagged
+    const href = copyAddress(e, text);
+    // The same allowlist as the html flavour: a scheme safeHref refuses is not
+    // pasted into the plain text either.
+    if (!href || !safeHref(href)) continue;
+    const label = text.slice(e.o, e.o + e.l).trim();
+    const bare = href.replace(/^mailto:/i, '').replace(/^tel:/i, '').trim();
+    if (label === href.trim() || label === bare) continue;   // never doubled
+    edits.push({ at: e.o + e.l, remove: 0, insert: ' (' + href + ')' });
+  }
+  // From the end backwards, so an edit never moves the offsets of the next one.
+  edits.sort((a, b) => b.at - a.at);
+  let out = text;
+  for (const ed of edits) out = out.slice(0, ed.at) + ed.insert + out.slice(ed.at + ed.remove);
+  return out;
+}
+
+function copyHTMLText(m) {
+  const { text, ents } = copyEntities(m);
+  const marks = new Map();
+  const at = (i) => { if (!marks.has(i)) marks.set(i, { open: [], close: [] }); return marks.get(i); };
+  // Each mark remembers where it opened, so spans close in the order they
+  // opened, innermost first - otherwise a bold link emits </b></a>.
+  const open = (i, tag) => at(i).open.push({ at: i, tag });
+  const close = (i, tag, openedAt) => at(i).close.push({ at: openedAt, tag });
+  for (const e of ents) {
+    if (e.t === 'spoiler') continue;
+    const href = copyAddress(e, text);
+    if (href) {
+      const safe = safeHref(href);
+      if (!safe) continue;
+      open(e.o, `<a href="${esc(safe)}">`);
+      close(e.o + e.l, '</a>', e.o);
+      continue;
+    }
+    const tag = COPY_TAGS[e.t];
+    if (tag) { open(e.o, tag[0]); close(e.o + e.l, tag[1], e.o); }
+  }
+  const points = Array.from(marks.keys()).sort((a, b) => a - b);
+  let out = '';
+  let cursor = 0;
+  for (const p of points) {
+    if (p > cursor) out += esc(text.slice(cursor, p));
+    const mk = marks.get(p);
+    out += mk.close.sort((a, b) => b.at - a.at).map((m) => m.tag).join('')
+      + mk.open.sort((a, b) => a.at - b.at).map((m) => m.tag).join('');
+    cursor = p;
+  }
+  if (cursor < text.length) out += esc(text.slice(cursor, text.length));
+  // Block-level spans are closed around the whole message by the tags above, so
+  // the payload is one fragment and never a document.
+  return out;
+}
+
+function copyPayload(m) {
+  return { plain: copyPlainText(m), html: copyHTMLText(m) };
+}
+
 function renderText(m) {
   const filter = document.documentElement.hasAttribute('data-filter-zalgo');
   const visible = value => esc(filter ? value.replace(ZALGO_RUN, (_, mark) => mark.repeat(3)) : value);

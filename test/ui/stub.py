@@ -1811,6 +1811,17 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)
             return self._json({"until": STATS['window_fail_until']})
+        if route == '/test/drop-row':
+            # A row the reply will not contain, while its id stays inside the
+            # reply's range: that is the only way a "new row" can be undone by the
+            # merge, because a server row inside the range that the reply does not
+            # carry is dropped as deleted.
+            body = json.loads(raw or b'{}')
+            want = int(body.get('msg_id') or 0)
+            keep = [m for m in MESSAGES if m.get("msg_id") != want]
+            dropped = len(MESSAGES) - len(keep)
+            MESSAGES[:] = keep
+            return self._json({"dropped": dropped, "msg_id": want})
         if route == '/test/refresh-failed':
             body = json.loads(raw or b'{}')
             STATS['refresh_failed_until'] = time.time() + float(body.get('seconds') or 0)

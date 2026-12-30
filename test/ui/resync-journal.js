@@ -46,6 +46,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const rowShown = (id) => page.evaluate((id) =>
     !!document.querySelector(`#messages .msg[data-id="${id}"]`), id);
+  const textOf = (id) => page.evaluate((id) => {
+    const el = document.querySelector(`#messages .msg[data-id="${id}"]`);
+    return el ? el.textContent : '';
+  }, id);
   const generation = () => page.evaluate(() => resyncState.generation);
   // The fixture answers its /test/ routes on POST, so this asks the same way.
   const heldWaiting = () => page.evaluate((root) =>
@@ -58,48 +62,110 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     fetch(root + '/test/stream-state', { method: 'POST', body: '{}' })
       .then((r) => r.json()).then((s) => s.subscribers || 0), root);
 
-  // 404 is in the fixture's window for user:1 and the page holds it after the
-  // boot read, so a delete of it is a fact the page can be seen to lose and then
-  // wrongly regain.
-  const SUBJECT = 404;
+  // One scenario: hold the window reply, deliver one event while it is held,
+  // release it, and require the event's fact to still hold afterwards. The four
+  // kinds are separate because a journal written around one of them usually
+  // turns out to be a journal of that one: a delete says "this id is gone", and
+  // a retired stand-in says "this row became that row", which is not the same
+  // statement.
+  const scenario = async (name, { prepare, publish, observed, settled, detail }) => {
+    if (prepare) await prepare();
+    // The generation is cumulative, so each scenario has to see it move from
+    // where it stood, not merely be above zero: the first scenario would
+    // otherwise make every later one look as though its gap had happened.
+    const gen0 = await generation();
+    await post('/test/stream-kill');
+    const down = await waitFor(async () => (await generation()) > gen0, 5000);
+    await post('/test/window-hold');
+    await post('/test/stream-restore');
+    // The hold has to belong to the resync's own window read, not to some other
+    // read the page issued on its way back: `running` is the resync's own flag.
+    // And an event can only be delivered to a stream that is open, so the case
+    // waits for a subscriber rather than assuming one.
+    // A read that is not the resync's can consume the arm on the way back, so the
+    // arm is renewed until a blocked read belongs to a running resync. Renewing
+    // is harmless: the event is already clear while a read is blocked.
+    let held = false;
+    for (let i = 0; i < 40 && !held; i++) {
+      held = (await heldWaiting()) > 0 && (await subscribers()) > 0 &&
+        await page.evaluate(() => resyncState.running === true);
+      if (!held) { await sleep(400); await post('/test/window-hold').catch(() => {}); }
+    }
+    await post('/test/publish', publish);
+    const landed = await waitFor(observed, 5000);
+    await post('/test/window-release');
+    await waitFor(async () => (await heldWaiting()) === 0, 5000);
+    await sleep(1200);
+    const survived = await settled();
+    check(name, down && held && landed && survived,
+      `gap: ${down}, read held: ${held}, event landed: ${landed}, survived the release: ${survived}${detail ? ', ' + detail : ''}`);
+    await post('/test/resync-world-clear').catch(() => {});
+  };
 
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#messages .msg', { visible: true });
     await sleep(600);
-    const present = await rowShown(SUBJECT);
 
-    // The gap, then a held window read for the resync that answers it.
-    await post('/test/stream-kill');
-    const down = await waitFor(async () => (await generation()) > 0, 5000);
-    await post('/test/window-hold');
-    await post('/test/stream-restore');
-    // The resync starts on the stream's reopen and its window read blocks in the
-    // fixture: this is the in-flight interval, reached by construction.
-    // The hold has to belong to the resync's own window read, not to some other
-    // read the page issued on its way back: `running` is the resync's own flag.
-    const held = await waitFor(async () =>
-      (await heldWaiting()) > 0 && (await subscribers()) > 0 &&
-      await page.evaluate(() => resyncState.running === true), 15000);
-    const stillThere = await rowShown(SUBJECT);
-    const runningAtPublish = await page.evaluate(() => ({ running: resyncState.running, open: state.status?.state }));
+    // 1. An ordinary delete must not be resurrected by the older reply.
+    await scenario('an ordinary delete that landed during the reply is not resurrected', {
+      publish: { name: 'delete', payload: { peer_key: 'user:1', ids: [404] } },
+      observed: async () => !(await rowShown(404)),
+      settled: async () => !(await rowShown(404)),
+    });
 
-    // The event lands while the reply is in flight. It is the newer fact.
-    await post('/test/publish', { name: 'delete', payload: { peer_key: 'user:1', ids: [SUBJECT] } });
-    const goneByEvent = await waitFor(async () => !(await rowShown(SUBJECT)), 5000);
+    // 2. A newer edit must win over the text the reply still carries.
+    await scenario('a newer edit that landed during the reply wins', {
+      publish: { name: 'message', payload: { peer_key: 'user:1', edited: true, message: {
+        peer_key: 'user:1', msg_id: 402, text: 'edited while the reply was in flight',
+        sender_key: 'user:1', ts: Math.floor(Date.now() / 1000) - 60, edit_ts: Math.floor(Date.now() / 1000),
+        media_kind: '', media_json: '', out: false, reply_to: 0, reactions: '' } } },
+      observed: async () => (await textOf(402)).includes('edited while the reply was in flight'),
+      settled: async () => (await textOf(402)).includes('edited while the reply was in flight'),
+    });
 
-    // Release: the stale reply is applied on top of a page that has moved on.
-    await post('/test/window-release');
-    await waitFor(async () => (await heldWaiting()) === 0, 5000);
-    await sleep(1500);
-    const backAgain = await rowShown(SUBJECT);
+    // 3. A row that lands INSIDE the reply's range while the reply is in flight.
+    //    This is the variant that bites: the merge drops a server row inside the
+    //    range that the reply does not carry, because that is how it learns a row
+    //    was deleted - so a row that arrived after the reply was cut is thrown
+    //    away with the deletions. A row outside the range survives either way and
+    //    would have measured nothing. 407 is dropped from the fixture first so
+    //    the reply genuinely does not contain it.
+    await scenario('a row that landed inside the reply range survives', {
+      prepare: async () => { await post('/test/drop-row', { msg_id: 407 }); },
+      publish: { name: 'message', payload: { peer_key: 'user:1', message: {
+        peer_key: 'user:1', msg_id: 407, text: 'arrived while the reply was in flight',
+        sender_key: 'user:1', ts: Math.floor(Date.now() / 1000), edit_ts: 0,
+        media_kind: '', media_json: '', out: false, reply_to: 0, reactions: '' } } },
+      observed: async () => rowShown(407),
+      settled: async () => rowShown(407),
+    });
 
-    check('the resync window read can be held open, and the event lands inside it',
-      present && down && held && stillThere && goneByEvent,
-      `row present: ${present}, gap: ${down}, read held: ${held}, row before the event: ${stillThere}, row gone by the event: ${goneByEvent}, at publish: ${JSON.stringify(runningAtPublish)}`);
-    check('a delete that landed while the reply was in flight survives the merge',
-      present && goneByEvent && !backAgain,
-      `row after the release: ${backAgain ? 'back on screen (the stale reply won)' : 'still gone'}`);
+    // 4. A stand-in this machine made, replaced by the row it was standing in
+    //    for. The stand-in is placed in the page's own state rather than sent
+    //    through the composer, because the send path has its own cases; what
+    //    this case is about is the merge deciding what to do with a local row
+    //    the reply does not contain.
+    const STAND_IN = { peer_key: 'user:1', msg_id: 9900001, text: 'sent while the stream was down',
+      sender_key: 'user:1', ts: Math.floor(Date.now() / 1000) - 5, edit_ts: 0, media_kind: '',
+      media_json: '', out: true, reply_to: 0, reactions: '', pending: true, local: true };
+    await scenario('a retired stand-in is replaced rather than left behind', {
+      prepare: async () => {
+        await page.evaluate((row) => {
+          state.messages.push(row);
+          renderMessages();
+        }, STAND_IN);
+        await waitFor(() => page.evaluate((id) =>
+          !!document.querySelector(`#messages .msg[data-id="${id}"]`), STAND_IN.msg_id), 3000);
+      },
+      publish: { name: 'message', payload: { peer_key: 'user:1', message: {
+        ...STAND_IN, msg_id: 9201, pending: false, local: false } } },
+      observed: async () => page.evaluate((id) =>
+        !state.messages.some((m) => m.msg_id === id), STAND_IN.msg_id),
+      settled: async () => page.evaluate((id) =>
+        !state.messages.some((m) => m.msg_id === id), STAND_IN.msg_id),
+      detail: 'the stand-in is gone from the page state',
+    });
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {

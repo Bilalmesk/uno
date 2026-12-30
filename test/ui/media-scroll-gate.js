@@ -132,64 +132,102 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // ---- 3. a menu on the row holds its picture ----------------------------
     await open();
-    const menuId = await appendPhoto();
-    const menuMark = mark();
-    if (menuId) {
-      // Queue it by scrolling, then open the menu on that row before the list
-      // settles. The keyboard path opens it so the case measures the menu's hold
-      // rather than a pointer landing on a media bubble, which opens the preview
-      // menu instead.
-      //
-      // Staging, not assertion. The picture's queue starts at the last scroll
-      // event, so the menu has to be open before that queue expires or the case
-      // measures nothing - and a wheel at the bottom of the list can produce no
-      // scroll event at all, which is how this case came to fail with "asked 1"
-      // in one CI run and pass with "asked 0" in another. Whether the staging
-      // worked is a fact the harness can read: the ask count at the moment the
-      // menu opens. An attempt whose queue had already expired is restaged, and
-      // the assertion is unchanged - with the menu open and the picture still
-      // unasked at that moment, no ask may appear while the menu stays open.
-      let menuOpen = false;
-      let duringMenu = -1;
-      let staged = false;
-      for (let attempt = 0; attempt < 3 && !staged; attempt++) {
-        // The queue is started by a scroll, and a wheel at the bottom can
-        // deliver none: the wheel pair below is the original staging, kept
-        // because a larger scroll re-renders the row and drops its focus before
-        // the keyboard path can open the menu.
-        await page.mouse.wheel({ deltaY: 40 });
-        await page.mouse.wheel({ deltaY: -40 });
-        await page.evaluate((id) => {
-          const row = document.querySelector('.msg[data-id="' + id + '"]');
-          row.tabIndex = -1;
-          row.focus({ preventScroll: true });
-        }, menuId);
-        await page.keyboard.down('Shift');
-        await page.keyboard.press('F10');
-        await page.keyboard.up('Shift');
-        menuOpen = await page.evaluate(() => !document.querySelector('#message-menu').hidden);
-        const atOpen = askedFor(menuMark, [menuId]);
-        if (!menuOpen || atOpen > 0) {
-          // The staging failed, not the product: either the menu never opened or
-          // the queue expired before it did. Put the page back and try again.
-          if (menuOpen) await page.keyboard.press('Escape');
-          await sleep(1500);
-          continue;
-        }
-        await sleep(800);
-        duringMenu = askedFor(menuMark, [menuId]);
-        staged = true;
+    let staged = false;
+    const attempts = [];
+    for (let attempt = 0; attempt < 3 && !staged; attempt++) {
+      // A real press queues a fresh row before the observer can start it. End
+      // the press before the measured hold: only the menu may keep it queued.
+      const pt = await centre();
+      await page.mouse.move(pt.x, pt.y);
+      await page.mouse.down();
+      const born = mark();
+      let id;
+      try { id = await appendPhoto(); } finally { await page.mouse.up(); }
+      if (!id) { attempts.push('row not appended'); continue; }
+      await page.evaluate(id => {
+        const row = document.querySelector('.msg[data-id="' + id + '"]');
+        row.tabIndex = -1;
+        row.focus({ preventScroll: true });
+        row.querySelector('button.msg-more[aria-controls="message-menu"]').focus({ preventScroll: true });
+      }, id);
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('F10');
+      await page.keyboard.up('Shift');
+      // Observe the public menu/trigger contract, not just any visible menu.
+      const opened = await page.evaluate(id => {
+        const menu = document.getElementById('message-menu');
+        const owns = () => !menu.hidden && menu.getClientRects().length > 0 &&
+          !!document.querySelector('.msg[data-id="' + id + '"] button[aria-controls="message-menu"][aria-expanded="true"]');
+        if (!owns()) return false;
+        // Losing the menu mid-hold is a failed assertion, never a retry.
+        const watch = { changes: 0, closedAt: null, escapeAt: null, owns };
+        const onKey = event => {
+          // Capture runs before the menu's Escape handler. A disappearing or
+          // replaced menu must not masquerade as an intentional close.
+          if (event.isTrusted && event.key === 'Escape' && !watch.changes &&
+              owns() && menu.contains(event.target)) watch.escapeAt = performance.now();
+        };
+        const observer = new MutationObserver(records => {
+          watch.changes += records.length;
+          if (menu.hidden && watch.closedAt === null) watch.closedAt = performance.now();
+        });
+        observer.observe(menu, { attributes: true, attributeFilter: ['hidden'] });
+        document.addEventListener('keydown', onKey, true);
+        const dispose = () => {
+          observer.disconnect();
+          document.removeEventListener('keydown', onKey, true);
+        };
+        window.__heldMenuProbe = { watch, dispose };
+        return true;
+      }, id);
+      if (!opened || askedFor(born, [id]) !== 0) {
+        attempts.push(id + ': missed staging');
+        await page.evaluate(() => window.__heldMenuProbe?.dispose());
+        await page.keyboard.press('Escape');
+        continue;
       }
-      check('a menu on the row holds the picture under it', staged && duringMenu === 0,
-        'row ' + menuId + ', menu open: ' + menuOpen + ', asked ' + duringMenu + ' while it was open');
+      staged = true;
+      await sleep(800);
+      const stillOpen = await page.evaluate(() => {
+        const { watch } = window.__heldMenuProbe;
+        return !watch.changes && watch.owns();
+      });
+      const during = askedFor(born, [id]);
+      const closing = mark();
       await page.keyboard.press('Escape');
       await sleep(1400);
-      const afterMenu = askedFor(menuMark, [menuId]);
-      check('closing the menu starts the picture it held', afterMenu > 0,
-        'asked ' + afterMenu + ' after the menu closed');
-    } else {
-      check('a menu on the row holds the picture under it', false, 'the photo row could not be appended');
-      check('closing the menu starts the picture it held', false, 'the photo row could not be appended');
+      const after = askedFor(closing, [id]);
+      const total = askedFor(born, [id]);
+      // Node sees request events asynchronously. Match every observed media
+      // request to completed ResourceTiming entries on the browser's clock,
+      // including ones that may have started between the final held sample
+      // and Escape. One later request must not conceal an earlier start.
+      const timing = await page.evaluate(id => {
+        const { watch, dispose } = window.__heldMenuProbe;
+        dispose();
+        const ownedClose = document.getElementById('message-menu').hidden &&
+          watch.escapeAt !== null && watch.closedAt !== null &&
+          watch.closedAt >= watch.escapeAt && watch.changes === 1;
+        const entries = performance.getEntriesByType('resource').filter(entry => {
+          const url = new URL(entry.name);
+          return url.pathname.startsWith('/api/media') && url.searchParams.get('id') === String(id);
+        });
+        return { ownedClose, counted: entries.length,
+          early: entries.filter(entry => watch.closedAt === null || entry.startTime <= watch.closedAt).length };
+      }, id);
+      const held = stillOpen && during === 0 && timing.ownedClose &&
+        timing.counted === total && timing.early === 0 && total === after;
+      check('a menu on the row holds the picture under it', held,
+        'row ' + id + ', held to last sample: ' + stillOpen + ', asked ' + during +
+        ', early starts: ' + timing.early + ', owned close: ' + timing.ownedClose +
+        ', timed requests: ' + timing.counted + '/' + total);
+      check('closing the menu starts the picture it held', held && after > 0,
+        'row ' + id + ', new asks ' + after + ', all started after owned closure: ' + held);
+    }
+    if (!staged) {
+      const why = attempts.join('; ');
+      check('a menu on the row holds the picture under it', false, why);
+      check('closing the menu starts the picture it held', false, why);
     }
     // ---- 4. SYNTHETIC: a release the page never hears ----------------------
     // The real cases above use real input. This one cannot: it is about a

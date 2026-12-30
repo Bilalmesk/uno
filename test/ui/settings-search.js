@@ -508,7 +508,24 @@ const puppeteer = require('puppeteer-core');
     assert.equal((await results()).length, 0);
 
     await implicitSearch('ar');
-    assert.deepEqual(searchPosts, [], 'implicit label search sends no mutation');
+    // Search names as people type them: optional Arabic vowel marks need not
+    // be entered, and should not change the original label or its setting.
+    const peerLabel = await page.$eval('label[for="show-peer-id"] strong', el => el.textContent);
+    const peerBefore = await page.$eval('#show-peer-id', el => el.checked);
+    const plainPeerLabel = 'إظهار معرف المحادثة في الملف الشخصي';
+    for (const query of [plainPeerLabel, 'إِظهار مُعرِّف المحادثة في الملف الشخصي']) {
+      await search(query);
+      const items = await results();
+      assert.deepEqual(items.map(item => item.id), ['show-peer-id'], 'Arabic query: ' + query);
+      assert.ok(items[0].text.includes(peerLabel), 'display the original translated label');
+      await page.keyboard.press('Enter');
+      assert.equal(await focusedTab(), 'show-peer-id');
+      assert.equal(await page.$eval('#show-peer-id', el => el.checked), peerBefore);
+    }
+    await search('إظهار محرك المحادثة في الملف الشخصي');
+    assert.deepEqual(await results(), [], 'different Arabic letters are not equivalent');
+
+    assert.deepEqual(searchPosts, [], 'searching never sends a mutation');
     assert.deepEqual(implicitFailures, [], 'implicit label searches must offer their real controls: ' + JSON.stringify(implicitFailures));
 
 

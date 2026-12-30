@@ -855,7 +855,7 @@ const AR = {
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
   // reused rather than re-invented here.
-  'Message details': 'تفاصيل الرسالة', 'Original post': 'المنشور الأصلي',
+  'Message details': 'تفاصيل الرسالة', 'Message ID': 'معرّف الرسالة', 'Original post': 'المنشور الأصلي',
   'Forwards': 'إعادة التوجيه', 'Name': 'الاسم', 'Size': 'الحجم', 'Type': 'النوع',
   'Resolution': 'الأبعاد', 'Duration': 'المدة', 'Data centre': 'مركز البيانات',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
@@ -1469,12 +1469,15 @@ const toastSeen = new Map();
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
 
-// A link dragged out of the window is a browser gesture: it hands the address
-// to the desktop and leaves a ghost of the row behind. The window is an app, so
-// a link only ever opens the way the app opens one - a click that the app
-// answers itself.
+// A link or a picture dragged out of the window is a browser gesture: it hands
+// the address or the file to the desktop and leaves a ghost of the element
+// behind. The window is an app, so a link only ever opens the way the app opens
+// one - a click that the app answers itself - and a picture stays where it is.
+// The page marks the pictures it draws as not draggable; this catches whatever
+// is drawn without that mark, so the gesture is shut for the whole window
+// rather than for the elements somebody remembered.
 document.addEventListener('dragstart', (event) => {
-  const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  const target = event.target instanceof Element ? event.target.closest('a[href], img') : null;
   if (target) event.preventDefault();
 }, true);
 
@@ -6000,16 +6003,27 @@ function closeMessageMenu(restore = false) {
 // fact the core already holds - nothing is asked of Telegram when it opens - and
 // a fact Telegram has not reported is left out rather than shown as a zero.
 function messageDetailLines(message) {
-  const stamp = ts => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(ts * 1000));
+  // Detail timestamps carry seconds in the reader's local timezone, independent
+  // of the compact clock preference used for conversation rows. Malformed
+  // dates are omitted; one invalid field must not hide the remaining facts.
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'medium' });
+  const stamp = ts => {
+    if (!Number.isSafeInteger(ts) || ts <= 0) return '';
+    const date = new Date(ts * 1000);
+    return Number.isFinite(date.getTime()) ? format.format(date) : '';
+  };
   const count = n => Number(n).toLocaleString(dateLocale());
   const lines = [];
   const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
-  add(t('Sent'), message.ts ? stamp(message.ts) : '');
-  add(t('Edited'), message.edit_ts ? stamp(message.edit_ts) : '');
+  // Telegram's actual message IDs are positive int32 values, scoped to the
+  // message's chat. Local stand-ins and malformed IDs are not Telegram IDs.
+  add(t('Message ID'), Number.isSafeInteger(message.msg_id) &&
+    message.msg_id > 0 && message.msg_id <= 2147483647 ? String(message.msg_id) : '');
+  add(t('Sent'), stamp(message.ts));
+  add(t('Edited'), stamp(message.edit_ts));
   // A forward's own header carries when the original was published, which is a
   // different question from when this copy arrived.
-  add(t('Original post'), message.fwd_date ? stamp(message.fwd_date) : '');
+  add(t('Original post'), stamp(message.fwd_date));
   add(t('views'), message.views ? count(message.views) : '');
   add(t('Forwards'), message.forwards ? count(message.forwards) : '');
   add(t('comments'), message.replies ? count(message.replies) : '');
@@ -6165,6 +6179,24 @@ function bindMessageActionPlacement(history) {
   });
   history.addEventListener('scroll', schedule, { passive: true });
   if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(history);
+}
+
+// A pointer is not a keyboard. Chrome counts a clicked scroll container as
+// :focus-visible, so the history drew the app's focus ring after every click -
+// a ring no desktop app draws around its conversation. The mark below is what
+// tells the two apart: a press sets it, any key clears it, and losing focus
+// clears it, so the ring belongs to the keyboard and to nothing else.
+function bindHistoryFocusMark() {
+  const history = $('#messages');
+  // The last input decides, wherever it happened. Scoped to the history this
+  // went stale: a press that did not take focus left the mark set, and the Tab
+  // that later brought focus in fired on another element, so nothing cleared it
+  // and a keyboard reader got no ring. Document-wide there is no sequence that
+  // leaves the app believing a keyboard is a pointer.
+  const pointer = () => { history.dataset.pointerFocus = ''; };
+  const keyboard = () => { delete history.dataset.pointerFocus; };
+  document.addEventListener('pointerdown', pointer, true);
+  document.addEventListener('keydown', keyboard, true);
 }
 
 function bindMessageMenu() {
@@ -10690,7 +10722,7 @@ function videoPoster(m, info, icon, length, size) {
     : '';
   const facts = [length, size].filter(Boolean).join(' · ');
   return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ` data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"` : ''}>
-    ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
+    ${thumbnail ? `<img data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
     <span class="play-ico">${icon}</span>
     ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
@@ -10734,9 +10766,9 @@ function inlineImage(m, kind) {
   const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
   return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
-      <img data-media="${esc(src)}" alt="" hidden />
+      <img data-media="${esc(src)}" alt="" draggable="false" hidden />
     </button>
-    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" />` : ''}
+    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" draggable="false" />` : ''}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
@@ -11448,7 +11480,7 @@ function pagePreviewHTML(m) {
   const host = linkHost(url);
   const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
   const media = picture
-    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" hidden /></span>`
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
     : '';
   const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
     (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
@@ -11943,7 +11975,7 @@ function drawCustomEmoji(el, one) {
   el.textContent = '';
   const media = isVideo
     ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
-    : Object.assign(document.createElement('img'), { src, alt: '' });
+    : Object.assign(document.createElement('img'), { src, alt: '', draggable: false });
   el.append(media);
   el.dataset.painted = '1';
 }
@@ -18258,7 +18290,10 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  // Search Arabic labels with or without ordinary vowel marks and shadda.
+  // Keep letters (including hamza), other scripts and the displayed label intact.
+  return String(value || '').normalize('NFKC').replace(/[\u064b-\u0652]/g, '')
+    .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
 function settingsControlAvailable(node, panel) {
@@ -19677,6 +19712,8 @@ function handleEvent(name, payload) {
       state.status = payload;
       const switchedAccount = signedInAccount() !== previousSupportOwner;
       if (switchedAccount) {
+        ++dialogOwnerGeneration;
+        pendingDialogSnapshot = null;
         retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
@@ -19723,7 +19760,7 @@ function handleEvent(name, payload) {
         // list is emptied with it because nothing else on this path repaints it.
         state.peers = {};
         resetConversation();
-        resetCustomEmojiCache();
+        adoptReadyAccount();
         state.dialogs = [];
         state.messages = [];
         $('#messages').replaceChildren();
@@ -19755,9 +19792,10 @@ function handleEvent(name, payload) {
       applyMediaProgress(payload);
       break;
     case 'folders': {
-      const session = state.status?.self?.id;
+      const current = dialogOwnerGuard();
+      if (!current()) break;
       api('/api/dialogs').then((data) => {
-        if (state.status?.state !== 'ready' || state.status?.self?.id !== session) return;
+        if (!current()) return;
         if (Object.hasOwn(data, 'chat_folders')) {
           applyChatFolders(data.chat_folders);
           renderDialogs();
@@ -20598,10 +20636,18 @@ function applyDialogs(data, changes = []) {
 }
 
 let pendingDialogSnapshot = null;
+let dialogOwnerGeneration = 0;
+
+// Two different ready identities can be announced under one bridge scope, and
+// the same identity can return later. Neither belongs to the previous refresh.
+function dialogOwnerGuard() {
+  const generation = dialogOwnerGeneration, owner = signedInAccount(), scope = chatMenuScope();
+  return () => generation === dialogOwnerGeneration && signedInAccount() === owner &&
+    state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+}
 
 async function fetchDialogSnapshot(stillCurrent = () => true) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current() || !stillCurrent()) return false;
   const request = { current, journal: [] };
   pendingDialogSnapshot = request;
@@ -20632,14 +20678,16 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
 }
 
 async function refreshDialogs(syncIfEmpty = true) {
+  const current = dialogOwnerGuard();
   try {
-    if (!await fetchDialogSnapshot()) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length && syncIfEmpty) {
       await loadChats();
     } else {
       hideListBanner();
     }
   } catch (err) {
+    if (!current()) return;
     showListBanner(t('Your chats did not load:') + ' ' + err.message, true);
   }
 }
@@ -20647,13 +20695,12 @@ async function refreshDialogs(syncIfEmpty = true) {
 // loadChats asks the core to pull the chat list now, retries a couple of times,
 // and says what happened when it cannot.
 async function loadChats(attempt = 1) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current()) return;
   showListBanner('', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
-    if (!await fetchDialogSnapshot(current)) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length) {
       showListBanner(t('Telegram says this account has no chats yet.'), false);
       return;
@@ -20669,13 +20716,12 @@ async function loadChats(attempt = 1) {
   }
 }
 
-async function enterApp() {
+function adoptReadyAccount() {
   const account = state.status?.self?.id ?? null;
   // The flood wait belongs to the account that earned it. A different account
   // must not inherit the previous one's countdown, and its timer must not
-  // resume a search from a session that has gone. This is the one place a
-  // session is adopted, so it is the one place the wait is dropped; a reconnect
-  // with the same account keeps the wait it is still serving.
+  // resume a search from a session that has gone. A same-account reconnect
+  // keeps the wait it is still serving.
   if (state.worldAccount !== account) {
     state.worldAccount = account;
     clearWorldWait();
@@ -20694,11 +20740,6 @@ async function enterApp() {
     state.topicAccount = account;
     retireChosenTopics();
   }
-  $('#boot').hidden = true;
-  $('#login').hidden = true;
-  $('#app').hidden = false;
-  // Signed in: the empty pane says what to do next, not that you are signed out.
-  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
@@ -20708,6 +20749,10 @@ async function enterApp() {
       avatarCache.clear();
     }
     let face = el.querySelector('.sidebar-avatar');
+    if (face?.dataset.avatar && face.dataset.avatar !== key) {
+      face.remove(); // Never reuse an image or its pending hydration for the new owner.
+      face = null;
+    }
     if (!face) {
       face = document.createElement('span');
       face.className = 'sidebar-avatar';
@@ -20722,6 +20767,15 @@ async function enterApp() {
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
+}
+
+async function enterApp() {
+  adoptReadyAccount();
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  // Signed in: the empty pane says what to do next, not that you are signed out.
+  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   await refreshDialogs();
   void loadStories();
   try { state.about = await api('/api/about'); } catch (e) {}
@@ -26457,6 +26511,7 @@ async function boot() {
         bindFolderIconPicker();
         bindChatRowMenu();
   bindMessageMenu();
+  bindHistoryFocusMark();
         bindChatHeaderMenu();
         bindScheduled();
   bindMembers();

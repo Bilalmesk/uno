@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,13 +43,26 @@ func main() {
 	}
 	send := func(id int64, body any) { reply(id, 200, body) }
 	callProbe := os.Getenv("UNO_STUB_CALL_PROBE") == "1"
+	// A separate native UIA proof uses only the committed synthetic clip, served
+	// by its own loopback server. Other native fixtures are unchanged.
+	videoURL := os.Getenv("UNO_STUB_SEEK_PROOF_URL")
+	if videoURL != "" {
+		target, err := url.Parse(videoURL)
+		if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" ||
+			target.Port() == "" || target.User != nil || target.Path != "/clip.mp4" ||
+			target.RawQuery != "" || target.Fragment != "" {
+			panic("invalid synthetic video fixture URL")
+		}
+	}
+	videoProof := videoURL != ""
+	videoOpens := 0
 	dials := 0
 	const fixtureScope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	fixtureAccount, fixtureCalls := int64(99), true
 	fixtureState := func() map[string]any {
 		return map[string]any{"state": "ready", "configured": true, "has_api_id": true,
 			"device_name": "Uno Desktop", "self": map[string]any{"id": fixtureAccount, "first_name": "Fixture"},
-			"caps": map[string]bool{"outgoing_calls": fixtureCalls}}
+			"caps": map[string]bool{"outgoing_calls": fixtureCalls && callProbe}}
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
@@ -63,12 +77,12 @@ func main() {
 			state := map[string]any{"state": "ready", "configured": true, "has_api_id": true,
 				"device_name": "Uno Desktop",
 				"self": map[string]any{"id": 1, "first_name": "Bilal", "last_name": "", "username": "Bilalmesk"}}
-			if callProbe {
+			if callProbe || videoProof {
 				state = fixtureState()
 			}
 			send(r.ID, state)
 		case "/api/accounts/bootstrap":
-			if !callProbe {
+			if !callProbe && !videoProof {
 				send(r.ID, map[string]any{"ok": true})
 				continue
 			}
@@ -147,7 +161,26 @@ func main() {
 			send(r.ID, map[string]any{"dialogs": dialogs(now)})
 		case "/api/messages":
 			mark(dir, "messages")
-			send(r.ID, map[string]any{"messages": messages(now), "peers": peers(), "read_outbox": 0, "read_inbox": 0})
+			rows := messages(now)
+			if videoProof {
+				rows = append(rows, map[string]any{"peer_key": "user:1", "msg_id": 412,
+					"sender_key": "user:1", "ts": now - 5, "text": "", "media_kind": "video",
+					"media_json": `{"mime":"video/mp4","size":18754,"duration":2,"name":"clip.mp4","thumb_type":"m"}`})
+			}
+			send(r.ID, map[string]any{"messages": rows, "peers": peers(), "read_outbox": 0, "read_inbox": 0})
+		case "/api/play":
+			if !videoProof {
+				send(r.ID, map[string]any{"ok": true}) // existing fixture behavior
+				continue
+			}
+			path, err := url.ParseRequestURI(r.Path)
+			if err != nil || r.Scope != fixtureScope || path.Query().Get("peer") != "user:1" ||
+				path.Query().Get("id") != "412" {
+				reply(r.ID, 403, map[string]any{"error": "fixture refuses other video"})
+				continue
+			}
+			videoOpens++
+			send(r.ID, map[string]any{"url": fmt.Sprintf("%s?open=%d", videoURL, videoOpens), "mime": "video/mp4", "size": 18754})
 		case "/api/avatar-b64":
 			mark(dir, "avatar")
 			send(r.ID, map[string]any{"mime": "image/png", "data": picture()})

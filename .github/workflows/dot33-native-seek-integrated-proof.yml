@@ -1,0 +1,51 @@
+name: Integrated native seek provider proof (dot33)
+on:
+  push:
+    branches: ['dot33/proof-902-native-seek-integrated']
+permissions:
+  contents: read
+jobs:
+  native-seek:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Verify exact reviewed product and check portable controls
+        shell: pwsh
+        run: |
+          $candidate = 'e1938a8d9d31b344b85f1818e85fad3e943a0ef1'
+          git cat-file -e "$candidate^{commit}"
+          if ($LASTEXITCODE -ne 0) { throw 'reviewed candidate parent unavailable' }
+          $parent = git rev-parse HEAD~1
+          if ($LASTEXITCODE -ne 0 -or $parent -cne $candidate) { throw 'unexpected diagnostic parent' }
+          git diff --exit-code $candidate -- web/static shell
+          if ($LASTEXITCODE -ne 0) { throw 'reviewed product changed' }
+          $expected = @('e30055a2fcc77e7b2249eb5339ce30a8385c3c08','f6a1fd810b31628013f30057e037f44cd51340a3','44da2bfb00a0278c28dd85aeaaa5d6a654c1a9a7')
+          $actual = @(git rev-parse HEAD:web/static/app.js HEAD:web/static/index.html HEAD:test/ui/video-player.js)
+          if ($LASTEXITCODE -ne 0 -or ($actual -join ',') -cne ($expected -join ',')) { throw 'unexpected product blob OIDs' }
+          Write-Host "Candidate: $candidate; product blobs: $($actual -join ', ')"
+          python -B test/windows/video-seek-proof/test_portable.py
+          if ($LASTEXITCODE -ne 0) { throw 'portable evidence controls failed' }
+      - name: Build and run actual Windows WebView2 provider proof
+        shell: pwsh
+        run: |
+          cargo build --locked --release --features probe --manifest-path shell/Cargo.toml --target-dir target-seek-proof
+          if ($LASTEXITCODE -ne 0) { throw 'instrumented shell build failed' }
+          python -B test/windows/video-seek-proof/seek_probe.py --root $PWD --shell (Join-Path $PWD 'target-seek-proof/release/uno-shell.exe') --shell-sha 'e1938a8d9d31b344b85f1818e85fad3e943a0ef1' --out out/native-video-seek --execute
+          $code = $LASTEXITCODE
+          if (Test-Path out/native-video-seek/seek-provider-proof.json) { Get-Content out/native-video-seek/seek-provider-proof.json -Raw }
+          if ($code -ne 0) { throw 'native provider proof nonpassing: see recorded evidence' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-seek-provider-proof
+          path: out/native-video-seek/seek-provider-proof.json
+          if-no-files-found: warn
+          retention-days: 7

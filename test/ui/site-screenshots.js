@@ -426,7 +426,20 @@ const seed = 1731589200;
             image.src = src;
           });
           const [one, two] = await Promise.all([load(a), load(b)]);
-          if (one.width !== two.width || one.height !== two.height) return { same: false, resized: true };
+          // The picture that failed has to reach whoever looks at the build, and
+          // the job that runs these shards uploads shots/*.png. So both pictures
+          // leave here as PNG, re-encoded from the same decoded pixels that were
+          // just compared - not as a second screenshot, which could differ from
+          // the one measured.
+          const asPng = (image) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = image.width; canvas.height = image.height;
+            canvas.getContext('2d').drawImage(image, 0, 0);
+            return canvas.toDataURL('image/png');
+          };
+          if (one.width !== two.width || one.height !== two.height) {
+            return { same: false, resized: true, candidatePng: asPng(two) };
+          }
           const canvas = document.createElement('canvas');
           canvas.width = one.width; canvas.height = one.height;
           const context = canvas.getContext('2d', { willReadFrequently: true });
@@ -449,7 +462,8 @@ const seed = 1731589200;
             if (y < minY) minY = y; if (y > maxY) maxY = y;
           }
           return { same: false, resized: false, pixels: left.length / 4, changed, max,
-            region: changed ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } : null };
+            region: changed ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } : null,
+            candidatePng: asPng(two), committedPng: asPng(one) };
         }, 'data:image/webp;base64,' + committed.toString('base64'),
           'data:image/webp;base64,' + shot.toString('base64'));
       } finally { await probe.close(); }
@@ -473,12 +487,20 @@ const seed = 1731589200;
       stale++;
       // The picture that failed, and the one it was compared with, go where the
       // build already uploads screenshots: the next person should be able to look
-      // at the two images instead of inferring a face from a pixel count.
+      // at the two images instead of inferring a face from a pixel count. They go
+      // as PNG because the shard job that uploads them is a frozen job - its
+      // artifact path is shots/*.png and a freeze that moves when it is
+      // inconvenient is not a freeze. The PNG is the compared pixels re-encoded,
+      // so what is uploaded is exactly what was measured.
       const shotDir = process.env.SHOT_DIR;
       if (shotDir) {
         fs.mkdirSync(shotDir, { recursive: true });
-        fs.writeFileSync(path.join(shotDir, `demo-${name}-candidate.webp`), shot);
-        if (committed) fs.writeFileSync(path.join(shotDir, `demo-${name}-committed.webp`), committed);
+        const writePng = (file, dataUrl) => {
+          const base64 = String(dataUrl || '').split(',')[1];
+          if (base64) fs.writeFileSync(path.join(shotDir, file), Buffer.from(base64, 'base64'));
+        };
+        writePng(`demo-${name}-candidate.png`, result.candidatePng);
+        writePng(`demo-${name}-committed.png`, result.committedPng);
       }
       const where = result.region ? `, changed region x${result.region.x} y${result.region.y} ` +
         `${result.region.w}x${result.region.h}` : '';

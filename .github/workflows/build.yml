@@ -1976,7 +1976,6 @@ jobs:
           name: harness-screenshots-${{ matrix.shard }}
           path: |
             shots/*.png
-            shots/*.webp
           retention-days: 7
           if-no-files-found: ignore
 

@@ -131,7 +131,9 @@ const GAP_BANNER_AFTER_MS = 4000;
     const dotWithinOneSecond = await waitFor(() => dotOff(), 1000);
     await sleep(Math.max(0, GAP_BANNER_AFTER_MS - 2000));
     const early = await banner();
-    await sleep(1500);
+    // Past the threshold with margin: the banner appears at 4000ms, and checking
+    // at 3.5s would read the absence of a banner that was about to arrive.
+    await sleep(2500);
     const late = await banner();
     await restore();
     const cleared = await waitFor(async () => !(await banner()).shown && !(await dotOff()), 12000);
@@ -188,7 +190,7 @@ const GAP_BANNER_AFTER_MS = 4000;
     await page.keyboard.press('Escape');
 
     // ---- 5. a resync that cannot read the status --------------------------
-    await post('/test/fail-state', { count: 1 });
+    await post('/test/fail-state', { seconds: 8 });
     await kill();
     await restore();
     const suspect = await waitFor(async () => (await dotOff()) && (await banner()).shown, 12000);
@@ -198,8 +200,10 @@ const GAP_BANNER_AFTER_MS = 4000;
     check('a resync that cannot read the status ends suspect and says so once',
       suspect && said.shown && stillSaid.shown && stillSaid.text === said.text,
       `suspect: ${suspect}, first: ${JSON.stringify(said)}, after 2s: ${JSON.stringify(stillSaid)}`);
-    await post('/test/fail-state', { count: 0 });
+    await post('/test/fail-state', { seconds: 0 });
 
+    const log = await page.evaluate(() => window.__resyncLog || []);
+    console.log('RESYNC LOG ' + JSON.stringify(log.slice(-8)));
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

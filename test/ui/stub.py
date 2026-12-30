@@ -964,10 +964,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/test/votes':
             return self._json({'votes': list(VOTES)})
         if p == '/api/state':
-            if STATS.get('state_fails'):
+            if STATS.get('state_fail_until', 0) > time.time():
                 # A resync that cannot read the status is the case where the page
                 # has to end up suspect and say so, rather than half-reconciled.
-                STATS['state_fails'] -= 1
+                # Held for a span rather than a count: a count is consumed by
+                # whatever reads the status first, and then the resync under test
+                # is the one read that succeeds.
                 return self._json_error(503, "The core is restarting.")
             if MODE == 'app-protection-probe':
                 # The build's protection probe: the core tells the page this
@@ -1512,14 +1514,24 @@ class H(http.server.SimpleHTTPRequestHandler):
 
         if p == '/api/about': return self._json({"name": "Uno", "version": VERSION, "author": "Bilal", "license": "GPL-3.0", "telegram": "This app uses the Telegram API and is part of the Telegram ecosystem."})
         if p == '/api/events':
+            if STREAM["down"]:
+                # Down means the connection is refused, the way a core that
+                # restarted refuses it: the socket closes with no response at all.
+                # Neither alternative models it. A 200 followed by a close counts
+                # as opened-then-dropped, so a page that resyncs on "opened" would
+                # resync into the gap. An HTTP error is worse: the spec says the
+                # page must FAIL the connection on a non-200 and stop retrying, so
+                # the stream would never come back.
+                self.close_connection = True
+                try:
+                    self.connection.close()
+                except OSError:
+                    pass
+                return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-cache')
             self.end_headers()
-            if STREAM["down"]:
-                # Down means the connection closes immediately, so the page's
-                # EventSource is in error and retrying rather than quietly idle.
-                return
             import time as _t
             _t.sleep(0.2)
             st = json.dumps({"peer_key": "user:1", "status": "online", "status_at": 0})
@@ -1745,8 +1757,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             # A resync that cannot read the status is the case where the page has
             # to end up suspect and say so, rather than half-reconciled and quiet.
             body = json.loads(raw or b'{}')
-            STATS['state_fails'] = int(body.get('count') or 0)
-            return self._json({"fails": STATS['state_fails']})
+            STATS['state_fail_until'] = time.time() + float(body.get('seconds') or 0)
+            return self._json({"until": STATS['state_fail_until']})
         if route == '/test/resync-world-clear':
             GAP_WORLD.update({"armed": False, "added": [], "deleted": [], "deleted_rows": []})
             return self._json({"ok": True})

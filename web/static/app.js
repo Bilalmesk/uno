@@ -17447,6 +17447,8 @@ Object.assign(AR, {
   'Could not confirm the change.': 'تعذّر تأكيد التغيير.',
   ' Reopen Settings to check the current value.': ' أعد فتح الإعدادات للتحقق من القيمة الحالية.',
   'Your chats did not load:': 'لم تُحمّل محادثاتك:',
+  'Your chats may be out of date; catching up.': 'قد تكون محادثاتك قديمة؛ جارٍ التحديث.',
+  'Your chats may be out of date.': 'قد تكون محادثاتك قديمة.',
   'Loading your chats…': 'جارٍ تحميل محادثاتك…',
   'Still loading your chats…': 'لا يزال تحميل محادثاتك جاريًا…',
   'Telegram says this account has no chats yet.': 'يقول تيليجرام إن هذا الحساب لا يحتوي على محادثات بعد.',
@@ -19690,7 +19692,7 @@ function handleEvent(name, payload) {
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
-      $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
+      syncSyncDot();
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
@@ -20036,6 +20038,47 @@ function handleEvent(name, payload) {
   }
 }
 
+// A stream that stops and comes back leaves the page's model suspect until a
+// full resync completes. Three surfaces answer to one flag, so they cannot
+// disagree: the dot, the banner and the resync itself.
+//
+// The banner is debounced because a normal reconnect in this app takes about
+// three seconds (the browser's own EventSource retry, measured at 3010-3050ms),
+// and a banner that flashed on every ordinary hiccup would teach the reader to
+// ignore the one that matters. The dot is immediate: it is a dot, and it is
+// meant to go grey.
+const RESYNC_BANNER_AFTER_MS = 4000;
+const RESYNC_COOLDOWN_MS = 2000;
+const resyncState = { suspect: false, downSince: 0, running: false, cooldownUntil: 0, timer: 0, said: '' };
+
+function syncSyncDot() {
+  const dot = $('#sync-dot');
+  if (!dot) return;
+  dot.classList.toggle('off', state.status?.state !== 'ready' || resyncState.suspect);
+}
+
+function showResyncBanner(text) {
+  if (resyncState.said === text) return;
+  resyncState.said = text;
+  showListBanner(t(text), false);
+}
+
+function setSuspect(on) {
+  resyncState.suspect = !!on;
+  if (!on) {
+    clearTimeout(resyncState.timer);
+    resyncState.timer = 0;
+    resyncState.said = '';
+    hideListBanner();
+  }
+  syncSyncDot();
+}
+
+// The page's own reconnect, for the case the browser will not retry: an
+// EventSource that got a non-200 is closed for good, and a stream that closed
+// that way must not leave the page waiting for an open that will never come.
+let eventRetryTimer = 0;
+
 function connectEvents() {
   // In the packaged app the shell pushes events over its pipe; there is no
   // server to subscribe to.
@@ -20048,7 +20091,157 @@ function connectEvents() {
       handleEvent(name, payload);
     });
   }
-  src.onerror = () => { $('#sync-dot').classList.add('off'); };
+  src.onerror = () => {
+    (window.__resyncLog = window.__resyncLog || []).push('err suspect=' + resyncState.suspect + ' ready=' + src.readyState);
+    if (!resyncState.suspect) {
+      resyncState.suspect = true;
+      resyncState.downSince = Date.now();
+      resyncState.said = '';
+      clearTimeout(resyncState.timer);
+      resyncState.timer = setTimeout(() => {
+        // Only while it is still down: a gap that ended inside the window says
+        // nothing at all, which is the point of waiting.
+        // Only if nothing has been said yet: a resync that already failed has
+        // said its own sentence, and "catching up" must not overwrite it.
+        if (resyncState.suspect && !resyncState.running && !resyncState.said &&
+            state.status?.state === 'ready') {
+          showResyncBanner('Your chats may be out of date; catching up.');
+        }
+      }, RESYNC_BANNER_AFTER_MS);
+    }
+    syncSyncDot();
+    clearTimeout(eventRetryTimer);
+    eventRetryTimer = setTimeout(() => {
+      if (!resyncState.suspect || resyncState.running) return;
+      if (src.readyState === 2) {   // EventSource.CLOSED: the browser gave up.
+        try { src.close(); } catch (err) { /* already closed */ }
+        connectEvents();
+      }
+    }, 2500);
+  };
+  src.onopen = () => {
+    (window.__resyncLog = window.__resyncLog || []).push('open suspect=' + resyncState.suspect);
+    // The first open is the connection, not a gap: there is nothing to catch up
+    // on and the flag is already clear.
+    if (!resyncState.suspect) { syncSyncDot(); return; }
+    void runResync();
+  };
+}
+
+// One bounded resync at a time, with a cooldown so a stream that flaps cannot
+// start a storm of them. The suspect flag clears only when every step of it
+// completed: a half-reconciled page that claims to be connected is the lie this
+// whole mechanism exists to prevent.
+async function runResync() {
+  if (resyncState.running) return;
+  if (Date.now() < resyncState.cooldownUntil) {
+    // A stream that flaps reopens inside the cooldown. Dropping the resync there
+    // would leave the page suspect with nothing coming to clear it, so it is
+    // scheduled for when the cooldown ends instead.
+    clearTimeout(resyncState.timer);
+    resyncState.timer = setTimeout(() => {
+      if (resyncState.suspect && !resyncState.running) void runResync();
+    }, Math.max(50, resyncState.cooldownUntil - Date.now()));
+    return;
+  }
+  if (state.status?.state !== 'ready' || accountView.changing) { syncSyncDot(); return; }
+  resyncState.running = true;
+  resyncState.cooldownUntil = Date.now() + RESYNC_COOLDOWN_MS;
+  try {
+    // The status is the payload itself, the same shape the boot read stores in
+    // state.status. `.app` is only there for a build that nests it.
+    const payload = await api('/api/state');
+    const app = payload?.state ? payload : payload?.app;
+    if (!app || app.state !== 'ready') throw new Error('status');
+    if (String(app.self?.id ?? '') !== signedInAccount()) {
+      // The account changed while the stream was down. That is the reset's job,
+      // not a reconcile: adopt the new status and stop.
+      handleEvent('state', app);
+      setSuspect(false);
+      return;
+    }
+    const listed = await fetchDialogSnapshot();
+    if (!listed) throw new Error('list');
+    const merged = await resyncOpenWindow();
+    (window.__resyncLog = window.__resyncLog || []).push('ok merged=' + merged);
+    if (state.status?.state === 'ready' && chatMenuScope()) void loadStories();
+    setSuspect(false);
+  } catch (err) {
+    (window.__resyncLog = window.__resyncLog || []).push('fail: ' + (err && err.message));
+    // The sentence changes once, plainly, and then it stays quiet: "catching up"
+    // that never finishes is worse than saying it could not.
+    showResyncBanner('Your chats may be out of date.');
+    syncSyncDot();
+  } finally {
+    resyncState.running = false;
+  }
+}
+
+// The open chat's window, re-read without the open path.
+//
+// openPeer() is the one call that clears the composer: it resets state.messages,
+// replaces the rows and calls restoreDraft(). A resync that went through it
+// would lose a draft the reader was writing, so this function names none of
+// that - not openPeer, not restoreDraft, not a reset of state.messages, not
+// box.replaceChildren(). The wrong read is not guarded against here; it is not
+// expressible.
+//
+// It re-reads the latest page for the active peer and merges it: an id the page
+// already holds takes the reply's text when the reply's edit is newer, an id the
+// page does not hold is inserted in order, and an id INSIDE THE REPLY'S RANGE
+// that the reply does not contain is gone. A row this machine made - a stand-in
+// for a send Telegram has not confirmed - is never removed, whatever its
+// position: `local` and the synthetic id space are facts about the row, and a
+// range is only a proxy for "the server told me about this window".
+async function resyncOpenWindow() {
+  const key = state.active;
+  if (!key || state.status?.state !== 'ready' || accountView.changing) return false;
+  const scope = chatMenuScope();
+  const current = () => state.active === key && chatMenuScope() === scope &&
+    state.status?.state === 'ready' && !accountView.changing;
+  const params = new URLSearchParams({ peer: key, limit: '50' });
+  const topic = topicForPeer(key);
+  if (topic > 0) params.set('topic', String(topic));
+  let data;
+  try {
+    data = await api('/api/messages?' + params);
+  } catch (err) {
+    return false;
+  }
+  if (!current()) return false;
+  const reply = (Array.isArray(data?.messages) ? data.messages : [])
+    .filter((m) => m && m.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
+      !hiddenTimedService(m) && !hiddenEffective(m))
+    .sort((a, b) => a.msg_id - b.msg_id);
+  if (!reply.length) return false;
+  const byId = new Map(reply.map((m) => [m.msg_id, m]));
+  const low = reply[0].msg_id, high = reply[reply.length - 1].msg_id;
+  const fromId = state.messages[state.memFrom]?.msg_id;
+  const toId = state.messages[state.memTo - 1]?.msg_id;
+  const next = [];
+  for (const message of state.messages) {
+    const fresh = byId.get(message.msg_id);
+    if (fresh) {
+      const edited = Number(fresh.edit_ts || 0) > Number(message.edit_ts || 0);
+      next.push(edited ? mergeEditVisibility(message, fresh) : message);
+      continue;
+    }
+    const serverRow = !message.local && !isStandInID(message.msg_id) && message.peer_key === key;
+    if (serverRow && message.msg_id >= low && message.msg_id <= high) continue;
+    next.push(message);
+  }
+  const known = new Set(next.map((m) => m.msg_id));
+  for (const message of reply) if (!known.has(message.msg_id)) next.push(message);
+  next.sort((a, b) => a.msg_id - b.msg_id);
+  state.messages = next;
+  const indexOf = (id, fallback) => {
+    const at = next.findIndex((m) => m.msg_id === id);
+    return at < 0 ? fallback : at;
+  };
+  state.memFrom = Math.max(0, Math.min(next.length, indexOf(fromId, state.memFrom)));
+  state.memTo = Math.max(state.memFrom, Math.min(next.length, indexOf(toId, state.memTo - 1) + 1));
+  renderMessages();
+  return true;
 }
 
 // A failure to load chats is shown, never swallowed: an empty list that hides

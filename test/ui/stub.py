@@ -166,6 +166,14 @@ SUBSCRIBERS_LOCK = _threading.Lock()
 STREAM = {"down": False, "kills": 0}
 STREAM_LOCK = _threading.Lock()
 
+# The world as it is only inside the gap window. While this is armed, the added
+# messages are withheld from every request that is not the window the page is
+# showing, and the deleted ones are still served to those requests. So a row
+# appearing (or leaving) IS the proof that the page re-read that window - the
+# assertion does not depend on counting requests, which an unrelated read of the
+# same endpoint would satisfy.
+GAP_WORLD = {"armed": False, "added": [], "deleted": []}
+
 
 def publish(name, payload):
     with SUBSCRIBERS_LOCK:
@@ -1124,6 +1132,22 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
             msgs = list(reversed(MESSAGES)) if os.environ.get("ORDER") == "desc" else MESSAGES
+            if GAP_WORLD["armed"]:
+                # Only the window the page is showing carries the gap world: a
+                # request with a `before` cursor is a page further back, and it
+                # answers as the world was before the gap. That is what makes the
+                # row's presence evidence of the right read rather than of any
+                # read.
+                query_now = parse_qs(urlparse(self.path).query)
+                before_now = (query_now.get('before') or ['0'])[0] or '0'
+                peer_now = (query_now.get('peer') or [''])[0]
+                gap_window = before_now == '0' and peer_now == GAP_WORLD.get('peer', 'user:1')
+                if not gap_window:
+                    added_ids = set(GAP_WORLD["added"])
+                    msgs = [m for m in msgs if m.get("msg_id") not in added_ids]
+                    have = {m.get("msg_id") for m in msgs}
+                    restored = [m for m in GAP_WORLD["deleted_rows"] if m.get("msg_id") not in have]
+                    msgs = sorted(msgs + restored, key=lambda m: m.get("msg_id", 0))
             # Saved Messages is its own chat with its own peer key. A request
             # for it gets a message that belongs to it, the way the core would
             # answer, rather than the other chat's history under a new key.
@@ -1710,6 +1734,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['state_fails'] = int(body.get('count') or 0)
             return self._json({"fails": STATS['state_fails']})
+        if route == '/test/resync-world-clear':
+            GAP_WORLD.update({"armed": False, "added": [], "deleted": [], "deleted_rows": []})
+            return self._json({"ok": True})
         if route == '/test/stream-restore':
             with STREAM_LOCK:
                 STREAM["down"] = False
@@ -1720,15 +1747,21 @@ class H(http.server.SimpleHTTPRequestHandler):
             # published, which is the point - only a resync can find either.
             body = json.loads(raw or b'{}')
             changed = {"added": 0, "deleted": []}
+            GAP_WORLD.update({"armed": True, "peer": body.get('peer') or 'user:1', "added": [],
+                              "deleted": [], "deleted_rows": []})
             if body.get('add'):
                 new_id = max(m["msg_id"] for m in MESSAGES) + 1
                 MESSAGES.append(msg(new_id, int(time.time()), body.get('text') or 'while you were away'))
                 changed["added"] = new_id
+                GAP_WORLD["added"].append(new_id)
             for one in body.get('delete') or []:
-                before = len(MESSAGES)
-                MESSAGES[:] = [m for m in MESSAGES
-                               if not (m.get('msg_id') == int(one) and m.get('peer_key', 'user:1') == 'user:1')]
-                if len(MESSAGES) != before:
+                keep, drop = [], []
+                for m in MESSAGES:
+                    (drop if (m.get('msg_id') == int(one) and m.get('peer_key', 'user:1') == 'user:1') else keep).append(m)
+                if drop:
+                    MESSAGES[:] = keep
+                    GAP_WORLD["deleted"].append(int(one))
+                    GAP_WORLD["deleted_rows"].extend(drop)
                     changed["deleted"].append(int(one))
             return self._json({"ok": True, **changed})
         if route == '/api/message-protection':

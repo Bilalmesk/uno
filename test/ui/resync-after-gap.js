@@ -79,11 +79,27 @@ const GAP_BANNER_AFTER_MS = 4000;
     const added = await world({ add: true, text: 'while you were away' });
     await sleep(1200);
     const staleBeforeRestore = await row(added.added);
+    // The fixture serves the gap world to the window the page is showing and the
+    // world before the gap to any older page. That is what makes the row's
+    // appearance evidence of the RIGHT read: a chat-list refresh or a history
+    // prefetch cannot produce it, so no request count is needed to tell them
+    // apart. Checked here, against the fixture, so a fixture that stopped
+    // discriminating would be caught by this case rather than hidden by it.
+    const windows = await page.evaluate(async (id) => {
+      const latest = await fetch('/api/messages?peer=user:1&limit=50').then((r) => r.json());
+      const older = await fetch('/api/messages?peer=user:1&before=999999&limit=50').then((r) => r.json());
+      const has = (view) => (view.messages || []).some((m) => m.msg_id === id);
+      return { latest: has(latest), older: has(older) };
+    }, added.added);
     await restore();
     const arrived = await waitFor(async () => !!(await row(added.added)), 10000);
+    check('the fixture serves the gap world only to the window the page is showing',
+      windows.latest === true && windows.older === false,
+      `latest page has it: ${windows.latest}, older page has it: ${windows.older}`);
     check('a message that arrived while the stream was down is on screen after the resync',
       added.added > before && staleBeforeRestore === null && arrived,
       `id ${added.added}, on screen before restore: ${!!staleBeforeRestore}, after: ${arrived}`);
+    await post('/test/resync-world-clear');
 
     // ---- 2. a message deleted while the stream is down ----------------------
     const doomed = await page.evaluate(() => {
@@ -94,11 +110,21 @@ const GAP_BANNER_AFTER_MS = 4000;
     const gone = await world({ delete: [doomed] });
     await sleep(1200);
     const staleRow = await row(doomed);
+    const deleteWindows = await page.evaluate(async (id) => {
+      const latest = await fetch('/api/messages?peer=user:1&limit=50').then((r) => r.json());
+      const older = await fetch('/api/messages?peer=user:1&before=999999&limit=50').then((r) => r.json());
+      const has = (view) => (view.messages || []).some((m) => m.msg_id === id);
+      return { latest: has(latest), older: has(older) };
+    }, doomed);
     await restore();
     const removed = await waitFor(async () => !(await row(doomed)), 10000);
+    check('a deleted row is gone only in the window the page is showing',
+      deleteWindows.latest === false && deleteWindows.older === true,
+      `latest page has it: ${deleteWindows.latest}, older page has it: ${deleteWindows.older}`);
     check('a message deleted while the stream was down leaves the page after the resync',
       gone.deleted.includes(doomed) && !!staleRow && removed,
       `id ${doomed}, still on screen before restore: ${!!staleRow}, gone after: ${removed}`);
+    await post('/test/resync-world-clear');
 
     // ---- 3. the gap is reported while it lasts, and cleared when it ends ----
     await kill();

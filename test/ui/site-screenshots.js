@@ -4,7 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const puppeteer = require('puppeteer-core');
 const root = path.resolve(__dirname, '../../docs/assets');
-const base = process.argv[2] || 'http://127.0.0.1:8665/';
+// --check regenerates the pictures and compares them with the ones committed,
+// instead of writing them. A picture that has gone stale is then a red run with
+// the file named, rather than something a reader has to notice by eye: the
+// Vault header gained an "All channels" button and the committed capture did not
+// have it for as long as nothing compared the two.
+const check = process.argv.includes('--check');
+const base = process.argv.slice(2).find((arg) => /^https?:\/\//.test(arg)) || 'http://127.0.0.1:8665/';
 const readFixture = name => 'data:image/webp;base64,' + fs.readFileSync(path.join(__dirname, 'fixtures', name)).toString('base64');
 const people = [
   { key: 'user:1', title: 'Bilal Meskine', preview: 'The next Uno demo is ready.' },
@@ -299,8 +305,20 @@ const seed = 1731589200;
     assert.equal(await arabic.$eval('html', el => el.dir), 'rtl');
     const arabicShot = await capture(arabic, 90);
     assert.deepEqual(errors, []);
+    let stale = 0;
     for (const [name, shot] of [['chat', chatShot], ['profile', profileShot], ['vault', vaultShot], ['arabic', arabicShot]]) {
-      fs.writeFileSync(path.join(root, 'demo-' + name + '.webp'), shot);
+      const file = path.join(root, 'demo-' + name + '.webp');
+      if (!check) { fs.writeFileSync(file, shot); continue; }
+      const committed = fs.existsSync(file) ? fs.readFileSync(file) : null;
+      if (!committed || !committed.equals(shot)) {
+        stale++;
+        console.error(`FAIL  docs/assets/demo-${name}.webp does not match the page - regenerate it with: node test/ui/site-screenshots.js ${base}`);
+      }
+    }
+    if (check) {
+      assert.equal(stale, 0, `${stale} committed picture(s) no longer match the page they show`);
+      console.log('The four committed demos match what the page draws today.');
+      return;
     }
     console.log('Captured four demos with unique contacts and matching avatars in English, Arabic, Vault and the profile panel.');
   } finally { await browser.close(); }

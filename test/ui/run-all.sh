@@ -405,6 +405,13 @@ start_fixture 8920 app-media || exit 1
 run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
 stop_fixture
 
+# The pictures the site shows are part of the page: a capture that no longer
+# matches what the page draws is a red run naming the file, not something a
+# reader has to spot. This regenerates them in memory and compares.
+start_fixture 8665 app || exit 1
+run node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+stop_fixture
+
 start_fixture 8921 app-live || exit 1
 run node test/ui/live-message.js http://127.0.0.1:8921/
 stop_fixture

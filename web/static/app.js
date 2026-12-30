@@ -11839,9 +11839,11 @@ function copyPlainText(m) {
     // pasted into the plain text either.
     if (!href || !safeHref(href)) continue;
     const label = text.slice(e.o, e.o + e.l).trim();
+    // Plain text pastes into fields that want the address, not the scheme, so
+    // mailto: and tel: are stripped here and kept only in the html flavour.
     const bare = href.replace(/^mailto:/i, '').replace(/^tel:/i, '').trim();
     if (label === href.trim() || label === bare) continue;   // never doubled
-    edits.push({ at: e.o + e.l, remove: 0, insert: ' (' + href + ')' });
+    edits.push({ at: e.o + e.l, remove: 0, insert: ' (' + bare + ')' });
   }
   // From the end backwards, so an edit never moves the offsets of the next one.
   edits.sort((a, b) => b.at - a.at);
@@ -11889,6 +11891,27 @@ function copyHTMLText(m) {
 
 function copyPayload(m) {
   return { plain: copyPlainText(m), html: copyHTMLText(m) };
+}
+
+// Write both flavours when the browser takes them, plain when it refuses
+// text/html: a refusal must degrade the paste, not lose it.
+async function writeCopyPayload(payload) {
+  const plain = payload.plain || '';
+  const html = payload.html || '';
+  if (html && typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+        'text/html': new Blob([html], { type: 'text/html' }),
+      })]);
+      return 'html';
+    } catch (_) {
+      // The address is already in the plain flavour, so the fallback keeps the
+      // destination the html flavour would have carried.
+    }
+  }
+  await navigator.clipboard.writeText(plain);
+  return 'plain';
 }
 
 function renderText(m) {
@@ -23146,7 +23169,9 @@ async function exportWithPermission(message, action, row) {
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
   if (action === 'copy_text') {
-    navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    // The address lives in the entity, not the text, so the payload is built
+    // from both. A copy of a link message used to paste the label alone.
+    writeCopyPayload(copyPayload(message)).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
     return;
   }
   if (action === 'copy_image') {

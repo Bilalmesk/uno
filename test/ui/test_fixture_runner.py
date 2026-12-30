@@ -17,7 +17,7 @@ import urllib.request
 
 HERE = Path(__file__).resolve().parent
 SYSTEM_PYTHON = sys.executable
-PORTS = re.compile(r"\b(?:8666|89[0-9]{2})\b")
+PORTS = re.compile(r"\b(?:8665|8666|89[0-9]{2})\b")
 
 
 class ForeignHandler(http.server.BaseHTTPRequestHandler):

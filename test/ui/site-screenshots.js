@@ -305,15 +305,79 @@ const seed = 1731589200;
     assert.equal(await arabic.$eval('html', el => el.dir), 'rtl');
     const arabicShot = await capture(arabic, 90);
     assert.deepEqual(errors, []);
+    // A browser capture is not byte-stable: the same page re-rasterises a glyph
+    // slightly differently from run to run. Measured on this harness, six
+    // captures of one head: the Vault picture differed from its committed twin
+    // in 16 pixels at a maximum channel difference of 3, the Arabic in 19 at 5,
+    // the Vault again in 2,546 at 11, and the profile - the widest - in 25,085
+    // at 36. None of those is a content change.
+    //
+    // The defect this gate exists for is different in kind: the stale Vault
+    // capture that started it differs from the current one in 27,947 pixels at
+    // a maximum channel difference of 235, because a button appeared.
+    //
+    // So the rule is a maximum channel difference, which is what a colour or a
+    // shape changing looks like, and a fraction of the picture as a second net
+    // for something that moves without changing colour. 64 sits above every
+    // re-rasterisation maximum measured (36) and far below the defect (235); 5%
+    // sits above the widest noise fraction (1.9%) and is deliberately not the
+    // rule that catches the button, which is only 2.2% of the picture - the
+    // maximum is. A byte comparison is still the fast path for identical files.
+    const MAX_CHANNEL_DIFF = 64;
+    const MAX_CHANGED_FRACTION = 0.05;
+    const compare = async (committed, shot) => {
+      if (committed.equals(shot)) return { same: true };
+      const probe = await browser.newPage();
+      try {
+        return await probe.evaluate(async (a, b) => {
+          const load = (src) => new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = reject;
+            image.src = src;
+          });
+          const [one, two] = await Promise.all([load(a), load(b)]);
+          if (one.width !== two.width || one.height !== two.height) return { same: false, resized: true };
+          const canvas = document.createElement('canvas');
+          canvas.width = one.width; canvas.height = one.height;
+          const context = canvas.getContext('2d', { willReadFrequently: true });
+          context.drawImage(one, 0, 0);
+          const left = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          context.clearRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(two, 0, 0);
+          const right = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          let changed = 0; let max = 0;
+          for (let i = 0; i < left.length; i += 4) {
+            const delta = Math.max(Math.abs(left[i] - right[i]), Math.abs(left[i + 1] - right[i + 1]),
+              Math.abs(left[i + 2] - right[i + 2]));
+            if (delta) { changed++; if (delta > max) max = delta; }
+          }
+          return { same: false, resized: false, pixels: left.length / 4, changed, max };
+        }, 'data:image/webp;base64,' + committed.toString('base64'),
+          'data:image/webp;base64,' + shot.toString('base64'));
+      } finally { await probe.close(); }
+    };
+
     let stale = 0;
     for (const [name, shot] of [['chat', chatShot], ['profile', profileShot], ['vault', vaultShot], ['arabic', arabicShot]]) {
       const file = path.join(root, 'demo-' + name + '.webp');
       if (!check) { fs.writeFileSync(file, shot); continue; }
       const committed = fs.existsSync(file) ? fs.readFileSync(file) : null;
-      if (!committed || !committed.equals(shot)) {
-        stale++;
-        console.error(`FAIL  docs/assets/demo-${name}.webp does not match the page - regenerate it with: node test/ui/site-screenshots.js ${base}`);
+      const result = committed ? await compare(committed, shot) : { same: false, missing: true };
+      if (result.same) continue;
+      const fraction = result.pixels ? result.changed / result.pixels : 1;
+      const failed = !committed || result.resized ||
+        result.max > MAX_CHANNEL_DIFF || fraction > MAX_CHANGED_FRACTION;
+      if (!failed) {
+        console.log(`note  docs/assets/demo-${name}.webp differs only by re-rasterisation ` +
+          `(${result.changed} pixels, maximum channel difference ${result.max})`);
+        continue;
       }
+      stale++;
+      console.error(`FAIL  docs/assets/demo-${name}.webp does not match the page - regenerate it with: ` +
+        `node test/ui/site-screenshots.js ${base}` +
+        (result.resized ? ' (the picture changed size)' :
+          ` (${result.changed} pixels differ, maximum channel difference ${result.max})`));
     }
     if (check) {
       assert.equal(stale, 0, `${stale} committed picture(s) no longer match the page they show`);

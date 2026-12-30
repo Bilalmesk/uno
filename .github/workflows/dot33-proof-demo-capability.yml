@@ -1,0 +1,89 @@
+name: Dot33 demo capability and screenshot proof
+on:
+  push:
+    branches: [dot33/proof-demo-call-controls-20261230]
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "78b64a14ca1964fae763ec07c662a02289237f89"
+          git diff --exit-code HEAD^ HEAD -- test/ui/site-screenshots.js web/static docs/assets
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8665 app > /tmp/demo-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore test/ui/site-screenshots.js' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8665/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8665/test/version
+          for i in 1 2; do
+            set +e
+            timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ > "/tmp/demo-base-$i.log" 2>&1
+            rc=$?
+            set -e
+            echo "BASELINE $i exit=$rc"
+            cat "/tmp/demo-base-$i.log"
+            if [ "$rc" -ne 0 ]; then
+              test "$rc" -eq 1
+              grep -F 'committed picture(s) no longer match' "/tmp/demo-base-$i.log"
+            fi
+            git diff --exit-code -- docs/assets
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("test/ui/site-screenshots.js")
+          s=p.read_text()
+          hook="    const chatShot = await capture(english, 90);"
+          before="""    const header = await english.evaluate(() => ['#btn-voice-call','#btn-video-call'].map(id => {
+                const el=document.querySelector(id); const b=el?.getBoundingClientRect();
+                return !!el && !el.hidden && !el.disabled && getComputedStyle(el).visibility==='visible' && !!b?.width && !!b?.height;
+              }));
+              assert.deepEqual(header,[true,true],'both actual demo header action buttons must be visible');
+              console.log('DEMO_HEADER_ENABLED',JSON.stringify(header));
+          """
+          hook2="    const profileShot = await capture(english, 92);"
+          after="""    const caps = await english.evaluate(() => {
+                const original=state.status;
+                const sample=()=>({header:['#btn-voice-call','#btn-video-call'].map(id=>document.querySelector(id).hidden), profile:document.querySelector('#peer-profile-calls').hidden, disabled:['#peer-profile-voice','#peer-profile-video'].map(id=>document.querySelector(id).disabled)});
+                const out=[];
+                for(const v of [false,undefined,'true']) {
+                  const next={...original,caps:{...original.caps}};
+                  if(v===undefined)delete next.caps.outgoing_calls;else next.caps.outgoing_calls=v;
+                  handleEvent('state',next);out.push(sample());
+                }
+                handleEvent('state',original);out.push(sample());return out;
+              });
+              for(const v of caps.slice(0,3))assert.deepEqual(v,{header:[true,true],profile:true,disabled:[true,true]});
+              assert.deepEqual(caps[3],{header:[false,false],profile:false,disabled:[false,false]});
+              console.log('DEMO_CAPABILITY_FALSE_MISSING_MALFORMED_RESTORED',JSON.stringify(caps));
+          """
+          assert s.count(hook)==s.count(hook2)==1
+          p.write_text(s.replace(hook,before+hook).replace(hook2,hook2+"\n"+after))
+          PY
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ > /tmp/demo-guards.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/demo-guards.log
+          grep -F 'DEMO_HEADER_ENABLED [true,true]' /tmp/demo-guards.log
+          grep -F 'DEMO_CAPABILITY_FALSE_MISSING_MALFORMED_RESTORED' /tmp/demo-guards.log
+          if [ "$rc" -ne 0 ]; then
+            test "$rc" -eq 1
+            grep -F 'committed picture(s) no longer match' /tmp/demo-guards.log
+          fi
+          git restore test/ui/site-screenshots.js
+          git diff --exit-code

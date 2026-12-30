@@ -349,6 +349,60 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         ' was ' + whileBusy.state + ' with ' + whileBusy.depth + ' in the queue, asked ' +
         queuedAsked + ' across the switch');
 
+
+    // ---- 10. the owner term at dispatch, with the scope left alone ---------
+    // Case 9 changes the account the way the product does, with a state event,
+    // and that path changes chatMenuScope() as well - so at dispatch the scope
+    // term in current() is already false and the owner term never decides
+    // anything there. Deleting `&& ownerStill()` from current() leaves case 9
+    // green, which is why this case exists.
+    //
+    // Here the account changes and the scope does not: the same edit case 6
+    // makes, on the same signed-in state, with no state event. The card was
+    // admitted before the change, so the admission check has already passed;
+    // both slots are busy, so it waits; and when a slot frees the only term in
+    // current() that can refuse it is the owner comparison. If this case cannot
+    // be made to red with that term deleted, the term is dead on this path and
+    // that is worth knowing rather than papering over.
+    await page.setRequestInterception(true);
+    let holding10 = false;
+    const held10 = [];
+    page.on('request', (req) => {
+      if (holding10 && req.url().includes('/api/media')) { held10.push(req); return; }
+      req.continue().catch(() => {});
+    });
+    const cut10 = url.indexOf('#');
+    const base10 = cut10 < 0 ? url : url.slice(0, cut10);
+    const hash10 = cut10 < 0 ? '' : url.slice(cut10);
+    await page.goto(base10 + (base10.includes('?') ? '&' : '?') + 'case=10' + hash10, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
+    await page.click('#chatlist .row[data-peer="user:1"]');
+    await page.waitForSelector('#messages .msg', { visible: true });
+    await sleep(1200);
+    await toBottom();
+    holding10 = true;
+    const slotMark10 = mark();
+    const a10 = await appendPhoto();
+    const b10 = await appendPhoto();
+    await sleep(400);
+    const inFlight10 = askedFor(slotMark10, [a10, b10]);
+    const queuedMark10 = mark();
+    const queuedId10 = await appendPhoto();
+    await sleep(300);
+    const depth10 = await page.evaluate(() => (typeof mediaQueue === 'undefined' ? -1 : mediaQueue.length));
+    // The account changes; the chat and its scope do not.
+    await page.evaluate(() => { state.status.self.id = 999000555; });
+    await sleep(150);
+    for (const req of held10.splice(0)) req.continue().catch(() => {});
+    await sleep(2200);
+    const queuedAsked10 = askedFor(queuedMark10, [queuedId10]);
+    check('a queued start is refused when only the account has changed, not the chat',
+      Boolean(a10) && Boolean(b10) && Boolean(queuedId10) && inFlight10 === 2 &&
+        depth10 >= 1 && queuedAsked10 === 0,
+      'slots ' + a10 + ',' + b10 + ' asked ' + inFlight10 + '; queued ' + queuedId10 +
+        ' with ' + depth10 + ' in the queue, asked ' + queuedAsked10 +
+        ' after the account changed under an unchanged chat');
+
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
   } finally {

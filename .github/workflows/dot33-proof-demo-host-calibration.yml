@@ -1,0 +1,63 @@
+name: Dot33 demo same-host calibration
+on:
+  push:
+    branches: [dot33/proof-demo-host-calibration-20261230]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "78a1709ee5de41d4974ab39d0397af1318fa2b18"
+          git diff --exit-code HEAD^ HEAD -- test/ui web/static docs/assets
+          google-chrome --version
+          fc-match sans-serif
+          fc-match "Segoe UI"
+          fc-match "Noto Sans Arabic"
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8665 app >/tmp/calibration-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore docs/assets web/static/app.css' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8665/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8665/test/version
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ > /tmp/original.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/original.log
+          echo "ORIGINAL_COMMITTED exit=$rc"
+          git diff --exit-code -- docs/assets
+          timeout 90 node test/ui/site-screenshots.js http://127.0.0.1:8665/
+          sha256sum docs/assets/demo-{chat,profile,vault,arabic}.webp
+          for i in 1 2 3; do
+            set +e
+            timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ > "/tmp/samehost-$i.log" 2>&1
+            rc=$?
+            set -e
+            echo "SAME_HOST $i exit=$rc"
+            cat "/tmp/samehost-$i.log"
+          done
+          printf '\n#vault-channels-open { display: none !important; }\n' >> web/static/app.css
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ > /tmp/stale.log 2>&1
+          rc=$?
+          set -e
+          echo "STALE_CONTROL exit=$rc"
+          cat /tmp/stale.log
+          test "$rc" -eq 1
+          grep -F 'FAIL  docs/assets/demo-vault.webp' /tmp/stale.log
+          git restore docs/assets web/static/app.css
+          git diff --exit-code

@@ -273,6 +273,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     //    the gate removed the same window loses both rows (rows: 0), and with it
     //    they survive (rows: 2). An earlier reading of calls: 0 was an artifact -
     //    a sandbox restore had reverted the instrumentation, not the path.
+    // The delivery itself is observable, and that is what the release has to wait
+    // for: a refused delete leaves no visible change, but the stream is ordered,
+    // so a message published after it and seen by the page proves the delete was
+    // seen too. A fixed sleep is the thing that passes here and fails under load.
+    const markerSeen = (id) => page.evaluate((id) =>
+      (Array.isArray(window.__unoLatency) ? window.__unoLatency : []).some((s) => s.msgID === id), id);
+    const awaitDelivery = async (id) => {
+      await post('/test/publish', { name: 'message', payload: { peer_key: 'channel:901', lag_ms: 5,
+        received_at: Date.now(), message: { peer_key: 'channel:901', msg_id: id, text: 'delivery marker',
+          sender_key: 'channel:901', ts: Math.floor(Date.now() / 1000), edit_ts: 0, media_kind: '',
+          media_json: '', out: false, reply_to: 0, reactions: '' } } });
+      return waitFor(() => markerSeen(id), 5000);
+    };
     const channelRows = () => page.evaluate(() => state.messages
       .filter((m) => m.msg_id === 10 || m.msg_id === 12)
       .map((m) => ({ id: m.msg_id, deleted: !!m.deleted })));
@@ -296,17 +309,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await openChannelWindow();
     await scenario('a peer-less delete does not remove rows in a channel window', {
       publish: { name: 'delete', payload: { ids: [10, 12] } },
-      // The release must come after the delivery, and a refused delete leaves no
-      // visible change to wait for: this bounded wait is staging, not the
-      // assertion. Releasing first made the case green with the gate removed.
-      observed: async () => { await sleep(600); return true; },
+      // Release only once the stream has delivered past the delete.
+      observed: async () => awaitDelivery(9403),
       settled: async () => (await channelRows()).length === 2,
       detail: 'both channel rows still live',
     });
     await openChannelWindow();
     await scenario('a peer-less kept delete does not mark channel rows deleted', {
       publish: { name: 'delete', payload: { ids: [10], kept: true } },
-      observed: async () => { await sleep(600); return true; },
+      observed: async () => awaitDelivery(9404),
       settled: async () => (await channelRows()).every((r) => !r.deleted),
       detail: 'no channel row marked deleted',
     });

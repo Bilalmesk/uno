@@ -19691,6 +19691,8 @@ function handleEvent(name, payload) {
       state.status = payload;
       const switchedAccount = signedInAccount() !== previousSupportOwner;
       if (switchedAccount) {
+        ++dialogOwnerGeneration;
+        pendingDialogSnapshot = null;
         retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
@@ -19737,7 +19739,7 @@ function handleEvent(name, payload) {
         // list is emptied with it because nothing else on this path repaints it.
         state.peers = {};
         resetConversation();
-        resetCustomEmojiCache();
+        adoptReadyAccount();
         state.dialogs = [];
         state.messages = [];
         $('#messages').replaceChildren();
@@ -19769,9 +19771,10 @@ function handleEvent(name, payload) {
       applyMediaProgress(payload);
       break;
     case 'folders': {
-      const session = state.status?.self?.id;
+      const current = dialogOwnerGuard();
+      if (!current()) break;
       api('/api/dialogs').then((data) => {
-        if (state.status?.state !== 'ready' || state.status?.self?.id !== session) return;
+        if (!current()) return;
         if (Object.hasOwn(data, 'chat_folders')) {
           applyChatFolders(data.chat_folders);
           renderDialogs();
@@ -20317,10 +20320,18 @@ function applyDialogs(data, changes = []) {
 }
 
 let pendingDialogSnapshot = null;
+let dialogOwnerGeneration = 0;
+
+// Two different ready identities can be announced under one bridge scope, and
+// the same identity can return later. Neither belongs to the previous refresh.
+function dialogOwnerGuard() {
+  const generation = dialogOwnerGeneration, owner = signedInAccount(), scope = chatMenuScope();
+  return () => generation === dialogOwnerGeneration && signedInAccount() === owner &&
+    state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+}
 
 async function fetchDialogSnapshot(stillCurrent = () => true) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current() || !stillCurrent()) return false;
   const request = { current, journal: [] };
   pendingDialogSnapshot = request;
@@ -20351,14 +20362,16 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
 }
 
 async function refreshDialogs(syncIfEmpty = true) {
+  const current = dialogOwnerGuard();
   try {
-    if (!await fetchDialogSnapshot()) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length && syncIfEmpty) {
       await loadChats();
     } else {
       hideListBanner();
     }
   } catch (err) {
+    if (!current()) return;
     showListBanner(t('Your chats did not load:') + ' ' + err.message, true);
   }
 }
@@ -20366,13 +20379,12 @@ async function refreshDialogs(syncIfEmpty = true) {
 // loadChats asks the core to pull the chat list now, retries a couple of times,
 // and says what happened when it cannot.
 async function loadChats(attempt = 1) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current()) return;
   showListBanner('', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
-    if (!await fetchDialogSnapshot(current)) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length) {
       showListBanner(t('Telegram says this account has no chats yet.'), false);
       return;
@@ -20388,13 +20400,12 @@ async function loadChats(attempt = 1) {
   }
 }
 
-async function enterApp() {
+function adoptReadyAccount() {
   const account = state.status?.self?.id ?? null;
   // The flood wait belongs to the account that earned it. A different account
   // must not inherit the previous one's countdown, and its timer must not
-  // resume a search from a session that has gone. This is the one place a
-  // session is adopted, so it is the one place the wait is dropped; a reconnect
-  // with the same account keeps the wait it is still serving.
+  // resume a search from a session that has gone. A same-account reconnect
+  // keeps the wait it is still serving.
   if (state.worldAccount !== account) {
     state.worldAccount = account;
     clearWorldWait();
@@ -20413,11 +20424,6 @@ async function enterApp() {
     state.topicAccount = account;
     retireChosenTopics();
   }
-  $('#boot').hidden = true;
-  $('#login').hidden = true;
-  $('#app').hidden = false;
-  // Signed in: the empty pane says what to do next, not that you are signed out.
-  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
@@ -20427,6 +20433,10 @@ async function enterApp() {
       avatarCache.clear();
     }
     let face = el.querySelector('.sidebar-avatar');
+    if (face?.dataset.avatar && face.dataset.avatar !== key) {
+      face.remove(); // Never reuse an image or its pending hydration for the new owner.
+      face = null;
+    }
     if (!face) {
       face = document.createElement('span');
       face.className = 'sidebar-avatar';
@@ -20441,6 +20451,15 @@ async function enterApp() {
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
+}
+
+async function enterApp() {
+  adoptReadyAccount();
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  // Signed in: the empty pane says what to do next, not that you are signed out.
+  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   await refreshDialogs();
   void loadStories();
   try { state.about = await api('/api/about'); } catch (e) {}

@@ -662,6 +662,78 @@ const actionState = (page, id) => page.evaluate((msgId) => {
       await page.evaluate(() => window.getSelection()?.removeAllRanges());
     }
 
+    // A re-render replaces every row, so focus is put back by message id. That
+    // is right within one list and wrong across two: a different account, a
+    // different chat, or another load of the same chat is not the list the
+    // focus was in, and carrying it over lands the reader on a row they never
+    // reached. The positive case asserts the ID rather than the position,
+    // because the bug is a node replaced by a rebuild and a position-based
+    // assertion passes on the broken tree.
+    const focusRow = async (id) => page.evaluate((id) => {
+      const row = document.querySelector('.msg[data-id="' + id + '"]');
+      if (!row) return false;
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      return document.activeElement === row;
+    }, id);
+    const focusedId = () => page.evaluate(() => {
+      const el = document.activeElement;
+      return el && el.matches && el.matches('.msg') ? el.dataset.id : (el ? el.tagName : 'none');
+    });
+    const rerender = async () => { await page.evaluate(() => renderMessages(true)); await sleep(150); };
+
+    const positiveFocus = await focusRow('708');
+    await rerender();
+    check('a re-render of the same list keeps focus on the same message id',
+      positiveFocus && (await focusedId()) === '708', 'focused now: ' + (await focusedId()));
+
+    // Control 1: another load of the same chat.
+    await focusRow('708');
+    await page.evaluate(() => { state.chatLoad = (state.chatLoad || 0) + 1; });
+    await rerender();
+    const afterLoad = await focusedId();
+    check('another load of the same chat does not carry the focus over',
+      afterLoad !== '708' && !/^\d+$/.test(afterLoad), 'focused now: ' + afterLoad);
+    await page.evaluate(() => { state.chatLoad = Math.max(0, (state.chatLoad || 1) - 1); });
+
+    // Control 2: a different account.
+    await focusRow('708');
+    await page.evaluate(() => { state.status.self.id = 999000333; });
+    await rerender();
+    const afterAccount = await focusedId();
+    check('a different account does not carry the focus over',
+      afterAccount !== '708' && !/^\d+$/.test(afterAccount), 'focused now: ' + afterAccount);
+    await page.evaluate(() => { state.status.self.id = 5012345678; });
+
+    // Control 3: a different chat. Message ids are per chat, so id 708 exists
+    // in every chat - which is exactly why restoring by id alone is unsafe. The
+    // other chat is staged as the app's own state: another peer, and one message
+    // carrying the same id. The list is rebuilt through renderMessages, so the
+    // path is the real one even though the messages are synthetic.
+    await focusRow('708');
+    const peerStaged = await page.evaluate(() => {
+      if (typeof renderMessages !== 'function' || !state.messages.length) return false;
+      window.__savedPeer = state.active;
+      window.__savedMessages = state.messages;
+      const base = state.messages.find((m) => String(m.msg_id) === '708') || state.messages[0];
+      state.active = 'user:2';
+      state.messages = [{ ...base, peer_key: 'user:2', msg_id: 708, text: 'a message in the other chat' }];
+      renderMessages(true);
+      return true;
+    });
+    await sleep(200);
+    const afterPeer = await focusedId();
+    check('a different chat does not carry the focus over',
+      peerStaged && !/^\d+$/.test(afterPeer), 'focused now: ' + afterPeer);
+    await page.evaluate(() => {
+      state.active = window.__savedPeer;
+      state.messages = window.__savedMessages;
+      delete window.__savedPeer;
+      delete window.__savedMessages;
+      renderMessages(true);
+    });
+    await sleep(200);
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   } finally {

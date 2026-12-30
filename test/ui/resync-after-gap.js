@@ -435,6 +435,25 @@ const GAP_BANNER_AFTER_MS = 4000;
       `down: ${listDown}, row before: ${listBefore}, row after: ${listRow}, banner: ${JSON.stringify(listSaid)}, dot off: ${listDot}, page: ${JSON.stringify(listActive)}`);
     await post('/test/resync-list-clear').catch(() => {});
 
+    // ---- 11. a reply the core could not refresh ----------------------------
+    // server.go answers 200 with the cached page and refresh_failed: true when
+    // the live read did not happen. The body is non-empty, so a resync that only
+    // looks at the body counts a cached reply as a completed one and clears the
+    // dot on data nobody refreshed - the same lie this mechanism exists to
+    // prevent, one field over.
+    await open();
+    await kill();
+    const refDown = await waitFor(() => dotOff(), 5000);
+    await post('/test/refresh-failed', { seconds: 20 });
+    await restore();
+    const refSuspect = await waitFor(async () => (await dotOff()) && (await banner()).shown, 12000);
+    const refSaid = await banner();
+    const refState = await page.evaluate(() => ({ suspect: resyncState.suspect, gen: resyncState.generation }));
+    await post('/test/refresh-failed', { seconds: 0 });
+    check('a cached reply the core could not refresh does not count as caught up',
+      refDown && refSuspect && refSaid.shown,
+      `down: ${refDown}, still suspect and saying: ${refSuspect}, banner: ${JSON.stringify(refSaid)}, page: ${JSON.stringify(refState)}`);
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

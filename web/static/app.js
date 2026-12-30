@@ -20277,6 +20277,13 @@ async function resyncOpenWindow(topicAtStart = null) {
     return RESYNC.Failed;
   }
   if (!current()) return RESYNC.Stale;
+  // The core answers 200 with the cached page and refresh_failed when the live
+  // read did not happen, so a non-empty body is not evidence of a read. The
+  // ordinary load path names it rather than treating it as one; the resync has
+  // no "stale but shown" state and does not need one - Failed keeps what the
+  // page holds, stays suspect and retries, which is the only honest thing to say
+  // about a page nobody could refresh.
+  if (data && data.refresh_failed) return RESYNC.Failed;
   const reply = (Array.isArray(data?.messages) ? data.messages : [])
     .filter((m) => m && m.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
       !hiddenTimedService(m) && !hiddenEffective(m))

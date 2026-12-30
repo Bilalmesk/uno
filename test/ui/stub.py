@@ -1352,9 +1352,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             # this chat is holding back.
             flagged = [{**m, "hidden": True} if (m["peer_key"], m["msg_id"]) in HIDDEN_MESSAGES else m
                        for m in msgs]
-            return self._json({"messages": flagged, "peers": P, "replies": replies, "hidden_count":
-                               sum(1 for peer, _ in HIDDEN_MESSAGES if peer == asked),
-                               "read_outbox": 404, "read_inbox": read_inbox})
+            body = {"messages": flagged, "peers": P, "replies": replies, "hidden_count":
+                    sum(1 for peer, _ in HIDDEN_MESSAGES if peer == asked),
+                    "read_outbox": 404, "read_inbox": read_inbox}
+            if STATS.get('refresh_failed_until', 0) > time.time():
+                # The core served the cache and the live page was not fetched. It
+                # answers 200, so only this field says the read is not current:
+                # server.go writes it the same way.
+                body["refresh_failed"] = True
+                body["refresh_reason"] = "deadline"
+            return self._json(body)
         if p == '/api/stickers':
             # The packs the account has installed. Two of them, in Telegram's
             # order, so the strip has something to switch between.
@@ -1780,6 +1787,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)
             return self._json({"until": STATS['window_fail_until']})
+        if route == '/test/refresh-failed':
+            body = json.loads(raw or b'{}')
+            STATS['refresh_failed_until'] = time.time() + float(body.get('seconds') or 0)
+            return self._json({"until": STATS['refresh_failed_until']})
         if route == '/test/stream-kill':
             with STREAM_LOCK:
                 STREAM["down"] = True

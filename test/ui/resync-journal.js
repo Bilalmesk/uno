@@ -262,6 +262,63 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // come back when the path does, and one of them has to assert that a replay
     // happened rather than that a row survived.
 
+    // 9. A peer-less delete in a CHANNEL window. Telegram's common ID sequence
+    //    is the user/basic-chat one: in a channel an id means nothing on its own,
+    //    and the live handler refuses a peer-less delete there. The journal
+    //    applies the same condition against the window it was admitted for, or a
+    //    delete meant for another chat removes a channel row that has nothing to
+    //    do with it.
+    //
+    //    Measured, and this is what makes these cases bite rather than guard: with
+    //    the gate removed the same window loses both rows (rows: 0), and with it
+    //    they survive (rows: 2). An earlier reading of calls: 0 was an artifact -
+    //    a sandbox restore had reverted the instrumentation, not the path.
+    const channelRows = () => page.evaluate(() => state.messages
+      .filter((m) => m.msg_id === 10 || m.msg_id === 12)
+      .map((m) => ({ id: m.msg_id, deleted: !!m.deleted })));
+    const openChannelWindow = async () => {
+      // The fixture has no window for channel:901 in this mode, and an empty
+      // reply returns before the merge.
+      await post('/test/seed-window', { peer: 'channel:901', ids: [10, 12] });
+      await page.evaluate(() => {
+        state.active = 'channel:901';
+        state.topic = 0; state.topicPeer = '';
+        state.messages = [
+          { peer_key: 'channel:901', msg_id: 10, text: 'first channel row', sender_key: 'channel:901',
+            ts: 1000, edit_ts: 0, media_kind: '', media_json: '', out: false, reply_to: 0, reactions: '' },
+          { peer_key: 'channel:901', msg_id: 12, text: 'second channel row', sender_key: 'channel:901',
+            ts: 1001, edit_ts: 0, media_kind: '', media_json: '', out: false, reply_to: 0, reactions: '' },
+        ];
+        renderMessages();
+      });
+      await waitFor(async () => (await channelRows()).length === 2, 3000);
+    };
+    await openChannelWindow();
+    await scenario('a peer-less delete does not remove rows in a channel window', {
+      publish: { name: 'delete', payload: { ids: [10, 12] } },
+      // The release must come after the delivery, and a refused delete leaves no
+      // visible change to wait for: this bounded wait is staging, not the
+      // assertion. Releasing first made the case green with the gate removed.
+      observed: async () => { await sleep(600); return true; },
+      settled: async () => (await channelRows()).length === 2,
+      detail: 'both channel rows still live',
+    });
+    await openChannelWindow();
+    await scenario('a peer-less kept delete does not mark channel rows deleted', {
+      publish: { name: 'delete', payload: { ids: [10], kept: true } },
+      observed: async () => { await sleep(600); return true; },
+      settled: async () => (await channelRows()).every((r) => !r.deleted),
+      detail: 'no channel row marked deleted',
+    });
+    await openChannelWindow();
+    await scenario('a delete that names the channel does remove its row', {
+      publish: { name: 'delete', payload: { peer_key: 'channel:901', ids: [12] } },
+      observed: async () => (await channelRows()).length === 1,
+      settled: async () => (await channelRows()).length === 1,
+      detail: 'the named row went, the other stayed',
+    });
+    await page.evaluate(() => { state.active = 'user:1'; });
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

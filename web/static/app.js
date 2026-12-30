@@ -19616,7 +19616,8 @@ function handleEvent(name, payload) {
         retireInlineAnimationMedia();
       }
       state.status = payload;
-      if (signedInAccount() !== previousSupportOwner) {
+      const switchedAccount = signedInAccount() !== previousSupportOwner;
+      if (switchedAccount) {
         retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
@@ -19653,6 +19654,25 @@ function handleEvent(name, payload) {
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
+      } else if (switchedAccount && wasReady) {
+        // A switch that arrives while this page is already showing an account
+        // leaves the old account's rows, photos and conversation titles in front
+        // of whoever is signed in now, and their preview cards stay observable
+        // and fetchable. The login path retires them by hiding the app; this
+        // path never goes through the login, so it has to retire them itself.
+        // The conversation reset is the same one the not-ready branch does; the
+        // list is emptied with it because nothing else on this path repaints it.
+        state.peers = {};
+        resetConversation();
+        resetCustomEmojiCache();
+        state.dialogs = [];
+        state.messages = [];
+        $('#messages').replaceChildren();
+        $('#chat-pane').hidden = true;
+        $('#empty-chat').hidden = false;
+        $('#app').classList.remove('reading');
+        renderDialogs();
+        paintMessageListState();
       }
       break;
     }

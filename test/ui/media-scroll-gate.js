@@ -251,6 +251,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       nullId && nullAsked === 0,
       'row ' + nullId + ' asked ' + nullAsked + ' after a ready account arrived');
 
+
+    // ---- 8. a switch that reaches the page retires the old list ------------
+    // The two cases above stage the account change by editing state.status,
+    // which no product path does: they test the gate's ownership rule. This one
+    // delivers the switch the way the product does - a state event for another
+    // account - and asks whether the old account's rows and pictures survive it,
+    // including through a rebuild afterwards.
+    await open();
+    await page.evaluate(() => { document.getElementById('messages').scrollTop = 0; });
+    await sleep(600);
+    const switchId = await appendPhoto();
+    const switchMark = mark();
+    await page.evaluate(() => handleEvent('state', {
+      state: 'ready', has_api_id: true, configured: true,
+      self: { id: 999000333, first_name: 'B', last_name: '', username: 'b', phone: '', photo_id: 0 },
+    }));
+    await sleep(800);
+    const stillThere = await page.evaluate((id) => Boolean(document.querySelector('.msg[data-id="' + id + '"]')), switchId);
+    await page.evaluate(() => { if (typeof renderMessages === 'function') renderMessages(); });
+    await sleep(1400);
+    const switchAsked = askedFor(switchMark, [switchId]);
+    check('an account switch retires the old account list and its pictures',
+      switchId && !stillThere && switchAsked === 0,
+      'row ' + switchId + ' still in the list: ' + stillThere + ', asked ' + switchAsked + ' after the switch');
+
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
   } finally {

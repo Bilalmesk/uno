@@ -110,21 +110,42 @@ def selection_in_shipped_engine(app,results):
       return {control:controlValue,closed,open,storyClosed,storyOpen};
     })()""")
     require(read is not None,"the release notes or the story caption is missing from the page")
-    results["chrome_control"]=read.get("control")
-    results["notes_closed"]=read.get("closed")
-    results["notes_open"]=read.get("open")
-    results["caption_closed"]=read.get("storyClosed")
-    results["caption_open"]=read.get("storyOpen")
+    # The values are read first and printed raw, and every flag below is derived
+    # from the value itself. A flag derived from a MISSING key is the defect this
+    # probe had: `None != "none"` is true, so "Selectable 1" could be printed
+    # without a single value having been read, and the job would go green on a
+    # blob where the page never answered. "The key is absent" and "the value is
+    # none" are different facts, and only one of them is evidence.
+    KEYS=("control","closed","open","storyClosed","storyOpen")
+    raw={k:read.get(k) for k in KEYS}
+    print("W07 RawValues "+" ".join(k+"="+repr(raw[k]) for k in KEYS),flush=True)
+    missing=[k for k in KEYS if not isinstance(raw[k],str) or not raw[k]]
+    require(not missing,
+            "the probe did not read a value for "+", ".join(missing)+"; an absent value is not a selectable surface")
+    results["chrome_control"]=raw["control"]
+    results["notes_closed"]=raw["closed"]
+    results["notes_open"]=raw["open"]
+    results["caption_closed"]=raw["storyClosed"]
+    results["caption_open"]=raw["storyOpen"]
+    # The engine's own values for user-select, and nothing else counts as a
+    # selectable surface: "none" is unselectable and an unknown word is a value
+    # this probe does not understand, not a pass.
+    SELECTABLE={"auto","text","all","contain"}
+    selectable=lambda v: v in SELECTABLE
     # The control first: a probe that reads none everywhere proves nothing about
     # the two surfaces, so the job fails before it reports on them.
-    print("W07 ChromeControlNone "+str(int(read.get("control")=="none")),flush=True)
-    require(read.get("control")=="none",
-            "the chrome control reads "+str(read.get("control"))+", so this probe cannot tell selectable from unselectable here")
-    for name,key in (("ReleaseNotes","notes_open"),("StoryCaption","caption_open")):
-        print("W07 "+name+"Selectable "+str(int(read.get(key)!="none")),flush=True)
-    require(read.get("open")!="none","the release notes are unselectable in WebView2 with their dialog open")
-    require(read.get("storyOpen")!="none","a story caption is unselectable in WebView2 with its dialog open")
-    print("W07 SelectionProbeNotesClosed "+str(read.get("closed"))+" CaptionClosed "+str(read.get("storyClosed")),flush=True)
+    print("W07 ChromeControlNone "+str(int(raw["control"]=="none")),flush=True)
+    require(raw["control"]=="none",
+            "the chrome control reads "+repr(raw["control"])+", so this probe cannot tell selectable from unselectable here")
+    for name,key in (("ReleaseNotes","open"),("StoryCaption","storyOpen")):
+        print("W07 "+name+"Selectable "+str(int(selectable(raw[key]))),flush=True)
+        require(selectable(raw[key]),
+                name+" reads "+repr(raw[key])+" with its dialog open, which is not one of "+", ".join(sorted(SELECTABLE)))
+    print("W07 SelectionProbeNotesClosed "+str(raw["closed"])+" CaptionClosed "+str(raw["storyClosed"]),flush=True)
+    # Printed, not required: whether a closed surface is unselectable is the
+    # app's business, and the negative control this probe needs is the chrome
+    # one above, which must read none for any of this to mean anything.
+    print("W07 ClosedNotSelectable "+str(int(not selectable(raw["closed"]) and not selectable(raw["storyClosed"]))),flush=True)
 
 def normal(app,results):
     assert_order(app,False)

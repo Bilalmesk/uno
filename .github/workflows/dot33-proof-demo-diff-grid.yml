@@ -1,0 +1,78 @@
+name: Dot33 demo difference location proof
+on:
+  push:
+    branches: [dot33/proof-demo-diff-grid-20261230]
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "8d6cbf6e4323db82bb52514bc5834b704f498b89"
+          git diff --exit-code HEAD^ HEAD -- test/ui web/static docs/assets
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8665 app >/tmp/demo-grid-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore test/ui/site-screenshots.js' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8665/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8665/test/version
+          mkdir -p "$RUNNER_TEMP/demo-grid/exact" "$RUNNER_TEMP/demo-grid/grid"
+          set +e
+          SHOT_DIR="$RUNNER_TEMP/demo-grid/exact" timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ > /tmp/exact.log 2>&1
+          rc=$?
+          set -e
+          echo "EXACT_CAPTURE exit=$rc"
+          cat /tmp/exact.log
+          if [ "$rc" -ne 0 ]; then
+            test "$rc" -eq 1
+            grep -F 'committed picture(s) no longer match' /tmp/exact.log
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("test/ui/site-screenshots.js")
+          s=p.read_text()
+          old='const width = canvas.width;'
+          assert s.count(old)==1
+          s=s.replace(old,old+' const grid = Array.from({length:64}, () => ({changed:0, max:0, strong:0}));')
+          old='const x = pixel % width; const y = (pixel - x) / width;'
+          assert s.count(old)==1
+          s=s.replace(old,old+' const bucket = grid[8 * Math.min(7, Math.floor(y * 8 / canvas.height)) + Math.min(7, Math.floor(x * 8 / width))]; bucket.changed++; bucket.max=Math.max(bucket.max,delta); if(delta>64) bucket.strong++;')
+          old='region: changed ?'
+          assert s.count(old)==1
+          s=s.replace(old,'grid, region: changed ?')
+          old='const fraction = result.pixels ? result.changed / result.pixels : 1;'
+          assert s.count(old)==1
+          s=s.replace(old,old+'''\n      if (result.grid) {\n        assert.equal(result.grid.reduce((a,b)=>a+b.changed,0),result.changed);\n        console.log('DIFF_GRID '+name+' '+JSON.stringify(result.grid));\n        console.log('GRID_STRONG '+name+' '+result.grid.reduce((a,b)=>a+b.strong,0));\n      }''')
+          p.write_text(s)
+          PY
+          set +e
+          SHOT_DIR="$RUNNER_TEMP/demo-grid/grid" timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ > /tmp/grid.log 2>&1
+          gc=$?
+          set -e
+          echo "GRID_CAPTURE exit=$gc"
+          cat /tmp/grid.log
+          test "$gc" -eq "$rc"
+          if [ "$gc" -ne 0 ]; then grep -F 'committed picture(s) no longer match' /tmp/grid.log; fi
+          cp /tmp/{exact,grid}.log "$RUNNER_TEMP/demo-grid/"
+          git restore test/ui/site-screenshots.js
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot33-demo-difference-location
+          path: ${{ runner.temp }}/demo-grid
+          if-no-files-found: warn

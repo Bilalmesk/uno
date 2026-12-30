@@ -1811,6 +1811,20 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)
             return self._json({"until": STATS['window_fail_until']})
+        if route == '/test/seed-window':
+            # Rows for a peer the fixture does not otherwise serve, so a window
+            # read for it answers with something and the merge actually runs. A
+            # case whose reply is empty never reaches the journal at all.
+            body = json.loads(raw or b'{}')
+            peer_key = body.get('peer') or 'channel:901'
+            ids = body.get('ids') or []
+            MESSAGES[:] = [m for m in MESSAGES if m.get('peer_key') != peer_key]
+            for one in ids:
+                row = msg(int(one), int(time.time()) - 60, body.get('text') or ('row ' + str(one)),
+                          sender=peer_key)
+                row["peer_key"] = peer_key
+                MESSAGES.append(row)
+            return self._json({"ok": True, "peer": peer_key, "ids": ids})
         if route == '/test/drop-row':
             # A row the reply will not contain, while its id stays inside the
             # reply's range: that is the only way a "new row" can be undone by the

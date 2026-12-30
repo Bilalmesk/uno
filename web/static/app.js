@@ -20118,13 +20118,19 @@ let resyncJournal = null;
 
 function resyncJournalRecord(name, payload) {
   if (!resyncJournal) return;
+  // The window this journal was admitted for, not the one that is active now: a
+  // reader who moved to another chat while the reply was in flight must not have
+  // the event attributed to the window they moved to.
   const peer = resyncJournal.peer;
+  const topic = resyncJournal.topic;
   if (name === 'message' || name === 'service_updated') {
     const msg = payload?.message;
     // An upsert is the unsafe case without attribution: presence and content
-    // depend on which window it belongs to, and "which window" is the predicate
-    // the live path uses, not a field list kept by hand here.
-    if (!inOpenWindow(msg)) return;
+    // depend on which window it belongs to, and "which window" is the same
+    // question the live path asks, against the window this journal is for.
+    if (!msg || msg.peer_key !== peer) return;
+    if (hiddenTimedService(msg) || hiddenEffective(msg)) return;
+    if (!messageInTopic(msg, topic)) return;
     resyncJournal.entries.push({ kind: 'upsert', msg, edited: payload.edited === true || name === 'service_updated' });
     return;
   }
@@ -20143,7 +20149,15 @@ function resyncJournalRecord(name, payload) {
     // opposite - a row's presence and content depend on which chat it belongs
     // to - which is why the scoping is right for upserts and wrong as a blanket
     // rule for removals.
-    if (payload?.peer_key && payload.peer_key !== peer) return;
+    if (payload?.peer_key) {
+      if (payload.peer_key !== peer) return;
+    } else if (!/^(user|chat):/.test(peer)) {
+      // A delete with no peer is only about the shared user/basic-chat ID
+      // sequence - the same condition the live handler applies. In a channel or
+      // a supergroup an id means nothing on its own, and removing by it would
+      // take a row that has nothing to do with the delete.
+      return;
+    }
     const ids = (payload.ids || []).filter((id) => Number.isSafeInteger(id) && id > 0);
     if (!ids.length) return;
     resyncJournal.entries.push({ kind: 'remove', ids, kept: payload.kept === true });
@@ -20387,7 +20401,12 @@ async function resyncOpenWindow(topicAtStart = null) {
   const topic = topicForPeer(key);
   if (topic > 0) params.set('topic', String(topic));
   let data;
-  const journal = { peer: key, entries: [] };
+  // The topic the live path would use for this window, which is the open topic
+  // view, not topicForPeer's remembered selection: the journal has to answer the
+  // same question the message handler answers or the two disagree about which
+  // window an arrival belongs to.
+  const journalTopic = state.topicPeer === key ? state.topic : 0;
+  const journal = { peer: key, topic: journalTopic, generation: resyncState.generation, entries: [] };
   resyncJournal = journal;
   try {
     data = await api('/api/messages?' + params);
@@ -20440,13 +20459,11 @@ async function resyncOpenWindow(topicAtStart = null) {
   const known = new Set(next.map((m) => m.msg_id));
   for (const message of reply) if (!known.has(message.msg_id)) next.push(message);
   next.sort((a, b) => a.msg_id - b.msg_id);
-  // The generation is checked again here, at the last moment before the page is
-  // changed, and not only where the read returns. Everything from that check to
-  // this line is synchronous, so a second gap cannot land between them in the
-  // browser - this is an invariant rather than a fix, and no case can be made to
-  // fail without it. It is here so a future await added to the merge cannot
-  // quietly publish a reply that was already stale when it was applied.
-  if (!current()) return RESYNC.Stale;
+  // The generation is checked against the one this read was admitted with, at the
+  // last moment before the page is changed: a second gap between the read and the
+  // apply makes the reply an answer to a question nobody is asking. Everything
+  // from that check to this line is synchronous, so it cannot move in between.
+  if (journal.generation !== resyncState.generation || !current()) return RESYNC.Stale;
   state.messages = next;
   // The reply is the older fact for everything in the journal: replay what
   // arrived while it was in flight so the newer fact wins.

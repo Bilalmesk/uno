@@ -172,8 +172,15 @@ const GAP_BANNER_AFTER_MS = 4000;
     await sleep(200);
     const menuOpenBefore = await page.evaluate(() => !document.querySelector('#message-menu').hidden);
     await kill();
+    // Wait for the gap to be real before restoring, for the same reason case 3
+    // does: the fixture reaps its streams on a 50ms tick, and a restore that
+    // lands first means no stream ever closed and no resync ever ran - which
+    // would let this case pass with the composer untouched because nothing
+    // happened at all.
+    const gapSeen = await waitFor(() => dotOff(), 5000);
     await restore();
-    await sleep(2500);
+    await waitFor(async () => !(await dotOff()), 12000);
+    await sleep(400);
     const kept = await page.evaluate(() => {
       const c = document.querySelector('#composer');
       return {
@@ -184,32 +191,31 @@ const GAP_BANNER_AFTER_MS = 4000;
       };
     });
     check('a resync leaves the composer, the caret, the scroll and an open menu alone',
-      kept.value === typed.value && kept.caret === typed.caret &&
+      gapSeen && kept.value === typed.value && kept.caret === typed.caret &&
       Math.abs(kept.scroll - typed.scroll) <= 2 && kept.menuOpen === menuOpenBefore,
-      `typed ${JSON.stringify(typed)}, kept ${JSON.stringify(kept)}, menu before: ${menuOpenBefore}`);
+      `gap seen: ${gapSeen}, typed ${JSON.stringify(typed)}, kept ${JSON.stringify(kept)}, menu before: ${menuOpenBefore}`);
     await page.keyboard.press('Escape');
 
     // ---- 5. a resync that cannot read the status --------------------------
     // A fresh page for this case: the earlier cases have each taken the stream
     // down and up, and a case about the resync's failure path must not inherit
     // whatever the browser's connection pool is doing after six gaps.
-    // A fresh tab, not a reload: a reload keeps the browser's connection pool for
-    // this origin, and after six gaps in one tab the seventh stream may never
-    // open. A new page starts with nothing pooled.
-    await page.close();
-    page = await browser.newPage();
-    await page.setViewport({ width: 1100, height: 800 });
-    page.on('pageerror', (e) => errors.push(e.message));
+    // Same page as the other cases, on purpose: a fresh tab was tried and it
+    // did not reliably report the stream error, which made this case skip its
+    // subject entirely. The page that has already survived six gaps is the one
+    // whose error path is known to work.
     await open();
-    await post('/test/fail-state', { seconds: 8 });
-    const probe = await page.evaluate(() => fetch('/api/state').then((r) => r.status));
     await kill();
     // The kill has to take effect before the restore, or the fixture never closes
     // a stream and the page never sees an error: the stub reaps its streams every
     // 50ms, and a restore that lands first leaves `down` false throughout. Case 3
     // waits for the dot; this case waits for the same thing, for the same reason.
     const wentDown = await waitFor(() => dotOff(), 5000);
-    const t0 = Date.now();
+    // Armed after the gap is real and only for the resync that follows it: an
+    // arm set before the tab opens is spent by the page's own boot read, and a
+    // short one expires while the stream is still coming back.
+    await post('/test/fail-state', { seconds: 20 });
+    const probe = await page.evaluate(() => fetch('/api/state').then((r) => r.status));
     await restore();
     const suspect = await waitFor(async () => (await dotOff()) && (await banner()).shown, 12000);
     const said = await banner();
@@ -220,8 +226,6 @@ const GAP_BANNER_AFTER_MS = 4000;
       `down seen: ${wentDown}, armed read: ${probe}, suspect: ${suspect}, first: ${JSON.stringify(said)}, after 2s: ${JSON.stringify(stillSaid)}`);
     await post('/test/fail-state', { seconds: 0 });
 
-    const log = await page.evaluate(() => window.__resyncLog || []);
-    console.log('RESYNC LOG t0=' + (typeof t0 !== 'undefined' ? t0 : 'na') + ' ' + JSON.stringify(log));
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

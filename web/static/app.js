@@ -20092,7 +20092,6 @@ function connectEvents() {
     });
   }
   src.onerror = () => {
-    (window.__resyncLog = window.__resyncLog || []).push('err suspect=' + resyncState.suspect + ' ready=' + src.readyState);
     if (!resyncState.suspect) {
       resyncState.suspect = true;
       resyncState.downSince = Date.now();
@@ -20120,7 +20119,6 @@ function connectEvents() {
     }, 2500);
   };
   src.onopen = () => {
-    (window.__resyncLog = window.__resyncLog || []).push('open suspect=' + resyncState.suspect);
     // The first open is the connection, not a gap: there is nothing to catch up
     // on and the flag is already clear.
     if (!resyncState.suspect) { syncSyncDot(); return; }
@@ -20151,7 +20149,6 @@ async function runResync() {
     // The status is the payload itself, the same shape the boot read stores in
     // state.status. `.app` is only there for a build that nests it.
     const payload = await api('/api/state');
-    (window.__resyncLog = window.__resyncLog || []).push('status ' + (payload && payload.state) + ' @' + Date.now());
     const app = payload?.state ? payload : payload?.app;
     if (!app || app.state !== 'ready') throw new Error('status');
     if (String(app.self?.id ?? '') !== signedInAccount()) {
@@ -20163,12 +20160,10 @@ async function runResync() {
     }
     const listed = await fetchDialogSnapshot();
     if (!listed) throw new Error('list');
-    const merged = await resyncOpenWindow();
-    (window.__resyncLog = window.__resyncLog || []).push('ok merged=' + merged);
+    await resyncOpenWindow();
     if (state.status?.state === 'ready' && chatMenuScope()) void loadStories();
     setSuspect(false);
   } catch (err) {
-    (window.__resyncLog = window.__resyncLog || []).push('fail: ' + (err && err.message));
     // The sentence changes once, plainly, and then it stays quiet: "catching up"
     // that never finishes is worse than saying it could not.
     showResyncBanner('Your chats may be out of date.');

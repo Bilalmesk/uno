@@ -220,18 +220,27 @@ const GAP_BANNER_AFTER_MS = 4000;
       const rows = [...document.querySelectorAll('#messages .msg[data-id]')].map((el) => Number(el.dataset.id));
       return rows.length > 2 ? rows[2] : 0;
     });
+    // A known positive newer local edit first, so the stale reply is strictly
+    // older rather than merely not-newer: an explicit edit_ts of 0 on a row that
+    // has never been edited is EQUAL, which proves a different thing.
+    const localEdit = await page.evaluate((id) => {
+      const row = state.messages.find((m) => m.msg_id === id);
+      if (!row || !row.text) return 0;
+      row.edit_ts = Math.floor(Date.now() / 1000);
+      return row.edit_ts;
+    }, staleTarget);
     const textBeforeStale = await page.evaluate((id) =>
       (state.messages.find((m) => m.msg_id === id) || {}).text || '', staleTarget);
     await kill();
     const gapForStale = await waitFor(() => dotOff(), 5000);
-    await world({ edit: { id: staleTarget, text: 'stale text that must not win', edit_ts: 0 } });
+    await world({ edit: { id: staleTarget, text: 'stale text that must not win', edit_ts: Math.max(1, localEdit - 30) } });
     await restore();
     const staleResynced = await waitFor(async () => !(await dotOff()), 12000);
     const textAfterStale = await page.evaluate((id) =>
       (state.messages.find((m) => m.msg_id === id) || {}).text || '', staleTarget);
     check('an older edit does not overwrite what the page holds',
-      gapForStale && staleResynced && textBeforeStale === textAfterStale,
-      `id ${staleTarget}, before: ${JSON.stringify(textBeforeStale)}, after: ${JSON.stringify(textAfterStale)}`);
+      gapForStale && staleResynced && localEdit > 0 && !!textBeforeStale && textBeforeStale === textAfterStale,
+      `id ${staleTarget}, local edit_ts: ${localEdit}, before: ${JSON.stringify(textBeforeStale)}, after: ${JSON.stringify(textAfterStale)}`);
 
     // ---- 3d. a row outside the reply's range survives ---------------------
     // The reply covers the latest page. A row the page holds from further back
@@ -253,6 +262,19 @@ const GAP_BANNER_AFTER_MS = 4000;
     check('a row outside the reply\'s range survives the resync',
       gapForOld && resyncedOld && oldSurvived,
       `id ${oldRow}, gap: ${gapForOld}, survived: ${oldSurvived}`);
+
+    // ---- 3e. a window read that fails is not a caught-up page ---------------
+    await open();
+    await kill();
+    const gapForWindow = await waitFor(() => dotOff(), 5000);
+    await post('/test/fail-window', { seconds: 20 });
+    await restore();
+    const windowFailed = await waitFor(async () => (await dotOff()) && (await banner()).shown, 12000);
+    const windowSaid = await banner();
+    check('a resync whose window read fails ends suspect and says so',
+      gapForWindow && windowFailed && /out of date/i.test(windowSaid.text),
+      `gap: ${gapForWindow}, suspect and saying: ${windowFailed}, banner: ${JSON.stringify(windowSaid.text)}`);
+    await post('/test/fail-window', { seconds: 0 });
 
     // ---- 4. nothing the reader was doing is disturbed ----------------------
     await open();

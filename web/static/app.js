@@ -20049,7 +20049,7 @@ function handleEvent(name, payload) {
 // meant to go grey.
 const RESYNC_BANNER_AFTER_MS = 4000;
 const RESYNC_COOLDOWN_MS = 2000;
-const resyncState = { suspect: false, downSince: 0, running: false, cooldownUntil: 0, timer: 0, said: '' };
+const resyncState = { suspect: false, downSince: 0, running: false, cooldownUntil: 0, timer: 0, said: '', generation: 0 };
 
 function syncSyncDot() {
   const dot = $('#sync-dot');
@@ -20092,6 +20092,11 @@ function connectEvents() {
     });
   }
   src.onerror = () => {
+    // Every error is a new generation, whether or not the page was already
+    // suspect: a second gap during a resync must invalidate the answers the
+    // first one is still waiting on, or a reply that left before the second gap
+    // is adopted as if nothing had happened since.
+    resyncState.generation += 1;
     if (!resyncState.suspect) {
       resyncState.suspect = true;
       resyncState.downSince = Date.now();
@@ -20145,10 +20150,21 @@ async function runResync() {
   if (state.status?.state !== 'ready' || accountView.changing) { syncSyncDot(); return; }
   resyncState.running = true;
   resyncState.cooldownUntil = Date.now() + RESYNC_COOLDOWN_MS;
+  // What this resync is answering for. A reply that left before any of these
+  // changed is an answer to a question nobody is asking any more, and adopting
+  // it would replace newer truth with older: a ready identity that arrived while
+  // the status was in flight, a topic the reader opened while the window was in
+  // flight, or a second gap after either.
+  const generation = resyncState.generation;
+  const owner = signedInAccount();
+  const topic = topicForPeer(state.active);
+  const superseded = () => generation !== resyncState.generation ||
+    signedInAccount() !== owner || topicForPeer(state.active) !== topic;
   try {
     // The status is the payload itself, the same shape the boot read stores in
     // state.status. `.app` is only there for a build that nests it.
     const payload = await api('/api/state');
+    if (superseded()) throw new Error('superseded');
     const app = payload?.state ? payload : payload?.app;
     if (!app || app.state !== 'ready') throw new Error('status');
     if (String(app.self?.id ?? '') !== signedInAccount()) {
@@ -20160,7 +20176,12 @@ async function runResync() {
     }
     const listed = await fetchDialogSnapshot();
     if (!listed) throw new Error('list');
-    await resyncOpenWindow();
+    if (superseded()) throw new Error('superseded');
+    // A window read that failed is not a window that was reconciled: the page is
+    // still holding whatever it held before the gap, and saying it is caught up
+    // would be the one lie this mechanism exists to prevent.
+    if (!await resyncOpenWindow(topic)) throw new Error('window');
+    if (superseded()) throw new Error('superseded');
     if (state.status?.state === 'ready' && chatMenuScope()) void loadStories();
     setSuspect(false);
   } catch (err) {
@@ -20170,6 +20191,17 @@ async function runResync() {
     syncSyncDot();
   } finally {
     resyncState.running = false;
+    // A resync that failed - or was superseded by a second gap - leaves the page
+    // suspect, and nothing else is coming to clear it: the stream is back and
+    // will not error again. One retry per cooldown, so a core that is still
+    // restarting is asked again and a page that was overtaken is reconciled
+    // once the thing that overtook it has settled.
+    if (resyncState.suspect) {
+      clearTimeout(resyncState.timer);
+      resyncState.timer = setTimeout(() => {
+        if (resyncState.suspect && !resyncState.running) void runResync();
+      }, RESYNC_COOLDOWN_MS);
+    }
   }
 }
 
@@ -20189,11 +20221,16 @@ async function runResync() {
 // for a send Telegram has not confirmed - is never removed, whatever its
 // position: `local` and the synthetic id space are facts about the row, and a
 // range is only a proxy for "the server told me about this window".
-async function resyncOpenWindow() {
+async function resyncOpenWindow(topicAtStart = null) {
   const key = state.active;
   if (!key || state.status?.state !== 'ready' || accountView.changing) return false;
   const scope = chatMenuScope();
+  const topicWanted = topicAtStart === null ? topicForPeer(key) : topicAtStart;
+  // The peer and the scope are not enough: a forum's topic is part of which
+  // window this is, and a reply for the same peer in another topic is a reply
+  // for a window the reader has left.
   const current = () => state.active === key && chatMenuScope() === scope &&
+    topicForPeer(key) === topicWanted &&
     state.status?.state === 'ready' && !accountView.changing;
   const params = new URLSearchParams({ peer: key, limit: '50' });
   const topic = topicForPeer(key);

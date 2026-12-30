@@ -1149,6 +1149,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 })
             return self._json({"dialogs": dialogs})
         if p == '/api/messages':
+            if STATS.get('window_fail_until', 0) > time.time():
+                # A window read that fails. The page must not call itself caught
+                # up on the strength of a read that never returned.
+                return self._json_error(503, "The core is restarting.")
             # The real core answers newest-first. ORDER=desc makes the stub do
             # the same, so the interface is tested against the shape it will
             # actually receive rather than the convenient one.
@@ -1759,6 +1763,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b''
         route = self.path.split('?')[0]
+        if route == '/test/fail-window':
+            body = json.loads(raw or b'{}')
+            STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)
+            return self._json({"until": STATS['window_fail_until']})
         if route == '/test/stream-kill':
             with STREAM_LOCK:
                 STREAM["down"] = True

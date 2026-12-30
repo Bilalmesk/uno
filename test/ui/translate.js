@@ -511,8 +511,41 @@ async function open(browser, port, lang) {
             await targetPage.$eval('#message-menu', el => el.hidden) && state.asked.length === beforePhoto);
           await targetPage.keyboard.press('Escape');
           const caption = await openCaptionMenu(targetPage, 601);
+          // A menu that survives only one animation frame is not actionable.
+          await sleep(220);
           check(locale + ' actual caption pointer opens Translate', caption &&
+            await targetPage.$eval('#message-menu', el => !el.hidden) &&
             (await menuActions(targetPage)).includes('translate'));
+          const noMove = await targetPage.evaluate(() => {
+            const list = document.getElementById('messages');
+            const bubble = list.querySelector('.msg[data-id="601"] .bubble');
+            const geometry = () => {
+              const r = bubble.getBoundingClientRect();
+              return [list.scrollTop,list.scrollLeft,r.top,r.bottom,r.left,r.right];
+            };
+            const before = geometry();
+            const openBefore = !document.getElementById('message-menu').hidden;
+            list.dispatchEvent(new Event('scroll'));
+            return {before,after:geometry(),openBefore,hidden:document.getElementById('message-menu').hidden};
+          });
+          check(locale + ' stationary queued scroll keeps same pointer menu', noMove.openBefore && !noMove.hidden &&
+            JSON.stringify(noMove.before) === JSON.stringify(noMove.after) &&
+            (await menuActions(targetPage)).includes('translate'), JSON.stringify(noMove));
+          // Reopen independently, so a failed no-movement case cannot make the
+          // movement test pass simply because its menu was already closed.
+          await targetPage.keyboard.press('Escape');
+          const reopened = await openCaptionMenu(targetPage, 601);
+          await sleep(220);
+          const movement = await targetPage.evaluate(() => {
+            const list = document.getElementById('messages'), before = list.scrollTop;
+            const openBefore = !document.getElementById('message-menu').hidden;
+            list.scrollTop = before > 0 ? 0 : Math.min(30,list.scrollHeight-list.clientHeight);
+            return {before,after:list.scrollTop,openBefore};
+          });
+          await sleep(180);
+          check(locale + ' real scroll closes same pointer menu', reopened && movement.openBefore &&
+            movement.before !== movement.after && await targetPage.$eval('#message-menu', el=>el.hidden),
+            JSON.stringify(movement));
           await targetPage.keyboard.press('Escape');
           check(locale + ' actual row keyboard opens photo caption menu', await openRowMenuByKeyboard(targetPage, 601));
         } else {

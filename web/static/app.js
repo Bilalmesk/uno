@@ -1832,7 +1832,6 @@ async function showInlineImage(card, retry = false, owner = null) {
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
   const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
   if (!current() || !ownerStill()) return;
-  if (!ownerStill()) return;
   if (inlinePreviewMenuHolds(card)) {
     // A menu is open on this row. Landing the picture now would replace the row
     // under the menu and take it away, so the card goes back to the queue and

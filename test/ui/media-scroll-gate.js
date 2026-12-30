@@ -276,6 +276,79 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       switchId && !stillThere && switchAsked === 0,
       'row ' + switchId + ' still in the list: ' + stillThere + ', asked ' + switchAsked + ' after the switch');
 
+
+    // ---- 9. a request queued before the switch, dispatched after it --------
+    // The cases above test the ownership rule where a card is admitted. This one
+    // is the sequence the gate exists for at dispatch: a request admitted under
+    // one account, held in the queue because both slots were busy, offered a slot
+    // only after the account changed. It is the whole timing argument in one
+    // sequence, and it is the only case here that describes a request that was
+    // already waiting when the switch happened.
+    //
+    // The two in-flight requests are held open at the network - the same place
+    // the asks are counted - so "in flight" is a fact and not a claim, and
+    // releasing them is what lets the queue move. The deadline is 130s, far
+    // longer than this case takes, so nothing here depends on a timeout.
+    // The interception is installed before the page loads, because a request
+    // that has already gone out cannot be held. It holds nothing until the
+    // switch below turns it on: the page's own load has media of its own and
+    // those asks are not part of this case.
+    let holding = false;
+    const heldOpen = [];
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      if (holding && req.url().includes('/api/media')) { heldOpen.push(req); return; }
+      req.continue().catch(() => {});
+    });
+    // A fresh load, because the case above delivered an account switch and the
+    // page keeps that account until it reloads. The query goes before the hash:
+    // after it, the URL differs only in the fragment, nothing reloads, and the
+    // case would stage itself against the account it is supposed to have left.
+    const cut = url.indexOf('#');
+    const base = cut < 0 ? url : url.slice(0, cut);
+    const hash = cut < 0 ? '' : url.slice(cut);
+    await page.goto(base + (base.includes('?') ? '&' : '?') + 'case=9' + hash, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
+    await page.click('#chatlist .row[data-peer="user:1"]');
+    await page.waitForSelector('#messages .msg', { visible: true });
+    await sleep(1200);
+    await toBottom();
+    holding = true;
+    const slotsMark = mark();
+    const slotA = await appendPhoto();
+    const slotB = await appendPhoto();
+    await sleep(400);
+    const inFlight = askedFor(slotsMark, [slotA, slotB]);
+    const queuedMark = mark();
+    const queuedId = await appendPhoto();
+    await sleep(300);
+    const whileBusy = await page.evaluate((id) => {
+      const card = document.querySelector('.msg[data-id="' + id + '"]');
+      return {
+        state: (card && card.dataset.state) || '',
+        depth: typeof mediaQueue === 'undefined' ? -1 : mediaQueue.length,
+      };
+    }, queuedId);
+    const askedWhileBusy = askedFor(queuedMark, [queuedId]);
+    // The switch the product delivers: a state event for another account. It
+    // empties the list and the conversation but it does not empty the queue,
+    // which is what leaves a request admitted by the old account waiting for a
+    // slot that the new account will hand out.
+    await page.evaluate(() => handleEvent('state', {
+      state: 'ready', has_api_id: true, configured: true,
+      self: { id: 999000444, first_name: 'C', last_name: '', username: 'c', phone: '', photo_id: 0 },
+    }));
+    await sleep(200);
+    for (const req of heldOpen.splice(0)) req.continue().catch(() => {});
+    await sleep(2200);
+    const queuedAsked = askedFor(queuedMark, [queuedId]);
+    check('a request queued before an account switch is never dispatched after it',
+      Boolean(slotA) && Boolean(slotB) && Boolean(queuedId) && inFlight === 2 &&
+        askedWhileBusy === 0 && queuedAsked === 0,
+      'slots ' + slotA + ',' + slotB + ' asked ' + inFlight + '; queued ' + queuedId +
+        ' was ' + whileBusy.state + ' with ' + whileBusy.depth + ' in the queue, asked ' +
+        queuedAsked + ' across the switch');
+
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
   } finally {

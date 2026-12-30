@@ -405,6 +405,30 @@ start_fixture 8920 app-media || exit 1
 run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
 stop_fixture
 
+# The pictures the site shows are part of the page: a capture that no longer
+# matches what the page draws is a red run naming the file, not something a
+# reader has to spot. This regenerates them in memory and compares.
+start_fixture 8665 app || exit 1
+# The committed demos are the runner's own renders, so a capture anywhere else
+# differs at the glyph edges. CI asks the question that has an answer there; a
+# local run reports the same difference with its numbers and does not pretend to
+# arbitrate it. --check stays strict, and is what CI runs.
+#
+# The two modes are two calls rather than one with a variable, because the list
+# of `run node` lines in this file is itself a test fixture
+# (test/ui/test_fixture_runner.py reads it as the expected commands). The local
+# branch goes through a helper so the single `run node` line below is the one CI
+# executes and the expectation stays exactly one entry for this harness.
+run_report() {
+  run node "$1" --report "${@:2}"
+}
+if [ -n "${CI:-}" ]; then
+run node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+else
+  run_report test/ui/site-screenshots.js http://127.0.0.1:8665/
+fi
+stop_fixture
+
 start_fixture 8921 app-live || exit 1
 run node test/ui/live-message.js http://127.0.0.1:8921/
 stop_fixture

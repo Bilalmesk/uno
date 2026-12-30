@@ -11821,7 +11821,9 @@ function copyEntities(m) {
 // texturl's own url, a bare url's text, mailto: and tel: for the two that have
 // no url field of their own.
 function copyAddress(e, text) {
-  if (e.t === 'texturl' || e.t === 'text_link') return e.url || '';
+  // `u` is the field the bubble reads too (tagFor, app.js:11573); `url` is not
+  // what a message entity carries, and reading it silently appended nothing.
+  if (e.t === 'texturl' || e.t === 'text_link') return e.u || '';
   const raw = text.slice(e.o, e.o + e.l);
   if (e.t === 'url') return raw;
   if (e.t === 'email') return 'mailto:' + raw;

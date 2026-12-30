@@ -438,12 +438,20 @@ const seed = 1731589200;
           context.drawImage(two, 0, 0);
           const right = context.getImageData(0, 0, canvas.width, canvas.height).data;
           let changed = 0; let max = 0;
+          let minX = Infinity; let minY = Infinity; let maxX = -1; let maxY = -1;
+          const width = canvas.width;
           for (let i = 0; i < left.length; i += 4) {
             const delta = Math.max(Math.abs(left[i] - right[i]), Math.abs(left[i + 1] - right[i + 1]),
               Math.abs(left[i + 2] - right[i + 2]));
-            if (delta) { changed++; if (delta > max) max = delta; }
+            if (!delta) continue;
+            changed++; if (delta > max) max = delta;
+            const pixel = i / 4;
+            const x = pixel % width; const y = (pixel - x) / width;
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
           }
-          return { same: false, resized: false, pixels: left.length / 4, changed, max };
+          return { same: false, resized: false, pixels: left.length / 4, changed, max,
+            region: changed ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } : null };
         }, 'data:image/webp;base64,' + committed.toString('base64'),
           'data:image/webp;base64,' + shot.toString('base64'));
       } finally { await probe.close(); }
@@ -465,10 +473,21 @@ const seed = 1731589200;
         continue;
       }
       stale++;
+      // The picture that failed, and the one it was compared with, go where the
+      // build already uploads screenshots: the next person should be able to look
+      // at the two images instead of inferring a face from a pixel count.
+      const shotDir = process.env.SHOT_DIR;
+      if (shotDir) {
+        fs.mkdirSync(shotDir, { recursive: true });
+        fs.writeFileSync(path.join(shotDir, `demo-${name}-candidate.webp`), shot);
+        if (committed) fs.writeFileSync(path.join(shotDir, `demo-${name}-committed.webp`), committed);
+      }
+      const where = result.region ? `, changed region x${result.region.x} y${result.region.y} ` +
+        `${result.region.w}x${result.region.h}` : '';
       console.error(`FAIL  docs/assets/demo-${name}.webp does not match the page - regenerate it with: ` +
         `node test/ui/site-screenshots.js ${base}` +
         (result.resized ? ' (the picture changed size)' :
-          ` (${result.changed} pixels differ, maximum channel difference ${result.max})`));
+          ` (${result.changed} pixels differ, maximum channel difference ${result.max}${where})`));
     }
     if (check) {
       assert.equal(stale, 0, `${stale} committed picture(s) no longer match the page they show`);

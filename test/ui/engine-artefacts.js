@@ -90,11 +90,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.evaluate(() => { document.querySelector('#composer').value = ''; });
   await page.evaluate(() => { document.querySelector('#composer').dispatchEvent(new Event('input', { bubbles: true })); });
 
+  const copyRoundTrip = async (selector) => {
+    await page.evaluate(() => {
+      window.__copied = null;
+      if (!window.__copyWatched) {
+        document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }, true);
+        window.__copyWatched = true;
+      }
+    });
+    const picked = await dragAcross(selector, 160, true);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('KeyC');
+    await page.keyboard.up('Control');
+    const carried = await page.evaluate(() => window.__copied);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    return { picked, carried };
+  };
+
   // --- the chrome is not a document -----------------------------------------
   const chromeSelect = await page.evaluate((selectors) => selectors.map((sel) => {
     const el = document.querySelector(sel);
     return [sel, el ? getComputedStyle(el).userSelect : 'missing'];
-  }), ['#chat-title', '#chat-sub', '#list-title-text', '.sidebar', '#chat-list-pane', '.chat-head', '.titlebar',
+  }), ['#chat-title', '#chat-sub', '#list-title-text', '.sidebar', '.list-head', '.chatlist', '.chat-head', '.titlebar',
     '.row .row-name', '.row .row-preview']);
   const selectable = chromeSelect.filter(([, value]) => value !== 'none');
   check('no chrome surface is selectable', selectable.length === 0, JSON.stringify(selectable));
@@ -115,10 +132,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('the release notes are selectable', named.notes !== 'none' && named.notes !== 'missing', JSON.stringify(named));
   check('and so is a story\'s caption', named.story !== 'none' && named.story !== 'missing', JSON.stringify(named));
 
+  // The banner that says why the list is empty is a message, not a label, and it
+  // lives in the same pane as the heading and the rows. It was unselectable when
+  // the pane was named as a whole; it is content, so it stays selectable, and the
+  // drag proves it rather than the style alone.
+  const banner = await page.evaluate(() => {
+    const strip = document.querySelector('#list-banner');
+    const text = document.querySelector('#list-banner-text');
+    if (!strip || !text) return null;
+    text.textContent = 'The chat list could not be loaded: a banner is a message a person may need to copy and send.';
+    strip.hidden = false;
+    return { text: text.textContent, select: getComputedStyle(text).userSelect };
+  });
+  const bannerTrip = await copyRoundTrip('#list-banner-text');
+  check('the list banner is selectable and can be copied',
+    Boolean(banner) && banner.select !== 'none' && bannerTrip.picked.length > 0 &&
+      bannerTrip.carried.trim() === bannerTrip.picked.trim() && banner.text.includes(bannerTrip.carried.trim()),
+    JSON.stringify({ banner, ...bannerTrip }));
+  await page.evaluate(() => { const strip = document.querySelector('#list-banner'); if (strip) strip.hidden = true; });
+
   const walk = await page.evaluate(() => {
     // The chrome, by the selectors the stylesheet names. Everything outside it
     // that carries text of its own has to stay selectable.
-    const chrome = '.titlebar, .sidebar, #chat-list-pane, .chat-head';
+    const chrome = '.titlebar, .sidebar, .list-head, .chatlist, .chat-head';
     const offenders = [];
     let counted = 0;
     for (const el of document.querySelectorAll('body *')) {
@@ -239,6 +275,41 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('and the next key brings the ring back', afterKey.marked === false && afterKey.style === 'solid' && afterKey.width === '2px',
     JSON.stringify(afterKey));
 
+  // --- a stale pointer modality --------------------------------------------
+  // A press that does not take focus used to leave the history marked as
+  // pointer-focused, and the Tab that later brought focus in fired on another
+  // element, so nothing cleared it and the ring never drew - a keyboard reader
+  // with no idea where they were, which is the defect this whole change is for.
+  // The press here is synthetic because in Chrome a real press inside the
+  // history always takes focus, which is what hid the state; the sequence is the
+  // one reported: pointer, then the header, then the keyboard.
+  await page.evaluate(() => {
+    document.querySelector('#composer').focus();
+    const box = document.querySelector('#messages');
+    box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+  });
+  await page.click('#btn-chat-actions');
+  await sleep(200);
+  await page.keyboard.press('Escape');
+  await sleep(150);
+  const staleBefore = await page.evaluate(() => ({
+    marked: document.querySelector('#messages').hasAttribute('data-pointer-focus'),
+    active: document.activeElement.id || document.activeElement.className || document.activeElement.tagName,
+  }));
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab');
+    if (await page.evaluate(() => document.activeElement && document.activeElement.id === 'messages')) break;
+  }
+  await sleep(150);
+  const staleAfter = await page.evaluate(() => {
+    const el = document.querySelector('#messages');
+    return { focused: document.activeElement === el, marked: el.hasAttribute('data-pointer-focus'),
+      style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth };
+  });
+  check('a keyboard entry after a press still draws the ring',
+    staleAfter.focused && staleAfter.marked === false && staleAfter.style === 'solid' && staleAfter.width === '2px',
+    JSON.stringify({ staleBefore, staleAfter }));
+
   // --- the end of the history is the end -----------------------------------
   const scroll = await page.evaluate(() => {
     const el = document.querySelector('#messages');
@@ -300,23 +371,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // are the pair the allowlist broke - the release notes and a story's caption -
   // so each goes through the same pointer-and-Ctrl+C round trip as a message
   // body, and the copy event is read rather than trusted.
-  const copyRoundTrip = async (selector) => {
-    await page.evaluate(() => {
-      window.__copied = null;
-      if (!window.__copyWatched) {
-        document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }, true);
-        window.__copyWatched = true;
-      }
-    });
-    const picked = await dragAcross(selector, 160, true);
-    await page.keyboard.down('Control');
-    await page.keyboard.press('KeyC');
-    await page.keyboard.up('Control');
-    const carried = await page.evaluate(() => window.__copied);
-    await page.evaluate(() => getSelection().removeAllRanges());
-    return { picked, carried };
-  };
-
   const notes = await page.evaluate(() => {
     const dialog = document.querySelector('#update-details');
     const box = document.querySelector('#update-details-notes');

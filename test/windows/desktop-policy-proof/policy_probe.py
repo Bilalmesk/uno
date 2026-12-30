@@ -92,8 +92,13 @@ def selection_in_shipped_engine(app,results):
       const notesDialog=document.querySelector('#update-details');
       const caption=document.querySelector('#story-viewer-caption-text');
       const storyDialog=document.querySelector('#story-viewer');
-      if(!notes||!notesDialog||!caption||!storyDialog) return null;
+      const control=document.querySelector('#chat-title');
+      if(!notes||!notesDialog||!caption||!storyDialog||!control) return null;
       const state=(el)=>getComputedStyle(el).userSelect;
+      // A positive control: the conversation title is chrome and the rule names
+      // it, so it must read none. Without it the probe could not tell an engine
+      // that honours the rule from one that reports the same value everywhere.
+      const controlValue=state(control);
       const closed=state(notes);
       const storyClosed=state(caption);
       if(!notesDialog.open) notesDialog.showModal();
@@ -102,13 +107,19 @@ def selection_in_shipped_engine(app,results):
       if(!storyDialog.open) storyDialog.showModal();
       const storyOpen=state(caption);
       if(storyDialog.open) storyDialog.close();
-      return {closed,open,storyClosed,storyOpen};
+      return {control:controlValue,closed,open,storyClosed,storyOpen};
     })()""")
     require(read is not None,"the release notes or the story caption is missing from the page")
+    results["chrome_control"]=read.get("control")
     results["notes_closed"]=read.get("closed")
     results["notes_open"]=read.get("open")
     results["caption_closed"]=read.get("storyClosed")
     results["caption_open"]=read.get("storyOpen")
+    # The control first: a probe that reads none everywhere proves nothing about
+    # the two surfaces, so the job fails before it reports on them.
+    print("W07 ChromeControlNone "+str(int(read.get("control")=="none")),flush=True)
+    require(read.get("control")=="none",
+            "the chrome control reads "+str(read.get("control"))+", so this probe cannot tell selectable from unselectable here")
     for name,key in (("ReleaseNotes","notes_open"),("StoryCaption","caption_open")):
         print("W07 "+name+"Selectable "+str(int(read.get(key)!="none")),flush=True)
     require(read.get("open")!="none","the release notes are unselectable in WebView2 with their dialog open")

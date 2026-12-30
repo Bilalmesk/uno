@@ -83,10 +83,15 @@
    be copied and every test still passed. Naming the chrome instead means a
    surface added tomorrow is selectable without anyone remembering it, and
    forgetting one here leaves a label that can be dragged over - visible and
-   harmless - rather than text nobody can copy. */
+   harmless - rather than text nobody can copy.
+
+   The list pane is named by its two chrome parts rather than as a whole: the
+   banner that says why the list is empty is a message, not a label, and it sits
+   in the same pane as the heading and the rows. */
 .titlebar,
 .sidebar,
-#chat-list-pane,
+.list-head,
+.chatlist,
 .chat-head { user-select: none; }
 ::selection { background: var(--selection-bg); }
 /* A picture is content, not a file to hand to the desktop: dragging one used to

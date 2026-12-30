@@ -5937,11 +5937,15 @@ function bindMessageActionPlacement(history) {
 // clears it, so the ring belongs to the keyboard and to nothing else.
 function bindHistoryFocusMark() {
   const history = $('#messages');
+  // The last input decides, wherever it happened. Scoped to the history this
+  // went stale: a press that did not take focus left the mark set, and the Tab
+  // that later brought focus in fired on another element, so nothing cleared it
+  // and a keyboard reader got no ring. Document-wide there is no sequence that
+  // leaves the app believing a keyboard is a pointer.
   const pointer = () => { history.dataset.pointerFocus = ''; };
   const keyboard = () => { delete history.dataset.pointerFocus; };
-  history.addEventListener('pointerdown', pointer, true);
-  history.addEventListener('keydown', keyboard, true);
-  history.addEventListener('blur', keyboard);
+  document.addEventListener('pointerdown', pointer, true);
+  document.addEventListener('keydown', keyboard, true);
 }
 
 function bindMessageMenu() {

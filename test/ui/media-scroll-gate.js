@@ -207,6 +207,50 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       blurIds.join(',') + ' - asked ' + heldBeforeBlur + ' while held, ' + afterBlur + ' after the synthetic blur');
     await page.mouse.up();
 
+    // ---- 6. an account change must not relabel a retained card -------------
+    // The account is changed by editing the page's own signed-in state rather
+    // than by a real switch: a full switch would rebuild the list, and the case
+    // is about a card that survives the change. The mutation reaches the same
+    // code the switch reaches - signedInAccount() - so the rule under test is
+    // the real one even though the switch is not.
+    await open();
+    await page.evaluate(() => { document.getElementById('messages').scrollTop = 0; });
+    await sleep(600);
+    const retainedId = await appendPhoto();
+    const retainedMark = mark();
+    await page.evaluate(() => { state.status.self.id = 999000111; });
+    await page.evaluate((id) => {
+      const row = document.querySelector('.msg[data-id="' + id + '"]');
+      const list = document.getElementById('messages');
+      list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 200;
+    }, retainedId);
+    await sleep(1600);
+    const retainedAsked = askedFor(retainedMark, [retainedId]);
+    check('an account change does not relabel a card the old account rendered',
+      retainedId && retainedAsked === 0,
+      'row ' + retainedId + ' asked ' + retainedAsked + ' after the account changed');
+
+    // ---- 7. a card admitted with no owner is not picked up by a later one ---
+    // The admission has to happen while nothing is allowed to start, and the
+    // ready account has to arrive before the drain runs, or the card is simply
+    // dropped and the case never reaches the state it is about. A held press is
+    // what holds the drain open here.
+    await open();
+    const point4 = await centre();
+    await page.mouse.move(point4.x, point4.y);
+    await page.evaluate(() => { state.status.state = 'need_phone'; });
+    await page.mouse.down();
+    const nullMark = mark();
+    const nullId = await appendPhoto();
+    await sleep(400);
+    await page.evaluate(() => { state.status.state = 'ready'; state.status.self.id = 999000222; });
+    await page.mouse.up();
+    await sleep(2000);
+    const nullAsked = askedFor(nullMark, [nullId]);
+    check('a card admitted with no owner is not picked up by a later account',
+      nullId && nullAsked === 0,
+      'row ' + nullId + ' asked ' + nullAsked + ' after a ready account arrived');
+
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
   } finally {

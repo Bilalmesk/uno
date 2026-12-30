@@ -11,14 +11,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "428478b62a5c67339ffe49e698f9b4ef551f1d30"
-          git diff --exit-code HEAD^ HEAD -- web/static/app.js
+          git merge-base --is-ancestor 428478b62a5c67339ffe49e698f9b4ef551f1d30 HEAD
+          git diff --exit-code 428478b62a5c67339ffe49e698f9b4ef551f1d30 HEAD -- web/static/app.js
           npm ci --prefix test/ui --no-audit --no-fund
+          if node test/ui/dot33-row-repaint-owner-proof.js > /tmp/row-repaint-before.log 2>&1; then
+            echo 'unexpected baseline green'; exit 1
+          fi
+          cat /tmp/row-repaint-before.log
+          grep -Fq 'Summary: 8/18 pass' /tmp/row-repaint-before.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('web/static/app.js')
+          text=p.read_text()
+          start=text.index('function captureRowFocus(box) {')
+          end=text.index('function setInlineButtonWaiting',start)
+          # Keep unused fixture stamp globals temporarily so the old harness
+          # can still stage its unstamped negative case. Product owner removes
+          # those separately; the tested behavior depends only on these functions.
+          replacement='''function captureRowFocus(box) {
+            const active = document.activeElement;
+            if (!signedInAccount() || !chatMenuScope() || !state.active || messagesPaintedOwner !== messagesPaintKey()) return null;
+            return active && active.matches('.msg') && box.contains(active) ? { id: active.dataset.id, owner: messagesPaintedOwner } : null;
+          }
+
+          function restoreRowFocus(box, target) {
+            if (!target || !signedInAccount() || target.owner !== messagesPaintKey() || target.owner !== messagesPaintedOwner || document.activeElement !== document.body) return false;
+            const id = target.id;
+            const row = $(`.msg[data-id="${CSS.escape(id)}"]`, box);
+            if (!row) return false;
+            row.tabIndex = -1;
+            row.focus({ preventScroll: true });
+            return true;
+          }
+
+          '''
+          p.write_text(text[:start]+replacement+text[end:])
+          PY
+          git diff --stat
           node test/ui/dot33-row-repaint-owner-proof.js
+          node test/ui/message-actions-keyboard.js
+          git restore -- web/static/app.js
+          git diff --exit-code HEAD -- web/static/app.js

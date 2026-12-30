@@ -650,6 +650,12 @@ const puppeteer = require('puppeteer-core');
           last.reject({ status: 429, retryAfter: 90 });
           await old;
           const afterSwitch = deadline();
+          // The account reset closes the palette - it closes every overlay - so
+          // the reader opens it again before searching. Without this the fresh
+          // query is refused by the palette check in the snapshot predicate, and
+          // the case measures a closed palette rather than a search.
+          openSearch();
+          setSearchScope(scope);
           const before = pending.length;
           const fresh = request('current account');
           pending.at(-1).resolve({ hits: [], results: [] });

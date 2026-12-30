@@ -10,6 +10,10 @@
 
 *The interface preview uses fictional sample conversations and demo contacts: Bilal Meskine, Karim El Yaagoubi, Hamza Amrani, and Youssef Bouziani. The [website walkthrough](https://bilalmesk.github.io/uno/#walkthrough) also shows the Vault and Arabic layout. The illustrated profile pictures are only part of the demo.*
 
+![A chat profile in Uno for a Telegram user, with Voice call and Video call buttons](docs/assets/demo-profile.webp)
+
+*Profiles carry the two call buttons for a person, and the chat header carries the same two beside search. Both are drawn only when the account can place calls, so a picture of an account that cannot would show neither.*
+
 ## Start here
 
 The [latest release](https://github.com/Bilalmesk/uno/releases/latest) is the installable build. This README follows the source on `main`, so some features described below may arrive in a later installer.

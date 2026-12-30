@@ -1,0 +1,87 @@
+name: Dot33 seek provider controls on two browser builds
+on:
+  push:
+    branches: [dot33/proof-video-seek-provider-control-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "1ab1132f83fcf9181205ea28e92ef05ee1b93167"
+          test "$(git rev-parse HEAD^^)" = "ecf03abecc67f714c2fa4b7a4fa89af6af9e5aad"
+          test "$(git rev-parse HEAD:test/ui/video-player.js)" = "44da2bfb00a0278c28dd85aeaaa5d6a654c1a9a7"
+          git diff --exit-code HEAD^ HEAD -- test/ui web/static
+          cat /etc/os-release
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          # Historical binary is for the isolated fictional localhost fixture only,
+          # not user browsing or a proposed product browser downgrade.
+          dir="$RUNNER_TEMP/chrome149"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 https://googlechromelabs.github.io/chrome-for-testing/149.0.7827.0.json > "$dir/version.json"
+          url="$(python3 - "$dir/version.json" <<'PY'
+          import json,sys
+          j=json.load(open(sys.argv[1]))
+          assert j['version']=='149.0.7827.0'
+          url=next(x['url'] for x in j['downloads']['chrome'] if x['platform']=='linux64')
+          assert url=='https://storage.googleapis.com/chrome-for-testing-public/149.0.7827.0/linux64/chrome-linux64.zip'
+          print(url)
+          PY
+          )"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 "$url" -o "$dir/chrome.zip"
+          echo "3193c4ae860280e548bcb7200647cc9456b10fa72da5592aec59c55135bff966  $dir/chrome.zip" | sha256sum -c -
+          unzip -q "$dir/chrome.zip" -d "$dir"
+          chrome="$dir/chrome-linux64/chrome"
+          "$chrome" --version | tee /tmp/chrome149-version
+          grep -F '149.0.7827.0' /tmp/chrome149-version
+          python3 test/ui/stub.py 8907 >/tmp/video149-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore web/static/app.js web/static/index.html' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8907/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8907/test/version
+          for mode in pinned current; do
+            if [ "$mode" = pinned ]; then binary="$chrome"; else binary="$(command -v google-chrome)"; fi
+            "$binary" --version
+            git restore web/static/app.js web/static/index.html
+            set +e
+            CHROME_PATH="$binary" UNO_FOCUSED_VIDEO_ONLY=1 timeout 150 node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1 >"/tmp/$mode-candidate.log" 2>&1
+            rc=$?
+            set -e
+            echo "$mode CANDIDATE exit=$rc"
+            cat "/tmp/$mode-candidate.log"
+            test "$rc" -eq 0
+            grep -F 'ok en Chromium slider exposes correct provider value' "/tmp/$mode-candidate.log"
+            grep -F 'ok ar Chromium slider exposes correct provider value' "/tmp/$mode-candidate.log"
+            if [ "$mode" = pinned ]; then
+              grep -F '"provider":"localized-value-text"' "/tmp/$mode-candidate.log"
+            fi
+            test "$(grep -c '^FAIL ' "/tmp/$mode-candidate.log" || true)" -eq 0
+            git show "ee9381a4530f414938f0f9f29b385df77dc0ea76:web/static/app.js" > web/static/app.js
+            git show "ee9381a4530f414938f0f9f29b385df77dc0ea76:web/static/index.html" > web/static/index.html
+            set +e
+            CHROME_PATH="$binary" UNO_FOCUSED_VIDEO_ONLY=1 timeout 150 node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1 >"/tmp/$mode-baseline.log" 2>&1
+            rc=$?
+            set -e
+            echo "$mode MAIN_WITH_NEW_TEST exit=$rc"
+            cat "/tmp/$mode-baseline.log"
+            test "$rc" -eq 1
+            grep -F 'FAIL en Chromium slider exposes correct provider value' "/tmp/$mode-baseline.log"
+            grep -F 'FAIL ar Chromium slider exposes correct provider value' "/tmp/$mode-baseline.log"
+            grep -F 'accessible full video seek value' "/tmp/$mode-baseline.log"
+            git restore web/static/app.js web/static/index.html
+          done
+          git diff --exit-code

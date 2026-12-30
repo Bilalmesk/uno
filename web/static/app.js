@@ -12729,47 +12729,21 @@ function restoreInlineFocus(box, target) {
 // The id alone is not enough to find it. Message ids are per chat, so id 708
 // exists in every chat and in every load of the same chat, and a rebuild after
 // an account switch, a reload or a chat change would put the keyboard back on a
-// row the reader was never in. What has to match is the list, and the list has
-// to be recorded when the row takes focus: by the time the render runs,
-// state.active, state.chatLoad and the account are already the new list's, so a
-// key read there agrees with itself and restores across the very change it is
-// supposed to refuse.
-let rowFocusStamp = null;
-// The list the rows currently on screen were drawn from. A row that took focus
-// without passing through focusin has no stamp of its own, and the honest
-// answer for it is the list it was painted in rather than the list that is
-// current now - those differ exactly when a change is in flight, which is the
-// case the stamp exists for.
-let rowFocusPaintedList = '';
-
-function rowFocusListKey() {
-  const self = state.status && state.status.self;
-  return [state.active || '', state.chatLoad || 0, self ? self.id : ''].join('|');
-}
-
-// Capture phase: the row records the list it was in while that list is still
-// the current one. Tab, click and the arrow walk all land here.
-document.addEventListener('focusin', (event) => {
-  const row = event.target && event.target.closest ? event.target.closest('#messages .msg') : null;
-  if (row) rowFocusStamp = { id: row.dataset.id, list: rowFocusListKey() };
-}, true);
-
+// row the reader was never in. What has to match is the painted list: the id is
+// only used when the list the rows were painted for is still the list that is
+// current, and the identity is taken from that painted list rather than read at
+// the moment of capture - a capture during a change would record the new list
+// for a row that belongs to the old one.
 function captureRowFocus(box) {
   const active = document.activeElement;
-  if (!(active && active.matches('.msg') && box.contains(active))) return null;
-  if (rowFocusStamp && rowFocusStamp.id === active.dataset.id) return rowFocusStamp;
-  // A row that took focus without passing through focusin is attributed to the
-  // list it was painted in, not to the one that is current now: a change in
-  // flight makes those different, and taking the current one would restore
-  // across the very change this refuses. With no paint recorded yet there is
-  // nothing to attribute it to, and the current list is all there is.
-  return { id: active.dataset.id, list: rowFocusPaintedList || rowFocusListKey() };
+  if (!signedInAccount() || !chatMenuScope() || !state.active || messagesPaintedOwner !== messagesPaintKey()) return null;
+  return active && active.matches('.msg') && box.contains(active) ? { id: active.dataset.id, owner: messagesPaintedOwner } : null;
 }
 
-function restoreRowFocus(box, captured) {
-  if (!captured || document.activeElement !== document.body) return false;
-  if (captured.list !== rowFocusListKey()) return false;
-  const row = $(`.msg[data-id="${CSS.escape(captured.id)}"]`, box);
+function restoreRowFocus(box, target) {
+  if (!target || !signedInAccount() || target.owner !== messagesPaintKey() || target.owner !== messagesPaintedOwner || document.activeElement !== document.body) return false;
+  const id = target.id;
+  const row = $(`.msg[data-id="${CSS.escape(id)}"]`, box);
   if (!row) return false;
   row.tabIndex = -1;
   row.focus({ preventScroll: true });
@@ -13233,7 +13207,6 @@ function renderMessages(forceFrom) {
   }
   messagesPaintPending = false;
   messagesPaintedOwner = messagesPaintKey();
-  rowFocusPaintedList = rowFocusListKey();
   clearMessagesPaintWait();
   if (state.selectMode) {
     // Prune messages that disappeared in a refresh/deletion. Restoring focus

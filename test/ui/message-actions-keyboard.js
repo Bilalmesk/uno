@@ -734,21 +734,41 @@ const actionState = (page, id) => page.evaluate((msgId) => {
     });
     await sleep(200);
 
-    // A row with no recorded list. The stamp is set on focusin, so a row that
-    // took focus some other way - focus the browser restored, focus set before
-    // the listener existed - has none. The honest answer for it is the list it
-    // was painted in, not the list that is current now: taking the current one
-    // would restore across exactly the change this refuses. The state is staged
-    // by clearing the recorded stamp rather than by disabling the listener,
-    // because disabling the listener would test the harness instead of the page.
+    // A focus that arrives in the middle of a change. The row is focused after
+    // the account, the chat or the load has moved but before the list has been
+    // painted for it, so there is no painted identity to attribute the row to.
+    // The guard refuses to capture at all in that state, which is the answer:
+    // the fact needed is who the row belongs to, and mid-change it is not yet
+    // true. Every one of these carried focus across before the guard.
+    const lateFocus = async (name, change, undo) => {
+      await focusRow('708');
+      // The row has to lose focus first, or focusing it again fires no focusin
+      // and the case stages nothing: a late focus is a NEW focus, arriving
+      // after the change and before the paint.
+      await page.evaluate(() => document.activeElement.blur());
+      await page.evaluate(change);
+      await focusRow('708');
+      await rerender();
+      const after = await focusedId();
+      check(name, !/^\d+$/.test(after), 'focused now: ' + after);
+      await page.evaluate(undo);
+      await rerender();
+    };
+    await lateFocus('SYNTHETIC a focus that arrives after an account change does not carry over',
+      () => { state.status.self.id = 999000555; }, () => { state.status.self.id = 5012345678; });
+    await lateFocus('SYNTHETIC a focus that arrives after a load change does not carry over',
+      () => { state.chatLoad = (state.chatLoad || 0) + 1; }, () => { state.chatLoad = Math.max(0, (state.chatLoad || 1) - 1); });
+    await lateFocus('SYNTHETIC a focus that arrives after the chat changes does not carry over',
+      () => { window.__peer = state.active; state.active = 'user:2'; }, () => { state.active = window.__peer; delete window.__peer; });
+
+    // Not ready: a stale self.id is still in state while the session is not.
     await focusRow('708');
-    await page.evaluate(() => { window.__savedStamp = rowFocusStamp; rowFocusStamp = null; });
-    await page.evaluate(() => { state.status.self.id = 999000444; });
+    await page.evaluate(() => { window.__readyState = state.status.state; state.status.state = 'need_phone'; });
     await rerender();
-    const afterUnstamped = await focusedId();
-    check('SYNTHETIC a row with no recorded list is not restored across a change',
-      !/^\d+$/.test(afterUnstamped), 'focused now: ' + afterUnstamped);
-    await page.evaluate(() => { state.status.self.id = 5012345678; rowFocusStamp = window.__savedStamp; delete window.__savedStamp; });
+    const afterNotReady = await focusedId();
+    check('SYNTHETIC a session that is not ready does not carry the focus over',
+      !/^\d+$/.test(afterNotReady), 'focused now: ' + afterNotReady);
+    await page.evaluate(() => { state.status.state = window.__readyState; delete window.__readyState; });
     await rerender();
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));

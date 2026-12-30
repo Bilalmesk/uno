@@ -19672,11 +19672,9 @@ async function renderEffectList() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
-  // Recorded before it is applied, so the replay carries the same fact the page
-  // acted on rather than a later guess at it.
-  if (resyncJournal && resyncJournal.peer === state.active && RESYNC_JOURNAL_NAMES.has(name)) {
-    resyncJournal.entries.push({ name, payload });
-  }
+  // Recorded before it is applied, reduced to the window's part of it, so the
+  // replay carries the same fact the page acted on rather than a later guess.
+  resyncJournalRecord(name, payload);
   switch (name) {
     case 'outgoing_call':
       callPhase(payload);
@@ -20099,10 +20097,54 @@ const resyncState = { suspect: false, downSince: 0, running: false, cooldownUnti
 // read left is overwritten by a reply that predates it: a row the reader watched
 // disappear comes back. The journal is replayed after the merge, which makes the
 // newer fact win - the same shape fetchDialogSnapshot already uses for the list.
-// Only events that can change the open window are recorded; anything else is
-// applied as it arrives and does not need replaying.
-const RESYNC_JOURNAL_NAMES = new Set(['message', 'message_gone', 'delete', 'message_views']);
+//
+// It records the FACT reduced to its effect on the open window, and only when the
+// fact belongs to that window. Replaying the event through handleEvent would run
+// everything else it does a second time - a notification, a latency sample, the
+// unread work - for a message the reader has already been told about, which is a
+// side effect rather than a wrong pixel: a count that goes up twice.
 let resyncJournal = null;
+
+function resyncJournalRecord(name, payload) {
+  if (!resyncJournal) return;
+  const peer = resyncJournal.peer;
+  if (name === 'message' || name === 'service_updated') {
+    const msg = payload?.message;
+    if (!msg || msg.peer_key !== peer) return;
+    resyncJournal.entries.push({ kind: 'upsert', msg, edited: payload.edited === true || name === 'service_updated' });
+    return;
+  }
+  if (name === 'message_gone') {
+    if (!payload || payload.peer_key !== peer) return;
+    resyncJournal.entries.push({ kind: 'remove', ids: [payload.msg_id] });
+    return;
+  }
+  if (name === 'delete') {
+    // A timed service is not a row in this window, and a delete without a peer
+    // is about the common ID sequence, which is not this journal's business.
+    if (payload?.service_only || !payload?.peer_key || payload.peer_key !== peer) return;
+    const ids = (payload.ids || []).filter((id) => Number.isSafeInteger(id) && id > 0);
+    if (!ids.length) return;
+    resyncJournal.entries.push({ kind: 'remove', ids, kept: payload.kept === true });
+  }
+}
+
+// The window's part of what was recorded, and nothing else.
+function resyncJournalReplay(entries) {
+  let changed = false;
+  for (const entry of entries) {
+    if (entry.kind === 'upsert') { appendMessage(entry.msg, entry.edited); changed = true; continue; }
+    if (entry.kind === 'remove') {
+      if (entry.kept) {
+        for (const m of state.messages) if (entry.ids.includes(m.msg_id)) m.deleted = true;
+      } else {
+        state.messages = state.messages.filter((m) => !entry.ids.includes(m.msg_id));
+      }
+      changed = true;
+    }
+  }
+  if (changed) paintMessagesNow();
+}
 
 function syncSyncDot() {
   const dot = $('#sync-dot');
@@ -20387,7 +20429,7 @@ async function resyncOpenWindow(topicAtStart = null) {
   state.messages = next;
   // The reply is the older fact for everything in the journal: replay what
   // arrived while it was in flight so the newer fact wins.
-  for (const entry of journal.entries) handleEvent(entry.name, entry.payload);
+  resyncJournalReplay(journal.entries);
   const indexOf = (id, fallback) => {
     const at = next.findIndex((m) => m.msg_id === id);
     return at < 0 ? fallback : at;

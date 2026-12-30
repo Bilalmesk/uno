@@ -167,6 +167,54 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       detail: 'the stand-in is gone from the page state',
     });
 
+    // 5. A message for ANOTHER chat, delivered while this window's reply is held.
+    //    The journal must not replay it: replaying through the whole event path
+    //    would run that chat's notification and latency work a second time, which
+    //    the reader sees as a count that went up for a message they were already
+    //    told about. The measure is that one delivery produces exactly one sample
+    //    and one notification, held or not.
+    const counters = () => page.evaluate(() => ({
+      notifs: state.notifications.length,
+      samples: (Array.isArray(window.__unoLatency) ? window.__unoLatency : []).length,
+    }));
+    const otherChatMessage = (id, text) => ({ name: 'message', payload: { peer_key: 'chat:3', lag_ms: 12,
+      received_at: Date.now(), message: { peer_key: 'chat:3', msg_id: id, text, sender_key: 'user:2',
+        ts: Math.floor(Date.now() / 1000), edit_ts: 0, media_kind: '', media_json: '', out: false,
+        reply_to: 0, reactions: '' } } });
+
+    // One delivery, no gap: this is what "exactly once" looks like on this page.
+    const base = await counters();
+    await post('/test/publish', otherChatMessage(9301, 'a message in another chat'));
+    await waitFor(async () => (await counters()).samples === base.samples + 1, 5000);
+    await sleep(400);
+    const once = await counters();
+    const oneDelivery = once.samples === base.samples + 1 && once.notifs === base.notifs + 1;
+
+    // The same delivery, but while this window's reply is held open.
+    const gen0 = await generation();
+    await post('/test/stream-kill');
+    await waitFor(async () => (await generation()) > gen0, 5000);
+    await post('/test/window-hold');
+    await post('/test/stream-restore');
+    let crossHeld = false;
+    for (let i = 0; i < 40 && !crossHeld; i++) {
+      crossHeld = (await heldWaiting()) > 0 && (await subscribers()) > 0 &&
+        await page.evaluate(() => resyncState.running === true);
+      if (!crossHeld) { await sleep(400); await post('/test/window-hold').catch(() => {}); }
+    }
+    await post('/test/publish', otherChatMessage(9302, 'another message in another chat'));
+    await waitFor(async () => (await counters()).samples === once.samples + 1, 5000);
+    await post('/test/window-release');
+    await waitFor(async () => (await heldWaiting()) === 0, 5000);
+    await sleep(1500);
+    const after = await counters();
+    const deliveredOnce = after.samples === once.samples + 1 && after.notifs === once.notifs + 1;
+    check('a message for another chat is delivered once, not replayed by the journal',
+      oneDelivery && crossHeld && deliveredOnce,
+      `one delivery moved samples by ${once.samples - base.samples} and notifications by ${once.notifs - base.notifs}; `
+      + `held, the same delivery moved samples by ${after.samples - once.samples} and notifications by ${after.notifs - once.notifs}`
+      + `, read held: ${crossHeld}`);
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

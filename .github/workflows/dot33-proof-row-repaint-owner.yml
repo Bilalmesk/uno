@@ -1,0 +1,24 @@
+name: Dot33 row repaint owner proof
+on:
+  push:
+    branches: [dot33/proof-row-repaint-owner-20261230b]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "428478b62a5c67339ffe49e698f9b4ef551f1d30"
+          git diff --exit-code HEAD^ HEAD -- web/static/app.js
+          npm ci --prefix test/ui --no-audit --no-fund
+          node test/ui/dot33-row-repaint-owner-proof.js

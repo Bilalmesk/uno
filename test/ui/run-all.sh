@@ -405,6 +405,13 @@ start_fixture 8920 app-media || exit 1
 run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
 stop_fixture
 
+# The gate's own promises, measured at the network: a picture starts when the
+# list settles, and not while the reader holds the list or reads a menu on its
+# row. Three of the four cases fail on a tree without the deferral.
+start_fixture 8933 app-media || exit 1
+run node test/ui/media-scroll-gate.js http://127.0.0.1:8933/
+stop_fixture
+
 # The pictures the site shows are part of the page: a capture that no longer
 # matches what the page draws is a red run naming the file, not something a
 # reader has to spot. This regenerates them in memory and compares.

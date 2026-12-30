@@ -102,9 +102,10 @@ run_harness() {
   # One file per attempt. Both attempts used to append to one file, so the last
   # line of a failing retry could be the first attempt's PASS - an annotation
   # naming the wrong case, or a PASS that displaced a real FAIL.
-  local out="$fixture_dir/harness.$$.1.log"
+  local first_out="$fixture_dir/harness.$$.1.log"
   local retry_out="$fixture_dir/harness.$$.2.log"
-  local code=0 reason=passed last_case=
+  local out=$first_out
+  local code=0 reason=passed last_case= case_label="last output"
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -147,8 +148,14 @@ run_harness() {
       # is the only statement about what it was doing.
       last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
     else
-      last_case=$(grep -aE '^(PASS|FAIL|ok)[[:space:]]' "$out" 2>/dev/null | tail -1)
-      [ -n "$last_case" ] || last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+      # The case that failed, not the last case that ran: a harness can print a
+      # failure and then print ok, and naming the ok line sends the reader to a
+      # case that passed. Only when no line says FAIL is the last output used,
+      # and then it is described as the last output rather than the failing case.
+      last_case=$(grep -aE '^FAIL[[:space:]]' "$out" 2>/dev/null | tail -1)
+      if [ -n "$last_case" ]; then case_label="failing case"; else
+        last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+      fi
     fi
     echo "last case started: ${last_case:-nothing was printed}"
     # A workflow command, not just a log line. GitHub turns ::error:: on stdout
@@ -159,13 +166,13 @@ run_harness() {
     local name=harness a
     for a in "$@"; do case "$a" in *.js) name=${a##*/} ;; esac; done
     printf '::error title=%s::%s\n' \
-      "$(escape_annotation_title "harness $name last output")" \
+      "$(escape_annotation_title "harness $name $case_label")" \
       "$(escape_annotation_data "${last_case:-nothing was printed}")"
     echo "----- last lines from $* -----"
     tail -15 "$out" 2>/dev/null
     echo "----- end of $* -----"
   fi
-  rm -f "$out" "$retry_out"
+  rm -f "$first_out" "$retry_out"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.

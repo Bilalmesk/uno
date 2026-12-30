@@ -67,7 +67,13 @@ const second = 'b'.repeat(32);
                 if (fixture.old === 'missing') return reply(404, {});
                 if (fixture.old === 'invalid') return reply(200, { status: { private: 'PRIVATE_SYNTHETIC' }, log: ['PRIVATE_SYNTHETIC'] });
                 const body = { ...report };
-                body.journal = fixture.journal || 'wal';
+                // The base report carries a journal so an ordinary capture has
+                // one. A case that removes it is simulating a core too old to
+                // send the field, so it has to leave the body as well: `|| 'wal'`
+                // put back the very field the case removed, and the page then
+                // described a device it had never measured.
+                if (fixture.journal === undefined) delete body.journal;
+                else body.journal = fixture.journal;
                 if (fixture.callMode === 'absent') delete body.calls;
                 if (fixture.callMode === 'none') body.calls = { connections: 0, turn_offered: 0, turn_usable: 0, reflector: 0, relay_available: false };
                 if (fixture.callMode === 'malformed') {

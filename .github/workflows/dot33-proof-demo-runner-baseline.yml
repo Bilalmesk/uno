@@ -1,0 +1,88 @@
+name: Dot33 demo runner baseline sensitivity
+on:
+  push:
+    branches: [dot33/proof-demo-runner-baseline-20261230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "57bd8d553814bf2b5422679f575fe41206ab4e05"
+          git diff --exit-code HEAD^ HEAD -- test/ui web/static docs/assets .github/workflows/build.yml
+          google-chrome --version
+          npm ci --prefix test/ui --no-audit --no-fund
+          python3 test/ui/stub.py 8665 app >/tmp/demo-runner-stub.log 2>&1 &
+          stub=$!
+          trap 'kill "$stub" 2>/dev/null || true; git restore test/ui/site-screenshots.js web/static/app.css' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8665/test/version; then break; fi
+            sleep .25
+          done
+          curl -fsS http://127.0.0.1:8665/test/version
+          sha256sum docs/assets/demo-{chat,profile,vault,arabic}.webp
+          for i in 1 2; do
+            echo "EXACT_RUNNER_BASELINE $i"
+            timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+          done
+          printf '\n#vault-channels-open { display: none !important; }\n' >> web/static/app.css
+          set +e
+          SHOT_DIR="$RUNNER_TEMP/demo-negative" timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/vault-negative.log 2>&1
+          rc=$?
+          set -e
+          echo "HIDDEN_CHANNEL_CONTROL exit=$rc"
+          cat /tmp/vault-negative.log
+          test "$rc" -eq 1
+          test "$(grep -c '^FAIL  docs/assets/demo-' /tmp/vault-negative.log)" -eq 1
+          grep -F 'FAIL  docs/assets/demo-vault.webp' /tmp/vault-negative.log
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path(__import__("os").environ['RUNNER_TEMP'])/"demo-negative"
+          for name in ("demo-vault-candidate.png","demo-vault-committed.png"):
+              assert (p/name).read_bytes()[:8]==b'\x89PNG\r\n\x1a\n', name
+          print("FAILED_CAPTURE_PNG actual signature 2/2")
+          PY
+          git restore web/static/app.css
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("test/ui/site-screenshots.js")
+          s=p.read_text()
+          old='const chatShot = await capture(english, 90);'
+          assert s.count(old)==1
+          s=s.replace(old,'''const headerControls = await english.evaluate(() => ['#btn-voice-call','#btn-video-call'].map(sel => {
+            const el=document.querySelector(sel), rect=el?.getBoundingClientRect(), css=el&&getComputedStyle(el);
+            return !!el && !el.hidden && !el.disabled && rect.width>0 && rect.height>0 && css.visibility==='visible' && css.display!=='none';
+          }));
+          assert.deepEqual(headerControls,[true,true],'both fixture header call controls must actually be visible and enabled');
+          console.log('HEADER_VISIBLE_CONTROLS 2/2');
+          '''+old)
+          p.write_text(s)
+          PY
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+          printf '\n#btn-video-call { display: none !important; }\n' >> web/static/app.css
+          set +e
+          timeout 90 node test/ui/site-screenshots.js --check http://127.0.0.1:8665/ >/tmp/header-negative.log 2>&1
+          rc=$?
+          set -e
+          echo "HIDDEN_HEADER_CONTROL exit=$rc"
+          cat /tmp/header-negative.log
+          test "$rc" -eq 1
+          grep -F 'both fixture header call controls must actually be visible and enabled' /tmp/header-negative.log
+          git restore test/ui/site-screenshots.js web/static/app.css
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot33-demo-negative-png
+          path: ${{ runner.temp }}/demo-negative
+          if-no-files-found: warn

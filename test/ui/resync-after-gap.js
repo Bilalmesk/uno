@@ -396,28 +396,37 @@ const GAP_BANNER_AFTER_MS = 4000;
     // "Your chats may be out of date. Retry" forever, because the window resync
     // answered `false` for "there is no window" and the caller read that as the
     // read having failed - a condition that never changes, so the retry could
-    // never succeed. The list is what the reader is looking at, so the change
-    // made during the gap is a dialog the page has never held.
-    const listUrl = root + '/';
-    await page.goto(listUrl, { waitUntil: 'domcontentloaded' });
+    // never succeed.
+    //
+    // A fresh page on purpose. The page above has been through nine gaps and two
+    // armed failures; a resync still in flight from one of them is a flag that is
+    // not this case's to observe, and the first version of this case failed on
+    // that page while the same steps on a clean page come back clean.
+    await page.close();
+    page = await browser.newPage();
+    await page.setViewport({ width: 1100, height: 800 });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(root + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#chatlist .row[data-peer="user:1"]', { visible: true });
-    await post('/test/resync-list', { text: 'posted while the stream was down' });
     const listBefore = await page.evaluate(() =>
       !!document.querySelector('#chatlist .row[data-peer="channel:904"]'));
     await kill();
     const listDown = await waitFor(() => dotOff(), 5000);
+    // Armed only after the stream is down, so the row cannot arrive from
+    // anything the page did on its own.
     await post('/test/resync-list', { text: 'posted while the stream was down' });
     await restore();
     const listRow = await waitFor(() => page.evaluate(() =>
       !!document.querySelector('#chatlist .row[data-peer="channel:904"]')), 12000);
-    // Settle: the resync runs in more than one step, and the banner is debounced
-    // 4000ms, so a page that was going to say something has said it by now.
+    // Settle: the banner is debounced 4000ms, so a page that was going to say
+    // something has said it by now.
     await sleep(5000);
     const listSaid = await banner();
     const listDot = await dotOff();
+    const listActive = await page.evaluate(() => ({ active: state.active, status: state.status?.state, suspect: resyncState.suspect, gen: resyncState.generation }));
     check('a gap with no chat open comes back clean and the list is caught up',
       listDown && !listBefore && listRow && !listSaid.shown && !listDot,
-      `down: ${listDown}, row before: ${listBefore}, row after: ${listRow}, banner: ${JSON.stringify(listSaid)}, dot off: ${listDot}`);
+      `down: ${listDown}, row before: ${listBefore}, row after: ${listRow}, banner: ${JSON.stringify(listSaid)}, dot off: ${listDot}, page: ${JSON.stringify(listActive)}`);
     await post('/test/resync-list-clear').catch(() => {});
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));

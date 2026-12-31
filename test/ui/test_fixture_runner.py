@@ -92,7 +92,7 @@ class FixtureRunnerTest(unittest.TestCase):
         # Mock runs spawn no browser. Never touch host swap or unrelated
         # Chrome processes during these launcher regressions.
         self.shim("sudo", "exit 0")
-        self.shim("pkill", "exit 1")
+        self.shim("pgrep", "exit 1")
         self.shim("npm", 'touch "$UNO_TEST_NPM"')
         self.shim("node", '''
 printf '%s\n' "$1" >> "$UNO_TEST_NODES"

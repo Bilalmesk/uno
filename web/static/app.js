@@ -5376,6 +5376,16 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
+// The actions that take content out of the app, which are the ones a protection
+// answer governs. A row the core has said is protected does not offer them at
+// all; a row it has not answered for offers them disabled, because an unanswered
+// ask withholds - failing open would make the control bypassable by pulling the
+// network, which is the case where it matters most.
+const exportActions = new Set(['copy_text', 'copy_image', 'save_media', 'shot']);
+function protectionWithholds(message) {
+  return message?.noforwards !== 'allowed' && message?.noforwards !== 'protected';
+}
+
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
 // deleted for anyone; it can be removed here, and that removal sticks, because
@@ -6079,7 +6089,15 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
     };
   }
   const actions = messageMenuActions(row, message);
-  menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
+  // Ask once per row, from the cache the next menu reads: the menu itself never
+  // waits. A row nobody has asked about opens with the export entries disabled
+  // rather than making the person wait for an answer.
+  if (message.noforwards !== 'allowed' && message.noforwards !== 'protected') void messageProtection(message);
+  const withheld = protectionWithholds(message);
+  menu.innerHTML = actions.map(a => {
+    const off = withheld && exportActions.has(a);
+    return `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}"${off ? ' disabled aria-disabled="true"' : ''}>${esc(t(messageMenuLabels[a]))}</button>`;
+  }).join('');
   menu.hidden = false;
   addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
@@ -23388,7 +23406,7 @@ async function saveViewerImage(target) {
   const verdict = await messageProtection(message);
   if (intent !== exportIntent || !viewerMenuCurrent(target)) return;
   if (verdict.state !== 'allowed') {
-    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    if (verdict.state === 'protected') toast(t('This message is protected and cannot be copied.'), true);
     return;
   }
   // The answer is written to the row and to the viewer's own snapshot of it,
@@ -23618,7 +23636,8 @@ async function surfaceMenuAction(action) {
     const intent = ++exportIntent;
     closeSurfaceMenu(true);
     if (target.kind === 'selection' && target.unresolved > 0) {
-      toast(t('Could not check whether this message may be copied.'), true);
+      // Rows the menu could not resolve are not checked, so nothing is copied
+      // and nothing is narrated.
       return;
     }
     if (rows.length) {
@@ -23627,13 +23646,18 @@ async function surfaceMenuAction(action) {
       // the window is checked again after it arrives: a copy must not write
       // into a chat, or an account, that replaced the one it asked about.
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
-      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      // Only a protected row has something to tell the person. An unanswered ask
+      // withholds without a sentence: the menu already shows the entry disabled.
+      if (!verdict.ok) {
+        if (verdict.protected) toast(t('One of these messages is protected and cannot be copied.'), true);
+        return;
+      }
     }
     if (row) {
       const verdict = await messageProtection(row);
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
       if (verdict.state !== 'allowed') {
-        toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+        if (verdict.state === 'protected') toast(t('This message is protected and cannot be copied.'), true);
         return;
       }
     }
@@ -23693,7 +23717,9 @@ async function surfaceMenuAction(action) {
 // so every native export would have been refused as unknown while the fixture
 // passed.
 async function messageProtection(message) {
-  const unknown = { state: 'unknown', reason: t('Could not check whether this message may be copied.') };
+  // A failed ask is the app's problem, not the person's: it goes to diagnostics
+  // and the row keeps the unknown state, which withholds without narrating why.
+  const unknown = { state: 'unknown' };
   try {
     const body = await api('/api/message-protection', {
       method: 'POST',
@@ -23706,8 +23732,9 @@ async function messageProtection(message) {
     // not have to ask again and cannot offer what the core has just refused.
     message.noforwards = state;
     reconcileMessageShot();
-    return { state, reason: (body && body.reason) || '' };
+    return { state };
   } catch (err) {
+    console.warn('uno: protection check failed', { peer: message.peer_key, msg_id: message.msg_id, error: String(err && err.message || err) });
     return unknown;
   }
 }
@@ -23740,11 +23767,11 @@ async function messageProtections(peer, messages) {
 // may not leave the app, none of it does: copying the allowed rows and dropping
 // the rest would leave someone believing they copied everything.
 async function selectionExportVerdict(peer, rows) {
-  if (!rows.length) return { ok: false, reason: t('Could not check whether this message may be copied.') };
+  if (!rows.length) return { ok: false };
   const states = await messageProtections(peer, rows);
   for (const row of rows) {
     if (states.get(row.msg_id) !== 'allowed') {
-      return { ok: false, reason: t('One of these messages is protected and cannot be copied.') };
+      return { ok: false, protected: states.get(row.msg_id) === 'protected' };
     }
   }
   return { ok: true };
@@ -23808,7 +23835,7 @@ async function exportWithPermission(message, action, row) {
     return;
   }
   if (verdict.state !== 'allowed') {
-    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    if (verdict.state === 'protected') toast(t('This message is protected and cannot be copied.'), true);
     return;
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
@@ -25875,7 +25902,12 @@ function bindApp() {
       const before = stamp();
       const verdict = await selectionExportVerdict(peer, chosen);
       if (intent !== exportIntent || !current() || stamp() !== before) return;
-      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      // Only a protected row has something to tell the person. An unanswered ask
+      // withholds without a sentence: the menu already shows the entry disabled.
+      if (!verdict.ok) {
+        if (verdict.protected) toast(t('One of these messages is protected and cannot be copied.'), true);
+        return;
+      }
       try {
         await navigator.clipboard.writeText(text);
         if (current()) { toast(t('Copied')); stopSelect(true); }

@@ -1053,7 +1053,12 @@ Object.assign(AR, {
 // Context menus for the chat header, photo viewer, and series episodes.
 Object.assign(AR, {
   'Scheduled messages': 'الرسائل المجدولة', 'Refresh': 'تحديث',
-  'Read only · Local time': 'للقراءة فقط · التوقيت المحلي',
+  'Local time': 'التوقيت المحلي',
+  'Schedule message': 'جدولة رسالة',
+  'New message': 'رسالة جديدة',
+  'Choose a different time. The clock changes at this hour.': 'اختر وقتًا آخر. تتغيّر الساعة في هذا الوقت.',
+  'Could not confirm scheduling. Refresh the queue before trying again.': 'تعذّر تأكيد الجدولة. حدّث القائمة قبل إعادة المحاولة.',
+  'Write a message first.': 'اكتب رسالة أولًا.',
   'Loading scheduled messages…': 'جارٍ تحميل الرسائل المجدولة…',
   'When online': 'عند الاتصال بالإنترنت', 'Processing video': 'جارٍ تجهيز الفيديو',
   'Repeats': 'متكررة',
@@ -7081,10 +7086,18 @@ function menuItemMarkup(attr, action, label, icon) {
 // Only a fresh, explicitly requested snapshot. Never decorate scheduled
 // previews with regular message actions: their IDs are a different namespace.
 let scheduledView = null;
+function resetScheduleForm() {
+  $('#schedule-new').open = false;
+  $('#schedule-form').reset();
+  for (const field of $('#schedule-form').elements) field.disabled = false;
+  $('#schedule-result').textContent = '';
+}
+
 function closeScheduled() {
   const view = scheduledView;
   if (!view) return;
   scheduledView = null;
+  resetScheduleForm();
   view.request?.abort();
   const box = $('#scheduled');
   if (box.open) box.close();
@@ -7099,12 +7112,99 @@ function scheduledCurrent(view) {
     chatHeaderMenuModel().actions.includes('scheduled');
 }
 
-function openScheduled(target) {
-  if (!chatHeaderMenuCurrent(target) || scheduledView) return;
+function canScheduleText() {
+  return !topicReadOnly() && !state.selectMode && !(channelJoinCurrent(channelJoin) && !channelJoin.joined);
+}
+
+function openScheduled(target, compose = false) {
+  if (!chatHeaderMenuCurrent(target) || scheduledView || !chatHeaderMenuModel().actions.includes('scheduled')) return;
   scheduledView = { target };
+  resetScheduleForm();
+  $('#schedule-new').hidden = !canScheduleText();
+  $('#schedule-new').open = compose && canScheduleText();
+  $('#schedule-silent').checked = state.silent === true;
+  $('#schedule-zone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone || t('Local time');
   $('#scheduled-peer').textContent = target.title;
   $('#scheduled').showModal();
+  if ($('#schedule-new').open) $('#schedule-text').focus();
   void refreshScheduled(scheduledView);
+}
+
+// A wall-clock value must identify exactly one instant. Reject both skipped
+// and repeated times, including half-hour transitions on older WebViews.
+function scheduleSeconds(input) {
+  const value = input.value;
+  let seconds;
+  try {
+    if (!value) throw new RangeError();
+    if (globalThis.Temporal?.ZonedDateTime) {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const time = Temporal.ZonedDateTime.from(value + '[' + zone + ']', { disambiguation: 'reject' });
+      seconds = Math.floor(time.epochMilliseconds / 1000);
+    } else {
+      const date = new Date(value);
+      const utc = Date.parse(value + 'Z');
+      const matches = new Set();
+      for (const delta of [-86400000, 0, 86400000]) {
+        const offset = new Date(date.getTime() + delta).getTimezoneOffset();
+        const instant = utc + offset * 60000;
+        if (new Date(instant).getTimezoneOffset() === offset) matches.add(instant);
+      }
+      if (matches.size !== 1) throw new RangeError();
+      seconds = Math.floor(date.getTime() / 1000);
+    }
+  } catch {
+    if (value) throw new Error(t('Choose a different time. The clock changes at this hour.'));
+  }
+  if (!Number.isInteger(seconds) || seconds < Math.floor(Date.now() / 1000) + 60 || seconds >= 0x7ffffffe) {
+    throw new Error(t('Choose a time at least one minute from now.'));
+  }
+  return seconds;
+}
+
+async function scheduleText(view) {
+  if (!scheduledCurrent(view) || view.sending || !canScheduleText() || !$('#schedule-new').open) return;
+  const { peer, account } = view.target;
+  const result = $('#schedule-result');
+  const text = $('#schedule-text').value.trim();
+  if (!text || messageTextUnits(text) > MESSAGE_UNIT_LIMIT) {
+    result.textContent = text ? t('Message is too long') : t('Write a message first.');
+    return $('#schedule-text').focus();
+  }
+  const date = $('#schedule-date');
+  let when;
+  try { when = scheduleSeconds(date); }
+  catch (error) {
+    result.textContent = error.message;
+    return date.focus();
+  }
+  if (sendWaitBlocks(peer)) return;
+  const silent = $('#schedule-silent').checked;
+  view.sending = true;
+  for (const field of $('#schedule-form').elements) field.disabled = true;
+  result.textContent = '';
+  try {
+    const data = await withTimeout(api('/api/schedule-text', {
+      method: 'POST', deadlineMs: 22000,
+      body: JSON.stringify({ peer, account, text, schedule_date: when, silent }),
+    }), 22500);
+    if (!scheduledCurrent(view)) return;
+    if (data?.scheduled !== true || data.peer !== peer || data.account !== account || data.schedule_date !== when) throw new Error();
+    resetScheduleForm();
+    $('#schedule-silent').checked = state.silent === true;
+    result.textContent = t('Scheduled for {chat}').replace('{chat}', () => view.target.title);
+    $('#schedule-new summary').focus();
+    if (view.request) view.refreshAfterSend = true;
+    else void refreshScheduled(view);
+  } catch {
+    if (scheduledCurrent(view)) result.textContent = t('Could not confirm scheduling. Refresh the queue before trying again.');
+  } finally {
+    view.sending = false;
+    if (view === scheduledView) {
+      for (const field of $('#schedule-form').elements) field.disabled = false;
+      if (!scheduledCurrent(view)) closeScheduled();
+    }
+  }
 }
 
 async function refreshScheduled(view) {
@@ -7153,12 +7253,20 @@ async function refreshScheduled(view) {
       view.request = null;
       button.removeAttribute('aria-disabled');
       if (!scheduledCurrent(view)) closeScheduled();
+      else if (view.refreshAfterSend) {
+        view.refreshAfterSend = false;
+        void refreshScheduled(view);
+      }
     }
   }
 }
 
 function bindScheduled() {
   const box = $('#scheduled');
+  $('#schedule-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (event.isTrusted) void scheduleText(scheduledView);
+  });
   box.addEventListener('close', () => { if (!box.open) closeScheduled(); });
   $('#scheduled-close').addEventListener('click', closeScheduled);
   $('#scheduled-refresh').addEventListener('click', event => {
@@ -13417,15 +13525,11 @@ async function doForward(view, toKey) {
   if ($('#forward-silent').checked) options.silent = true;
   if ($('#forward-later').checked) {
     const input = $('#forward-date');
-    const date = new Date(input.value);
-    const seconds = Math.floor(date.getTime() / 1000);
-    // Reject nonexistent local times during a daylight-saving jump.
-    if (!Number.isInteger(seconds) || seconds < Math.floor(Date.now() / 1000) + 60 ||
-        seconds > 2147483647 || date.getHours() !== Number(input.value.slice(11, 13))) {
+    try { options.schedule_date = scheduleSeconds(input); }
+    catch (error) {
       input.focus();
-      return toast(t('Choose a time at least one minute from now.'), true);
+      return toast(error.message, true);
     }
-    options.schedule_date = seconds;
   }
   const selected = new Set(ids);
   const messages = state.messages.filter(m => selected.has(m.msg_id));
@@ -26636,14 +26740,21 @@ function bindApp() {
   // One plus opens the three ways to send a file, and the silent switch, which
   // is a state rather than an action and so lives inside the menu.
   const attachMenu = $('#attach-menu');
-  const attachItems = () => [...attachMenu.querySelectorAll('[role^="menuitem"]')];
+  const attachItems = () => [...attachMenu.querySelectorAll('[role^="menuitem"]:not([hidden])')];
+  let scheduleTarget = null;
   function closeAttachMenu(restoreFocus) {
     if (attachMenu.hidden) return;
+    scheduleTarget = null;
     attachMenu.hidden = true;
     $('#btn-plus').setAttribute('aria-expanded', 'false');
     if (restoreFocus) $('#btn-plus').focus();
   }
   function openAttachMenu() {
+    const model = chatHeaderMenuModel();
+    scheduleTarget = model?.actions.includes('scheduled') && canScheduleText() ? {
+      peer: state.active, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, title: model.title,
+    } : null;
+    $('#btn-schedule').hidden = !scheduleTarget;
     attachMenu.hidden = false;
     $('#btn-plus').setAttribute('aria-expanded', 'true');
     attachItems()[0]?.focus({ preventScroll: true });
@@ -26678,6 +26789,12 @@ function bindApp() {
     event.preventDefault();
     const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
     items[next].focus({ preventScroll: true });
+  });
+  $('#btn-schedule').addEventListener('click', event => {
+    const target = scheduleTarget;
+    if (!event.isTrusted || !target || !canScheduleText()) return;
+    closeAttachMenu(true);
+    openScheduled(target, true);
   });
   $('#btn-attach').addEventListener('click', () => {
     attachmentPicker = attachmentTarget();

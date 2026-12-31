@@ -5,12 +5,63 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gotd/td/tg"
 
 	"uno/internal/store"
 )
+
+type scheduledTextFunc func(context.Context, *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error)
+
+func (f scheduledTextFunc) MessagesSendMessage(ctx context.Context, r *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error) {
+	return f(ctx, r)
+}
+
+func TestScheduleTextRequiresQueueConfirmation(t *testing.T) {
+	draft := ScheduledText{Account: "9", Peer: "user:9", Text: "reminder", ScheduleDate: int(time.Now().Unix()) + 3600, Silent: true}
+	for _, mode := range []string{"ok", "wrong peer", "wrong date", "wrong text", "wrong nonce", "normal delivery", "account changed", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			calls := 0
+			peer := &tg.InputPeerSelf{}
+			rpc := scheduledTextFunc(func(_ context.Context, r *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error) {
+				calls++
+				if date, ok := r.GetScheduleDate(); !ok || date != draft.ScheduleDate || r.Peer != peer || !r.Silent || r.Message != draft.Text || r.ClearDraft {
+					t.Fatalf("incorrect scheduled request: %+v", r)
+				}
+				msg := &tg.Message{ID: 11, Date: draft.ScheduleDate, Message: r.Message, PeerID: &tg.PeerUser{UserID: 9}}
+				id := &tg.UpdateMessageID{ID: 11, RandomID: r.RandomID}
+				var update tg.UpdateClass = &tg.UpdateNewScheduledMessage{Message: msg}
+				switch mode {
+				case "wrong peer":
+					msg.PeerID = &tg.PeerUser{UserID: 8}
+				case "wrong date":
+					msg.Date++
+				case "wrong text":
+					msg.Message = "unrelated"
+				case "wrong nonce":
+					id.RandomID++
+				case "normal delivery":
+					update = &tg.UpdateNewMessage{Message: msg}
+				case "offline":
+					return nil, errors.New("offline")
+				}
+				return &tg.Updates{Updates: []tg.UpdateClass{id, update}}, nil
+			})
+			err := submitScheduledText(t.Context(), rpc, draft, peer, func() bool { return calls == 0 || mode != "account changed" })
+			if calls != 1 || (err == nil) != (mode == "ok") {
+				t.Fatalf("calls=%d error=%v", calls, err)
+			}
+		})
+	}
+	for _, date := range []int{0, -1, int(time.Now().Unix()) + 8, 0x7ffffffe, 0x7fffffff} {
+		draft.ScheduleDate = date
+		if err := submitScheduledText(t.Context(), nil, draft, &tg.InputPeerSelf{}, func() bool { return true }); err == nil {
+			t.Fatalf("accepted date %d", date)
+		}
+	}
+}
 
 type scheduleFixture struct {
 	result  tg.MessagesMessagesClass

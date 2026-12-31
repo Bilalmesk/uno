@@ -412,6 +412,10 @@
               <span>Music</span>
             </button>
             <div class="attach-sep" role="separator"></div>
+            <button type="button" role="menuitem" id="btn-schedule" aria-haspopup="dialog" aria-controls="scheduled">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>
+              <span>Schedule message</span>
+            </button>
             <button type="button" role="menuitemcheckbox" id="btn-silent" aria-checked="false" title="Send without sound">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.5 20a2 2 0 0 0 3 0"/><path d="m3 3 18 18"/></svg>
               <span>Send without sound</span>
@@ -601,9 +605,22 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
+    <details id="schedule-new">
+      <summary>Schedule message</summary>
+      <form id="schedule-form">
+        <label for="schedule-text">New message</label>
+        <textarea id="schedule-text" dir="auto" rows="3" maxlength="4096" required></textarea>
+        <label for="schedule-date">Send date and time</label>
+        <input id="schedule-date" type="datetime-local" required aria-describedby="schedule-zone" />
+        <small id="schedule-zone"></small>
+        <label for="schedule-silent"><input id="schedule-silent" type="checkbox" /> <span>Send without sound</span></label>
+        <button id="schedule-submit" type="submit">Schedule</button>
+      </form>
+    </details>
+    <p id="schedule-result" role="status" aria-atomic="true"></p>
     <p id="scheduled-status" role="status" aria-atomic="true"></p>
     <ol id="scheduled-items" tabindex="0" aria-labelledby="scheduled-title" hidden></ol>
-    <footer><span>Read only · Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
+    <footer><span>Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
   </dialog>
 
   <!-- The people in a group, read from Telegram when it opens. -->

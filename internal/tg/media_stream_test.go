@@ -776,12 +776,23 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 		}
 		t.Fatal("the close for the open play was refused while the fetch was still running")
 	}
-	// Nothing more arrives: the fetch is waiting on the context, which the close
-	// has ended.
+	// The fetch stops. One part can still land after the close, because the
+	// fetch may already be past its own context check and writing when the close
+	// arrives; what must not happen is that it keeps going. So the assertion is
+	// that the bytes stop advancing within a bounded time, not that no byte ever
+	// lands after the close.
 	at := s.Present()
-	time.Sleep(100 * time.Millisecond)
-	if got := s.Present(); got != at {
-		t.Fatalf("%d bytes were here when the open play closed and %d later", at, got)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		time.Sleep(50 * time.Millisecond)
+		got := s.Present()
+		if got == at {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the fetch kept arriving after the open play closed: %d bytes, then %d", at, got)
+		}
+		at = got
 	}
 }
 

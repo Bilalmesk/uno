@@ -614,6 +614,35 @@ const snapshot = (page) => page.evaluate(() => ({
       afterLogout.session > beforeLogout.session,
       `earned ${beforeLogout.until} session ${beforeLogout.session}; after the logout ${afterLogout.until} / ${afterLogout.everywhere} session ${afterLogout.session}`);
 
+    // 20. A switch that never completes. A non-ready payload that announces a
+    //     different owner is still a switch: the account that earned the wait is
+    //     no longer the one signed in, so the wait goes with it.
+    await page.evaluate(() => {
+      const back = JSON.parse(JSON.stringify(state.status));
+      back.state = 'ready';
+      back.self = Object.assign({}, back.self || {}, { id: 424242 });
+      handleEvent('state', back);
+    });
+    await sleep(150);
+    const beforeFailedSwitch = await page.evaluate(() => {
+      state.remoteSearchSession = 31;
+      state.worldWaitUntil = Date.now() + 30000;
+      state.everywhereWaitUntil = Date.now() + 30000;
+      return { until: state.worldWaitUntil, session: state.remoteSearchSession };
+    });
+    await page.evaluate(() => {
+      const attempt = JSON.parse(JSON.stringify(state.status));
+      attempt.state = 'connecting';
+      attempt.self = Object.assign({}, attempt.self || {}, { id: 515151 });
+      handleEvent('state', attempt);
+    });
+    await sleep(250);
+    const afterFailedSwitch = await page.evaluate(() => ({ until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil, session: state.remoteSearchSession }));
+    check('a switch that never completes still retires the old account and its wait',
+      beforeFailedSwitch.until > 0 && afterFailedSwitch.until === 0 && afterFailedSwitch.everywhere === 0 &&
+      afterFailedSwitch.session > beforeFailedSwitch.session,
+      `earned ${beforeFailedSwitch.until} session ${beforeFailedSwitch.session}; after the failed switch ${afterFailedSwitch.until} / ${afterFailedSwitch.everywhere} session ${afterFailedSwitch.session}`);
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   } finally {

@@ -17346,6 +17346,15 @@ function remoteSearchOwnerCurrent(view) {
   // asked: it may not paint into the one that came back, and it may not rearm
   // its deadline. The account and the session are unchanged by a reconnect, so
   // without this they cannot tell the two apart.
+  //
+  // This is defence in depth, and the case beside it does not prove it. What
+  // drops a held result today is that a reconnect closes the palette and the
+  // snapshot it was asked for is gone, so the identity term refuses it before
+  // this one is reached; removing this term leaves that case green. It is kept
+  // because the surface closing is a behaviour, not a guarantee: any future
+  // change that keeps the search open across a reconnect would leave the
+  // identity term satisfied and this one the only thing between an old
+  // connection's answer and the new connection's rows.
   return !accountView.changing && !!view.account && view.account === signedInAccount() &&
     view.scope === chatMenuScope() && view.session === state.remoteSearchSession &&
     view.connection === state.connectionGeneration;

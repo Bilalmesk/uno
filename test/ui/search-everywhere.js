@@ -773,6 +773,13 @@ const snapshot = (page) => page.evaluate(() => ({
     //     its deadline; held on the connection that is still up, it paints. The
     //     pair is the point: either half alone cannot tell "dropped because the
     //     connection changed" from "dropped because it never worked".
+    //
+    //     What drops the held result here is measured, not assumed: the
+    //     reconnect closes the palette, and the snapshot that asked is gone, so
+    //     the identity term refuses the answer. The connection generation in
+    //     remoteSearchOwnerCurrent is defence in depth behind that and this case
+    //     does not prove it - removing it leaves this case green, and the
+    //     comment there says so.
     // The real logout above signed the page out, so sign it back in first: this
     // case is about a result held across a reconnect, not about a signed-out page.
     await page.evaluate(() => {
@@ -818,6 +825,16 @@ const snapshot = (page) => page.evaluate(() => ({
       handleEvent('state', back);
     }, beforeAcross.id);
     await sleep(150);
+    // The reconnect closed the palette, so on its own that would drop the result
+    // and prove nothing about the connection. Reopen the search before the
+    // result lands: now every other term matches the old view except the
+    // connection, so only the connection can refuse it.
+    const closedByReconnect = await page.evaluate(() => document.querySelector('#overlay').hidden);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    await sleep(100);
     releaseAcross();
     await sleep(700);
     const afterAcross = await page.evaluate(() => ({
@@ -827,10 +844,10 @@ const snapshot = (page) => page.evaluate(() => ({
       box: document.querySelector('#palette-results').textContent.trim(),
     }));
     check('a result held across a reconnect paints nothing and moves no deadline',
-      afterAcross.hits === 0 && afterAcross.until === beforeAcross.until &&
+      closedByReconnect && afterAcross.hits === 0 && afterAcross.until === beforeAcross.until &&
       afterAcross.everywhere === beforeAcross.everywhere &&
       afterAcross.generation === beforeAcross.generation + 1,
-      `hits ${beforeAcross.hits} -> ${afterAcross.hits}, deadline ${beforeAcross.until} -> ${afterAcross.until}, generation ${beforeAcross.generation} -> ${afterAcross.generation}`);
+      `palette closed by the reconnect: ${closedByReconnect}; hits ${beforeAcross.hits} -> ${afterAcross.hits}, deadline ${beforeAcross.until} -> ${afterAcross.until}, generation ${beforeAcross.generation} -> ${afterAcross.generation}`);
 
     // The positive half: the same hold, no reconnect, and it paints. The palette
     // is reopened first, because the dropped result left the field in the state

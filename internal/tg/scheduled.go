@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gotd/td/tg"
@@ -31,6 +33,64 @@ var ErrScheduledHistory = errors.New("Scheduled messages could not be loaded.")
 
 type scheduledRPC interface {
 	MessagesGetScheduledHistory(context.Context, *tg.MessagesGetScheduledHistoryRequest) (tg.MessagesMessagesClass, error)
+}
+
+type ScheduledText struct {
+	Account      string `json:"account"`
+	Peer         string `json:"peer"`
+	Text         string `json:"text"`
+	ScheduleDate int    `json:"schedule_date"`
+	Silent       bool   `json:"silent"`
+}
+
+func (s ScheduledText) Valid() bool {
+	id, err := strconv.ParseInt(s.Account, 10, 64)
+	return err == nil && id > 0 && strconv.FormatInt(id, 10) == s.Account &&
+		validScheduleDate(s.ScheduleDate) && ValidMessageText(s.Text) == nil
+}
+
+type scheduledTextRPC interface {
+	MessagesSendMessage(context.Context, *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error)
+}
+
+func (m *Manager) ScheduleText(ctx context.Context, draft ScheduledText) error {
+	client, active := m.linkReadSession(ctx)
+	if !active() || !draft.Valid() {
+		return ErrMessageActionStale
+	}
+	self, _ := strconv.ParseInt(draft.Account, 10, 64)
+	current := func() bool {
+		m.mu.Lock()
+		same := m.self != nil && m.self.ID == self
+		m.mu.Unlock()
+		return same && active()
+	}
+	if !current() {
+		return ErrMessageActionStale
+	}
+	peer := m.scheduledPeer(ctx, draft.Peer, self)
+	return submitScheduledText(ctx, client.API(), draft, peer, current)
+}
+
+// A queue entry is never a normal send. No optimistic history row, draft
+// clear, retry or immediate-send fallback, even on an ambiguous response.
+func submitScheduledText(ctx context.Context, api scheduledTextRPC, draft ScheduledText, peer tg.InputPeerClass, current func() bool) error {
+	if peer == nil || !current() || ctx.Err() != nil || !draft.Valid() {
+		return ErrMessageActionStale
+	}
+	nonce := rand.Int63()
+	req := sendTextRequest(peer, draft.Text, 0, nonce, draft.Silent, nil, 0)
+	req.SetScheduleDate(draft.ScheduleDate)
+	result, err := api.MessagesSendMessage(ctx, req)
+	if err != nil || result == nil || !current() || ctx.Err() != nil {
+		return ErrMessageActionUnconfirmed
+	}
+	updates, _, _ := actionUpdates(result)
+	confirmed := confirmedOutgoingMessages(updates, draft.Peer, []int64{nonce}, draft.ScheduleDate)
+	if len(confirmed) != 1 || confirmed[0].Message != draft.Text {
+		return ErrMessageActionUnconfirmed
+	}
+	return nil
 }
 
 func (m *Manager) scheduledPeer(ctx context.Context, key string, self int64) tg.InputPeerClass {

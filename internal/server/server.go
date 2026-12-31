@@ -153,6 +153,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/translate", s.handleTranslate)
 	s.mux.HandleFunc("POST /api/message-shot/verify", s.handleShotVerification)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
+	s.mux.HandleFunc("POST /api/schedule-text", s.handleScheduleText)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
 	s.mux.HandleFunc("GET /api/admin-log", s.handleAdminLog)

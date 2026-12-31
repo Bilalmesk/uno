@@ -23,8 +23,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         const original = window.fetch;
         window.calls = [];
         window.pending = [];
+        window.schedules = [];
+        window.immediate = 0;
         window.fetch = (path, options) => {
           const url = new URL(path, location.href);
+          if (url.pathname === '/api/send') window.immediate++;
+          if (url.pathname === '/api/schedule-text') {
+            window.schedules.push([options.method, JSON.parse(options.body)]);
+            return new Promise(resolve => {
+              window.ack = data => resolve(new Response(JSON.stringify(data), { status: 200 }));
+            });
+          }
           if (url.pathname !== '/api/scheduled') return original(path, options);
           window.calls.push([url.search, options?.method || 'GET', options?.cache]);
           // Deliberately deliver late responses even after cancellation, as
@@ -156,9 +165,55 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.equal(await read('#scheduled-peer'), lang === 'ar' ? 'الرسائل المحفوظة' : 'Saved Messages');
       await page.evaluate(() => document.querySelector('#scheduled').close());
 
+      await page.waitForFunction(() => !scheduledView);
+      await page.evaluate(() => { document.querySelector('#composer').value = 'keep my draft'; });
+      await page.click('#btn-plus');
+      await page.click('#btn-schedule');
+      await page.waitForSelector('#schedule-text:focus');
+      assert.ok(await page.$eval('#scheduled', el => el.scrollWidth <= el.clientWidth));
+      assert.equal(await read('#schedule-new summary'), lang === 'ar' ? 'جدولة رسالة' : 'Schedule message');
+      await page.type('#schedule-text', 'remember this');
+      const setDate = value => page.$eval('#schedule-date', (el, v) => el.value = v, value);
+      await setDate('2020-01-01T12:00');
+      await page.click('#schedule-submit');
+      assert.equal(await page.evaluate(() => window.schedules.length), 0);
+      assert.ok(await read('#schedule-result'));
+      await setDate('2035-01-04T08:30');
+      await page.click('#schedule-silent');
+      await page.click('#schedule-submit');
+      await page.waitForFunction(() => window.schedules.length === 1);
+      const expected = { account: '5012345678', peer: 'user:5012345678', text: 'remember this',
+        schedule_date: Date.parse('2035-01-04T08:30:00+09:00') / 1000, silent: true };
+      assert.deepEqual(await page.evaluate(() => window.schedules), [['POST', expected]]);
+      assert.equal(await page.$eval('#schedule-submit', el => el.disabled), true);
+      await page.evaluate(d => window.ack({ ...d, scheduled: true, peer: 'user:4' }), expected);
+      await page.waitForFunction(() => !document.querySelector('#schedule-submit').disabled);
+      assert.equal(await page.$eval('#schedule-text', el => el.value), expected.text);
+      assert.ok(await read('#schedule-result'));
+      await page.click('#schedule-submit');
+      await page.waitForFunction(() => window.schedules.length === 2);
+      await page.evaluate(d => window.ack({ ...d, scheduled: true }), expected);
+      await page.waitForFunction(() => !document.querySelector('#schedule-new').open);
+      assert.equal(await page.$eval('#schedule-text', el => el.value), '');
+      assert.equal(await page.$eval('#composer', el => el.value), 'keep my draft');
+      assert.equal(await page.evaluate(() => window.immediate), 0);
+      // The initial snapshot predates the write. Its late response must be
+      // followed by a new request, even when it returns an empty queue.
+      await page.evaluate(peer => window.pending.shift()({ peer, items: [], partial: false }, 200), expected.peer);
+      await page.waitForFunction(() => window.pending.length === 1);
+      await finish({ peer: expected.peer, items: [{ ...item, preview: expected.text }], partial: false });
+      assert.equal(await read('#scheduled-items p'), expected.text);
+      await page.click('#scheduled-close');
+      await page.emulateTimezone('America/New_York');
+      for (const value of ['2035-03-11T02:30', '2035-11-04T01:30']) {
+        assert.ok(await page.evaluate(v => {
+          try { scheduleSeconds({ value: v }); return false; } catch { return true; }
+        }, value), 'reject skipped and ambiguous wall times');
+      }
+
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('Scheduled history: English and Arabic, keyboard, stale replies, account changes, partial and empty queues passed.');
+    console.log('Scheduled messages passed in English and Arabic including silent reminders, local time, clock changes, stale replies and draft isolation.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

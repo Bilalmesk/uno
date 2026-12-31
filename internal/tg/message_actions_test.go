@@ -198,7 +198,7 @@ func TestForwardNeedsActionMapping(t *testing.T) {
 	updates := []tg.UpdateClass{&tg.UpdateNewMessage{Message: msg}}
 	check := func(want int) {
 		t.Helper()
-		if got := forwardedMessages(updates, "user:7", []int64{44}, 0); len(got) != want {
+		if got := confirmedOutgoingMessages(updates, "user:7", []int64{44}, 0); len(got) != want {
 			t.Fatalf("got %d mapped messages, want %d", len(got), want)
 		}
 	}
@@ -310,7 +310,7 @@ func TestScheduledForwardStaysOutOfHistory(t *testing.T) {
 	}
 	updates := []tg.UpdateClass{&tg.UpdateMessageID{ID: 300, RandomID: 42}, &tg.UpdateNewScheduledMessage{Message: &tg.Message{ID: 300, Date: rpc.date, PeerID: &tg.PeerChannel{ChannelID: 7}}}}
 	for _, date := range []int{0, rpc.date + 1} {
-		if len(forwardedMessages(updates, "channel:7", []int64{42}, date)) != 0 {
+		if len(confirmedOutgoingMessages(updates, "channel:7", []int64{42}, date)) != 0 {
 			t.Fatal("accepted an unrelated scheduled result")
 		}
 	}

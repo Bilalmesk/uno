@@ -70,10 +70,46 @@ fi
 # itself failing with its own code. Each prints its own line and the run
 # continues without swap - a runner without swap still runs the harnesses, it
 # only loses the memory cushion.
-# The setup itself lives in swap-setup.sh so the harness in swap-setup.js can run
-# the same code against disposable fixtures and show all three outcomes.
-# shellcheck source=test/ui/swap-setup.sh
-. "$(dirname "$0")/swap-setup.sh"
+# The setup is bounded the way a harness is, and its three outcomes are marked out
+# so test/ui/swap-setup.js can run this exact code against disposable fixtures -
+# the fixture extracts the marked block rather than restating it, so there is one
+# copy of the logic and the proof cannot drift from what runs.
+#
+# A bound that reports every failure as a timeout says nothing useful, so the
+# outcomes are separated by the status the bound returns: 124 is timeout's own,
+# 137 is its SIGKILL after the grace period, and anything else is the setup
+# failing with its own code and its own last line.
+# >>> swap-setup
+setup_swap() {
+  local sudo_cmd=${SUDO:-sudo}
+  local file=${SWAPFILE:-/swapfile}
+  local bound=${SWAP_BOUND:-120}
+  local log status
+  log=$(mktemp)
+  setsid timeout -k 10 "$bound" bash -c "
+    $sudo_cmd fallocate -l 4G $file && $sudo_cmd chmod 600 $file &&
+      $sudo_cmd mkswap $file && $sudo_cmd swapon $file
+  " >"$log" 2>&1
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    cat "$log"
+  elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+    echo "the swap setup did not finish within its ${bound}s bound (exit $status); running without it" >&2
+  else
+    echo "the swap setup failed (exit $status); running without it" >&2
+    echo "its last line was: $(tail -n 1 "$log")" >&2
+  fi
+  # A setup that stopped part-way leaves the file behind - 4G on a runner with one
+  # disk - so the space is given back unless the swap is actually on. A swap that
+  # is off holds nothing, so this is safe to run after any of the three outcomes.
+  if ! "$sudo_cmd" swapon --show=NAME --noheadings 2>/dev/null | grep -qx "$file"; then
+    "$sudo_cmd" swapoff "$file" 2>/dev/null || true
+    "$sudo_cmd" rm -f "$file" 2>/dev/null || true
+  fi
+  rm -f "$log"
+  return 0
+}
+# <<< swap-setup
 setup_swap
 free -h
 fail=0
@@ -291,12 +327,12 @@ run() {
   argv+=("$@")
 }
 
-# The setup that runs before the first harness, proved against disposable
-# fixtures: success, timeout and a plain failure are three outcomes, and every
-# unsuccessful one gives the space back. No fixture server is needed for it.
-run node test/ui/swap-setup.js
-
 start_fixture 8901 || exit 1
+# The setup that ran before this shard, proved against disposable fixtures: success,
+# timeout and a plain failure are three outcomes, and every unsuccessful one gives
+# the space back. It rides with the first fixture group because a runner whose
+# fixture never bound must run no harness at all - this one included.
+run node test/ui/swap-setup.js
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/window-close.js http://127.0.0.1:8901/
 # Message details: every fact the core holds, a counter Telegram never reported

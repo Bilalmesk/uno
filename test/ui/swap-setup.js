@@ -35,13 +35,21 @@ exit 0
 `);
 fs.chmodSync(fakeSudo, 0o755);
 
+// The setup is the marked block inside run-all.sh, not a restatement of it: the
+// fixture extracts what actually runs, so the proof cannot drift from the script.
+const runner = fs.readFileSync(path.join(root, 'test/ui/run-all.sh'), 'utf8');
+const from = runner.indexOf('# >>> swap-setup');
+const to = runner.indexOf('# <<< swap-setup');
+assert.ok(from > 0 && to > from, 'run-all.sh must carry the marked swap setup block');
+const block = runner.slice(from, to);
+
 function setup(mode, bound) {
   fs.writeFileSync(calls, '');
   try { fs.rmSync(swapfile, { force: true }); } catch (err) {}
   const out = spawnSync('bash', ['-c',
-    `cd ${JSON.stringify(root)} && . test/ui/swap-setup.sh && ` +
+    `${block}\n` +
     `FAKE_MODE=${mode} SUDO=${JSON.stringify(fakeSudo)} SWAPFILE=${JSON.stringify(swapfile)} ` +
-    `SWAP_BOUND=${bound} setup_swap`], { encoding: 'utf8' });
+    `SWAP_BOUND=${bound} setup_swap`], { encoding: 'utf8', cwd: root });
   return { stdout: out.stdout || '', stderr: out.stderr || '', status: out.status,
     calls: fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean) };
 }

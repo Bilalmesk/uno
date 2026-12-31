@@ -838,6 +838,7 @@ const AR = {
   'Not saved. Uno could not check this message.': 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
   'Not copied. The message changed while Uno was checking it.': 'لم يُنسخ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
   'Not saved. The message changed while Uno was checking it.': 'لم يُحفظ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
+  'Not copied.': 'لم يُنسخ.',
   'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
@@ -1510,7 +1511,7 @@ document.addEventListener('pointerdown', (event) => {
   settleMessagesPaint();
 }, true);
 
-function toast(text, bad) {
+function toast(text, bad, action) {
   const key = (bad ? 'bad:' : 'ok:') + text;
   const now = Date.now();
   const last = toastSeen.get(key);
@@ -1518,7 +1519,25 @@ function toast(text, bad) {
   toastSeen.set(key, now);
   const el = document.createElement('div');
   el.className = 'toast' + (bad ? ' bad' : '');
-  el.textContent = text;
+  if (action && action.label) {
+    // A notice that can be acted on says what happened and offers the one thing
+    // that is still possible. The line stays a sentence; the button is the
+    // offer, and pressing it is what makes anything happen.
+    const line = document.createElement('span');
+    line.textContent = text;
+    el.append(line);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'toast-action';
+    button.textContent = action.label;
+    button.addEventListener('click', () => {
+      el.remove();
+      try { action.run(); } catch (_) { /* the offer is best effort */ }
+    });
+    el.append(button);
+  } else {
+    el.textContent = text;
+  }
   $('#toasts').append(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 4200);
   setTimeout(() => el.remove(), 4700);
@@ -5381,7 +5400,7 @@ let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
-  forward: 'Forward', save_media: 'Save image', details: 'Message details',
+  forward: 'Forward', save_media: 'Save image', save_text: 'Save', details: 'Message details',
   copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
@@ -5431,6 +5450,9 @@ function messageMenuActions(row, message) {
     actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
+    // Saving the words is its own choice, offered beside Copy rather than
+    // performed when the clipboard refuses.
+    if (typeof message.text === 'string' && message.text.trim()) actions.push('save_text');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
   }
   // A media message's text is its caption, and Telegram edits captions through
@@ -5469,7 +5491,7 @@ function messageMenuActions(row, message) {
   // back to the chat: the entries above refuse too, and this keeps the menu from
   // offering a control the app will decline to use.
   if (topicReadOnly()) {
-    const reads = ['forward', 'shot', 'save_media', 'copy_text', 'copy_image', 'copy_link',
+    const reads = ['forward', 'shot', 'save_media', 'save_text', 'copy_text', 'copy_image', 'copy_link',
       'details', 'select', 'hide', 'unhide'];
     return actions.filter((action) => reads.includes(action));
   }
@@ -6320,6 +6342,7 @@ function bindMessageMenu() {
     if (action === 'save_media' || action === 'copy_text' || action === 'copy_image') {
       void exportWithPermission(message, action, target.row);
     }
+    if (action === 'save_text') void exportWithPermission(message, 'save_text', target.row);
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
     if (action === 'react') {
@@ -12101,12 +12124,23 @@ function saveText(text, name, stillCurrent = () => true) {
 // short line instead of an apology.
 async function copyOrSave(text, name, stillCurrent = () => true) {
   if (await copyText(text)) return 'copied';
-  // The clipboard refused. Before a file is written, the action has to still be
-  // the one the person took: the fallback is a second dispatch, and a retired
-  // action must not make it.
-  if (!stillCurrent()) return 'stale';
-  if (saveText(text, name, stillCurrent)) return 'saved';
-  return 'failed';
+  // The clipboard refused. The app does not write a file on its own: a file
+  // appearing on disk after a copy is the app defeating the copy, and nobody
+  // asked for it. The caller offers Save instead, and only a press makes it.
+  return stillCurrent() ? 'refused' : 'stale';
+}
+
+// offerSave is the refusal's own offer: the words did not reach the clipboard,
+// and the one thing still possible is a file the person asks for. The same
+// ownership the copy needed is checked again when the offer is taken.
+function offerSave(text, name, stillCurrent, action = 'copy_text') {
+  toast(t('Not copied.'), true, {
+    label: t('Save'),
+    run: () => {
+      if (!stillCurrent()) return;
+      if (saveText(text, name, stillCurrent)) toast(t('Saved'));
+    },
+  });
 }
 
 function copyPayload(m) {
@@ -23716,7 +23750,11 @@ async function surfaceMenuAction(action) {
     const intent = ++exportIntent;
     closeSurfaceMenu(true);
     if (target.kind === 'selection' && target.unresolved > 0) {
-      toast(t('Could not check whether this message may be copied.'), true);
+      // The selection holds a row nobody answered for. It copies nothing, and it
+      // says the one thing it knows in the same neutral shape as the rest: the
+      // old sentence named a cause and asked the reader to check the app's own
+      // bookkeeping.
+      toast(exportUnchecked('copy_text'), true);
       return;
     }
     if (rows.length) {
@@ -23725,7 +23763,12 @@ async function surfaceMenuAction(action) {
       // the window is checked again after it arrives: a copy must not write
       // into a chat, or an account, that replaced the one it asked about.
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
-      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      if (!verdict.ok) {
+        toast(verdict.protected
+          ? t('One of these messages is protected and cannot be copied.')
+          : exportUnchecked('copy_text'), true);
+        return;
+      }
     }
     if (row) {
       const verdict = await messageProtection(row);
@@ -23740,7 +23783,7 @@ async function surfaceMenuAction(action) {
     const how = await copyOrSave(text, 'uno-copy.txt',
       () => intent === exportIntent && surfaceMenuCurrent(target));
     if (how === 'copied') toast(t('Copied'));
-    else if (how === 'saved') toast(t('Saved to your downloads instead'));
+    else if (how === 'refused') offerSave(text, 'uno-copy.txt', () => intent === exportIntent && surfaceMenuCurrent(target));
     return;
   }
   if (action === 'open') {
@@ -23838,14 +23881,19 @@ async function messageProtections(peer, messages) {
 // may not leave the app, none of it does: copying the allowed rows and dropping
 // the rest would leave someone believing they copied everything.
 async function selectionExportVerdict(peer, rows) {
-  if (!rows.length) return { ok: false, reason: t('Could not check whether this message may be copied.') };
+  if (!rows.length) return { ok: false };
   const states = await messageProtections(peer, rows);
+  // A confirmed protected row is a fact and it decides the answer whatever order
+  // the rows came in; an unanswered row only makes the answer unknown. Reporting
+  // protection for whatever row happened to come first told people a message was
+  // protected when none was.
+  let unknown = false;
   for (const row of rows) {
-    if (states.get(row.msg_id) !== 'allowed') {
-      return { ok: false, reason: t('One of these messages is protected and cannot be copied.') };
-    }
+    const state = states.get(row.msg_id);
+    if (state === 'protected') return { ok: false, protected: true };
+    if (state !== 'allowed') unknown = true;
   }
-  return { ok: true };
+  return unknown ? { ok: false } : { ok: true };
 }
 
 // exportStillCurrent is what an export asks immediately before it writes. It is
@@ -23883,10 +23931,10 @@ let exportIntent = 0;
 // could not be answered, and the row changed while the answer was out. Each says
 // what happened and nothing else - no cause the app cannot see, and no
 // instruction to go and check anything.
-const exportUnchecked = (action) => t(action === 'save_media' || action === 'save'
+const exportUnchecked = (action) => t(action === 'save_media' || action === 'save' || action === 'save_text'
   ? 'Not saved. Uno could not check this message.'
   : 'Not copied. Uno could not check this message.');
-const exportMoved = (action) => t(action === 'save_media' || action === 'save'
+const exportMoved = (action) => t(action === 'save_media' || action === 'save' || action === 'save_text'
   ? 'Not saved. The message changed while Uno was checking it.'
   : 'Not copied. The message changed while Uno was checking it.');
 
@@ -23960,9 +24008,9 @@ async function exportWithPermission(message, action, row) {
     // while it is still the newest one.
     if (intent === exportIntent) {
       if (wrote === 'failed') {
-        // Both clipboard routes were refused. The words still leave the app:
-        // they go to a file, and the line says which of the two happened.
-        if (saveText(payload.plain || '', 'uno-copy.txt', stillCurrent)) toast(t('Saved to your downloads instead'));
+        // Both clipboard routes were refused. Nothing is written behind the
+        // person's back; the refusal offers Save, and a press is what writes.
+        offerSave(payload.plain || '', 'uno-copy.txt', stillCurrent, action);
       } else if (wrote !== 'stale') toast(t('Copied'));
     }
     return;
@@ -23975,6 +24023,14 @@ async function exportWithPermission(message, action, row) {
       if (copied === 'copied') toast(t('Copied'));
       else if (copied === 'saved') toast(t('Saved to your downloads instead'));
     }
+    return;
+  }
+  if (action === 'save_text') {
+    // Saving the words, asked for on its own. The same ownership the copy needs:
+    // a retired action writes nothing, and a press after the row moved says so.
+    const stillCurrent = exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision, text, entities });
+    if (!stillCurrent()) { toast(exportMoved('save_text'), true); return; }
+    if (saveText(text, 'uno-copy.txt', stillCurrent)) toast(t('Saved'));
     return;
   }
   if (action === 'save_media') {
@@ -26031,13 +26087,20 @@ function bindApp() {
       const before = stamp();
       const verdict = await selectionExportVerdict(peer, chosen);
       if (intent !== exportIntent || !current() || stamp() !== before) return;
-      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      if (!verdict.ok) {
+        toast(verdict.protected
+          ? t('One of these messages is protected and cannot be copied.')
+          : exportUnchecked('copy_text'), true);
+        return;
+      }
       const how = await copyOrSave(text, 'uno-copy.txt',
         () => intent === exportIntent && current() && stamp() === before);
       if (current()) {
         if (how === 'copied') toast(t('Copied'));
-        else if (how === 'saved') toast(t('Saved to your downloads instead'));
-        if (how !== 'failed') stopSelect(true);
+        else if (how === 'refused') {
+          offerSave(text, 'uno-copy.txt', () => intent === exportIntent && current() && stamp() === before);
+        }
+        if (how === 'copied') stopSelect(true);
       }
       return;
     }

@@ -246,7 +246,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.evaluate(() => {
       window.__toastCalls = [];
       const real = window.toast;
-      window.toast = (text, bad) => { window.__toastCalls.push(String(text)); return real(text, bad); };
+      // Forwarded whole, not as (text, bad): a wrapper that drops the third
+      // argument strips the action off every notice raised after it is
+      // installed, and the app looks like it never offered one.
+      window.toast = (...args) => { window.__toastCalls.push(String(args[0])); return real.apply(window, args); };
     });
     const toastCalls = () => page.evaluate(() => window.__toastCalls.slice());
     await putAndShow(rowFor(7103, 'the first copy', []));
@@ -273,18 +276,49 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     //     promise nobody caught - no message, and an unhandled rejection in the
     //     page - and then in a "Could not copy" that left the person with nothing.
     await putAndShow(rowFor(7109, 'a copy that will be refused', []));
-    await page.evaluate(() => { window.__refuseWrite = true; window.__refuseText = true; });
+    await page.evaluate(() => {
+      window.__refuseWrite = true;
+      window.__refuseText = true;
+      // The app raises an identical sentence at most once in eight seconds, so a
+      // sentence this case is about would be suppressed by an earlier one.
+      try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+      const stack = document.getElementById('toasts');
+      if (stack) stack.replaceChildren();
+      window.__toastCalls = [];
+    });
     const callsBeforeRefusal = (await toastCalls()).length;
     await useAction(7109, 'copy_text');
+    const offered = await page.evaluate(() => ({
+      button: (document.querySelector('.toast-action') || {}).textContent || null,
+      stack: (document.getElementById('toasts') || {}).innerHTML || '',
+      dialogs: document.querySelectorAll('dialog[open]').length,
+    }));
     await sleep(700);
     const refusalCalls = (await toastCalls()).slice(callsBeforeRefusal);
     const unhandled = await page.evaluate(() => window.__unhandled.slice());
-    check('a refused plain write saves the text and says where it went',
-      refusalCalls.some((t) => /saved to your downloads/i.test(t)),
+    // A refused copy writes no file by itself any more: the words do not appear
+    // on disk unless the person presses the Save the refusal offers. This case
+    // exercises the ClipboardItem write route and then the offer's button.
+    check('a refused copy writes no file on its own',
+      !refusalCalls.some((t) => /saved to your downloads/i.test(t)),
       JSON.stringify(refusalCalls));
+    // The button is read in the same breath as the words: a toast lives about
+    // five seconds, and a check that looks for it after the fact measures the
+    // clock rather than the app.
+    const offer = { said: refusalCalls, button: offered };
+    check('and the refusal offers Save rather than doing it',
+      refusalCalls.some((t) => /not copied/i.test(t)) && offer.button && offer.button.button === 'Save',
+      JSON.stringify(offer));
     check('and it leaves no unhandled rejection behind', unhandled.length === 0, JSON.stringify(unhandled));
     check('and it does not claim the copy happened',
       !refusalCalls.some((t) => /^copied$/i.test(t.trim())), JSON.stringify(refusalCalls));
+    // Pressing the offer is what writes, and it says so when it has.
+    const pressCalls = (await toastCalls()).length;
+    await page.evaluate(() => { const b = document.querySelector('.toast-action'); if (b) b.click(); });
+    await sleep(700);
+    const afterPress = (await toastCalls()).slice(pressCalls);
+    check('and pressing Save writes the words and says it did',
+      afterPress.some((t) => /^saved$/i.test(t.trim())), JSON.stringify(afterPress));
     await page.evaluate(() => { window.__refuseWrite = false; window.__refuseText = false; });
 
     // 8. The same visible text with a different entity is a different message.
@@ -325,9 +359,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await editDone;
     await sleep(700);
     const afterEdit = (await writes()).slice(beforeEdit);
-    check('an entity-only edit during protection does not paste the previous address',
-      !afterEdit.some((w) => (w.plain || '').includes('old.example')),
-      JSON.stringify(afterEdit.map((w) => w.plain)));
+    // Nothing at all, not merely not the old address: the retired action ends,
+    // so the new address must not be pasted either. Asserting only "not the old
+    // one" would pass for a copy that wrote the row it replaced.
+    check('an entity-only edit during protection writes nothing at all',
+      afterEdit.length === 0, JSON.stringify(afterEdit.map((w) => w.plain)));
     const editToasts = (await toasts()).slice(toastsBeforeEdit);
     // The row changing under the copy retires the action. It ends there: no
     // second ask about the row that replaced it, no write, and no "Copied" for
@@ -369,8 +405,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       window.__refuseText = false;
       return how;
     });
-    check('and a copy that is still current still falls back to a file',
-      stillSaves === 'saved', JSON.stringify(stillSaves));
+    check('and a copy that is still current still refuses to write a file by itself',
+      stillSaves === 'refused', JSON.stringify(stillSaves));
 
     // 9. Equal-start nested spans are the case that produced crossed tags:
     //    <b><i>ab</b> cd</i> is not html. The longer span opens first and the

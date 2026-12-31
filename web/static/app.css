@@ -1129,7 +1129,7 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
   .row-dot, .badge.mention { border: 1px solid CanvasText; }
 }
 
-.avatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
+.avatar { width: 48px; height: 48px; border-radius: var(--avatar-radius, 50%); display: grid; place-items: center; font-weight: 600; font-size: 16px; color: #fff; overflow: hidden; flex: none; background: var(--panel-2); }
 /* The sidebar's account circle hydrates its photo the same way: without this
    the picture draws at its natural size and the circle shows a corner of it. */
 .avatar img, .rail-avatar img, .sidebar-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1803,6 +1803,11 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 /* Cached-search filters. Same chip shape the chat folders already use, so the
    palette does not invent a second control language. */
 .palette-filters { order: 2; display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 14px 0; }
+#forward-options { gap: 4px 14px; font-size: 13px; }
+#forward-options label { display: flex; gap: 5px; align-items: center; min-height: 32px; cursor: pointer; }
+#forward-date { max-inline-size: 100%; min-inline-size: 0; border: 1px solid var(--line); padding: 4px; border-radius: 6px; background: var(--panel); color: var(--text); }
+#forward-options input { margin: 0; accent-color: var(--accent); }
+.palette:has(> #forward-options:not([hidden])) { max-height: 84vh; }
 .palette-filters[hidden] { display: none; }
 .palette-chip {
   min-block-size: 30px; padding: 5px 11px; border: 1px solid var(--line);
@@ -1887,6 +1892,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 #action-confirm-cancel:hover { background: var(--line); }
 #action-confirm-approve { color: white; background: #bc273e; }
 #action-confirm-approve:hover { background: #a81e34; }
+#action-confirm[data-send] #action-confirm-approve { background: var(--accent); color: var(--accent-foreground, #fff); }
 .action-confirm-buttons button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .modal { width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); overflow: hidden; animation: rise .22s ease both; }
@@ -2444,6 +2450,20 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   font-size: 13px;
 }
 .sticker-status { padding: 0 10px 10px; color: var(--danger, var(--text-2)); }
+.sticker-tools {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 6px 8px;
+  border-block-start: 1px solid var(--line-soft);
+}
+.sticker-tools :is(input, select, button) {
+  min-block-size: 32px; max-inline-size: 100%; min-inline-size: 0;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line);
+  padding: 4px 7px; border-radius: 8px; font-size: 13px;
+}
+.sticker-tools :is(input, select) { flex: 1 1 105px; }
+.sticker-tools select:focus-visible { outline: 2px solid var(--accent); }
+.sticker-tools button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.sticker-pop[data-managing] .sticker-body button { outline: 1px dashed var(--accent); }
+.sticker-pop[data-managing] .sticker-body button:focus-visible { outline: 2px solid var(--accent); }
 .sticker-packs {
   display: flex;
   gap: 4px;
@@ -2781,6 +2801,20 @@ body { padding-top: 34px; }
   padding: 3px 8px; border-radius: 99px; font-size: 12px;
   background: rgba(0, 0, 0, .55); color: #eee; pointer-events: none; z-index: 2;
 }
+.viewer-tools {
+  position: absolute; inset-block-start: 12px; inset-inline-start: 12px;
+  display: flex; gap: 4px; z-index: 3;
+}
+.viewer-tools[hidden] { display: none; }
+.viewer-tools button {
+  display: grid; place-items: center; width: 40px; height: 40px;
+  color: white; background: rgba(255,255,255,.12); border: none; border-radius: 50%;
+  cursor: pointer; font-size: 22px; line-height: 1;
+}
+.viewer-tools button:hover { background: rgba(255,255,255,.22); }
+.viewer-tools button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.viewer-tools svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.viewer img.sideways { flex: none; }
 .viewer #viewer-close {
   position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
   width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);
@@ -3414,6 +3448,10 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-image-open { display: block; max-inline-size: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .inline-image-open:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: -3px; }
 .shot img { display: block; max-inline-size: 100%; height: auto; }
+[data-hide-user-reactions] .reactions[data-chat-kind="user"],
+[data-hide-group-reactions] .reactions[data-chat-kind="group"],
+[data-hide-channel-reactions] .reactions[data-chat-kind="channel"] { display: none; }
+[data-rounded-stickers] :is(.inline-sticker, .sticker-body) img { border-radius: 18%; }
 .inline-sticker img { max-inline-size: 150px; background: none; }
 /* A sticker keeps its own shape while it loads, taken from the sticker's own
    dimensions, so the row does not change size when the picture arrives. The

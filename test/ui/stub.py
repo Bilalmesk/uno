@@ -1399,6 +1399,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/sticker-set':
             query = parse_qs(urlparse(self.path).query)
             want = (query.get('set') or [''])[0]
+            collection = (query.get('collection') or [''])[0]
+            if collection in ('recent', 'favorites', 'gifs'):
+                doc = {'recent': '6361600000000000001', 'favorites': '6361600000000000002',
+                       'gifs': '7361600000000000002'}[collection]
+                return self._json({"stickers": [{"doc": doc, "alt": "" if collection == 'gifs' else "⭐"}]})
             STATS.setdefault("sticker_sets", []).append(want)
             if want == '5361600000000000001':
                 docs = [
@@ -1591,13 +1596,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(("event: status\ndata: " + st + "\n\n").encode())
             self.wfile.flush()
             _t.sleep(0.4)
-            # A typing event is what a live client sends when the other side is
-            # typing. It is not part of the dice fixture, and in that mode it
-            # used to overwrite the chat-list preview the dice harness reads, so
-            # the row could pass or fail on timing alone. The dice mode leaves it
-            # out; every other mode still gets it, and typing-header.js is the
-            # harness that measures the typing row itself.
-            if MODE != 'app-dice':
+            # The dice and calls fixtures assert the last message preview.
+            # A synthetic typing event temporarily replaces that exact row.
+            if MODE not in ('app-dice', 'app-calls'):
                 payload = json.dumps({"user_key": "user:1", "action": "typing"})
                 self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
                 self.wfile.flush()
@@ -2163,6 +2164,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 pass
             return self._json({"ok": True})
+        if route == '/api/sticker-search':
+            return self._json({'stickers': [{'doc': '6361600000000000003', 'alt': 'Match'}]})
+        if route == '/api/sticker-collection':
+            return self._json({'ok': True})
         if route == '/api/send-sticker':
             body = {}
             try:

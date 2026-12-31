@@ -148,6 +148,10 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('#chat-avatar img');
       await page.focus('#composer');
       await page.type('#composer', 'Synthetic draft kept here');
+      // Typing schedules a server draft. Wait for that write before measuring
+      // whether opening a profile issues any additional requests.
+      await page.waitForFunction(() => !pendingDraftSave && !pendingServerDraft &&
+        window.profilePosts.includes('/api/draft'));
       const before = await posts();
       await page.$eval(trigger, el => el.click());
       assert.equal(await count(), 0, 'script activation may not fetch the profile');

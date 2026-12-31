@@ -137,6 +137,30 @@ const AR = {
   'Turn off the proxy and connect directly next time?': 'هل تريد إيقاف الوكيل والاتصال مباشرةً في المرة القادمة؟',
   'Proxy saved. Restart Uno to reconnect.': 'حُفظ الوكيل. أعد تشغيل أونو لإعادة الاتصال.',
   'Stickers': 'الملصقات', 'Sticker packs': 'حزم الملصقات',
+  'Search stickers on Telegram': 'ابحث عن ملصقات على تيليجرام',
+  'Search stickers': 'بحث عن ملصقات', 'No stickers found.': 'لم يتم العثور على ملصقات.',
+  'Enter a word or emoji.': 'أدخل كلمة أو رمزًا تعبيريًا.',
+  'Done': 'تم',
+  'Open a pinned chat by position': 'فتح محادثة مثبتة حسب ترتيبها',
+  'Open the first or last chat': 'فتح أول محادثة أو آخر محادثة',
+  'Open the previous or next chat': 'فتح المحادثة السابقة أو التالية',
+  'Open Saved Messages': 'فتح الرسائل المحفوظة',
+  'Open the archive': 'فتح الأرشيف',
+  'Close the current chat': 'إغلاق المحادثة الحالية',
+  'Sticker and GIF collections': 'مجموعات الملصقات والصور المتحركة',
+  'Recent stickers': 'الملصقات الأخيرة', 'Favorite stickers': 'الملصقات المفضلة',
+  'Saved GIFs': 'الصور المتحركة المحفوظة', 'Loading GIFs…': 'جارٍ تحميل الصور المتحركة…',
+  'No saved GIFs.': 'لا توجد صور متحركة محفوظة.', 'No recent stickers.': 'لا توجد ملصقات حديثة.',
+  'No favorite stickers.': 'لا توجد ملصقات مفضلة.',
+  'Add to favorites': 'إضافة إلى المفضلة', 'Remove from favorites': 'إزالة من المفضلة',
+  'Remove saved GIF': 'إزالة الصورة المتحركة المحفوظة',
+  'Remove this GIF from your saved GIFs?': 'هل تريد إزالة هذه الصورة من الصور المتحركة المحفوظة؟',
+  'Clear recent stickers': 'مسح الملصقات الأخيرة',
+  'Clear recent stickers on all your devices?': 'هل تريد مسح الملصقات الأخيرة على جميع أجهزتك؟',
+  'Added to favorites': 'تمت الإضافة إلى المفضلة',
+  'Choose a sticker to add to favorites.': 'اختر ملصقًا لإضافته إلى المفضلة.',
+  'Choose an item to remove.': 'اختر عنصرًا لإزالته.',
+  'Send GIF': 'إرسال صورة متحركة', 'Send this GIF to the current chat?': 'هل تريد إرسال هذه الصورة المتحركة إلى المحادثة الحالية؟',
   'Loading stickers…': 'جارٍ تحميل الملصقات…',
   'This pack has no stickers.': 'لا توجد ملصقات في هذه الحزمة.',
   'No sticker packs yet. Add one from a sticker link and it appears here.': 'لا توجد حزم ملصقات بعد. أضف واحدة من رابط ملصق وستظهر هنا.',
@@ -537,6 +561,12 @@ const AR = {
   'Choose All topics to write here': 'اختر كل المواضيع للكتابة هنا',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
+  'Forward up to 100 messages at a time.': 'يمكن إعادة توجيه 100 رسالة كحد أقصى في المرة الواحدة.',
+  'Hide sender names': 'إخفاء أسماء المرسلين', 'Remove captions': 'إزالة التعليقات التوضيحية',
+  'Schedule': 'جدولة', 'Send date and time': 'تاريخ ووقت الإرسال',
+  'Choose a time at least one minute from now.': 'اختر وقتًا بعد دقيقة على الأقل من الآن.',
+  'Scheduled for {chat}': 'تمت جدولة الرسالة إلى {chat}',
+  'No matching chats.': 'لا توجد محادثات مطابقة.', 'Forwarded to {chat}': 'تمت إعادة التوجيه إلى {chat}',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
   'Search cached messages in this chat': 'ابحث في رسائل هذه المحادثة المحفوظة',
   'Manage your Uno experience': 'خصّص تجربة Uno',
@@ -1001,6 +1031,33 @@ Object.assign(AR, {
   'Close sticker': 'إغلاق الملصق',
   'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
   'Viewer actions': 'إجراءات العارض',
+  'Bold': 'غامق',
+  'Italic': 'مائل',
+  'Underline': 'تسطير',
+  'Strikethrough': 'يتوسطه خط',
+  'Inline code': 'كود مضمن',
+  'Code block': 'كتلة برمجية',
+  'Spoiler': 'إخفاء المحتوى',
+  'Quote': 'اقتباس',
+  'Clear formatting': 'إزالة التنسيق',
+  'Rotate left in the photo viewer': 'تدوير لليسار في عارض الصور',
+  'Hide reactions in private chats': 'إخفاء التفاعلات في المحادثات الخاصة',
+  'Hide reactions in groups': 'إخفاء التفاعلات في المجموعات',
+  'Hide reactions in channels': 'إخفاء التفاعلات في القنوات',
+  'Round sticker corners': 'تدوير زوايا الملصقات',
+  'Ask before sending a sticker': 'السؤال قبل إرسال ملصق',
+  'Ask before sending a voice message': 'السؤال قبل إرسال رسالة صوتية',
+  'Message menu actions': 'إجراءات قائمة الرسائل',
+  'Extended menu only': 'القائمة الموسعة فقط',
+  'Show in menu': 'إظهار في القائمة',
+  'Hide from menu': 'إخفاء من القائمة',
+  'Use Ctrl + right-click or Shift + F10 for the extended menu.': 'استخدم Ctrl مع النقر بالزر الأيمن أو Shift + F10 للقائمة الموسعة.',
+  'Avatar corners': 'زوايا الصورة الشخصية',
+  'Send sticker': 'إرسال الملصق',
+  'Send this sticker to the current chat?': 'هل تريد إرسال هذا الملصق إلى المحادثة الحالية؟',
+  'Send voice message': 'إرسال الرسالة الصوتية',
+  'Send this voice message? Cancel discards the recording.': 'هل تريد إرسال هذه الرسالة الصوتية؟ يؤدي الإلغاء إلى حذف التسجيل.',
+  'Rotate left': 'تدوير لليسار', 'Rotate left (Ctrl+R)': 'تدوير لليسار (Ctrl+R)', 'Zoom in': 'تكبير', 'Zoom out': 'تصغير', 'Fit to window': 'ملاءمة للنافذة',
   'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
   'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
   'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
@@ -3616,7 +3673,8 @@ function reactionsHTML(m) {
   // and it says why. Removing your own stays allowed, so a lapsed account can
   // always take it off.
   const premium = Boolean(state.status?.self?.premium);
-  const disabled = isDeletedPeer(peerOf(m.peer_key)) ? ' disabled' : '';
+  const peer = peerOf(m.peer_key);
+  const disabled = isDeletedPeer(peer) ? ' disabled' : '';
   const chips = list.map((r) => {
     const label = r.emoji || '⭐';
     const chosen = Boolean(r.chosen);
@@ -3640,7 +3698,7 @@ function reactionsHTML(m) {
     }
     return `<button type="button"${disabled} class="reaction${chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${chosen ? t('Remove your reaction') : t('React')}">${esc(label)} <span>${r.count}</span></button>`;
   }).join('');
-  return `<div class="reactions">${chips}</div>`;
+  return `<div class="reactions" data-chat-kind="${folderCategory(peer || {})}">${chips}</div>`;
 }
 
 // docID stays a string all the way through: a document id is 64-bit and a
@@ -3776,6 +3834,7 @@ function openReactionPicker(msgID) {
 // Selection is scoped to one conversation. Hide the composer without clearing
 // its draft, reply or edit state, and restore keyboard focus when it ends.
 let selectionFocusID = null;
+let selectionRange = null;
 let selectionBusy = null;
 
 function selectableMessage(m) {
@@ -3796,6 +3855,7 @@ function selectionCheckHTML(m) {
 function startSelect(msgID) {
   if (state.selectMode || state.searchTarget || !state.messages.some(m => m.msg_id === msgID && selectableMessage(m))) return;
   selectionFocusID = msgID;
+  selectionRange = null;
   state.selectMode = true;
   state.selection = new Set([msgID]);
   closeEmoji();
@@ -3811,6 +3871,7 @@ function stopSelect(restoreFocus = false) {
   state.selectMode = false;
   state.selection = new Set();
   selectionFocusID = null;
+  selectionRange = null;
   renderSelection();
   if (restoreFocus) {
     const row = $(`#messages .msg[data-id="${focusedRow}"]`);
@@ -3865,10 +3926,36 @@ function focusSelectionCheck(check) {
   check.focus();
 }
 
-function toggleSelected(id) {
+// Keep individually selected rows when a Shift range shrinks or reverses.
+// Only include checkboxes still in the current conversation's rendered window.
+function extendMessageSelection(check) {
+  if (!state.selectMode || state.selection === selectionBusy) return;
+  const checks = $$('#messages .select-check');
+  const ids = checks.map(node => Number(node.closest('.msg').dataset.id));
+  const end = checks.indexOf(check);
+  if (end < 0) return;
+  if (!selectionRange || selectionRange.owner !== state.selection || !ids.includes(selectionRange.anchor)) {
+    selectionRange = { owner: state.selection, anchor: selectionFocusID, base: new Set(state.selection) };
+  }
+  const start = ids.indexOf(selectionRange.anchor);
+  if (start < 0) return;
+  const live = new Set(state.messages.filter(selectableMessage).map(m => m.msg_id));
+  const next = new Set([...selectionRange.base].filter(id => live.has(id)));
+  for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
+    if (live.has(ids[i])) next.add(ids[i]);
+  }
+  state.selection.clear();
+  for (const id of next) state.selection.add(id);
+  focusSelectionCheck(check);
+  renderSelection();
+}
+
+function toggleSelected(id, extend = false) {
   if (!state.selectMode || !Number.isSafeInteger(id) || state.selection === selectionBusy) return;
   const check = $(`#messages .msg[data-id="${id}"] .select-check`);
   if (!check) return;
+  if (extend) return extendMessageSelection(check);
+  selectionRange = null;
   focusSelectionCheck(check);
   if (state.selection.has(id)) state.selection.delete(id);
   else state.selection.add(id);
@@ -3885,7 +3972,7 @@ function bindSelectionHistory() {
     event.stopImmediatePropagation();
   }, true);
   history.addEventListener('keydown', event => {
-    if (!state.selectMode || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!state.selectMode || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     const checks = $$('.select-check', history);
     const index = checks.indexOf(event.target);
@@ -3896,6 +3983,8 @@ function bindSelectionHistory() {
     if (!checks[next]) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (event.shiftKey && index >= 0) return extendMessageSelection(checks[next]);
+    selectionRange = null;
     focusSelectionCheck(checks[next]);
   }, true);
 }
@@ -4675,6 +4764,7 @@ const chatMenuLabels = {
   view_profile: 'View chat profile', clear_history: 'Clear history', delete: 'Delete chat', leave: 'Leave channel',
 };
 const chatMenuIcons = {
+  send: '<path d="M3 4l18 8-18 8 3-8zM6 12h15"/>',
   open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
   mark_read: '<path d="m5 12 4 4 10-10"/>',
   mark_unread: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4 8 8 6 8-6"/>',
@@ -4715,6 +4805,7 @@ async function confirmAction(label, question, icon = 'delete') {
   const pending = { retired: false };
   confirmingAction = pending;
   try {
+    dialog.toggleAttribute('data-send', icon === 'send');
     $('svg', dialog).innerHTML = chatMenuIcons[icon];
     $('#action-confirm-title').textContent = t(label);
     $('#action-confirm-description').textContent = question;
@@ -6073,7 +6164,52 @@ function showMessageDetails(message) {
   $('#alert-modal')?.classList.add('info');
 }
 
-function showMessageMenu(row, point, trigger = null, keyboard = false) {
+// Visibility can only narrow the actions available for this message.
+const menuVisibility = new Map();
+function menuActionVisible(action, extended) {
+  const mode = menuVisibility.get(action);
+  return mode !== 'hidden' && (mode !== 'extended' || extended);
+}
+
+function bindMenuPreferences() {
+  const key = profileKey('uno-message-menu');
+  const panel = $('#menu-preferences');
+  const list = $('#menu-preference-list');
+  const labels = { ...messageMenuLabels, download: 'Download video' };
+  delete labels.select; // Keep an entry point into selection even with everything hidden.
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    for (const action of Object.keys(labels)) {
+      if (['hidden', 'extended'].includes(saved?.[action])) menuVisibility.set(action, saved[action]);
+    }
+  } catch { /* Use the standard menu. */ }
+  panel.addEventListener('toggle', () => {
+    list.hidden = !panel.open;
+    if (!panel.open || list.childElementCount) return;
+    for (const [action, label] of Object.entries(labels)) {
+      const row = document.createElement('div');
+      row.className = 'setting-row';
+      const name = document.createElement('label');
+      name.textContent = t(label);
+      const select = document.createElement('select');
+      name.htmlFor = select.id = 'menu-pref-' + action;
+      select.add(new Option(t('Show in menu'), 'show'));
+      select.add(new Option(t('Extended menu only'), 'extended'));
+      select.add(new Option(t('Hide from menu'), 'hidden'));
+      select.value = menuVisibility.get(action) || 'show';
+      select.addEventListener('change', () => {
+        if (select.value === 'show') menuVisibility.delete(action);
+        else menuVisibility.set(action, select.value);
+        try { localStorage.setItem(key, JSON.stringify(Object.fromEntries(menuVisibility))); }
+        catch { /* Session only. */ }
+      });
+      row.append(name, select);
+      list.append(row);
+    }
+  });
+}
+
+function showMessageMenu(row, point, trigger = null, keyboard = false, extended = keyboard) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
@@ -6092,15 +6228,19 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
       rect: bubble.getBoundingClientRect(),
     };
   }
-  const actions = messageMenuActions(row, message);
+  const actions = messageMenuActions(row, message).filter(action => menuActionVisible(action, extended));
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
-  addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
+  if (menuActionVisible('download', extended)) addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   positionMessageMenu(menu, row, point, trigger);
   const target = messageMenuTarget;
   requestAnimationFrame(() => {
-    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+    // A key or assistive technology may have focused a different action
+    // before this frame. Keep that choice when Enter arrives.
+    if (messageMenuTarget === target && !menu.contains(document.activeElement)) {
+      menu.firstElementChild?.focus({ preventScroll: true });
+    }
   });
   return true;
 }
@@ -6110,8 +6250,16 @@ function positionMessageMenu(menu, row, point, trigger) {
   const rtl = document.documentElement.dir === 'rtl';
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
   const y = point?.y ?? bounds.bottom;
-  const w = menu.offsetWidth, h = menu.offsetHeight;
   const inset = popupTopInset();
+  // A long menu centered on a media row can cover its own trigger after
+  // scrolling. Fit the list on the larger side and scroll inside the menu.
+  menu.style.maxBlockSize = '';
+  const above = bounds.top - inset;
+  const below = window.innerHeight - 8 - bounds.bottom;
+  if (trigger && !point && Math.max(above, below) >= 80) {
+    menu.style.maxBlockSize = Math.floor(Math.max(above, below)) + 'px';
+  }
+  const w = menu.offsetWidth, h = menu.offsetHeight;
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
   menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
@@ -6242,7 +6390,7 @@ function bindMessageMenu() {
     const target = event.target;
     if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.bubble')?.closest('.msg');
-    if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
+    if (showMessageMenu(row, { x: event.clientX, y: event.clientY }, null, false, event.ctrlKey || event.metaKey)) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
     if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -7744,11 +7892,57 @@ function beginStickerLoad() {
 // bytes rather than asking again.
 const stickerArt = new Map();
 
+const stickerSources = { packs: 'Sticker packs', recent: 'Recent stickers', favorites: 'Favorite stickers', gifs: 'Saved GIFs', search: 'Search stickers' };
+
+function setPickerMode(editing) {
+  const source = $('#sticker-source').value;
+  const action = source === 'gifs' ? 'Remove saved GIF' : source === 'favorites' ? 'Remove from favorites' : 'Add to favorites';
+  $('#sticker-pop').toggleAttribute('data-managing', editing);
+  $('#sticker-manage').textContent = t(editing ? 'Done' : action);
+  $('#sticker-manage').setAttribute('aria-pressed', String(editing));
+  $('#sticker-clear').hidden = source !== 'recent' || editing;
+  for (const button of stickerButtons()) {
+    button.setAttribute('aria-label', editing ? t(action) + ' ' + button.title : button.title);
+  }
+  stickerStatus(editing ? t(source === 'gifs' || source === 'favorites' ? 'Choose an item to remove.' : 'Choose a sticker to add to favorites.') : '');
+}
+
+async function changePickerCollection(action, doc = '') {
+  const current = stickerCurrent, load = stickerLoad;
+  const tools = $('#sticker-pop');
+  if (!current?.() || tools.hasAttribute('aria-busy')) return;
+  const valid = () => current() && load === stickerLoad && !tools.hidden;
+  tools.setAttribute('aria-busy', 'true');
+  try {
+    if (action === 'clear-recent' && !await confirmAction('Clear recent stickers', t('Clear recent stickers on all your devices?'))) return;
+    if (action === 'remove-gif' && !await confirmAction('Remove saved GIF', t('Remove this GIF from your saved GIFs?'))) return;
+    if (!valid()) return;
+    await api('/api/sticker-collection', { method: 'POST', body: JSON.stringify({action, doc}) });
+    if (!valid()) return;
+    if (action === 'favorite') {
+      toast(t('Added to favorites'));
+    } else {
+      // Keep management mode active across removals to avoid an accidental send.
+      const editing = tools.hasAttribute('data-managing');
+      const source = $('#sticker-source').value;
+      if (editing) $('#sticker-manage').focus({preventScroll: true});
+      openStickerSet(source, editing);
+    }
+  } catch (err) {
+    if (valid()) stickerStatus(err.message);
+  } finally {
+    if (stickerCurrent === current) tools.removeAttribute('aria-busy');
+  }
+}
+
 function closeStickers(restore = false) {
   stickerCurrent = null;
   stickerLoad = null;
   stickerOpenSet = '';
   stickerPacks = [];
+  $('#sticker-query').value = '';
+  $('#sticker-search').hidden = true;
+  $('#sticker-pop').removeAttribute('aria-busy');
   const pop = $('#sticker-pop');
   if (pop.hidden) return;
   pop.hidden = true;
@@ -7787,11 +7981,12 @@ function paintStickerPacks() {
 function paintStickerGrid(docs) {
   const body = $('#sticker-body');
   if (!docs.length) {
-    body.innerHTML = `<p class="sticker-empty">${esc(t('This pack has no stickers.'))}</p>`;
+    const empty = { search: 'No stickers found.', gifs: 'No saved GIFs.', favorites: 'No favorite stickers.', recent: 'No recent stickers.' };
+    body.innerHTML = `<p class="sticker-empty">${esc(t(empty[stickerOpenSet] || 'This pack has no stickers.'))}</p>`;
     return;
   }
   body.innerHTML = docs.map((doc, i) => {
-    const name = doc.alt || t('Sticker');
+    const name = doc.alt || (stickerOpenSet === 'gifs' ? 'GIF ' + (i + 1) : t('Sticker'));
     return `<button type="button" tabindex="${i === 0 ? 0 : -1}" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
   }).join('');
   for (const button of stickerButtons()) {
@@ -7840,17 +8035,35 @@ function paintStickerArt(button, art) {
   button.replaceChildren(img);
 }
 
-async function openStickerSet(id) {
-  if (!stickerCurrent?.() || !stickerID(id)) return;
+async function openStickerSet(id, editing = false, term = '') {
+  const collection = id !== 'packs' && Object.hasOwn(stickerSources, id);
+  if (!stickerCurrent?.() || !(collection || stickerID(id))) return;
   const current = beginStickerLoad();
   stickerOpenSet = id;
-  paintStickerPacks();
-  stickerStatus('');
   const body = $('#sticker-body');
-  setWaiting(body, t('Loading stickers…'));
+  if (collection) {
+    $('#sticker-packs').hidden = true;
+    body.removeAttribute('aria-labelledby');
+    body.setAttribute('role', 'group');
+    body.setAttribute('aria-label', t(stickerSources[id]));
+  } else {
+    body.setAttribute('role', 'tabpanel');
+    body.removeAttribute('aria-label');
+    paintStickerPacks();
+  }
+  if (id === 'search' && !term) {
+    setPickerMode(false);
+    body.innerHTML = `<p class="sticker-empty">${esc(t('Enter a word or emoji.'))}</p>`;
+    return;
+  }
+  setWaiting(body, t(id === 'gifs' ? 'Loading GIFs…' : 'Loading stickers…'));
+  setPickerMode(editing);
   let docs = [];
   try {
-    const reply = await api(`/api/sticker-set?set=${id}`);
+    const emojiOnly = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(term) && !/[\p{L}\p{N}]/u.test(term);
+    const reply = id === 'search' ? await api('/api/sticker-search', {
+      method: 'POST', body: JSON.stringify({query: emojiOnly ? '' : term, emoji: emojiOnly ? term : '', lang: LANG === 'ar' ? 'ar' : 'en'}),
+    }) : await api('/api/sticker-set?' + (collection ? 'collection=' : 'set=') + id);
     docs = Array.isArray(reply?.stickers) ? reply.stickers.filter(doc => stickerID(doc?.doc)) : [];
   } catch (err) {
     if (!current()) return;
@@ -7859,10 +8072,15 @@ async function openStickerSet(id) {
   }
   if (!current()) return;
   paintStickerGrid(docs);
+  setPickerMode($('#sticker-pop').hasAttribute('data-managing'));
   await loadStickerArt(docs, current);
 }
 
 async function openStickers() {
+  $('#sticker-source').value = 'packs';
+  $('#sticker-packs').hidden = true;
+  stickerOpenSet = '';
+  setPickerMode(false);
   const current = beginStickerLoad();
   stickerStatus('');
   const body = $('#sticker-body');
@@ -7883,7 +8101,8 @@ async function openStickers() {
     body.innerHTML = `<p class="sticker-empty">${esc(t('No sticker packs yet. Add one from a sticker link and it appears here.'))}</p>`;
     return;
   }
-  const remembered = localStorage.getItem(profileKey('sticker-pack'));
+  let remembered;
+  try { remembered = localStorage.getItem(profileKey('sticker-pack')); } catch { /* first pack */ }
   const open = stickerPacks.some((pack) => pack.id === remembered) ? remembered : stickerPacks[0].id;
   await openStickerSet(open);
 }
@@ -7904,6 +8123,15 @@ async function sendSticker(docID) {
   button.setAttribute('aria-disabled', 'true');
   stickerStatus('');
   try {
+    if ($('#confirm-sticker').checked) {
+      const gif = stickerOpenSet === 'gifs';
+      const approved = await confirmAction(gif ? 'Send GIF' : 'Send sticker',
+        t(gif ? 'Send this GIF to the current chat?' : 'Send this sticker to the current chat?'), 'send');
+      if (!approved || !current() || load !== stickerLoad || !button.isConnected || isDeletedPeer(peerOf(peer))) {
+        button.removeAttribute('aria-disabled');
+        return;
+      }
+    }
     const data = await api('/api/send-sticker', {
       method: 'POST',
       body: JSON.stringify({ peer, doc: docID, silent: state.silent === true }),
@@ -8287,24 +8515,45 @@ function composerTextChanged() {
   renderComposerMirror();
 }
 
-// Applying a style over a selection that is already entirely that style takes
-// it away, which is what every editor does. Bold over italic is two spans on
-// one range, never a nested one.
+const COMPOSER_KEYS = { b: 'bold', i: 'italic', m: 'code', u: 'underline', s: 'strike' };
+const COMPOSER_SHIFT_KEYS = { b: 'pre', m: 'code', x: 'strike', p: 'spoiler', q: 'quote', n: 'clear' };
+
+// Toggle only the selected UTF-16 interval. Removing the middle of a style
+// leaves two fragments. Extending it must preserve both unselected ends.
 function applyComposerFormat(type) {
   const box = $('#composer');
-  if (!box || box.disabled || !COMPOSER_FORMATS.includes(type)) return false;
-  const start = box.selectionStart ?? 0;
-  const end = box.selectionEnd ?? 0;
+  if (!box || box.disabled || (type !== 'clear' && !COMPOSER_FORMATS.includes(type))) return false;
+  const start = box.selectionStart;
+  const end = box.selectionEnd;
   if (end <= start) return false;
   const list = composerFormat();
-  const covered = list.some((e) => e.t === type && e.o <= start && e.o + e.l >= end);
-  let next;
-  if (covered) {
-    next = list.filter((e) => !(e.t === type && e.o <= start && e.o + e.l >= end));
-  } else {
-    next = list.filter((e) => !(e.t === type && e.o < end && e.o + e.l > start));
-    next.push({ t: type, o: start, l: end - start });
+  const matching = list.filter(e => e.t === type).sort((a, b) => a.o - b.o);
+  let through = start;
+  for (const e of matching) {
+    if (e.o > through) break;
+    through = Math.max(through, e.o + e.l);
   }
+  const removing = type === 'clear' || through >= end;
+  const next = [];
+  let left = start, right = end;
+  for (const e of list) {
+    const stop = e.o + e.l;
+    if (type !== 'clear' && e.t !== type) {
+      next.push(e);
+    } else if (removing) {
+      if (stop <= start || e.o >= end) next.push(e);
+      else {
+        if (e.o < start) next.push({ ...e, l: start - e.o });
+        if (stop > end) next.push({ ...e, o: end, l: stop - end });
+      }
+    } else if (stop < start || e.o > end) {
+      next.push(e);
+    } else {
+      left = Math.min(left, e.o);
+      right = Math.max(right, stop);
+    }
+  }
+  if (!removing) next.push({ t: type, o: left, l: right - left });
   setComposerFormat(next);
   box.focus();
   return true;
@@ -9349,8 +9598,14 @@ function playerSetVolume(value) {
 
 function playerToggle() {
   const video = playerNode('player-video');
-  if (video.paused) video.play().catch(() => { /* The transport stays usable. */ });
-  else video.pause();
+  if (!video.paused) return video.pause();
+  // A paused seek to the very end can leave ended=false. Play would
+  // immediately pause again on the last frame in that state.
+  if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime >= video.duration) {
+    playerIntentTaken();
+    video.currentTime = 0;
+  }
+  video.play().catch(() => { /* The transport stays usable. */ });
 }
 
 function playerStep(seconds) {
@@ -12671,9 +12926,35 @@ function renderReplyText(target) {
   $('#reply-text').textContent = `${t('Replying to {who}').replace('{who}', () => who)}: ${clipText(target.text || target.media_kind || '', 80)}`;
 }
 
+function forwardDestination(key) {
+  if (key && key === savedMessagesKey()) return { peer: { key, title: t('Saved Messages'), kind: 'user' } };
+  return state.dialogs.find(d => d.peer.key === key);
+}
+
+function filterForwardChats(query) {
+  const term = settingsSearchText(query).replace(/^@/, '');
+  let count = 0;
+  const buttons = $$('#palette-results [data-forward-to]');
+  for (const button of buttons) {
+    const peer = peerOf(button.dataset.forwardTo);
+    const name = $('.hit-title', button).textContent;
+    button.hidden = !settingsSearchText(name + ' ' + (peer?.username || '')).includes(term);
+    if (!button.hidden) count++;
+  }
+  $('#palette-count').textContent = buttons.length && !count ? t('No matching chats.') : '';
+}
+
+function resetForwardOptions() {
+  $('#forward-options').hidden = true;
+  for (const option of $$('#forward-options input[type="checkbox"]')) option.checked = false;
+  $('#forward-date').hidden = true;
+  $('#forward-date').value = '';
+}
+
 function startForward(msgID) {
   state.searchRequest++;
   const ids = Array.isArray(msgID) ? [...msgID] : [msgID];
+  if (ids.length > 100) return toast(t('Forward up to 100 messages at a time.'), true);
   const view = { ids, from: state.active, load: state.chatLoad, account: signedInAccount(),
     scope: chatMenuScope(), selection: state.selectMode ? state.selection : null };
   state.forwardIDs = ids;
@@ -12681,11 +12962,20 @@ function startForward(msgID) {
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
   $('#palette-input').placeholder = t('Forward to which chat?');
+  $('#palette-input').setAttribute('aria-label', t('Forward to which chat?'));
+  resetForwardOptions();
+  $('#forward-options').hidden = false;
+  const selected = new Set(ids);
+  $('#forward-caption-option').hidden = !state.messages.some(m => selected.has(m.msg_id) &&
+    m.text?.trim() && ['photo', 'video', 'document', 'audio', 'animation', 'gif', 'file'].includes(m.media_kind));
   // A chat picker has no attachment filters and no message count.
   state.searchSnapshot = null;
   renderSearchFilters();
   $('#palette-count').textContent = '';
-  const rows = state.dialogs
+  const saved = savedMessagesKey();
+  const destinations = state.dialogs.filter(d => d.peer.key !== saved);
+  if (saved) destinations.unshift(forwardDestination(saved));
+  const rows = destinations
     .filter((d) => d.peer.key !== state.active && !isDeletedPeer(peerOf(d.peer.key)))
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
         <div class="hit-title">${esc(peerTitle(d.peer, t('Unnamed')))}</div>
@@ -12694,7 +12984,7 @@ function startForward(msgID) {
   $('#palette-results').innerHTML = rows || `<div class="hit-empty">${esc(t('No other chats yet.'))}</div>`;
   $$('#palette-results .hit').forEach((b) => {
     const destination = b.dataset.forwardTo;
-    b.addEventListener('click', () => doForward(view, destination));
+    b.addEventListener('click', () => { if (!b.hidden) doForward(view, destination); });
   });
   $('#palette-input').focus();
 }
@@ -12715,7 +13005,25 @@ async function doForward(view, toKey) {
   const { ids, from, selection } = view;
   const current = () => !accountView.changing && view.account && view.account === signedInAccount() &&
     view.scope === chatMenuScope() && from === state.active && view.load === state.chatLoad;
-  const destination = state.dialogs.find(d => d.peer.key === toKey);
+  const destination = forwardDestination(toKey);
+  const options = {};
+  if ($('#forward-hide-author').checked) options.drop_author = true;
+  if (options.drop_author && !$('#forward-caption-option').hidden && $('#forward-hide-caption').checked) {
+    options.drop_media_captions = true;
+  }
+  if ($('#forward-silent').checked) options.silent = true;
+  if ($('#forward-later').checked) {
+    const input = $('#forward-date');
+    const date = new Date(input.value);
+    const seconds = Math.floor(date.getTime() / 1000);
+    // Reject nonexistent local times during a daylight-saving jump.
+    if (!Number.isInteger(seconds) || seconds < Math.floor(Date.now() / 1000) + 60 ||
+        seconds > 2147483647 || date.getHours() !== Number(input.value.slice(11, 13))) {
+      input.focus();
+      return toast(t('Choose a time at least one minute from now.'), true);
+    }
+    options.schedule_date = seconds;
+  }
   const selected = new Set(ids);
   const messages = state.messages.filter(m => selected.has(m.msg_id));
   const sameSelection = () => !selection || (state.selectMode && state.selection === selection &&
@@ -12739,8 +13047,15 @@ async function doForward(view, toKey) {
   }
   if (selection) { selectionBusy = selection; renderSelection(); }
   try {
-    const data = await api('/api/forward', { method: 'POST', body: JSON.stringify({ from, to: toKey, ids }) });
+    const data = await api('/api/forward', { method: 'POST', body: JSON.stringify({ from, to: toKey, ids, ...options }) });
     if (!current()) return;
+    if (options.schedule_date) {
+      if (data?.scheduled !== ids.length || data.to !== toKey || data.schedule_date !== options.schedule_date) {
+        return toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+      }
+      if (selection && sameSelection()) stopSelect(true);
+      return toast(t('Scheduled for {chat}').replace('{chat}', () => peerTitle(destination.peer, t('Unnamed'))));
+    }
     const rows = data?.messages;
     if (!Array.isArray(rows) || rows.length !== ids.length ||
         rows.some(m => m?.peer_key !== toKey || m.deleted || !Number.isInteger(m.msg_id) ||
@@ -12749,7 +13064,7 @@ async function doForward(view, toKey) {
       return;
     }
     if (selection && sameSelection()) stopSelect(true);
-    toast(t('Forwarded') + ' to ' + peerTitle(destination.peer, t('Unnamed')));
+    toast(t('Forwarded to {chat}').replace('{chat}', () => peerTitle(destination.peer, t('Unnamed'))));
   } catch (err) {
     // The core refuses a protected forward with a sentence, and it arrives as
     // the server's English. It goes through the same table as every other
@@ -14313,16 +14628,22 @@ function closeCurrentChat() {
   if (row) row.focus({ preventScroll: true });
 }
 
-// Alt+Up and Alt+Down walk the chat list the way the arrow keys walk it from
-// inside: the visible order, one chat at a time.
-function stepChat(direction) {
+// Read the rendered order so folder pins and filtered chats use the same
+// positions that the user sees. Reaching a boundary keeps the draft in place.
+function navigateChat(key) {
   const rows = $$('#chatlist .row[data-peer]');
   if (!rows.length) return;
-  const at = rows.findIndex((row) => row.dataset.peer === state.active);
-  const next = at < 0 ? (direction > 0 ? 0 : rows.length - 1)
-    : Math.min(rows.length - 1, Math.max(0, at + direction));
-  const row = rows[next];
-  if (row) void openPeer(row.dataset.peer);
+  let row;
+  if (/^[1-8]$/.test(key)) {
+    row = rows.filter(el => el.querySelector('.pin'))[Number(key) - 1];
+  } else if (key === 'Home' || key === 'End') {
+    row = key === 'Home' ? rows[0] : rows.at(-1);
+  } else {
+    const at = rows.findIndex(el => el.dataset.peer === state.active);
+    const down = key === 'ArrowDown' || key === 'PageDown';
+    row = at < 0 ? (down ? rows[0] : rows.at(-1)) : rows[at + (down ? 1 : -1)];
+  }
+  if (row && row.dataset.peer !== state.active) void openPeer(row.dataset.peer);
 }
 
 function chatHistoryFailure() {
@@ -15940,6 +16261,12 @@ async function sendVoiceNote(blob, seconds, target, peaks) {
     toast(t('The conversation changed. The voice note was not sent.'), true);
     return;
   }
+  // The recorder has already stopped and released the microphone.
+  if ($('#confirm-voice').checked) {
+    const approved = await confirmAction('Send voice message',
+      t('Send this voice message? Cancel discards the recording.'), 'send');
+    if (!approved || !isAttachmentTarget(target)) return;
+  }
   const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
   const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
   pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false,
@@ -17299,6 +17626,7 @@ function openSearch(peer = null) {
     };
   }
   state.searchPeer = peer;
+  resetForwardOptions();
   state.forwardID = null;
   state.searchFilter = 'all';
   state.searchSender = '';
@@ -18112,6 +18440,9 @@ function closeOverlays() {
   $("#tmdb-credential").value = "";
   if (state.forwardID) {
     state.forwardID = null;
+    resetForwardOptions();
+    $('#palette-input').value = '';
+    $('#palette-input').setAttribute('aria-label', t('Search every message you have cached'));
     $('#palette-input').placeholder = t('Search every message you have cached');
   }
 }
@@ -18612,9 +18943,9 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  // Search Arabic labels with or without ordinary vowel marks and shadda.
+  // Search Arabic labels with or without vowel marks, shadda, superscript alef or tatweel.
   // Keep letters (including hamza), other scripts and the displayed label intact.
-  return String(value || '').normalize('NFKC').replace(/[\u064b-\u0652]/g, '')
+  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0652\u0670]/g, '')
     .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
@@ -18647,7 +18978,7 @@ function findSettingsControls(tab, panel, q) {
     const title = (label.querySelector('strong') || label).textContent;
     add(control, title, label.closest('.setting-row, .extra-row') || label);
   }
-  for (const button of $$('button[id]', panel)) {
+  for (const button of $$('button[id], summary#message-menu-actions', panel)) {
     const row = button.closest('.setting-row');
     const context = row?.querySelector('label strong, strong')?.textContent.trim() || '';
     add(button, button.getAttribute('aria-label') || button.textContent, row || button, context);
@@ -23192,13 +23523,23 @@ function viewerZoomState() {
   return state.viewerZoom;
 }
 
+function positionViewerImage(img, zoom) {
+  const pan = zoom.scale === 1 ? ''
+    : `translate(${Math.round(zoom.x)}px, ${Math.round(zoom.y)}px) scale(${zoom.scale})`;
+  const rotation = viewerTarget?.rotation || 0;
+  img.style.transform = rotation ? `${pan} rotate(${rotation}deg)` : pan;
+}
+
 function applyViewerZoom() {
   const img = $('#viewer-img');
   const badge = $('#viewer-zoom');
   if (!img) return;
   const zoom = viewerZoomState();
-  img.style.transform = zoom.scale === 1 ? ''
-    : `translate(${Math.round(zoom.x)}px, ${Math.round(zoom.y)}px) scale(${zoom.scale})`;
+  $('#viewer-tools').hidden = img.hidden;
+  $('#viewer-out').setAttribute('aria-disabled', String(zoom.scale === 1));
+  $('#viewer-fit').setAttribute('aria-disabled', String(zoom.scale === 1));
+  $('#viewer-in').setAttribute('aria-disabled', String(zoom.scale === VIEWER_ZOOM_STEPS.at(-1)));
+  positionViewerImage(img, zoom);
   img.classList.toggle('zoomed', zoom.scale > 1);
   if (badge) {
     badge.hidden = zoom.scale === 1;
@@ -23211,11 +23552,29 @@ function resetViewerZoom() {
   applyViewerZoom();
 }
 
-function stepViewerZoom(direction) {
+function rotateViewerLeft() {
+  if (!viewerTarget || $('#viewer-img').hidden) return;
+  viewerTarget.rotation = ((viewerTarget.rotation || 0) - 90) % 360;
+  const zoom = viewerZoomState();
+  [zoom.x, zoom.y] = [zoom.y, -zoom.x];
+  reclampViewerZoom();
+}
+
+function stepViewerZoom(direction, pointer) {
   const zoom = viewerZoomState();
   const current = VIEWER_ZOOM_STEPS.findIndex((s) => Math.abs(s - zoom.scale) < 0.01);
   const at = current === -1 ? 0 : current;
   const next = Math.min(VIEWER_ZOOM_STEPS.length - 1, Math.max(0, at + direction));
+  const ratio = VIEWER_ZOOM_STEPS[next] / zoom.scale;
+  if (ratio === 1) return;
+  // Keep the same image point under the pointer, subject to the pan limits.
+  if (pointer) {
+    const rect = $('#viewer-stage').getBoundingClientRect();
+    const x = pointer.clientX - rect.left - rect.width / 2;
+    const y = pointer.clientY - rect.top - rect.height / 2;
+    zoom.x = x + (zoom.x - x) * ratio;
+    zoom.y = y + (zoom.y - y) * ratio;
+  }
   zoom.scale = VIEWER_ZOOM_STEPS[next];
   // Zooming back out re-centres: a pan that only made sense at 4x leaves the
   // photo somewhere odd at 1.5x.
@@ -23233,8 +23592,9 @@ function viewerPanLimits(scale = viewerZoomState().scale) {
   if (!stage || !img) return { x: 0, y: 0 };
   // offsetWidth is the layout box - the size the photo is drawn at before the
   // transform - so the rendered size is that box times the zoom.
-  const renderedW = img.offsetWidth * scale;
-  const renderedH = img.offsetHeight * scale;
+  const sideways = img.classList.contains('sideways');
+  const renderedW = (sideways ? img.offsetHeight : img.offsetWidth) * scale;
+  const renderedH = (sideways ? img.offsetWidth : img.offsetHeight) * scale;
   return {
     x: Math.max(0, (renderedW - stage.clientWidth) / 2),
     y: Math.max(0, (renderedH - stage.clientHeight) / 2),
@@ -23256,7 +23616,13 @@ function reclampViewerZoom() {
   const img = $('#viewer-img');
   const stage = $('#viewer-stage');
   const fit = viewerTarget?.fit;
-  const scale = fit && Math.min(1, stage.clientWidth / fit.w, stage.clientHeight / fit.h);
+  const sideways = Boolean(viewerTarget?.rotation % 180);
+  const width = sideways ? stage.clientHeight : stage.clientWidth;
+  const height = sideways ? stage.clientWidth : stage.clientHeight;
+  img.classList.toggle('sideways', sideways);
+  img.style.maxInlineSize = sideways ? width + 'px' : '';
+  img.style.maxBlockSize = sideways ? height + 'px' : '';
+  const scale = fit && Math.min(1, width / fit.w, height / fit.h);
   img.style.inlineSize = scale > 0 ? `${fit.w * scale}px` : '';
   img.style.blockSize = scale > 0 ? `${fit.h * scale}px` : '';
   clampViewerPan();
@@ -23268,26 +23634,31 @@ function bindViewerZoom() {
   const img = $('#viewer-img');
   if (!stage || !img || stage.dataset.zoomBound) return;
   stage.dataset.zoomBound = '1';
+  $('#viewer-rotate').addEventListener('click', rotateViewerLeft);
+  $('#viewer-in').addEventListener('click', () => stepViewerZoom(1));
+  $('#viewer-out').addEventListener('click', () => stepViewerZoom(-1));
+  $('#viewer-fit').addEventListener('click', resetViewerZoom);
+  img.addEventListener('load', reclampViewerZoom);
   stage.addEventListener('dblclick', (event) => {
-    if (event.target.closest('button')) return;
+    if (img.hidden || event.target.closest('button')) return;
     const zoom = viewerZoomState();
     if (zoom.scale > 1) resetViewerZoom();
     else { zoom.scale = 2; applyViewerZoom(); }
   });
   stage.addEventListener('wheel', (event) => {
-    if (!img || img.hidden) return;
+    if (img.hidden || !event.deltaY) return;
     event.preventDefault();
-    stepViewerZoom(event.deltaY < 0 ? 1 : -1);
+    stepViewerZoom(event.deltaY < 0 ? 1 : -1, event);
   }, { passive: false });
   let drag = null;
   stage.addEventListener('pointerdown', (event) => {
     const zoom = viewerZoomState();
-    if (zoom.scale === 1 || event.button !== 0 || !img || img.hidden) return;
+    if (zoom.scale === 1 || event.button !== 0 || img.hidden || event.target.closest('button')) return;
     drag = { x: event.clientX, y: event.clientY, ox: zoom.x, oy: zoom.y, id: event.pointerId };
     img.classList.add('dragging');
     // A pointer that is already gone (or a synthetic one) has nothing to capture;
     // the drag still works without it because the stage keeps receiving moves.
-    try { stage.setPointerCapture?.(event.pointerId); } catch (e) { /* no active pointer */ }
+    try { img.setPointerCapture?.(event.pointerId); } catch (e) { /* no active pointer */ }
   });
   stage.addEventListener('pointermove', (event) => {
     if (!drag || event.pointerId !== drag.id) return;
@@ -23295,7 +23666,7 @@ function bindViewerZoom() {
     zoom.x = drag.ox + (event.clientX - drag.x);
     zoom.y = drag.oy + (event.clientY - drag.y);
     clampViewerPan();
-    applyViewerZoom();
+    positionViewerImage(img, zoom);
   });
   const endDrag = (event) => {
     if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.id)) return;
@@ -23304,14 +23675,20 @@ function bindViewerZoom() {
   };
   stage.addEventListener('pointerup', endDrag);
   stage.addEventListener('pointercancel', endDrag);
+  img.addEventListener('lostpointercapture', endDrag);
   if (typeof ResizeObserver === 'function') {
     const observer = new ResizeObserver(() => reclampViewerZoom());
     observer.observe(stage);
   }
   window.addEventListener('resize', reclampViewerZoom);
   document.addEventListener('keydown', (event) => {
-    if (!$('#viewer').open) return;
-    if (event.key === '+' || event.key === '=') { event.preventDefault(); stepViewerZoom(1); }
+    if (!$('#viewer').open || viewerMenuTarget || event.defaultPrevented || event.altKey || event.metaKey) return;
+    if (event.ctrlKey && !event.shiftKey && event.code === 'KeyR') {
+      event.preventDefault();
+      if (!event.repeat) rotateViewerLeft();
+      return;
+    }
+    if (event.key === '+' || event.key === '=' || (event.ctrlKey && ['*', ']'].includes(event.key))) { event.preventDefault(); stepViewerZoom(1); }
     else if (event.key === '-' || event.key === '_') { event.preventDefault(); stepViewerZoom(-1); }
     else if (event.key === '0') { event.preventDefault(); resetViewerZoom(); }
     else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -25553,15 +25930,15 @@ function bindApp() {
   });
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
-    // The four formatting shortcuts. They come before anything else so a
-    // browser binding for the same chord never sees them.
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing) {
-      const key = e.key.toLowerCase();
-      const style = key === 'b' && !e.shiftKey ? 'bold'
-        : key === 'i' && !e.shiftKey ? 'italic'
-          : key === 'm' && e.shiftKey ? 'code'
-            : key === 'b' && e.shiftKey ? 'pre' : '';
-      if (style && applyComposerFormat(style)) { e.preventDefault(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing && e.keyCode !== 229) {
+      // Physical keys keep shortcuts usable under an Arabic keyboard layout.
+      const key = /^[a-z]$/i.test(e.key) ? e.key : e.code?.replace(/^Key/, '');
+      const style = (e.shiftKey ? COMPOSER_SHIFT_KEYS : COMPOSER_KEYS)[key?.toLowerCase()];
+      if (style && composer.selectionEnd > composer.selectionStart) {
+        e.preventDefault();
+        if (!e.repeat) applyComposerFormat(style);
+        return;
+      }
     }
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
@@ -25692,6 +26069,32 @@ function bindApp() {
     openStickers();
     pop.focus({ preventScroll: true });
   });
+  const source = $('#sticker-source');
+  source.setAttribute('aria-label', t('Sticker and GIF collections'));
+  for (const [value, label] of Object.entries(stickerSources)) source.add(new Option(t(label), value));
+  source.addEventListener('change', () => {
+    if (!stickerCurrent?.()) return;
+    $('#sticker-query').value = '';
+    $('#sticker-search').hidden = source.value !== 'search';
+    if (source.value === 'search') $('#sticker-query').focus();
+    if (source.value === 'packs') openStickers();
+    else openStickerSet(source.value);
+  });
+  const findStickers = () => {
+    if (source.value === 'search') openStickerSet('search', false, $('#sticker-query').value.trim());
+  };
+  $('#sticker-find').addEventListener('click', findStickers);
+  $('#sticker-query').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) findStickers();
+  });
+  $('#sticker-clear').textContent = t('Clear recent stickers');
+  $('#sticker-clear').addEventListener('click', () => changePickerCollection('clear-recent'));
+  $('#sticker-manage').addEventListener('click', () => {
+    if (stickerCurrent?.()) setPickerMode(!$('#sticker-pop').hasAttribute('data-managing'));
+  });
   // Pack tabs use manual activation: moving focus must not download a pack.
   // The strip sits below the pictures. Up enters the grid; Down past its
   // last row returns to the selected pack. Native buttons handle Enter/Space.
@@ -25704,7 +26107,7 @@ function bindApp() {
     const cell = event.target.closest('[data-sticker-doc]');
     if (!pack && !cell) return;
     const strip = $('#sticker-packs');
-    const activeTab = strip.querySelector('[aria-selected="true"]');
+    const activeTab = strip.hidden ? $('#sticker-source') : strip.querySelector('[aria-selected="true"]');
     const body = $('#sticker-body');
     const dir = getComputedStyle(pack ? strip : body).direction === 'rtl' ? -1 : 1;
     const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
@@ -25732,6 +26135,7 @@ function bindApp() {
     }
     event.preventDefault();
     if (target && !target.disabled) {
+      if (target === source) return source.focus();
       const group = target.hasAttribute('data-sticker-set') ? strip : body;
       const previous = group.querySelector('[tabindex="0"]');
       if (previous) previous.tabIndex = -1;
@@ -25745,7 +26149,7 @@ function bindApp() {
       if (!stickerCurrent?.()) return closeStickers();
       const id = pack.dataset.stickerSet;
       if (!stickerID(id) || id === stickerOpenSet) return;
-      localStorage.setItem(profileKey('sticker-pack'), id);
+      try { localStorage.setItem(profileKey('sticker-pack'), id); } catch { /* session only */ }
       const keepFocus = document.activeElement === pack;
       openStickerSet(id);
       // Selecting repaints the tabs synchronously, before the network reply.
@@ -25755,9 +26159,15 @@ function bindApp() {
     const sticker = ev.target.closest('button[data-sticker-doc]');
     if (!sticker) return;
     if (!stickerCurrent?.()) return closeStickers();
+    if ($('#sticker-pop').hasAttribute('aria-busy')) return;
+    if ($('#sticker-pop').hasAttribute('data-managing')) {
+      const action = source.value === 'gifs' ? 'remove-gif' : source.value === 'favorites' ? 'unfavorite' : 'favorite';
+      return changePickerCollection(action, sticker.dataset.stickerDoc);
+    }
     sendSticker(sticker.dataset.stickerDoc);
   });
   function dismissOutsideStickers(e) {
+    if (e.target.closest('#action-confirm')) return;
     const pop = $('#sticker-pop');
     if (!e.target.isConnected) return;
     if (!pop.hidden && !pop.contains(e.target) && !$('#btn-sticker').contains(e.target)) closeStickers();
@@ -26013,7 +26423,7 @@ function bindApp() {
     }
     if (state.selectMode && !e.target.closest('.msg-actions')) {
       const row = e.target.closest('.msg');
-      if (row) { toggleSelected(parseInt(row.dataset.id, 10)); return; }
+      if (row) { toggleSelected(parseInt(row.dataset.id, 10), e.shiftKey); return; }
     }
     const retryButton = e.target.closest('.msg .bubble .retry');
     if (retryButton) {
@@ -26022,7 +26432,7 @@ function bindApp() {
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {
-      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0)) e.preventDefault();
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0, e.detail === 0 || e.ctrlKey || e.metaKey)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');
@@ -26231,9 +26641,21 @@ function bindApp() {
     return true;
   };
 
+  // Telegram only accepts caption removal together with hidden attribution.
+  $('#forward-later').addEventListener('change', event => {
+    const input = $('#forward-date');
+    input.hidden = !event.target.checked;
+    if (!input.hidden) input.focus();
+  });
+  $('#forward-hide-caption').addEventListener('change', event => {
+    if (event.target.checked) $('#forward-hide-author').checked = true;
+  });
+  $('#forward-hide-author').addEventListener('change', event => {
+    if (!event.target.checked) $('#forward-hide-caption').checked = false;
+  });
   let searchTimer = null;
   $('#palette-input').addEventListener('input', (e) => {
-    if (state.forwardID) return;
+    if (state.forwardID) return filterForwardChats(e.target.value);
     clearTimeout(searchTimer);
     if (state.searchScope === 'public') {
       // A directory query is a request to Telegram, so it waits longer than the
@@ -26292,7 +26714,7 @@ function bindApp() {
     }
     const view = state.searchSnapshot;
     if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
-    const hits = $$('#palette-results .hit');
+    const hits = $$('#palette-results .hit:not([hidden])');
     if (!hits.length) return;
     const field = $('#palette-input');
     const focused = document.activeElement;
@@ -26348,7 +26770,8 @@ function bindApp() {
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
-      'uno-translucent-deleted', 'uno-folder-unread-counts',
+      'uno-translucent-deleted', 'uno-folder-unread-counts', 'uno-avatar-radius', 'uno-rounded-stickers', 'uno-message-menu',
+      'uno-hide-user-reactions', 'uno-hide-group-reactions', 'uno-hide-channel-reactions',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
     if (accountView.changing || chatMenuScope() !== scope) return;
@@ -26530,6 +26953,26 @@ function bindApp() {
       try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
     });
   }
+  for (const id of ['hide-user-reactions', 'hide-group-reactions', 'hide-channel-reactions',
+    'rounded-stickers', 'confirm-sticker', 'confirm-voice']) {
+    localToggle($('#' + id), 'data-' + id, 'uno-' + id);
+  }
+  bindMenuPreferences();
+  const radius = $('#avatar-radius');
+  const paintRadius = () => {
+    $('#avatar-radius-value').textContent = radius.value + '%';
+    document.documentElement.style.setProperty('--avatar-radius', radius.value + '%');
+  };
+  try {
+    const value = localStorage.getItem(profileKey('uno-avatar-radius'));
+    if (value !== null && /^(?:[0-9]|[1-4][0-9]|50)$/.test(value)) radius.value = value;
+  } catch { /* use circular avatars */ }
+  paintRadius();
+  radius.addEventListener('input', paintRadius);
+  radius.addEventListener('change', () => {
+    paintRadius();
+    try { localStorage.setItem(profileKey('uno-avatar-radius'), radius.value); } catch { /* session only */ }
+  });
   localToggle(noTails, 'data-no-tails', 'uno-no-tails');
   localToggle(translucentDeleted, 'data-translucent-deleted', 'uno-translucent-deleted');
   const wideMessages = $('#wide-messages');
@@ -26687,9 +27130,14 @@ function bindApp() {
       if (e.key === '9') { e.preventDefault(); openArchiveFolder(); return; }
       if (e.key.toLowerCase() === 'w') { e.preventDefault(); closeCurrentChat(); return; }
     }
-    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const chatKey = e.altKey
+      ? (e.ctrlKey ? ['Home', 'End'] : ['ArrowUp', 'ArrowDown']).includes(e.key)
+      : e.ctrlKey && (['PageUp', 'PageDown'].includes(e.key) || /^[1-8]$/.test(e.key));
+    if (chatKey && !e.shiftKey && !e.metaKey && !e.defaultPrevented && !$('#app').hidden &&
+        !accountView.changing && !state.selectMode && $('#overlay').hidden &&
+        !document.querySelector('dialog[open]') && !e.getModifierState('AltGraph')) {
       e.preventDefault();
-      stepChat(e.key === 'ArrowUp' ? -1 : 1);
+      navigateChat(e.key);
       return;
     }
     if (e.key === 'Escape') {

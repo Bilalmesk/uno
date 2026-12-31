@@ -5099,10 +5099,11 @@ async function runChatMenuAction(action) {
   }
   if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
   if (action === 'copy_username') {
-    if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
-    navigator.clipboard.writeText('@' + dialog.peer.username).then(() => {
-      if (current()) toast(t('Copied'));
-    }, () => toast(t('Could not copy'), true));
+    void copyOrSave('@' + dialog.peer.username, '@' + dialog.peer.username + '.txt').then(how => {
+      if (!current()) return;
+      if (how === 'copied') toast(t('Copied'));
+      else if (how === 'saved') toast(t('Saved to your downloads instead'));
+    });
     return;
   }
   if (action === 'view_profile') {
@@ -6321,7 +6322,10 @@ function bindMessageMenu() {
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);
-      if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+      if (link) void copyOrSave(link, 'message-link.txt').then(how => {
+        if (how === 'copied') toast(t('Copied'));
+        else if (how === 'saved') toast(t('Saved to your downloads instead'));
+      });
     }
     if (action === 'translate') void translateMessage(message, target.row);
     if (action === 'shot') void openMessageShot([message]);
@@ -7291,10 +7295,11 @@ function bindChatHeaderMenu() {
     closeChatHeaderMenu(true);
     if (!allowed) return;
     if (action === 'copy_name') {
-      if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
-      navigator.clipboard.writeText(target.title).then(() => {
-        if (chatHeaderMenuCurrent(target)) toast(t('Copied'));
-      }, () => toast(t('Could not copy'), true));
+      void copyOrSave(target.title, target.title + '.txt').then(how => {
+        if (!chatHeaderMenuCurrent(target)) return;
+        if (how === 'copied') toast(t('Copied'));
+        else if (how === 'saved') toast(t('Saved to your downloads instead'));
+      });
       return;
     }
     if (action === 'profile') { void openPeerProfile(); return; }
@@ -12027,6 +12032,66 @@ function copyHTMLText(m) {
   // Block-level spans are closed around the whole message by the tags above, so
   // the payload is one fragment and never a document.
   return out;
+}
+
+// copyText puts text on the clipboard by every route the page has, and answers
+// whether it landed. The clipboard API refuses for reasons the page cannot see:
+// no permission, no gesture, a shell that denies it. A refusal is a thing to
+// work around, not a thing to tell a person about, so the second route is the
+// old selection copy, which works wherever the API does not.
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      // Fall through to the field route rather than reporting the refusal.
+    }
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+// saveText writes text to a file, the last route when the clipboard will not
+// take it. The person asked to have the words somewhere; a file is that.
+function saveText(text, name) {
+  try {
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name || 'uno-copy.txt';
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// copyOrSave is where the routes meet: copy, and if the clipboard will not take
+// it, save it. It answers what happened so a caller says the true thing in one
+// short line instead of an apology.
+async function copyOrSave(text, name) {
+  if (await copyText(text)) return 'copied';
+  if (saveText(text, name)) return 'saved';
+  return 'failed';
 }
 
 function copyPayload(m) {
@@ -22617,11 +22682,10 @@ function bindVaultMenu() {
       return;
     }
     if (action === 'copy_name') {
-      if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
-      navigator.clipboard.writeText(target.name).then(() => {
-        if (vaultMenuCurrent(target)) toast(t('Copied'));
-      }, () => {
-        if (vaultMenuCurrent(target)) toast(t('Could not copy'), true);
+      void copyOrSave(target.name, target.name + '.txt').then(how => {
+        if (!vaultMenuCurrent(target)) return;
+        if (how === 'copied') toast(t('Copied'));
+        else if (how === 'saved') toast(t('Saved to your downloads instead'));
       });
     }
   });
@@ -23558,17 +23622,26 @@ async function surfaceMenuAction(action) {
   if (action === 'paste') {
     const field = target.field || $('#composer');
     closeSurfaceMenu(true);
+    let text = '';
     try {
-      const text = await navigator.clipboard.readText();
-      // The clipboard resolves after the await, so the context is checked again
-      // here, and the text only ever goes into the field the menu was opened on.
-      if (!surfaceMenuCurrent(target) || !field || !field.isConnected) { toast(t('Nothing to paste'), true); return; }
-      if (!text) { toast(t('Nothing to paste'), true); return; }
-      if (field) field.focus({ preventScroll: true });
-      insertAtCursor(field || $('#composer'), text);
-    } catch (err) {
-      toast(t('Nothing to paste'), true);
+      text = await navigator.clipboard.readText();
+    } catch (_) {
+      // The read is refused for reasons the page cannot see; the field's own
+      // paste route still works, and it is the one the menu was opened on.
+      text = '';
     }
+    // The clipboard resolves after the await, so the context is checked again
+    // here, and the text only ever goes into the field the menu was opened on.
+    if (!surfaceMenuCurrent(target) || !field || !field.isConnected) return;
+    if (!text) {
+      // Nothing to paste is not a failure: ask the field to paste, which is the
+      // same thing the keyboard does, and say nothing if it also has nothing.
+      field.focus({ preventScroll: true });
+      try { document.execCommand('paste'); } catch (_) {}
+      return;
+    }
+    field.focus({ preventScroll: true });
+    insertAtCursor(field || $('#composer'), text);
     return;
   }
   // A field's Cut and Copy go through the field's own selection. A link or a
@@ -23579,10 +23652,18 @@ async function surfaceMenuAction(action) {
     closeSurfaceMenu(true);
     if (!field.isConnected) return;
     field.focus({ preventScroll: true });
-    try {
-      document.execCommand(action);
-    } catch (err) {
-      toast(t(action === 'cut' ? 'Could not cut' : 'Could not copy'), true);
+    let ok = false;
+    try { ok = document.execCommand(action); } catch (_) { ok = false; }
+    if (!ok && action === 'copy') {
+      // The field's own copy was refused; the selection is still the field's, so
+      // the same text goes through the copy route that works without it.
+      const chosen = typeof field.value === 'string'
+        ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
+        : window.getSelection()?.toString() || '';
+      if (chosen) void copyOrSave(chosen, 'uno-copy.txt').then(how => {
+        if (how === 'copied') toast(t('Copied'));
+        else if (how === 'saved') toast(t('Saved to your downloads instead'));
+      });
     }
     return;
   }
@@ -23637,12 +23718,9 @@ async function surfaceMenuAction(action) {
         return;
       }
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t('Copied'));
-    } catch (err) {
-      toast(t('Could not copy'), true);
-    }
+    const how = await copyOrSave(text, 'uno-copy.txt');
+    if (how === 'copied') toast(t('Copied'));
+    else if (how === 'saved') toast(t('Saved to your downloads instead'));
     return;
   }
   if (action === 'open') {
@@ -25862,7 +25940,7 @@ function bindApp() {
     if (act === 'copy') {
       const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
       const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');
-      if (!text) { toast(t('Nothing to copy'), true); return; }
+      if (!text) return;
       // Every row in the selection has to be allowed, and the answer is the
       // core's: a selection is one action, so a member it may not export stops
       // the whole copy rather than being quietly left out of it.
@@ -25876,10 +25954,12 @@ function bindApp() {
       const verdict = await selectionExportVerdict(peer, chosen);
       if (intent !== exportIntent || !current() || stamp() !== before) return;
       if (!verdict.ok) { toast(verdict.reason, true); return; }
-      try {
-        await navigator.clipboard.writeText(text);
-        if (current()) { toast(t('Copied')); stopSelect(true); }
-      } catch (err) { if (current()) toast(t('Could not copy'), true); }
+      const how = await copyOrSave(text, 'uno-copy.txt');
+      if (current()) {
+        if (how === 'copied') toast(t('Copied'));
+        else if (how === 'saved') toast(t('Saved to your downloads instead'));
+        if (how !== 'failed') stopSelect(true);
+      }
       return;
     }
     if (act !== 'delete-all' && act !== 'delete-me') return;

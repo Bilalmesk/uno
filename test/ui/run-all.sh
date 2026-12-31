@@ -515,6 +515,10 @@ start_fixture 8917 2fa || exit 1
 run node test/ui/login.js http://127.0.0.1:8917/
 stop_fixture
 
+start_fixture 8938 login || exit 1
+run node test/ui/qr-login.js http://127.0.0.1:8938/
+stop_fixture
+
 start_fixture 8907 || exit 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/appearance-preview.js http://127.0.0.1:8907/

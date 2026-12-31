@@ -16,7 +16,7 @@ client, not a live account.
 | Login code delivered in-app or by SMS | done | Whatever Telegram chooses; no fallback to a call yet |
 | Two-step password (SRP) | done | `auth.checkPassword` through gotd's SRP helper |
 | Session persistence across restarts | done | `session.json`, 0600, reused instead of re-login |
-| QR-code login | missing | `auth.exportLoginToken`; faster than typing a code |
+| QR-code login | unverified | Desktop `Telegram/SourceFiles/intro/intro_qr.cpp:449-568` and Web A `src/components/auth/AuthQrCode.tsx:74-108,148-180`. Uno exports and renders locally, refreshes on approval or expiry, imports after a DC switch and uses the existing password and account checks. See `internal/tg/qr_login.go`, `internal/tg/qr_login_test.go`, `internal/server/qr_login_test.go` and `test/ui/qr-login.js`. English and Arabic fixture tests cover expiry, cancellation, stale replies and two-step handoff. A live scan needs a second authorized test device. |
 | Multiple accounts side by side | done | Separate session, drafts, settings, cache and download queue per profile; only the selected account connects. `internal/accountset`, the switcher on the account portrait, and `test/ui/account-switcher.js` and `test/ui/send-scope.js` |
 | Active sessions list / terminate others | done | Settings → Account lists Telegram's `account.getAuthorizations` sessions (device, app, IP, last active) with this device marked, and ends any other through `account.resetAuthorization`; the current session ends through Sign out. `internal/tg/sessions.go`, `test/ui/account-sessions.js` |
 | Profile editing (name, bio) | done | Settings → Edit my profile, `internal/tg/my_profile.go`, `test/ui/my-profile.js`. Editing the **username** is not there yet |

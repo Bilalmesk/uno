@@ -815,10 +815,12 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 		t.Fatal("the runner exited without releasing the media lease")
 	}
 	m.mediaUse.Unlock()
-	at := s.Present()
-	time.Sleep(100 * time.Millisecond)
-	if got := s.Present(); got != at {
-		t.Fatalf("%d bytes were here when the runner exited and %d later", at, got)
+	// Exactly the two admitted parts and no more. No permit is outstanding when
+	// the close lands, so a range worker that has not passed the gate can only
+	// take ctx.Done(), and nothing can publish a third part after the runner has
+	// exited. This asserts the count itself instead of sampling it.
+	if got := s.Present(); got != 2*streamPart {
+		t.Fatalf("%d bytes are here after the runner exited; exactly two were admitted", got)
 	}
 }
 

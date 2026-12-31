@@ -195,8 +195,20 @@ func (c *outgoingCall) Invoke(ctx context.Context, in bin.Encoder, out bin.Decod
 func (c *outgoingCall) report(phase string) {
 	// Record the failing stage, without the peer, call ID or media settings.
 	switch phase {
-	case "media_timeout", "answer_timeout", "relay_timeout", "signaling_failed", "failed", "relay", "private":
-		log.Printf("uno: outgoing call ended: %s", phase)
+	case "media_timeout":
+		log.Print("uno: outgoing call timed out waiting for local media")
+	case "answer_timeout":
+		log.Print("uno: outgoing call timed out waiting for an answer")
+	case "relay_timeout":
+		log.Print("uno: outgoing call relay timed out")
+	case "signaling_failed":
+		log.Print("uno: outgoing call signaling failed")
+	case "failed":
+		log.Print("uno: outgoing call setup failed")
+	case "relay":
+		log.Print("uno: outgoing call relay unavailable")
+	case "private":
+		log.Print("uno: outgoing call restricted by privacy settings")
 	}
 	data := map[string]string{"id": c.id, "phase": phase}
 	for key, value := range c.relayDetail {

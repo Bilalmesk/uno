@@ -3962,6 +3962,49 @@ function toggleSelected(id, extend = false) {
   renderSelection();
 }
 
+// A press inside a selected message is two gestures that start the same way: a
+// click keeps the whole message selected, and a drag across its text narrows the
+// selection to what the drag covers. The bubble is inert in selection mode, so a
+// drag would select nothing at all; the press is therefore handed to the text
+// before the browser decides what the drag is, and selection mode is left only if
+// the drag actually produced a selection. A press that never moves puts the
+// bubble back before the click is dispatched, so a plain click still toggles the
+// message exactly as it did.
+function bindSelectionNarrowing() {
+  const history = $('#messages');
+  if (!history) return;
+  let pressed = null;
+  const bubbleUnder = (row, x, y) => $$('.bubble', row).find(bubble => {
+    const box = bubble.getBoundingClientRect();
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  }) || null;
+  const release = () => {
+    if (!pressed) return;
+    pressed.bubble.inert = state.selectMode;
+    pressed.bubble.style.pointerEvents = '';
+    pressed = null;
+  };
+  history.addEventListener('pointerdown', event => {
+    if (!state.selectMode || !event.isTrusted || event.button !== 0 || pressed) return;
+    const row = event.target.closest?.('.msg');
+    if (!row || !state.selection.has(Number(row.dataset.id))) return;
+    const bubble = bubbleUnder(row, event.clientX, event.clientY);
+    if (!bubble) return;
+    bubble.inert = false;
+    bubble.style.pointerEvents = 'auto';
+    pressed = { bubble };
+  }, true);
+  history.addEventListener('pointerup', () => {
+    if (!pressed) return;
+    const selection = window.getSelection();
+    const narrowed = Boolean(selection && !selection.isCollapsed && selection.toString().trim() &&
+      pressed.bubble.contains(selection.anchorNode) && pressed.bubble.contains(selection.focusNode));
+    release();
+    if (narrowed) stopSelect();
+  }, true);
+  history.addEventListener('pointercancel', release, true);
+}
+
 function bindSelectionHistory() {
   const history = $('#messages');
   history.addEventListener('click', (event) => {
@@ -25747,6 +25790,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindSelectionNarrowing();
   bindSpoilers();
   bindPollVotes();
   const playBox = $('#messages');

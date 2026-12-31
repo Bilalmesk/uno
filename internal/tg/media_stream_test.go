@@ -729,6 +729,12 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	const size = 64 * streamPart
 	m := &Manager{}
 	var s *MediaStream
+	// The fetch lets one part through per token, so the test decides how far it
+	// gets instead of guessing how long it takes. Without that, the test is a
+	// measurement of the machine: on a fast one the fetch finishes and retires
+	// before the close that is meant to stop it, and the only thing the failure
+	// could say was "false".
+	tokens := make(chan struct{}, 64)
 	fetch := func(ctx context.Context, begin, finish int64) error {
 		body := make([]byte, streamPart)
 		for off := begin; off < finish; off += streamPart {
@@ -739,39 +745,41 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
 				return err
 			}
-			time.Sleep(15 * time.Millisecond)
+			select {
+			case <-tokens:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 		return nil
 	}
 	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
 	go s.run()
-	deadline := time.Now().Add(5 * time.Second)
-	for s.Present() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no bytes arrived, so there was nothing to stop")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	// Let the first part through and wait for it to land.
+	tokens <- struct{}{}
+	waitPresent(t, s, streamPart, 5*time.Second)
 	// The same video is played again, which is what OpenStream does when it
 	// finds a fetch already running: the new play becomes the one a stop names.
 	s.usePlay("play-2")
 	if _, stopped := m.PauseStream("user:1", 7, "play-1"); stopped {
 		t.Fatal("a close for the play that had gone stopped the fetch of the play that had not")
 	}
-	// The fetch is still running: this is the assertion the token exists for.
-	time.Sleep(20 * time.Millisecond)
-	at := s.Present()
-	time.Sleep(60 * time.Millisecond)
-	if got := s.Present(); got <= at {
-		t.Fatalf("the fetch stopped at %d bytes after a close that named the older play", at)
-	}
-	// The play that is actually open stops it.
+	// The fetch is still running: one more token lets one more part land, and
+	// nothing else has been stopped.
+	tokens <- struct{}{}
+	waitPresent(t, s, 2*streamPart, 5*time.Second)
+	// The play that is actually open stops it. The message says which of the two
+	// reasons the close was refused, because "false" alone told us nothing.
 	if _, stopped := m.PauseStream("user:1", 7, "play-2"); !stopped {
-		t.Fatal("the close for the play that was open did not stop the fetch")
+		if live := m.streamFor("user:1:7:full"); live == nil {
+			t.Fatal("the close for the open play was refused because the fetch was no longer in the manager")
+		}
+		t.Fatal("the close for the open play was refused while the fetch was still running")
 	}
-	time.Sleep(20 * time.Millisecond)
-	at = s.Present()
-	time.Sleep(60 * time.Millisecond)
+	// Nothing more arrives: the fetch is waiting on the context, which the close
+	// has ended.
+	at := s.Present()
+	time.Sleep(100 * time.Millisecond)
 	if got := s.Present(); got != at {
 		t.Fatalf("%d bytes were here when the open play closed and %d later", at, got)
 	}

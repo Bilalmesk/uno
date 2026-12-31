@@ -246,9 +246,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.evaluate(() => {
       window.__toastCalls = [];
       const real = window.toast;
-      // Forwarded whole, not as (text, bad): a wrapper that drops the third
-      // argument strips the action off every notice raised after it is
-      // installed, and the app looks like it never offered one.
+      // Forwarded whole, not as (text, bad). A wrapper that drops an argument
+      // does not merely fail to observe the app: it observes a different app and
+      // reports on that one. The rule for every wrapper in these harnesses: a
+      // replaced function must behave identically with and without the wrapper,
+      // proved on a case that already passes, before any assertion that touches
+      // it is trusted.
       window.toast = (...args) => { window.__toastCalls.push(String(args[0])); return real.apply(window, args); };
     });
     const toastCalls = () => page.evaluate(() => window.__toastCalls.slice());

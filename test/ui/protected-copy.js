@@ -329,6 +329,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('and says why rather than saving quietly',
     seen.toasts.some((v) => /protected/i.test(v)), JSON.stringify(seen.toasts.slice(-3)));
 
+  // The same viewer Save on a photo the app never got an answer for: nothing is
+  // written, and it says the one thing it knows instead of saving quietly.
+  // The viewer is closed first, not just escaped from: an open viewer keeps
+  // drawing the previous photo, and a Save pressed on it would be a Save of that
+  // photo. The toast memory is cleared for the same reason, so a sentence the app
+  // is entitled to suppress cannot look like silence.
+  await page.evaluate(() => { if (document.querySelector('#viewer').open) closeViewer(true); });
+  await sleep(300);
+  await page.evaluate(() => {
+    try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+    const stack = document.getElementById('toasts');
+    if (stack) stack.replaceChildren();
+    window.__toasts.length = 0;
+  });
+  const beforeUnknownViewer = (await spies()).downloads;
+  const toastsBeforeUnknownViewer = 0;
+  await openViewer(507);
+  const offeredUnknown = await viewerSave();
+  seen = await spies();
+  // The Save has to be there to press: a menu without it would make "writes
+  // nothing" true for the wrong reason.
+  check('the viewer offers Save for an unknown photo, so it can be asked about',
+    offeredUnknown === true, JSON.stringify({ offered: offeredUnknown }));
+  check('an unknown photo opened in the viewer writes nothing',
+    seen.downloads === beforeUnknownViewer,
+    JSON.stringify({ offered: offeredUnknown, downloads: seen.downloads }));
+  check('and the viewer save says only what it knows',
+    seen.toasts.slice(toastsBeforeUnknownViewer).includes('Not saved. Uno could not check this message.'),
+    JSON.stringify({ after: seen.toasts.slice(toastsBeforeUnknownViewer), all: seen.toasts, before: toastsBeforeUnknownViewer }));
+  await page.keyboard.press('Escape');
+  await sleep(200);
+
   // Identity is not permission. The revision never changes when a message
   // becomes protected or is removed, so a copy whose bytes are still in flight
   // must ask the permission again rather than the identity alone.
@@ -368,8 +400,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // what the app says when it could not check - for a save and for a copy - and
   // that a selection answers the same whichever order its rows are in.
   const LINES = {
-    en: { copy: 'Not copied. Uno could not check this message.', save: 'Not saved. Uno could not check this message.' },
-    ar: { copy: 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.', save: 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.' },
+    en: { copy: 'Not copied. Uno could not check this message.', save: 'Not saved. Uno could not check this message.',
+      protected: 'One of these messages is protected and cannot be copied.' },
+    ar: { copy: 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.', save: 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
+      protected: 'إحدى هذه الرسائل محمية ولا يمكن نسخها.' },
   };
   const claimsCause = (v) => /Telegram could not be reached|check the chat|could not confirm|cannot confirm|not connected/i.test(v);
   const clearToasts = () => page.evaluate(() => { window.__toasts.length = 0; });
@@ -384,8 +418,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     const want = LINES[lang];
 
+    // The app raises an identical sentence at most once in eight seconds, so each
+    // case starts from a clean memory: the sentence is the observable here.
+    const resetToasts = async () => page.evaluate(() => {
+      try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+      const stack = document.getElementById('toasts');
+      if (stack) stack.replaceChildren();
+      window.__toasts.length = 0;
+    });
+
     // Save on a photo the app never got an answer for.
-    await clearToasts();
+    await resetToasts();
     const beforeSave = (await spies()).downloads;
     const saveMenu = await useAction(507, 'save_media');
     let now = await spies();
@@ -396,7 +439,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       now.toasts.some((v) => v === want.save) && !now.toasts.some(claimsCause), JSON.stringify(now.toasts));
 
     // Copy the same unanswered photo: the copy line, not the save line.
-    await clearToasts();
+    await resetToasts();
     const beforeCopy = (await spies()).images;
     await useAction(507, 'copy_image');
     now = await spies();
@@ -440,6 +483,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await sleep(700);
       const after = await spies();
       const label = one.exact ? 'allowed-plus-unanswered' : 'protected-plus-unanswered';
+      if (!one.exact) {
+        // A confirmed protected row decides the answer, in this language, word
+        // for word: equality between the two orders alone would pass for two
+        // equally wrong sentences.
+        check(`and it says the protected sentence, in ${lang} (${order.join(' then ')})`,
+          after.toasts.includes(want.protected), JSON.stringify(after.toasts));
+      }
       check(`a ${label} selection copies nothing (${lang}, ${order.join(' then ')})`,
         after.texts.length === before, JSON.stringify(after.texts));
       if (!one.exact && lang === 'ar') {

@@ -40,6 +40,11 @@ const streamCeiling = 4
 // being read is bounded by the reader, not by this.
 const streamLifetime = 30 * time.Minute
 
+// Bound both kinds of bookkeeping when a player disappears without closing.
+// Evicting a resume map only costs a refetch, never a deletion of cached data.
+const maxPausedMedia = 64
+const maxStreamPlays = 128
+
 // streamTries is how many times one wait starts a fetch again before it gives
 // up and tells the reader. A link that fails once is not a file that cannot be
 // fetched.
@@ -93,10 +98,10 @@ type MediaStream struct {
 	ctx  context.Context
 	stop context.CancelFunc
 
-	// play is the token of the play this fetch is answering. A stop that names
-	// an older play is a player that has already gone, and stopping the fetch a
-	// newer play started would leave the reopened player with a dead file.
-	play string
+	// Players can share a fetch and close in any order. Readers below only
+	// count individual disk reads, so they cannot represent an idle player.
+	plays     map[string]struct{}
+	untracked bool
 
 	mu          sync.Mutex
 	changed     chan struct{}
@@ -121,25 +126,28 @@ func (s *MediaStream) Path() string { return s.path }
 // Mime is what the file is.
 func (s *MediaStream) Mime() string { return s.mime }
 
-// usePlay names the play this fetch answers. A second play of the same media
-// joins the fetch already running and becomes the one a stop has to name.
+// usePlay registers the first player on a newly constructed stream.
 func (s *MediaStream) usePlay(play string) {
-	s.mu.Lock()
-	s.play = play
-	s.mu.Unlock()
+	s.takePlay(play)
 }
 
-// takePlay makes this stream the play a stop has to name, and answers whether
-// it was still live to take it. A stream that has been closed or retired cannot
-// become a play again: it would answer every read with nothing and no error, so
-// a caller that took it would have been told a video opened when it had not.
+// takePlay joins a live stream. Duplicate registrations count once.
 func (s *MediaStream) takePlay(play string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.retired {
 		return false
 	}
-	s.play = play
+	if s.plays == nil {
+		s.plays = make(map[string]struct{})
+	}
+	if _, exists := s.plays[play]; !exists && len(s.plays) >= maxStreamPlays {
+		// Lost closes must not grow the set forever. If we lose track of an
+		// owner, leave teardown to completion or the existing lifetime limit.
+		s.untracked = true
+	} else {
+		s.plays[play] = struct{}{}
+	}
 	return true
 }
 
@@ -254,7 +262,11 @@ func (s *MediaStream) pauseFor(play string) (pausedMedia, bool) {
 	// The play is checked and the fetch closed under one acquisition of the
 	// lock. A joining play that landed between a check and a close would
 	// otherwise have its fetch stopped by a close meant for the play before it.
-	if s.closed || s.retired || s.play != play {
+	_, known := s.plays[play]
+	if !s.closed && !s.retired && known {
+		delete(s.plays, play)
+	}
+	if s.closed || s.retired || !known || s.untracked || len(s.plays) != 0 {
 		present := s.present
 		s.mu.Unlock()
 		return pausedMedia{present: present}, false
@@ -738,8 +750,8 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 		if m.testHookStream != nil {
 			m.testHookStream("reuse", live)
 		}
-		// A second play of the same media joins the fetch that is running and
-		// becomes the play a stop has to name. The lookup above is only a hint:
+		// A second play of the same media joins the current fetch and gets
+		// its own lifetime. The lookup above is only a hint:
 		// the fetch it found can be retired before it is used, so the reuse
 		// re-checks it under the lock that retires, and a fetch that is gone
 		// falls through to a new one rather than being handed back retired.
@@ -861,8 +873,8 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	return s, nil
 }
 
-// reuseStream answers the live fetch for one media and makes it the play a stop
-// names. The lookup, the liveness check and the play all happen under the lock
+// reuseStream registers another player on a live fetch.
+// The lookup, the liveness check and the play all happen under the lock
 // that retires a fetch, so a reopen cannot resume with a stream that was
 // retired between being found and being used - the window a check-then-act
 // leaves open, and the one a player that closed lands in.
@@ -942,13 +954,8 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 		if !ok {
 			return state.present, false
 		}
-		if state.present < state.size {
-			m.streamMu.Lock()
-			if m.paused == nil {
-				m.paused = map[string]pausedMedia{}
-			}
-			m.paused[cacheID] = state
-			m.streamMu.Unlock()
+		if state.present > 0 && state.present < state.size && !state.mod.IsZero() {
+			m.rememberPaused(cacheID, state, time.Now())
 		}
 		return state.present, true
 	}
@@ -956,11 +963,46 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 	// a failure: the page asked for the file to stop arriving and it has.
 	m.streamMu.Lock()
 	state, ok := m.paused[cacheID]
+	if ok && time.Since(state.at) > streamLifetime {
+		delete(m.paused, cacheID)
+		ok = false
+	}
 	m.streamMu.Unlock()
 	if !ok {
 		return 0, false
 	}
 	return state.present, true
+}
+
+func (m *Manager) rememberPaused(cacheID string, state pausedMedia, now time.Time) {
+	m.streamMu.Lock()
+	defer m.streamMu.Unlock()
+	if m.paused == nil {
+		m.paused = make(map[string]pausedMedia)
+	}
+	oldest := ""
+	for key, item := range m.paused {
+		if now.Sub(item.at) > streamLifetime {
+			delete(m.paused, key)
+			continue
+		}
+		if oldest == "" || item.at.Before(m.paused[oldest].at) {
+			oldest = key
+		}
+	}
+	// A slower close can finish after another player has already reopened
+	// or paused this file. Do not replace that player's progress.
+	previous, exists := m.paused[cacheID]
+	if m.streams[cacheID] != nil || now.Sub(state.at) > streamLifetime || (exists && !state.at.After(previous.at)) {
+		return
+	}
+	if !exists && len(m.paused) >= maxPausedMedia {
+		if !state.at.After(m.paused[oldest].at) {
+			return
+		}
+		delete(m.paused, oldest)
+	}
+	m.paused[cacheID] = state
 }
 
 // resumeParts fills a fresh fetch's bookkeeping from what a closed player left,

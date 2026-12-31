@@ -81,13 +81,26 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 
 	reached := make(chan *MediaStream, 1)
 	resume := make(chan struct{})
+	retiring := make(chan *MediaStream, 1)
+	letRetire := make(chan struct{})
 	testHookStream = func(stage string, s *MediaStream) {
-		if stage == "reuse" {
+		switch stage {
+		case "reuse":
 			reached <- s
 			<-resume
+		case "retire":
+			retiring <- s
+			<-letRetire
 		}
 	}
 	defer func() { testHookStream = nil }()
+	// A reopen that falls through starts its own fetch; this is what it fetches.
+	// The same bytes the first fetch wrote, so a read that lands on either is
+	// the file's own and not a difference in what was served.
+	fetched := bytes.Repeat([]byte{0x41}, int(size))
+	m.downloadMedia = func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
+		return downloader.NewDownloader().Download(&memoryFile{data: fetched}, loc), nil
+	}
 
 	type answer struct {
 		s   *MediaStream
@@ -110,17 +123,22 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 		t.Fatal("the reopen never reached the reuse it was meant to race")
 	}
 
-	// The player that owned the fetch closes while the reopen holds it.
-	if _, stopped := m.PauseStream("user:1", 7, "play-A"); !stopped {
+	// The player that owned the fetch closes while the reopen holds it. The
+	// close sets the stream's state first and drops it from the manager second,
+	// and this holds that second step: the fetch is retired and still in the
+	// manager, which is exactly the state the reopen must not resume with.
+	closed := make(chan struct{})
+	go func() { old.Close(); close(closed) }()
+	select {
+	case got := <-retiring:
+		if got != old {
+			close(resume)
+			close(letRetire)
+			t.Fatal("the retirement that was held was not the fetch that was closed")
+		}
+	case <-time.After(5 * time.Second):
 		close(resume)
-		t.Fatal("closing the player did not stop its fetch")
-	}
-	// A live fetch for the same media takes its place, with its own bytes.
-	fresh := putStream(t, m, "user:1", 7, size, "play-C")
-	want := bytes.Repeat([]byte{0x43}, int(streamPart))
-	if _, err := (&streamWriter{s: fresh}).WriteAt(want, 0); err != nil {
-		close(resume)
-		t.Fatalf("writing the replacement: %v", err)
+		t.Fatal("the retirement never reached the drop it was meant to race")
 	}
 	close(resume)
 
@@ -128,14 +146,18 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 	select {
 	case got = <-done:
 	case <-time.After(5 * time.Second):
+		close(letRetire)
 		t.Fatal("the reopen did not resolve")
 	}
+	close(letRetire)
+	<-closed
+
 	if got.err == nil && got.s == old {
 		b := make([]byte, 8)
 		n, readErr := got.s.ReadAt(context.Background(), b, 0)
 		t.Fatalf("the reopen answered the stream it had already retired: read n=%d err=%v", n, readErr)
 	}
-	liveOrRefused(t, m, got.s, got.err, old.cacheID, fresh, want)
+	liveOrRefused(t, m, got.s, got.err, old.cacheID, nil, body)
 }
 
 // The same window on the other path: an open that finds nothing running creates

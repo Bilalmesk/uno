@@ -3988,11 +3988,14 @@ function bindSelectionNarrowing() {
 
   const restore = () => {
     if (!pressed) return;
-    const { bubble, shielded, wasInert, bubbleEvents } = pressed;
+    const { bubble, shielded, bubbleEvents } = pressed;
     pressed = null;
     shielded.forEach(({ el, value }) => { el.style.pointerEvents = value; });
     bubble.style.pointerEvents = bubbleEvents;
-    bubble.inert = wasInert;
+    // The bubble's inertness is the mode's, not the value it had at press: the
+    // selection can end while the press is held - Escape, a cancel - and putting
+    // back `true` would leave an ordinary conversation bubble inert.
+    bubble.inert = state.selectMode;
   };
 
   // A press only means anything while the surface it started on is still the one
@@ -4010,13 +4013,13 @@ function bindSelectionNarrowing() {
     if (!bubble) return;
     const shielded = $$(actionInside, bubble).map(el => ({ el, value: el.style.pointerEvents }));
     shielded.forEach(({ el }) => { el.style.pointerEvents = 'none'; });
-    const wasInert = bubble.inert;
     const bubbleEvents = bubble.style.pointerEvents;
     bubble.inert = false;
     bubble.style.pointerEvents = 'auto';
     pressed = {
-      bubble, shielded, wasInert, bubbleEvents, pointerId: event.pointerId,
-      row: Number(row.dataset.id), selection: state.selection,
+      bubble, shielded, bubbleEvents, pointerId: event.pointerId,
+      row, rowId: Number(row.dataset.id), selection: state.selection,
+      startX: event.clientX, startY: event.clientY, rangeThen: window.getSelection()?.toString() || '',
       account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: state.active,
     };
   }, true);
@@ -4029,12 +4032,16 @@ function bindSelectionNarrowing() {
     if (!pressed || (event && event.pointerId !== undefined && event.pointerId !== pressed.pointerId)) return;
     const selection = window.getSelection();
     const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
-    const row = document.querySelector(`#messages .msg[data-id="${pressed.row}"]`);
+    // The press owns the row and bubble it was made on, not whatever now carries
+    // the same number: a re-render can reuse the id for a different node.
+    const moved = Math.abs((event?.clientX ?? pressed.startX) - pressed.startX) +
+      Math.abs((event?.clientY ?? pressed.startY) - pressed.startY) >= 4;
     const narrowed = commit && sameSurface() && state.selection === pressed.selection &&
-      state.selection.has(pressed.row) && row && row.isConnected && pressed.bubble.isConnected &&
-      !selectionBusy &&
-      Boolean(selection && !selection.isCollapsed && selection.toString().trim() && range &&
-        !range.collapsed && pressed.bubble.contains(range.startContainer) &&
+      state.selection.has(pressed.rowId) && pressed.row.isConnected && pressed.bubble.isConnected &&
+      state.selection !== selectionBusy &&
+      Boolean(moved && selection && !selection.isCollapsed && selection.toString().trim() &&
+        selection.toString() !== pressed.rangeThen && range && !range.collapsed &&
+        pressed.bubble.contains(range.startContainer) &&
         pressed.bubble.contains(range.endContainer));
     restore();
     if (narrowed) stopSelect();

@@ -90,6 +90,24 @@ const puppeteer = require('puppeteer-core');
     await page.select('#message-double-click', 'off');
     await page.evaluate(() => document.querySelector('#react-picker')?.remove());
 
+    const visibility = async (action, value) => {
+      await page.select('#menu-command', action);
+      await page.select('#menu-mode', value);
+    };
+    await visibility('details', 'more');
+    await visibility('react', 'hide');
+    await menuActions(null, base, true);
+    const entry = action => '#message-menu [data-message-menu-action="' + action + '"]';
+    assert.equal(await page.$(entry('details')), null);
+    assert.equal(await page.$(entry('react')), null);
+    assert.ok(await page.$(entry('select')));
+    await page.click(entry('more'));
+    await page.waitForSelector(entry('details') + ':focus', { timeout: 3500 });
+    assert.equal(await page.$(entry('react')), null, 'extended menu still omits hidden items');
+    await page.keyboard.press('Escape');
+    await visibility('details', 'show');
+    await visibility('react', 'show');
+
     // Opening and activating are one unit. The menu closes the moment its row
     // stops being connected, so a wait followed by a click leaves a window where
     // a re-render removes the item between the two - which is what reddened

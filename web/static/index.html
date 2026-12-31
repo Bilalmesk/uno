@@ -892,6 +892,26 @@
             <input type="checkbox" id="hide-reactions-user" aria-describedby="hide-reactions-note" />
           </div>
           <div class="setting-row">
+            <label for="menu-command"><strong>Message menu item</strong></label>
+            <select id="menu-command" aria-describedby="menu-mode-note"></select>
+          </div>
+          <div class="setting-row">
+            <div><label for="menu-mode"><strong>Show selected item</strong></label><p id="menu-mode-note">Choose an item above, then set its visibility. Ctrl + right-click also opens the extended menu.</p></div>
+            <select id="menu-mode" aria-describedby="menu-mode-note">
+              <option value="show">Show</option>
+              <option value="more">More actions</option>
+              <option value="hide">Hide</option>
+            </select>
+          </div>
+          <fieldset class="composer-options">
+            <legend>Composer buttons</legend>
+            <label><input type="checkbox" id="show-attach" aria-describedby="show-attach-note" checked /> <span>Attach</span></label>
+            <label><input type="checkbox" id="show-emoji" checked /> <span>Emoji</span></label>
+            <label><input type="checkbox" id="show-mic" checked /> <span>Record a voice message</span></label>
+            <label><input type="checkbox" id="show-commands" checked /> <span>Bot commands</span></label>
+            <p id="show-attach-note">Attach stays visible during silent sending so you can turn sound back on.</p>
+          </fieldset>
+          <div class="setting-row">
             <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and folder layout for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
             <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
           </div>

@@ -152,7 +152,7 @@ const puppeteer = require('puppeteer-core');
       const big = parseFloat(getComputedStyle(body).fontSize);
       document.querySelector('#large-emoji').click();
       const normal = parseFloat(getComputedStyle(body).fontSize);
-      return [big > normal, ...['👩🏽‍💻', '🇲🇦 👍', '1️⃣❤️👌', '🙂🙂🙂🙂', '123', 'hi 🙂'].map(text => plainEmojiCount({ text })),
+      return [big > normal, ...['👩🏽‍💻', '🇲🇦 \n👍', '1️⃣❤️👌', '🙂🙂🙂🙂', '123', 'hi 🙂'].map(text => plainEmojiCount({ text })),
         plainEmojiCount({ text: '🙂', media_kind: 'photo' }), plainEmojiCount({ text: '🙂', entities: '[{}]' })];
     });
     assert.deepEqual(counts, [true, 1, 2, 3, 0, 0, 0, 0, 0]);

@@ -1990,6 +1990,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 2px; border-bottom: 1px solid var(--line-soft); }
 .setting-row:last-of-type { border-bottom: none; }
 .setting-row strong { font-size: 13.5px; }
+.composer-options { border: none; margin: 12px 0; padding: 0; min-inline-size: 0; }
+.composer-options legend { font-size: 13.5px; font-weight: 600; padding: 0; }
+.composer-options label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; cursor: pointer; }
+.composer-options p { color: var(--muted); font-size: 12px; margin: 4px 0; }
 .setting-row p { margin: 3px 0 0; font-size: 12.3px; color: var(--muted); line-height: 1.45; }
 /* What arrives without being asked: four switches and a number, sized so the
    sentence beside them stays the widest thing in the row. The switches wrap

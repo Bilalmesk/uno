@@ -118,19 +118,28 @@ const puppeteer = require('puppeteer-core');
       const loudFile = await attach();
       assert.equal(loudFile.silent, '0', 'an attachment sent with the mode off carries no flag');
 
+      await page.evaluate(() => {
+        document.querySelector('#show-attach').click();
+        document.querySelector('#show-emoji').click();
+      });
+      assert.equal(await page.$eval('#btn-plus', el => el.hidden), true);
+      assert.equal(await page.$eval('#btn-emoji', el => el.hidden), true);
       await page.evaluate(() => document.querySelector('#silent-default').click());
       assert.equal(await pressed(), 'true');
+      assert.equal(await page.$eval('#btn-plus', el => el.hidden), false, 'silent mode stays reachable');
       await page.evaluate(() => document.querySelector('#btn-silent').click());
       assert.equal(await pressed(), 'false', 'the menu overrides the default for this window');
       await page.reload({ waitUntil: 'networkidle2' });
       await page.waitForSelector('.msg');
       assert.equal(await pressed(), 'true', 'the profile default survives a reload');
+      assert.equal(await page.$eval('#btn-emoji', el => el.hidden), true, 'composer preference survives reload');
       assert.ok(await page.$eval('#btn-plus .silent-badge', el => el.getBoundingClientRect().width > 0));
       assert.ok((await page.$eval('#btn-plus', el => el.getAttribute('aria-label'))).includes(sendingLabel));
       await say('quiet by default');
       assert.equal((await lastSend()).silent, true);
       await page.evaluate(() => document.querySelector('#silent-default').click());
       assert.equal(await pressed(), 'false');
+      assert.equal(await page.$eval('#btn-plus', el => el.hidden), true);
 
       assert.deepEqual(errors, [], `no page errors in ${lang}`);
     }

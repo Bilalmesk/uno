@@ -705,6 +705,12 @@ const AR = {
   'Large emoji': 'رموز تعبيرية كبيرة',
   'Enlarge messages made up of one to three emoji.': 'تكبير الرسائل المكوّنة من رمز تعبيري واحد إلى ثلاثة رموز.',
   'Copy peer ID': 'نسخ معرّف الطرف',
+  'Message menu item': 'عنصر قائمة الرسالة',
+  'Show selected item': 'عرض العنصر المحدّد',
+  'Choose an item above, then set its visibility. Ctrl + right-click also opens the extended menu.': 'اختر عنصرًا أعلاه ثم حدّد طريقة ظهوره. يمكنك أيضًا فتح القائمة الموسّعة بالضغط على Ctrl والنقر بزر الفأرة الأيمن.',
+  'More actions': 'إجراءات إضافية',
+  'Composer buttons': 'أزرار كتابة الرسائل',
+  'Attach stays visible during silent sending so you can turn sound back on.': 'يبقى زر الإرفاق ظاهرًا أثناء الإرسال دون صوت لتتمكّن من إعادة تشغيل الصوت.',
   'Automatic theme': 'السمة التلقائية',
   'Follow system': 'اتّباع النظام',
   'Set hours': 'تحديد الأوقات',
@@ -6323,7 +6329,42 @@ function showMessageDetails(message) {
   $('#alert-modal')?.classList.add('info');
 }
 
-function showMessageMenu(row, point, trigger = null, keyboard = false) {
+// Visibility changes only presentation. Keep the original eligibility checks
+// for menu activation, keyboard actions, and the optional double click.
+const menuModes = new Map();
+const customizableActions = ['react', 'reply', 'forward', 'edit', 'copy_text', 'copy_image',
+  'copy_link', 'save_media', 'translate', 'pin', 'unpin', 'shot', 'details', 'hide', 'delete', 'delete_me', 'delete_here'];
+
+function bindChatControls() {
+  const item = $('#menu-command'), mode = $('#menu-mode');
+  const key = profileKey('uno-menu-modes');
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(key)); } catch { /* show all */ }
+  for (const action of customizableActions) {
+    item.add(new Option(t(messageMenuLabels[action]), action));
+    if (['hide', 'more'].includes(saved?.[action])) menuModes.set(action, saved[action]);
+  }
+  const sync = () => { mode.value = menuModes.get(item.value) || 'show'; };
+  item.addEventListener('change', sync);
+  sync();
+  mode.addEventListener('change', () => {
+    if (mode.value === 'show') menuModes.delete(item.value);
+    else menuModes.set(item.value, mode.value);
+    try { localStorage.setItem(key, JSON.stringify(Object.fromEntries(menuModes))); } catch { /* session only */ }
+  });
+  for (const input of $$('.composer-options input')) {
+    const pref = profileKey('uno-' + input.id);
+    try { input.checked = localStorage.getItem(pref) !== '0'; } catch { /* default on */ }
+    input.addEventListener('change', () => {
+      try { localStorage.setItem(pref, input.checked ? '1' : '0'); } catch { /* session only */ }
+      if (!input.checked && input.id === 'show-emoji') closeEmoji();
+      if (!input.checked && input.id === 'show-commands') closeBotCommands();
+      paintComposerControls();
+    });
+  }
+}
+
+function showMessageMenu(row, point, trigger = null, keyboard = false, extended = false) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
@@ -6342,15 +6383,28 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
       rect: bubble.getBoundingClientRect(),
     };
   }
-  const actions = messageMenuActions(row, message);
+  const available = messageMenuActions(row, message);
+  const actions = available.filter(a => menuModes.get(a) !== 'hide' && (extended || menuModes.get(a) !== 'more'));
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
+  if (!extended && available.some(a => menuModes.get(a) === 'more')) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.setAttribute('role', 'menuitem');
+    more.tabIndex = -1;
+    more.dataset.messageMenuAction = 'more';
+    more.textContent = t('More actions');
+    menu.append(more);
+  }
   menu.hidden = false;
   addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   positionMessageMenu(menu, row, point, trigger);
   const target = messageMenuTarget;
   requestAnimationFrame(() => {
-    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+    if (messageMenuTarget !== target) return;
+    const extra = extended && $$('[data-message-menu-action]', menu).find(el => menuModes.get(el.dataset.messageMenuAction) === 'more');
+    (extra || menu.firstElementChild)?.focus({ preventScroll: true });
+    if (extra) extra.scrollIntoView({ block: 'nearest' });
   });
   return true;
 }
@@ -6516,7 +6570,7 @@ function bindMessageMenu() {
     const target = event.target;
     if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.bubble')?.closest('.msg');
-    if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
+    if (showMessageMenu(row, { x: event.clientX, y: event.clientY }, null, false, event.ctrlKey || event.shiftKey)) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
     if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -6585,6 +6639,10 @@ function bindMessageMenu() {
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
     const action = button?.dataset.messageMenuAction;
+    if (action === 'more' && message && message === target.message && messageMenuCurrent(target)) {
+      showMessageMenu(target.row, null, target.trigger, true, true);
+      return;
+    }
     closeMessageMenu(true);
     if (!message || message !== target.message || !messageMenuCurrent(target) ||
         messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
@@ -11663,7 +11721,7 @@ function plainEmojiCount(m) {
   emojiSegments ||= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   let count = 0;
   for (const { segment } of emojiSegments.segment(m.text.trim())) {
-    if (segment === ' ') continue;
+    if (/^\s+$/u.test(segment)) continue;
     if (++count > 3 || segment.includes('\uFE0E') ||
         !/^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)/u.test(segment)) return 0;
   }
@@ -15703,7 +15761,7 @@ function paintBotCommandControl() {
   const button = $('#btn-bot-commands');
   if (!button) return;
   const target = botCommandTarget();
-  button.hidden = !target;
+  button.hidden = !target || !$('#show-commands').checked;
   button.textContent = t('Commands');
   button.setAttribute('aria-label', t('Bot commands'));
   if (botCommandsView && !sameBotView(botCommandsView.target, target)) closeBotCommands();
@@ -16389,7 +16447,7 @@ function paintComposerControls() {
   // mic and Send are all drawn, and Send is disabled rather than hidden while
   // there is nothing to send. The mic is the one control that is absent when the
   // build cannot record, because a mic that records nothing is worse than none.
-  mic.hidden = recording || !capable;
+  mic.hidden = recording || !capable || !$('#show-mic').checked;
   send.hidden = recording;
   const units = messageTextUnits($('#composer').value);
   const over = units > MESSAGE_UNIT_LIMIT;
@@ -16423,10 +16481,9 @@ function paintComposerControls() {
     badge.remove();
   }
   // The editor and the rest of the row step aside for the recording bar.
-  for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {
-    const el = $(id);
-    if (el) el.hidden = recording;
-  }
+  $('#composer').hidden = recording;
+  $('#btn-plus').hidden = recording || (!state.silent && !$('#show-attach').checked);
+  $('#btn-emoji').hidden = recording || !$('#show-emoji').checked;
   const labels = {
     '#btn-mic': 'Record a voice message',
     '#voice-cancel': 'Cancel recording',
@@ -26194,6 +26251,11 @@ function bindApp() {
     const note = enabled ? ' · ' + t('Sending without sound') : '';
     plusButton.title = attachTitle + note;
     plusButton.setAttribute('aria-label', t('Attach') + note);
+    plusButton.hidden = !!voiceRecording || (!enabled && !$('#show-attach').checked);
+    if (plusButton.hidden && !attachMenu.hidden) {
+      closeAttachMenu(false);
+      $('#composer').focus({ preventScroll: true });
+    }
   }
   try { silentDefault.checked = localStorage.getItem(silentKey) === '1'; } catch { silentDefault.checked = false; }
   setSilent(silentDefault.checked);
@@ -26373,7 +26435,7 @@ function bindApp() {
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {
-      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0)) e.preventDefault();
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0, e.ctrlKey || e.shiftKey)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');
@@ -26699,6 +26761,7 @@ function bindApp() {
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
       'uno-message-family', 'uno-large-emoji',
+      'uno-menu-modes', 'uno-show-attach', 'uno-show-emoji', 'uno-show-mic', 'uno-show-commands',
       'uno-auto-theme', 'uno-day-theme', 'uno-night-theme', 'uno-night-start', 'uno-night-end',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
       'uno-translucent-deleted', 'uno-folder-unread-counts',
@@ -27418,6 +27481,7 @@ async function boot() {
         LANG = pickLang();
         applyLocale();
         bindLogin();
+        bindChatControls();
         bindApp();
         bindChatList();
         bindNotifications();

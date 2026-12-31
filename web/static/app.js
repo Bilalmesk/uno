@@ -330,7 +330,7 @@ const AR = {
   'Telegram could not be told, so the session may still be listed on your account.': 'تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.',
   'Retry cache cleanup': 'إعادة محاولة مسح البيانات المخزّنة محليًا',
   'Local cleanup did not finish. You are still signed out.': 'لم يكتمل المسح المحلي. لا تزال مسجّلًا للخروج.',
-  'Could not confirm Telegram sign-out. The local cache was not cleared.': 'تعذّر تأكيد تسجيل الخروج من تيليجرام. لم تُمسح البيانات المخزّنة محليًا.',
+  'The sign-out did not finish, so this device is still signed in.': 'لم يكتمل تسجيل الخروج، لذا لا يزال هذا الجهاز مسجّلًا للدخول.',
   'Switching account…': 'جارٍ تبديل الحساب…', 'Preparing a new account…': 'جارٍ إعداد حساب جديد…',
   'Could not change accounts.': 'تعذّر تغيير الحساب.',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
@@ -802,11 +802,11 @@ const AR = {
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
   'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
-  'Could not confirm Start. Open the original bot link to try again.': 'تعذّر تأكيد البدء. افتح رابط البوت الأصلي للمحاولة مجددًا.',
+  'Uno did not get an answer to the start command. Open the original bot link to try again.': 'لم يتلقَّ Uno ردًّا على أمر البدء. افتح رابط البوت الأصلي للمحاولة مجددًا.',
   'Start this bot to begin the conversation.': 'ابدأ البوت لفتح المحادثة.',
   'Sending the start command to this bot.': 'جارٍ إرسال أمر البدء إلى البوت.',
   'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
-  'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
+  'Uno did not get an answer to the start command. Try again.': 'لم يتلقَّ Uno ردًّا على أمر البدء. حاول مجددًا.',
   'Load older messages': 'تحميل الرسائل الأقدم',
   'No messages in this part of the history.': 'لا توجد رسائل في هذا الجزء من السجل.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
@@ -15574,7 +15574,7 @@ async function startLinkedBot() {
     }
     $('#bot-link-status').textContent = t('Start sent. Waiting for the bot to reply.');
   } catch (_) {
-    if (current()) $('#bot-link-status').textContent = t('Could not confirm Start. Open the original bot link to try again.');
+    if (current()) $('#bot-link-status').textContent = t('Uno did not get an answer to the start command. Open the original bot link to try again.');
   }
 }
 
@@ -15679,7 +15679,7 @@ async function startCurrentBot() {
     view.status = t('Start sent. Waiting for the bot to reply.');
   } catch (err) {
     if (view !== botIntroView || !sameBotView(view.target, botViewTarget())) return;
-    view.status = t('Could not confirm Start. Reload the conversation before trying again.');
+    view.status = t('Uno did not get an answer to the start command. Try again.');
   }
   view.busy = false;
   view.completed = true;

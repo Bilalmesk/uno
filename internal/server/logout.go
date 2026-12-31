@@ -29,7 +29,7 @@ func signOutAccount(w http.ResponseWriter, r *http.Request, account accountLogou
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	if err := account.Logout(ctx); err != nil {
-		fail(w, http.StatusBadGateway, errors.New("Could not confirm Telegram sign-out. The local cache was not cleared."))
+		fail(w, http.StatusBadGateway, errors.New("The sign-out did not finish, so this device is still signed in."))
 		return
 	}
 	// Revoke media access after local sign-out even if Telegram was

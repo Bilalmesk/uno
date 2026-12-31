@@ -738,6 +738,10 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	fetch := func(ctx context.Context, begin, finish int64) error {
 		body := make([]byte, streamPart)
 		for off := begin; off < finish; off += streamPart {
+			n := min(int64(streamPart), size-off)
+			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
+				return err
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -747,10 +751,6 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-permit:
-			}
-			n := min(int64(streamPart), size-off)
-			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
-				return err
 			}
 		}
 		return nil

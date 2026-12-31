@@ -5997,8 +5997,10 @@ async function askForPins() {
   if (!list || list.asked) return;
   const gen = list.gen;
   list.asked = true;
+  // Changes received while the search is in flight supersede its snippets.
+  const changed = list.pendingChanges = new Set();
   try {
-    const answer = await api(`/api/pins?peer=${encodeURIComponent(key)}`);
+    const answer = await api(`/api/pins?peer=${encodeURIComponent(key)}`, { deadlineMs: 35000 });
     // The reply is only good for the list it was asked for: a chat switch, a
     // changed window or a pin that changed while it was in flight all make it
     // describe a list nobody is showing.
@@ -6008,12 +6010,14 @@ async function askForPins() {
     const previews = new Map();
     for (const id of ids.slice(0, 12)) {
       const text = answer?.previews?.[id];
-      if (typeof text === 'string' && text.length <= 360) previews.set(id, text);
+      if (!changed.has(id) && typeof text === 'string' && text.length <= 360) previews.set(id, text);
     }
     const total = Number(answer?.total) || ids.length;
     pinList = { peer: key, load, ids, previews, total: Math.max(total, ids.length), complete: answer?.complete !== false && total <= ids.length, index: 0, asked: true, gen };
   } catch (_) {
     // Keep what the banner already knew.
+  } finally {
+    list.pendingChanges = null;
   }
   renderPinnedBar();
 }
@@ -13436,6 +13440,11 @@ function quoteSourceBlocked(peer, id) {
 // The accepted source changes independently of its quote. Retire an ask at
 // that moment, before merging a new page or removing an old source row.
 function retireQuoteSource(peer, id, deleted = false, clear = true, hidden = null) {
+  if (peer === state.active && clear) {
+    const list = pinsForThisChat();
+    list?.pendingChanges?.add(id);
+    list?.previews?.delete(id);
+  }
   const view = quoteSourceVisit(peer);
   if (!view || !telegramCursor(id)) return;
   if (deleted) view.deleted.add(id);
@@ -15188,7 +15197,7 @@ function reloadCurrentHistory() {
   if (!peer) return;
   if (view && !linkedPostCurrent(view)) return;
   const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
-  if (!account || accountView.changing || (historyRetry?.load === load && historyRetry.scope === scope &&
+  if (accountView.changing || (historyRetry?.load === load && historyRetry.scope === scope &&
       historyRetry.peer === peer && historyRetry.account === account)) return;
   const owner = historyRetry = { peer, load, scope, account };
   const retry = $('#chat-retry');
@@ -15780,14 +15789,14 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   }
   if (channelPreview && !around) params.set('verify_access', '1');
   const preview = topic > 0 || aroundID || channelPreview ? Promise.resolve() :
-    api('/api/messages?' + params + '&cached=1').then((data) => {
+    api('/api/messages?' + params + '&cached=1', { deadlineMs: 10000 }).then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       previewLength = data.messages.length;
       applyHistory(key, data, changes);
     }).catch(() => { /* The normal history request can still succeed. */ });
 
   try {
-    let data = await api('/api/messages?' + params);
+    let data = await api('/api/messages?' + params, { deadlineMs: 35000 });
     if (!current()) return false;
     allowPreview = false;
     if (jumpView && data?.unread_cached === true) toast(t('Telegram is slow to answer. Showing cached messages.'));
@@ -15977,7 +15986,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       void openPeer(key);
       return true;
     }
-    if (err.code === 'jump_unavailable' && jumpView) {
+    if ((err.code === 'jump_unavailable' || (useBridge() && err.status === 504)) && jumpView && !linkView) {
       // Telegram did not answer with the window. That is not the unread being
       // lost, and it is not something "Try again" alone can describe: the chat
       // opens at the newest messages and says what happened.
@@ -15986,7 +15995,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       state.hasMore = true;
       toast(t(offlineNow()
         ? 'You are not connected. The unread messages will load when the connection returns.'
-        : 'Telegram did not answer with the unread messages. Opened the newest ones instead.'), true);
+        : 'Telegram did not answer with the unread messages. Opened the newest ones instead.'));
       void openPeer(key, 0, null, { latest: true });
       return true;
     }

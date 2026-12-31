@@ -73,7 +73,9 @@ func newCallMedia(ctx context.Context, stop context.CancelFunc, offer string, vi
 		}
 	}()
 	media := &callMedia{pc: pc, ready: make(chan struct{}, 1)}
+	var connectionEpoch atomic.Uint64
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		epoch := connectionEpoch.Add(1)
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
 			select {
@@ -84,7 +86,7 @@ func newCallMedia(ctx context.Context, stop context.CancelFunc, offer string, vi
 			// A transient interruption on the local browser leg can recover.
 			// Recheck the same peer connection, never dial a second call.
 			time.AfterFunc(4*time.Second, func() {
-				if pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected {
+				if connectionEpoch.Load() == epoch && pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected {
 					stop()
 				}
 			})

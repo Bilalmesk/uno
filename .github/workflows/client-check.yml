@@ -34,6 +34,7 @@ jobs:
           check_ui 8969 app-pins-paged pinned-bar-paged channel:901
           check_ui 8948 app-pinned pinned-banner user:1
           check_ui 8945 app-unread unread-jump user:2
+          check_ui 8902 app chat-empty-states user:1
           check_ui 8901 app outgoing-call user:1
           exit "$failed"
       - uses: actions/upload-artifact@v4

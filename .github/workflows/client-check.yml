@@ -25,7 +25,7 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           failed=0
-          for name in scheduled archive-all message-menu-actions settings-search message-font color-themes peer-id chat-row-swipe silent-send; do
+          for name in scheduled composer-menu-theme archive-all message-menu-actions settings-search message-font color-themes peer-id chat-row-swipe silent-send; do
             echo "Checking $name"
             node "test/ui/$name.js" 'http://127.0.0.1:8909/#peer=user:1' || failed=1
           done

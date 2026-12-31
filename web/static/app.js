@@ -839,7 +839,7 @@ const AR = {
   // Proposed for the owner's review before it is written in Arabic; until then
   // an Arabic window sees the English sentence rather than an invented one.
   'One of these messages is protected and cannot be copied.': 'One of these messages is protected and cannot be copied.',
-  'Not copied. Telegram could not be reached.': 'لم يُنسخ. تعذّر الوصول إلى تيليجرام.',
+  'Not copied. Uno could not check this message.': 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
@@ -5405,11 +5405,13 @@ function messageLinkFor(message) {
   return '';
 }
 
-// When the protection answer cannot be obtained the copy is withheld and the
-// person is told what happened in one line: Telegram unreachable is an external
-// failure and the rule keeps those. It states the fact and stops - it does not ask
-// anyone to verify Uno's own bookkeeping, which is what this replaced.
-const protectionUnchecked = () => t('Not copied. Telegram could not be reached.');
+// When the protection answer cannot be obtained the copy is withheld and the person
+// is told so in one line. The line claims no cause, because none is known: an
+// unknown answer can be a missing provider, a stale reply, or a request that never
+// landed, and "Telegram could not be reached" would be a guess dressed as a fact.
+// It states the app's own limit, stops, and asks nothing of the reader - which is
+// what separates it from the sentence this replaced.
+const protectionUnchecked = () => t('Not copied. Uno could not check this message.');
 
 function messageMenuActions(row, message) {
   const readOnly = isDeletedPeer(peerOf(message.peer_key));
@@ -23627,8 +23629,9 @@ async function surfaceMenuAction(action) {
     const intent = ++exportIntent;
     closeSurfaceMenu(true);
     if (target.kind === 'selection' && target.unresolved > 0) {
-      // Rows the menu could not resolve are not checked, so nothing is copied
-      // and nothing is narrated.
+      // Rows the menu could not resolve were never checked, so nothing is copied -
+      // and the person is told, rather than left with a click that did nothing.
+      toast(protectionUnchecked(), true);
       return;
     }
     if (rows.length) {
@@ -23729,7 +23732,9 @@ async function messageProtection(message) {
     reconcileMessageShot();
     return { state };
   } catch (err) {
-    console.warn('uno: protection check failed', { peer: message.peer_key, msg_id: message.msg_id, error: String(err && err.message || err) });
+    // No peer, no message id and no raw error: the diagnostics line says that the
+    // check failed and nothing about whose message it was or what the bridge said.
+    console.warn('uno: protection check failed');
     return unknown;
   }
 }

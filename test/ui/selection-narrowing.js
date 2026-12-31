@@ -89,6 +89,28 @@ const puppeteer = require('puppeteer-core');
     assert.equal(after.inRow, 405, 'the selection is inside the message that was dragged');
     assert.deepEqual(after.paneChanges, [false], 'selection mode is left exactly once, with no flash in between');
 
+    // The flash a person would actually see is the whole message staying
+    // visibly checked for a frame after the text selection appears. That is a
+    // state question, so it is asked in state: two animation frames later the
+    // mode is still off, the row is still unchecked and the same text is still
+    // selected. A class removed one frame late fails here without measuring a
+    // pixel.
+    const stable = await page.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const row = document.querySelector('.msg[data-id="405"]');
+        resolve({
+          selectMode: state.selectMode,
+          barHidden: document.querySelector('#sel-bar').hidden,
+          checked: row.querySelector('.select-check').getAttribute('aria-checked'),
+          text: window.getSelection().toString(),
+        });
+      }));
+    }));
+    assert.equal(stable.selectMode, false, 'two frames later the pane is still out of selection mode');
+    assert.equal(stable.barHidden, true, 'two frames later the selection bar is still gone');
+    assert.equal(stable.checked !== 'true', true, 'two frames later the row is still unchecked');
+    assert.equal(stable.text, after.text, `two frames later the same text is still selected: ${JSON.stringify(stable.text)}`);
+
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection narrowing: one drag takes a whole message to a partial text selection.');
   } finally {

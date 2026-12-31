@@ -23925,7 +23925,10 @@ async function exportWithPermission(message, action, row, movedOnce = false) {
     const copied = await copyMessageImage(message,
       exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
     // Only the newest copy says anything: a stale one has already given up.
-    if (copied === 'copied' && intent === exportIntent) toast(t('Copied'));
+    if (intent === exportIntent) {
+      if (copied === 'copied') toast(t('Copied'));
+      else if (copied === 'saved') toast(t('Saved to your downloads instead'));
+    }
     return;
   }
   if (action === 'save_media') {
@@ -23953,8 +23956,8 @@ async function copyMessageImage(message, current) {
   // immediately before the write, which is the only one that can prevent it.
   const check = () => (typeof current === 'function' ? current() : true);
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    toast(t('Could not copy the image.'), true);
-    return 'failed';
+    // This platform cannot put a picture on the clipboard at all. Save it.
+    return (await saveMessageImage(message, current)) === 'saved' ? 'saved' : 'failed';
   }
   const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
     (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
@@ -23967,7 +23970,9 @@ async function copyMessageImage(message, current) {
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     blob = new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' });
   } catch (err) {
-    toast(t('Could not copy the image.'), true);
+    // The picture itself did not arrive. Retrying the same fetch is the app's
+    // job; if it still cannot, the row already shows the picture as missing and
+    // there is nothing useful to add.
     return 'failed';
   }
   if (!check()) return 'stale';
@@ -23984,16 +23989,18 @@ async function copyMessageImage(message, current) {
     png = null;
   }
   if (!png) {
-    toast(t('Could not copy the image.'), true);
-    return 'failed';
+    // No PNG route on this platform. The picture still leaves the app: it goes
+    // to a file, which is what the person wanted it for.
+    return (await saveMessageImage(message, current)) === 'saved' ? 'saved' : 'failed';
   }
   if (!check()) return 'stale';
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
     return 'copied';
   } catch (err) {
-    toast(t('Could not copy the image.'), true);
-    return 'failed';
+    // The clipboard refused the picture. Save it instead and say which happened
+    // rather than reporting the refusal as a failure of the app's own copy.
+    return (await saveMessageImage(message, current)) === 'saved' ? 'saved' : 'failed';
   }
 }
 
@@ -24049,7 +24056,7 @@ async function saveMessageImage(message, current, prefix) {
 // original.
 function copyDataImage(src) {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
-  if (!match) { toast(t('Could not copy the image.'), true); return; }
+  if (!match) return;
   let blob = null;
   try {
     const binary = atob(match[2]);
@@ -24059,13 +24066,22 @@ function copyDataImage(src) {
   } catch (err) {
     blob = null;
   }
-  if (!blob) { toast(t('Could not copy the image.'), true); return; }
-  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    toast(t('Could not copy the image.'), true);
-    return;
-  }
+  if (!blob) return;
+  const save = () => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'uno-image.png';
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(t('Saved to your downloads instead'));
+  };
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') { save(); return; }
   navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-    .then(() => toast(t('Copied')), () => toast(t('Could not copy the image.'), true));
+    .then(() => toast(t('Copied')), save);
 }
 
 

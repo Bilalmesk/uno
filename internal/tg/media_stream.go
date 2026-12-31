@@ -850,11 +850,6 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 		// done to `other` here: attaching it a second time outside that lock is
 		// the check-then-act this is written to avoid.
 		s.Close()
-		// This fetch never started, so run's deferred release never runs, and
-		// the media lease it took when it was built would be held until the
-		// process ended: clearing the cache waits on it. It is given back here,
-		// and it cannot be given back twice because run never ran.
-		s.release()
 		return other, nil
 	}
 	go s.run()

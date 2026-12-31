@@ -836,9 +836,11 @@ const AR = {
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
   // Awaiting the owner's review of the Arabic; the English stands until then.
   'One of these messages is protected and cannot be forwarded.': 'One of these messages is protected and cannot be forwarded.',
-  // Proposed for the owner's review before it is written in Arabic; until then
-  // an Arabic window sees the English sentence rather than an invented one.
-  'One of these messages is protected and cannot be copied.': 'One of these messages is protected and cannot be copied.',
+  // The plural of the singular sentence above, which is already in Arabic: same
+  // words, a plural subject. Written rather than left in English, because an
+  // Arabic window that answers a selection in English is the app changing
+  // language halfway through a refusal.
+  'One of these messages is protected and cannot be copied.': 'إحدى هذه الرسائل محمية ولا يمكن نسخها.',
   'Not copied. Uno could not check this message.': 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.',
   'Not saved. Uno could not check this message.': 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',

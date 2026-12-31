@@ -108,7 +108,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Wait for the actual operation instead of assuming a PNG encode will
   // finish within 600ms. Deliberately held requests use a separate barrier.
-  await page.evaluate(() => {
+  // Installed after every navigation, not once: a reload replaces the document
+  // and takes the spy with it, and a case that then waits for an export that is
+  // never recorded fails for the reload rather than for the app.
+  const installExportSpy = () => page.evaluate(() => {
     const original = exportWithPermission;
     const save = saveViewerImage;
     window.__exports = [];
@@ -123,6 +126,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return result;
     };
   });
+  await installExportSpy();
   const settleExports = () => page.evaluate(async () => { await Promise.all(window.__exports.splice(0)); });
   // The popup can move while the image loads. Activate the focused button
   // with trusted input, then wait for this operation, never an earlier one.
@@ -459,6 +463,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await page.evaluate((l) => localStorage.setItem('uno-lang', l), lang);
       await page.reload({ waitUntil: 'networkidle2' });
       await page.waitForSelector('#messages .msg');
+      await installExportSpy();
       await sleep(300);
     }
     const want = LINES[lang];

@@ -59,10 +59,17 @@ fi
 # and the OOM killer takes the whole job mid-harness with nothing printed.
 # Swap absorbs the spike; the runner user has passwordless sudo. Say what the
 # setup achieved: a silently failed swapoff looks exactly like a silent kill.
-sudo fallocate -l 4G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
+#
+# The setup is bounded the way a harness is. `fallocate` and `swapon` can block
+# on a full or slow disk, and an unbounded step before the first harness looks
+# exactly like a shard still working: nothing printed, nothing ended. If it does
+# not finish, say so and run without swap rather than hold the job.
+if ! setsid timeout -k 10 120 bash -c '
+  sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile &&
+    sudo mkswap /swapfile && sudo swapon /swapfile
+'; then
+  echo "the swap setup did not finish within its 120s bound; running without it" >&2
+fi
 free -h
 fail=0
 

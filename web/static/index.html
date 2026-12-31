@@ -1431,6 +1431,12 @@
         <button type="button" id="viewer-retry" hidden>Retry full image</button>
       </div>
     </div>
+    <div class="viewer-tools" id="viewer-tools" hidden>
+      <button type="button" id="viewer-rotate" aria-label="Rotate left" title="Rotate left (Ctrl+R)" aria-keyshortcuts="Control+r"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>
+      <button type="button" id="viewer-out" aria-label="Zoom out" title="Zoom out">−</button>
+      <button type="button" id="viewer-fit" aria-label="Fit to window" title="Fit to window" aria-keyshortcuts="0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+      <button type="button" id="viewer-in" aria-label="Zoom in" title="Zoom in">+</button>
+    </div>
     <p id="viewer-name" dir="auto"></p>
     <p id="viewer-count" dir="auto" aria-live="polite" aria-atomic="true" hidden></p>
     <button type="button" class="viewer-nav viewer-prev" id="viewer-prev" aria-label="Previous photo" hidden>

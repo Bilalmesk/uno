@@ -2781,6 +2781,20 @@ body { padding-top: 34px; }
   padding: 3px 8px; border-radius: 99px; font-size: 12px;
   background: rgba(0, 0, 0, .55); color: #eee; pointer-events: none; z-index: 2;
 }
+.viewer-tools {
+  position: absolute; inset-block-start: 12px; inset-inline-start: 12px;
+  display: flex; gap: 4px; z-index: 3;
+}
+.viewer-tools[hidden] { display: none; }
+.viewer-tools button {
+  display: grid; place-items: center; width: 40px; height: 40px;
+  color: white; background: rgba(255,255,255,.12); border: none; border-radius: 50%;
+  cursor: pointer; font-size: 22px; line-height: 1;
+}
+.viewer-tools button:hover { background: rgba(255,255,255,.22); }
+.viewer-tools button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.viewer-tools svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.viewer img.sideways { flex: none; }
 .viewer #viewer-close {
   position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
   width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, .12);

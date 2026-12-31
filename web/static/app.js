@@ -997,6 +997,7 @@ Object.assign(AR, {
   'Close sticker': 'إغلاق الملصق',
   'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
   'Viewer actions': 'إجراءات العارض',
+  'Rotate left': 'تدوير لليسار', 'Rotate left (Ctrl+R)': 'تدوير لليسار (Ctrl+R)', 'Zoom in': 'تكبير', 'Zoom out': 'تصغير', 'Fit to window': 'ملاءمة للنافذة',
   'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
   'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
   'Photo {n} of {total}': 'الصورة {n} من {total}', 'Sticker {n} of {total}': 'الملصق {n} من {total}',
@@ -18598,9 +18599,9 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  // Search Arabic labels with or without ordinary vowel marks and shadda.
+  // Search Arabic labels with or without vowel marks, shadda, superscript alef or tatweel.
   // Keep letters (including hamza), other scripts and the displayed label intact.
-  return String(value || '').normalize('NFKC').replace(/[\u064b-\u0652]/g, '')
+  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0652\u0670]/g, '')
     .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
@@ -23178,13 +23179,23 @@ function viewerZoomState() {
   return state.viewerZoom;
 }
 
+function positionViewerImage(img, zoom) {
+  const pan = zoom.scale === 1 ? ''
+    : `translate(${Math.round(zoom.x)}px, ${Math.round(zoom.y)}px) scale(${zoom.scale})`;
+  const rotation = viewerTarget?.rotation || 0;
+  img.style.transform = rotation ? `${pan} rotate(${rotation}deg)` : pan;
+}
+
 function applyViewerZoom() {
   const img = $('#viewer-img');
   const badge = $('#viewer-zoom');
   if (!img) return;
   const zoom = viewerZoomState();
-  img.style.transform = zoom.scale === 1 ? ''
-    : `translate(${Math.round(zoom.x)}px, ${Math.round(zoom.y)}px) scale(${zoom.scale})`;
+  $('#viewer-tools').hidden = img.hidden;
+  $('#viewer-out').setAttribute('aria-disabled', String(zoom.scale === 1));
+  $('#viewer-fit').setAttribute('aria-disabled', String(zoom.scale === 1));
+  $('#viewer-in').setAttribute('aria-disabled', String(zoom.scale === VIEWER_ZOOM_STEPS.at(-1)));
+  positionViewerImage(img, zoom);
   img.classList.toggle('zoomed', zoom.scale > 1);
   if (badge) {
     badge.hidden = zoom.scale === 1;
@@ -23197,11 +23208,29 @@ function resetViewerZoom() {
   applyViewerZoom();
 }
 
-function stepViewerZoom(direction) {
+function rotateViewerLeft() {
+  if (!viewerTarget || $('#viewer-img').hidden) return;
+  viewerTarget.rotation = ((viewerTarget.rotation || 0) - 90) % 360;
+  const zoom = viewerZoomState();
+  [zoom.x, zoom.y] = [zoom.y, -zoom.x];
+  reclampViewerZoom();
+}
+
+function stepViewerZoom(direction, pointer) {
   const zoom = viewerZoomState();
   const current = VIEWER_ZOOM_STEPS.findIndex((s) => Math.abs(s - zoom.scale) < 0.01);
   const at = current === -1 ? 0 : current;
   const next = Math.min(VIEWER_ZOOM_STEPS.length - 1, Math.max(0, at + direction));
+  const ratio = VIEWER_ZOOM_STEPS[next] / zoom.scale;
+  if (ratio === 1) return;
+  // Keep the same image point under the pointer, subject to the pan limits.
+  if (pointer) {
+    const rect = $('#viewer-stage').getBoundingClientRect();
+    const x = pointer.clientX - rect.left - rect.width / 2;
+    const y = pointer.clientY - rect.top - rect.height / 2;
+    zoom.x = x + (zoom.x - x) * ratio;
+    zoom.y = y + (zoom.y - y) * ratio;
+  }
   zoom.scale = VIEWER_ZOOM_STEPS[next];
   // Zooming back out re-centres: a pan that only made sense at 4x leaves the
   // photo somewhere odd at 1.5x.
@@ -23219,8 +23248,9 @@ function viewerPanLimits(scale = viewerZoomState().scale) {
   if (!stage || !img) return { x: 0, y: 0 };
   // offsetWidth is the layout box - the size the photo is drawn at before the
   // transform - so the rendered size is that box times the zoom.
-  const renderedW = img.offsetWidth * scale;
-  const renderedH = img.offsetHeight * scale;
+  const sideways = img.classList.contains('sideways');
+  const renderedW = (sideways ? img.offsetHeight : img.offsetWidth) * scale;
+  const renderedH = (sideways ? img.offsetWidth : img.offsetHeight) * scale;
   return {
     x: Math.max(0, (renderedW - stage.clientWidth) / 2),
     y: Math.max(0, (renderedH - stage.clientHeight) / 2),
@@ -23242,7 +23272,13 @@ function reclampViewerZoom() {
   const img = $('#viewer-img');
   const stage = $('#viewer-stage');
   const fit = viewerTarget?.fit;
-  const scale = fit && Math.min(1, stage.clientWidth / fit.w, stage.clientHeight / fit.h);
+  const sideways = Boolean(viewerTarget?.rotation % 180);
+  const width = sideways ? stage.clientHeight : stage.clientWidth;
+  const height = sideways ? stage.clientWidth : stage.clientHeight;
+  img.classList.toggle('sideways', sideways);
+  img.style.maxInlineSize = sideways ? width + 'px' : '';
+  img.style.maxBlockSize = sideways ? height + 'px' : '';
+  const scale = fit && Math.min(1, width / fit.w, height / fit.h);
   img.style.inlineSize = scale > 0 ? `${fit.w * scale}px` : '';
   img.style.blockSize = scale > 0 ? `${fit.h * scale}px` : '';
   clampViewerPan();
@@ -23254,26 +23290,31 @@ function bindViewerZoom() {
   const img = $('#viewer-img');
   if (!stage || !img || stage.dataset.zoomBound) return;
   stage.dataset.zoomBound = '1';
+  $('#viewer-rotate').addEventListener('click', rotateViewerLeft);
+  $('#viewer-in').addEventListener('click', () => stepViewerZoom(1));
+  $('#viewer-out').addEventListener('click', () => stepViewerZoom(-1));
+  $('#viewer-fit').addEventListener('click', resetViewerZoom);
+  img.addEventListener('load', reclampViewerZoom);
   stage.addEventListener('dblclick', (event) => {
-    if (event.target.closest('button')) return;
+    if (img.hidden || event.target.closest('button')) return;
     const zoom = viewerZoomState();
     if (zoom.scale > 1) resetViewerZoom();
     else { zoom.scale = 2; applyViewerZoom(); }
   });
   stage.addEventListener('wheel', (event) => {
-    if (!img || img.hidden) return;
+    if (img.hidden || !event.deltaY) return;
     event.preventDefault();
-    stepViewerZoom(event.deltaY < 0 ? 1 : -1);
+    stepViewerZoom(event.deltaY < 0 ? 1 : -1, event);
   }, { passive: false });
   let drag = null;
   stage.addEventListener('pointerdown', (event) => {
     const zoom = viewerZoomState();
-    if (zoom.scale === 1 || event.button !== 0 || !img || img.hidden) return;
+    if (zoom.scale === 1 || event.button !== 0 || img.hidden || event.target.closest('button')) return;
     drag = { x: event.clientX, y: event.clientY, ox: zoom.x, oy: zoom.y, id: event.pointerId };
     img.classList.add('dragging');
     // A pointer that is already gone (or a synthetic one) has nothing to capture;
     // the drag still works without it because the stage keeps receiving moves.
-    try { stage.setPointerCapture?.(event.pointerId); } catch (e) { /* no active pointer */ }
+    try { img.setPointerCapture?.(event.pointerId); } catch (e) { /* no active pointer */ }
   });
   stage.addEventListener('pointermove', (event) => {
     if (!drag || event.pointerId !== drag.id) return;
@@ -23281,7 +23322,7 @@ function bindViewerZoom() {
     zoom.x = drag.ox + (event.clientX - drag.x);
     zoom.y = drag.oy + (event.clientY - drag.y);
     clampViewerPan();
-    applyViewerZoom();
+    positionViewerImage(img, zoom);
   });
   const endDrag = (event) => {
     if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.id)) return;
@@ -23290,14 +23331,20 @@ function bindViewerZoom() {
   };
   stage.addEventListener('pointerup', endDrag);
   stage.addEventListener('pointercancel', endDrag);
+  img.addEventListener('lostpointercapture', endDrag);
   if (typeof ResizeObserver === 'function') {
     const observer = new ResizeObserver(() => reclampViewerZoom());
     observer.observe(stage);
   }
   window.addEventListener('resize', reclampViewerZoom);
   document.addEventListener('keydown', (event) => {
-    if (!$('#viewer').open) return;
-    if (event.key === '+' || event.key === '=') { event.preventDefault(); stepViewerZoom(1); }
+    if (!$('#viewer').open || viewerMenuTarget || event.defaultPrevented || event.altKey || event.metaKey) return;
+    if (event.ctrlKey && !event.shiftKey && event.code === 'KeyR') {
+      event.preventDefault();
+      if (!event.repeat) rotateViewerLeft();
+      return;
+    }
+    if (event.key === '+' || event.key === '=' || (event.ctrlKey && ['*', ']'].includes(event.key))) { event.preventDefault(); stepViewerZoom(1); }
     else if (event.key === '-' || event.key === '_') { event.preventDefault(); stepViewerZoom(-1); }
     else if (event.key === '0') { event.preventDefault(); resetViewerZoom(); }
     else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

@@ -27,7 +27,7 @@ func putStream(t *testing.T, m *Manager, peer string, id int, size int64, play s
 		m.streams = map[string]*MediaStream{}
 	}
 	m.streams[s.cacheID] = s
-	s.usePlay(play)
+	s.takePlay(play)
 	return s
 }
 

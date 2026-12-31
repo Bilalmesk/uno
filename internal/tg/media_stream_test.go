@@ -627,7 +627,7 @@ func newStreamForTest(t *testing.T, m *Manager, peer string, id int, play string
 	s := newTestStream(t, size)
 	s.peer, s.id = peer, id
 	s.cacheID = fmt.Sprintf("%s:%d:full", peer, id)
-	s.usePlay(play)
+	s.takePlay(play)
 	s.rangeFetch = fetch
 	s.release = m.AcquireMedia()
 	s.retire = func(x *MediaStream) { m.retireStream(s.cacheID, x) }
@@ -729,21 +729,27 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	const size = 64 * streamPart
 	m := &Manager{}
 	var s *MediaStream
+	// Permit one part at a time. Parallel range workers on a fast disk can
+	// otherwise finish the entire file before the second close.
+	permit := make(chan struct{}, 1)
+	permit <- struct{}{}
 	fetch := func(ctx context.Context, begin, finish int64) error {
 		body := make([]byte, streamPart)
 		for off := begin; off < finish; off += streamPart {
-			if err := ctx.Err(); err != nil {
-				return err
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-permit:
 			}
 			n := min(int64(streamPart), size-off)
 			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
 				return err
 			}
-			time.Sleep(15 * time.Millisecond)
 		}
 		return nil
 	}
 	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
+	defer s.Close()
 	go s.run()
 	deadline := time.Now().Add(5 * time.Second)
 	for s.Present() == 0 {
@@ -753,27 +759,27 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	// The same video is played again, which is what OpenStream does when it
-	// finds a fetch already running: the new play becomes the one a stop names.
-	s.usePlay("play-2")
+	// finds a fetch already running: both plays now share the fetch.
+	s.takePlay("play-2")
 	if _, stopped := m.PauseStream("user:1", 7, "play-1"); stopped {
 		t.Fatal("a close for the play that had gone stopped the fetch of the play that had not")
 	}
 	// The fetch is still running: this is the assertion the token exists for.
-	time.Sleep(20 * time.Millisecond)
 	at := s.Present()
-	time.Sleep(60 * time.Millisecond)
-	if got := s.Present(); got <= at {
-		t.Fatalf("the fetch stopped at %d bytes after a close that named the older play", at)
+	permit <- struct{}{}
+	deadline = time.Now().Add(5 * time.Second)
+	for s.Present() <= at {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fetch stopped at %d bytes after a close that named the older play", at)
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 	// The play that is actually open stops it.
 	if _, stopped := m.PauseStream("user:1", 7, "play-2"); !stopped {
 		t.Fatal("the close for the play that was open did not stop the fetch")
 	}
-	time.Sleep(20 * time.Millisecond)
-	at = s.Present()
-	time.Sleep(60 * time.Millisecond)
-	if got := s.Present(); got != at {
-		t.Fatalf("%d bytes were here when the open play closed and %d later", at, got)
+	if s.ctx.Err() == nil {
+		t.Fatal("the last close did not cancel the range workers")
 	}
 }
 
@@ -814,5 +820,50 @@ func TestAReopenUsesWhatThePauseKept(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "not-there.bin")
 	if present := m.resumeParts(s.cacheID, s.size, gone, make([]bool, len(s.have))); present != 0 {
 		t.Fatalf("a pause whose file is gone was trusted: %d bytes", present)
+	}
+}
+
+func TestPausedMediaWorkingSet(t *testing.T) {
+	m := &Manager{}
+	now := time.Now()
+	m.rememberPaused("expired", pausedMedia{at: now.Add(-streamLifetime - time.Minute)})
+	for i := 0; i < maxPausedMedia; i++ {
+		m.rememberPaused(fmt.Sprint(i), pausedMedia{at: now.Add(time.Duration(i-maxPausedMedia) * time.Second)})
+		if _, ok := m.paused["expired"]; ok {
+			t.Fatal("expired bitmap still retained")
+		}
+	}
+	m.rememberPaused("0", pausedMedia{at: now, present: 9})
+	if len(m.paused) != maxPausedMedia {
+		t.Fatal("replacement evicted another download")
+	}
+	m.rememberPaused("next", pausedMedia{at: now})
+	if _, ok := m.paused["1"]; ok || len(m.paused) != maxPausedMedia || m.paused["0"].present != 9 {
+		t.Fatal("expected oldest bitmap evicted and refreshed entry retained")
+	}
+}
+
+func TestNewestPlayerCanCloseBeforeOlderPlayer(t *testing.T) {
+	m := &Manager{}
+	s := newStreamForTest(t, m, "user:1", 7, "first", 2*streamPart, nil)
+	defer s.release()
+	if m.reuseStream(s.cacheID, "second") != s {
+		t.Fatal("second play did not join")
+	}
+	body := []byte("still playing")
+	if _, err := (&streamWriter{s: s}).WriteAt(append(body, make([]byte, streamPart-len(body))...), 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"second", "second", "unknown"} {
+		if _, stopped := m.PauseStream("user:1", 7, token); stopped {
+			t.Fatalf("%q stopped another player", token)
+		}
+	}
+	buf := make([]byte, len(body))
+	if _, err := s.ReadAt(context.Background(), buf, 0); err != nil || !bytes.Equal(buf, body) {
+		t.Fatalf("first player lost its data: %q, %v", buf, err)
+	}
+	if _, stopped := m.PauseStream("user:1", 7, "first"); !stopped {
+		t.Fatal("last play did not stop the fetch")
 	}
 }

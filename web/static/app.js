@@ -688,6 +688,17 @@ const AR = {
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Swipe left on a chat': 'اسحب المحادثة لليسار',
+  'Swipe right on a chat': 'اسحب المحادثة لليمين',
+  'Use a finger or pen. Deleting or leaving always asks for confirmation.': 'استخدم إصبعًا أو قلمًا. يتطلب الحذف أو المغادرة تأكيدًا دائمًا.',
+  'Archive or unarchive': 'أرشفة أو إلغاء الأرشفة',
+  'Mute or unmute': 'كتم أو إلغاء الكتم',
+  'Mark read or unread': 'تحديد كمقروءة أو غير مقروءة',
+  'Pin or unpin': 'تثبيت أو إلغاء التثبيت',
+  'Delete or leave…': 'حذف أو مغادرة…',
+  'Double-click a message': 'النقر مرتين على رسالة',
+  'Use the bubble edge or timestamp. Double-clicking text still selects a word.': 'انقر على حافة الفقاعة أو الوقت. يظل النقر مرتين على النص محددًا للكلمة.',
+  'Choose a reaction': 'اختر تفاعلًا',
   'Show folder unread counts': 'عرض عدد المحادثات غير المقروءة في المجلدات',
   'Show unread counts and dots on folder buttons. Chat unread badges and folder rules stay unchanged.': 'اعرض عدد المحادثات غير المقروءة والنقاط على أزرار المجلدات. لا تتغير شارات المحادثات غير المقروءة أو قواعد المجلدات.',
   'Streamer mode': 'وضع البثّ',
@@ -4723,19 +4734,38 @@ function bindChatList() {
     if (event.target.matches('.row[data-peer]')) hideChatHover();
   }, true);
   list.addEventListener('scroll', hideChatHover, { passive: true });
-  // Swipe a chat row to archive it, the way a phone does it. A mouse keeps the
-  // context menu and the archive button, so only a finger or a pen starts one -
-  // a drag with a mouse is a selection gesture, not an archive.
+  // Directions are physical in both writing systems. Copy already localized options.
+  const left = $('#chat-swipe-left'), right = $('#chat-swipe-right');
+  right.replaceChildren(...Array.from(left.options, option => option.cloneNode(true)));
+  for (const [select, fallback] of [[left, 'archive'], [right, 'off'], [$('#message-double-click'), 'off']]) {
+    const key = profileKey('uno-' + select.id);
+    let value = fallback;
+    try { value = localStorage.getItem(key) || fallback; } catch { /* session only */ }
+    select.value = value;
+    if (!select.value) select.value = fallback;
+    select.addEventListener('change', () => {
+      try { localStorage.setItem(key, select.value); } catch { /* session only */ }
+    });
+  }
+  const swipeActions = new Map([
+    ['archive', ['archive', 'unarchive']], ['mute', ['mute', 'unmute']],
+    ['read', ['mark_read', 'mark_unread']], ['pin', ['pin', 'unpin']],
+    ['delete', ['delete', 'leave']],
+  ]);
+  const swipeAction = (select, actions) => swipeActions.get(select.value)?.find(action => actions.includes(action));
   let swipe = null;
   const swipeLimit = 84;
   const resetSwipeRow = (row) => {
     row.style.transform = '';
     row.classList.remove('swiping');
+    delete row.dataset.swipeLabel;
+    delete row.dataset.swipeSide;
+    delete row.dataset.swipeReady;
   };
   list.addEventListener('pointerdown', (event) => {
-    if (chatBatch || event.pointerType === 'mouse' || event.button !== 0) return;
+    if (chatBatch || archiveAllRunning || !['touch', 'pen'].includes(event.pointerType) || event.button !== 0) return;
     const row = rowOf(event.target);
-    const archive = row?.querySelector('[data-row-archive="archive"]');
+    const archive = row?.querySelector('[data-row-archive]');
     // Eligibility belongs to the row at pointerdown, not to a dialog that may
     // replace the Saved Messages placeholder before the finger lifts.
     if (!archive || event.target.closest('[data-row-archive]')) return;
@@ -4743,7 +4773,13 @@ function bindChatList() {
     // is ignored rather than taking over: a stray contact must not be able to
     // archive a row the first one never touched.
     if (swipe) return;
+    const dialog = state.dialogs.find(item => item.peer.key === row.dataset.peer);
+    if (!dialog) return;
+    const actions = chatMenuActions(dialog);
+    const toLeft = swipeAction(left, actions), toRight = swipeAction(right, actions);
+    if (!toLeft && !toRight) return;
     swipe = {
+      toLeft, toRight, folder: state.folder, peerInfo: dialog.peer,
       row, peer: row.dataset.peer, scope: chatMenuScope(), id: event.pointerId,
       x: event.clientX, y: event.clientY, dx: 0, moved: false,
     };
@@ -4760,24 +4796,28 @@ function bindChatList() {
       swipe = null;
       return;
     }
-    if (dx > 0) { resetSwipeRow(swipe.row); swipe.dx = 0; return; }
+    const action = dx < 0 ? swipe.toLeft : swipe.toRight;
+    if (!action) { resetSwipeRow(swipe.row); swipe.dx = 0; return; }
     if (Math.abs(dx) > 6) swipe.moved = true;
-    swipe.dx = Math.max(dx, -swipeLimit * 1.6);
+    swipe.dx = Math.sign(dx) * Math.min(Math.abs(dx), swipeLimit * 1.6);
+    swipe.row.dataset.swipeSide = dx < 0 ? 'left' : 'right';
+    swipe.row.dataset.swipeLabel = t(action === 'leave' ? chatMenuLeaveLabel(swipe.peerInfo) : chatMenuLabels[action]);
+    swipe.row.toggleAttribute('data-swipe-ready', Math.abs(dx) >= swipeLimit);
     swipe.row.style.transform = `translateX(${swipe.dx}px)`;
     swipe.row.classList.toggle('swiping', swipe.moved);
   });
   const endSwipe = (event) => {
     if (!swipe || (event.pointerId !== undefined && event.pointerId !== swipe.id)) return;
-    const { row, peer, dx, moved, scope } = swipe;
+    const { row, peer, dx, moved, scope, folder, toLeft, toRight } = swipe;
     swipe = null;
     resetSwipeRow(row);
-    if (chatBatch || event.type === 'pointercancel' || !moved || dx > -swipeLimit) return;
-    // The gesture belongs to the row and the account it started on: a switch
-    // mid-swipe must not archive a chat in the account now on screen.
-    if (!scope || chatMenuScope() !== scope) return;
-    // The archive button on the row is the control, so the same scope and the
-    // same call apply: a swipe is a second way to press it, not a second path.
-    void runArchive({ peer, scope }, 'archive', row.querySelector('[data-row-archive]'));
+    if (chatBatch || archiveAllRunning || event.type === 'pointercancel' || !moved || Math.abs(dx) < swipeLimit) return;
+    if (!scope || !dialogActionCurrent(scope) || state.folder !== folder || chatMenuRow(peer) !== row) return;
+    const action = dx < 0 ? toLeft : toRight;
+    const dialog = state.dialogs.find(item => item.peer.key === peer);
+    // Never invert the action if a live update arrived during the gesture.
+    if (!dialog || !action || swipeAction(dx < 0 ? left : right, chatMenuActions(dialog)) !== action) return;
+    void runChatAction({ peer, scope }, action, row.querySelector('[data-row-archive]'));
   };
   list.addEventListener('pointerup', endSwipe);
   list.addEventListener('pointercancel', endSwipe);
@@ -5294,16 +5334,20 @@ function dialogActionCurrent(scope) {
 
 async function runChatMenuAction(action) {
   const target = chatMenuTarget;
+  closeChatRowMenu(true);
+  return runChatAction(target, action);
+}
+
+async function runChatAction(target, action, button) {
   const dialog = target && state.dialogs.find(entry => entry.peer.key === target.peer);
   const current = () => !!target && dialogActionCurrent(target.scope);
-  closeChatRowMenu(true);
   if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
   if (action === 'select_chats') return pickChat(target.peer);
   if (action === 'open') {
     openPeer(target.peer);
     return;
   }
-  if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
+  if (action === 'archive' || action === 'unarchive') return runArchive(target, action, button);
   if (action === 'copy_username') {
     if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
     navigator.clipboard.writeText('@' + dialog.peer.username).then(() => {
@@ -6422,6 +6466,30 @@ function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
   bindMessageActionPlacement(history);
+  const doubleClick = $('#message-double-click');
+  const messageEdge = event => {
+    if (!event.isTrusted || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        doubleClick.value === 'off' || state.editing || topicReadOnly() || window.getSelection()?.isCollapsed === false) return;
+    const el = event.target;
+    if (!el.matches('.bubble') && !el.closest('.meta')) return;
+    if (el.closest('a, button, [role="button"], input, [contenteditable], .shot, .video-surface, .body')) return;
+    const row = el.closest('.bubble')?.closest('.msg');
+    const message = messageMenuMessage(row);
+    if (message && messageMenuActions(row, message).includes(doubleClick.value)) return { row, message };
+  };
+  history.addEventListener('mousedown', event => {
+    if (event.detail === 2 && messageEdge(event)) event.preventDefault();
+  });
+  history.addEventListener('dblclick', event => {
+    const target = messageEdge(event);
+    if (!target) return;
+    event.preventDefault();
+    if (doubleClick.value === 'reply') startReply(target.message.msg_id);
+    if (doubleClick.value === 'react') {
+      openReactionPicker(target.message.msg_id);
+      target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
+    }
+  });
   const visibleTarget = () => {
     const bounds = history.getBoundingClientRect();
     return [...history.querySelectorAll('.msg')].reverse().find(row => {
@@ -26530,6 +26598,7 @@ function bindApp() {
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
       'uno-translucent-deleted', 'uno-folder-unread-counts',
+      'uno-chat-swipe-left', 'uno-chat-swipe-right', 'uno-message-double-click',
       'uno-hide-reactions-channel', 'uno-hide-reactions-group', 'uno-hide-reactions-user',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;

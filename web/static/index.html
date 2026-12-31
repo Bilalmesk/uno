@@ -736,6 +736,29 @@
           <input type="checkbox" id="wide-messages" aria-describedby="wide-messages-note" />
         </div>
           <div class="setting-row">
+            <div><label for="chat-swipe-left"><strong>Swipe left on a chat</strong></label><p id="chat-swipe-note">Use a finger or pen. Deleting or leaving always asks for confirmation.</p></div>
+            <select id="chat-swipe-left" aria-describedby="chat-swipe-note">
+              <option value="archive">Archive or unarchive</option>
+              <option value="mute">Mute or unmute</option>
+              <option value="read">Mark read or unread</option>
+              <option value="pin">Pin or unpin</option>
+              <option value="delete">Delete or leave…</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label for="chat-swipe-right"><strong>Swipe right on a chat</strong></label>
+            <select id="chat-swipe-right" aria-describedby="chat-swipe-note"></select>
+          </div>
+          <div class="setting-row">
+            <div><label for="message-double-click"><strong>Double-click a message</strong></label><p id="message-double-click-note">Use the bubble edge or timestamp. Double-clicking text still selects a word.</p></div>
+            <select id="message-double-click" aria-describedby="message-double-click-note">
+              <option value="off">Off</option>
+              <option value="reply">Reply</option>
+              <option value="react">Choose a reaction</option>
+            </select>
+          </div>
+          <div class="setting-row">
             <div><label for="folder-position"><strong>Chat folder position</strong></label><p id="folder-position-note">Show folders above the chat list or in the side rail on this device.</p></div>
             <select id="folder-position" aria-describedby="folder-position-note">
               <option value="side">Side rail</option>

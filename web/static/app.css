@@ -1071,7 +1071,23 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row.swiping { transition: none; background: var(--panel); }
 #chatlist { position: relative; }
 #chatlist::before { content: ""; }
-.row.swiping::after { content: ""; position: absolute; inset: 0; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); z-index: -1; }
+.row.swiping::after {
+  content: attr(data-swipe-label);
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  width: 84px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.row.swiping[data-swipe-side="right"]::after { left: auto; right: 100%; }
+.row.swiping[data-swipe-ready]::after { font-weight: 700; box-shadow: inset 0 0 0 2px var(--accent); }
 .row[data-peer]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .row.active { background: var(--panel-2); transition: none; }
 .row.active::before { content: ""; position: absolute; inset-inline-start: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 99px; background: var(--accent); }

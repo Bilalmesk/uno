@@ -989,6 +989,10 @@ Object.assign(AR, {
   'Your account': 'حسابك', 'Verified': 'موثّق', 'Deleted account': 'حساب محذوف',
   'Biography': 'النبذة', 'Description': 'الوصف',
   'Members': 'الأعضاء', 'Subscribers': 'المشتركون', 'Online now': 'متصلون الآن',
+  'Group call': 'مكالمة جماعية',
+  'Call participants': 'المشاركون في المكالمة',
+  'Scheduled call': 'مكالمة مجدولة',
+  'In progress': 'جارية الآن',
   'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
   'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
   'Profile gifts': 'هدايا الملف الشخصي',
@@ -8974,6 +8978,19 @@ function paintPeerProfile(profile, view, status = '') {
         add('Phone number', profile.phone, 'ltr');
       }
       const fmt = new Intl.NumberFormat(dateLocale());
+      const call = profile.group_call;
+      if (['group', 'supergroup', 'channel'].includes(kind) &&
+          Number.isSafeInteger(call?.participants) && call.participants >= 0 &&
+          (call.scheduled == null || (Number.isInteger(call.scheduled) && call.scheduled > 0 && call.scheduled <= 2147483647))) {
+        if (call.scheduled) {
+          const when = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+          add('Scheduled call', when.format(call.scheduled * 1000));
+          add('Group call', call.title);
+        } else {
+          add('Group call', call.title || t('In progress'));
+          add('Call participants', fmt.format(call.participants));
+        }
+      }
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(profile.member_count) && profile.member_count >= 0) {
         add(kind === 'channel' ? 'Subscribers' : 'Members', fmt.format(profile.member_count));

@@ -20194,7 +20194,13 @@ function handleEvent(name, payload) {
       // account the page last heard about rather than against whatever the
       // previous status happened to say - which for a reconnect is ''.
       const reportedOwner = payload.self && payload.self.id != null ? String(payload.self.id) : '';
-      const rememberedOwner = state.supportOwner || '';
+      // The page's first status does not come through this handler, so the
+      // remembered owner can still be empty on the first switch after boot. The
+      // status in hand is the previous one at this point, and its owner is the
+      // right thing to compare against.
+      const previousOwner = state.status && state.status.self && state.status.self.id != null
+        ? String(state.status.self.id) : '';
+      const rememberedOwner = state.supportOwner || previousOwner;
       // Three answers, not two. A payload that is ready and carries no owner is a
       // LOGOUT: the account is gone, so the session and the wait it earned go
       // with it. A payload that is not ready and carries no owner is a

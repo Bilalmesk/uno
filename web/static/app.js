@@ -839,6 +839,7 @@ const AR = {
   // Proposed for the owner's review before it is written in Arabic; until then
   // an Arabic window sees the English sentence rather than an invented one.
   'One of these messages is protected and cannot be copied.': 'One of these messages is protected and cannot be copied.',
+  'Not copied. Telegram could not be reached.': 'لم يُنسخ. تعذّر الوصول إلى تيليجرام.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
@@ -5403,6 +5404,12 @@ function messageLinkFor(message) {
   }
   return '';
 }
+
+// When the protection answer cannot be obtained the copy is withheld and the
+// person is told what happened in one line: Telegram unreachable is an external
+// failure and the rule keeps those. It states the fact and stops - it does not ask
+// anyone to verify Uno's own bookkeeping, which is what this replaced.
+const protectionUnchecked = () => t('Not copied. Telegram could not be reached.');
 
 function messageMenuActions(row, message) {
   const readOnly = isDeletedPeer(peerOf(message.peer_key));
@@ -23388,7 +23395,9 @@ async function saveViewerImage(target) {
   const verdict = await messageProtection(message);
   if (intent !== exportIntent || !viewerMenuCurrent(target)) return;
   if (verdict.state !== 'allowed') {
-    if (verdict.state === 'protected') toast(t('This message is protected and cannot be copied.'), true);
+    toast(verdict.state === 'protected'
+      ? t('This message is protected and cannot be copied.')
+      : protectionUnchecked(), true);
     return;
   }
   // The answer is written to the row and to the viewer's own snapshot of it,
@@ -23631,7 +23640,9 @@ async function surfaceMenuAction(action) {
       // Only a protected row has something to tell the person. An unanswered ask
       // withholds without a sentence: the menu already shows the entry disabled.
       if (!verdict.ok) {
-        if (verdict.protected) toast(t('One of these messages is protected and cannot be copied.'), true);
+        toast(verdict.protected
+          ? t('One of these messages is protected and cannot be copied.')
+          : protectionUnchecked(), true);
         return;
       }
     }
@@ -23639,7 +23650,9 @@ async function surfaceMenuAction(action) {
       const verdict = await messageProtection(row);
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
       if (verdict.state !== 'allowed') {
-        if (verdict.state === 'protected') toast(t('This message is protected and cannot be copied.'), true);
+        toast(verdict.state === 'protected'
+          ? t('This message is protected and cannot be copied.')
+          : protectionUnchecked(), true);
         return;
       }
     }
@@ -23817,7 +23830,9 @@ async function exportWithPermission(message, action, row) {
     return;
   }
   if (verdict.state !== 'allowed') {
-    if (verdict.state === 'protected') toast(t('This message is protected and cannot be copied.'), true);
+    toast(verdict.state === 'protected'
+      ? t('This message is protected and cannot be copied.')
+      : protectionUnchecked(), true);
     return;
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
@@ -25887,7 +25902,9 @@ function bindApp() {
       // Only a protected row has something to tell the person. An unanswered ask
       // withholds without a sentence: the menu already shows the entry disabled.
       if (!verdict.ok) {
-        if (verdict.protected) toast(t('One of these messages is protected and cannot be copied.'), true);
+        toast(verdict.protected
+          ? t('One of these messages is protected and cannot be copied.')
+          : protectionUnchecked(), true);
         return;
       }
       try {

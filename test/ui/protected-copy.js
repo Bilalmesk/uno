@@ -202,8 +202,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   seen = await spies();
   check('the first use of an unknown message copies nothing', !seen.texts.some((v) => v.includes('not checked this one')),
     JSON.stringify(seen.texts));
-  check('and narrates nothing about its own inability',
-    !seen.toasts.some((v) => /not checked|could not check/i.test(v)), JSON.stringify(seen.toasts));
+  check('and says what happened in one line, without asking anyone to check anything',
+    seen.toasts.some((v) => /Not copied\. Telegram could not be reached\./.test(v)) &&
+      !seen.toasts.some((v) => /not checked|could not check|check the chat/i.test(v)),
+    JSON.stringify(seen.toasts));
   await useAction(505, 'copy_text');
   seen = await spies();
   check('the same action succeeds once the core has answered',

@@ -901,10 +901,8 @@ func (m *Manager) keepStream(cacheID string, s *MediaStream, play string) *Media
 		m.streams = map[string]*MediaStream{}
 	}
 	if other := m.streams[cacheID]; other != nil {
-		if other.takePlay(play) {
-			return other
-		}
-		delete(m.streams, cacheID)
+		other.usePlay(play)
+		return other
 	}
 	m.streams[cacheID] = s
 	return nil

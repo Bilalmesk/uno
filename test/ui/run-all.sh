@@ -558,6 +558,9 @@ run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
 # gesture, the whole-message selection gives way to the text selection, and the
 # pane leaves selection mode exactly once.
 run node test/ui/selection-narrowing.js http://127.0.0.1:8907/#peer=user:1
+# A cancelled press, arriving after the drag already made a range: it restores
+# and commits nothing, because the person never finished the gesture.
+run node test/ui/selection-cancel.js http://127.0.0.1:8907/#peer=user:1
 # Self-contained and sourceless: every factory the page builds through
 # window.createX(deps) must be given every dependency its module reads, or
 # the module is unsatisfiable at the only place it is built and its own

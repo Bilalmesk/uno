@@ -84,13 +84,22 @@ setup_swap() {
   local sudo_cmd=${SUDO:-sudo}
   local file=${SWAPFILE:-/swapfile}
   local bound=${SWAP_BOUND:-120}
-  local log status
+  local log status created=0 active=0 listing
+  # A file that is already there is not ours to write into or to remove: it may be
+  # a previous run's or someone else's data, and mkswap on it would destroy what is
+  # in it. Say so and run without swap.
+  if [ -e "$file" ]; then
+    echo "a file already exists at $file; leaving it alone and running without swap" >&2
+    return 0
+  fi
   log=$(mktemp)
+  listing=$(mktemp)
   setsid timeout -k 10 "$bound" bash -c "
     $sudo_cmd fallocate -l 4G $file && $sudo_cmd chmod 600 $file &&
       $sudo_cmd mkswap $file && $sudo_cmd swapon $file
   " >"$log" 2>&1
   status=$?
+  created=1
   if [ "$status" -eq 0 ]; then
     cat "$log"
   elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
@@ -99,14 +108,26 @@ setup_swap() {
     echo "the swap setup failed (exit $status); running without it" >&2
     echo "its last line was: $(tail -n 1 "$log")" >&2
   fi
-  # A setup that stopped part-way leaves the file behind - 4G on a runner with one
-  # disk - so the space is given back unless the swap is actually on. A swap that
-  # is off holds nothing, so this is safe to run after any of the three outcomes.
-  if ! "$sudo_cmd" swapon --show=NAME --noheadings 2>/dev/null | grep -qx "$file"; then
-    "$sudo_cmd" swapoff "$file" 2>/dev/null || true
-    "$sudo_cmd" rm -f "$file" 2>/dev/null || true
+  # Whether the swap is on is a question with three answers, and the pipeline used
+  # to collapse two of them: a listing that failed said the same thing as a swap
+  # that is not there. The status is read first, then the name.
+  if "$sudo_cmd" swapon --show=NAME --noheadings >"$listing" 2>/dev/null; then
+    if grep -qx "$file" "$listing"; then active=1; fi
+  else
+    echo "the swap list could not be read, so $file is treated as not in use" >&2
   fi
-  rm -f "$log"
+  # The space comes back unless the swap is really on, and the cleanup is bounded
+  # and reported: an unbounded rm on a slow disk is the same hang this bound
+  # exists to stop, and a cleanup that fails silently leaves 4G behind.
+  if [ "$active" -eq 0 ] && [ "$created" -eq 1 ]; then
+    if ! setsid timeout 30 "$sudo_cmd" swapoff "$file" >/dev/null 2>&1; then
+      echo "swapoff of $file did not finish or failed; removing it anyway" >&2
+    fi
+    if ! setsid timeout 30 "$sudo_cmd" rm -f "$file" >/dev/null 2>&1; then
+      echo "the swap file $file could not be removed" >&2
+    fi
+  fi
+  rm -f "$log" "$listing"
   return 0
 }
 # <<< swap-setup

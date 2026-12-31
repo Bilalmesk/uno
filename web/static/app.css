@@ -4064,7 +4064,8 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #schedule-new { padding: 12px 18px; border-block-end: 1px solid var(--line); }
 #schedule-new summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 #schedule-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-block-start: 12px; }
-#schedule-text, #schedule-date {
+#schedule-repeat-options { display: grid; gap: 8px; }
+#schedule-text, #schedule-date, #schedule-repeat {
   box-sizing: border-box; inline-size: 100%; min-inline-size: 0; padding: 9px;
   font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
 }

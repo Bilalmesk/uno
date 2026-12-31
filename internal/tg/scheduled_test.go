@@ -21,8 +21,12 @@ func (f scheduledTextFunc) MessagesSendMessage(ctx context.Context, r *tg.Messag
 
 func TestScheduleTextRequiresQueueConfirmation(t *testing.T) {
 	draft := ScheduledText{Account: "9", Peer: "user:9", Text: "reminder", ScheduleDate: int(time.Now().Unix()) + 3600, Silent: true}
-	for _, mode := range []string{"ok", "wrong peer", "wrong date", "wrong text", "wrong nonce", "normal delivery", "account changed", "offline"} {
+	for _, mode := range []string{"ok", "weekly", "wrong period", "wrong peer", "wrong date", "wrong text", "wrong nonce", "normal delivery", "account changed", "offline"} {
 		t.Run(mode, func(t *testing.T) {
+			draft := draft
+			if mode == "weekly" || mode == "wrong period" {
+				draft.RepeatPeriod = 7 * 86400
+			}
 			calls := 0
 			peer := &tg.InputPeerSelf{}
 			rpc := scheduledTextFunc(func(_ context.Context, r *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error) {
@@ -31,6 +35,12 @@ func TestScheduleTextRequiresQueueConfirmation(t *testing.T) {
 					t.Fatalf("incorrect scheduled request: %+v", r)
 				}
 				msg := &tg.Message{ID: 11, Date: draft.ScheduleDate, Message: r.Message, PeerID: &tg.PeerUser{UserID: 9}}
+				if period, ok := r.GetScheduleRepeatPeriod(); period != draft.RepeatPeriod || ok != (period != 0) {
+					t.Fatalf("wrong repeat flag: %d %v", period, ok)
+				}
+				if mode == "weekly" {
+					msg.ScheduleRepeatPeriod = r.ScheduleRepeatPeriod
+				}
 				id := &tg.UpdateMessageID{ID: 11, RandomID: r.RandomID}
 				var update tg.UpdateClass = &tg.UpdateNewScheduledMessage{Message: msg}
 				switch mode {
@@ -50,10 +60,17 @@ func TestScheduleTextRequiresQueueConfirmation(t *testing.T) {
 				return &tg.Updates{Updates: []tg.UpdateClass{id, update}}, nil
 			})
 			err := submitScheduledText(t.Context(), rpc, draft, peer, func() bool { return calls == 0 || mode != "account changed" })
-			if calls != 1 || (err == nil) != (mode == "ok") {
+			if calls != 1 || (err == nil) != (mode == "ok" || mode == "weekly") {
 				t.Fatalf("calls=%d error=%v", calls, err)
 			}
 		})
+	}
+	for _, period := range []int{-1, 60, 300, 86401, 28 * 86400} {
+		invalid := draft
+		invalid.RepeatPeriod = period
+		if invalid.Valid() {
+			t.Fatalf("accepted repeat period %d", period)
+		}
 	}
 	for _, date := range []int{0, -1, int(time.Now().Unix()) + 8, 0x7ffffffe, 0x7fffffff} {
 		draft.ScheduleDate = date
@@ -91,12 +108,13 @@ func TestScheduledReadOnly(t *testing.T) {
 	rpc := &scheduleFixture{result: &tg.MessagesChannelMessages{Count: 5, Messages: []tg.MessageClass{
 		&tg.Message{PeerID: f.state.Peer, ID: 12, Date: 0x7ffffffe, Message: "when online"},
 		&tg.Message{PeerID: f.state.Peer, ID: 13, Date: 300, Message: "video", VideoProcessingPending: true},
-		&tg.Message{PeerID: f.state.Peer, ID: 14, Date: 200, Message: " first ", ScheduleRepeatPeriod: 60},
+		&tg.Message{PeerID: f.state.Peer, ID: 14, Date: 200, Message: " first ", ScheduleRepeatPeriod: 86400, Silent: true},
 		&tg.MessageEmpty{ID: 15},
 	}}}
 	got, err := fetchScheduled(ctx, rpc, f.key, peer, func() bool { return true })
 	if err != nil || rpc.request.Peer != peer || rpc.request.Hash != 0 || !got.Partial || got.Peer != f.key || len(got.Items) != 3 ||
-		got.Items[0].Preview != "first" || !got.Items[0].Repeats || !got.Items[1].Processing || got.Items[1].Preview != "" || got.Items[2].Date != 0x7ffffffe {
+		got.Items[0].Preview != "first" || !got.Items[0].Repeats || got.Items[0].RepeatPeriod != 86400 || !got.Items[0].Silent ||
+		!got.Items[1].Processing || got.Items[1].Preview != "" || got.Items[2].Date != 0x7ffffffe {
 		t.Fatalf("%+v %v", got, err)
 	}
 	rows, err := m.st.Messages(f.key, 0, 10)

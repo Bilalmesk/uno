@@ -613,6 +613,11 @@
         <label for="schedule-date">Send date and time</label>
         <input id="schedule-date" type="datetime-local" required aria-describedby="schedule-zone" />
         <small id="schedule-zone"></small>
+        <div id="schedule-repeat-options" hidden>
+          <label for="schedule-repeat">Repeat</label>
+          <select id="schedule-repeat" aria-describedby="schedule-repeat-note"></select>
+          <small id="schedule-repeat-note" hidden>Telegram will repeat this message until you cancel it in another Telegram client. Local time may shift when the clocks change.</small>
+        </div>
         <label for="schedule-silent"><input id="schedule-silent" type="checkbox" /> <span>Send without sound</span></label>
         <button id="schedule-submit" type="submit">Schedule</button>
       </form>

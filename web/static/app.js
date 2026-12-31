@@ -1062,6 +1062,13 @@ Object.assign(AR, {
   'Loading scheduled messages…': 'جارٍ تحميل الرسائل المجدولة…',
   'When online': 'عند الاتصال بالإنترنت', 'Processing video': 'جارٍ تجهيز الفيديو',
   'Repeats': 'متكررة',
+  'Repeat': 'التكرار',
+  'Once': 'مرة واحدة',
+  'Every day': 'كل يوم',
+  'Every week': 'كل أسبوع',
+  'Every two weeks': 'كل أسبوعين',
+  'Every {days} days': 'كل {days} يومًا',
+  'Telegram will repeat this message until you cancel it in another Telegram client. Local time may shift when the clocks change.': 'سيكرّر تيليجرام هذه الرسالة حتى تلغيها في تطبيق تيليجرام آخر. قد يتغيّر وقت الإرسال المحلي عند تغيير الساعة.',
   'Some scheduled messages could not be shown.': 'تعذّر عرض بعض الرسائل المجدولة.',
   'No scheduled messages in this chat.': 'لا توجد رسائل مجدولة في هذه المحادثة.',
   'Could not load scheduled messages. Try refreshing.': 'تعذّر تحميل الرسائل المجدولة. حاول التحديث.',
@@ -7086,9 +7093,22 @@ function menuItemMarkup(attr, action, label, icon) {
 // Only a fresh, explicitly requested snapshot. Never decorate scheduled
 // previews with regular message actions: their IDs are a different namespace.
 let scheduledView = null;
+const scheduleDays = [0, 1, 7, 14, 30, 91, 182, 365];
+function scheduleInterval(seconds) {
+  const days = seconds / 86400;
+  if (!scheduleDays.includes(days)) return t('Repeats');
+  if (days === 0) return t('Once');
+  if (days === 1) return t('Every day');
+  if (days === 7) return t('Every week');
+  if (days === 14) return t('Every two weeks');
+  return t('Every {days} days').replace('{days}', days.toLocaleString(dateLocale()));
+}
+
 function resetScheduleForm() {
   $('#schedule-new').open = false;
   $('#schedule-form').reset();
+  $('#schedule-repeat').value = '0';
+  $('#schedule-repeat-note').hidden = true;
   for (const field of $('#schedule-form').elements) field.disabled = false;
   $('#schedule-result').textContent = '';
 }
@@ -7121,6 +7141,7 @@ function openScheduled(target, compose = false) {
   scheduledView = { target };
   resetScheduleForm();
   $('#schedule-new').hidden = !canScheduleText();
+  $('#schedule-repeat-options').hidden = state.status?.self?.premium !== true;
   $('#schedule-new').open = compose && canScheduleText();
   $('#schedule-silent').checked = state.silent === true;
   $('#schedule-zone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone || t('Local time');
@@ -7180,16 +7201,24 @@ async function scheduleText(view) {
   }
   if (sendWaitBlocks(peer)) return;
   const silent = $('#schedule-silent').checked;
+  const period = Number($('#schedule-repeat').value);
+  if (period && (state.status?.self?.premium !== true || $('#schedule-repeat-options').hidden)) {
+    $('#schedule-repeat').value = '0';
+    $('#schedule-repeat-note').hidden = true;
+    $('#schedule-repeat-options').hidden = true;
+    return;
+  }
   view.sending = true;
   for (const field of $('#schedule-form').elements) field.disabled = true;
   result.textContent = '';
   try {
     const data = await withTimeout(api('/api/schedule-text', {
       method: 'POST', deadlineMs: 22000,
-      body: JSON.stringify({ peer, account, text, schedule_date: when, silent }),
+      body: JSON.stringify({ peer, account, text, schedule_date: when, silent, repeat_period: period }),
     }), 22500);
     if (!scheduledCurrent(view)) return;
-    if (data?.scheduled !== true || data.peer !== peer || data.account !== account || data.schedule_date !== when) throw new Error();
+    if (data?.scheduled !== true || data.peer !== peer || data.account !== account ||
+        data.schedule_date !== when || data.repeat_period !== period) throw new Error();
     resetScheduleForm();
     $('#schedule-silent').checked = state.silent === true;
     result.textContent = t('Scheduled for {chat}').replace('{chat}', () => view.target.title);
@@ -7235,7 +7264,8 @@ async function refreshScheduled(view) {
       const text = document.createElement('p');
       const date = item.date === 0x7ffffffe ? t('When online') : dates.format(item.date * 1000);
       when.textContent = item.processing ? t('Processing video') : date;
-      if (item.repeats) when.textContent += ' · ' + t('Repeats');
+      if (item.repeats) when.textContent += ' · ' + (item.repeat_period > 0 ? scheduleInterval(item.repeat_period) : t('Repeats'));
+      if (item.silent === true) when.textContent += ' · ' + t('Send without sound');
       text.dir = 'auto';
       text.textContent = item.preview || t('Preview unavailable');
       row.append(when, text);
@@ -7263,6 +7293,9 @@ async function refreshScheduled(view) {
 
 function bindScheduled() {
   const box = $('#scheduled');
+  const repeat = $('#schedule-repeat');
+  for (const days of scheduleDays) repeat.add(new Option(scheduleInterval(days * 86400), String(days * 86400)));
+  repeat.addEventListener('change', () => { $('#schedule-repeat-note').hidden = repeat.value === '0'; });
   $('#schedule-form').addEventListener('submit', event => {
     event.preventDefault();
     if (event.isTrusted) void scheduleText(scheduledView);

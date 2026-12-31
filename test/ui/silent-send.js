@@ -20,7 +20,10 @@ const puppeteer = require('puppeteer-core');
   });
   try {
     for (const [lang, width, height] of [['en', 1100, 720], ['ar', 360, 540]]) {
-      const page = await browser.newPage();
+      // Each language starts with a fresh profile. Reloads within a case
+      // deliberately keep that profile's visibility and delivery choices.
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
       page.setDefaultTimeout(6000);
       await page.setViewport({ width, height });
       const errors = [];
@@ -119,6 +122,7 @@ const puppeteer = require('puppeteer-core');
       assert.equal(loudFile.silent, '0', 'an attachment sent with the mode off carries no flag');
 
       assert.deepEqual(errors, [], `no page errors in ${lang}`);
+      await context.close();
     }
     console.log('Silent send: the composer mode, its label, a sticky send, a retried silent message, turning it off, and an attachment send with the mode on and off passed in English and Arabic/RTL.');
   } finally {

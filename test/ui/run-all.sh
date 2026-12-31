@@ -564,6 +564,9 @@ run node test/ui/selection-cancel.js http://127.0.0.1:8907/#peer=user:1
 # A held press keeps the keyboard and focus out of the bubble, not only the
 # pointer.
 run node test/ui/selection-shield.js http://127.0.0.1:8907/#peer=user:1
+# Escape during a held press ends the selection, and the range goes with it in
+# the same turn.
+run node test/ui/selection-escape.js http://127.0.0.1:8907/#peer=user:1
 # Self-contained and sourceless: every factory the page builds through
 # window.createX(deps) must be given every dependency its module reads, or
 # the module is unsatisfiable at the only place it is built and its own

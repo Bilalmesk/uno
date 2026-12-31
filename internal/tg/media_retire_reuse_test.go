@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -90,7 +92,6 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 			<-letRetire
 		}
 	}
-	defer func() { m.testHookStream = nil }()
 	// A reopen that falls through starts its own fetch; this is what it fetches.
 	// The same bytes the first fetch wrote, so a read that lands on either is
 	// the file's own and not a difference in what was served.
@@ -181,7 +182,6 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 			<-letRetire
 		}
 	}
-	defer func() { m.testHookStream = nil }()
 
 	type answer struct {
 		s   *MediaStream
@@ -231,4 +231,78 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 		t.Fatal("the open attached its play to a fetch that had been retired")
 	}
 	liveOrRefused(t, m, got.s, got.err, dead.cacheID, bytes.Repeat([]byte{0x51}, int(size)))
+}
+
+// A fetch that loses the race to be recorded must give back the media lease it
+// took when it was built. Its only release is run's deferred call, and run never
+// starts for a fetch that lost, so without an explicit release the lease is held
+// until the process ends and clearing the cache answers "cached media is in use"
+// for the rest of the session. That is the line this test exists to make
+// necessary: take it out and this fails.
+func TestAFetchThatLosesTheRaceGivesItsLeaseBack(t *testing.T) {
+	const size = 2 * streamPart
+	m, _ := mediaFileFixture(t, make([]byte, size))
+	if err := os.MkdirAll(filepath.Join(m.dir, "media"), 0o700); err != nil {
+		t.Fatalf("making the media directory: %v", err)
+	}
+	m.downloadMedia = func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
+		return downloader.NewDownloader().Download(&memoryFile{data: bytes.Repeat([]byte{0x61}, int(size))}, loc), nil
+	}
+	// The manager starts empty, so the open below builds a fetch of its own and
+	// goes to record it.
+	beforeKeep := make(chan struct{}, 1)
+	letKeep := make(chan struct{})
+	m.testHookStream = func(stage string, s *MediaStream) {
+		if stage == "insert" {
+			beforeKeep <- struct{}{}
+			<-letKeep
+		}
+	}
+
+	type answer struct {
+		s   *MediaStream
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		s, err := m.OpenStream("user:1", 7, "play-B")
+		done <- answer{s, err}
+	}()
+	select {
+	case <-beforeKeep:
+	case <-time.After(5 * time.Second):
+		close(letKeep)
+		t.Fatal("the open never reached the record of its own fetch")
+	}
+
+	// A live fetch for the same media is recorded first, so the open above loses
+	// the race. It carries no lease of its own: this fixture's streams do not
+	// take one, so the only lease in play is the loser's.
+	winner := putStream(t, m, "user:1", 7, size, "play-A")
+	want := bytes.Repeat([]byte{0x61}, int(streamPart))
+	if _, err := (&streamWriter{s: winner}).WriteAt(want, 0); err != nil {
+		close(letKeep)
+		t.Fatalf("writing the winner's bytes: %v", err)
+	}
+	close(letKeep)
+
+	var got answer
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the open did not resolve")
+	}
+	if got.err != nil {
+		t.Fatalf("the open refused: %v", got.err)
+	}
+	if got.s != winner {
+		t.Fatal("the open did not answer the live fetch it lost the race to")
+	}
+	liveOrRefused(t, m, got.s, got.err, winner.cacheID, want)
+
+	// The user-visible half: with the loser's lease given back, the cache can be
+	// cleared. Held, it answers "cached media is in use" until the process ends.
+	if _, err := m.ClearCachedMedia(); err != nil {
+		t.Fatalf("clearing the cache after the losing fetch finished: %v", err)
+	}
 }

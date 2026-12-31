@@ -50,8 +50,19 @@ const puppeteer = require('puppeteer-core');
     assert.equal(bar.label, 'Pinned');
     // The pinned message is older than the loaded page, so the banner can only
     // say what it is until the jump loads it. That is the honest first state.
-    assert.equal(bar.preview, 'Pinned message', `the banner claimed a preview it cannot have yet: ${JSON.stringify(bar.preview)}`);
+    assert.equal(bar.preview, 'Go to message', `the banner claimed a preview it cannot have yet: ${JSON.stringify(bar.preview)}`);
     assert.equal(await page.$('#messages .msg[data-id="305"]'), null, 'the pinned message was already loaded, so this case does not prove paging');
+    await page.evaluate(async () => {
+      const original = api;
+      try {
+        api = async path => path.startsWith('/api/pins?') ?
+          { ids: [305], total: 1, complete: true, previews: {305: 'An older <pin>'} } : original(path);
+        invalidatePins();
+        await askForPins();
+      } finally { api = original; }
+    });
+    assert.equal(await page.$eval('#pinned-preview', el => el.textContent), 'An older <pin>');
+    assert.equal(await page.$('#pinned-preview pin'), null);
 
     // The jump pages back until the message is in view.
     await page.click('#pinned-jump');

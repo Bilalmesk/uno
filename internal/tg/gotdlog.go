@@ -18,7 +18,16 @@ type gotdLogger struct{}
 // when a session dies, and its debug chatter out unless the core was asked for
 // it.
 func (gotdLogger) Enabled(_ context.Context, level gotdlog.Level) bool {
-	return level >= gotdlog.LevelWarn || diag.Enabled(diag.LevelDebug)
+	switch {
+	case level >= gotdlog.LevelError:
+		return true
+	case level >= gotdlog.LevelWarn:
+		return diag.Enabled(diag.LevelWarn)
+	case level >= gotdlog.LevelInfo:
+		return diag.Enabled(diag.LevelInfo)
+	default:
+		return diag.Enabled(diag.LevelDebug)
+	}
 }
 
 // Log writes the level and gotd's own message text, and nothing else unless
@@ -27,7 +36,11 @@ func (gotdLogger) Enabled(_ context.Context, level gotdlog.Level) bool {
 // session string or a peer title. Dropping the attributes keeps the record
 // readable and carries no content: a session that died still says at which
 // level and in which of gotd's own words.
-func (gotdLogger) Log(_ context.Context, level gotdlog.Level, msg string, attrs ...gotdlog.Attr) {
+func (l gotdLogger) Log(ctx context.Context, level gotdlog.Level, msg string, attrs ...gotdlog.Attr) {
+	// Enabled is optional for callers. Apply the threshold on direct writes too.
+	if !l.Enabled(ctx, level) {
+		return
+	}
 	if diag.Enabled(diag.LevelDebug) {
 		// Debug is the one place the attribute values may appear: this is a log
 		// somebody asked to be complete, and a gotd record without its values

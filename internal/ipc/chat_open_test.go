@@ -17,6 +17,13 @@ func TestChatOpenRoutes(t *testing.T) {
 		{"&open=1", false, true},
 		{"&open=1&cached=1", true, true},
 		{"&around=123&open=1", true, true},
+		{"&around=123&refill=1&open=1", false, true},
+		{"&topic=40&open=1", false, true},
+		{"&topic=40&around=123&refill=1&open=1", false, true},
+		{"&refill=1&open=1", false, false},
+		{"&around=0&refill=1&open=1", false, false},
+		{"&around=123&refill=1&cached=1&open=1", false, false},
+		{"&around=123&refill=1&linked=1&open=1", false, false},
 		{"&around=123", false, false},
 		{"&open=1&verify_access=1", false, false},
 		{"&open=1&after=6", false, false},
@@ -75,7 +82,7 @@ func TestChatOpenUnderPreviewLoad(t *testing.T) {
 		}
 	}
 	const open = "/api/messages?open=1&peer=user:"
-	send(10, open+"10", scope)
+	send(10, open+"10&around=500&refill=1", scope)
 	select {
 	case <-first:
 	case <-time.After(2 * time.Second):
@@ -100,14 +107,14 @@ func TestChatOpenUnderPreviewLoad(t *testing.T) {
 		t.Fatal("unrelated read canceled the active chat")
 	default:
 	}
-	send(15, open+"15", scope)
+	send(15, open+"15&around=601&refill=1", scope)
 	select {
 	case <-canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the old Telegram request kept running")
 	}
 	for i := 16; i <= 50; i++ {
-		send(i, open+fmt.Sprint(i), scope)
+		send(i, open+fmt.Sprint(i)+"&around=700&refill=1", scope)
 	}
 	// Each superseded request gets exactly one response, even those that
 	// never started. Only the newest open should occupy the waiting slot.
@@ -122,5 +129,45 @@ func TestChatOpenUnderPreviewLoad(t *testing.T) {
 	replies := out.wait(t, 41)
 	if replies[39].ID != 10 || replies[39].Status != 409 || replies[40].ID != 50 || replies[40].Status != 200 {
 		t.Fatal(replies[39:41])
+	}
+}
+
+func TestVisibleChatControlsUnderLoad(t *testing.T) {
+	started, release := make(chan struct{}, 8), make(chan struct{})
+	defer close(release)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/avatar-b64", func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-release
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "{}")
+	})
+	in, out := start(t, mux)
+	encoder := json.NewEncoder(in)
+	send := func(id int, method, path string) {
+		t.Helper()
+		if err := encoder.Encode(Request{ID: int64(id), Method: method, Path: path, Scope: "current"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 8 {
+		send(i+1, "GET", "/api/avatar-b64")
+	}
+	for range 8 {
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("avatars not running")
+		}
+	}
+	send(10, "GET", "/api/pins?peer=channel%3A10")
+	send(11, "POST", "/api/history/reload")
+	send(12, "GET", "/api/media-b64?peer=channel%3A10&id=600&thumb=1")
+	send(13, "GET", "/api/messages?peer=channel%3A10&around=500&refill=1&open=1")
+	for _, r := range out.wait(t, 4)[:4] {
+		if r.Status != 200 || r.Scope != "current" || r.ID < 10 || r.ID > 13 {
+			t.Fatal(r)
+		}
 	}
 }

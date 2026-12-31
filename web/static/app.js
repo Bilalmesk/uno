@@ -3967,42 +3967,73 @@ function toggleSelected(id, extend = false) {
 // selection to what the drag covers. The bubble is inert in selection mode, so a
 // drag would select nothing at all; the press is therefore handed to the text
 // before the browser decides what the drag is, and selection mode is left only if
-// the drag actually produced a selection. A press that never moves puts the
-// bubble back before the click is dispatched, so a plain click still toggles the
-// message exactly as it did.
+// the drag actually produced a selection inside that bubble.
+//
+// The press is owned while it lasts: one primary pointer, in one account and one
+// chat, on one row. Anything inside the bubble that would act on a click is
+// shielded for the length of the press, so a drag that starts on a link or a
+// picture cannot open it. The press ends on a release anywhere in the window -
+// not only over the list - and on cancellation, blur and retirement, so a
+// bubble can never be left interactive in selection mode.
 function bindSelectionNarrowing() {
   const history = $('#messages');
   if (!history) return;
+  const actionInside = 'a[href], button, [role="button"], img, video, audio, [data-media], [data-video-save]';
   let pressed = null;
+
   const bubbleUnder = (row, x, y) => $$('.bubble', row).find(bubble => {
     const box = bubble.getBoundingClientRect();
     return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
   }) || null;
-  const release = () => {
+
+  const restore = () => {
     if (!pressed) return;
-    pressed.bubble.inert = state.selectMode;
-    pressed.bubble.style.pointerEvents = '';
+    const { bubble, shielded } = pressed;
     pressed = null;
+    shielded.forEach(el => { el.style.pointerEvents = ''; });
+    bubble.style.pointerEvents = '';
+    bubble.inert = state.selectMode;
   };
+
+  // A press only means anything while the surface it started on is still the one
+  // on screen: another account, another chat or a new load retires it, and a
+  // stale press must not narrow a selection in a chat the person has left.
+  const sameSurface = () => Boolean(pressed) && !accountView.changing &&
+    pressed.account === signedInAccount() && pressed.scope === chatMenuScope() &&
+    pressed.load === state.chatLoad && pressed.peer === state.active;
+
   history.addEventListener('pointerdown', event => {
-    if (!state.selectMode || !event.isTrusted || event.button !== 0 || pressed) return;
+    if (!state.selectMode || !event.isTrusted || !event.isPrimary || event.button !== 0 || pressed) return;
     const row = event.target.closest?.('.msg');
     if (!row || !state.selection.has(Number(row.dataset.id))) return;
     const bubble = bubbleUnder(row, event.clientX, event.clientY);
     if (!bubble) return;
+    const shielded = $$(actionInside, bubble);
+    shielded.forEach(el => { el.style.pointerEvents = 'none'; });
     bubble.inert = false;
     bubble.style.pointerEvents = 'auto';
-    pressed = { bubble };
+    pressed = {
+      bubble, shielded, pointerId: event.pointerId, row: Number(row.dataset.id),
+      account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: state.active,
+    };
   }, true);
-  history.addEventListener('pointerup', () => {
-    if (!pressed) return;
+
+  const finish = event => {
+    if (!pressed || (event && event.pointerId !== undefined && event.pointerId !== pressed.pointerId)) return;
     const selection = window.getSelection();
-    const narrowed = Boolean(selection && !selection.isCollapsed && selection.toString().trim() &&
-      pressed.bubble.contains(selection.anchorNode) && pressed.bubble.contains(selection.focusNode));
-    release();
+    const narrowed = sameSurface() && state.selection.has(pressed.row) &&
+      Boolean(selection && !selection.isCollapsed && selection.toString().trim() &&
+        pressed.bubble.contains(selection.anchorNode) && pressed.bubble.contains(selection.focusNode));
+    restore();
     if (narrowed) stopSelect();
-  }, true);
-  history.addEventListener('pointercancel', release, true);
+  };
+
+  // The release is heard wherever it happens, because a drag that leaves the
+  // list still ends: a listener on #messages alone would leave the bubble open.
+  window.addEventListener('pointerup', finish, true);
+  window.addEventListener('pointercancel', finish, true);
+  window.addEventListener('blur', () => restore());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) restore(); });
 }
 
 function bindSelectionHistory() {

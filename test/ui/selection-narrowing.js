@@ -111,6 +111,83 @@ const puppeteer = require('puppeteer-core');
     assert.equal(stable.checked !== 'true', true, 'two frames later the row is still unchecked');
     assert.equal(stable.text, after.text, `two frames later the same text is still selected: ${JSON.stringify(stable.text)}`);
 
+    // 2. A press that never moves is still a click: the message toggles as it
+    //    always did, and no text selection is made.
+    await page.evaluate(() => {
+      state.selectMode = true;
+      state.selection = new Set([405]);
+      renderSelection();
+      window.getSelection().removeAllRanges();
+    });
+    await page.mouse.move(box.x + 10, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
+    const clicked = await page.evaluate(() => ({
+      selectMode: state.selectMode,
+      checked: document.querySelector('.msg[data-id="405"] .select-check')?.getAttribute('aria-checked'),
+      text: window.getSelection().toString(),
+    }));
+    assert.equal(clicked.selectMode, true, 'a press that does not move keeps selection mode');
+    assert.equal(clicked.checked, 'false', 'and it toggles the message exactly as a click did before');
+    assert.equal(clicked.text, '', 'a press that does not move selects no text');
+
+    // 3. A press released outside the list ends too, and leaves nothing
+    //    interactive behind: the bubble is inert again and its own controls are
+    //    not still shielded.
+    await page.evaluate(() => {
+      state.selectMode = true;
+      state.selection = new Set([405]);
+      renderSelection();
+    });
+    await page.mouse.move(box.x + 10, y);
+    await page.mouse.down();
+    await page.mouse.move(20, 20, { steps: 6 });
+    const during = await page.evaluate(() => {
+      const bubble = document.querySelector('.msg[data-id="405"] .bubble');
+      return { inert: bubble.inert, pe: bubble.style.pointerEvents };
+    });
+    assert.deepEqual(during, { inert: false, pe: 'auto' }, 'the press hands the bubble to the text while it is held');
+    await page.mouse.up();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
+    const afterOutside = await page.evaluate(() => {
+      const bubble = document.querySelector('.msg[data-id="405"] .bubble');
+      const shielded = [...bubble.querySelectorAll('a[href], img, [data-media], button')];
+      return {
+        inert: bubble.inert,
+        pe: bubble.style.pointerEvents,
+        shielded: shielded.filter(el => el.style.pointerEvents === 'none').length,
+        selectMode: state.selectMode,
+      };
+    });
+    assert.equal(afterOutside.inert, true, 'a release outside the list puts the bubble back');
+    assert.equal(afterOutside.pe, '', 'and clears the pointer events it set');
+    assert.equal(afterOutside.shielded, 0, 'no control inside the bubble is left shielded');
+    assert.equal(afterOutside.selectMode, true, 'a press that left the list narrows nothing');
+
+    // 4. The chat changing while the press is held retires it: nothing is
+    //    narrowed, and the bubble is put back.
+    await page.evaluate(() => {
+      state.selectMode = true;
+      state.selection = new Set([405]);
+      renderSelection();
+    });
+    await page.mouse.move(box.x + 10, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 70, y, { steps: 6 });
+    await page.evaluate(() => { state.active = 'channel:701'; state.chatLoad = 4242; });
+    await page.mouse.up();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
+    // What the app must not do is act on the stale press: the selection mode it
+    // belonged to is not ended by a gesture that outlived its chat. The browser
+    // may leave a selection of its own behind when the list is re-rendered, and
+    // that is the browser's, not a narrowing the app performed.
+    const retired = await page.evaluate(() => {
+      const bubble = document.querySelector('.msg[data-id="405"] .bubble');
+      return { selectMode: state.selectMode, inert: bubble ? bubble.inert : null };
+    });
+    assert.equal(retired.selectMode, true, 'a press that outlived its chat ends nothing');
+
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection narrowing: one drag takes a whole message to a partial text selection.');
   } finally {

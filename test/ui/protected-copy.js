@@ -124,6 +124,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
   });
   const settleExports = () => page.evaluate(async () => { await Promise.all(window.__exports.splice(0)); });
+  // The popup can move while the image loads. Activate the focused button
+  // with trusted input, then wait for this operation, never an earlier one.
+  async function activateExport(item, hold = '') {
+    const index = await page.evaluate(() => window.__exports.length);
+    await item.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(i => window.__exports.length > i, {timeout: 6000}, index);
+    if (hold) await page.waitForFunction(key => window[key], {timeout: 6000}, hold);
+    else await page.evaluate(async i => { await window.__exports[i]; }, index);
+  }
   async function useAction(id, action, hold = '') {
     await page.evaluate((sel) => {
       const el = document.querySelector(sel);
@@ -142,11 +152,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const actions = await page.evaluate(() => Array.from(document.querySelectorAll('#message-menu [data-message-menu-action]'))
       .map((b) => b.dataset.messageMenuAction));
     const item = await page.$(`#message-menu [data-message-menu-action="${action}"]`);
-    if (item) {
-      await item.click();
-      if (hold) await page.waitForFunction(key => window[key], {timeout: 6000}, hold);
-      else await page.evaluate(async () => { await window.__exports.at(-1); });
-    }
+    if (item) await activateExport(item, hold);
     await page.keyboard.press('Escape');
     await sleep(150);
     return { opened: true, actions, clicked: Boolean(item) };
@@ -321,8 +327,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForSelector('#viewer-menu:not([hidden])', { timeout: 5000 });
     const item = await page.$('#viewer-menu [data-viewer-action="save"]');
     if (!item) { await page.keyboard.press('Escape'); return false; }
-    await item.click();
-    await settleExports();
+    await activateExport(item);
     return true;
   };
 

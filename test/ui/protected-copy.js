@@ -197,8 +197,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const unknownMenu = await useAction(505, 'copy_text');
   check('an unknown message still offers the action, so it can be asked about',
     unknownMenu.actions.includes('copy_text'), JSON.stringify(unknownMenu.actions));
-  check('and offers it disabled while the answer is unknown', unknownMenu.disabled === true,
-    JSON.stringify(unknownMenu));
+  check('and the entry is live, so the click waits for the answer rather than dying',
+    unknownMenu.disabled !== true, JSON.stringify(unknownMenu));
   seen = await spies();
   check('the first use of an unknown message copies nothing', !seen.texts.some((v) => v.includes('not checked this one')),
     JSON.stringify(seen.texts));

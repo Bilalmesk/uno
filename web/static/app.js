@@ -5376,16 +5376,6 @@ const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit
   copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
-// The actions that take content out of the app, which are the ones a protection
-// answer governs. A row the core has said is protected does not offer them at
-// all; a row it has not answered for offers them disabled, because an unanswered
-// ask withholds - failing open would make the control bypassable by pulling the
-// network, which is the case where it matters most.
-const exportActions = new Set(['copy_text', 'copy_image', 'save_media', 'shot']);
-function protectionWithholds(message) {
-  return message?.noforwards !== 'allowed' && message?.noforwards !== 'protected';
-}
-
 // A stand-in is this machine's own row for a message it sent before Telegram
 // gave the message an id. Its number is not one Telegram knows, so it cannot be
 // deleted for anyone; it can be removed here, and that removal sticks, because
@@ -6089,15 +6079,12 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
     };
   }
   const actions = messageMenuActions(row, message);
-  // Ask once per row, from the cache the next menu reads: the menu itself never
-  // waits. A row nobody has asked about opens with the export entries disabled
-  // rather than making the person wait for an answer.
+  // Ask once per row, from the cache the next menu reads, so the answer is
+  // usually in hand before the action is used. The entries stay offered: an
+  // entry that is disabled because a question is still in flight is a click that
+  // does nothing, which is worse than a click that waits and answers.
   if (message.noforwards !== 'allowed' && message.noforwards !== 'protected') void messageProtection(message);
-  const withheld = protectionWithholds(message);
-  menu.innerHTML = actions.map(a => {
-    const off = withheld && exportActions.has(a);
-    return `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}"${off ? ' disabled aria-disabled="true"' : ''}>${esc(t(messageMenuLabels[a]))}</button>`;
-  }).join('');
+  menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
   addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
@@ -23720,6 +23707,11 @@ async function messageProtection(message) {
   // A failed ask is the app's problem, not the person's: it goes to diagnostics
   // and the row keeps the unknown state, which withholds without narrating why.
   const unknown = { state: 'unknown' };
+  // An answer already cached on the row is the answer: the menu asks when it is
+  // built, so the click usually finds this already here and does not ask again.
+  if (message.noforwards === 'allowed' || message.noforwards === 'protected') {
+    return { state: message.noforwards };
+  }
   try {
     const body = await api('/api/message-protection', {
       method: 'POST',

@@ -118,6 +118,20 @@ const puppeteer = require('puppeteer-core');
       const loudFile = await attach();
       assert.equal(loudFile.silent, '0', 'an attachment sent with the mode off carries no flag');
 
+      await page.evaluate(() => document.querySelector('#silent-default').click());
+      assert.equal(await pressed(), 'true');
+      await page.evaluate(() => document.querySelector('#btn-silent').click());
+      assert.equal(await pressed(), 'false', 'the menu overrides the default for this window');
+      await page.reload({ waitUntil: 'networkidle2' });
+      await page.waitForSelector('.msg');
+      assert.equal(await pressed(), 'true', 'the profile default survives a reload');
+      assert.ok(await page.$eval('#btn-plus .silent-badge', el => el.getBoundingClientRect().width > 0));
+      assert.ok((await page.$eval('#btn-plus', el => el.getAttribute('aria-label'))).includes(sendingLabel));
+      await say('quiet by default');
+      assert.equal((await lastSend()).silent, true);
+      await page.evaluate(() => document.querySelector('#silent-default').click());
+      assert.equal(await pressed(), 'false');
+
       assert.deepEqual(errors, [], `no page errors in ${lang}`);
     }
     console.log('Silent send: the composer mode, its label, a sticky send, a retried silent message, turning it off, and an attachment send with the mode on and off passed in English and Arabic/RTL.');

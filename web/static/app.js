@@ -522,6 +522,8 @@ const AR = {
   'Send message': 'إرسال الرسالة',
   'Send without sound': 'أرسل دون صوت',
   'Sending without sound': 'يُرسل دون صوت',
+  'Send without sound by default': 'إرسال دون صوت افتراضيًا',
+  'Start Uno with silent sending on for this profile. Use the attachment menu to change it for this session.': 'ابدأ أونو بالإرسال دون صوت لهذا الحساب. يمكنك تغييره لهذه الجلسة من قائمة المرفقات.',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
   'Shared media': 'الوسائط المشتركة',
@@ -17409,7 +17411,7 @@ function installVoiceCapture() {
       // second press is refused rather than queued: a queue would start a
       // recording the person is no longer waiting for.
       if (pending || current) throw new Error('a recording is already running');
-      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination, cancelled: false };
+      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination, cancelled: false, silent: state.silent === true };
       pending = session;
       let acquired;
       try {
@@ -17469,7 +17471,7 @@ function installVoiceCapture() {
           resolve(blob);
         }, { once: true });
         try { recorder.stop(); } catch (e) { release(session); resolve(null); }
-      }).then((blob) => sendVoiceNote(blob, seconds, session.target, session.peaks));
+      }).then((blob) => sendVoiceNote(blob, seconds, session.target, session.peaks, session.silent));
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
@@ -17499,7 +17501,7 @@ function installVoiceCapture() {
 
 // A voice note goes out on the audio path that already exists, as a file the
 // review flow would have produced, with the duration the timer showed.
-async function sendVoiceNote(blob, seconds, target, peaks) {
+async function sendVoiceNote(blob, seconds, target, peaks, silent = false) {
   // The attachment path takes a structured destination - the peer, the account,
   // the scope and the loaded chat - and validates it against the live one before
   // it uploads. `textSendView` returns a predicate, not that object: handing it
@@ -17520,7 +17522,7 @@ async function sendVoiceNote(blob, seconds, target, peaks) {
   }
   const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
   const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
-  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false,
+  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent,
     wave: Array.isArray(peaks) && peaks.length ? peaks.slice() : null };
   await sendAttachment();
 }
@@ -18381,6 +18383,7 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
     beforeUpload();
     const created = await postLargeUpload('begin', {
       peer: draft.target.peer, name: draft.file.name, mime: draft.file.type, caption, size: draft.file.size,
+      silent: draft.silent === true,
     });
     if (!/^[a-f0-9]{32}$/.test(created?.id || '')) throw new Error('invalid staging reply');
     draft.stageID = created.id;
@@ -27528,13 +27531,29 @@ function bindApp() {
     $('#audio-file').click();
     closeAttachMenu(false);
   });
-  $('#btn-silent').addEventListener('click', () => {
-    state.silent = !state.silent;
+  const silentDefault = $('#silent-default');
+  const silentKey = profileKey('uno-silent-default');
+  const plusButton = $('#btn-plus');
+  const attachTitle = plusButton.title;
+  function setSilent(enabled) {
+    state.silent = enabled;
     $('#btn-silent').setAttribute('aria-checked', String(state.silent));
     $('#btn-silent').title = t(state.silent ? 'Sending without sound' : 'Send without sound');
     if (state.silent) $('#btn-silent').dataset.on = '1';
     else delete $('#btn-silent').dataset.on;
+    plusButton.toggleAttribute('data-silent', enabled);
+    const note = enabled ? ' · ' + t('Sending without sound') : '';
+    plusButton.title = attachTitle + note;
+    plusButton.setAttribute('aria-label', t('Attach') + note);
+  }
+  try { silentDefault.checked = localStorage.getItem(silentKey) === '1'; } catch { silentDefault.checked = false; }
+  setSilent(silentDefault.checked);
+  silentDefault.addEventListener('change', () => {
+    try { localStorage.setItem(silentKey, silentDefault.checked ? '1' : '0'); }
+    catch { silentDefault.checked = !silentDefault.checked; return; }
+    setSilent(silentDefault.checked);
   });
+  $('#btn-silent').addEventListener('click', () => setSilent(!state.silent));
   $('#audio-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
     const target = audioPicker;

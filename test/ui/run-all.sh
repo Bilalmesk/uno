@@ -718,6 +718,23 @@ start_fixture 8951 app-protected || exit 1
 run node test/ui/protected-copy.js http://127.0.0.1:8951/#peer=user:1
 stop_fixture
 
+# What a copy hands over: the address behind a link's label, the spans the bubble
+# draws, and nothing a refused scheme or an escaping rule should have kept out.
+# The clipboard is stubbed in the page, so this measures the payload and the call
+# shape, not whether a real paste renders it.
+start_fixture 8981 || exit 1
+run node test/ui/copy-payload.js http://127.0.0.1:8981/#peer=user:1
+stop_fixture
+
+# What building a copy payload costs, and whether it costs a frame: a long
+# message carrying forty entities, built fifty times per rep, with the page's
+# frames read while twenty of those builds run back to back. The ceilings are
+# wide on purpose - this runs on a shared machine - so what they catch is a
+# change that goes wrong by orders of magnitude, not a slow afternoon.
+start_fixture 8961 app || exit 1
+run node test/ui/copy-cost.js http://127.0.0.1:8961/#peer=user:1
+stop_fixture
+
 # A photo placeholder is the photo itself, blurred, before any request is made -
 # and an honest empty box for the photos Telegram ships no stripped preview for.
 start_fixture 8952 app-placeholder || exit 1

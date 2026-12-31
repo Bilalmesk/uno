@@ -201,6 +201,18 @@ const sel = (id) => ({
       await page.waitForSelector(sel(601).play, { timeout: 15000 });
       const rtl = lang === 'ar';
 
+      // A rebuild of the conversation - the list is rewritten wholesale on every
+      // refresh - used to take the player off the page with it and stop the sound.
+      // The position lives in state now, so the player comes back where it was.
+      const rebuilt = async (id) => {
+        await page.evaluate(() => { renderMessages(true); });
+        await page.waitForSelector(sel(id).player, { timeout: 10000 });
+        await page.waitForFunction((s) => {
+          const p = document.querySelector(s);
+          return p && p.readyState >= 1;
+        }, { timeout: 15000 }, sel(id).audio);
+      };
+
       // Loading one note swaps the card for the player in place. The clip's own
       // length is read from the element, so every expectation below is the
       // audio's, not a number the harness happens to know.
@@ -344,6 +356,31 @@ const sel = (id) => ({
         `current=${dropped.current.toFixed(2)} want≈${(heldFraction * 30).toFixed(2)}`);
       await page.evaluate((s) => document.querySelector(s).pause(), sel(601).audio);
       await sleep(150);
+
+      // The rebuild case: play, move the playhead, rewrite the list, and the player
+      // must still be there at the same position - which is what fails without the
+      // state that carries it across the write.
+      // The note may already be a player by this point; only press Play if the
+      // card is still the card. The setup is wrapped so a missing player reports
+      // as this check failing rather than aborting the rest of the tag.
+      let carried = { present: false, time: -1 };
+      try {
+        if (await page.$(sel(601).play)) await load(601);
+        await page.waitForSelector(sel(601).player, { timeout: 10000 });
+        await page.evaluate((s) => { document.querySelector(s).currentTime = 8; }, sel(601).audio);
+        await page.waitForFunction((s) => Math.abs(document.querySelector(s).currentTime - 8) < 1, {}, sel(601).audio);
+        await rebuilt(601);
+        carried = await page.evaluate((s) => {
+          const player = document.querySelector(s.audio);
+          return { present: Boolean(document.querySelector(s.player)), time: player ? player.currentTime : -1 };
+        }, sel(601));
+      } catch (e) {
+        carried = { present: false, time: -1, why: String((e && e.message) || e).split('\n')[0] };
+      }
+      check(`the player survives a conversation rebuild (${tag})`, carried.present, JSON.stringify(carried));
+      check(`and the position it had reached survives with it (${tag})`,
+        Math.abs(carried.time - 8) < 1.5, JSON.stringify(carried));
+
 
       // 5. A click jumps, and does not start the sound.
       const clicked = await page.evaluate((s) => {

@@ -5,8 +5,10 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,6 +209,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/large-upload/send", s.handleLargeUploadSend)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("POST /api/media-stop", s.handleMediaStop)
 	// Where a video was left, so closing the player or the app does not cost a place.
 	s.mux.HandleFunc("GET /api/playback", s.handlePlaybackPlace)
 	s.mux.HandleFunc("POST /api/playback", s.handlePlaybackPlace)
@@ -1793,12 +1796,20 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := MediaID(peer, msgID)
+	// Every play carries a token of its own. A close names the play it ends, so
+	// a close that arrives after the same video was reopened cannot stop the
+	// fetch the new play is reading from.
+	play, err := playToken()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
+		return
+	}
 	// A file that is watched is answered before it is whole: the address, the
 	// length and what is already here. The media server reads the rest out of
 	// the fetch as it lands, and waits for a byte that has not landed yet
 	// instead of reporting the end of the file.
 	if streams := s.streamManager(); streams != nil {
-		if live, serr := streams.OpenStream(peer, msgID); serr == nil {
+		if live, serr := streams.OpenStream(peer, msgID, play); serr == nil {
 			s.stream.RegisterGrowing(id, stream.Growing{
 				Size:   live.Size(),
 				Mime:   live.Mime(),
@@ -1811,7 +1822,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"url": url, "mime": live.Mime(), "size": live.Size(),
-				"present": live.Present(), "streaming": true,
+				"present": live.Present(), "streaming": true, "play": play,
 			})
 			return
 		}
@@ -1835,13 +1846,57 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size})
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size, "play": play})
+}
+
+// handleMediaStop stops the fetch behind a player that has closed.
+//
+// Playing a video pulls the whole file, so a person who closes the player at ten
+// seconds should not be paying for the rest of it. The bytes that already landed
+// stay in the cache, so opening the same video again carries on from there. A
+// page that dies without saying anything is bounded by the stream's own lifetime
+// instead, so a stop that depends on the page is never the only stop.
+func (s *Server) handleMediaStop(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		Play  string `json:"play"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.Peer == "" || body.MsgID <= 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	streams := s.streamManager()
+	if streams == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"stopped": false})
+		return
+	}
+	// The play token is what makes this a stop for one play rather than for
+	// whatever is under that key now.
+	present, stopped := streams.PauseStream(body.Peer, body.MsgID, body.Play)
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": stopped, "present": present})
+}
+
+// playToken is the identity of one play. Without randomness there is no token,
+// and a stop that cannot name its play is not a stop worth having, so the
+// caller fails rather than handing out an unnamed play.
+func playToken() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 // mediaStreamManager is the one call the playback route makes to start a fetch
-// that answers before the file is whole.
+// that answers before the file is whole, and the one it makes to stop it.
 type mediaStreamManager interface {
-	OpenStream(peerKey string, msgID int) (*tg.MediaStream, error)
+	OpenStream(peerKey string, msgID int, play string) (*tg.MediaStream, error)
+	PauseStream(peerKey string, msgID int, play string) (int64, bool)
 }
 
 // streamManager is the fetch this server starts media through.

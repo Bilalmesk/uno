@@ -9525,11 +9525,23 @@ function playerSavePlace(clear) {
     .then(clearLanded, clearLanded);
 }
 
+// stopPlay tells the core to stop fetching the file one play was reading. The
+// play token is what keeps a late stop away from a newer play's fetch, so it is
+// sent even when the close came before the play answered.
+function stopPlay(intent, play) {
+  if (!intent?.peer || !intent.id) return;
+  api('/api/media-stop', {
+    method: 'POST', scope: intent.scope,
+    body: JSON.stringify({ peer: intent.peer, msg_id: Number(intent.id), play: play || '' }),
+  }).catch(() => {});
+}
+
 function closeVideoPlayer() {
   const dialog = playerNode('player');
   if (!dialog || !dialog.open) return;
   const video = playerNode('player-video');
   const opener = playerView.opener;
+  const closed = playerView.intent;
   clearTimeout(playerView.hideTimer);
   playerSavePlace(false);
   playerForgetPlace();
@@ -9546,6 +9558,19 @@ function closeVideoPlayer() {
   video.pause();
   video.removeAttribute('src');
   video.load();
+  // Closing the player stops the fetch behind it. Playing a video pulls the
+  // whole file, and a person who stops watching should not be paying for the
+  // rest of it; what already landed stays in the cache, so reopening the same
+  // video carries on from there. Fire and forget: a stop that does not arrive
+  // costs a download, not the window, and the core's own lifetime bounds it.
+  if (closed?.peer && closed.id) {
+    if (closed.play) stopPlay(closed, closed.play);
+    // The play has not answered yet. The close is held against the intent, and
+    // the answer sends the stop with the token it brings: closing during the
+    // wait is exactly when a person changes their mind, so it cannot be the one
+    // close that stops nothing.
+    else closed.closedBeforePlay = true;
+  }
   playerNode('player-poster').removeAttribute('src');
   playerNode('player-poster').hidden = true;
   playerNode('player-backdrop').style.removeProperty('background-image');
@@ -9662,16 +9687,36 @@ function openPlayerFor({ peer, id, opener: cameFrom, format }) {
   const sameChat = () => state.active === peer && state.chatLoad === intent.load &&
     chatMenuScope() === scope && !accountView.changing;
   const live = () => playerView.intent === intent && dialog.open;
+  // One request per open, not one per video: two players of the same video are
+  // two plays with two tokens, and a close that names the older one must not
+  // stop the fetch the newer one is reading.
   let job = videoRequests.get(key);
-  if (!job) {
-    job = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
+  if (!job || job.intent !== intent) {
+    const entry = { intent, request: null };
+    entry.request = api(`/api/play?peer=${encodeURIComponent(peer)}&id=${encodeURIComponent(id)}`)
       .finally(() => {
-        videoRequests.delete(key);
+        // The entry is removed only if it is still the one for this key: a
+        // newer player for the same video owns the slot by then.
+        if (videoRequests.get(key) === entry) videoRequests.delete(key);
+        // A finished fetch is a slot, and the waiters main queues behind the
+        // two-at-a-time limit take it here.
         pumpVideoWaiters();
       });
+    job = entry;
     videoRequests.set(key, job);
   }
-  job.then((result) => {
+  job.request.then((result) => {
+    const play = typeof result?.play === 'string' ? result.play : '';
+    // The token is kept before any of the checks below. From this answer the
+    // core is fetching this play, so every close that follows has to name it -
+    // including the one a chat change sends a line later. Keeping it after the
+    // checks left a chat switch mid-request with no token to send, and the file
+    // downloaded for a window that was already gone.
+    intent.play = play;
+    // A player that closed before this answer still asked for a play, and this
+    // token names the fetch it started. Stopping it now is the stop the close
+    // would have sent had the answer been quicker.
+    if (intent.closedBeforePlay) return stopPlay(intent, play);
     if (!live()) return;
     if (!sameChat()) return closeVideoPlayer();
     const src = playbackURL(result?.url);

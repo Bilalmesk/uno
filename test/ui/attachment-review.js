@@ -54,7 +54,7 @@ const puppeteer = require('puppeteer-core');
     // An error body by itself does not prove non-delivery.
     await page.waitForFunction(() => document.querySelector('#attachment-error').textContent.trim());
     const uncertain = await page.$eval('#attachment-error', el => el.textContent);
-    assert.match(uncertain, /Could not confirm the upload.*Check the chat/);
+    assert.match(uncertain, /The upload ended without a receipt/);
     assert.doesNotMatch(uncertain, /file (was not|wasn.t) sent/i);
     assert.equal(uploads.length, 1, 'failed upload must not auto-retry');
     assert.match(uploads[0], /name="peer"\r?\n\r?\nuser:1/);
@@ -170,7 +170,7 @@ const puppeteer = require('puppeteer-core');
           r.body.mime === 'application/vnd.android.package-archive' && r.body.data_b64 === 'c3ludGhldGlj'),
       };
     });
-    assert.match(native.uncertain, /Could not confirm the upload.*Check the chat/);
+    assert.match(native.uncertain, /The upload ended without a receipt/);
     assert.doesNotMatch(native.uncertain, /file (was not|wasn.t) sent/i);
     assert.match(native.busy, /file wasn.t sent/i, 'a known pre-send refusal is not an ambiguous result');
     assert.match(native.offline, /isn.t connected to Telegram.*file wasn.t sent/i);
@@ -178,9 +178,9 @@ const puppeteer = require('puppeteer-core');
     assert.match(native.notSubmittedAR, /تعذّر .* إكمال رفع .* لم يُرسَل إلى المحادثة/);
     // An unnamed failure names its code, and the sentence around that code is
     // the reader's language, not English with a code dropped into it.
-    assert.match(native.missingProof, /Could not confirm the upload \(upload_not_submitted\)\. Check the chat/);
-    assert.match(native.unnamedAR, /تعذّر تأكيد الإرسال \(upload_part_lost\)\. تحقّق من المحادثة/);
-    assert.doesNotMatch(native.unnamedAR, /Could not confirm the upload/);
+    assert.match(native.missingProof, /The upload ended without a receipt \(upload_not_submitted\)/);
+    assert.match(native.unnamedAR, /انتهى الإرسال دون إشعار \(upload_part_lost\)/);
+    assert.doesNotMatch(native.unnamedAR, /The upload ended without a receipt/);
     assert.equal(native.fileMatches, true, 'native review carries the original file name, MIME and bytes');
     assert.match(native.unreadable, /couldn.t read this file/i);
     assert.equal(native.caption, 'Keep this reviewed caption');

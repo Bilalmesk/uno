@@ -460,8 +460,10 @@ const AR = {
   'This file exceeds this account’s limit of {size}. It wasn’t sent.': 'يتجاوز الملف حد هذا الحساب البالغ {size}. لم يُرسل الملف.',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the result. Check the chat before trying again.': 'تعذّر تأكيد النتيجة. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
-  'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
-  'Could not confirm the upload ({code}). Check the chat before trying again.': 'تعذّر تأكيد الإرسال ({code}). تحقّق من المحادثة قبل المحاولة مرة أخرى.',
+  'The upload is still sending. It will appear in the chat when it finishes.': 'الإرسال ما زال جاريًا. سيظهر في المحادثة عند انتهائه.',
+  'This file may already be in the chat; Uno is not sending it again.': 'قد يكون هذا الملف في المحادثة بالفعل؛ لن يرسله Uno مرة أخرى.',
+  'The upload ended without a receipt ({code}). The file may already be in the chat.': 'انتهى الإرسال دون إشعار ({code}). قد يكون الملف في المحادثة بالفعل.',
+  'The upload ended without a receipt. The file may already be in the chat.': 'انتهى الإرسال دون إشعار. قد يكون الملف في المحادثة بالفعل.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
   'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
   'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
@@ -16990,8 +16992,8 @@ async function sendAttachment() {
     // the sentence around it is a template: an Arabic reader must not be handed
     // the one English sentence in the interface that says their file failed.
     const message = named ? t(named) : (reason
-      ? t('Could not confirm the upload ({code}). Check the chat before trying again.').replace('{code}', reason)
-      : t('Could not confirm the upload. Check the chat before trying again.'));
+      ? t('The upload ended without a receipt ({code}). The file may already be in the chat.').replace('{code}', reason)
+      : t('The upload ended without a receipt. The file may already be in the chat.'));
     console.warn('uno: upload failed', { status: err?.status, code: err?.code });
     $('#attachment-error').textContent = message;
   }

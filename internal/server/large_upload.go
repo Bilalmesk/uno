@@ -389,11 +389,20 @@ func sendLargeUpload(w http.ResponseWriter, r *http.Request, stages *uploadStage
 	stages.mu.Lock()
 	stage := stages.stage
 	if stage == nil || stage.id != req.ID || stage.sending != nil {
-		stages.mu.Unlock()
 		// A repeated final request may refer to a send that is already
-		// running (or completed). It must not imply proven non-delivery.
+		// running (or completed). It must not imply proven non-delivery, and
+		// the two cases are different facts: one is still running, and the
+		// other has left the queue and may already be in the chat.
+		sending := stage != nil && stage.id == req.ID && stage.sending != nil
+		stages.mu.Unlock()
+		if sending {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"code": "upload_stage_unconfirmed", "error": "The upload is still sending. It will appear in the chat when it finishes.",
+			})
+			return
+		}
 		writeJSON(w, http.StatusConflict, map[string]string{
-			"code": "upload_stage_unconfirmed", "error": "Could not confirm the upload. Check the chat before trying again.",
+			"code": "upload_stage_gone", "error": "This file may already be in the chat; Uno is not sending it again.",
 		})
 		return
 	}

@@ -51,6 +51,10 @@ function serve() {
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => {
+      window.copiedIds = [];
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async id => window.copiedIds.push(id) } });
+    });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -102,6 +106,8 @@ function serve() {
     profileRows = await rows();
     const big = profileRows.find((r) => r.label === 'Peer ID');
     assert.ok(big && big.value === BIG_ID, '64-bit Peer ID stays exact: ' + JSON.stringify(profileRows));
+    await page.click('#peer-profile .copy-id');
+    assert.deepEqual(await page.evaluate(() => window.copiedIds), [BIG_ID], 'copy keeps the exact decimal text');
     await closeProfile();
 
     // Survives reload; Arabic shows the translated label and keeps LTR digits.

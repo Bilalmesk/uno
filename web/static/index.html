@@ -818,7 +818,7 @@
             <select id="auto-theme">
               <option value="off">Off</option>
               <option value="system">Follow system</option>
-              <option value="schedule">Local schedule</option>
+              <option value="schedule">Set hours</option>
             </select>
           </div>
           <div id="auto-theme-options" hidden>
@@ -913,7 +913,16 @@
             <select id="message-font" aria-describedby="message-font-note">
               <option value="system">System</option>
               <option value="mono">Monospace</option>
+              <option value="custom">Installed font</option>
             </select>
+          </div>
+          <div class="setting-row" id="font-family-row" hidden>
+            <div><label for="message-family"><strong>Font family</strong></label><p id="message-family-note">Type a font name installed on this device. Missing fonts fall back to the theme.</p></div>
+            <input type="text" dir="auto" id="message-family" maxlength="80" autocomplete="off" spellcheck="false" aria-describedby="message-family-note" />
+          </div>
+          <div class="setting-row">
+            <div><label for="large-emoji"><strong>Large emoji</strong></label><p id="large-emoji-note">Enlarge messages made up of one to three emoji.</p></div>
+            <input type="checkbox" id="large-emoji" aria-describedby="large-emoji-note" />
           </div>
           <div class="setting-row">
             <div>

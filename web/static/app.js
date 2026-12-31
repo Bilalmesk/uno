@@ -728,9 +728,15 @@ const AR = {
   'Double-click a message': 'النقر مرتين على رسالة',
   'Use the bubble edge or timestamp. Double-clicking text still selects a word.': 'انقر على حافة الفقاعة أو الوقت. يظل النقر مرتين على النص محددًا للكلمة.',
   'Choose a reaction': 'اختر تفاعلًا',
+  'Installed font': 'خط مثبّت',
+  'Font family': 'عائلة الخط',
+  'Type a font name installed on this device. Missing fonts fall back to the theme.': 'اكتب اسم خط مثبّت على هذا الجهاز. عند عدم توفره يُستخدم خط السمة.',
+  'Large emoji': 'رموز تعبيرية كبيرة',
+  'Enlarge messages made up of one to three emoji.': 'تكبير الرسائل المكوّنة من رمز تعبيري واحد إلى ثلاثة رموز.',
+  'Copy peer ID': 'نسخ معرّف الطرف',
   'Automatic theme': 'السمة التلقائية',
   'Follow system': 'اتّباع النظام',
-  'Local schedule': 'جدول بالتوقيت المحلي',
+  'Set hours': 'تحديد الأوقات',
   'Day theme': 'سمة النهار',
   'Night theme': 'سمة الليل',
   'Night starts at': 'بداية الليل',
@@ -9875,7 +9881,25 @@ function paintPeerProfile(profile, view, status = '') {
         const fromKey = /^[a-z]+:([0-9]{1,20})$/.exec(view.peer);
         if (fromKey) id = fromKey[1];
       }
-      if (id) add('Peer ID', id, 'ltr');
+      if (id) {
+        add('Peer ID', id, 'ltr');
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'ghost copy-id';
+        copy.textContent = t('Copy');
+        copy.setAttribute('aria-label', t('Copy peer ID'));
+        copy.addEventListener('click', async event => {
+          if (!event.isTrusted || !copy.isConnected || !peerProfileCurrent(view) || !$('#peer-profile').open ||
+              !document.documentElement.hasAttribute('data-show-peer-id')) return;
+          try {
+            await navigator.clipboard.writeText(id);
+            if (peerProfileCurrent(view)) toast(t('Copied'));
+          } catch {
+            if (peerProfileCurrent(view)) toast(t('Could not copy'), true);
+          }
+        });
+        rows.lastElementChild.prepend(copy);
+      }
     }
   }
   rows.hidden = !rows.childElementCount;
@@ -12501,6 +12525,21 @@ function deletedMarkIcon() {
     + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
 }
 
+// Measure whole emoji clusters, including sequences joined into a single glyph.
+let emojiSegments;
+function plainEmojiCount(m) {
+  if (!m.text || m.text.length > 128 || m.media_kind || (m.entities && m.entities !== '[]') ||
+      !/^[\p{Emoji}\s]/u.test(m.text) || !Intl.Segmenter) return 0;
+  emojiSegments ||= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  let count = 0;
+  for (const { segment } of emojiSegments.segment(m.text.trim())) {
+    if (segment === ' ') continue;
+    if (++count > 3 || segment.includes('\uFE0E') ||
+        !/^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)/u.test(segment)) return 0;
+  }
+  return count;
+}
+
 // What the bubble carries, decided here and reported to the caller: the rules
 // that used to ask a rendered bubble whether it contained a card, a dice, a poll
 // or a document now read a class this function sets while it draws the same
@@ -12670,7 +12709,8 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     // Bound ink from extreme combining runs without changing text, entity
     // offsets or the user's optional stacked-mark filtering preference.
     const stacked = /\p{M}{8,}/u.test(m.text);
-    html += `<span class="body${stacked ? ' stacked-marks' : ''}" dir="auto">${renderText(m)}</span>`;
+    const emojiCount = plainEmojiCount(m);
+    html += `<span class="body${stacked ? ' stacked-marks' : ''}" dir="auto"${emojiCount ? ` data-emoji-count="${emojiCount}"` : ''}>${renderText(m)}</span>`;
     const versions = earlierVersions(m);
     // One previous version keeps the line it has always had. More than one
     // opens into the list, because a bubble that grows a paragraph for every
@@ -27934,6 +27974,7 @@ function bindApp() {
     const scope = chatMenuScope();
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
+      'uno-message-family', 'uno-large-emoji',
       'uno-auto-theme', 'uno-day-theme', 'uno-night-theme', 'uno-night-start', 'uno-night-end',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
       'uno-translucent-deleted', 'uno-folder-unread-counts', 'uno-avatar-radius', 'uno-rounded-stickers', 'uno-message-menu',
@@ -28211,12 +28252,31 @@ function bindApp() {
     try { localStorage.setItem(profileKey('uno-show-peer-id'), showPeerId.checked ? '1' : '0'); } catch (e) { /* keep for this window */ }
   });
   const messageFont = $('#message-font');
+  const family = $('#message-family');
+  const largeEmoji = $('#large-emoji');
+  try {
+    family.value = (localStorage.getItem(profileKey('uno-message-family')) || '').slice(0, 80);
+    largeEmoji.checked = localStorage.getItem(profileKey('uno-large-emoji')) === '1';
+  } catch { /* defaults */ }
+  document.documentElement.toggleAttribute('data-large-emoji', largeEmoji.checked);
+  largeEmoji.addEventListener('change', () => {
+    document.documentElement.toggleAttribute('data-large-emoji', largeEmoji.checked);
+    try { localStorage.setItem(profileKey('uno-large-emoji'), largeEmoji.checked ? '1' : '0'); } catch { /* session only */ }
+  });
   const messageSize = $('#message-size');
   const messageSizeValue = $('#message-size-value');
   const applyMessageTypography = (font, size) => {
     const root = document.documentElement;
-    if (font === 'mono') root.setAttribute('data-message-font', 'mono');
-    else root.removeAttribute('data-message-font');
+    $('#font-family-row').hidden = font !== 'custom';
+    const name = family.value.trim();
+    if (font === 'custom' && /^[\p{L}\p{N}\p{M} ._+-]{1,80}$/u.test(name)) {
+      root.style.setProperty('--message-family', '"' + name + '", var(--font)');
+      root.setAttribute('data-message-font', 'custom');
+    } else {
+      root.style.removeProperty('--message-family');
+      if (font === 'mono') root.setAttribute('data-message-font', 'mono');
+      else root.removeAttribute('data-message-font');
+    }
     const px = Math.min(18, Math.max(13, Number(size) || 15));
     if (px === 15) root.style.removeProperty('--message-size');
     else root.style.setProperty('--message-size', px + 'px');
@@ -28225,13 +28285,17 @@ function bindApp() {
   let messageFontSaved = 'system', messageSizeSaved = '15';
   try {
     const f = localStorage.getItem(profileKey('uno-message-font'));
-    if (f === 'mono') messageFontSaved = f;
+    if (f === 'mono' || f === 'custom') messageFontSaved = f;
     const s = Number(localStorage.getItem(profileKey('uno-message-size')));
     if (Number.isFinite(s) && s >= 13 && s <= 18) messageSizeSaved = String(s);
   } catch (e) { /* defaults */ }
   messageFont.value = messageFontSaved;
   messageSize.value = messageSizeSaved;
   applyMessageTypography(messageFontSaved, messageSizeSaved);
+  family.addEventListener('input', () => {
+    applyMessageTypography(messageFont.value, messageSize.value);
+    try { localStorage.setItem(profileKey('uno-message-family'), family.value); } catch { /* session only */ }
+  });
   messageFont.addEventListener('change', () => {
     applyMessageTypography(messageFont.value, messageSize.value);
     try { localStorage.setItem(profileKey('uno-message-font'), messageFont.value); } catch (e) { /* keep for this window */ }

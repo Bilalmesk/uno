@@ -174,6 +174,24 @@ const puppeteer = require('puppeteer-core');
     await page.click('[data-forward-to="user:90"]');
     assert.deepEqual(await page.evaluate(() => scopedSends.forwards[1].body),
       {from:'user:11', to:'user:90', ids:[62]}, 'saved messages works without an existing dialog');
+    await page.evaluate(() => {
+      scopedSends.waiting.shift()({messages:[scopedSends.make('user:90',82,'',true)]});
+      startForward(61);
+    });
+    await page.click('#forward-later');
+    await page.click(destination);
+    assert.equal(await page.evaluate(() => scopedSends.forwards.length), 2, 'blank schedules never send immediately');
+    const at = await page.$eval('#forward-date', el => {
+      const d = new Date(Date.now() + 3600000);
+      el.value = new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+      return new Date(el.value).getTime() / 1000;
+    });
+    await page.click(destination);
+    assert.deepEqual(await page.evaluate(() => scopedSends.forwards[2].body),
+      {from:'user:11',to:'user:22',ids:[61],schedule_date:at});
+    await page.evaluate(date => scopedSends.waiting.shift()({scheduled:1,to:'user:22',schedule_date:date}), at);
+    await page.evaluate(() => startForward(62));
+    assert.deepEqual(await page.$eval('#forward-date', el => [el.hidden, el.value]), [true, '']);
     await page.reload({waitUntil:'networkidle2'});
     await open('user:11',61);
     await page.evaluate(() => { startSelect(62); toggleSelected(61); });

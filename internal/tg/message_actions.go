@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"uno/internal/store"
@@ -25,12 +26,18 @@ type messageActionRPC interface {
 // ForwardOptions are per-send Telegram flags. The default preserves attribution
 // and captions, with normal notification delivery.
 type ForwardOptions struct {
+	ScheduleDate      int  `json:"schedule_date,omitempty"`
 	DropAuthor        bool `json:"drop_author"`
 	DropMediaCaptions bool `json:"drop_media_captions"`
 	Silent            bool `json:"silent"`
 }
 
-func (o ForwardOptions) Valid() bool { return !o.DropMediaCaptions || o.DropAuthor }
+func (o ForwardOptions) Valid() bool {
+	// Telegram can deliver nearly expired schedules immediately. Reject those
+	// at admission and again after the protection and peer lookups.
+	return (!o.DropMediaCaptions || o.DropAuthor) && (o.ScheduleDate == 0 ||
+		(int64(o.ScheduleDate) >= time.Now().Unix()+60 && o.ScheduleDate <= 1<<31-1))
+}
 
 // ForwardMessages only uses Telegram's own forwarding operation. In particular,
 // a protected message must never be reconstructed from cached text or media.
@@ -77,10 +84,17 @@ func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, cur
 	if !current() || ctx.Err() != nil {
 		return nil, ErrMessageActionStale
 	}
-	result, err := api.MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
+	request := &tg.MessagesForwardMessagesRequest{
 		FromPeer: from, ToPeer: to, ID: ids, RandomID: random,
 		DropAuthor: opts.DropAuthor, DropMediaCaptions: opts.DropMediaCaptions, Silent: opts.Silent,
-	})
+	}
+	if opts.ScheduleDate != 0 {
+		if !opts.Valid() {
+			return nil, ErrMessageActionStale
+		}
+		request.SetScheduleDate(opts.ScheduleDate)
+	}
+	result, err := api.MessagesForwardMessages(ctx, request)
 	if err != nil {
 		return nil, humanError(err)
 	}
@@ -88,12 +102,17 @@ func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, cur
 		return nil, ErrMessageActionUnconfirmed
 	}
 	updates, users, chats := actionUpdates(result)
-	messages := forwardedMessages(updates, toKey, random)
+	messages := forwardedMessages(updates, toKey, random, opts.ScheduleDate)
 	out := make([]store.Message, 0, len(messages))
 	if len(messages) != len(ids) {
 		// Telegram may deliver the new messages separately. Never invent message
 		// IDs, or mistake a concurrent message for a copy of the selection.
 		return nil, ErrMessageActionUnconfirmed
+	}
+	if opts.ScheduleDate != 0 {
+		// Scheduled IDs are unrelated to ordinary chat IDs. Return confirmation
+		// only, without touching the message cache or moving the dialog.
+		return nil, nil
 	}
 	m.absorbEntities(users, chats)
 	for _, msg := range messages {
@@ -135,7 +154,7 @@ func actionUpdates(result tg.UpdatesClass) ([]tg.UpdateClass, []tg.UserClass, []
 
 // updateMessageID may come after its updateNewChannelMessage. Join them by
 // random_id, never by update order or a numeric message ID from another peer.
-func forwardedMessages(updates []tg.UpdateClass, key string, random []int64) []*tg.Message {
+func forwardedMessages(updates []tg.UpdateClass, key string, random []int64, scheduleDate int) []*tg.Message {
 	ids := make(map[int64]int)
 	byID := make(map[int]*tg.Message)
 	channel := strings.HasPrefix(key, "channel:")
@@ -148,17 +167,21 @@ func forwardedMessages(updates []tg.UpdateClass, key string, random []int64) []*
 			}
 			ids[u.RandomID] = u.ID
 			continue
+		case *tg.UpdateNewScheduledMessage:
+			if scheduleDate != 0 {
+				raw = u.Message
+			}
 		case *tg.UpdateNewMessage:
-			if !channel {
+			if !channel && scheduleDate == 0 {
 				raw = u.Message
 			}
 		case *tg.UpdateNewChannelMessage:
-			if channel {
+			if channel && scheduleDate == 0 {
 				raw = u.Message
 			}
 		}
 		msg, ok := raw.(*tg.Message)
-		if !ok || msg == nil || msg.ID <= 0 {
+		if !ok || msg == nil || msg.ID <= 0 || (scheduleDate != 0 && msg.Date != scheduleDate) {
 			continue
 		}
 		if actual, ok := PeerKey(msg.PeerID); !ok || actual != key {

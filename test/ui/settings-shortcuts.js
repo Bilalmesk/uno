@@ -105,6 +105,27 @@ function serve() {
     await page.waitForSelector('#chatlist .row[data-peer]');
     await sleep(600);
 
+    const navigation = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#chatlist .row[data-peer]')];
+      const original = openPeer, active = state.active;
+      const pin = document.createElement('span');
+      pin.className = 'pin';
+      rows.at(-1).append(pin);
+      const opened = [];
+      openPeer = key => { opened.push(key); state.active = key; };
+      const press = (key, altKey = false) => document.dispatchEvent(
+        new KeyboardEvent('keydown', {key, ctrlKey:true, altKey, cancelable:true}));
+      try {
+        state.active = rows[0].dataset.peer;
+        press('1'); press('8'); press('End', true); press('PageDown');
+        press('Home', true); press('PageUp'); press('PageDown'); press('PageUp');
+        press('End', true);
+        return {opened, expected:[rows.at(-1), rows[0], rows[1], rows[0], rows.at(-1)].map(row=>row.dataset.peer)};
+      } finally { pin.remove(); state.active = active; openPeer = original; }
+    });
+    check('pinned and adjacent chat shortcuts respect visible order and stop at boundaries',
+      JSON.stringify(navigation.opened) === JSON.stringify(navigation.expected), JSON.stringify(navigation));
+
     // Open Settings the way a person does, then the shortcuts page.
     await page.click('#btn-settings');
     await page.waitForSelector('#settings[open]');
@@ -128,7 +149,7 @@ function serve() {
     });
     check('choosing the section selects it', panel.selected === 'true', JSON.stringify(panel.selected));
     check('the page is shown, not just present', panel.hidden === false, JSON.stringify(panel.hidden));
-    check('it lists twenty shortcuts', panel.rows.length === 20, JSON.stringify(panel.rows.length));
+    check('it lists 27 shortcuts', panel.rows.length === 27, JSON.stringify(panel.rows.length));
     check('every row says what the keys do', panel.rows.every((r) => r.what.length > 0), JSON.stringify(panel.rows.map((r) => r.what)));
     const labels = panel.rows.map((r) => r.plain);
     check('the list names Ctrl+K, Esc and Enter by their keys',
@@ -476,7 +497,7 @@ function serve() {
     check('in Arabic the page is translated, not left in English',
       ar.translatedTitle && !ar.stillEnglish, JSON.stringify(ar));
     check('in Arabic the page is mirrored right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
-    check('in Arabic the rows are still all there', ar.rows === 20, JSON.stringify(ar.rows));
+    check('in Arabic the rows are still all there', ar.rows === 27, JSON.stringify(ar.rows));
     const arMode=await settings(arabic,'ctrl-enter');
     check('Arabic alternate keys/title localized',arMode.send==='Ctrl + Enter' && arMode.newline.includes('أو') &&
       arMode.title==='إرسال (Ctrl+Enter)',JSON.stringify(arMode));

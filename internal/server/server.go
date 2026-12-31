@@ -240,6 +240,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/media-b64", s.handleMediaBase64)
 	s.mux.HandleFunc("GET /api/emoji", s.handleEmoji)
 	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("POST /api/sticker-search", s.handleStickerSearch)
+	s.mux.HandleFunc("POST /api/sticker-collection", s.handleStickerCollection)
 	s.mux.HandleFunc("GET /api/sticker-set", s.handleStickerSet)
 	s.mux.HandleFunc("GET /api/sticker", s.handleSticker)
 	s.mux.HandleFunc("POST /api/send-sticker", s.handleSendSticker)
@@ -1466,6 +1468,10 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 		messageActionFailure(w, err)
 		return
 	}
+	if req.ScheduleDate != 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"scheduled": len(req.IDs), "to": req.To, "schedule_date": req.ScheduleDate})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
 }
 
@@ -2144,15 +2150,80 @@ func stickerID(raw string) (int64, bool) {
 	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
 }
 
+func (s *Server) handleStickerCollection(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+		Doc    string `json:"doc"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	id, valid := stickerID(req.Doc)
+	switch req.Action {
+	case "clear-recent":
+		valid = req.Doc == ""
+	case "favorite", "unfavorite", "remove-gif":
+	default:
+		valid = false
+	}
+	if !valid {
+		fail(w, http.StatusBadRequest, errors.New("invalid collection action"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	if err := s.mgr.ChangePickerCollection(ctx, req.Action, id); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrStickerNotLoaded) {
+			status = http.StatusConflict
+		}
+		if errors.Is(err, tg.ErrUploadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
-	set, ok := stickerID(r.URL.Query().Get("set"))
-	if !ok {
+	q := r.URL.Query()
+	set, ok := stickerID(q.Get("set"))
+	collection, known := map[string]int64{"recent": tg.RecentStickers, "favorites": tg.FavoriteStickers, "gifs": tg.SavedGIFs}[q.Get("collection")]
+	if (q.Has("collection") && (!known || q.Has("set") || len(q["collection"]) != 1)) || (!known && (!ok || len(q["set"]) != 1)) {
 		fail(w, http.StatusBadRequest, errors.New("a sticker pack is required"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	stickers, err := s.mgr.Stickers(ctx, set)
+	var stickers []tg.MediaInfo
+	var err error
+	if known {
+		stickers, err = s.mgr.PickerCollection(ctx, collection)
+	} else {
+		stickers, err = s.mgr.Stickers(ctx, set)
+	}
+	writeStickerResults(w, stickers, err)
+}
+
+func (s *Server) handleStickerSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query string `json:"query"`
+		Emoji string `json:"emoji"`
+		Lang  string `json:"lang"`
+	}
+	if decode(r, &req) != nil || (strings.TrimSpace(req.Query) == "" && strings.TrimSpace(req.Emoji) == "") || len(req.Query)+len(req.Emoji) > 512 || (req.Lang != "en" && req.Lang != "ar") {
+		fail(w, http.StatusBadRequest, errors.New("invalid sticker search"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	stickers, err := s.mgr.SearchStickers(ctx, req.Query, req.Emoji, req.Lang)
+	writeStickerResults(w, stickers, err)
+}
+
+func writeStickerResults(w http.ResponseWriter, stickers []tg.MediaInfo, err error) {
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, tg.ErrUploadOffline) {

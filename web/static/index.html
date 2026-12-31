@@ -425,6 +425,15 @@
             <div class="sticker-body" id="sticker-body" role="tabpanel" tabindex="-1"></div>
             <p class="sticker-status" id="sticker-status" role="status" aria-live="polite" hidden></p>
             <div class="sticker-packs" id="sticker-packs" role="tablist" aria-label="Sticker packs"></div>
+            <div class="sticker-tools" id="sticker-search" hidden>
+              <input type="search" id="sticker-query" maxlength="128" autocomplete="off" aria-label="Search stickers on Telegram" placeholder="Search stickers on Telegram" />
+              <button type="button" id="sticker-find">Search</button>
+            </div>
+            <div class="sticker-tools">
+              <select id="sticker-source" aria-controls="sticker-body"></select>
+              <button type="button" id="sticker-manage" aria-pressed="false"></button>
+              <button type="button" id="sticker-clear" hidden></button>
+            </div>
           </div>
           <button type="button" class="send" id="btn-mic" title="Record a voice message" aria-label="Record a voice message" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>
@@ -623,6 +632,8 @@
       <div id="forward-options" class="palette-filters" hidden>
         <label><input id="forward-hide-author" type="checkbox"> <span>Hide sender names</span></label>
         <label id="forward-caption-option"><input id="forward-hide-caption" type="checkbox"> <span>Remove captions</span></label>
+        <label><input id="forward-later" type="checkbox"> <span>Schedule</span></label>
+        <input type="datetime-local" id="forward-date" hidden aria-label="Send date and time" />
         <label><input id="forward-silent" type="checkbox"> <span>Send without sound</span></label>
       </div>
       <!-- Filters are for message search only. The forward picker shares this
@@ -1141,6 +1152,13 @@
             <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Q</kbd></dt><dd>Quote</dd></div>
             <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>Clear formatting</dd></div>
             <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>R</kbd></dt><dd>Rotate left in the photo viewer</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>1–8</kbd></dt><dd>Open a pinned chat by position</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>0</kbd></dt><dd>Open Saved Messages</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>9</kbd></dt><dd>Open the archive</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>W</kbd></dt><dd>Close the current chat</dd></div>
+            <div class="shortcut-row"><dt><kbd>Alt</kbd> + <kbd>↑ ↓</kbd></dt><dd>Open the previous or next chat</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>PgUp PgDn</kbd></dt><dd>Open the previous or next chat</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Home End</kbd></dt><dd>Open the first or last chat</dd></div>
             <div class="shortcut-row"><dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>Move through the chat list one chat at a time</dd></div>
             <div class="shortcut-row"><dt><kbd>Page Up</kbd> <kbd>Page Down</kbd></dt><dd>Move through the chat list a screen at a time</dd></div>
             <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>

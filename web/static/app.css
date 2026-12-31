@@ -1805,6 +1805,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .palette-filters { order: 2; display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 14px 0; }
 #forward-options { gap: 4px 14px; font-size: 13px; }
 #forward-options label { display: flex; gap: 5px; align-items: center; min-height: 32px; cursor: pointer; }
+#forward-date { max-inline-size: 100%; min-inline-size: 0; border: 1px solid var(--line); padding: 4px; border-radius: 6px; background: var(--panel); color: var(--text); }
 #forward-options input { margin: 0; accent-color: var(--accent); }
 .palette:has(> #forward-options:not([hidden])) { max-height: 84vh; }
 .palette-filters[hidden] { display: none; }
@@ -2449,6 +2450,20 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   font-size: 13px;
 }
 .sticker-status { padding: 0 10px 10px; color: var(--danger, var(--text-2)); }
+.sticker-tools {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 6px 8px;
+  border-block-start: 1px solid var(--line-soft);
+}
+.sticker-tools :is(input, select, button) {
+  min-block-size: 32px; max-inline-size: 100%; min-inline-size: 0;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line);
+  padding: 4px 7px; border-radius: 8px; font-size: 13px;
+}
+.sticker-tools :is(input, select) { flex: 1 1 105px; }
+.sticker-tools select:focus-visible { outline: 2px solid var(--accent); }
+.sticker-tools button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.sticker-pop[data-managing] .sticker-body button { outline: 1px dashed var(--accent); }
+.sticker-pop[data-managing] .sticker-body button:focus-visible { outline: 2px solid var(--accent); }
 .sticker-packs {
   display: flex;
   gap: 4px;

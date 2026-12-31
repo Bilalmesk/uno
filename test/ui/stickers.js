@@ -91,6 +91,62 @@ const { overflow } = require('./overflow');
       const over = await overflow(page, '#sticker-pop');
       check(`${label}: the panel does not clip its contents`, !over.horizontal, JSON.stringify(over));
 
+      const mutations = [];
+      page.on('request', req => {
+        if (new URL(req.url()).pathname === '/api/sticker-collection') mutations.push(JSON.parse(req.postData()));
+      });
+      const collection = async (value, id) => {
+        await page.select('#sticker-source', value);
+        const selector = '#sticker-body button[data-sticker-doc="' + id + '"]';
+        await page.waitForSelector(selector, {visible:true});
+        return selector;
+      };
+      const recent = await collection('recent', '6361600000000000001');
+      assert.ok(await page.$eval('#sticker-packs', el => el.hidden));
+      await page.click('#sticker-manage');
+      await page.click(recent);
+      await page.waitForSelector('#sticker-pop:not([aria-busy])');
+      assert.deepEqual(mutations, [{action:'favorite', doc:'6361600000000000001'}]);
+      await page.click('#sticker-manage');
+      await page.click('#sticker-clear');
+      await page.waitForSelector('#action-confirm[open]');
+      await page.click('#action-confirm-cancel');
+      assert.equal(mutations.length, 1);
+      await page.click('#sticker-clear');
+      await page.waitForSelector('#action-confirm[open]');
+      await page.click('#action-confirm-approve');
+      await page.waitForSelector(recent);
+      assert.equal(mutations.at(-1).action, 'clear-recent');
+      const favorite = await collection('favorites', '6361600000000000002');
+      await page.click('#sticker-manage');
+      await page.click(favorite);
+      await page.waitForSelector('#sticker-pop:not([aria-busy])');
+      assert.equal(mutations.at(-1).action, 'unfavorite');
+      const gif = await collection('gifs', '7361600000000000002');
+      assert.equal(await page.$eval(gif, el => el.title), 'GIF 1');
+      await page.click('#sticker-manage');
+      await page.click(gif);
+      await page.waitForSelector('#action-confirm[open]');
+      await page.click('#action-confirm-approve');
+      await page.waitForSelector('#sticker-pop:not([aria-busy])');
+      assert.deepEqual(mutations.at(-1), {action:'remove-gif', doc:'7361600000000000002'});
+      const queries = [];
+      page.on('request', req => {
+        if (new URL(req.url()).pathname === '/api/sticker-search') queries.push(JSON.parse(req.postData()));
+      });
+      await page.select('#sticker-source', 'search');
+      await page.type('#sticker-query', 'cat');
+      assert.equal(queries.length, 0, 'typing alone never submits the search');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#sticker-body [title="Match"]');
+      await page.$eval('#sticker-query', el => el.value = '😺');
+      await page.click('#sticker-find');
+      await page.waitForSelector('#sticker-body [title="Match"]');
+      assert.deepEqual(queries, [{query:'cat',emoji:'',lang}, {query:'',emoji:'😺',lang}]);
+      await collection('packs', '6361600000000000001');
+      assert.equal(await page.$eval('#sticker-query', el => el.value), '');
+      check(label + ': sticker collections and saved GIF controls', mutations.length === 4);
+
       // Switching packs.
       await page.click('#sticker-packs [data-sticker-set="5361600000000000002"]');
       await page.waitForSelector('#sticker-body [data-sticker-doc="7361600000000000001"] img');
@@ -235,6 +291,10 @@ const { overflow } = require('./overflow');
       await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       assert.equal(await focus(), first);
+      await page.keyboard.press('Tab');
+      assert.equal(await focus(), 'sticker-source');
+      await page.keyboard.press('Tab');
+      assert.equal(await focus(), 'sticker-manage');
       await page.keyboard.press('Tab');
       assert.equal(await page.$eval('#sticker-pop', el => el.contains(document.activeElement)), false,
         label + ': Tab can leave the picker; no focus trap');

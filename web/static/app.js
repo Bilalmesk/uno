@@ -137,6 +137,30 @@ const AR = {
   'Turn off the proxy and connect directly next time?': 'هل تريد إيقاف الوكيل والاتصال مباشرةً في المرة القادمة؟',
   'Proxy saved. Restart Uno to reconnect.': 'حُفظ الوكيل. أعد تشغيل أونو لإعادة الاتصال.',
   'Stickers': 'الملصقات', 'Sticker packs': 'حزم الملصقات',
+  'Search stickers on Telegram': 'ابحث عن ملصقات على تيليجرام',
+  'Search stickers': 'بحث عن ملصقات', 'No stickers found.': 'لم يتم العثور على ملصقات.',
+  'Enter a word or emoji.': 'أدخل كلمة أو رمزًا تعبيريًا.',
+  'Done': 'تم',
+  'Open a pinned chat by position': 'فتح محادثة مثبتة حسب ترتيبها',
+  'Open the first or last chat': 'فتح أول محادثة أو آخر محادثة',
+  'Open the previous or next chat': 'فتح المحادثة السابقة أو التالية',
+  'Open Saved Messages': 'فتح الرسائل المحفوظة',
+  'Open the archive': 'فتح الأرشيف',
+  'Close the current chat': 'إغلاق المحادثة الحالية',
+  'Sticker and GIF collections': 'مجموعات الملصقات والصور المتحركة',
+  'Recent stickers': 'الملصقات الأخيرة', 'Favorite stickers': 'الملصقات المفضلة',
+  'Saved GIFs': 'الصور المتحركة المحفوظة', 'Loading GIFs…': 'جارٍ تحميل الصور المتحركة…',
+  'No saved GIFs.': 'لا توجد صور متحركة محفوظة.', 'No recent stickers.': 'لا توجد ملصقات حديثة.',
+  'No favorite stickers.': 'لا توجد ملصقات مفضلة.',
+  'Add to favorites': 'إضافة إلى المفضلة', 'Remove from favorites': 'إزالة من المفضلة',
+  'Remove saved GIF': 'إزالة الصورة المتحركة المحفوظة',
+  'Remove this GIF from your saved GIFs?': 'هل تريد إزالة هذه الصورة من الصور المتحركة المحفوظة؟',
+  'Clear recent stickers': 'مسح الملصقات الأخيرة',
+  'Clear recent stickers on all your devices?': 'هل تريد مسح الملصقات الأخيرة على جميع أجهزتك؟',
+  'Added to favorites': 'تمت الإضافة إلى المفضلة',
+  'Choose a sticker to add to favorites.': 'اختر ملصقًا لإضافته إلى المفضلة.',
+  'Choose an item to remove.': 'اختر عنصرًا لإزالته.',
+  'Send GIF': 'إرسال صورة متحركة', 'Send this GIF to the current chat?': 'هل تريد إرسال هذه الصورة المتحركة إلى المحادثة الحالية؟',
   'Loading stickers…': 'جارٍ تحميل الملصقات…',
   'This pack has no stickers.': 'لا توجد ملصقات في هذه الحزمة.',
   'No sticker packs yet. Add one from a sticker link and it appears here.': 'لا توجد حزم ملصقات بعد. أضف واحدة من رابط ملصق وستظهر هنا.',
@@ -539,6 +563,9 @@ const AR = {
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
   'Forward up to 100 messages at a time.': 'يمكن إعادة توجيه 100 رسالة كحد أقصى في المرة الواحدة.',
   'Hide sender names': 'إخفاء أسماء المرسلين', 'Remove captions': 'إزالة التعليقات التوضيحية',
+  'Schedule': 'جدولة', 'Send date and time': 'تاريخ ووقت الإرسال',
+  'Choose a time at least one minute from now.': 'اختر وقتًا بعد دقيقة على الأقل من الآن.',
+  'Scheduled for {chat}': 'تمت جدولة الرسالة إلى {chat}',
   'No matching chats.': 'لا توجد محادثات مطابقة.', 'Forwarded to {chat}': 'تمت إعادة التوجيه إلى {chat}',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
   'Search cached messages in this chat': 'ابحث في رسائل هذه المحادثة المحفوظة',
@@ -7847,11 +7874,57 @@ function beginStickerLoad() {
 // bytes rather than asking again.
 const stickerArt = new Map();
 
+const stickerSources = { packs: 'Sticker packs', recent: 'Recent stickers', favorites: 'Favorite stickers', gifs: 'Saved GIFs', search: 'Search stickers' };
+
+function setPickerMode(editing) {
+  const source = $('#sticker-source').value;
+  const action = source === 'gifs' ? 'Remove saved GIF' : source === 'favorites' ? 'Remove from favorites' : 'Add to favorites';
+  $('#sticker-pop').toggleAttribute('data-managing', editing);
+  $('#sticker-manage').textContent = t(editing ? 'Done' : action);
+  $('#sticker-manage').setAttribute('aria-pressed', String(editing));
+  $('#sticker-clear').hidden = source !== 'recent' || editing;
+  for (const button of stickerButtons()) {
+    button.setAttribute('aria-label', editing ? t(action) + ' ' + button.title : button.title);
+  }
+  stickerStatus(editing ? t(source === 'gifs' || source === 'favorites' ? 'Choose an item to remove.' : 'Choose a sticker to add to favorites.') : '');
+}
+
+async function changePickerCollection(action, doc = '') {
+  const current = stickerCurrent, load = stickerLoad;
+  const tools = $('#sticker-pop');
+  if (!current?.() || tools.hasAttribute('aria-busy')) return;
+  const valid = () => current() && load === stickerLoad && !tools.hidden;
+  tools.setAttribute('aria-busy', 'true');
+  try {
+    if (action === 'clear-recent' && !await confirmAction('Clear recent stickers', t('Clear recent stickers on all your devices?'))) return;
+    if (action === 'remove-gif' && !await confirmAction('Remove saved GIF', t('Remove this GIF from your saved GIFs?'))) return;
+    if (!valid()) return;
+    await api('/api/sticker-collection', { method: 'POST', body: JSON.stringify({action, doc}) });
+    if (!valid()) return;
+    if (action === 'favorite') {
+      toast(t('Added to favorites'));
+    } else {
+      // Keep management mode active across removals to avoid an accidental send.
+      const editing = tools.hasAttribute('data-managing');
+      const source = $('#sticker-source').value;
+      if (editing) $('#sticker-manage').focus({preventScroll: true});
+      openStickerSet(source, editing);
+    }
+  } catch (err) {
+    if (valid()) stickerStatus(err.message);
+  } finally {
+    if (stickerCurrent === current) tools.removeAttribute('aria-busy');
+  }
+}
+
 function closeStickers(restore = false) {
   stickerCurrent = null;
   stickerLoad = null;
   stickerOpenSet = '';
   stickerPacks = [];
+  $('#sticker-query').value = '';
+  $('#sticker-search').hidden = true;
+  $('#sticker-pop').removeAttribute('aria-busy');
   const pop = $('#sticker-pop');
   if (pop.hidden) return;
   pop.hidden = true;
@@ -7890,11 +7963,12 @@ function paintStickerPacks() {
 function paintStickerGrid(docs) {
   const body = $('#sticker-body');
   if (!docs.length) {
-    body.innerHTML = `<p class="sticker-empty">${esc(t('This pack has no stickers.'))}</p>`;
+    const empty = { search: 'No stickers found.', gifs: 'No saved GIFs.', favorites: 'No favorite stickers.', recent: 'No recent stickers.' };
+    body.innerHTML = `<p class="sticker-empty">${esc(t(empty[stickerOpenSet] || 'This pack has no stickers.'))}</p>`;
     return;
   }
   body.innerHTML = docs.map((doc, i) => {
-    const name = doc.alt || t('Sticker');
+    const name = doc.alt || (stickerOpenSet === 'gifs' ? 'GIF ' + (i + 1) : t('Sticker'));
     return `<button type="button" tabindex="${i === 0 ? 0 : -1}" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
   }).join('');
   for (const button of stickerButtons()) {
@@ -7943,17 +8017,35 @@ function paintStickerArt(button, art) {
   button.replaceChildren(img);
 }
 
-async function openStickerSet(id) {
-  if (!stickerCurrent?.() || !stickerID(id)) return;
+async function openStickerSet(id, editing = false, term = '') {
+  const collection = id !== 'packs' && Object.hasOwn(stickerSources, id);
+  if (!stickerCurrent?.() || !(collection || stickerID(id))) return;
   const current = beginStickerLoad();
   stickerOpenSet = id;
-  paintStickerPacks();
-  stickerStatus('');
   const body = $('#sticker-body');
-  setWaiting(body, t('Loading stickers…'));
+  if (collection) {
+    $('#sticker-packs').hidden = true;
+    body.removeAttribute('aria-labelledby');
+    body.setAttribute('role', 'group');
+    body.setAttribute('aria-label', t(stickerSources[id]));
+  } else {
+    body.setAttribute('role', 'tabpanel');
+    body.removeAttribute('aria-label');
+    paintStickerPacks();
+  }
+  if (id === 'search' && !term) {
+    setPickerMode(false);
+    body.innerHTML = `<p class="sticker-empty">${esc(t('Enter a word or emoji.'))}</p>`;
+    return;
+  }
+  setWaiting(body, t(id === 'gifs' ? 'Loading GIFs…' : 'Loading stickers…'));
+  setPickerMode(editing);
   let docs = [];
   try {
-    const reply = await api(`/api/sticker-set?set=${id}`);
+    const emojiOnly = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(term) && !/[\p{L}\p{N}]/u.test(term);
+    const reply = id === 'search' ? await api('/api/sticker-search', {
+      method: 'POST', body: JSON.stringify({query: emojiOnly ? '' : term, emoji: emojiOnly ? term : '', lang: LANG === 'ar' ? 'ar' : 'en'}),
+    }) : await api('/api/sticker-set?' + (collection ? 'collection=' : 'set=') + id);
     docs = Array.isArray(reply?.stickers) ? reply.stickers.filter(doc => stickerID(doc?.doc)) : [];
   } catch (err) {
     if (!current()) return;
@@ -7962,10 +8054,15 @@ async function openStickerSet(id) {
   }
   if (!current()) return;
   paintStickerGrid(docs);
+  setPickerMode($('#sticker-pop').hasAttribute('data-managing'));
   await loadStickerArt(docs, current);
 }
 
 async function openStickers() {
+  $('#sticker-source').value = 'packs';
+  $('#sticker-packs').hidden = true;
+  stickerOpenSet = '';
+  setPickerMode(false);
   const current = beginStickerLoad();
   stickerStatus('');
   const body = $('#sticker-body');
@@ -7986,7 +8083,8 @@ async function openStickers() {
     body.innerHTML = `<p class="sticker-empty">${esc(t('No sticker packs yet. Add one from a sticker link and it appears here.'))}</p>`;
     return;
   }
-  const remembered = localStorage.getItem(profileKey('sticker-pack'));
+  let remembered;
+  try { remembered = localStorage.getItem(profileKey('sticker-pack')); } catch { /* first pack */ }
   const open = stickerPacks.some((pack) => pack.id === remembered) ? remembered : stickerPacks[0].id;
   await openStickerSet(open);
 }
@@ -8008,7 +8106,9 @@ async function sendSticker(docID) {
   stickerStatus('');
   try {
     if ($('#confirm-sticker').checked) {
-      const approved = await confirmAction('Send sticker', t('Send this sticker to the current chat?'), 'send');
+      const gif = stickerOpenSet === 'gifs';
+      const approved = await confirmAction(gif ? 'Send GIF' : 'Send sticker',
+        t(gif ? 'Send this GIF to the current chat?' : 'Send this sticker to the current chat?'), 'send');
       if (!approved || !current() || load !== stickerLoad || !button.isConnected || isDeletedPeer(peerOf(peer))) {
         button.removeAttribute('aria-disabled');
         return;
@@ -12828,7 +12928,9 @@ function filterForwardChats(query) {
 
 function resetForwardOptions() {
   $('#forward-options').hidden = true;
-  for (const option of $$('#forward-options input')) option.checked = false;
+  for (const option of $$('#forward-options input[type="checkbox"]')) option.checked = false;
+  $('#forward-date').hidden = true;
+  $('#forward-date').value = '';
 }
 
 function startForward(msgID) {
@@ -12847,7 +12949,7 @@ function startForward(msgID) {
   $('#forward-options').hidden = false;
   const selected = new Set(ids);
   $('#forward-caption-option').hidden = !state.messages.some(m => selected.has(m.msg_id) &&
-    m.text?.trim() && ['photo', 'video', 'document', 'audio', 'animation', 'file'].includes(m.media_kind));
+    m.text?.trim() && ['photo', 'video', 'document', 'audio', 'animation', 'gif', 'file'].includes(m.media_kind));
   // A chat picker has no attachment filters and no message count.
   state.searchSnapshot = null;
   renderSearchFilters();
@@ -12892,6 +12994,18 @@ async function doForward(view, toKey) {
     options.drop_media_captions = true;
   }
   if ($('#forward-silent').checked) options.silent = true;
+  if ($('#forward-later').checked) {
+    const input = $('#forward-date');
+    const date = new Date(input.value);
+    const seconds = Math.floor(date.getTime() / 1000);
+    // Reject nonexistent local times during a daylight-saving jump.
+    if (!Number.isInteger(seconds) || seconds < Math.floor(Date.now() / 1000) + 60 ||
+        seconds > 2147483647 || date.getHours() !== Number(input.value.slice(11, 13))) {
+      input.focus();
+      return toast(t('Choose a time at least one minute from now.'), true);
+    }
+    options.schedule_date = seconds;
+  }
   const selected = new Set(ids);
   const messages = state.messages.filter(m => selected.has(m.msg_id));
   const sameSelection = () => !selection || (state.selectMode && state.selection === selection &&
@@ -12917,6 +13031,13 @@ async function doForward(view, toKey) {
   try {
     const data = await api('/api/forward', { method: 'POST', body: JSON.stringify({ from, to: toKey, ids, ...options }) });
     if (!current()) return;
+    if (options.schedule_date) {
+      if (data?.scheduled !== ids.length || data.to !== toKey || data.schedule_date !== options.schedule_date) {
+        return toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+      }
+      if (selection && sameSelection()) stopSelect(true);
+      return toast(t('Scheduled for {chat}').replace('{chat}', () => peerTitle(destination.peer, t('Unnamed'))));
+    }
     const rows = data?.messages;
     if (!Array.isArray(rows) || rows.length !== ids.length ||
         rows.some(m => m?.peer_key !== toKey || m.deleted || !Number.isInteger(m.msg_id) ||
@@ -14489,16 +14610,22 @@ function closeCurrentChat() {
   if (row) row.focus({ preventScroll: true });
 }
 
-// Alt+Up and Alt+Down walk the chat list the way the arrow keys walk it from
-// inside: the visible order, one chat at a time.
-function stepChat(direction) {
+// Read the rendered order so folder pins and filtered chats use the same
+// positions that the user sees. Reaching a boundary keeps the draft in place.
+function navigateChat(key) {
   const rows = $$('#chatlist .row[data-peer]');
   if (!rows.length) return;
-  const at = rows.findIndex((row) => row.dataset.peer === state.active);
-  const next = at < 0 ? (direction > 0 ? 0 : rows.length - 1)
-    : Math.min(rows.length - 1, Math.max(0, at + direction));
-  const row = rows[next];
-  if (row) void openPeer(row.dataset.peer);
+  let row;
+  if (/^[1-8]$/.test(key)) {
+    row = rows.filter(el => el.querySelector('.pin'))[Number(key) - 1];
+  } else if (key === 'Home' || key === 'End') {
+    row = key === 'Home' ? rows[0] : rows.at(-1);
+  } else {
+    const at = rows.findIndex(el => el.dataset.peer === state.active);
+    const down = key === 'ArrowDown' || key === 'PageDown';
+    row = at < 0 ? (down ? rows[0] : rows.at(-1)) : rows[at + (down ? 1 : -1)];
+  }
+  if (row && row.dataset.peer !== state.active) void openPeer(row.dataset.peer);
 }
 
 function chatHistoryFailure() {
@@ -25900,6 +26027,32 @@ function bindApp() {
     openStickers();
     pop.focus({ preventScroll: true });
   });
+  const source = $('#sticker-source');
+  source.setAttribute('aria-label', t('Sticker and GIF collections'));
+  for (const [value, label] of Object.entries(stickerSources)) source.add(new Option(t(label), value));
+  source.addEventListener('change', () => {
+    if (!stickerCurrent?.()) return;
+    $('#sticker-query').value = '';
+    $('#sticker-search').hidden = source.value !== 'search';
+    if (source.value === 'search') $('#sticker-query').focus();
+    if (source.value === 'packs') openStickers();
+    else openStickerSet(source.value);
+  });
+  const findStickers = () => {
+    if (source.value === 'search') openStickerSet('search', false, $('#sticker-query').value.trim());
+  };
+  $('#sticker-find').addEventListener('click', findStickers);
+  $('#sticker-query').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) findStickers();
+  });
+  $('#sticker-clear').textContent = t('Clear recent stickers');
+  $('#sticker-clear').addEventListener('click', () => changePickerCollection('clear-recent'));
+  $('#sticker-manage').addEventListener('click', () => {
+    if (stickerCurrent?.()) setPickerMode(!$('#sticker-pop').hasAttribute('data-managing'));
+  });
   // Pack tabs use manual activation: moving focus must not download a pack.
   // The strip sits below the pictures. Up enters the grid; Down past its
   // last row returns to the selected pack. Native buttons handle Enter/Space.
@@ -25912,7 +26065,7 @@ function bindApp() {
     const cell = event.target.closest('[data-sticker-doc]');
     if (!pack && !cell) return;
     const strip = $('#sticker-packs');
-    const activeTab = strip.querySelector('[aria-selected="true"]');
+    const activeTab = strip.hidden ? $('#sticker-source') : strip.querySelector('[aria-selected="true"]');
     const body = $('#sticker-body');
     const dir = getComputedStyle(pack ? strip : body).direction === 'rtl' ? -1 : 1;
     const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
@@ -25940,6 +26093,7 @@ function bindApp() {
     }
     event.preventDefault();
     if (target && !target.disabled) {
+      if (target === source) return source.focus();
       const group = target.hasAttribute('data-sticker-set') ? strip : body;
       const previous = group.querySelector('[tabindex="0"]');
       if (previous) previous.tabIndex = -1;
@@ -25953,7 +26107,7 @@ function bindApp() {
       if (!stickerCurrent?.()) return closeStickers();
       const id = pack.dataset.stickerSet;
       if (!stickerID(id) || id === stickerOpenSet) return;
-      localStorage.setItem(profileKey('sticker-pack'), id);
+      try { localStorage.setItem(profileKey('sticker-pack'), id); } catch { /* session only */ }
       const keepFocus = document.activeElement === pack;
       openStickerSet(id);
       // Selecting repaints the tabs synchronously, before the network reply.
@@ -25963,6 +26117,11 @@ function bindApp() {
     const sticker = ev.target.closest('button[data-sticker-doc]');
     if (!sticker) return;
     if (!stickerCurrent?.()) return closeStickers();
+    if ($('#sticker-pop').hasAttribute('aria-busy')) return;
+    if ($('#sticker-pop').hasAttribute('data-managing')) {
+      const action = source.value === 'gifs' ? 'remove-gif' : source.value === 'favorites' ? 'unfavorite' : 'favorite';
+      return changePickerCollection(action, sticker.dataset.stickerDoc);
+    }
     sendSticker(sticker.dataset.stickerDoc);
   });
   function dismissOutsideStickers(e) {
@@ -26434,6 +26593,11 @@ function bindApp() {
   };
 
   // Telegram only accepts caption removal together with hidden attribution.
+  $('#forward-later').addEventListener('change', event => {
+    const input = $('#forward-date');
+    input.hidden = !event.target.checked;
+    if (!input.hidden) input.focus();
+  });
   $('#forward-hide-caption').addEventListener('change', event => {
     if (event.target.checked) $('#forward-hide-author').checked = true;
   });
@@ -26917,9 +27081,14 @@ function bindApp() {
       if (e.key === '9') { e.preventDefault(); openArchiveFolder(); return; }
       if (e.key.toLowerCase() === 'w') { e.preventDefault(); closeCurrentChat(); return; }
     }
-    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const chatKey = e.altKey
+      ? (e.ctrlKey ? ['Home', 'End'] : ['ArrowUp', 'ArrowDown']).includes(e.key)
+      : e.ctrlKey && (['PageUp', 'PageDown'].includes(e.key) || /^[1-8]$/.test(e.key));
+    if (chatKey && !e.shiftKey && !e.metaKey && !e.defaultPrevented && !$('#app').hidden &&
+        !accountView.changing && !state.selectMode && $('#overlay').hidden &&
+        !document.querySelector('dialog[open]') && !e.getModifierState('AltGraph')) {
       e.preventDefault();
-      stepChat(e.key === 'ArrowUp' ? -1 : 1);
+      navigateChat(e.key);
       return;
     }
     if (e.key === 'Escape') {

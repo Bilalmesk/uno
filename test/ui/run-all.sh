@@ -1014,6 +1014,11 @@ fi
 active=0
 offset=0
 for i in "${!groups[@]}"; do
+  # Skip unassigned entries before binding ports for their fixture.
+  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
+    offset=$((offset + argc[i]))
+    continue
+  fi
   group=${groups[i]}
   if (( group != active )); then
     reap_fixture
@@ -1022,10 +1027,6 @@ for i in "${!groups[@]}"; do
         launch_fixture "$((ports[group] + port_base))" "${modes[group]}" || exit 1
     fi
     active=$group
-  fi
-  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
-    offset=$((offset + argc[i]))
-    continue
   fi
   started=$SECONDS
   # Rewrite this group's fixture port so a shard can run on its own base.

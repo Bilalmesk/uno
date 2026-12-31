@@ -1,6 +1,6 @@
 # Uno client comparison
 
-The inventory counts 55,442 text files and 17,618,372 lines in eleven pinned snapshots. The [search table](CLIENT-COVERAGE.csv) compares 180 terms across ten areas with Uno. Each number counts matching source lines. Generated files, tests and shared Desktop code can inflate counts. Different terms and indirect calls can hide real features. A zero calls for inspection before drawing a conclusion.
+The inventory counts 55,442 text files and 17,618,372 lines in eleven pinned snapshots. The [operation references](CLIENT-OPERATIONS.md) link 20 related actions across the clients. The [search table](CLIENT-COVERAGE.csv) compares 180 terms across ten areas with Uno. Each number counts matching source lines. Generated files, tests and shared Desktop code can inflate counts. Different terms and indirect calls can hide real features. A zero calls for inspection before drawing a conclusion.
 
 The review follows selected behaviors across source files. It does not certify every line or feature, and the reference clients were not executed. The search table uses Uno at `dd591133d1` before these docs.
 

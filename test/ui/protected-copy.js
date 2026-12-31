@@ -507,6 +507,36 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
   }
 
+  // The click order a selection is built in is filtered through the page's own
+  // message list before it is sent, so clicking two rows in a given order does
+  // not prove the app received them in that order. This control asks the helper
+  // itself, both ways round, with the same rows - which is the only way to pin
+  // the order the verdict actually sees.
+  const permuted = await page.evaluate(async () => {
+    const shape = async (ids) => {
+      const rows = ids.map((id) => ({ peer_key: state.active, msg_id: id }));
+      const v = await selectionExportVerdict(state.active, rows);
+      return { ok: v.ok === true, protected: v.protected === true };
+    };
+    return {
+      protectedFirst: await shape([502, 507]),
+      unknownFirst: await shape([507, 502]),
+      unknownOnlyFirst: await shape([501, 507]),
+      unknownOnlySecond: await shape([507, 501]),
+      allowedOnly: await shape([501, 503]),
+    };
+  });
+  check('a confirmed protected row decides the verdict in either array order',
+    permuted.protectedFirst.protected && !permuted.protectedFirst.ok &&
+      permuted.unknownFirst.protected && !permuted.unknownFirst.ok,
+    JSON.stringify(permuted));
+  check('an unanswered row only makes the verdict unknown, in either array order',
+    !permuted.unknownOnlyFirst.protected && !permuted.unknownOnlyFirst.ok &&
+      !permuted.unknownOnlySecond.protected && !permuted.unknownOnlySecond.ok,
+    JSON.stringify(permuted));
+  check('and an all-allowed selection is still allowed',
+    permuted.allowedOnly.ok && !permuted.allowedOnly.protected, JSON.stringify(permuted));
+
   await directed('en');
   await directed('ar');
   for (const lang of ['en', 'ar']) {

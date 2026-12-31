@@ -73,6 +73,79 @@ func callBrowserTail(output string) string {
 	return output
 }
 
+// callBrowserStages enforces the phase deadline instead of inferring it from a
+// total. A phase that was offered and has not reported its media inside
+// callBrowserPhase is a stage that ran out, and the browser is stopped because
+// of it - so "the audio phase had no media in 25s" is a fact the run knows
+// rather than a guess made from how long the whole thing took.
+type callBrowserStages struct {
+	mu      sync.Mutex
+	waiting map[string]chan struct{}
+	expired string
+}
+
+func newCallBrowserStages() *callBrowserStages {
+	return &callBrowserStages{waiting: make(map[string]chan struct{})}
+}
+
+func (s *callBrowserStages) begin(phase string) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	done := make(chan struct{})
+	s.waiting[phase] = done
+	return done
+}
+
+func (s *callBrowserStages) finish(phase string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if done, ok := s.waiting[phase]; ok {
+		close(done)
+		delete(s.waiting, phase)
+	}
+}
+
+func (s *callBrowserStages) expire(phase string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.expired == "" {
+		s.expired = phase
+	}
+}
+
+func (s *callBrowserStages) expiredPhase() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.expired
+}
+
+// Why the browser stopped. The cases have different owners - this test's own
+// outer budget is a bound to widen, a phase deadline is a stage that hung, a
+// cancelled parent is the shard or go test stopping the package, and Chrome
+// leaving on its own is a browser fault - so they are told apart here, in a
+// function that can be tested without a browser.
+type callBrowserExit int
+
+const (
+	callBrowserExitChrome callBrowserExit = iota
+	callBrowserExitStage
+	callBrowserExitBudget
+	callBrowserExitParent
+)
+
+func classifyCallBrowserExit(parentErr, budgetErr error, stage string) callBrowserExit {
+	switch {
+	case stage != "":
+		return callBrowserExitStage
+	case errors.Is(budgetErr, context.DeadlineExceeded):
+		return callBrowserExitBudget
+	case parentErr != nil:
+		return callBrowserExitParent
+	default:
+		return callBrowserExitChrome
+	}
+}
+
 // Exercise Chromium's actual codec negotiation with the core. Chrome for
 // Linux is preinstalled on the hosted runner. No Telegram session, device or
 // browser profile is used, and only synthetic audio and video leave the page.
@@ -85,9 +158,13 @@ func TestCallBrowserMedia(t *testing.T) {
 		t.Skip("google-chrome is not installed")
 	}
 	budget := callBrowserStart + 2*callBrowserPhase
-	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	// The outer deadline is one number for the whole run, and it is the last
+	// thing that stops the browser. Each phase has its own deadline below.
+	parent := t.Context()
+	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	log := &callBrowserLog{}
+	stages := newCallBrowserStages()
 	result := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +173,17 @@ func TestCallBrowserMedia(t *testing.T) {
 	})
 	mux.HandleFunc("POST /progress", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 300))
-		log.add(string(body))
+		line := string(body)
+		log.add(line)
+		// The page numbers its markers and sends them one at a time, so this
+		// list is the order things happened in rather than a set of things that
+		// happened. The counter is the page's; the order it arrives in is ours.
+		if phase, ok := strings.CutSuffix(line, ": media received"); ok {
+			if i := strings.Index(phase, ": "); i >= 0 {
+				phase = phase[i+2:]
+			}
+			stages.finish(phase)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /answer", func(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +197,22 @@ func TestCallBrowserMedia(t *testing.T) {
 		if r.URL.Query().Has("video") {
 			phase = "video"
 		}
+		// The phase's own deadline, enforced rather than described: if its media
+		// has not arrived inside callBrowserPhase the browser is stopped because
+		// of this phase, and the failure below says so.
+		finished := stages.begin(phase)
+		go func() {
+			timer := time.NewTimer(callBrowserPhase)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+				stages.expire(phase)
+				log.add(phase + ": no media inside its own " + callBrowserPhase.String() + " deadline")
+				cancel()
+			case <-finished:
+			case <-ctx.Done():
+			}
+		}()
 		life, stop := context.WithCancel(ctx)
 		media, sdp, err := newCallMedia(life, stop, string(offer), r.URL.Query().Has("video"))
 		if err != nil {
@@ -164,18 +267,26 @@ func TestCallBrowserMedia(t *testing.T) {
 		t.Logf("browser media round trip passed in %.2fs; boundaries: %s", elapsed.Seconds(), log.String())
 	case err := <-done:
 		elapsed := time.Since(log.t0)
+		// Read both errors before stopping anything. cancel() below makes
+		// ctx.Err() non-nil for every case, so a Chrome exit that happened while
+		// the budget was still open would be reported as a cancellation from
+		// outside - the three-way message failing in the one case it exists for.
+		budgetErr := ctx.Err()
+		parentErr := parent.Err()
 		cancel()
-		// Chrome is gone and the page never sent a result. Which of these three
-		// it is decides who has to look at it, so the message says which one.
-		// The old message called all three "Chrome stopped", which is why two
-		// runs that failed for different reasons read the same.
-		switch {
-		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			t.Fatalf("this test's own %s budget expired after %.2fs, and it then stopped Chrome (%v). The media exchange had not finished; the boundaries below say which part was slow. Boundaries: %s. Browser stderr: %s",
+		// Chrome is gone and the page never sent a result. Which case it is
+		// decides who has to look at it, so the message says which one.
+		phase := stages.expiredPhase()
+		switch classifyCallBrowserExit(parentErr, budgetErr, phase) {
+		case callBrowserExitStage:
+			t.Fatalf("the %s phase received no media inside its own %s deadline, so this test stopped Chrome after %.2fs (%v). Boundaries: %s. Browser stderr: %s",
+				phase, callBrowserPhase, elapsed.Seconds(), err, log.String(), callBrowserTail(output.String()))
+		case callBrowserExitBudget:
+			t.Fatalf("this test's own outer %s budget expired after %.2fs, and it then stopped Chrome (%v). No single phase ran out; the whole run did. Boundaries: %s. Browser stderr: %s",
 				budget, elapsed.Seconds(), err, log.String(), callBrowserTail(output.String()))
-		case ctx.Err() != nil:
-			t.Fatalf("the test's parent context was cancelled after %.2fs (%v), which is the package being stopped from outside - the shard or go test's own timeout - and not this test's %s deadline. Boundaries: %s. Browser stderr: %s",
-				elapsed.Seconds(), ctx.Err(), budget, log.String(), callBrowserTail(output.String()))
+		case callBrowserExitParent:
+			t.Fatalf("the test's parent context was cancelled after %.2fs (%v), which is the package being stopped from outside - the shard or go test's own timeout - and not this test's %s budget. Boundaries: %s. Browser stderr: %s",
+				elapsed.Seconds(), parentErr, budget, log.String(), callBrowserTail(output.String()))
 		default:
 			t.Fatalf("Chrome exited on its own after %.2fs (%v) while this test's budget was still open, so this is a browser fault rather than a slow run. Boundaries: %s. Browser stderr: %s",
 				elapsed.Seconds(), err, log.String(), callBrowserTail(output.String()))
@@ -183,8 +294,43 @@ func TestCallBrowserMedia(t *testing.T) {
 	}
 }
 
+// The classifier is the part of the failure message that can be wrong without a
+// browser: it decides who has to look at a red. It is a table here so each case
+// is settled without a run, including the one that used to be impossible to
+// reach - a browser that leaves while the budget is still open.
+func TestCallBrowserExitClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		parentErr error
+		budgetErr error
+		stage     string
+		want      callBrowserExit
+	}{
+		{"a phase that ran out is the phase's own deadline", nil, context.Canceled, "audio", callBrowserExitStage},
+		{"a phase that ran out wins over the outer budget it caused", nil, context.DeadlineExceeded, "video", callBrowserExitStage},
+		{"the outer budget expiring is this test's deadline", nil, context.DeadlineExceeded, "", callBrowserExitBudget},
+		{"a cancelled parent is the package stopping us", context.Canceled, context.Canceled, "", callBrowserExitParent},
+		{"a parent deadline is the package's own bound", context.DeadlineExceeded, context.Canceled, "", callBrowserExitParent},
+		{"Chrome leaving with the budget open is a browser fault", nil, context.Canceled, "", callBrowserExitChrome},
+		{"Chrome leaving with everything open is a browser fault", nil, nil, "", callBrowserExitChrome},
+	} {
+		if got := classifyCallBrowserExit(tc.parentErr, tc.budgetErr, tc.stage); got != tc.want {
+			t.Errorf("%s: classified as %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 const callBrowserPage = `<!DOCTYPE html><body><script>
-const report = detail => fetch('/progress', {method:'POST', body: detail}).catch(() => {});
+// Every boundary is numbered and sent one at a time: a marker that arrives after
+// a later one would make this list a set rather than a sequence, and the order
+// is the whole point of it.
+let reportSeq = 0;
+let reportChain = Promise.resolve();
+const report = detail => {
+  const n = ++reportSeq;
+  reportChain = reportChain.then(() => fetch('/progress', {method:'POST', body: n + ': ' + detail}).catch(() => {}));
+  return reportChain;
+};
 // A short description of where the connection actually is, so "no media" comes
 // with numbers instead of an absence.
 async function snapshot(pc) {

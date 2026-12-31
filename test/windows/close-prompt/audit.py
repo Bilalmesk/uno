@@ -224,7 +224,17 @@ FREEZE_REPAIR = {
     # baseline would then carry it and this tree would not.
     # Reviewed in #544, which split the interface job into three shards and put
     # harness-gate behind them.
-    "harness": "SHARD_COUNT: 3",
+    #
+    # The second is the job's own bound. This guard exists to stop a CI change
+    # from weakening a release check, and a timeout cannot weaken one: it can
+    # only end a job that would otherwise hang. Without it a stalled shard holds
+    # this required check until GitHub's six-hour default runs out, with nothing
+    # to end it, and a shard that takes 26m16s - as one did on 31 Dec - is the
+    # shape that makes a stall indistinguishable from slow work. Keyed to the
+    # marker rather than to the number for the reason #546 gives: the bound is
+    # reviewed once, and moving 45 to 50 should not have to borrow a sentence to
+    # get through the guard.
+    "harness": ("SHARD_COUNT: 3", "# freeze-repair: harness-timeout"),
 
     # The uninstall check's positive precondition. A run where the app never
     # finished starting also ends with zero surviving processes, so "the

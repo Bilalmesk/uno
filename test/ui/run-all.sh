@@ -567,6 +567,9 @@ run node test/ui/selection-shield.js http://127.0.0.1:8907/#peer=user:1
 # Escape during a held press ends the selection, and the range goes with it in
 # the same turn.
 run node test/ui/selection-escape.js http://127.0.0.1:8907/#peer=user:1
+# A press that outlives its chat: the app's own navigation while it is held, then
+# the release, which commits nothing and leaves nothing inert.
+run node test/ui/selection-navigation.js http://127.0.0.1:8907/#peer=user:1
 # Self-contained and sourceless: every factory the page builds through
 # window.createX(deps) must be given every dependency its module reads, or
 # the module is unsatisfiable at the only place it is built and its own

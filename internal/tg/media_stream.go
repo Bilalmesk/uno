@@ -875,9 +875,10 @@ func (m *Manager) reuseStream(cacheID, play string) *MediaStream {
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
 	s := m.streams[cacheID]
-	if s == nil || !s.takePlay(play) {
+	if s == nil {
 		return nil
 	}
+	s.usePlay(play)
 	return s
 }
 

@@ -23882,7 +23882,7 @@ const exportMoved = (action) => t(action === 'save_media' || action === 'save'
   ? 'Not saved. The message changed while Uno was checking it.'
   : 'Not copied. The message changed while Uno was checking it.');
 
-async function exportWithPermission(message, action, row, movedOnce = false) {
+async function exportWithPermission(message, action, row) {
   const intent = ++exportIntent;
   const peer = message.peer_key;
   const scope = chatMenuScope(), load = state.chatLoad;
@@ -23922,12 +23922,10 @@ async function exportWithPermission(message, action, row, movedOnce = false) {
       toast(t('That message is gone.'), true);
       return;
     }
-    if (!movedOnce) {
-      await exportWithPermission(now, action, row, true);
-      return;
-    }
-    // Still moving after a second ask. Saying nothing here was a dead click: the
-    // person pressed Copy and nothing at all happened.
+    // A retired action ends here. Re-entering the export would ask again about a
+    // row the person never chose, with context captured after the fact, so the
+    // action would authorise itself instead of the click authorising it. The
+    // sentence says what happened and asks nothing of the reader.
     toast(exportMoved(action), true);
     return;
   }

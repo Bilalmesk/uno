@@ -329,11 +329,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       !afterEdit.some((w) => (w.plain || '').includes('old.example')),
       JSON.stringify(afterEdit.map((w) => w.plain)));
     const editToasts = (await toasts()).slice(toastsBeforeEdit);
-    // The row changing under the copy is asked about once more rather than
-    // refused, so the copy finishes on the current row and announces itself
-    // exactly once - the retired attempt must not announce anything.
-    check('and the copy that survives the re-ask announces itself once',
-      editToasts.filter((t) => /^copied$/i.test(t.trim())).length === 1,
+    // The row changing under the copy retires the action. It ends there: no
+    // second ask about the row that replaced it, no write, and no "Copied" for
+    // something that was never copied. Silence would be a dead click, so it says
+    // what happened.
+    check('and the retired copy announces no success at all',
+      editToasts.filter((t) => /^copied$/i.test(t.trim())).length === 0,
+      JSON.stringify(editToasts));
+    check('and it says the message changed rather than ending silently',
+      editToasts.includes('Not copied. The message changed while Uno was checking it.'),
       JSON.stringify(editToasts));
 
     // 9. Equal-start nested spans are the case that produced crossed tags:

@@ -487,6 +487,98 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('an account switch during the ask copies nothing',
       acctAfter.length === 0, JSON.stringify(acctAfter.map((w) => w.plain)));
 
+    // 12. The lifecycle cases the reviews named, each with the surface it uses:
+    //     a late SUCCESS for a retired action, a late REFUSAL that must not
+    //     dispatch the textarea route, and a context that retired while the
+    //     message did not - which must not claim the message changed.
+    const resetToasts = () => page.evaluate(() => {
+      try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+      const stack = document.getElementById('toasts');
+      if (stack) stack.replaceChildren();
+      window.__toastCalls = [];
+    });
+
+    // (a) Late success: the clipboard write is held, the row retires, then the
+    //     write succeeds. A "Copied" here would be a success for an action the
+    //     person no longer owns.
+    await putAndShow(rowFor(7121, 'words whose copy finishes too late', []));
+    await resetToasts();
+    await page.evaluate(() => { window.__holdWrite = window.__writeCalls + 1; });
+    const lateRun = useAction(7121, 'copy_text');
+    await sleep(300);
+    await page.evaluate(() => {
+      const at = state.messages.findIndex((m) => m.msg_id === 7121);
+      if (at >= 0) state.messages[at] = { ...state.messages[at], text: 'edited while the copy was out' };
+      if (window.__releaseWrite) window.__releaseWrite();
+    });
+    await lateRun;
+    await sleep(800);
+    const lateSaid = await toastCalls();
+    // The helper itself, with a guard that turns false after the write: this is
+    // dot33's observation, and it is the shape every caller now relies on.
+    const lateHelper = await page.evaluate(async () => {
+      window.__toastCalls = [];
+      // The action has retired by the time the write lands, which is what the
+      // guard says: it is asked after the clipboard call, and it answers no.
+      let asked = 0;
+      const ok = await copyOrSave('words nobody owns any more', 'x.txt', () => { asked += 1; return false; });
+      return { ok, asked, said: window.__toastCalls.slice() };
+    });
+    check('the copy helper announces no success when its action retired by the write',
+      lateHelper.ok === false && lateHelper.asked >= 1 &&
+        !lateHelper.said.some((t) => /^copied$/i.test(t.trim())),
+      JSON.stringify(lateHelper));
+
+    check('a copy that completes after its row retired announces no success',
+      !lateSaid.some((t) => /^copied$/i.test(t.trim())), JSON.stringify(lateSaid));
+
+    // (b) Late refusal: the write is held and then rejected after retirement, so
+    //     the textarea route must not run and nothing may claim a copy.
+    await putAndShow(rowFor(7122, 'words whose refusal arrives too late', []));
+    await resetToasts();
+    const writesBeforeLate = (await writes()).length;
+    await page.evaluate(() => { window.__holdWrite = window.__writeCalls + 1; });
+    const refusalRun = useAction(7122, 'copy_text');
+    await sleep(300);
+    await page.evaluate(() => {
+      const at = state.messages.findIndex((m) => m.msg_id === 7122);
+      if (at >= 0) state.messages[at] = { ...state.messages[at], text: 'edited while the refusal was out' };
+      if (window.__releaseWrite) window.__releaseWrite(new Error('refused late'));
+    });
+    await refusalRun;
+    await sleep(900);
+    const lateRefusalSaid = await toastCalls();
+    check('a refusal that arrives after its row retired copies nothing at all',
+      (await writes()).length === writesBeforeLate, JSON.stringify((await writes()).slice(writesBeforeLate)));
+    check('and it does not claim the copy succeeded',
+      !lateRefusalSaid.some((t) => /^copied$/i.test(t.trim())), JSON.stringify(lateRefusalSaid));
+
+    // (c) The account retires while the ask is out. The message did not change,
+    //     so no sentence may say it did.
+    await putAndShow(rowFor(7123, 'words whose account changes underneath them', []));
+    await resetToasts();
+    await page.evaluate(() => {
+      const real = window.fetch.bind(window);
+      let release = null;
+      window.__releaseCtx = () => { if (release) { const go = release; release = null; go(); } };
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/message-protection') && String((init && init.body) || '').includes('7123') && !window.__heldCtx) {
+          window.__heldCtx = true;
+          return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+        }
+        return real(input, init);
+      };
+    });
+    const ctxRun = useAction(7123, 'copy_text');
+    await sleep(300);
+    await page.evaluate(() => { state.chatLoad = (state.chatLoad || 0) + 1; if (window.__releaseCtx) window.__releaseCtx(); });
+    await ctxRun;
+    await sleep(800);
+    const ctxSaid = await toastCalls();
+    check('a context that retired says nothing about the message',
+      !ctxSaid.some((t) => /changed while Uno was checking|message is gone/i.test(t)), JSON.stringify(ctxSaid));
+
     // 11. The clipboard refuses, and the action has retired by the time it does.
     //     The file fallback is a second dispatch, so it must consult the same
     //     ownership the copy does: a retired action leaves no file behind and

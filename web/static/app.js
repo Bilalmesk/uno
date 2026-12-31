@@ -5202,7 +5202,8 @@ async function runChatMenuAction(action) {
   }
   if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
   if (action === 'copy_username') {
-    void copyOrSave('@' + dialog.peer.username, '@' + dialog.peer.username + '.txt');
+    void copyOrSave('@' + dialog.peer.username, '@' + dialog.peer.username + '.txt',
+      () => current() && dialog.peer.username);
     return;
   }
   if (action === 'view_profile') {
@@ -6492,7 +6493,10 @@ function bindMessageMenu() {
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);
-      if (link) void copyOrSave(link, 'message-link.txt', () => true, 'copy_text', 'menu');
+      // Save in the menu saves the message's text, not this permalink, so the
+      // refusal promises nothing about a menu here.
+      if (link) void copyOrSave(link, 'message-link.txt',
+        () => intent === exportIntent && messageMenuCurrent(target));
     }
     if (action === 'translate') void translateMessage(message, target.row);
     if (action === 'shot') void openMessageShot([message]);
@@ -12381,6 +12385,10 @@ const copyRefusedLine = (where) => t(where === 'menu'
 
 async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_text', where = '') {
   if (await copyText(text, stillCurrent)) {
+    // The clipboard took it, but the action can retire while the write is being
+    // made: a success announced for an action nobody owns any more is the same
+    // lie as a late refusal, and it is the one a person would act on.
+    if (!stillCurrent()) return false;
     toast(t('Copied'));
     return true;
   }
@@ -24079,7 +24087,11 @@ async function surfaceMenuAction(action) {
       const chosen = typeof field.value === 'string'
         ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
         : window.getSelection()?.toString() || '';
-      if (chosen) void copyOrSave(chosen, 'uno-copy.txt');
+      // The field is the owner here: if it left the document, or the text it
+      // held is no longer the text that was selected, this copy is not the one
+      // the person asked for.
+      if (chosen) void copyOrSave(chosen, 'uno-copy.txt', () => field.isConnected &&
+        (typeof field.value !== 'string' || field.value.includes(chosen)));
     }
     return;
   }
@@ -24145,8 +24157,10 @@ async function surfaceMenuAction(action) {
         return;
       }
     }
+    // A link copied from the surface menu is a permalink; Save would give the
+    // message's words, so no promise about a menu.
     await copyOrSave(text, 'uno-copy.txt',
-      () => intent === exportIntent && surfaceMenuCurrent(target), 'copy_text', 'menu');
+      () => intent === exportIntent && surfaceMenuCurrent(target));
     return;
   }
   if (action === 'open') {
@@ -24326,14 +24340,19 @@ async function exportWithPermission(message, action, row) {
   // window, the chat, the load or the row itself moved while it was out, the
   // answer is about something that is no longer on screen.
   const now = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
-  const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
-    load !== state.chatLoad || now.media_kind !== message.media_kind ||
+  // The context can retire on its own - another account, another chat, a new
+  // load - without the message changing at all. That is not the message's story
+  // to tell, so it is separated from the row's own changes below.
+  const contextRetired = accountView.changing || scope !== chatMenuScope() || load !== state.chatLoad;
+  const rowChanged = !now || now.deleted || now.ttl ||
+    now.media_kind !== message.media_kind ||
     String(now.photo_revision || '') !== revision || (now.text || '') !== text ||
     String(now.entities || '') !== entities ||
     // A different object at the same id carrying a different flag: the row was
     // replaced while the answer was out, so the answer is about a row that is no
     // longer the one on screen.
     (now !== message && now.noforwards !== flagThen);
+  const moved = contextRetired || rowChanged;
   if (moved) {
     // The row changed while the answer was out. That is the app's problem to
     // solve, not the person's to check: ask again about the row as it is now,
@@ -24341,6 +24360,13 @@ async function exportWithPermission(message, action, row) {
     // thing then is to say nothing rather than to ask someone to verify it.
     if (!now || now.deleted) {
       toast(t('That message is gone.'), true);
+      return;
+    }
+    if (contextRetired && !rowChanged) {
+      // The account, the chat or the load moved, and the message did not. Saying
+      // the message changed would be a false statement about his own chat, so it
+      // says only that nothing was copied.
+      toast(t('Not copied.'), true);
       return;
     }
     // A retired action ends here. Re-entering the export would ask again about a
@@ -24515,39 +24541,6 @@ async function saveMessageImage(message, current, prefix) {
   return 'saved';
 }
 
-// copyDataImage puts a picture's bytes on the clipboard from a data URL the
-// page already holds. Nothing in the app uses it now - a row's bytes are the
-// preview - and it stays only for the case where the page really does hold the
-// original.
-function copyDataImage(src) {
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
-  if (!match) return;
-  let blob = null;
-  try {
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    blob = new Blob([bytes], { type: match[1].toLowerCase() });
-  } catch (err) {
-    blob = null;
-  }
-  if (!blob) return;
-  const save = () => {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'uno-image.png';
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    toast(t('Saved to your downloads instead'));
-  };
-  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') { save(); return; }
-  navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-    .then(() => toast(t('Copied')), save);
-}
 
 
 /* ---------- translation ---------- */

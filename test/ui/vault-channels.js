@@ -104,6 +104,16 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.match(list[0].counts, /18/, 'the variant count is on the row');
       assert.match(list[0].counts, /GB/, 'the known size is on the row');
 
+      // The list in one line: the same rows added up, in the same units. 12 + 3
+      // + 0 posts, 18 + 3 + 0 variants, 4 GB + 2 kB of known size, and two of the
+      // three channels never scanned. It is arithmetic over the rows on screen,
+      // so it cannot say anything they do not.
+      assert.equal(await text(page, '#vault-channels-total'),
+        'Total: 15 indexed posts, 21 variants, 4 GB of known size. 2 of 3 never scanned.',
+        'the totals add up the rows and say what they count');
+      assert.equal(list[2].counts, 'Indexed: 0 posts, 0 variants, 0 bytes.',
+        'a channel holding nothing is counted in bytes, not "0 byte"');
+
       assert.equal(list[1].scan, 'Showing indexed posts before a scan has finished.');
       assert.equal(list[2].scan, 'No scan has finished for this channel yet.',
         'a channel that was never scanned says so in words');
@@ -128,6 +138,8 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.doesNotMatch(body, /No channels are in your chat list or the Vault index yet\./,
         'a failed read must never be shown as an account with no channels');
       assert.deepEqual(await rows(page), []);
+      assert.equal(await page.$eval('#vault-channels-total', (node) => node.hidden), true,
+        'and a list that was never read has no totals to show');
 
       // Retry is the way back, and it asks again rather than reusing the failure.
       await page.click('#vault-channels-retry');
@@ -159,6 +171,8 @@ const waitText = (page, selector, expected) => page.waitForFunction(
         'opening another chat retires the channel list with the series view');
       assert.deepEqual(await rows(page), [],
         'and the previous account\'s rows are gone from the document, not merely hidden');
+      assert.equal(await text(page, '#vault-channels-total'), '',
+        'and the totals leave with them, for the same reason');
 
       // A reply held across a close belongs to no screen: it paints nothing, and
       // the read that replaced it is the only one that draws.
@@ -349,6 +363,8 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       }
       assert.doesNotMatch(list.map((row) => row.scan).join(' '), /No scan has finished|Last scan finished|Showing indexed posts/,
         'no English scan sentence survives in an Arabic window');
+      assert.match(await text(page, '#vault-channels-total'), arabic,
+        'the totals line is translated');
       const body = await page.$eval('#vault-channels-body', (node) => node.textContent);
       assert.doesNotMatch(body, /\b(channels|posts|variants|finished)\b/i,
         'no English word from the new strings survives in an Arabic window');

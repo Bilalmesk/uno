@@ -205,6 +205,16 @@ const AR = {
   // without isolation the run reorders and the unit lands on the wrong side.
   'Indexed: {posts} posts, {variants} variants, {size}.': 'المفهرس: عدد المنشورات \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم \u2066{size}\u2069.',
   '{count} variants have no recorded size.': 'عدد النسخ بلا حجم مسجّل: \u2066{count}\u2069.',
+  // The totals line. Same agreement-safe shape as the row above it, and the
+  // same isolates: {size} arrives as Latin letters and a unit inside a
+  // right-to-left line, so without them the run reorders.
+  'Total: {posts} indexed posts, {variants} variants, {size} of known size.': 'المجموع: عدد المنشورات المفهرسة \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم المعروف \u2066{size}\u2069.',
+  '{never} of {channels} never scanned.': 'لم يُفحص \u2066{never}\u2069 من أصل \u2066{channels}\u2069.',
+  'Every channel has been scanned.': 'فُحصت كل القنوات.',
+  // The byte is the one size unit spelled out rather than drawn as a symbol,
+  // and Arabic counts bytes with one word for every number.
+  'byte': 'بايت',
+  'bytes': 'بايت',
   'Telegram invite': 'دعوة تيليجرام', 'Telegram group': 'مجموعة تيليجرام',
   'Public channel': 'قناة عامة',
   'You are previewing this channel. Join to post and to keep it in your chats.': 'أنت تعاين هذه القناة. انضم للنشر وللاحتفاظ بها في محادثاتك.',
@@ -22087,6 +22097,14 @@ function vaultIndexSize(n) {
   const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  // Bytes are the one unit with no short symbol to fall back on, and Intl does
+  // not inflect it: it prints "0 byte" and "512 byte", which reads as a mistake
+  // on the row whose whole point is that a channel holds nothing. Every larger
+  // unit is a symbol (kB, MB, GB) that no count changes, so Intl's own short
+  // form stays right for those and only the count is asked of it.
+  if (i === 0) {
+    return new Intl.NumberFormat(dateLocale()).format(n) + ' ' + (n === 1 ? t('byte') : t('bytes'));
+  }
   return new Intl.NumberFormat(dateLocale(), {
     style: 'unit', unit: units[i], maximumFractionDigits: n < 10 && i > 0 ? 1 : 0,
   }).format(n);
@@ -22265,6 +22283,30 @@ function vaultChannelScanLine(channel) {
     : t('No scan has finished for this channel yet.');
 }
 
+// The whole list in one line: what the script this screen comes from reported,
+// in the only shape a desktop screen can take. It is arithmetic over the rows
+// already drawn, so it cannot disagree with them, and it totals what those rows
+// total - indexed posts, variants and known size - rather than claiming to know
+// what a channel holds on Telegram.
+function vaultChannelsTotal(channels) {
+  const number = new Intl.NumberFormat(dateLocale());
+  let posts = 0, variants = 0, bytes = 0, never = 0;
+  for (const channel of channels) {
+    posts += channel.indexed_posts;
+    variants += channel.indexed_variants;
+    bytes += channel.known_bytes;
+    if (!channel.scan_completed) never += 1;
+  }
+  const line = t('Total: {posts} indexed posts, {variants} variants, {size} of known size.')
+    .replace('{posts}', number.format(posts))
+    .replace('{variants}', number.format(variants))
+    .replace('{size}', vaultIndexSize(bytes));
+  if (!never) return line + ' ' + t('Every channel has been scanned.');
+  return line + ' ' + t('{never} of {channels} never scanned.')
+    .replace('{never}', number.format(never))
+    .replace('{channels}', number.format(channels.length));
+}
+
 function renderVaultChannels() {
   const box = $('#vault-channels');
   if (!box || box.hidden) return;
@@ -22290,7 +22332,17 @@ function paintVaultChannels(box) {
   const state = vaultChannelsState;
   const body = $('#vault-channels-body');
   $('#vault-channels-title').textContent = t('All channels');
+  // The total belongs to a list that was read. A failed read has none, and an
+  // empty list has nothing to total, so both take the line away rather than
+  // leaving a zero behind that would read as a fact about the account.
+  const showTotal = (text) => {
+    const node = $('#vault-channels-total');
+    if (!node) return;
+    node.hidden = !text;
+    node.textContent = text || '';
+  };
   if (state.failed) {
+    showTotal('');
     // Two situations, two sentences, and neither of them is Uno failing at
     // something the reader asked for. Being offline is a state, and a list that
     // cannot be read right now is a state too: the sentence says what is true
@@ -22309,15 +22361,18 @@ function paintVaultChannels(box) {
     return;
   }
   if (!state.data) {
+    showTotal('');
     $('#vault-channels-sub').textContent = t('Reading the channel list…');
     body.innerHTML = '';
     return;
   }
   $('#vault-channels-sub').textContent = t('Every channel in your chat list, plus channels the Vault has already indexed.');
   if (!state.data.length) {
+    showTotal('');
     body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in your chat list or the Vault index yet.'))}</p>`;
     return;
   }
+  showTotal(vaultChannelsTotal(state.data));
   const rows = state.data.map((channel) => `<button type="button" class="vault-channel" data-peer="${esc(channel.peer_key)}">
       <span class="vault-channel-title"><bdi>${esc(channel.title || channel.username || channel.peer_key)}</bdi></span>
       <span class="vault-channel-counts">${esc(vaultChannelCounts(channel))}</span>
@@ -22383,6 +22438,12 @@ function closeVaultChannels() {
     if (body) body.innerHTML = '';
     const sub = $('#vault-channels-sub');
     if (sub) sub.textContent = '';
+    // The total is the same account data as the rows, so it leaves with them.
+    const total = $('#vault-channels-total');
+    if (total) {
+      total.textContent = '';
+      total.hidden = true;
+    }
   }
   vaultChannelsState.open = false;
   vaultChannelsState.pending = null;

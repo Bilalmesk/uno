@@ -8,7 +8,9 @@ import subprocess
 
 # A hit is a lead for review, not evidence of a capability or its absence.
 REFERENCE = re.compile(
-    r"(?:\btr::|\bStrings\.|\bCustomResource\s+|\bAyuSettings::)([A-Za-z_]\w{1,100})"
+    r"(?:\btr::|\bStrings\.|\bCustomResource\s+|\bAyuSettings::|\bktr::)([A-Za-z_]\w{1,100})"
+    r"""|\b(?:lang|i18n|t|_i18n|LangKey)\(\s*['"]([A-Za-z_][\w .:/-]{1,100})['"]"""
+    r"""|\b(?:langKey|textLangKey|i18nKey|labelKey|captionKey|id)\s*[:=]\s*['"]([a-zA-Z_][\w./-]{1,100})['"]"""
     r"|\b(?:x:Name|AutomationProperties\.AutomationId|AutomationProperties\.Name)"
     r'\s*=\s*"([A-Za-z_]\w{1,100})"'
     r'|(?:\.id|\bsetObjectName)\s*(?:=\s*u?"|\(u?")([A-Za-z_][\w/.-]{1,100})"'
@@ -17,9 +19,14 @@ GESTURE = re.compile(
     r"\b(?:mouseDoubleClickEvent|mousePressEvent|mouseReleaseEvent|keyPressEvent|"
     r"keyReleaseEvent|wheelEvent|contextMenuEvent|dragEnterEvent|dropEvent|"
     r"DoubleTapped|RightTapped|KeyboardAccelerators|KeyDown|KeyUp|PointerPressed|"
-    r"PointerReleased|PointerWheelChanged|Holding|ManipulationCompleted)\b"
+    r"PointerReleased|PointerWheelChanged|Holding|ManipulationCompleted|"
+    r"onDoubleClick|onContextMenu|onKeyDown|onKeyUp|onSwipe|onTouchStart|"
+    r"dblclick|contextmenu|pointerdown|pointerup|keydown|keyup|touchstart|touchend)\b"
 )
-SOURCE = frozenset("cpp h hpp cc c cs xaml mm m qml swift kt java js ts css html rs go".split())
+SOURCE = frozenset((
+    "cpp h hpp cc c cs xaml mm m qml swift kt java js ts css html rs go "
+    "tsx jsx mjs cjs scss less sass py sh ps1 cmake glsl wgsl jinja vbs rc vb iss"
+).split())
 
 
 def index():

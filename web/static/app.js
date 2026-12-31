@@ -11866,6 +11866,165 @@ function bindPollVotes() {
 // Apply filtering only to visible runs after slicing at entity boundaries.
 // The original offsets, link destinations and message data stay unchanged.
 const ZALGO_RUN = /([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])\1{3,}/gu;
+// ---- the clipboard payload -------------------------------------------------
+// Telegram keeps a link's address in the entity, not in the text, so a copy that
+// writes message.text hands over the label and drops the destination. The
+// payload is built from both: the plain flavour carries the address after the
+// label, the html flavour carries the spans the bubble draws.
+//
+// A spoiler is included, untagged: it hides text from someone looking over the
+// reader's shoulder, and the reader can reveal it with one tap, so omitting it
+// would drop content from a paste they asked for. The protection gate is the
+// control for content the sender restricted, and it is checked before any of
+// this runs. A label that already IS the address is not appended twice.
+const COPY_TAGS = {
+  bold: ['<b>', '</b>'], italic: ['<i>', '</i>'], underline: ['<u>', '</u>'],
+  strike: ['<s>', '</s>'], code: ['<code>', '</code>'], pre: ['<pre>', '</pre>'],
+  blockquote: ['<blockquote>', '</blockquote>'],
+  // The core sends `quote`, not `blockquote`; the bubble draws it as a block,
+  // so the paste does too.
+  quote: ['<blockquote>', '</blockquote>'],
+};
+
+function copyEntities(m) {
+  const text = m?.text || '';
+  let ents = [];
+  try { ents = JSON.parse(m?.entities || '[]') || []; } catch (e) { ents = []; }
+  return { text, ents: ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length) };
+}
+
+// The address an entity stands for, in the form a paste should carry: a
+// texturl's own url, a bare url's text, mailto: and tel: for the two that have
+// no url field of their own.
+function copyAddress(e, text) {
+  // `u` is the field the bubble reads too (tagFor, app.js:11573); `url` is not
+  // what a message entity carries, and reading it silently appended nothing.
+  if (e.t === 'texturl' || e.t === 'text_link') return e.u || '';
+  const raw = text.slice(e.o, e.o + e.l);
+  if (e.t === 'url') return raw;
+  if (e.t === 'email') return 'mailto:' + raw;
+  if (e.t === 'phone') return 'tel:' + raw;
+  return '';
+}
+
+function copyPlainText(m) {
+  const { text, ents } = copyEntities(m);
+  const edits = [];
+  for (const e of ents) {
+    if (e.t === 'spoiler') continue;   // copied as plain text, untagged
+    const href = copyAddress(e, text);
+    // The same allowlist as the html flavour: a scheme safeHref refuses is not
+    // pasted into the plain text either.
+    if (!href || !safeHref(href)) continue;
+    const label = text.slice(e.o, e.o + e.l).trim();
+    // Plain text pastes into fields that want the address, not the scheme, so
+    // mailto: and tel: are stripped here and kept only in the html flavour.
+    const bare = href.replace(/^mailto:/i, '').replace(/^tel:/i, '').trim();
+    if (label === href.trim() || label === bare) continue;   // never doubled
+    edits.push({ at: e.o + e.l, remove: 0, insert: ' (' + bare + ')' });
+  }
+  // From the end backwards, so an edit never moves the offsets of the next one.
+  edits.sort((a, b) => b.at - a.at);
+  let out = text;
+  for (const ed of edits) out = out.slice(0, ed.at) + ed.insert + out.slice(ed.at + ed.remove);
+  return out;
+}
+
+function copyHTMLText(m) {
+  const { text, ents } = copyEntities(m);
+  // The spans in the order the bubble opens them: an earlier start first, and
+  // at the same start the longer one outside, which is renderText's own rule.
+  // Equal starts are the case that produced crossed tags - <b><i>ab</b> cd</i>
+  // is not html - so the nesting is built with a stack rather than by emitting
+  // every open and every close at one offset and hoping the order agrees.
+  const spans = [];
+  for (const e of ents) {
+    if (e.t === 'spoiler') continue;
+    const href = copyAddress(e, text);
+    let pair = null;
+    if (href) {
+      const safe = safeHref(href);
+      if (!safe) continue;
+      pair = [`<a href="${esc(safe)}">`, '</a>'];
+    } else {
+      pair = COPY_TAGS[e.t] || null;
+    }
+    if (!pair) continue;
+    spans.push({ start: e.o, end: e.o + e.l, open: pair[0], close: pair[1], seq: spans.length });
+  }
+  spans.sort((a, b) => a.start - b.start || b.end - a.end || a.seq - b.seq);
+  const points = Array.from(new Set(spans.flatMap((s) => [s.start, s.end]))).sort((a, b) => a - b);
+  const byStart = new Map();
+  for (const sp of spans) {
+    if (!byStart.has(sp.start)) byStart.set(sp.start, []);
+    byStart.get(sp.start).push(sp);
+  }
+  const stack = [];
+  let out = '';
+  let cursor = 0;
+  for (const p of points) {
+    if (p > cursor) out += esc(text.slice(cursor, p));
+    // Innermost first: the top of the stack is the span that opened last, so a
+    // span that ends here closes before the one that contains it.
+    while (stack.length && stack[stack.length - 1].end === p) out += stack.pop().close;
+    // A span ending here that is not on top means the input crosses itself.
+    // It is closed where it sits rather than left open past its end: the paste
+    // is a fragment, and a fragment with a span hanging past its own end is
+    // repaired by whoever parses it, differently from what the bubble draws.
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].end === p) out += stack.splice(i, 1)[0].close;
+    }
+    for (const sp of (byStart.get(p) || [])) { out += sp.open; stack.push(sp); }
+    cursor = p;
+  }
+  while (stack.length) out += stack.pop().close;
+  if (cursor < text.length) out += esc(text.slice(cursor));
+  // Block-level spans are closed around the whole message by the tags above, so
+  // the payload is one fragment and never a document.
+  return out;
+}
+
+function copyPayload(m) {
+  return { plain: copyPlainText(m), html: copyHTMLText(m) };
+}
+
+// Write both flavours when the browser takes them, plain when it refuses
+// text/html: a refusal must degrade the paste, not lose it.
+async function writeCopyPayload(payload, stillCurrent = () => true) {
+  const plain = payload.plain || '';
+  const html = payload.html || '';
+  if (html && typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+        'text/html': new Blob([html], { type: 'text/html' }),
+      })]);
+      // A write the clipboard already took cannot be taken back; what is asked
+      // here is whether it is still this copy's clipboard. If a newer copy owns
+      // it, this one says nothing rather than claiming the newer result.
+      return stillCurrent() ? 'html' : 'stale';
+    } catch (_) {
+      // The address is already in the plain flavour, so the fallback keeps the
+      // destination the html flavour would have carried.
+    }
+  }
+  // The fallback is a SECOND dispatch, and it runs after an await. A copy that
+  // a newer one overtook, or whose row retired, while the first write was in
+  // flight must not write at all - the rejection is the newest fact about this
+  // copy, not a licence to write the older payload.
+  if (!stillCurrent()) return 'stale';
+  try {
+    await navigator.clipboard.writeText(plain);
+  } catch (_) {
+    // A refused plain write is the one failure the reader has to hear about:
+    // nothing reached the clipboard at all. It is reported as an answer rather
+    // than thrown, because a rejected promise nobody catches is a message
+    // nobody sees and an unhandled rejection in the page.
+    return 'failed';
+  }
+  return stillCurrent() ? 'plain' : 'stale';
+}
+
 function renderText(m) {
   const filter = document.documentElement.hasAttribute('data-filter-zalgo');
   const visible = value => esc(filter ? value.replace(ZALGO_RUN, (_, mark) => mark.repeat(3)) : value);
@@ -23550,13 +23709,17 @@ async function selectionExportVerdict(peer, rows) {
 // not only "is this the same message": identity is not permission. A message
 // that became protected, or was removed, or turned one-time, while the bytes
 // were in flight must not be written, and the revision alone would never say so.
-function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision }) {
+function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision, text, entities }) {
   return () => {
     if (intent !== exportIntent || accountView.changing) return false;
     if (scope !== chatMenuScope() || load !== state.chatLoad || peer !== state.active) return false;
     const row = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
     if (!row || row.deleted || row.ttl || row.media_kind !== message.media_kind) return false;
     if (String(row.photo_revision || '') !== revision) return false;
+    // The content, not only the row's identity: an edit that changes where a
+    // link points keeps the words and changes the payload.
+    if (text !== undefined && (row.text || '') !== text) return false;
+    if (entities !== undefined && String(row.entities || '') !== entities) return false;
     // The answer that opened this export has to still be the answer: allowed,
     // and the row still allowed rather than protected or unknown.
     return verdictState === 'allowed' && row.noforwards === 'allowed';
@@ -23579,6 +23742,10 @@ async function exportWithPermission(message, action, row) {
   const scope = chatMenuScope(), load = state.chatLoad;
   const revision = String(message.photo_revision || '');
   const text = message.text || '';
+  // The entities are part of the content: a message edited to point at another
+  // address keeps the same words, so comparing the text alone would paste the
+  // address the row had before the edit.
+  const entities = String(message.entities || '');
   const verdict = await messageProtection(message);
   // A newer export owns the clipboard now, so this one says nothing at all -
   // neither a write nor a late "Copied" over the newer result.
@@ -23589,7 +23756,8 @@ async function exportWithPermission(message, action, row) {
   const now = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
   const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
     load !== state.chatLoad || now.media_kind !== message.media_kind ||
-    String(now.photo_revision || '') !== revision || (now.text || '') !== text || now.noforwards !== verdict.state;
+    String(now.photo_revision || '') !== revision || (now.text || '') !== text ||
+    String(now.entities || '') !== entities || now.noforwards !== verdict.state;
   if (moved) {
     toast(t('Could not confirm the result. Check the chat before trying again.'), true);
     return;
@@ -23600,7 +23768,18 @@ async function exportWithPermission(message, action, row) {
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
   if (action === 'copy_text') {
-    navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    // The address lives in the entity, not the text, so the payload is built
+    // from both. A copy of a link message used to paste the label alone.
+    const stillCurrent = exportStillCurrent({
+      message, state: verdict.state, intent, scope, load, peer, revision, text, entities,
+    });
+    const wrote = await writeCopyPayload(copyPayload(message), stillCurrent);
+    // Only a copy that is still this copy's clipboard says anything, and only
+    // while it is still the newest one.
+    if (intent === exportIntent) {
+      if (wrote === 'failed') toast(t('Could not copy'), true);
+      else if (wrote !== 'stale') toast(t('Copied'));
+    }
     return;
   }
   if (action === 'copy_image') {

@@ -12,3 +12,9 @@
   transport must prove relay-only ICE, redacted signaling and refusal without
   a working relay, including on reconnect and screen sharing. Keep joining
   disabled until those checks pass. Group management can proceed separately.
+* **Live administrator data** — An isolated test channel, a verified administrator
+  and a second test user are needed to confirm permissions, actor names,
+  event ordering, filtering and refusal after admin removal. No personal session
+  was used. Keep deleted message bodies and invite URLs out of log responses.
+  Before adding previews, check protected-content rules, redaction and access
+  revocation with a private fixture. The current log returns summaries only.

@@ -57,6 +57,16 @@ function serve() {
       const peer = key === PERSON.key ? PERSON : CHANNEL;
       return json(res, { messages: [last(peer)], peers: { [peer.key]: peer }, read_outbox: 40, read_inbox: 40 });
     }
+    if (p === '/api/admin-log') {
+      const params = url.searchParams;
+      if (params.get('peer') !== CHANNEL.key || params.get('account_id') !== '5012345678' ||
+          params.get('filter') === 'calls') return json(res, {}, 403);
+      const first = { actor: '<b>Moderator</b>', kind: 'admin', date: NOW };
+      const next = { actor: '', kind: 'restriction', date: NOW - 5 };
+      if (params.get('before') === '9007199254741950') return json(res, { peer: CHANNEL.key, events: [next] });
+      if (params.get('filter') === 'messages') return json(res, { peer: CHANNEL.key, events: [] });
+      return json(res, { peer: CHANNEL.key, events: [first], before: '9007199254741950' });
+    }
     if (p === '/api/members') {
       const peer = url.searchParams.get('peer');
       if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
@@ -128,6 +138,13 @@ function serve() {
         window.__releaseMembers = null;
         window.fetch = (input, init) => {
           const url = typeof input === 'string' ? input : (input && input.url) || '';
+          if (url.includes('/api/admin-log?') && url.includes('filter=rights')) {
+            return new Promise(resolve => {
+              window.__releaseLog = () => resolve(new Response(JSON.stringify({
+                peer: 'channel:3', events: [{ actor: 'Stale', kind: 'admin', date: 1 }],
+              }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+            });
+          }
           if (url.includes('/api/members') && window.__holdMembers) {
             return new Promise((resolve) => {
               window.__releaseMembers = () => resolve(new Response(window.__membersPayload, { status: 200, headers: { 'Content-Type': 'application/json' } }));
@@ -199,6 +216,44 @@ function serve() {
         !admin.text.includes('unknown_flag') && !admin.text.includes(lang === 'ar' ? 'إضافة مشرفين' : 'Add admins'), admin.text);
       check(`the title is plain text and the promoter is named (${lang})`,
         admin.text.includes('<b>Moderator</b>') && !admin.markup && admin.text.includes('Team Lead'), admin.text);
+
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .admin-event');
+      const log = await page.$eval('#members', panel => ({
+        title: panel.querySelector('#admin-log-toggle').textContent.trim(),
+        text: panel.querySelector('.admin-event').innerText,
+        markup: !!panel.querySelector('.admin-event b'),
+        date: panel.querySelector('.admin-event time').dateTime,
+      }));
+      check(`admin log is localized and text only (${lang})`,
+        log.title === (lang === 'ar' ? 'سجل المشرفين' : 'Admin log') &&
+        log.text.includes(lang === 'ar' ? 'غيّر صلاحيات المشرف' : 'Changed administrator rights') &&
+        log.text.includes('<b>Moderator</b>') && !log.markup && log.date === new Date(NOW * 1000).toISOString(), log.text);
+      await page.click('#admin-log-older');
+      await page.waitForFunction(date => document.querySelector('.admin-event time')?.dateTime === date, { timeout: 5000 }, new Date((NOW - 5) * 1000).toISOString());
+      check(`the cursor retains all its digits and the last page ends (${lang})`,
+        await page.$eval('#admin-log-older', b => b.hidden));
+      await page.select('#admin-log-filter', 'rights');
+      await page.waitForFunction(() => !!window.__releaseLog);
+      await page.select('#admin-log-filter', 'messages');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'));
+      await page.evaluate(async () => {
+        window.__releaseLog();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      check(`a retired log filter cannot repaint the dialog (${lang})`,
+        !(await page.$eval('#members', panel => panel.textContent.includes('Stale'))));
+      check(`empty filter results clear the previous page (${lang})`,
+        await page.$eval('#members-status', s => s.textContent) === (lang === 'ar' ? 'لم يتم العثور على أحداث.' : 'No events found.') &&
+        !(await page.$('.admin-event')));
+      await page.select('#admin-log-filter', 'calls');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'));
+      check(`admin log refusal is distinct from empty (${lang})`,
+        (await page.$eval('#members-status', s => s.textContent)).includes(lang === 'ar' ? 'تعذّر تحميل سجل المشرفين' : 'Could not load the admin log'));
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .member-row');
+      check(`returning to the roster clears event controls (${lang})`,
+        await page.$eval('#admin-log-filter', el => el.hidden));
 
       // Closing and reopening reads again: the roster is never a cache.
       await page.click('#members-close');

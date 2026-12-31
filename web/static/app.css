@@ -4050,6 +4050,13 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #members-refresh[aria-disabled] { color: var(--text-2); cursor: progress; }
 #members-status { text-align: center; padding: 24px 16px; margin: 0; }
 #members-status:empty { display: none; }
+#admin-log-controls:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 18px 0; }
+#admin-log-controls button, #admin-log-filter, #admin-log-older { padding: 8px 10px; border-radius: 10px; background: var(--panel-2); color: var(--text); font: inherit; }
+#admin-log-controls button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+#admin-log-filter { max-inline-size: 100%; min-inline-size: 0; }
+#members-list li.admin-event { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+#members-list .admin-event time { color: var(--text-2); font-size: 12px; }
+#members-list .admin-event span { grid-column: 1 / -1; font-size: 14px; }
 #members-list { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; margin: 0; }
 #members-list li { display: flex; align-items: baseline; gap: 8px; padding-block: 11px; min-inline-size: 0; }
 #members-list li + li { border-block-start: 1px solid var(--line-soft); }

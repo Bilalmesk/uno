@@ -73,6 +73,15 @@ function serve() {
       if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
       return json(res, payload);
     }
+    if (p === '/api/invites/create' && req.method === 'POST') {
+      let data = '';
+      req.on('data', chunk => { data += chunk; });
+      req.on('end', () => {
+        state.invites.push(JSON.parse(data));
+        json(res, { peer: CHANNEL.key, link: 'https://t.me/+synthetic_fixture' });
+      });
+      return;
+    }
     if (p === '/api/join-requests/decide' && req.method === 'POST') {
       let raw = '';
       req.on('data', (chunk) => { raw += chunk; });
@@ -251,6 +260,24 @@ function serve() {
         rows.every((r) => r.buttons.includes(words.approve) && r.buttons.includes(words.decline)), JSON.stringify(rows.map((r) => r.buttons)));
       check(`nothing is decided before a button is pressed (${lang})`, state.decides.length === 0, JSON.stringify(state.decides));
 
+      state.invites = [];
+      await page.click('#invite-label');
+      await page.type('#invite-title', 'Visitors');
+      await page.select('#invite-hours', '168');
+      await page.click('#invite-approval');
+      check(`approval excludes a usage limit (${lang})`,
+        await page.$eval('#invite-uses', e => e.disabled && e.closest('div').hidden));
+      check(`editing the form creates no invite (${lang})`, state.invites.length === 0);
+      await page.click('#invite-form button');
+      await page.waitForSelector('#invite-url', {visible:true,timeout:5000});
+      const invite = state.invites[0];
+      check(`one explicit invite carries the account, peer and constraints (${lang})`, state.invites.length === 1 &&
+        invite.account_id === '5012345678' && invite.peer === CHANNEL.key && invite.uses === 0 &&
+        invite.approval === true && invite.hours === 168 && invite.title === 'Visitors');
+      check(`the new invite is available without sending it (${lang})`,
+        await page.$eval('#invite-url', el => el.readOnly && el.value === 'https://t.me/+synthetic_fixture'));
+      await page.click('#invite-label');
+
       // Approving sends the row's own handle, bound to the account and channel,
       // and the row goes because the list is re-read rather than patched.
       const listsBefore = state.lists;
@@ -307,6 +334,8 @@ function serve() {
       await openPanel();
       const saidNotAdmin = await page.waitForFunction((want) => document.querySelector('#join-requests-status')?.textContent.trim() === want,
         { timeout: 5000 }, words.notadmin).then(() => true).catch(() => false);
+      check(`a refusal hides the form and clears the old link (${lang})`,
+        await page.evaluate(() => document.querySelector('#invite-panel').hidden && !document.querySelector('#invite-url').value));
       const notAdmin = await page.evaluate(() => ({
         rows: document.querySelectorAll('#join-requests-list li').length,
         list: document.querySelector('#join-requests-list').hidden,

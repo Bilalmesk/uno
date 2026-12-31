@@ -896,10 +896,8 @@ func (m *Manager) keepStream(cacheID string, s *MediaStream, play string) *Media
 		m.streams = map[string]*MediaStream{}
 	}
 	if other := m.streams[cacheID]; other != nil {
-		if other.takePlay(play) {
-			return other
-		}
-		delete(m.streams, cacheID)
+		other.usePlay(play)
+		return other
 	}
 	// The caller's own fetch takes its play in the same critical section that
 	// records it. A play set before the record, or after it, leaves a window

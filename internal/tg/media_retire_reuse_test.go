@@ -88,8 +88,13 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 			reached <- s
 			<-resume
 		case "retire":
-			retiring <- s
-			<-letRetire
+			// Only the fetch under test is held. Any other retirement in this
+			// test - the fetch an open builds and closes when it loses, for one -
+			// has to go through, or the test deadlocks on its own scaffolding.
+			if s == old {
+				retiring <- s
+				<-letRetire
+			}
 		}
 	}
 	// A reopen that falls through starts its own fetch; this is what it fetches.
@@ -159,7 +164,7 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 }
 
 // The same window on the other path: an open that finds nothing running creates
-// a fetch, and the record of it is a second place where a fetch that has been
+// a fetch, and recording it is a second place where a fetch that has been
 // retired can still be in the manager. A play must not be attached to it.
 func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 	const size = 2 * streamPart
@@ -167,7 +172,15 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 	m.downloadMedia = func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
 		return downloader.NewDownloader().Download(&memoryFile{data: bytes.Repeat([]byte{0x51}, int(size))}, loc), nil
 	}
-	// The map starts empty, so the open below takes the insert path.
+	// The fetch that will be retired, built before any goroutine exists so the
+	// hook below can compare against it without a race. It is taken out of the
+	// manager first, so the open below finds nothing and takes the insert path,
+	// and put back while that open is held at the record.
+	dead := putStream(t, m, "user:1", 7, size, "play-A")
+	m.streamMu.Lock()
+	delete(m.streams, dead.cacheID)
+	m.streamMu.Unlock()
+
 	beforeKeep := make(chan struct{}, 1)
 	letKeep := make(chan struct{})
 	retiring := make(chan *MediaStream, 1)
@@ -178,8 +191,13 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 			beforeKeep <- struct{}{}
 			<-letKeep
 		case "retire":
-			retiring <- s
-			<-letRetire
+			// Only this fetch is held. The fetch the open built is closed too
+			// when it loses, and holding that one would deadlock the test on its
+			// own scaffolding rather than on the code.
+			if s == dead {
+				retiring <- s
+				<-letRetire
+			}
 		}
 	}
 
@@ -199,9 +217,12 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 		t.Fatal("the open never reached the record of its own fetch")
 	}
 
-	// A fetch for the same media is recorded and then retired: the flag is set
-	// first and the drop from the manager comes second, which is the gap.
-	dead := putStream(t, m, "user:1", 7, size, "play-A")
+	// Recorded now, so the open's own fetch is the loser, and then retired: the
+	// state is set first and the drop from the manager comes second, which is
+	// the gap.
+	m.streamMu.Lock()
+	m.streams[dead.cacheID] = dead
+	m.streamMu.Unlock()
 	closed := make(chan struct{})
 	go func() { dead.Close(); close(closed) }()
 	select {

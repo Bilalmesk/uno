@@ -1324,6 +1324,11 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
    bubbles only. Inline and block code keep --mono whatever the bubble face is. */
 .bubble { font-size: var(--message-size, 15px); line-height: calc(var(--message-size, 15px) + 6px); }
 [data-message-font="mono"] .bubble { font-family: var(--mono); }
+[data-message-font="custom"] .bubble { font-family: var(--message-family, var(--font)), sans-serif; font-size-adjust: 0.5; }
+[data-message-font="custom"] .bubble :is(code, pre) { font-size-adjust: none; }
+#message-family { width: 12em; max-inline-size: 100%; min-inline-size: 0; }
+[data-large-emoji] .bubble .body[data-emoji-count] { font-size: 2em; line-height: 1.25; font-size-adjust: none; }
+[data-large-emoji] .bubble .body[data-emoji-count="1"] { font-size: 3em; }
 #message-size { min-inline-size: 120px; accent-color: var(--accent); }
 [data-wide-messages] .msg { max-inline-size: min(820px, 90%); }
 [data-wide-messages] .msg .bubble { max-inline-size: 720px; min-inline-size: 0; }
@@ -3955,6 +3960,7 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .peer-profile-rows dt { color: var(--profile-secondary); font-size: 12px; font-weight: 600; }
 .peer-profile-rows dd { margin: .2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .peer-profile-rows dd[dir="auto"] { unicode-bidi: plaintext; }
+.peer-profile-rows .copy-id { float: inline-end; min-height: 28px; }
 .peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
 .peer-profile-status:empty { display: none; }
 .peer-profile-rows[hidden] { display: none; }

@@ -1,0 +1,32 @@
+name: Client interaction checks
+on:
+  push:
+    branches: [fix/chat-batch-actions]
+    paths: ['web/static/**', 'test/ui/**', '.github/workflows/client-check.yml']
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Run focused controls against synthetic data
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          python3 test/ui/stub.py 8909 app &
+          server=$!
+          trap 'kill "$server"' EXIT
+          failed=0
+          for name in message-menu-actions settings-search message-font color-themes peer-id chat-row-swipe silent-send; do
+            echo "Checking $name"
+            node "test/ui/$name.js" 'http://127.0.0.1:8909/#peer=user:1' || failed=1
+          done
+          exit "$failed"

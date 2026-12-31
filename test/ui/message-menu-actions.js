@@ -60,6 +60,13 @@ const puppeteer = require('puppeteer-core');
     const base = { peer_key: 'user:1', msg_id: 9001, sender_key: 'user:1', ts: 1700000000, out: false, text: 'plain text', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
 
     await menuActions(null, base);
+    await page.evaluate(() => {
+      window.gestures = [];
+      for (const name of ['mousedown', 'dblclick']) document.addEventListener(name, e => {
+        window.gestures.push([name, e.detail, e.target.className, e.target.closest('.msg')?.dataset.id,
+          document.querySelector('#message-double-click').value, window.getSelection().isCollapsed, e.defaultPrevented]);
+      });
+    });
     const edge = async () => {
       const box = await page.$eval('.msg[data-id="9001"] .bubble', el => {
         el.scrollIntoView({ block: 'center' });
@@ -75,7 +82,7 @@ const puppeteer = require('puppeteer-core');
     assert.equal(await page.$eval('#reply-bar', el => el.hidden), true, 'text keeps word selection');
     await page.evaluate(() => window.getSelection().removeAllRanges());
     await edge();
-    assert.equal(await page.evaluate(() => state.replyTo), 9001);
+    assert.equal(await page.evaluate(() => state.replyTo), 9001, JSON.stringify(await page.evaluate(() => window.gestures)));
     await page.click('#reply-cancel');
     await page.select('#message-double-click', 'react');
     const reactions = posts.filter(path => path.includes('react')).length;

@@ -90,12 +90,11 @@ const puppeteer = require('puppeteer-core');
     await page.select('#message-double-click', 'off');
     await page.evaluate(() => document.querySelector('#react-picker')?.remove());
 
-    const visibility = async (action, value) => {
-      await page.select('#menu-command', action);
-      await page.select('#menu-mode', value);
-    };
-    await visibility('details', 'more');
-    await visibility('react', 'hide');
+    await page.$eval('#menu-preferences', el => el.open = true);
+    await page.waitForSelector('#menu-pref-details');
+    const visibility = (action, value) => page.select('#menu-pref-' + action, value);
+    await visibility('details', 'extended');
+    await visibility('react', 'hidden');
     await menuActions(null, base, true);
     const entry = action => '#message-menu [data-message-menu-action="' + action + '"]';
     assert.equal(await page.$(entry('details')), null);

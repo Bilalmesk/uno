@@ -73,36 +73,39 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   check('reactions are visible by default', await visible());
   await page.click('#btn-settings');
   await page.click('#settings-tab-appearance');
-  await page.click('label[for="hide-reactions-channel"]');
+  await page.click('label[for="hide-channel-reactions"]');
   check('hiding channel reactions leaves the private chat alone', await visible());
   const kinds = await page.evaluate(() => {
-    const original = peerOf(state.active);
     const values = [];
+    const fixture = document.createElement('div');
+    document.body.append(fixture);
     try {
       for (const peer of [
         { key: 'channel:91', kind: 'channel', group: false },
         { key: 'channel:92', kind: 'channel', group: true },
         { key: 'chat:93', kind: 'chat' },
       ]) {
-        renderChatHead({ ...peer, title: 'Fixture' });
-        values.push(getComputedStyle(document.querySelector('#messages .reactions')).display !== 'none');
+        const saved = state.peers;
+        try {
+          state.peers = { ...saved, [peer.key]: peer };
+          fixture.innerHTML = reactionsHTML({ peer_key: peer.key, reactions: '[{"emoji":"ok","count":1}]' });
+          values.push(getComputedStyle(fixture.firstElementChild).display !== 'none');
+        } finally { state.peers = saved; }
       }
-    } finally {
-      renderChatHead(original);
-    }
+    } finally { fixture.remove(); }
     return values;
   });
   check('only broadcasts are hidden, including neither kind of group', kinds.join() === 'false,true,true', JSON.stringify(kinds));
-  await page.click('#hide-reactions-group');
-  await page.click('#hide-reactions-user');
+  await page.click('#hide-group-reactions');
+  await page.click('#hide-user-reactions');
   check('private reactions disappear immediately', !await visible());
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForSelector('#messages .reactions');
   check('all three choices survive reload', !await visible() &&
-    await page.$$eval('input[id^="hide-reactions-"]', inputs => inputs.length === 3 && inputs.every(el => el.checked)));
+    await page.$$eval('input[id^="hide-"][id$="-reactions"]', inputs => inputs.length === 3 && inputs.every(el => el.checked)));
   await page.click('#btn-settings');
   await page.click('#settings-tab-appearance');
-  await page.click('#hide-reactions-user');
+  await page.click('#hide-user-reactions');
   await page.click('#settings-close');
   check('restoring visibility keeps the locked reaction and sends nothing',
     await visible() && (await pill('nice. and the history?')).locked && !posts.length);

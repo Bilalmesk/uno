@@ -126,12 +126,8 @@ func (s *MediaStream) Path() string { return s.path }
 // Mime is what the file is.
 func (s *MediaStream) Mime() string { return s.mime }
 
-// usePlay registers the first player on a newly constructed stream.
-func (s *MediaStream) usePlay(play string) {
-	s.takePlay(play)
-}
-
-// takePlay joins a live stream. Duplicate registrations count once.
+// takePlay joins a live fetch. Joining and releasing the final play must
+// serialize under the same lock so a reopened player never gets a dead file.
 func (s *MediaStream) takePlay(play string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -750,8 +746,8 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 		if m.testHookStream != nil {
 			m.testHookStream("reuse", live)
 		}
-		// A second play of the same media joins the current fetch and gets
-		// its own lifetime. The lookup above is only a hint:
+		// A second play of the same media shares the running fetch.
+		// The lookup above is only a hint because
 		// the fetch it found can be retired before it is used, so the reuse
 		// re-checks it under the lock that retires, and a fetch that is gone
 		// falls through to a new one rather than being handed back retired.
@@ -873,7 +869,7 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	return s, nil
 }
 
-// reuseStream registers another player on a live fetch.
+// reuseStream attaches a player to the live fetch for one media.
 // The lookup, the liveness check and the play all happen under the lock
 // that retires a fetch, so a reopen cannot resume with a stream that was
 // retired between being found and being used - the window a check-then-act
@@ -917,7 +913,7 @@ func (m *Manager) keepStream(cacheID string, s *MediaStream, play string) *Media
 	// records it. A play set before the record, or after it, leaves a window
 	// where the fetch is running with no play to name it and the close for that
 	// play cannot stop it.
-	s.usePlay(play)
+	s.takePlay(play)
 	m.streams[cacheID] = s
 	return nil
 }
@@ -946,16 +942,13 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 	}
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if s := m.streamFor(cacheID); s != nil {
-		// A close that arrives after the same video was reopened is a player
-		// that has already gone: pauseFor checks the play and closes the fetch
-		// under one lock, so a play that joins in between cannot be stopped by
-		// the close meant for the one before it.
+		// Only the final player to close stops the shared fetch.
 		state, ok := s.pauseFor(play)
 		if !ok {
 			return state.present, false
 		}
 		if state.present > 0 && state.present < state.size && !state.mod.IsZero() {
-			m.rememberPaused(cacheID, state, time.Now())
+			m.rememberPaused(cacheID, state)
 		}
 		return state.present, true
 	}
@@ -974,7 +967,11 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 	return state.present, true
 }
 
-func (m *Manager) rememberPaused(cacheID string, state pausedMedia, now time.Time) {
+func (m *Manager) rememberPaused(cacheID string, state pausedMedia) {
+	m.rememberPausedAt(cacheID, state, time.Now())
+}
+
+func (m *Manager) rememberPausedAt(cacheID string, state pausedMedia, now time.Time) {
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
 	if m.paused == nil {

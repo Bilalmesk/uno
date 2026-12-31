@@ -513,7 +513,7 @@ const puppeteer = require('puppeteer-core');
     const peerLabel = await page.$eval('label[for="show-peer-id"] strong', el => el.textContent);
     const peerBefore = await page.$eval('#show-peer-id', el => el.checked);
     const plainPeerLabel = 'إظهار معرف المحادثة في الملف الشخصي';
-    for (const query of [plainPeerLabel, 'إِظهار مُعرِّف المحادثة في الملف الشخصي']) {
+    for (const query of [plainPeerLabel, 'إظـهٰار معرف المحادثة في الملف الشخصي', 'إِظهار مُعرِّف المحادثة في الملف الشخصي']) {
       await search(query);
       const items = await results();
       assert.deepEqual(items.map(item => item.id), ['show-peer-id'], 'Arabic query: ' + query);
@@ -521,6 +521,9 @@ const puppeteer = require('puppeteer-core');
       await page.keyboard.press('Enter');
       assert.equal(await focusedTab(), 'show-peer-id');
       assert.equal(await page.$eval('#show-peer-id', el => el.checked), peerBefore);
+    }
+    for (const letter of ['آ', 'أ', 'إ']) {
+      assert.equal(await page.evaluate(c => settingsSearchText(c), letter), letter);
     }
     await search('إظهار محرك المحادثة في الملف الشخصي');
     assert.deepEqual(await results(), [], 'different Arabic letters are not equivalent');

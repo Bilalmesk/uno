@@ -55,6 +55,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     window.__refuseWrite = false;
     const clip = navigator.clipboard || {};
     window.__refuseText = false;
+    // A file written by the app is an anchor with a download attribute, clicked
+    // programmatically. Counting those is the only way to tell "no file" from
+    // "a file nobody looked for".
+    window.__downloads = 0;
+    const realAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute('download')) { window.__downloads += 1; return; }
+      return realAnchorClick.call(this);
+    };
     window.__unhandled = [];
     window.addEventListener('unhandledrejection', (e) => {
       window.__unhandled.push(String((e && e.reason && e.reason.message) || (e && e.reason) || 'rejection'));
@@ -109,18 +118,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.hover(row(id));
     await sleep(120);
     const button = await page.$(`${row(id)} .msg-actions [data-act="menu"], ${row(id)} .msg-more`);
-    if (!button) return { opened: false, clicked: false };
+    if (!button) return { opened: false, clicked: false, actions: [] };
     await button.click();
     try {
       await page.waitForSelector('#message-menu:not([hidden])', { timeout: 5000 });
     } catch (err) {
-      return { opened: false, clicked: false };
+      return { opened: false, clicked: false, actions: [] };
     }
+    const actions = await page.evaluate(() => Array.from(
+      document.querySelectorAll('#message-menu [data-message-menu-action]')).map((b) => b.dataset.messageMenuAction));
     const item = await page.$(`#message-menu [data-message-menu-action="${action}"]`);
     if (item) { await item.click(); await sleep(700); }
     await page.keyboard.press('Escape');
     await sleep(150);
-    return { opened: true, clicked: Boolean(item) };
+    return { opened: true, clicked: Boolean(item), actions };
   }
 
   const writes = () => page.evaluate(() => window.__writes.map((w) => ({ ...w })));
@@ -378,6 +389,108 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('and it says the message changed rather than ending silently',
       editToasts.includes('Not copied. The message changed while Uno was checking it.'),
       JSON.stringify(editToasts));
+
+    // 12. The four cases the review named: a permission-negative, an explicit
+    //     Save that does write, a retired action whose Save writes nothing, and
+    //     an account switch during the ask. Each says which surface it used: the
+    //     message menu for the permission-negative and the explicit Save, the
+    //     refusal's own button for the retired Save, the selection bar for the
+    //     account switch.
+    const downloads = () => page.evaluate(() => window.__downloads);
+
+    // The app raises an identical sentence at most once in eight seconds, so the
+    // sentence this case is about starts from a clean memory rather than from
+    // whatever an earlier case happened to say.
+    await page.evaluate(() => {
+      try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+      const stack = document.getElementById('toasts');
+      if (stack) stack.replaceChildren();
+      window.__toastCalls = [];
+    });
+    await putAndShow({ ...rowFor(7111, 'a message the core says is protected'), noforwards: 'protected' });
+    const beforeProtected = (await writes()).length;
+    const protectedCalls = (await toastCalls()).length;
+    const protectedMenu = await useAction(7111, 'copy_text');
+    const protectedAfter = (await writes()).slice(beforeProtected);
+    // This surface is the message menu, and for a row the core has said is
+    // protected the app withholds the export entries entirely rather than
+    // offering one that refuses. So the permission-negative here is the absence
+    // of the entry, not a sentence: an earlier version of this case asserted a
+    // toast and passed for the wrong reason, because there was no entry to click
+    // and therefore nothing to say.
+    check('a protected row withholds Copy and Save from the message menu',
+      protectedMenu.opened === true && !protectedMenu.actions.includes('copy_text') &&
+        !protectedMenu.actions.includes('save_text'),
+      JSON.stringify(protectedMenu));
+    check('and nothing is copied from that row', protectedAfter.length === 0,
+      JSON.stringify(protectedAfter.map((w) => w.plain)));
+
+    await putAndShow(rowFor(7112, 'words saved on purpose'));
+    const downloadsBefore = await downloads();
+    const saveCalls = (await toastCalls()).length;
+    await useAction(7112, 'save_text');
+    const saveSaid = (await toastCalls()).slice(saveCalls);
+    check('Save in the message menu writes the words to a file',
+      (await downloads()) === downloadsBefore + 1, JSON.stringify({ before: downloadsBefore, after: await downloads() }));
+    check('and it says it saved them', saveSaid.includes('Saved'), JSON.stringify(saveSaid));
+
+    // A Save offered on a refusal, pressed after the row retired: the file must
+    // not appear. The press is the second dispatch, and the guard is asked then.
+    await putAndShow(rowFor(7113, 'words whose save arrives too late'));
+    await page.evaluate(() => {
+      const real = window.fetch.bind(window);
+      let release = null;
+      window.__releaseProt = () => { if (release) { const go = release; release = null; go(); } };
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/message-protection') && String((init && init.body) || '').includes('7113') && !window.__heldProt7113) {
+          window.__heldProt7113 = true;
+          return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+        }
+        return real(input, init);
+      };
+    });
+    const retiredDownloads = await downloads();
+    const saveRun = useAction(7113, 'save_text');
+    await sleep(300);
+    await page.evaluate(() => {
+      const at = state.messages.findIndex((m) => m.msg_id === 7113);
+      if (at >= 0) state.messages[at] = { ...state.messages[at], text: 'edited while the save was out', noforwards: 'allowed' };
+      if (window.__releaseProt) window.__releaseProt();
+    });
+    await saveRun;
+    await sleep(700);
+    check('a Save whose row changed while it was out writes no file',
+      (await downloads()) === retiredDownloads, JSON.stringify({ before: retiredDownloads, after: await downloads() }));
+
+    // An account switch during the ask retires the action the same way.
+    await putAndShow(rowFor(7114, 'words whose account changes underneath them'));
+    await page.evaluate(() => {
+      const real = window.fetch.bind(window);
+      let release = null;
+      window.__releaseAcct = () => { if (release) { const go = release; release = null; go(); } };
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/message-protection') && String((init && init.body) || '').includes('7114') && !window.__heldAcct7114) {
+          window.__heldAcct7114 = true;
+          return new Promise((resolve) => { release = () => resolve(real(input, init)); });
+        }
+        return real(input, init);
+      };
+    });
+    const acctWrites = (await writes()).length;
+    const acctRun = useAction(7114, 'copy_text');
+    await sleep(300);
+    await page.evaluate(() => {
+      accountView.changing = true;
+      if (window.__releaseAcct) window.__releaseAcct();
+    });
+    await acctRun;
+    await sleep(700);
+    const acctAfter = (await writes()).slice(acctWrites);
+    await page.evaluate(() => { accountView.changing = false; });
+    check('an account switch during the ask copies nothing',
+      acctAfter.length === 0, JSON.stringify(acctAfter.map((w) => w.plain)));
 
     // 11. The clipboard refuses, and the action has retired by the time it does.
     //     The file fallback is a second dispatch, so it must consult the same

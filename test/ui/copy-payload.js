@@ -308,11 +308,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     const callsBeforeRefusal = (await toastCalls()).length;
     await useAction(7109, 'copy_text');
-    const offered = await page.evaluate(() => ({
-      button: (document.querySelector('.toast-action') || {}).textContent || null,
-      stack: (document.getElementById('toasts') || {}).innerHTML || '',
-      dialogs: document.querySelectorAll('dialog[open]').length,
-    }));
+
     await sleep(700);
     const refusalCalls = (await toastCalls()).slice(callsBeforeRefusal);
     const unhandled = await page.evaluate(() => window.__unhandled.slice());
@@ -322,23 +318,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('a refused copy writes no file on its own',
       !refusalCalls.some((t) => /saved to your downloads/i.test(t)),
       JSON.stringify(refusalCalls));
-    // The button is read in the same breath as the words: a toast lives about
-    // five seconds, and a check that looks for it after the fact measures the
-    // clock rather than the app.
-    const offer = { said: refusalCalls, button: offered };
-    check('and the refusal offers Save rather than doing it',
-      refusalCalls.some((t) => /not copied/i.test(t)) && offer.button && offer.button.button === 'Save',
-      JSON.stringify(offer));
+    // The sentence, and only the sentence: the offer to save lives in its own
+    // change, and this one must not depend on a button being there. This surface
+    // is the message menu, so the sentence names it - a refusal that says only
+    // "not copied" leaves a person with a door in another room and no sign of it.
+    check('and the refusal says so and names where Save is',
+      refusalCalls.some((t) => /^not copied\. save it from the menu\.$/i.test(t.trim())),
+      JSON.stringify(refusalCalls));
     check('and it leaves no unhandled rejection behind', unhandled.length === 0, JSON.stringify(unhandled));
     check('and it does not claim the copy happened',
       !refusalCalls.some((t) => /^copied$/i.test(t.trim())), JSON.stringify(refusalCalls));
-    // Pressing the offer is what writes, and it says so when it has.
-    const pressCalls = (await toastCalls()).length;
-    await page.evaluate(() => { const b = document.querySelector('.toast-action'); if (b) b.click(); });
-    await sleep(700);
-    const afterPress = (await toastCalls()).slice(pressCalls);
-    check('and pressing Save writes the words and says it did',
-      afterPress.some((t) => /^saved$/i.test(t.trim())), JSON.stringify(afterPress));
     await page.evaluate(() => { window.__refuseWrite = false; window.__refuseText = false; });
 
     // 8. The same visible text with a different entity is a different message.

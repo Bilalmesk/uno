@@ -869,6 +869,7 @@ const AR = {
   'Not copied. The message changed while Uno was checking it.': 'لم يُنسخ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
   'Not saved. The message changed while Uno was checking it.': 'لم يُحفظ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
   'Not copied.': 'لم يُنسخ.',
+  'Not copied. Save it from the menu.': 'لم يُنسخ. احفظه من القائمة.',
   'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
@@ -1570,7 +1571,7 @@ document.addEventListener('pointerdown', (event) => {
   settleMessagesPaint();
 }, true);
 
-function toast(text, bad, action) {
+function toast(text, bad) {
   const key = (bad ? 'bad:' : 'ok:') + text;
   const now = Date.now();
   const last = toastSeen.get(key);
@@ -1578,25 +1579,7 @@ function toast(text, bad, action) {
   toastSeen.set(key, now);
   const el = document.createElement('div');
   el.className = 'toast' + (bad ? ' bad' : '');
-  if (action && action.label) {
-    // A notice that can be acted on says what happened and offers the one thing
-    // that is still possible. The line stays a sentence; the button is the
-    // offer, and pressing it is what makes anything happen.
-    const line = document.createElement('span');
-    line.textContent = text;
-    el.append(line);
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'toast-action';
-    button.textContent = action.label;
-    button.addEventListener('click', () => {
-      el.remove();
-      try { action.run(); } catch (_) { /* the offer is best effort */ }
-    });
-    el.append(button);
-  } else {
-    el.textContent = text;
-  }
+  el.textContent = text;
   $('#toasts').append(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 4200);
   setTimeout(() => el.remove(), 4700);
@@ -6509,7 +6492,7 @@ function bindMessageMenu() {
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);
-      if (link) void copyOrSave(link, 'message-link.txt');
+      if (link) void copyOrSave(link, 'message-link.txt', () => true, 'copy_text', 'menu');
     }
     if (action === 'translate') void translateMessage(message, target.row);
     if (action === 'shot') void openMessageShot([message]);
@@ -12389,28 +12372,25 @@ function saveText(text, name, stillCurrent = () => true) {
 // talking happens here: a copy announces itself, a refusal says so and offers
 // Save, and a retired action says nothing because a newer one owns the clipboard.
 // A caller gets a boolean for whatever it still has to do, and cannot be silent.
-async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_text') {
+// The refusal says what happened and where the door is, if the surface has one.
+// A message menu offers Save beside Copy; a selection bar does not, so it says
+// the plain line rather than pointing at a menu that is not there.
+const copyRefusedLine = (where) => t(where === 'menu'
+  ? 'Not copied. Save it from the menu.'
+  : 'Not copied.');
+
+async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_text', where = '') {
   if (await copyText(text, stillCurrent)) {
     toast(t('Copied'));
     return true;
   }
   if (!stillCurrent()) return false;
-  offerSave(text, name, stillCurrent, action);
+  // The refusal is a sentence, not an action. Saving the words is the menu's own
+  // entry, so the sentence says so when the surface has a menu.
+  toast(copyRefusedLine(where), true);
   return false;
 }
 
-// offerSave is the refusal's own offer: the words did not reach the clipboard,
-// and the one thing still possible is a file the person asks for. The same
-// ownership the copy needed is checked again when the offer is taken.
-function offerSave(text, name, stillCurrent, action = 'copy_text') {
-  toast(t('Not copied.'), true, {
-    label: t('Save'),
-    run: () => {
-      if (!stillCurrent()) return;
-      if (saveText(text, name, stillCurrent)) toast(t('Saved'));
-    },
-  });
-}
 
 function copyPayload(m) {
   return { plain: copyPlainText(m), html: copyHTMLText(m) };
@@ -24166,7 +24146,7 @@ async function surfaceMenuAction(action) {
       }
     }
     await copyOrSave(text, 'uno-copy.txt',
-      () => intent === exportIntent && surfaceMenuCurrent(target));
+      () => intent === exportIntent && surfaceMenuCurrent(target), 'copy_text', 'menu');
     return;
   }
   if (action === 'open') {
@@ -24390,8 +24370,8 @@ async function exportWithPermission(message, action, row) {
     if (intent === exportIntent) {
       if (wrote === 'failed') {
         // Both clipboard routes were refused. Nothing is written behind the
-        // person's back; the refusal offers Save, and a press is what writes.
-        offerSave(payload.plain || '', 'uno-copy.txt', stillCurrent, action);
+        // person's back, and the sentence says where Save is.
+        toast(copyRefusedLine('menu'), true);
       } else if (wrote !== 'stale') toast(t('Copied'));
     }
     return;
@@ -24402,7 +24382,7 @@ async function exportWithPermission(message, action, row) {
     // Only the newest copy says anything: a stale one has already given up.
     if (intent === exportIntent) {
       if (copied === 'copied') toast(t('Copied'));
-      else if (copied === 'refused') offerSaveImage(message, imageGuard);
+      else if (copied === 'refused') toast(copyRefusedLine('menu'), true);
     }
     return;
   }
@@ -24488,18 +24468,6 @@ async function copyMessageImage(message, current) {
   }
 }
 
-// offerSaveImage is the refusal's own offer for a picture: the clipboard would
-// not take it, and a file is written only if the person presses Save. The same
-// ownership the copy needed is asked again when the offer is taken.
-function offerSaveImage(message, stillCurrent) {
-  toast(t('Not copied.'), true, {
-    label: t('Save'),
-    run: () => {
-      if (!stillCurrent()) return;
-      void saveMessageImage(message, stillCurrent).then((how) => { if (how === 'saved') toast(t('Saved')); });
-    },
-  });
-}
 
 // saveMessageImage writes the message's own picture to a file, the same bytes
 // Copy image puts on the clipboard. It used to write the row's preview, which

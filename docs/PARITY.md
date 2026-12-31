@@ -8,6 +8,22 @@ behavior has been exercised, `part` means only some of it is available, and
 The rows below describe this checkout and may include unreleased changes. These checks use synthetic conversations and a stub Telegram
 client, not a live account.
 
+## Manual evidence across eleven clients
+
+Use the [file ledger](AUDIT_PROGRESS.md) for pins and read coverage. The
+clients named here are those inspected so far. Omission means unknown.
+Rows below the manual table retain the earlier Desktop comparison and its
+`part` shorthand for partial until individually checked.
+
+| Feature | Client and pinned source lines | Uno status | Test or remaining check |
+| --- | --- | --- | --- |
+| TURN admission and relay-only ICE for outgoing calls | Web A `src/lib/calls/p2p/peerConnectionHost.ts:36-52,180-187` accepts policy from its caller. Always requiring a relay is an Uno rule. | partial | `internal/remote/calls/relay.go`, `connection.go:181-195`. Run `go test ./internal/remote/calls` for malformed addresses, mixed offers, refusal, signaling redaction, loopback media and relay loss. Live service unverified. |
+| ICE restart and bounded candidate queues | Web A `src/lib/calls/p2p/peerConnectionHost.ts:102-143` | partial | Source inspection of `internal/remote/calls/connection.go:409-437` shows queued candidates before remote setup. Test bounds and stale generations. |
+| QR token display, instructions and return to phone | Desktop `Telegram/SourceFiles/intro/intro_qr.cpp:238-254,285-287,323-373,493-496`, Web A `src/components/auth/AuthQrCode.tsx:74-108,148-180` | missing | Check local rendering and clearing on back, disconnect and expiry. |
+| Refresh, migration and two-step challenge | Desktop `Telegram/SourceFiles/intro/intro_qr.cpp:260-283,449-543,556-568` | missing | Exercise update during export, expiry, DC change, password and cancellation with a fake service. |
+| Passkey entry from QR screen | Desktop `Telegram/SourceFiles/intro/intro_qr.cpp:375-447`, Web A `src/components/auth/AuthQrCode.tsx:181-185` | missing | Check platform support before showing. |
+| Suggested language on QR screen | Web A `src/components/auth/AuthQrCode.tsx:114-124,186-190` | missing | Verify suggested language and fallback with synthetic preferences. |
+
 ## 1. Account and sign-in
 
 | Feature | Status | Notes |

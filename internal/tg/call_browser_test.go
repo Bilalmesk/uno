@@ -311,6 +311,12 @@ func TestCallBrowserExitClassification(t *testing.T) {
 		{"the outer budget expiring is this test's deadline", nil, context.DeadlineExceeded, "", callBrowserExitBudget},
 		{"a cancelled parent is the package stopping us", context.Canceled, context.Canceled, "", callBrowserExitParent},
 		{"a parent deadline is the package's own bound", context.DeadlineExceeded, context.Canceled, "", callBrowserExitParent},
+		// Both non-nil is the row where the order of the two reads decides the
+		// answer. A DeadlineExceeded on this context can only come from this
+		// test's own timer - a parent cancellation arrives here as Canceled - so
+		// our own budget is named even when the package is stopping too, and the
+		// bound that gets widened is the one that actually fired.
+		{"our budget and the package both stopping is still our budget", context.Canceled, context.DeadlineExceeded, "", callBrowserExitBudget},
 		{"Chrome leaving with the budget open is a browser fault", nil, context.Canceled, "", callBrowserExitChrome},
 		{"Chrome leaving with everything open is a browser fault", nil, nil, "", callBrowserExitChrome},
 	} {

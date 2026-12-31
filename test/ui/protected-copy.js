@@ -162,6 +162,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     downloads: window.__downloads, toasts: window.__toasts, sizes: await Promise.all(window.__imageSizes),
     saved: await Promise.all(window.__savedSizes) }));
 
+  // Choose an action in the same frame that opens the menu. Its scheduled
+  // initial focus must not move the user back to the first item.
+  const keptFocus = await page.evaluate(async selector => {
+    const el = document.querySelector(selector);
+    if (!showMessageMenu(el, null, el.querySelector('[data-act="menu"]'), true)) return false;
+    const menu = document.querySelector('#message-menu');
+    const last = menu.lastElementChild;
+    last.focus({ preventScroll: true });
+    await new Promise(requestAnimationFrame);
+    const kept = last !== menu.firstElementChild && document.activeElement === last;
+    closeMessageMenu(false);
+    return kept;
+  }, row(501));
+  check('early menu navigation keeps the chosen action focused', keptFocus);
+
   // An ordinary message: the copy happens.
   await useAction(501, 'copy_text');
   let seen = await spies();

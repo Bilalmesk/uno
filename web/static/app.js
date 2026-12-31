@@ -6222,7 +6222,11 @@ function showMessageMenu(row, point, trigger = null, keyboard = false, extended 
   positionMessageMenu(menu, row, point, trigger);
   const target = messageMenuTarget;
   requestAnimationFrame(() => {
-    if (messageMenuTarget === target) menu.firstElementChild?.focus({ preventScroll: true });
+    // A key or assistive technology may have focused a different action
+    // before this frame. Keep that choice when Enter arrives.
+    if (messageMenuTarget === target && !menu.contains(document.activeElement)) {
+      menu.firstElementChild?.focus({ preventScroll: true });
+    }
   });
   return true;
 }

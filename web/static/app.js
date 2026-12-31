@@ -1008,6 +1008,12 @@ Object.assign(AR, {
 // fails it, which is how these were found rather than by noticing one at a time.
 Object.assign(AR, {
   'Archive all chats': 'أرشفة كل المحادثات', 'Unarchive all': 'إخراج الكل من الأرشيف',
+  'Select chats': 'تحديد المحادثات',
+  'Archive selected chats': 'أرشفة المحادثات المحددة',
+  'Unarchive selected chats': 'إخراج المحادثات المحددة من الأرشيف',
+  'Chats to update: {n}': 'المحادثات التي ستُحدّث: {n}',
+  'Chats updated: {done} of {total}.': 'المحادثات التي تم تحديثها: {done} من {total}.',
+  'The selection changed. Check the chat list and try again.': 'تغيّر التحديد. راجع قائمة المحادثات وحاول مجددًا.',
   'Archive 1 chat?': 'هل تريد أرشفة محادثة واحدة؟', 'Unarchive 1 chat?': 'هل تريد إخراج محادثة واحدة من الأرشيف؟',
   'Archive all {n} chats?': 'هل تريد أرشفة كل المحادثات ({n})؟',
   'Unarchive all {n} chats?': 'هل تريد إخراج كل المحادثات من الأرشيف ({n})؟',
@@ -2389,6 +2395,7 @@ function renderLogin(status) {
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
   if (status?.state !== 'ready') {
+    endChatBatch();
     retireActionConfirm();
     retireChosenTopics();
     retireBotCommands();
@@ -4090,6 +4097,7 @@ function previewOf(d, context = {}) {
    marked through the same call one chat has always used, and the whole action
    stops at the first failure rather than half-marking the list. */
 async function markAllReadInTab() {
+  if (chatBatch) return;
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
   const targets = state.dialogs.filter((d) => matchesFolder(d, folder, now) &&
@@ -4146,7 +4154,7 @@ async function archiveAllInView() {
   // A second press while the run is out would start a second loop over the same
   // chats, and the two would post each other's peers and report each other's
   // counts. One run at a time, whatever the pointer does.
-  if (archiveAllRunning) return;
+  if (archiveAllRunning || chatBatch) return;
   const inArchive = state.folder === 'archive';
   const action = inArchive ? 'unarchive' : 'archive';
   const scope = chatMenuScope();
@@ -4318,6 +4326,7 @@ function renderDialogs() {
     bulk.setAttribute('aria-label', t(label));
   }
   if (!rows.length) {
+    endChatBatch();
     listAvatars.disconnect();
     closeChatRowMenu();
     const label = folder ? 'No chats match this folder.'
@@ -4434,6 +4443,7 @@ function renderDialogs() {
   const snapshot = { account, scope, folder: state.folder, day, byKey,
     selected: previous?.selected, tab: previous?.tab };
   renderedDialogs.set(list.firstElementChild, snapshot);
+  if (chatBatch) paintChatBatch(snapshot);
   // The first time real rows are on screen, record when that happened. This is
   // the number the start-up assertion reads: it is measured in the page, where
   // the person's wait actually is, and not from the outside where the window
@@ -4502,14 +4512,172 @@ function foldForTypeAhead(text) {
   return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
+// Keep a selection separate from the open conversation. Row nodes can be
+// replaced or reordered on every snapshot, so only peer keys survive a paint.
+let chatBatch = null;
+function endChatBatch(restore = false) {
+  if (!chatBatch) return;
+  chatBatch = null;
+  const list = $('#chatlist');
+  list.classList.remove('picking');
+  for (const node of $$('.row[aria-pressed]', list)) node.removeAttribute('aria-pressed');
+  $('#chat-batch').hidden = true;
+  if (restore) list.querySelector('.row[tabindex="0"]')?.focus({ preventScroll: true });
+}
+
+function pickChat(key, range = false) {
+  const snapshot = renderedDialogs.get($('#chatlist').firstElementChild);
+  const item = snapshot?.byKey.get(key);
+  if (!item || item.virtual || archiveAllRunning || chatBatch?.busy ||
+      !snapshot.scope || !dialogActionCurrent(snapshot.scope) ||
+      snapshot.account !== signedInAccount() || snapshot.folder !== state.folder) return;
+  if (chatBatch && !chatBatch.current()) return endChatBatch();
+  if (!chatBatch) {
+    hideChatHover();
+    const owner = dialogOwnerGuard(), folder = state.folder;
+    chatBatch = { keys: new Set(), anchor: null, owner, current: () => owner() && state.folder === folder };
+  }
+  const batch = chatBatch;
+  if (range && batch.anchor && batch.anchor !== key && snapshot.byKey.has(batch.anchor)) {
+    const order = [...snapshot.byKey.keys()];
+    const a = order.indexOf(batch.anchor), b = order.indexOf(key);
+    for (const peer of order.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+      if (!snapshot.byKey.get(peer).virtual) batch.keys.add(peer);
+    }
+  } else if (batch.keys.delete(key)) {
+    batch.anchor = null;
+  } else {
+    batch.keys.add(key);
+    batch.anchor = key;
+  }
+  paintChatBatch(snapshot);
+}
+
+const batchLabels = {
+  archive: 'Archive selected chats', unarchive: 'Unarchive selected chats',
+  mute: 'Mute notifications', unmute: 'Unmute notifications',
+  mark_read: 'Mark as read', mark_unread: 'Mark as unread',
+};
+function paintChatBatch(snapshot) {
+  const batch = chatBatch;
+  if (!batch.current()) return endChatBatch();
+  const selected = [];
+  for (const key of batch.keys) {
+    const item = snapshot.byKey.get(key);
+    if (item && !item.virtual) selected.push(item);
+    else batch.keys.delete(key);
+  }
+  if (!selected.length) return endChatBatch();
+  if (!batch.keys.has(batch.anchor)) batch.anchor = null;
+  $('#chatlist').classList.add('picking');
+  for (const [key, item] of snapshot.byKey) {
+    if (!item.virtual) item.node.setAttribute('aria-pressed', String(batch.keys.has(key)));
+  }
+  $('#chat-batch').hidden = false;
+  $('#chat-batch-count').textContent = t('{count} selected')
+    .replace('{count}', new Intl.NumberFormat(dateLocale()).format(selected.length));
+  const show = (slot, action) => {
+    const button = $('#chat-batch-' + slot);
+    button.disabled = !!batch.busy;
+    button.dataset.batchAction = action;
+    button.title = t(batchLabels[action]);
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + chatMenuIcons[action] + '</svg>';
+  };
+  show('read', selected.some(item => item.unread || item.unread_mark) ? 'mark_read' : 'mark_unread');
+  show('mute', selected.some(item => !item.isMuted) ? 'mute' : 'unmute');
+  show('archive', selected.some(item => item.archived) ? 'unarchive' : 'archive');
+}
+
+async function applyChatBatch(action) {
+  const batch = chatBatch;
+  if (!batch || batch.busy || !batch.current() || !Object.hasOwn(batchLabels, action)) return;
+  const current = () => chatBatch === batch && batch.current();
+  const plan = () => {
+    const byKey = new Map(state.dialogs.map(row => [row.peer.key, row]));
+    return [...batch.keys].filter(key => {
+      const row = byKey.get(key);
+      return row && !row.virtual && chatMenuActions(row).includes(action);
+    });
+  };
+  const peers = plan();
+  if (!peers.length) return toast(t('The selection changed. Check the chat list and try again.'), true);
+  batch.busy = true;
+  let done = 0, failure = '';
+  try {
+    const question = t('Chats to update: {n}').replace('{n}', new Intl.NumberFormat(dateLocale()).format(peers.length));
+    if (!await confirmAction(batchLabels[action], question, action) || !current()) return;
+    // Never expand the plan after consent, even if a sync changed a mute or
+    // unread marker while the native dialog was open.
+    const live = plan();
+    if (live.length !== peers.length || peers.some((key, i) => key !== live[i])) {
+      toast(t('The selection changed. Check the chat list and try again.'), true);
+      return;
+    }
+    paintChatBatch(renderedDialogs.get($('#chatlist').firstElementChild));
+    for (const peer of peers) {
+      if (!current()) break;
+      const row = state.dialogs.find(d => d.peer.key === peer);
+      if (!batch.keys.has(peer) || !row || !chatMenuActions(row).includes(action)) {
+        failure = t('The selection changed. Check the chat list and try again.');
+        break;
+      }
+      const key = chatMenuScope() + '|' + peer;
+      pendingChatMenuActions.add(key);
+      try {
+        const result = await api('/api/dialog/action', { method: 'POST', body: JSON.stringify({ peer, action }) });
+        if (result?.ok !== true) throw new Error('action not confirmed');
+        done++;
+      } catch (err) {
+        failure = dialogActionFailureCopy(action, err, false);
+        break;
+      } finally {
+        pendingChatMenuActions.delete(key);
+      }
+    }
+    if (current()) {
+      endChatBatch(true);
+      const summary = t('Chats updated: {done} of {total}.').replace('{done}', String(done)).replace('{total}', String(peers.length));
+      toast(failure ? summary + ' ' + failure : summary, !!failure);
+    }
+    // A cancelled run may already have sent a request. Reconcile that result
+    // even after leaving the folder, but never in a different account.
+    if (batch.owner()) {
+      try { await fetchDialogSnapshot(batch.owner); }
+      catch { if (batch.owner()) toast(t('Chat updated, but the list did not refresh.'), true); }
+    }
+  } finally {
+    batch.busy = false;
+    if (current()) paintChatBatch(renderedDialogs.get($('#chatlist').firstElementChild));
+    else if (chatBatch === batch) endChatBatch();
+  }
+}
+
 function bindChatList() {
   const list = $('#chatlist');
   const rowOf = (target) => target.closest('.row[data-peer]');
   const openRow = (row) => openPeer(row.dataset.peer, 0, null, { sourceRow: row });
+  $('#chat-batch-cancel').addEventListener('click', () => endChatBatch(true));
+  $('#chat-batch').addEventListener('click', event => {
+    const button = event.target.closest('[data-batch-action]');
+    if (button && event.isTrusted) void applyChatBatch(button.dataset.batchAction);
+  });
+  $('#chat-list-pane').addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing || !chatBatch || !$('#overlay').hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    endChatBatch(true);
+  });
   // Type-ahead keeps its own little state: the letters so far and when the last
   // one arrived. A pause starts a new search rather than extending the old one.
   const typeAhead = { text: '', at: 0 };
   list.addEventListener('click', (event) => {
+    const picked = rowOf(event.target);
+    if (picked && (chatBatch || event.ctrlKey || event.metaKey) && !event.target.closest('[data-row-archive]')) {
+      event.preventDefault();
+      pickChat(picked.dataset.peer, event.shiftKey);
+      return;
+    }
     // The archive button is a row action, not a way into the chat.
     const archive = event.target.closest('[data-row-archive]');
     if (archive) {
@@ -4527,7 +4695,7 @@ function bindChatList() {
   // Capture also receives enter/leave for every child. Only the row crossing
   // needs a card and the layout measurements to position it.
   list.addEventListener('pointerenter', (event) => {
-    if (event.pointerType !== 'touch' && event.target.matches('.row[data-peer]')) showChatHover(event.target);
+    if (!chatBatch && event.pointerType !== 'touch' && event.target.matches('.row[data-peer]')) showChatHover(event.target);
   }, true);
   list.addEventListener('pointerleave', (event) => {
     if (event.target.matches('.row[data-peer]')) hideChatHover();
@@ -4543,7 +4711,7 @@ function bindChatList() {
     row.classList.remove('swiping');
   };
   list.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' || event.button !== 0) return;
+    if (chatBatch || event.pointerType === 'mouse' || event.button !== 0) return;
     const row = rowOf(event.target);
     const archive = row?.querySelector('[data-row-archive="archive"]');
     // Eligibility belongs to the row at pointerdown, not to a dialog that may
@@ -4581,7 +4749,7 @@ function bindChatList() {
     const { row, peer, dx, moved, scope } = swipe;
     swipe = null;
     resetSwipeRow(row);
-    if (event.type === 'pointercancel' || !moved || dx > -swipeLimit) return;
+    if (chatBatch || event.type === 'pointercancel' || !moved || dx > -swipeLimit) return;
     // The gesture belongs to the row and the account it started on: a switch
     // mid-swipe must not archive a chat in the account now on screen.
     if (!scope || chatMenuScope() !== scope) return;
@@ -4600,6 +4768,14 @@ function bindChatList() {
   });
   list.addEventListener('keydown', (event) => {
     const row = rowOf(event.target);
+    if (row && !event.altKey && !event.isComposing && !event.target.closest('[data-row-archive]') &&
+        ((event.key === ' ' && (chatBatch || event.ctrlKey || event.metaKey)) ||
+         (event.key === 'Enter' && chatBatch))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) pickChat(row.dataset.peer, event.shiftKey);
+      return;
+    }
     if (!row || event.altKey || event.ctrlKey || event.metaKey) return;
     // Shift is a modifier for arrows and a capital letter for typing: a name
     // starting with "H" needs the same key as one starting with "h".
@@ -4665,12 +4841,14 @@ function bindChatList() {
 /* ---------- chat row context menu ---------- */
 
 const chatMenuLabels = {
+  select_chats: 'Select chats',
   open: 'Open chat', mark_read: 'Mark as read', mark_unread: 'Mark as unread',
   archive: 'Archive chat', unarchive: 'Unarchive chat', pin: 'Pin chat', unpin: 'Unpin chat',
   mute: 'Mute notifications', unmute: 'Unmute notifications', copy_username: 'Copy username',
   view_profile: 'View chat profile', clear_history: 'Clear history', delete: 'Delete chat', leave: 'Leave channel',
 };
 const chatMenuIcons = {
+  select_chats: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/>',
   open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
   mark_read: '<path d="m5 12 4 4 10-10"/>',
   mark_unread: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4 8 8 6 8-6"/>',
@@ -5036,6 +5214,7 @@ function chatMenuActions(dialog) {
   actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
   if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');
   actions.push(chatMenuMuted(dialog) ? 'unmute' : 'mute');
+  if (!archiveAllRunning) actions.push('select_chats');
   const saved = !isDeletedPeer(peerOf(peer)) && (peer === savedMessagesKey() ||
     state.status?.self?.id && peer === 'user:' + state.status.self.id);
   if (saved) return actions;
@@ -5050,6 +5229,10 @@ function chatMenuActions(dialog) {
 }
 
 function showChatRowMenu(row, point) {
+  if (chatBatch) {
+    $('#chat-batch-cancel').focus();
+    return true;
+  }
   const peer = row.dataset.peer;
   const scope = chatMenuScope();
   const dialog = state.dialogs.find(entry => entry.peer.key === peer);
@@ -5093,6 +5276,7 @@ async function runChatMenuAction(action) {
   const current = () => !!target && dialogActionCurrent(target.scope);
   closeChatRowMenu(true);
   if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
+  if (action === 'select_chats') return pickChat(target.peer);
   if (action === 'open') {
     openPeer(target.peer);
     return;
@@ -26744,6 +26928,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    endChatBatch();
     retireActionConfirm();
     translator?.retire?.(); retireMessageShot();
     hideCompactFolderTip();

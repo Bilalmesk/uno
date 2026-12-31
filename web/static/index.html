@@ -180,6 +180,15 @@
         aria-controls="chat-list-pane" aria-label="Resize chat list" aria-valuemin="240"
         aria-valuemax="544" aria-valuenow="320"></div>
       <header class="list-head">
+        <div id="chat-batch" hidden>
+          <button type="button" class="icon-btn" id="chat-batch-cancel" title="Cancel" aria-label="Cancel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+          <bdi role="status" id="chat-batch-count"></bdi>
+          <button type="button" class="icon-btn" id="chat-batch-read"></button>
+          <button type="button" class="icon-btn" id="chat-batch-mute"></button>
+          <button type="button" class="icon-btn" id="chat-batch-archive"></button>
+        </div>
         <div class="list-title">
           <!-- Reading the archive shows a way back; hidden the rest of the time. -->
           <button type="button" class="icon-btn archive-back" id="archive-back" title="Back to chats" aria-label="Back to chats" hidden>

@@ -693,6 +693,21 @@ a { color: var(--accent); }
 .list-head { padding: 18px 16px 10px; }
 .list-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .list-title h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+#chat-batch:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+#chat-batch:not([hidden]) + .list-title, #chatlist.picking .row-archive { display: none; }
+#chat-batch-count { flex: 1; min-inline-size: 5ch; font-weight: 600; font-size: 13px; }
+#chat-batch .icon-btn { inline-size: 32px; }
+#chat-batch .icon-btn:disabled { opacity: .5; cursor: wait; }
+#chatlist.picking .row[aria-pressed="true"] { background: var(--selection-bg); }
+#chatlist.picking .row[aria-pressed]::after {
+  content: ""; position: absolute; inset-inline-start: 40px; inset-block-end: 10px;
+  inline-size: 18px; block-size: 18px; border-radius: 50%; border: 2px solid var(--muted);
+  background: var(--bg-2); box-shadow: 0 0 0 2px var(--bg-2); pointer-events: none;
+}
+#chatlist.picking .row[aria-pressed="true"]::after {
+  content: "✓"; display: grid; place-items: center; font: bold 13px/1 system-ui;
+  background: var(--accent); border-color: var(--accent); color: var(--bg-2);
+}
 .list-title-tools { display: flex; align-items: center; gap: 8px; }
 .sync { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(62, 207, 142, .16); }
 /* New messages from the chats you are not reading. */

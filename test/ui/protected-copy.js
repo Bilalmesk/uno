@@ -108,6 +108,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Wait for the actual operation instead of assuming a PNG encode will
   // finish within 600ms. Deliberately held requests use a separate barrier.
+  // Installed after every navigation, not once: a reload replaces the document
+  // and takes the spy with it, and a case that then waits for an export that is
+  // never recorded fails for the reload rather than for the app.
   const installExportSpy = () => page.evaluate(() => {
     const original = exportWithPermission;
     const save = saveViewerImage;

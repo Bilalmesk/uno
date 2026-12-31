@@ -61,11 +61,8 @@ const puppeteer = require('puppeteer-core');
 
     await menuActions(null, base);
     await page.evaluate(() => {
-      window.gestures = [];
-      for (const name of ['mousedown', 'dblclick']) document.addEventListener(name, e => {
-        window.gestures.push([name, e.detail, e.target.className, e.target.closest('.msg')?.dataset.id,
-          document.querySelector('#message-double-click').value, window.getSelection().isCollapsed, e.defaultPrevented]);
-      });
+      window.doubleClicks = 0;
+      document.querySelector('#messages').addEventListener('dblclick', () => window.doubleClicks++);
     });
     const edge = async () => {
       const box = await page.$eval('.msg[data-id="9001"] .bubble', el => {
@@ -73,16 +70,17 @@ const puppeteer = require('puppeteer-core');
         const rect = el.getBoundingClientRect();
         return { x: rect.left + 5, y: rect.top + rect.height / 2 };
       });
-      await page.mouse.click(box.x, box.y, { clickCount: 2 });
+      await page.mouse.click(box.x, box.y, { count: 2 });
     };
     await edge();
+    assert.equal(await page.evaluate(() => window.doubleClicks), 1, 'the browser delivered a double click');
     assert.equal(await page.$eval('#reply-bar', el => el.hidden), true);
     await page.select('#message-double-click', 'reply');
-    await page.click('.msg[data-id="9001"] .body', { clickCount: 2 });
+    await page.click('.msg[data-id="9001"] .body', { count: 2 });
     assert.equal(await page.$eval('#reply-bar', el => el.hidden), true, 'text keeps word selection');
     await page.evaluate(() => window.getSelection().removeAllRanges());
     await edge();
-    assert.equal(await page.evaluate(() => state.replyTo), 9001, JSON.stringify(await page.evaluate(() => window.gestures)));
+    assert.equal(await page.evaluate(() => state.replyTo), 9001);
     await page.click('#reply-cancel');
     await page.select('#message-double-click', 'react');
     const reactions = posts.filter(path => path.includes('react')).length;

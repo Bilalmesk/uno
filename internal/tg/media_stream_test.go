@@ -729,39 +729,49 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	const size = 64 * streamPart
 	m := &Manager{}
 	var s *MediaStream
+	// Each ensure can launch its own fetch. Sleeping after a write does not
+	// hold the next part back, so advance the fake network one part at a time.
+	permit := make(chan struct{}, 1)
+	written := make(chan struct{}, 1)
 	fetch := func(ctx context.Context, begin, finish int64) error {
 		body := make([]byte, streamPart)
 		for off := begin; off < finish; off += streamPart {
-			if err := ctx.Err(); err != nil {
-				return err
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-permit:
 			}
 			n := min(int64(streamPart), size-off)
 			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
 				return err
 			}
-			time.Sleep(15 * time.Millisecond)
+			written <- struct{}{}
 		}
 		return nil
 	}
 	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
-	go s.run()
-	deadline := time.Now().Add(5 * time.Second)
-	for s.Present() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no bytes arrived, so there was nothing to stop")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.run()
+	}()
+	advance := func() {
+		t.Helper()
+		permit <- struct{}{}
+		select {
+		case <-written:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no bytes arrived while a player was open")
 		}
-		time.Sleep(2 * time.Millisecond)
 	}
-	// The same video is played again, which is what OpenStream does when it
-	// finds a fetch already running: the new play becomes the one a stop names.
+	advance()
 	s.usePlay("play-2")
 	if _, stopped := m.PauseStream("user:1", 7, "play-1"); stopped {
 		t.Fatal("a close for the play that had gone stopped the fetch of the play that had not")
 	}
 	// The fetch is still running: this is the assertion the token exists for.
-	time.Sleep(20 * time.Millisecond)
 	at := s.Present()
-	time.Sleep(60 * time.Millisecond)
+	advance()
 	if got := s.Present(); got <= at {
 		t.Fatalf("the fetch stopped at %d bytes after a close that named the older play", at)
 	}
@@ -769,11 +779,31 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	if _, stopped := m.PauseStream("user:1", 7, "play-2"); !stopped {
 		t.Fatal("the close for the play that was open did not stop the fetch")
 	}
-	time.Sleep(20 * time.Millisecond)
 	at = s.Present()
-	time.Sleep(60 * time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the last player did not release the fetch")
+	}
 	if got := s.Present(); got != at {
 		t.Fatalf("%d bytes were here when the open play closed and %d later", at, got)
+	}
+}
+
+func TestSharedStreamLimitsAbandonedPlayers(t *testing.T) {
+	s := newTestStream(t, 2*streamPart)
+	for i := 0; i < maxStreamPlays+1; i++ {
+		if !s.takePlay(fmt.Sprint(i)) {
+			t.Fatal("a live fetch should still serve a new player")
+		}
+	}
+	if len(s.plays) != maxStreamPlays || !s.untracked {
+		t.Fatal("the abandoned player limit did not hold")
+	}
+	for i := 0; i < maxStreamPlays; i++ {
+		if _, stopped := s.pauseFor(fmt.Sprint(i)); stopped {
+			t.Fatal("an untracked player still owns this fetch")
+		}
 	}
 }
 

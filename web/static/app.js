@@ -1020,6 +1020,7 @@ Object.assign(AR, {
   'Unarchive selected chats': 'إخراج المحادثات المحددة من الأرشيف',
   'Chats to update: {n}': 'المحادثات التي ستُحدّث: {n}',
   'Chats updated: {done} of {total}.': 'المحادثات التي تم تحديثها: {done} من {total}.',
+  'Stop after the current chat': 'توقّف بعد المحادثة الحالية',
   'The selection changed. Check the chat list and try again.': 'تغيّر التحديد. راجع قائمة المحادثات وحاول مجددًا.',
   'Archive 1 chat?': 'هل تريد أرشفة محادثة واحدة؟', 'Unarchive 1 chat?': 'هل تريد إخراج محادثة واحدة من الأرشيف؟',
   'Archive all {n} chats?': 'هل تريد أرشفة كل المحادثات ({n})؟',
@@ -4567,7 +4568,7 @@ const batchLabels = {
 };
 function paintChatBatch(snapshot) {
   const batch = chatBatch;
-  if (!batch.current()) return endChatBatch();
+  if (!snapshot || !batch.current()) return endChatBatch();
   const selected = [];
   for (const key of batch.keys) {
     const item = snapshot.byKey.get(key);
@@ -4578,20 +4579,29 @@ function paintChatBatch(snapshot) {
   if (!batch.keys.has(batch.anchor)) batch.anchor = null;
   $('#chatlist').classList.add('picking');
   for (const [key, item] of snapshot.byKey) {
-    if (!item.virtual) item.node.setAttribute('aria-pressed', String(batch.keys.has(key)));
+    const pressed = String(batch.keys.has(key));
+    if (!item.virtual && item.node.getAttribute('aria-pressed') !== pressed) item.node.setAttribute('aria-pressed', pressed);
   }
   $('#chat-batch').hidden = false;
-  $('#chat-batch-count').textContent = t('{count} selected')
+  const cancel = $('#chat-batch-cancel');
+  cancel.title = t(batch.progress ? 'Stop after the current chat' : 'Cancel');
+  cancel.setAttribute('aria-label', cancel.title);
+  const count = $('#chat-batch-count');
+  const label = batch.progress || t('{count} selected')
     .replace('{count}', new Intl.NumberFormat(dateLocale()).format(selected.length));
+  if (count.textContent !== label) count.textContent = label;
   const show = (slot, action) => {
     const button = $('#chat-batch-' + slot);
     button.disabled = !!batch.busy;
+    if (button.dataset.batchAction === action) return;
     button.dataset.batchAction = action;
     button.title = t(batchLabels[action]);
     button.setAttribute('aria-label', button.title);
     button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + chatMenuIcons[action] + '</svg>';
   };
-  show('read', selected.some(dialogUnread) ? 'mark_read' : 'mark_unread');
+  // The dialog action only updates the inbox cursor and manual unread flag.
+  // Mention counters have a separate lifecycle, even on a fully read chat.
+  show('read', selected.some(item => item.unread > 0 || item.unread_mark) ? 'mark_read' : 'mark_unread');
   show('mute', selected.some(item => !item.isMuted) ? 'mute' : 'unmute');
   show('archive', selected.some(item => item.archived) ? 'unarchive' : 'archive');
 }
@@ -4621,6 +4631,9 @@ async function applyChatBatch(action) {
       toast(t('The selection changed. Check the chat list and try again.'), true);
       return;
     }
+    const numbers = new Intl.NumberFormat(dateLocale());
+    const progress = () => numbers.format(done) + ' / ' + numbers.format(peers.length);
+    batch.progress = progress();
     paintChatBatch(renderedDialogs.get($('#chatlist').firstElementChild));
     for (const peer of peers) {
       if (!current()) break;
@@ -4635,6 +4648,7 @@ async function applyChatBatch(action) {
         const result = await api('/api/dialog/action', { method: 'POST', body: JSON.stringify({ peer, action }) });
         if (result?.ok !== true) throw new Error('action not confirmed');
         done++;
+        if (current()) $('#chat-batch-count').textContent = batch.progress = progress();
       } catch (err) {
         failure = dialogActionFailureCopy(action, err, false);
         break;
@@ -4644,14 +4658,14 @@ async function applyChatBatch(action) {
     }
     if (current()) {
       endChatBatch(true);
-      const summary = t('Chats updated: {done} of {total}.').replace('{done}', String(done)).replace('{total}', String(peers.length));
+      const summary = t('Chats updated: {done} of {total}.').replace('{done}', numbers.format(done)).replace('{total}', numbers.format(peers.length));
       toast(failure ? summary + ' ' + failure : summary, !!failure);
     }
     // A cancelled run may already have sent a request. Reconcile that result
     // even after leaving the folder, but never in a different account.
     if (batch.owner()) {
       try { await fetchDialogSnapshot(batch.owner); }
-      catch { if (batch.owner()) toast(t('Chat updated, but the list did not refresh.'), true); }
+      catch { if (done && batch.owner()) toast(t('Chat updated, but the list did not refresh.'), true); }
     }
   } finally {
     batch.busy = false;
@@ -4694,8 +4708,7 @@ function bindChatList() {
       void runArchive({ peer, scope: chatMenuScope() }, archive.dataset.rowArchive, archive);
       return;
     }
-    const row = rowOf(event.target);
-    if (row) openRow(row);
+    if (picked) openRow(picked);
   });
   // Pointer only: a keyboard user has the row's own name and preview already,
   // and a card that appears without a pointer would cover what they are reading.
@@ -5216,7 +5229,7 @@ function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
   if (pendingChatMenuActions.has(chatMenuScope() + '|' + peer)) return actions;
-  const unread = dialogUnread(dialog.dialog);
+  const unread = dialog.dialog.unread > 0 || dialog.dialog.unread_mark;
   actions.push(unread ? 'mark_read' : 'mark_unread');
   actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
   if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');

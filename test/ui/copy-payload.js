@@ -365,9 +365,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       !!w && w.html === '<blockquote>quoted line\nsecond line</blockquote>' && w.plain === 'quoted line\nsecond line',
       w ? JSON.stringify(w.html) : 'nothing was written');
 
+    // 9. The ask itself cannot be made. Nothing is written, and the click is not
+    //    silent: "not copied, and here is the only thing Uno knows" is the answer
+    //    a person can act on, while a click that does nothing is the failure.
+    await putAndShow(rowFor(7106, 'a line the permission ask will fail on'));
+    await page.evaluate(() => {
+      const real = window.fetch.bind(window);
+      window.__restoreProtection = () => { window.fetch = real; };
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/message-protection')) return Promise.reject(new Error('no bridge'));
+        return real(input, init);
+      };
+    });
+    const writesBeforeFail = (await writes()).length;
+    const callsBeforeFail = (await toastCalls()).length;
+    await useAction(7106, 'copy_text');
+    await sleep(500);
+    const writesAfterFail = (await writes()).slice(writesBeforeFail);
+    const callsAfterFail = (await toastCalls()).slice(callsBeforeFail);
+    check('a copy whose permission ask failed writes nothing',
+      writesAfterFail.length === 0, JSON.stringify(writesAfterFail));
+    check('and it says it could not check rather than doing nothing at all',
+      callsAfterFail.includes('Not copied. Uno could not check this message.'), JSON.stringify(callsAfterFail));
+    await page.evaluate(() => window.__restoreProtection());
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
+
   } finally {
     await browser.close();
   }

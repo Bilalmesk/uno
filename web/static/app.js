@@ -834,6 +834,10 @@ const AR = {
   'Picture in the release notes': 'صورة في ملاحظات الإصدار',
   'Opens in your browser': 'يُفتح في المتصفح',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
+  'Not copied. Uno could not check this message.': 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.',
+  'Not saved. Uno could not check this message.': 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
+  'Not copied. The message changed while Uno was checking it.': 'لم يُنسخ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
+  'Not saved. The message changed while Uno was checking it.': 'لم يُحفظ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
   'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
@@ -23456,7 +23460,9 @@ async function saveViewerImage(target) {
   const verdict = await messageProtection(message);
   if (intent !== exportIntent || !viewerMenuCurrent(target)) return;
   if (verdict.state !== 'allowed') {
-    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    toast(verdict.state === 'protected'
+      ? t('This message is protected and cannot be copied.')
+      : exportUnchecked('save'), true);
     return;
   }
   // The answer is written to the row and to the viewer's own snapshot of it,
@@ -23718,7 +23724,9 @@ async function surfaceMenuAction(action) {
       const verdict = await messageProtection(row);
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
       if (verdict.state !== 'allowed') {
-        toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+        toast(verdict.state === 'protected'
+          ? t('This message is protected and cannot be copied.')
+          : exportUnchecked('copy_text'), true);
         return;
       }
     }
@@ -23863,6 +23871,17 @@ let exportIntent = 0;
 // check happens here, when the action is used, rather than when the menu was
 // offered: a menu built before the answer arrived, or before the message
 // changed, must not act on what it was told then.
+// Two failures an export can meet that are not the row's own refusal: the ask
+// could not be answered, and the row changed while the answer was out. Each says
+// what happened and nothing else - no cause the app cannot see, and no
+// instruction to go and check anything.
+const exportUnchecked = (action) => t(action === 'save_media' || action === 'save'
+  ? 'Not saved. Uno could not check this message.'
+  : 'Not copied. Uno could not check this message.');
+const exportMoved = (action) => t(action === 'save_media' || action === 'save'
+  ? 'Not saved. The message changed while Uno was checking it.'
+  : 'Not copied. The message changed while Uno was checking it.');
+
 async function exportWithPermission(message, action, row, movedOnce = false) {
   const intent = ++exportIntent;
   const peer = message.peer_key;
@@ -23873,6 +23892,11 @@ async function exportWithPermission(message, action, row, movedOnce = false) {
   // address keeps the same words, so comparing the text alone would paste the
   // address the row had before the edit.
   const entities = String(message.entities || '');
+  // The row's own protection flag as it was before the ask. The ask writes its
+  // answer onto the row, so comparing the flag to the answer afterwards would
+  // confuse the two: a row that is still allowed, with an answer that came back
+  // unknown, is not a row that changed.
+  const flagThen = message.noforwards;
   const verdict = await messageProtection(message);
   // A newer export owns the clipboard now, so this one says nothing at all -
   // neither a write nor a late "Copied" over the newer result.
@@ -23884,7 +23908,11 @@ async function exportWithPermission(message, action, row, movedOnce = false) {
   const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
     load !== state.chatLoad || now.media_kind !== message.media_kind ||
     String(now.photo_revision || '') !== revision || (now.text || '') !== text ||
-    String(now.entities || '') !== entities || now.noforwards !== verdict.state;
+    String(now.entities || '') !== entities ||
+    // A different object at the same id carrying a different flag: the row was
+    // replaced while the answer was out, so the answer is about a row that is no
+    // longer the one on screen.
+    (now !== message && now.noforwards !== flagThen);
   if (moved) {
     // The row changed while the answer was out. That is the app's problem to
     // solve, not the person's to check: ask again about the row as it is now,
@@ -23898,10 +23926,19 @@ async function exportWithPermission(message, action, row, movedOnce = false) {
       await exportWithPermission(now, action, row, true);
       return;
     }
+    // Still moving after a second ask. Saying nothing here was a dead click: the
+    // person pressed Copy and nothing at all happened.
+    toast(exportMoved(action), true);
     return;
   }
   if (verdict.state !== 'allowed') {
-    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    // A row the core has said is protected refuses with the protected sentence.
+    // An ask that could not be made says only that, in the same neutral shape:
+    // the sentence the ask used to produce named a cause and asked the reader to
+    // go and check the app's own bookkeeping.
+    toast(verdict.state === 'protected'
+      ? t('This message is protected and cannot be copied.')
+      : exportUnchecked(action), true);
     return;
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';

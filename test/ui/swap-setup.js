@@ -33,7 +33,8 @@ case "$1" in
       exit 0
     fi ;;
   rm) /bin/rm -f "\${@: -1}" ;;
-  swapoff|chmod|mkswap) : ;;
+  swapoff) if [ "\${FAKE_MODE}" = swapoff-fails ]; then echo "swapoff: Device or resource busy" >&2; exit 1; fi ;;
+  chmod|mkswap) : ;;
 esac
 exit 0
 `);
@@ -86,11 +87,21 @@ assert.match(bad.stderr, /its last line was: fallocate: cannot open/, `and its o
 assert.ok(!/did not finish within/.test(bad.stderr), 'a plain failure must not be labelled a timeout');
 assert.ok(!bad.exists, 'the partially allocated file must be gone after a plain failure');
 
-// 4. The swap list cannot be read: that is not the same answer as "not in use",
-//    so it says so, and the file is still given back.
+// 4. The swap list cannot be read: that is not the same answer as "not in use", so
+//    nothing is removed. Deleting a file that might be the running swap is worse
+//    than leaving 4G behind.
 const blind = setup('unreadable');
-assert.match(blind.stderr, /the swap list could not be read/, `an unreadable list must say so: ${blind.stderr}`);
-assert.ok(!blind.exists, 'an unreadable list must still reclaim the file');
+assert.match(blind.stderr, /the swap list could not be read .*leaving .* in place/,
+  `an unreadable list must say it is leaving the file: ${blind.stderr}`);
+assert.ok(!blind.calls.some((c) => c.startsWith('rm ')), 'an unreadable list must not remove anything');
+assert.ok(blind.exists, 'the file must be preserved when the swap state is unknown');
+
+// 4b. Deactivation fails: the file stays, because a swap that would not turn off
+//     may still be holding the file.
+const stuck = setup('swapoff-fails');
+assert.match(stuck.stderr, /swapoff of .* leaving the file in place/, `a failed swapoff must say so: ${stuck.stderr}`);
+assert.ok(!stuck.calls.some((c) => c.startsWith('rm ')), 'a failed swapoff must not remove the file');
+assert.ok(stuck.exists, 'the file must be preserved when swapoff fails');
 
 // 5. A file is already there: it is not ours, so nothing is written into it and
 //    nothing removes it.
@@ -100,4 +111,4 @@ assert.ok(!taken.calls.some((c) => c.startsWith('fallocate')), 'an existing file
 assert.ok(!taken.calls.some((c) => c.startsWith('rm ')), 'an existing file must not be removed');
 assert.ok(taken.exists, 'the file that was already there stays');
 
-console.log('Swap setup: success, timeout, plain failure, an unreadable swap list and an existing file are five different outcomes, and every one that fails gives the space back.');
+console.log('Swap setup: success, timeout, plain failure, an unreadable swap list, a failed swapoff and an existing file are six different outcomes; the space comes back only when the swap state is known and the file is not in use.');

@@ -84,10 +84,10 @@ setup_swap() {
   local sudo_cmd=${SUDO:-sudo}
   local file=${SWAPFILE:-/swapfile}
   local bound=${SWAP_BOUND:-120}
-  local log status created=0 active=0 listing
-  # A file that is already there is not ours to write into or to remove: it may be
-  # a previous run's or someone else's data, and mkswap on it would destroy what is
-  # in it. Say so and run without swap.
+  local log status listing listed=0 removed=0
+  # A file that is already there is not ours: it may be a previous run's or someone
+  # else's data, and mkswap on it would destroy what is in it. Say so, leave it, and
+  # run without swap.
   if [ -e "$file" ]; then
     echo "a file already exists at $file; leaving it alone and running without swap" >&2
     return 0
@@ -99,7 +99,6 @@ setup_swap() {
       $sudo_cmd mkswap $file && $sudo_cmd swapon $file
   " >"$log" 2>&1
   status=$?
-  created=1
   if [ "$status" -eq 0 ]; then
     cat "$log"
   elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
@@ -108,24 +107,29 @@ setup_swap() {
     echo "the swap setup failed (exit $status); running without it" >&2
     echo "its last line was: $(tail -n 1 "$log")" >&2
   fi
-  # Whether the swap is on is a question with three answers, and the pipeline used
-  # to collapse two of them: a listing that failed said the same thing as a swap
-  # that is not there. The status is read first, then the name.
-  if "$sudo_cmd" swapon --show=NAME --noheadings >"$listing" 2>/dev/null; then
-    if grep -qx "$file" "$listing"; then active=1; fi
+  # Is the swap on? Three answers, not two: listed, not listed, and the list could
+  # not be read. The listing is bounded like everything else, and a listing that
+  # did not finish or did not succeed is not evidence that the file is unused.
+  if setsid timeout -k 5 15 "$sudo_cmd" swapon --show=NAME --noheadings >"$listing" 2>/dev/null; then
+    if grep -qx "$file" "$listing"; then listed=1; fi
+    # Only a file this call created, and only once the list says it is not in use,
+    # is removed - and only after swapoff has confirmed the deactivation.
+    if [ "$listed" -eq 0 ]; then
+      if setsid timeout -k 5 30 "$sudo_cmd" swapoff "$file" >/dev/null 2>&1; then
+        if setsid timeout -k 5 30 "$sudo_cmd" rm -f "$file" >/dev/null 2>&1; then
+          removed=1
+        else
+          echo "swapoff of $file finished but the file could not be removed" >&2
+        fi
+      else
+        echo "swapoff of $file did not finish or failed; leaving the file in place" >&2
+      fi
+    fi
   else
-    echo "the swap list could not be read, so $file is treated as not in use" >&2
+    echo "the swap list could not be read or did not finish; leaving $file in place rather than removing a swap that may be in use" >&2
   fi
-  # The space comes back unless the swap is really on, and the cleanup is bounded
-  # and reported: an unbounded rm on a slow disk is the same hang this bound
-  # exists to stop, and a cleanup that fails silently leaves 4G behind.
-  if [ "$active" -eq 0 ] && [ "$created" -eq 1 ]; then
-    if ! setsid timeout 30 "$sudo_cmd" swapoff "$file" >/dev/null 2>&1; then
-      echo "swapoff of $file did not finish or failed; removing it anyway" >&2
-    fi
-    if ! setsid timeout 30 "$sudo_cmd" rm -f "$file" >/dev/null 2>&1; then
-      echo "the swap file $file could not be removed" >&2
-    fi
+  if [ "$removed" -eq 1 ]; then
+    echo "the swap setup left nothing behind" >&2
   fi
   rm -f "$log" "$listing"
   return 0

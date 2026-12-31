@@ -1094,6 +1094,7 @@ Object.assign(AR, {
   'Enter a TMDB API key or Read Access Token.': 'أدخل مفتاح واجهة TMDB أو رمز الوصول للقراءة.',
   'Could not update the TMDB setting.': 'تعذّر تحديث إعداد TMDB.',
   'That download could not be queued.': 'تعذّر وضع هذا التنزيل في قائمة الانتظار.',
+  'This download is no longer in the queue.': 'لم يعد هذا التنزيل في قائمة الانتظار.',
   'You can try again now.': 'يمكنك المحاولة الآن مجددًا.',
   'Saving to your Telegram account…': 'جارٍ الحفظ في حسابك على تيليجرام…',
 });

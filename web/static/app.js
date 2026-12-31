@@ -5202,8 +5202,13 @@ async function runChatMenuAction(action) {
   }
   if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
   if (action === 'copy_username') {
-    void copyOrSave('@' + dialog.peer.username, '@' + dialog.peer.username + '.txt',
-      () => current() && dialog.peer.username);
+    // The row's own words, captured now: a username that changed while the copy
+    // was landing is not the one the person asked for, and a newer copy owns the
+    // clipboard.
+    const chosen = '@' + dialog.peer.username;
+    const intent = ++exportIntent;
+    void copyOrSave(chosen, chosen + '.txt',
+      () => intent === exportIntent && current() && ('@' + dialog.peer.username) === chosen);
     return;
   }
   if (action === 'view_profile') {
@@ -6493,10 +6498,14 @@ function bindMessageMenu() {
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);
-      // Save in the menu saves the message's text, not this permalink, so the
-      // refusal promises nothing about a menu here.
+      // A copy-link is an export like any other: it takes a ticket at dispatch,
+      // so a newer copy retires it, and the row it belongs to has to still be
+      // this message when the write lands. Save in the menu saves the message's
+      // text, not this permalink, so the refusal promises nothing about a menu.
+      const intent = ++exportIntent;
       if (link) void copyOrSave(link, 'message-link.txt',
-        () => intent === exportIntent && messageMenuCurrent(target));
+        () => intent === exportIntent && messageMenuCurrent(target) &&
+          messageMenuMessage(target.row) === message && messageLinkFor(message) === link);
     }
     if (action === 'translate') void translateMessage(message, target.row);
     if (action === 'shot') void openMessageShot([message]);
@@ -7466,8 +7475,11 @@ function bindChatHeaderMenu() {
     closeChatHeaderMenu(true);
     if (!allowed) return;
     if (action === 'copy_name') {
-      void copyOrSave(target.title, target.title + '.txt',
-        () => chatHeaderMenuCurrent(target));
+      const chosen = target.title;
+      const intent = ++exportIntent;
+      void copyOrSave(chosen, chosen + '.txt',
+        () => intent === exportIntent && chatHeaderMenuCurrent(target) &&
+          chatHeaderMenuModel()?.title === chosen);
       return;
     }
     if (action === 'profile') { void openPeerProfile(); return; }
@@ -23064,8 +23076,13 @@ function bindVaultMenu() {
       return;
     }
     if (action === 'copy_name') {
-      void copyOrSave(target.name, target.name + '.txt',
-        () => vaultMenuCurrent(target));
+      const chosen = target.name;
+      const intent = ++exportIntent;
+      void copyOrSave(chosen, chosen + '.txt', () => {
+        const still = vaultEpisodeButton(target);
+        return intent === exportIntent && vaultMenuCurrent(target) &&
+          Boolean(still) && vaultEpisodeName(still) === chosen;
+      });
     }
   });
   bindPopupMenuKeys(menu, restore => closeVaultMenu(restore));
@@ -24087,11 +24104,17 @@ async function surfaceMenuAction(action) {
       const chosen = typeof field.value === 'string'
         ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
         : window.getSelection()?.toString() || '';
-      // The field is the owner here: if it left the document, or the text it
-      // held is no longer the text that was selected, this copy is not the one
-      // the person asked for.
-      if (chosen) void copyOrSave(chosen, 'uno-copy.txt', () => field.isConnected &&
-        (typeof field.value !== 'string' || field.value.includes(chosen)));
+      // The field is not the owner on its own: a composer stays connected across
+      // chats, so being in the document is not ownership. The surface the menu
+      // was opened on has to still be the current one, the exact words that were
+      // selected have to still be the selection, and a newer copy retires this
+      // one.
+      const intent = ++exportIntent;
+      if (chosen) void copyOrSave(chosen, 'uno-copy.txt', () => intent === exportIntent &&
+        surfaceMenuCurrent(target) && field.isConnected &&
+        (typeof field.value === 'string'
+          ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) === chosen
+          : (window.getSelection()?.toString() || '') === chosen));
     }
     return;
   }
@@ -24352,21 +24375,23 @@ async function exportWithPermission(message, action, row) {
     // replaced while the answer was out, so the answer is about a row that is no
     // longer the one on screen.
     (now !== message && now.noforwards !== flagThen);
-  const moved = contextRetired || rowChanged;
-  if (moved) {
-    // The row changed while the answer was out. That is the app's problem to
-    // solve, not the person's to check: ask again about the row as it is now,
-    // once. A second move means the chat is still churning, and the honest
-    // thing then is to say nothing rather than to ask someone to verify it.
+  if (contextRetired) {
+    // The account, the chat or the load moved while the answer was out, so this
+    // action belongs to a surface nobody is looking at any more. Nothing is said
+    // at all - not about the message, and not about the copy. The context is
+    // checked before the row on purpose: an absent row after a switch says
+    // nothing about the message, and calling it gone would be a confident wrong
+    // statement about the chat he is in now.
+    return;
+  }
+  if (rowChanged) {
+    // The row changed while the answer was out, inside the same context. That is
+    // the app's problem to solve, not the person's to check: ask again about the
+    // row as it is now, once. A second move means the chat is still churning,
+    // and the honest thing then is to say nothing rather than to ask someone to
+    // verify it.
     if (!now || now.deleted) {
       toast(t('That message is gone.'), true);
-      return;
-    }
-    if (contextRetired && !rowChanged) {
-      // The account, the chat or the load moved, and the message did not. Saying
-      // the message changed would be a false statement about his own chat, so it
-      // says only that nothing was copied.
-      toast(t('Not copied.'), true);
       return;
     }
     // A retired action ends here. Re-entering the export would ask again about a
@@ -24416,6 +24441,10 @@ async function exportWithPermission(message, action, row) {
     // Saving the words, asked for on its own. The same ownership the copy needs:
     // a retired action writes nothing, and a press after the row moved says so.
     const stillCurrent = exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision, text, entities });
+    // A newer export owns the clipboard, so this one says nothing at all. What
+    // is left here is a change inside the same context, which is the only case
+    // in which the sentence about the message is true.
+    if (intent !== exportIntent) return;
     if (!stillCurrent()) { toast(exportMoved('save_text'), true); return; }
     if (saveText(text, 'uno-copy.txt', stillCurrent)) toast(t('Saved'));
     return;

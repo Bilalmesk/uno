@@ -840,6 +840,7 @@ const AR = {
   // an Arabic window sees the English sentence rather than an invented one.
   'One of these messages is protected and cannot be copied.': 'One of these messages is protected and cannot be copied.',
   'Not copied. Uno could not check this message.': 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.',
+  'Not saved. Uno could not check this message.': 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
@@ -5411,7 +5412,9 @@ function messageLinkFor(message) {
 // landed, and "Telegram could not be reached" would be a guess dressed as a fact.
 // It states the app's own limit, stops, and asks nothing of the reader - which is
 // what separates it from the sentence this replaced.
-const protectionUnchecked = () => t('Not copied. Uno could not check this message.');
+const protectionUnchecked = (action) => t(action === 'save_media' || action === 'save'
+  ? 'Not saved. Uno could not check this message.'
+  : 'Not copied. Uno could not check this message.');
 
 function messageMenuActions(row, message) {
   const readOnly = isDeletedPeer(peerOf(message.peer_key));
@@ -23399,7 +23402,7 @@ async function saveViewerImage(target) {
   if (verdict.state !== 'allowed') {
     toast(verdict.state === 'protected'
       ? t('This message is protected and cannot be copied.')
-      : protectionUnchecked(), true);
+      : protectionUnchecked('save'), true);
     return;
   }
   // The answer is written to the row and to the viewer's own snapshot of it,
@@ -23640,8 +23643,8 @@ async function surfaceMenuAction(action) {
       // the window is checked again after it arrives: a copy must not write
       // into a chat, or an account, that replaced the one it asked about.
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
-      // Only a protected row has something to tell the person. An unanswered ask
-      // withholds without a sentence: the menu already shows the entry disabled.
+      // A confirmed protected row says so; an ask that could not be made says the
+      // neutral line, because a click that does nothing is a dead click.
       if (!verdict.ok) {
         toast(verdict.protected
           ? t('One of these messages is protected and cannot be copied.')
@@ -23769,12 +23772,16 @@ async function messageProtections(peer, messages) {
 async function selectionExportVerdict(peer, rows) {
   if (!rows.length) return { ok: false };
   const states = await messageProtections(peer, rows);
+  // A confirmed protected row is a fact and it decides the answer whatever order
+  // the rows came in; an unknown row only makes the answer unknown. Picking the
+  // first non-allowed row made a mixed selection's message depend on its order.
+  let unknown = false;
   for (const row of rows) {
-    if (states.get(row.msg_id) !== 'allowed') {
-      return { ok: false, protected: states.get(row.msg_id) === 'protected' };
-    }
+    const state = states.get(row.msg_id);
+    if (state === 'protected') return { ok: false, protected: true };
+    if (state !== 'allowed') unknown = true;
   }
-  return { ok: true };
+  return unknown ? { ok: false } : { ok: true };
 }
 
 // exportStillCurrent is what an export asks immediately before it writes. It is
@@ -23837,7 +23844,7 @@ async function exportWithPermission(message, action, row) {
   if (verdict.state !== 'allowed') {
     toast(verdict.state === 'protected'
       ? t('This message is protected and cannot be copied.')
-      : protectionUnchecked(), true);
+      : protectionUnchecked(action), true);
     return;
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
@@ -25904,8 +25911,8 @@ function bindApp() {
       const before = stamp();
       const verdict = await selectionExportVerdict(peer, chosen);
       if (intent !== exportIntent || !current() || stamp() !== before) return;
-      // Only a protected row has something to tell the person. An unanswered ask
-      // withholds without a sentence: the menu already shows the entry disabled.
+      // A confirmed protected row says so; an ask that could not be made says the
+      // neutral line, because a click that does nothing is a dead click.
       if (!verdict.ok) {
         toast(verdict.protected
           ? t('One of these messages is protected and cannot be copied.')

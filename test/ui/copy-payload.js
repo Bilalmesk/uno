@@ -263,6 +263,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       // replaced function must behave identically with and without the wrapper,
       // proved on a case that already passes, before any assertion that touches
       // it is trusted.
+      //
+      // And the companion rule, learned the hard way: assert what a surface
+      // offered before asserting what happened after the click. A case that
+      // clicks an entry the app never offered, and then checks that nothing was
+      // copied, passes while measuring nothing at all - which is how a withheld
+      // Copy entry hid behind a green check for an hour.
       window.toast = (...args) => { window.__toastCalls.push(String(args[0])); return real.apply(window, args); };
     });
     const toastCalls = () => page.evaluate(() => window.__toastCalls.slice());

@@ -321,6 +321,19 @@ func TestAFetchThatLosesTheRaceGivesItsLeaseBack(t *testing.T) {
 	}
 	liveOrRefused(t, m, got.s, got.err, winner.cacheID, want)
 
+	// The winner must have adopted the play that asked for it. Without this the
+	// test passes on a keepStream that returns the live stream without taking
+	// the new play, and in production the second player's close is refused
+	// because the stream still answers to the play before it. Asked through the
+	// path a real close takes rather than by reading the field.
+	if _, stopped := m.PauseStream("user:1", 7, "play-A"); stopped {
+		t.Fatal("the winner still answers the play it had before the open: the new play was never adopted")
+	}
+	again := make([]byte, 8)
+	if n, err := winner.ReadAt(context.Background(), again, 0); err != nil || n != len(again) {
+		t.Fatalf("the winner stopped being readable after a close for the old play: n=%d err=%v", n, err)
+	}
+
 	// The user-visible half: with the loser's lease given back, the cache can be
 	// cleared. Held, it answers "cached media is in use" until the process ends.
 	if _, err := m.ClearCachedMedia(); err != nil {

@@ -228,6 +228,7 @@ function serve() {
       second.prevDisabled === false && second.nextDisabled === false, JSON.stringify(second));
 
     // A step resets the zoom, so the next picture opens fitted.
+    await page.click('#viewer-rotate');
     await page.evaluate(() => { stepViewerZoom(1); });
     await sleep(150);
     const zoomed = await nav();
@@ -238,6 +239,7 @@ function serve() {
     await sleep(300);
     const third = await nav();
     check('the button steps too, and a step opens the next picture fitted',
+      !(await page.$eval('#viewer-img', img => img.style.transform)) &&
       third.showing === 'c' && third.zoomBadgeHidden === true && zoomed.zoomBadgeHidden === false,
       JSON.stringify({ zoomed, third }));
 
@@ -326,6 +328,7 @@ function serve() {
       applyLocale();
       updateViewerNav();
       return {
+        rotate: document.querySelector('#viewer-rotate').getAttribute('aria-label'),
         counter: document.querySelector('#viewer-count').textContent.trim(),
         prev: document.querySelector('#viewer-prev').getAttribute('aria-label'),
         next: document.querySelector('#viewer-next').getAttribute('aria-label'),
@@ -333,7 +336,7 @@ function serve() {
     });
     await page.evaluate(() => { LANG = 'en'; applyLocale(); updateViewerNav(); });
     check('the counter and the button names are translated with the rest of the interface',
-      arabic.counter === 'الصورة 1 من 3' && arabic.prev === 'الصورة السابقة' && arabic.next === 'الصورة التالية',
+      arabic.rotate === 'تدوير لليسار' && arabic.counter === 'الصورة 1 من 3' && arabic.prev === 'الصورة السابقة' && arabic.next === 'الصورة التالية',
       JSON.stringify(arabic));
 
     // A photo replaced under the open viewer is shown as the new picture, with

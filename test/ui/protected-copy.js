@@ -106,7 +106,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const row = (id) => `#messages .msg[data-id="${id}"]`;
 
-  async function useAction(id, action) {
+  // Wait for the actual operation instead of assuming a PNG encode will
+  // finish within 600ms. Deliberately held requests use a separate barrier.
+  await page.evaluate(() => {
+    const original = exportWithPermission;
+    const save = saveViewerImage;
+    window.__exports = [];
+    exportWithPermission = (...args) => {
+      const result = original(...args);
+      window.__exports.push(result);
+      return result;
+    };
+    saveViewerImage = (...args) => {
+      const result = save(...args);
+      window.__exports.push(result);
+      return result;
+    };
+  });
+  const settleExports = () => page.evaluate(async () => { await Promise.all(window.__exports.splice(0)); });
+  // The popup can move while the image loads. Activate the focused button
+  // with trusted input, then wait for this operation, never an earlier one.
+  async function activateExport(item, hold = '') {
+    const index = await page.evaluate(() => window.__exports.length);
+    await item.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(i => window.__exports.length > i, {timeout: 6000}, index);
+    if (hold) await page.waitForFunction(key => window[key], {timeout: 6000}, hold);
+    else await page.evaluate(async i => { await window.__exports[i]; }, index);
+  }
+  async function useAction(id, action, hold = '') {
     await page.evaluate((sel) => {
       const el = document.querySelector(sel);
       if (el) el.scrollIntoView({ block: 'center' });
@@ -124,7 +152,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const actions = await page.evaluate(() => Array.from(document.querySelectorAll('#message-menu [data-message-menu-action]'))
       .map((b) => b.dataset.messageMenuAction));
     const item = await page.$(`#message-menu [data-message-menu-action="${action}"]`);
-    if (item) { await item.click(); await sleep(600); }
+    if (item) await activateExport(item, hold);
     await page.keyboard.press('Escape');
     await sleep(150);
     return { opened: true, actions, clicked: Boolean(item) };
@@ -133,6 +161,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const spies = () => page.evaluate(async () => ({ texts: await Promise.all(window.__textCopies), images: window.__imageCopies,
     downloads: window.__downloads, toasts: window.__toasts, sizes: await Promise.all(window.__imageSizes),
     saved: await Promise.all(window.__savedSizes) }));
+
+  // Choose an action in the same frame that opens the menu. Its scheduled
+  // initial focus must not move the user back to the first item.
+  const keptFocus = await page.evaluate(async selector => {
+    const el = document.querySelector(selector);
+    if (!showMessageMenu(el, null, el.querySelector('[data-act="menu"]'), true)) return false;
+    const menu = document.querySelector('#message-menu');
+    const last = menu.lastElementChild;
+    last.focus({ preventScroll: true });
+    await new Promise(requestAnimationFrame);
+    const kept = last !== menu.firstElementChild && document.activeElement === last;
+    closeMessageMenu(false);
+    return kept;
+  }, row(501));
+  check('early menu navigation keeps the chosen action focused', keptFocus);
 
   // An ordinary message: the copy happens.
   await useAction(501, 'copy_text');
@@ -244,11 +287,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return real(input, init);
     };
   });
-  await useAction(501, 'copy_text');
+  await useAction(501, 'copy_text', '__heldOne');
   const heldSpies = await spies();
   await useAction(503, 'copy_image');
   await page.evaluate(() => window.__releaseProtection());
-  await sleep(800);
+  await settleExports();
   seen = await spies();
   check('a newer copy owns the clipboard, and a late answer does not write over it',
     seen.texts.length === heldSpies.texts.length && seen.images === heldSpies.images + 1, JSON.stringify(seen));
@@ -272,10 +315,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
   });
   const beforeLate = (await spies()).sizes.length;
-  await useAction(503, 'copy_image');
+  await useAction(503, 'copy_image', '__heldMedia');
   await useAction(506, 'copy_image');
   await page.evaluate(() => window.__releaseMedia());
-  await sleep(900);
+  await settleExports();
   seen = await spies();
   check('a copy still fetching when a newer copy writes does not write over it',
     seen.sizes.length === beforeLate + 1 && seen.sizes[seen.sizes.length - 1].w === 1200 &&
@@ -299,8 +342,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForSelector('#viewer-menu:not([hidden])', { timeout: 5000 });
     const item = await page.$('#viewer-menu [data-viewer-action="save"]');
     if (!item) { await page.keyboard.press('Escape'); return false; }
-    await item.click();
-    await sleep(700);
+    await activateExport(item);
     return true;
   };
 
@@ -345,10 +387,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       };
     });
     const before = (await spies()).images;
-    await useAction(503, 'copy_image');
+    await useAction(503, 'copy_image', '__heldMedia');
     await page.evaluate(mutate);
     await page.evaluate(() => window.__releaseMedia());
-    await sleep(900);
+    await settleExports();
     const after = await spies();
     check(label, after.images === before, JSON.stringify({ before, after: after.images }));
   };

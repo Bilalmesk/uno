@@ -25,7 +25,12 @@ type gatedFile struct {
 }
 
 func (f *gatedFile) UploadGetFile(ctx context.Context, req *tg.UploadGetFileRequest) (tg.UploadFileClass, error) {
-	if req.Offset >= streamPart {
+	// A stream asks for the last part first and then walks from the beginning,
+	// so a gate that held everything past the first part would hold the very
+	// first request and the fetch would never start at all. The first and last
+	// parts are served; everything between them waits for the test.
+	last := int64(len(f.memoryFile.data)/streamPart-1) * streamPart
+	if req.Offset != 0 && req.Offset != last {
 		select {
 		case <-f.allow:
 		case <-ctx.Done():

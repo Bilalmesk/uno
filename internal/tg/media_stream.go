@@ -28,6 +28,12 @@ import (
 	"uno/internal/download"
 )
 
+// testHookStreamReuse holds the window between the map lookup and the reuse of
+// what it found, so a test can retire that stream in between and ask what the
+// reopen does with a stream that is no longer live. Nil in production, and a
+// nil check is the whole cost.
+var testHookStreamReuse func(*MediaStream)
+
 // streamPart is the unit a fetch is asked for in. It is Telegram's own part
 // size, because a range that starts anywhere else is refused by the protocol.
 const streamPart = download.PartSize
@@ -721,6 +727,9 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	}
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if live := m.streamFor(cacheID); live != nil {
+		if testHookStreamReuse != nil {
+			testHookStreamReuse(live)
+		}
 		// A second play of the same media joins the fetch that is running and
 		// becomes the play a stop has to name.
 		live.usePlay(play)

@@ -19978,7 +19978,11 @@ function handleEvent(name, payload) {
         retireInlineAnimationMedia();
       }
       state.status = payload;
-      const switchedAccount = signedInAccount() !== previousSupportOwner;
+      // The same rule, and the same defect it closes: a non-ready payload has no
+      // owner, so comparing it to the account the page had before invents a
+      // switch and runs the account-switch path - dialog generations bumped,
+      // views closed, stories cleared - on a reconnect where nothing switched.
+      const switchedAccount = ownerChanged;
       if (switchedAccount) {
         ++dialogOwnerGeneration;
         pendingDialogSnapshot = null;

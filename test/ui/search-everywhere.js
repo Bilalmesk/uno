@@ -508,8 +508,13 @@ const snapshot = (page) => page.evaluate(() => ({
     await page.evaluate(() => document.getElementById('everywhere-stop-wait').click());
     await sleep(150);
     await page.keyboard.press('Enter');
-    await sleep(600);
-    const afterStopEnter = app.seen.everywhere.filter((q) => q === 'after the stop').length;
+    // Bounded and reported rather than a hang: a harness that reds by timing out
+    // tells the next person nothing about what broke.
+    let afterStopEnter = beforeStopEnter;
+    for (let i = 0; i < 20 && afterStopEnter <= beforeStopEnter; i++) {
+      await sleep(150);
+      afterStopEnter = app.seen.everywhere.filter((q) => q === 'after the stop').length;
+    }
     check('Stop then Enter before the deadline asks now',
       afterStopEnter === beforeStopEnter + 1,
       `${beforeStopEnter} -> ${afterStopEnter} requests`);

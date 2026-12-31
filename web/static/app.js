@@ -276,6 +276,12 @@ const AR = {
   'Open my.telegram.org/apps': 'افتح my.telegram.org/apps',
   'API ID': 'معرّف API', 'API hash': 'مفتاح API (hash)', 'Save and connect': 'حفظ واتصال',
   'Your phone number': 'رقم هاتفك', 'Phone': 'الهاتف', 'Send login code': 'أرسل رمز الدخول',
+  'Log in by QR code': 'تسجيل الدخول برمز QR',
+  'On your phone, open Telegram Settings, choose Devices, then Link Desktop Device. Scan this code to sign in.': 'افتح إعدادات تيليجرام على هاتفك، واختر الأجهزة ثم ربط جهاز سطح المكتب. امسح هذا الرمز لتسجيل الدخول.',
+  'Preparing a new code…': 'جارٍ إعداد رمز جديد…',
+  'Telegram sign-in QR code': 'رمز QR لتسجيل الدخول إلى تيليجرام',
+  'Use a phone number': 'استخدام رقم الهاتف',
+  'Could not load a sign-in code. Try again.': 'تعذّر تحميل رمز تسجيل الدخول. حاول مرة أخرى.',
   'Enter the code': 'أدخل الرمز', 'Telegram sent you a login code.': 'أرسل لك تيليجرام رمز الدخول.',
   'Code': 'الرمز', 'Sign in': 'تسجيل الدخول', 'Send the code again': 'أعد إرسال الرمز',
   'Call me with the code instead': 'اتصل بي لإعطائي الرمز',
@@ -2445,7 +2451,67 @@ async function retryLogoutCleanup() {
   }
 }
 
+let qrAttempt = null;
+
+function clearLoginImage() {
+  const img = $('#qr-image');
+  img.hidden = true;
+  img.removeAttribute('src');
+  $('#qr-wait').hidden = false;
+}
+
+function stopQRLogin() {
+  if (!qrAttempt) return;
+  clearTimeout(qrAttempt.timer);
+  qrAttempt = null;
+  clearLoginImage();
+  $('#login-qr').hidden = true;
+}
+
+async function refreshQRLogin() {
+  const attempt = qrAttempt;
+  if (!attempt) return;
+  if (attempt.busy) {
+    attempt.again = true;
+    return;
+  }
+  attempt.busy = true;
+  clearTimeout(attempt.timer);
+  clearLoginImage();
+  try {
+    const { image, status } = await api('/api/auth/qr', { method: 'POST', body: '{}', scope: attempt.scope });
+    if (attempt !== qrAttempt) return;
+    if (status.state !== 'need_phone') {
+      state.status = status;
+      renderLogin(status);
+      if (status.state === 'ready') enterApp();
+      return;
+    }
+    const delay = image?.expires * 1000 - Date.now();
+    if (!image?.png || !Number.isFinite(delay) || delay <= 0) throw new Error();
+    attempt.busy = false;
+    if (attempt.again) {
+      attempt.again = false;
+      return refreshQRLogin();
+    }
+    const img = $('#qr-image');
+    img.alt = t('Telegram sign-in QR code');
+    img.src = 'data:image/png;base64,' + image.png;
+    img.hidden = false;
+    $('#qr-wait').hidden = true;
+    attempt.timer = setTimeout(refreshQRLogin, Math.max(1000, delay));
+  } catch (err) {
+    if (attempt !== qrAttempt) return;
+    stopQRLogin();
+    renderLogin(state.status);
+    loginFail(err.retryAfter ? err : new Error(t('Could not load a sign-in code. Try again.')));
+    $('#qr-start').focus();
+  }
+}
+
 function renderLogin(status) {
+  if (status.state !== 'need_phone' || status.logout_cleanup_pending) stopQRLogin();
+  $('#qr-start').hidden = !!status.logout_cleanup_pending;
   // A sign-in that reuses the same numeric account id is still a new session, so
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
@@ -2478,7 +2544,7 @@ function renderLogin(status) {
     return;
   }
 
-  const pane = repair ? 'proxy-repair' : PANES[status.state] || 'form-api';
+  const pane = qrAttempt ? 'login-qr' : repair ? 'proxy-repair' : PANES[status.state] || 'form-api';
   $$('#login .pane').forEach((p) => { p.hidden = p.id !== pane; });
   if (state.lastPane && state.lastPane !== pane) {
     $('#login-error').hidden = true;
@@ -2574,6 +2640,20 @@ function loginBusy(form, on) {
 }
 
 function bindLogin() {
+  $('#qr-start').addEventListener('click', () => {
+    if (qrAttempt || state.waitTimer || state.status.state !== 'need_phone' ||
+        state.status.logout_cleanup_pending || $('#form-phone .primary').disabled) return;
+    qrAttempt = { scope: accountView.snapshot?.scope || '' };
+    renderLogin(state.status);
+    $('#qr-back').focus();
+    void refreshQRLogin();
+  });
+  $('#qr-back').addEventListener('click', () => {
+    stopQRLogin();
+    renderLogin(state.status);
+    $('#form-phone input').focus();
+  });
+  window.addEventListener('pagehide', stopQRLogin);
   const apps = $('#open-apps');
   if (apps) apps.addEventListener('click', () => openExternal('https://my.telegram.org/apps'));
   $('#logout-cleanup-retry').addEventListener('click', retryLogoutCleanup);
@@ -2598,6 +2678,7 @@ function bindLogin() {
 
   $('#form-phone').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (qrAttempt) return;
     const f = e.target;
     $('#login-error').hidden = true;
     loginBusy(f, true);
@@ -20341,6 +20422,9 @@ function handleEvent(name, payload) {
   // replay carries the same fact the page acted on rather than a later guess.
   resyncJournalRecord(name, payload);
   switch (name) {
+    case 'qr_refresh':
+      void refreshQRLogin();
+      break;
     case 'outgoing_call':
       callPhase(payload);
       break;
@@ -20885,7 +20969,7 @@ function connectEvents() {
   if (useBridge()) return;
   const src = new EventSource('/api/events');
   eventStream = src;
-  for (const name of ['state', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
+  for (const name of ['state', 'qr_refresh', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }

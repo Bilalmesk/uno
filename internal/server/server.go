@@ -122,6 +122,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/auth/phone", s.handlePhone)
+	s.mux.HandleFunc("POST /api/auth/qr", s.handleQRLogin)
 	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
 	s.mux.HandleFunc("POST /api/auth/resend", s.handleResend)
@@ -371,6 +372,17 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	image, err := s.mgr.QRLogin(ctx)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"image": image, "status": s.mgr.Status()})
 }
 
 func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {

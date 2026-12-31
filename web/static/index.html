@@ -92,7 +92,18 @@
         <p class="hint">Use the number your Telegram account is registered to, in international format.</p>
         <label>Phone<input name="phone" inputmode="tel" autocomplete="tel" placeholder="+212 6 00 00 00 00" /></label>
         <button class="primary" type="submit">Send login code</button>
+        <button class="link-btn" type="button" id="qr-start">Log in by QR code</button>
       </form>
+
+      <section class="pane" id="login-qr" aria-labelledby="qr-heading" hidden>
+        <h2 id="qr-heading">Log in by QR code</h2>
+        <p class="hint">On your phone, open Telegram Settings, choose Devices, then Link Desktop Device. Scan this code to sign in.</p>
+        <div id="qr-display" role="status">
+          <span id="qr-wait">Preparing a new code…</span>
+          <img id="qr-image" alt="Telegram sign-in QR code" draggable="false" hidden />
+        </div>
+        <button class="link-btn" type="button" id="qr-back">Use a phone number</button>
+      </section>
 
       <form id="form-code" class="pane" hidden>
         <h2>Enter the code</h2>

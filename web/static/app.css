@@ -631,6 +631,10 @@ a { color: var(--accent); }
 @keyframes pulse { 0%, 100% { opacity: .45; transform: scale(.94); } 50% { opacity: 1; transform: scale(1); } }
 
 /* login */
+.login:has(#login-qr:not([hidden])) { overflow-y: auto; align-items: safe center; }
+#qr-display { display: grid; place-items: center; inline-size: min(100%, 232px); margin: 0 auto; aspect-ratio: 1; }
+#qr-image { width: 100%; image-rendering: pixelated; }
+#qr-wait { color: var(--text-2); font-size: 14px; }
 .login { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: radial-gradient(1200px 600px at 50% -10%, rgba(91, 140, 255, .18), transparent 60%), var(--bg); }
 .login-glow { position: absolute; inset: 0; background: radial-gradient(600px 300px at 85% 110%, rgba(139, 91, 255, .16), transparent 70%); pointer-events: none; }
 .login-card { position: relative; width: min(440px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 32px; box-shadow: var(--shadow); animation: rise .35s ease both; }

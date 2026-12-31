@@ -92,6 +92,37 @@ function contrast(a, b) {
       }
     }
     assert.equal(baseColors.size, 5);
+    const current = () => page.$eval('html', el => el.dataset.theme);
+    const system = value => page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]);
+    await page.select('#theme', 'telegram-dark');
+    await page.reload({ waitUntil: 'networkidle2' });
+    assert.equal(await current(), 'telegram-dark', 'a manual selection is never migrated as an old default');
+    await page.select('#auto-theme', 'system');
+    await page.select('#day-theme', 'parchment');
+    await page.select('#night-theme', 'oled');
+    await system('light');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'parchment');
+    await system('dark');
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'oled');
+    assert.equal(await page.evaluate(() => localStorage.getItem('uno-theme')), 'telegram-dark');
+    await page.select('#auto-theme', 'schedule');
+    const results = await page.evaluate(() => {
+      const at = (hour, minute, from = '20:00', to = '07:00') =>
+        isThemeNight(new Date(2025, 0, 1, hour, minute), from, to);
+      return [at(19, 59), at(20, 0), at(0, 0), at(6, 59), at(7, 0),
+        at(9, 0, '08:00', '11:00'), at(11, 0, '08:00', '11:00'), at(12, 0, '08:00', '08:00')];
+    });
+    assert.deepEqual(results, [false, true, true, true, false, true, false, false]);
+    await page.evaluate(() => {
+      const field = document.querySelector('#night-end');
+      field.value = '20:00';
+      field.dispatchEvent(new Event('change'));
+    });
+    await page.reload({ waitUntil: 'networkidle2' });
+    assert.equal(await current(), 'parchment');
+    assert.equal(await page.$eval('#night-end', el => el.value), '20:00');
+    await page.select('#auto-theme', 'off');
+    assert.equal(await current(), 'telegram-dark', 'turning off the schedule restores the manual choice');
     await page.close();
     console.log('Theme choices persist; all five palettes and labels are distinct and available in Arabic.');
   } finally { await browser.close(); }

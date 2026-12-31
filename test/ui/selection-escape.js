@@ -31,6 +31,18 @@ const puppeteer = require('puppeteer-core');
     await page.mouse.move(box.x + 6, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + 70, box.y + box.height / 2, { steps: 8 });
+
+    // The press has to have registered before the clear can mean anything: the
+    // keydown handler returns unless a press is held, so an unregistered press
+    // leaves the range painted and would otherwise be reported as a failed
+    // clear. This assertion is what makes the next failure say which it is.
+    const held = await page.evaluate(() => {
+      const bubble = document.querySelector('.msg[data-id="405"] .bubble');
+      return { inert: bubble.inert, pe: bubble.style.pointerEvents };
+    });
+    assert.deepEqual(held, { inert: false, pe: 'auto' },
+      `the press registered before the key was sent: ${JSON.stringify(held)}`);
+
     const rangeBefore = await page.evaluate(() => window.getSelection().toString());
     assert.ok(rangeBefore.length > 0, `the drag made a range before Escape: ${JSON.stringify(rangeBefore)}`);
 

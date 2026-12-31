@@ -4053,6 +4053,16 @@ function bindSelectionNarrowing() {
 
   // The release is heard wherever it happens, because a drag that leaves the
   // list still ends: a listener on #messages alone would leave the bubble open.
+  // Escape ends the selection while a press is held - the app's own handler does
+  // that, and it already works during a press - and the range goes with it in the
+  // same turn. A deferred clear would race whatever else paints, and a selection
+  // that has ended while its highlight is still painted is a state the person
+  // cannot see. The release afterwards commits nothing: the press no longer
+  // belongs to a selected row.
+  window.addEventListener('keydown', event => {
+    if (!pressed || event.key !== 'Escape' || event.isComposing) return;
+    window.getSelection()?.removeAllRanges();
+  }, true);
   window.addEventListener('pointerup', event => finish(event, true), true);
   window.addEventListener('pointercancel', event => finish(event, false), true);
   window.addEventListener('blur', () => restore());

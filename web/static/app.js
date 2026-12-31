@@ -866,9 +866,13 @@ const AR = {
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
   // Awaiting the owner's review of the Arabic; the English stands until then.
   'One of these messages is protected and cannot be forwarded.': 'One of these messages is protected and cannot be forwarded.',
-  // Proposed for the owner's review before it is written in Arabic; until then
-  // an Arabic window sees the English sentence rather than an invented one.
-  'One of these messages is protected and cannot be copied.': 'One of these messages is protected and cannot be copied.',
+  // The plural of the singular sentence above, which is already in Arabic: same
+  // words, a plural subject. Written rather than left in English, because an
+  // Arabic window that answers a selection in English is the app changing
+  // language halfway through a refusal.
+  'One of these messages is protected and cannot be copied.': 'إحدى هذه الرسائل محمية ولا يمكن نسخها.',
+  'Not copied. Uno could not check this message.': 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.',
+  'Not saved. Uno could not check this message.': 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
@@ -5494,6 +5498,16 @@ function messageLinkFor(message) {
   }
   return '';
 }
+
+// When the protection answer cannot be obtained the copy is withheld and the person
+// is told so in one line. The line claims no cause, because none is known: an
+// unknown answer can be a missing provider, a stale reply, or a request that never
+// landed, and "Telegram could not be reached" would be a guess dressed as a fact.
+// It states the app's own limit, stops, and asks nothing of the reader - which is
+// what separates it from the sentence this replaced.
+const protectionUnchecked = (action) => t(action === 'save_media' || action === 'save'
+  ? 'Not saved. Uno could not check this message.'
+  : 'Not copied. Uno could not check this message.');
 
 function messageMenuActions(row, message) {
   const readOnly = isDeletedPeer(peerOf(message.peer_key));
@@ -23765,7 +23779,9 @@ async function saveViewerImage(target) {
   const verdict = await messageProtection(message);
   if (intent !== exportIntent || !viewerMenuCurrent(target)) return;
   if (verdict.state !== 'allowed') {
-    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    toast(verdict.state === 'protected'
+      ? t('This message is protected and cannot be copied.')
+      : protectionUnchecked('save'), true);
     return;
   }
   // The answer is written to the row and to the viewer's own snapshot of it,
@@ -23995,7 +24011,9 @@ async function surfaceMenuAction(action) {
     const intent = ++exportIntent;
     closeSurfaceMenu(true);
     if (target.kind === 'selection' && target.unresolved > 0) {
-      toast(t('Could not check whether this message may be copied.'), true);
+      // Rows the menu could not resolve were never checked, so nothing is copied -
+      // and the person is told, rather than left with a click that did nothing.
+      toast(protectionUnchecked(), true);
       return;
     }
     if (rows.length) {
@@ -24004,13 +24022,22 @@ async function surfaceMenuAction(action) {
       // the window is checked again after it arrives: a copy must not write
       // into a chat, or an account, that replaced the one it asked about.
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
-      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      // A confirmed protected row says so; an ask that could not be made says the
+      // neutral line, because a click that does nothing is a dead click.
+      if (!verdict.ok) {
+        toast(verdict.protected
+          ? t('One of these messages is protected and cannot be copied.')
+          : protectionUnchecked(), true);
+        return;
+      }
     }
     if (row) {
       const verdict = await messageProtection(row);
       if (intent !== exportIntent || !surfaceMenuCurrent(target)) return;
       if (verdict.state !== 'allowed') {
-        toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+        toast(verdict.state === 'protected'
+          ? t('This message is protected and cannot be copied.')
+          : protectionUnchecked(), true);
         return;
       }
     }
@@ -24070,7 +24097,9 @@ async function surfaceMenuAction(action) {
 // so every native export would have been refused as unknown while the fixture
 // passed.
 async function messageProtection(message) {
-  const unknown = { state: 'unknown', reason: t('Could not check whether this message may be copied.') };
+  // A failed ask is the app's problem, not the person's: it goes to diagnostics
+  // and the row keeps the unknown state, which withholds without narrating why.
+  const unknown = { state: 'unknown' };
   try {
     const body = await api('/api/message-protection', {
       method: 'POST',
@@ -24083,8 +24112,11 @@ async function messageProtection(message) {
     // not have to ask again and cannot offer what the core has just refused.
     message.noforwards = state;
     reconcileMessageShot();
-    return { state, reason: (body && body.reason) || '' };
+    return { state };
   } catch (err) {
+    // No peer, no message id and no raw error: the diagnostics line says that the
+    // check failed and nothing about whose message it was or what the bridge said.
+    console.warn('uno: protection check failed');
     return unknown;
   }
 }
@@ -24117,14 +24149,18 @@ async function messageProtections(peer, messages) {
 // may not leave the app, none of it does: copying the allowed rows and dropping
 // the rest would leave someone believing they copied everything.
 async function selectionExportVerdict(peer, rows) {
-  if (!rows.length) return { ok: false, reason: t('Could not check whether this message may be copied.') };
+  if (!rows.length) return { ok: false };
   const states = await messageProtections(peer, rows);
+  // A confirmed protected row is a fact and it decides the answer whatever order
+  // the rows came in; an unknown row only makes the answer unknown. Picking the
+  // first non-allowed row made a mixed selection's message depend on its order.
+  let unknown = false;
   for (const row of rows) {
-    if (states.get(row.msg_id) !== 'allowed') {
-      return { ok: false, reason: t('One of these messages is protected and cannot be copied.') };
-    }
+    const state = states.get(row.msg_id);
+    if (state === 'protected') return { ok: false, protected: true };
+    if (state !== 'allowed') unknown = true;
   }
-  return { ok: true };
+  return unknown ? { ok: false } : { ok: true };
 }
 
 // exportStillCurrent is what an export asks immediately before it writes. It is
@@ -24185,7 +24221,9 @@ async function exportWithPermission(message, action, row) {
     return;
   }
   if (verdict.state !== 'allowed') {
-    toast(verdict.reason || t('This message is protected and cannot be copied.'), true);
+    toast(verdict.state === 'protected'
+      ? t('This message is protected and cannot be copied.')
+      : protectionUnchecked(action), true);
     return;
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
@@ -26285,7 +26323,14 @@ function bindApp() {
       const before = stamp();
       const verdict = await selectionExportVerdict(peer, chosen);
       if (intent !== exportIntent || !current() || stamp() !== before) return;
-      if (!verdict.ok) { toast(verdict.reason, true); return; }
+      // A confirmed protected row says so; an ask that could not be made says the
+      // neutral line, because a click that does nothing is a dead click.
+      if (!verdict.ok) {
+        toast(verdict.protected
+          ? t('One of these messages is protected and cannot be copied.')
+          : protectionUnchecked(), true);
+        return;
+      }
       try {
         await navigator.clipboard.writeText(text);
         if (current()) { toast(t('Copied')); stopSelect(true); }

@@ -347,6 +347,9 @@ PROTECTED_MESSAGES = MESSAGES[:3] + [
   # Never answered: the core says unknown once and allowed afterwards, so a test
   # can show that the action waits for the answer rather than guessing.
   {**msg(505, now-20, "the app has not checked this one yet"), "noforwards": "unknown"},
+  # A photo whose answer never resolves: the save paths have to say what they
+  # could not check, in both languages, and save nothing either way.
+  {**msg(507, now-15, "", kind="photo", mj='{"w": 320, "h": 200}'), "noforwards": "unknown"},
 ]
 
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
@@ -1677,7 +1680,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # A full-size request for a message that has no photo is not a
                 # photo: answering it with the default picture would let a copy
                 # or a save of nothing pass by getting bytes anyway.
-                if not thumb and msg_id not in {'503', '504', '506'}:
+                if not thumb and msg_id not in {'503', '504', '506', '507'}:
                     self.send_error(404, 'no such photo')
                     return
                 mime = 'image/png'
@@ -1965,6 +1968,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                         return {"state": "unknown",
                                 "reason": "The app has not checked this message yet."}
                     return {"state": "allowed"}
+                if one == '507':
+                    return {"state": "unknown",
+                            "reason": "The app has not checked this message yet."}
                 if one in protected:
                     return {"state": "protected",
                             "reason": "This message is protected and cannot be copied."}
@@ -1985,6 +1991,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                     return self._json({"state": "unknown",
                                        "reason": "The app has not checked this message yet."})
                 return self._json({"state": "allowed"})
+            if msg_id == '507':
+                return self._json({"state": "unknown",
+                                   "reason": "The app has not checked this message yet."})
             if msg_id in protected:
                 return self._json({"state": "protected",
                                    "reason": "This message is protected and cannot be copied."})

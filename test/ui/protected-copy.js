@@ -108,7 +108,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Wait for the actual operation instead of assuming a PNG encode will
   // finish within 600ms. Deliberately held requests use a separate barrier.
-  await page.evaluate(() => {
+  // Installed after every navigation, not once: a reload replaces the document
+  // and takes the spy with it, and a case that then waits for an export that is
+  // never recorded fails for the reload rather than for the app.
+  const installExportSpy = () => page.evaluate(() => {
     const original = exportWithPermission;
     const save = saveViewerImage;
     window.__exports = [];
@@ -123,6 +126,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return result;
     };
   });
+  await installExportSpy();
   const settleExports = () => page.evaluate(async () => { await Promise.all(window.__exports.splice(0)); });
   // The popup can move while the image loads. Activate the focused button
   // with trusted input, then wait for this operation, never an earlier one.
@@ -152,10 +156,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const actions = await page.evaluate(() => Array.from(document.querySelectorAll('#message-menu [data-message-menu-action]'))
       .map((b) => b.dataset.messageMenuAction));
     const item = await page.$(`#message-menu [data-message-menu-action="${action}"]`);
-    if (item) await activateExport(item, hold);
+    // main's keyboard activation, which waits for the export it starts, and this
+    // branch's disabled check: an entry that is offered but disabled is asked
+    // about, not clicked, and the case has to be able to say which happened.
+    const disabled = item ? await item.evaluate((el) => el.disabled === true) : null;
+    if (item && !disabled) await activateExport(item, hold);
     await page.keyboard.press('Escape');
     await sleep(150);
-    return { opened: true, actions, clicked: Boolean(item) };
+    return { opened: true, actions, clicked: Boolean(item && !disabled), disabled };
   }
 
   const spies = () => page.evaluate(async () => ({ texts: await Promise.all(window.__textCopies), images: window.__imageCopies,
@@ -231,18 +239,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('a protected photo copies nothing and saves nothing', seen.images === imagesBefore && seen.downloads === 1,
     JSON.stringify(seen));
 
-  // Unknown: the first use is withheld because the core has not answered yet,
-  // and the same action succeeds once it has. Both halves matter - the first
-  // proves unknown does not open the gate, the second proves it is not simply
-  // switched off for this message.
+  // Unknown: the row has not been answered for, so the export entries are offered
+  // disabled - an unanswered ask withholds, because failing open would make the
+  // control bypassable by pulling the network - and the same action succeeds once
+  // the core has answered. Both halves matter: the first proves unknown does not
+  // open the gate, the second proves the action is not simply switched off.
   const unknownMenu = await useAction(505, 'copy_text');
   check('an unknown message still offers the action, so it can be asked about',
     unknownMenu.actions.includes('copy_text'), JSON.stringify(unknownMenu.actions));
+  check('and the entry is live, so the click waits for the answer rather than dying',
+    unknownMenu.disabled !== true, JSON.stringify(unknownMenu));
   seen = await spies();
   check('the first use of an unknown message copies nothing', !seen.texts.some((v) => v.includes('not checked this one')),
     JSON.stringify(seen.texts));
-  check('and says why rather than failing silently',
-    seen.toasts.some((v) => /not checked|protected|could not check/i.test(v)), JSON.stringify(seen.toasts));
+  check('and says so in one line, claiming no cause and asking nothing of the reader',
+    seen.toasts.some((v) => /Not copied\. Uno could not check this message\./.test(v)) &&
+      !seen.toasts.some((v) => /Telegram could not be reached|check the chat|could not confirm/i.test(v)),
+    JSON.stringify(seen.toasts));
   await useAction(505, 'copy_text');
   seen = await spies();
   check('the same action succeeds once the core has answered',
@@ -365,6 +378,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('and says why rather than saving quietly',
     seen.toasts.some((v) => /protected/i.test(v)), JSON.stringify(seen.toasts.slice(-3)));
 
+  // The same viewer Save on a photo the app never got an answer for: nothing is
+  // written, and it says the one thing it knows instead of saving quietly.
+  // The viewer is closed first, not just escaped from: an open viewer keeps
+  // drawing the previous photo, and a Save pressed on it would be a Save of that
+  // photo. The toast memory is cleared for the same reason, so a sentence the app
+  // is entitled to suppress cannot look like silence.
+  await page.evaluate(() => { if (document.querySelector('#viewer').open) closeViewer(true); });
+  await sleep(300);
+  await page.evaluate(() => {
+    try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+    const stack = document.getElementById('toasts');
+    if (stack) stack.replaceChildren();
+    window.__toasts.length = 0;
+  });
+  const beforeUnknownViewer = (await spies()).downloads;
+  const toastsBeforeUnknownViewer = 0;
+  await openViewer(507);
+  const offeredUnknown = await viewerSave();
+  seen = await spies();
+  // The Save has to be there to press: a menu without it would make "writes
+  // nothing" true for the wrong reason.
+  check('the viewer offers Save for an unknown photo, so it can be asked about',
+    offeredUnknown === true, JSON.stringify({ offered: offeredUnknown }));
+  check('an unknown photo opened in the viewer writes nothing',
+    seen.downloads === beforeUnknownViewer,
+    JSON.stringify({ offered: offeredUnknown, downloads: seen.downloads }));
+  check('and the viewer save says only what it knows',
+    seen.toasts.slice(toastsBeforeUnknownViewer).includes('Not saved. Uno could not check this message.'),
+    JSON.stringify({ after: seen.toasts.slice(toastsBeforeUnknownViewer), all: seen.toasts, before: toastsBeforeUnknownViewer }));
+  await page.keyboard.press('Escape');
+  await sleep(200);
+
   // Identity is not permission. The revision never changes when a message
   // becomes protected or is removed, so a copy whose bytes are still in flight
   // must ask the permission again rather than the identity alone.
@@ -399,6 +444,161 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.evaluate(() => { state.messages.find((m) => m.msg_id === 503).noforwards = 'allowed'; });
   await midFlight(() => { state.messages.find((m) => m.msg_id === 503).deleted = true; },
     'a message removed while its bytes are in flight is not written');
+
+  // Directed, and in both languages, because the sentence is the whole change:
+  // what the app says when it could not check - for a save and for a copy - and
+  // that a selection answers the same whichever order its rows are in.
+  const LINES = {
+    en: { copy: 'Not copied. Uno could not check this message.', save: 'Not saved. Uno could not check this message.',
+      protected: 'One of these messages is protected and cannot be copied.' },
+    ar: { copy: 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.', save: 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
+      protected: 'إحدى هذه الرسائل محمية ولا يمكن نسخها.' },
+  };
+  const claimsCause = (v) => /Telegram could not be reached|check the chat|could not confirm|cannot confirm|not connected/i.test(v);
+  const clearToasts = () => page.evaluate(() => { window.__toasts.length = 0; });
+  const orders = [];
+
+  async function directed(lang) {
+    if (lang !== 'en') {
+      await page.evaluate((l) => localStorage.setItem('uno-lang', l), lang);
+      await page.reload({ waitUntil: 'networkidle2' });
+      await page.waitForSelector('#messages .msg');
+      await installExportSpy();
+      await sleep(300);
+    }
+    const want = LINES[lang];
+
+    // The app raises an identical sentence at most once in eight seconds, so each
+    // case starts from a clean memory: the sentence is the observable here.
+    const resetToasts = async () => page.evaluate(() => {
+      try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+      const stack = document.getElementById('toasts');
+      if (stack) stack.replaceChildren();
+      window.__toasts.length = 0;
+    });
+
+    // Save on a photo the app never got an answer for.
+    await resetToasts();
+    const beforeSave = (await spies()).downloads;
+    const saveMenu = await useAction(507, 'save_media');
+    let now = await spies();
+    check(`an unknown photo saves nothing (${lang})`,
+      saveMenu.clicked === true && now.downloads === beforeSave,
+      JSON.stringify({ menu: saveMenu, before: beforeSave, after: now.downloads }));
+    check(`and the save says only what it knows, in ${lang}`,
+      now.toasts.some((v) => v === want.save) && !now.toasts.some(claimsCause), JSON.stringify(now.toasts));
+
+    // Copy the same unanswered photo: the copy line, not the save line.
+    await resetToasts();
+    const beforeCopy = (await spies()).images;
+    await useAction(507, 'copy_image');
+    now = await spies();
+    check(`an unknown photo copies nothing (${lang})`, now.images === beforeCopy, JSON.stringify(now.images));
+    check(`and the copy says only what it knows, in ${lang}`,
+      now.toasts.some((v) => v === want.copy) && !now.toasts.some(claimsCause), JSON.stringify(now.toasts));
+
+    // A selection holding one protected row and one unanswered row, in both
+    // orders: the answer must not depend on which row the list happened to put
+    // first.
+    // Two selections, each in both orders. The first holds a protected row and an
+    // unanswered one; the second holds an allowed row and an unanswered one, with
+    // nothing protected in it at all - and that second one is where the old code
+    // was wrong out loud: it said a message in the selection was protected when
+    // none was, because it read the first non-allowed row and reported protection
+    // for whatever it found. An unanswered row must make the answer "could not
+    // check", in either order, and never a claim about protection.
+    const cases = [
+      { ids: ['502', '507'], exact: null },
+      { ids: ['501', '507'], exact: want.copy },
+    ];
+    for (const one of cases) for (const order of [one.ids, [one.ids[1], one.ids[0]]]) {
+      await page.evaluate((ids) => {
+        stopSelect(true);
+        startSelect(Number(ids[0]));
+        toggleSelected(Number(ids[1]));
+      }, order);
+      await sleep(200);
+      // The app raises an identical sentence at most once in eight seconds, so
+      // without this the second order's refusal would be suppressed rather than
+      // absent. Clearing that memory is what makes the toast an observable for
+      // each order instead of only for the first one.
+      await page.evaluate(() => {
+        try { toastSeen.clear(); } catch (_) { /* nothing to clear */ }
+        const stack = document.getElementById('toasts');
+        if (stack) stack.replaceChildren();
+        window.__toasts.length = 0;
+      });
+      const before = (await spies()).texts.length;
+      await page.click('[data-sel="copy"]');
+      await sleep(700);
+      const after = await spies();
+      const label = one.exact ? 'allowed-plus-unanswered' : 'protected-plus-unanswered';
+      if (!one.exact) {
+        // A confirmed protected row decides the answer, in this language, word
+        // for word: equality between the two orders alone would pass for two
+        // equally wrong sentences.
+        check(`and it says the protected sentence, in ${lang} (${order.join(' then ')})`,
+          after.toasts.includes(want.protected), JSON.stringify(after.toasts));
+      }
+      check(`a ${label} selection copies nothing (${lang}, ${order.join(' then ')})`,
+        after.texts.length === before, JSON.stringify(after.texts));
+      if (!one.exact && lang === 'ar') {
+        check(`and the Arabic refusal is written in Arabic (${lang}, ${order.join(' then ')})`,
+          /[\u0600-\u06FF]/.test(after.toasts[after.toasts.length - 1] || ''),
+          JSON.stringify(after.toasts));
+      }
+      if (one.exact) {
+        check(`and it says it could not check, not that something is protected (${lang}, ${order.join(' then ')})`,
+          after.toasts.includes(one.exact) &&
+            !after.toasts.some((v) => /protected/i.test(v)),
+          JSON.stringify(after.toasts));
+      }
+      orders.push({ lang, kind: label, order: order.join(' then '), said: after.toasts[after.toasts.length - 1] || '' });
+    }
+  }
+
+  // The click order a selection is built in is filtered through the page's own
+  // message list before it is sent, so clicking two rows in a given order does
+  // not prove the app received them in that order. This control asks the helper
+  // itself, both ways round, with the same rows - which is the only way to pin
+  // the order the verdict actually sees.
+  const permuted = await page.evaluate(async () => {
+    const shape = async (ids) => {
+      const rows = ids.map((id) => ({ peer_key: state.active, msg_id: id }));
+      const v = await selectionExportVerdict(state.active, rows);
+      return { ok: v.ok === true, protected: v.protected === true };
+    };
+    return {
+      protectedFirst: await shape([502, 507]),
+      unknownFirst: await shape([507, 502]),
+      unknownOnlyFirst: await shape([501, 507]),
+      unknownOnlySecond: await shape([507, 501]),
+      allowedOnly: await shape([501, 503]),
+    };
+  });
+  check('a confirmed protected row decides the verdict in either array order',
+    permuted.protectedFirst.protected && !permuted.protectedFirst.ok &&
+      permuted.unknownFirst.protected && !permuted.unknownFirst.ok,
+    JSON.stringify(permuted));
+  check('an unanswered row only makes the verdict unknown, in either array order',
+    !permuted.unknownOnlyFirst.protected && !permuted.unknownOnlyFirst.ok &&
+      !permuted.unknownOnlySecond.protected && !permuted.unknownOnlySecond.ok,
+    JSON.stringify(permuted));
+  check('and an all-allowed selection is still allowed',
+    permuted.allowedOnly.ok && !permuted.allowedOnly.protected, JSON.stringify(permuted));
+
+  await directed('en');
+  await directed('ar');
+  for (const lang of ['en', 'ar']) {
+    for (const kind of ['protected-plus-unanswered', 'allowed-plus-unanswered']) {
+      const pair = orders.filter((o) => o.lang === lang && o.kind === kind);
+      console.log('ORDER ' + JSON.stringify(pair));
+      check(`both ${kind} orders answer the same way (${lang})`,
+        pair.length === 2 && pair[0].said === pair[1].said && pair[0].said !== '',
+        JSON.stringify(pair));
+    }
+  }
+  await page.evaluate(() => { try { stopSelect(true); } catch (_) { /* nothing selected */ } });
 
   check('the page logged no errors', errors.length === 0, JSON.stringify(errors.slice(0, 3)));
 

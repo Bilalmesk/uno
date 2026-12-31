@@ -3990,7 +3990,7 @@ function bindSelectionNarrowing() {
     if (!pressed) return;
     const { bubble, shielded, bubbleEvents } = pressed;
     pressed = null;
-    shielded.forEach(({ el, value }) => { el.style.pointerEvents = value; });
+    shielded.forEach(({ el, value, inert }) => { el.style.pointerEvents = value; el.inert = inert; });
     bubble.style.pointerEvents = bubbleEvents;
     // The bubble's inertness is the mode's, not the value it had at press: the
     // selection can end while the press is held - Escape, a cancel - and putting
@@ -4011,8 +4011,12 @@ function bindSelectionNarrowing() {
     if (!row || !state.selection.has(Number(row.dataset.id))) return;
     const bubble = bubbleUnder(row, event.clientX, event.clientY);
     if (!bubble) return;
-    const shielded = $$(actionInside, bubble).map(el => ({ el, value: el.style.pointerEvents }));
-    shielded.forEach(({ el }) => { el.style.pointerEvents = 'none'; });
+    // Pointer events alone shield nothing from the keyboard: a tab or a key
+    // during the press would still reach a link or a button inside the bubble.
+    // Inert covers both, and each element's own state is remembered so a restore
+    // puts back what was there rather than what the shield assumed.
+    const shielded = $$(actionInside, bubble).map(el => ({ el, value: el.style.pointerEvents, inert: el.inert }));
+    shielded.forEach(({ el }) => { el.style.pointerEvents = 'none'; el.inert = true; });
     const bubbleEvents = bubble.style.pointerEvents;
     bubble.inert = false;
     bubble.style.pointerEvents = 'auto';

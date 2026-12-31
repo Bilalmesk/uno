@@ -308,6 +308,47 @@ const snapshot = (page) => page.evaluate(() => ({
     // responses have completed; this checks actual HTTP traffic, not a timer.
     check('held or repeated Enter never duplicates an in-flight global search',
       app.seen.everywhere.filter(q => q === QUERY).length === 2, app.seen.everywhere.join(','));
+    // 11. A reconnect is not a retirement. A same-owner state event that is not
+    //     ready yet used to retire the remote search session, which dropped the
+    //     flood wait the account had earned - so the next keystroke asked again
+    //     during a wait the account had already been told to sit out. Two
+    //     answers, two cases: the same owner keeps the deadline, a different
+    //     owner drops it. A positive-only case cannot tell those apart.
+    // The wait is armed directly rather than earned through the stub: this case
+    // is about what a state event does to a wait that already exists, and how it
+    // was earned is case 7's business.
+    const earned = await page.evaluate(() => {
+      state.remoteSearchSession = 5;
+      state.worldWaitUntil = Date.now() + 30000;
+      return { until: state.worldWaitUntil, session: state.remoteSearchSession };
+    });
+    await page.evaluate(() => {
+      // Same owner, not ready: the reconnect the page sees when the core
+      // restarts under it. The self id is the one that is signed in.
+      const payload = JSON.parse(JSON.stringify(state.status));
+      payload.state = 'connecting';
+      handleEvent('state', payload);
+    });
+    await sleep(200);
+    const afterReconnect = await page.evaluate(() => ({ until: state.worldWaitUntil, session: state.remoteSearchSession }));
+    check('a same-owner reconnect keeps the earned flood wait',
+      earned.until > 0 && afterReconnect.until === earned.until && afterReconnect.session === earned.session,
+      `earned ${earned.until} session ${earned.session}, after the reconnect ${afterReconnect.until} session ${afterReconnect.session}`);
+
+    await page.evaluate(() => {
+      // A different owner: the session, the wait and everything in flight
+      // belong to an account that is no longer signed in.
+      const payload = JSON.parse(JSON.stringify(state.status));
+      payload.state = 'ready';
+      payload.self = Object.assign({}, payload.self, { id: 999000111 });
+      handleEvent('state', payload);
+    });
+    await sleep(200);
+    const afterOwner = await page.evaluate(() => ({ until: state.worldWaitUntil, session: state.remoteSearchSession }));
+    check('a different owner still drops the wait and retires the session',
+      afterOwner.until === 0 && afterOwner.session > afterReconnect.session,
+      `after the owner change ${afterOwner.until} session ${afterOwner.session} (was ${afterReconnect.session})`);
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   } finally {

@@ -19837,9 +19837,20 @@ function handleEvent(name, payload) {
     case 'state': {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
-      if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+      // Two different facts, and they used to be one condition. A DIFFERENT
+      // OWNER is a retirement: the session, the wait it earned and everything
+      // in flight belong to an account that is no longer signed in. The SAME
+      // OWNER that is briefly not ready is a reconnect: the account is still
+      // there, the flood wait it earned is still its own, and retiring the
+      // session here dropped that deadline - so the next keystroke asked again
+      // during a wait the account had already been told to sit out.
+      const ownerChanged = String(payload.self?.id || '') !== previousSupportOwner;
+      const connectionReset = payload.state !== 'ready';
+      if (ownerChanged || connectionReset) {
         retireActionConfirm();
-        retireRemoteSearch();
+        // The one thing a reconnect keeps: the session and the deadline it
+        // holds. Everything else below is about the connection, not the account.
+        if (ownerChanged) retireRemoteSearch();
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
         retireInlineAnimationMedia();

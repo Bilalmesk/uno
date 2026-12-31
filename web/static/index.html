@@ -715,6 +715,35 @@
           </select>
         </div>
           <div class="setting-row">
+            <label for="auto-theme"><strong>Automatic theme</strong></label>
+            <select id="auto-theme">
+              <option value="off">Off</option>
+              <option value="system">Follow system</option>
+              <option value="schedule">Local schedule</option>
+            </select>
+          </div>
+          <div id="auto-theme-options" hidden>
+            <div class="setting-row">
+              <label for="day-theme"><strong>Day theme</strong></label>
+              <select id="day-theme"></select>
+            </div>
+            <div class="setting-row">
+              <label for="night-theme"><strong>Night theme</strong></label>
+              <select id="night-theme"></select>
+            </div>
+            <div id="theme-hours" hidden>
+              <div class="setting-row">
+                <label for="night-start"><strong>Night starts at</strong></label>
+                <input type="time" id="night-start" value="20:00" required aria-describedby="theme-hours-note" />
+              </div>
+              <div class="setting-row">
+                <label for="night-end"><strong>Day starts at</strong></label>
+                <input type="time" id="night-end" value="07:00" required aria-describedby="theme-hours-note" />
+              </div>
+              <p id="theme-hours-note">Times follow this device. Equal times keep the day theme all day.</p>
+            </div>
+          </div>
+          <div class="setting-row">
           <div><label for="lang"><strong>Language</strong></label><p>The language of the interface. Changing it reloads the window.</p></div>
           <select id="lang">
             <option value="en">English</option>

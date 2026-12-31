@@ -699,6 +699,14 @@ const AR = {
   'Double-click a message': 'النقر مرتين على رسالة',
   'Use the bubble edge or timestamp. Double-clicking text still selects a word.': 'انقر على حافة الفقاعة أو الوقت. يظل النقر مرتين على النص محددًا للكلمة.',
   'Choose a reaction': 'اختر تفاعلًا',
+  'Automatic theme': 'السمة التلقائية',
+  'Follow system': 'اتّباع النظام',
+  'Local schedule': 'جدول بالتوقيت المحلي',
+  'Day theme': 'سمة النهار',
+  'Night theme': 'سمة الليل',
+  'Night starts at': 'بداية الليل',
+  'Day starts at': 'بداية النهار',
+  'Times follow this device. Equal times keep the day theme all day.': 'تتبع الأوقات توقيت هذا الجهاز. إذا تساوى الوقتان تبقى سمة النهار طوال اليوم.',
   'Show folder unread counts': 'عرض عدد المحادثات غير المقروءة في المجلدات',
   'Show unread counts and dots on folder buttons. Chat unread badges and folder rules stay unchanged.': 'اعرض عدد المحادثات غير المقروءة والنقاط على أزرار المجلدات. لا تتغير شارات المحادثات غير المقروءة أو قواعد المجلدات.',
   'Streamer mode': 'وضع البثّ',
@@ -25473,6 +25481,60 @@ function bindSharedMedia() {
   });
 }
 
+// Compare local clock readings, never dates or UTC offsets. The night can
+// cross midnight, and the end minute belongs to the day theme.
+function isThemeNight(now, start, end) {
+  const clock = [now.getHours(), now.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+  return start > end ? clock >= start || clock < end : clock >= start && clock < end;
+}
+
+function bindAutomaticTheme(savedTheme) {
+  const manual = $('#theme'), mode = $('#auto-theme');
+  const day = $('#day-theme'), night = $('#night-theme');
+  const start = $('#night-start'), end = $('#night-end');
+  const system = window.matchMedia('(prefers-color-scheme: dark)');
+  manual.value = savedTheme;
+  if (!manual.value) manual.value = 'uno-mint';
+  const light = ['telegram-light', 'parchment', 'warm-light'];
+  for (const option of manual.options) {
+    (light.includes(option.value) ? day : night).append(option.cloneNode(true));
+  }
+  const fields = [[mode, 'off'], [day, light.includes(manual.value) ? manual.value : 'telegram-light'],
+    [night, light.includes(manual.value) ? 'uno-mint' : manual.value], [start, start.defaultValue], [end, end.defaultValue]];
+  let timer;
+  function apply() {
+    clearTimeout(timer);
+    const scheduled = mode.value === 'schedule';
+    const now = new Date();
+    const dark = scheduled ? isThemeNight(now, start.value, end.value) : system.matches;
+    manual.closest('.setting-row').hidden = mode.value !== 'off';
+    $('#auto-theme-options').hidden = mode.value === 'off';
+    $('#theme-hours').hidden = !scheduled;
+    const theme = mode.value === 'off' ? manual.value : dark ? night.value : day.value;
+    if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme;
+    if (scheduled && !document.hidden) timer = setTimeout(apply, 60000 - now.getSeconds() * 1000 - now.getMilliseconds());
+  }
+  for (const [field, fallback] of fields) {
+    const key = profileKey('uno-' + field.id);
+    field.value = localStorage.getItem(key) || fallback;
+    if (!field.value || !field.validity.valid) field.value = fallback;
+    field.addEventListener('change', () => {
+      if (!field.value || !field.validity.valid) field.value = fallback;
+      apply();
+      localStorage.setItem(key, field.value);
+    });
+  }
+  manual.addEventListener('change', () => {
+    apply();
+    localStorage.setItem(profileKey('uno-theme-followed-default'), '1');
+    localStorage.setItem(profileKey('uno-theme'), manual.value);
+  });
+  system.addEventListener('change', apply);
+  document.addEventListener('visibilitychange', apply);
+  window.addEventListener('focus', apply);
+  apply();
+}
+
 function bindApp() {
   bindSharedMedia();
   bindTranslate();
@@ -26596,6 +26658,7 @@ function bindApp() {
     const scope = chatMenuScope();
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
+      'uno-auto-theme', 'uno-day-theme', 'uno-night-theme', 'uno-night-start', 'uno-night-end',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
       'uno-translucent-deleted', 'uno-folder-unread-counts',
       'uno-chat-swipe-left', 'uno-chat-swipe-right', 'uno-message-double-click',
@@ -26686,13 +26749,7 @@ function bindApp() {
     localStorage.setItem(profileKey('uno-theme'), savedTheme);
     localStorage.setItem(followedDefault, '1');
   }
-  document.documentElement.dataset.theme = savedTheme;
-  $('#theme').value = savedTheme;
-  $('#theme').value = savedTheme;
-  $('#theme').addEventListener('change', (e) => {
-    document.documentElement.dataset.theme = e.target.value;
-    localStorage.setItem(profileKey('uno-theme'), e.target.value);
-  });
+  bindAutomaticTheme(savedTheme);
 
   const streamerMode = $('#streamer-mode');
   // A local look only: the blur is a CSS class on the root element, chosen

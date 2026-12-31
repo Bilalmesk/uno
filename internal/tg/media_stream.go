@@ -906,6 +906,11 @@ func (m *Manager) keepStream(cacheID string, s *MediaStream, play string) *Media
 		}
 		delete(m.streams, cacheID)
 	}
+	// The caller's own fetch takes its play in the same critical section that
+	// records it. A play set before the record, or after it, leaves a window
+	// where the fetch is running with no play to name it and the close for that
+	// play cannot stop it.
+	s.usePlay(play)
 	m.streams[cacheID] = s
 	return nil
 }

@@ -29,19 +29,6 @@ func putStream(t *testing.T, m *Manager, peer string, id int, size int64, play s
 	return s
 }
 
-// waitPresent waits until the stream holds at least want bytes, and fails with
-// what it did hold rather than hanging when it never gets there.
-func waitPresent(t *testing.T, s *MediaStream, want int64, within time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	for s.Present() < want {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d of %d bytes arrived within %s", s.Present(), want, within)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-}
-
 // liveOrRefused is the assertion both of these tests end on, and it is the one
 // a person needs: the reopen either plays the video or says it will not. A
 // stream that is not the live one, and not a stated refusal, is neither.

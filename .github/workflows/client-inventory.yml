@@ -46,9 +46,15 @@ jobs:
           - client: web-k
             repository: morethanwords/tweb
             revision: '1ae8c3d000d58329e23e92a64edfe5a7ca48c83e'
+          - client: exteragram
+            repository: CoCisochki/exteragram-desktop
+            revision: '96f90f3586540c878d387e80b69810d2c9880628'
+          - client: materialgram-org
+            repository: materialgram/materialgram
+            revision: 'bb524b361d206c9cb2e8b25c4770e003775363e4'
           - client: uno
             repository: Bilalmesk/uno
-            revision: '259679c304592b677e9a4c702d04325e02dce2d1'
+            revision: '45a9084252a9910429e4d754e63c04372bb4ac53'
     steps:
       - uses: actions/checkout@v4
         with:

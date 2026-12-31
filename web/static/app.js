@@ -10384,8 +10384,9 @@ function rememberPlayback(peer, id, player, src) {
 }
 
 // restorePlayback rebuilds the player for every message that was playing or paused
-// where the rebuild found it. One player at a time, as the card implies: a second
-// one started from the menu replaces the first, and the state follows the click.
+// where the rebuild found it, and remembers the new player so a later rebuild finds
+// it again. Entries are per message and per peer: this does not stop one note when
+// another starts, which is how the app already behaved before the rebuild case.
 function restorePlayback(box) {
   if (!state.playback || !state.playback.size) return;
   for (const entry of [...state.playback.values()]) {

@@ -5126,11 +5126,7 @@ async function runChatMenuAction(action) {
   }
   if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
   if (action === 'copy_username') {
-    void copyOrSave('@' + dialog.peer.username, '@' + dialog.peer.username + '.txt').then(how => {
-      if (!current()) return;
-      if (how === 'copied') toast(t('Copied'));
-      else if (how === 'saved') toast(t('Saved to your downloads instead'));
-    });
+    void copyOrSave('@' + dialog.peer.username, '@' + dialog.peer.username + '.txt');
     return;
   }
   if (action === 'view_profile') {
@@ -6353,10 +6349,7 @@ function bindMessageMenu() {
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);
-      if (link) void copyOrSave(link, 'message-link.txt').then(how => {
-        if (how === 'copied') toast(t('Copied'));
-        else if (how === 'saved') toast(t('Saved to your downloads instead'));
-      });
+      if (link) void copyOrSave(link, 'message-link.txt');
     }
     if (action === 'translate') void translateMessage(message, target.row);
     if (action === 'shot') void openMessageShot([message]);
@@ -7326,11 +7319,8 @@ function bindChatHeaderMenu() {
     closeChatHeaderMenu(true);
     if (!allowed) return;
     if (action === 'copy_name') {
-      void copyOrSave(target.title, target.title + '.txt').then(how => {
-        if (!chatHeaderMenuCurrent(target)) return;
-        if (how === 'copied') toast(t('Copied'));
-        else if (how === 'saved') toast(t('Saved to your downloads instead'));
-      });
+      void copyOrSave(target.title, target.title + '.txt',
+        () => chatHeaderMenuCurrent(target));
       return;
     }
     if (action === 'profile') { void openPeerProfile(); return; }
@@ -12070,7 +12060,7 @@ function copyHTMLText(m) {
 // no permission, no gesture, a shell that denies it. A refusal is a thing to
 // work around, not a thing to tell a person about, so the second route is the
 // old selection copy, which works wherever the API does not.
-async function copyText(text) {
+async function copyText(text, stillCurrent = () => true) {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
@@ -12079,6 +12069,10 @@ async function copyText(text) {
       // Fall through to the field route rather than reporting the refusal.
     }
   }
+  // The field route is a second dispatch and it happens after an await: the
+  // action can have retired while the clipboard was refusing, and a retired
+  // action must not make it.
+  if (!stillCurrent()) return false;
   try {
     const area = document.createElement('textarea');
     area.value = text;
@@ -12122,12 +12116,20 @@ function saveText(text, name, stillCurrent = () => true) {
 // copyOrSave is where the routes meet: copy, and if the clipboard will not take
 // it, save it. It answers what happened so a caller says the true thing in one
 // short line instead of an apology.
-async function copyOrSave(text, name, stillCurrent = () => true) {
-  if (await copyText(text)) return 'copied';
-  // The clipboard refused. The app does not write a file on its own: a file
-  // appearing on disk after a copy is the app defeating the copy, and nobody
-  // asked for it. The caller offers Save instead, and only a press makes it.
-  return stillCurrent() ? 'refused' : 'stale';
+// copyOrSave is the one path every "copy this" goes through, and it says what
+// happened itself. Six callers once branched on its result and went silent on an
+// outcome they had not been taught, which is a dead click each time. So the
+// talking happens here: a copy announces itself, a refusal says so and offers
+// Save, and a retired action says nothing because a newer one owns the clipboard.
+// A caller gets a boolean for whatever it still has to do, and cannot be silent.
+async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_text') {
+  if (await copyText(text, stillCurrent)) {
+    toast(t('Copied'));
+    return true;
+  }
+  if (!stillCurrent()) return false;
+  offerSave(text, name, stillCurrent, action);
+  return false;
 }
 
 // offerSave is the refusal's own offer: the words did not reach the clipboard,
@@ -22731,11 +22733,8 @@ function bindVaultMenu() {
       return;
     }
     if (action === 'copy_name') {
-      void copyOrSave(target.name, target.name + '.txt').then(how => {
-        if (!vaultMenuCurrent(target)) return;
-        if (how === 'copied') toast(t('Copied'));
-        else if (how === 'saved') toast(t('Saved to your downloads instead'));
-      });
+      void copyOrSave(target.name, target.name + '.txt',
+        () => vaultMenuCurrent(target));
     }
   });
   bindPopupMenuKeys(menu, restore => closeVaultMenu(restore));
@@ -23711,10 +23710,7 @@ async function surfaceMenuAction(action) {
       const chosen = typeof field.value === 'string'
         ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
         : window.getSelection()?.toString() || '';
-      if (chosen) void copyOrSave(chosen, 'uno-copy.txt').then(how => {
-        if (how === 'copied') toast(t('Copied'));
-        else if (how === 'saved') toast(t('Saved to your downloads instead'));
-      });
+      if (chosen) void copyOrSave(chosen, 'uno-copy.txt');
     }
     return;
   }
@@ -23780,10 +23776,8 @@ async function surfaceMenuAction(action) {
         return;
       }
     }
-    const how = await copyOrSave(text, 'uno-copy.txt',
+    await copyOrSave(text, 'uno-copy.txt',
       () => intent === exportIntent && surfaceMenuCurrent(target));
-    if (how === 'copied') toast(t('Copied'));
-    else if (how === 'refused') offerSave(text, 'uno-copy.txt', () => intent === exportIntent && surfaceMenuCurrent(target));
     return;
   }
   if (action === 'open') {
@@ -24016,12 +24010,12 @@ async function exportWithPermission(message, action, row) {
     return;
   }
   if (action === 'copy_image') {
-    const copied = await copyMessageImage(message,
-      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
+    const imageGuard = exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision });
+    const copied = await copyMessageImage(message, imageGuard);
     // Only the newest copy says anything: a stale one has already given up.
     if (intent === exportIntent) {
       if (copied === 'copied') toast(t('Copied'));
-      else if (copied === 'saved') toast(t('Saved to your downloads instead'));
+      else if (copied === 'refused') offerSaveImage(message, imageGuard);
     }
     return;
   }
@@ -24058,8 +24052,9 @@ async function copyMessageImage(message, current) {
   // immediately before the write, which is the only one that can prevent it.
   const check = () => (typeof current === 'function' ? current() : true);
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    // This platform cannot put a picture on the clipboard at all. Save it.
-    return (await saveMessageImage(message, current)) === 'saved' ? 'saved' : 'failed';
+    // This platform cannot put a picture on the clipboard at all. Nothing is
+    // written to disk behind the person's back: the caller offers Save.
+    return check() ? 'refused' : 'stale';
   }
   const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
     (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
@@ -24091,19 +24086,32 @@ async function copyMessageImage(message, current) {
     png = null;
   }
   if (!png) {
-    // No PNG route on this platform. The picture still leaves the app: it goes
-    // to a file, which is what the person wanted it for.
-    return (await saveMessageImage(message, current)) === 'saved' ? 'saved' : 'failed';
+    // No PNG route on this platform. Nothing is written to disk behind the
+    // person's back: the caller offers Save.
+    return check() ? 'refused' : 'stale';
   }
   if (!check()) return 'stale';
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
     return 'copied';
   } catch (err) {
-    // The clipboard refused the picture. Save it instead and say which happened
-    // rather than reporting the refusal as a failure of the app's own copy.
-    return (await saveMessageImage(message, current)) === 'saved' ? 'saved' : 'failed';
+    // The clipboard refused the picture. Nothing is written to disk behind the
+    // person's back: the caller says so and offers Save.
+    return check() ? 'refused' : 'stale';
   }
+}
+
+// offerSaveImage is the refusal's own offer for a picture: the clipboard would
+// not take it, and a file is written only if the person presses Save. The same
+// ownership the copy needed is asked again when the offer is taken.
+function offerSaveImage(message, stillCurrent) {
+  toast(t('Not copied.'), true, {
+    label: t('Save'),
+    run: () => {
+      if (!stillCurrent()) return;
+      void saveMessageImage(message, stillCurrent).then((how) => { if (how === 'saved') toast(t('Saved')); });
+    },
+  });
 }
 
 // saveMessageImage writes the message's own picture to a file, the same bytes
@@ -26093,15 +26101,9 @@ function bindApp() {
           : exportUnchecked('copy_text'), true);
         return;
       }
-      const how = await copyOrSave(text, 'uno-copy.txt',
+      const copied = await copyOrSave(text, 'uno-copy.txt',
         () => intent === exportIntent && current() && stamp() === before);
-      if (current()) {
-        if (how === 'copied') toast(t('Copied'));
-        else if (how === 'refused') {
-          offerSave(text, 'uno-copy.txt', () => intent === exportIntent && current() && stamp() === before);
-        }
-        if (how === 'copied') stopSelect(true);
-      }
+      if (copied && current()) stopSelect(true);
       return;
     }
     if (act !== 'delete-all' && act !== 'delete-me') return;

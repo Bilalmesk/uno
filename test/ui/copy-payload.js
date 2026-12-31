@@ -398,7 +398,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return { how, asked };
     });
     check('a retired copy that the clipboard refused falls back to nothing',
-      guarded.how === 'stale' && guarded.asked >= 1, JSON.stringify(guarded));
+      guarded.how === false && guarded.asked >= 1, JSON.stringify(guarded));
     const stillSaves = await page.evaluate(async () => {
       const realExec = document.execCommand.bind(document);
       window.__refuseText = true;
@@ -409,7 +409,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return how;
     });
     check('and a copy that is still current still refuses to write a file by itself',
-      stillSaves === 'refused', JSON.stringify(stillSaves));
+      stillSaves === false, JSON.stringify(stillSaves));
 
     // 9. Equal-start nested spans are the case that produced crossed tags:
     //    <b><i>ab</b> cd</i> is not html. The longer span opens first and the

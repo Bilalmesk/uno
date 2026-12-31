@@ -756,7 +756,8 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 		return nil
 	}
 	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
-	go s.run()
+	done := make(chan struct{})
+	go func() { defer close(done); s.run() }()
 	t.Cleanup(s.Close)
 
 	// The runner reaches the gate and waits there: nothing has been written yet.
@@ -802,13 +803,18 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	if s.ctx.Err() == nil {
 		t.Fatal("the last close did not cancel the range workers")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for m.streamFor("user:1:7:full") != nil {
-		if time.Now().After(deadline) {
-			t.Fatal("the runner did not exit after the close")
-		}
-		time.Sleep(2 * time.Millisecond)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the runner did not exit after the close")
 	}
+	// The runner's deferred function is what gives the media lease back. A
+	// lease still held here means the fetch that the close ended is still
+	// counted as in use, and the cache cannot be cleared until the process ends.
+	if !m.mediaUse.TryLock() {
+		t.Fatal("the runner exited without releasing the media lease")
+	}
+	m.mediaUse.Unlock()
 	at := s.Present()
 	time.Sleep(100 * time.Millisecond)
 	if got := s.Present(); got != at {

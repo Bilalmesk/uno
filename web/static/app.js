@@ -1032,6 +1032,9 @@ Object.assign(AR, {
   'Scheduled messages': 'الرسائل المجدولة', 'Refresh': 'تحديث',
   'Local time': 'التوقيت المحلي',
   'Schedule message': 'جدولة رسالة',
+  'Remind me on {date}': 'ذكّرني في {date}',
+  'Schedule for {date}': 'جدولة الإرسال في {date}',
+  'Time zone changed. Check the time before scheduling.': 'تغيّرت المنطقة الزمنية. تحقّق من الوقت قبل الجدولة.',
   'New message': 'رسالة جديدة',
   'Choose a different time. The clock changes at this hour.': 'اختر وقتًا آخر. تتغيّر الساعة في هذا الوقت.',
   'Could not confirm scheduling. Refresh the queue before trying again.': 'تعذّر تأكيد الجدولة. حدّث القائمة قبل إعادة المحاولة.',
@@ -6973,6 +6976,35 @@ function resetScheduleForm() {
   $('#schedule-repeat-note').hidden = true;
   for (const field of $('#schedule-form').elements) field.disabled = false;
   $('#schedule-result').textContent = '';
+  $('#schedule-submit').textContent = t('Schedule');
+}
+
+function scheduleZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || t('Local time');
+}
+
+function paintScheduleTime() {
+  const input = $('#schedule-date');
+  const button = $('#schedule-submit');
+  const date = new Date(input.value);
+  if (!Number.isFinite(date.getTime())) {
+    button.textContent = t('Schedule');
+    return;
+  }
+  const label = scheduledView?.target.peer === savedMessagesKey() ? t('Remind me on {date}') : t('Schedule for {date}');
+  const time = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+  button.textContent = label.replace('{date}', time.format(date));
+}
+
+function prepareScheduleTime() {
+  const input = $('#schedule-date');
+  if (!input.value) {
+    // Round up to the next minute in the destination instant's local offset.
+    const date = new Date(Math.ceil(Date.now() / 60000) * 60000 + 10 * 60000);
+    input.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+  $('#schedule-zone').textContent = scheduleZone();
+  paintScheduleTime();
 }
 
 function closeScheduled() {
@@ -7006,7 +7038,7 @@ function openScheduled(target, compose = false) {
   $('#schedule-repeat-options').hidden = state.status?.self?.premium !== true;
   $('#schedule-new').open = compose && canScheduleText();
   $('#schedule-silent').checked = state.silent === true;
-  $('#schedule-zone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone || t('Local time');
+  if ($('#schedule-new').open) prepareScheduleTime();
   $('#scheduled-peer').textContent = target.title;
   $('#scheduled').showModal();
   if ($('#schedule-new').open) $('#schedule-text').focus();
@@ -7055,6 +7087,11 @@ async function scheduleText(view) {
     return $('#schedule-text').focus();
   }
   const date = $('#schedule-date');
+  if ($('#schedule-zone').textContent !== scheduleZone()) {
+    prepareScheduleTime();
+    result.textContent = t('Time zone changed. Check the time before scheduling.');
+    return date.focus();
+  }
   let when;
   try { when = scheduleSeconds(date); }
   catch (error) {
@@ -7155,6 +7192,10 @@ async function refreshScheduled(view) {
 
 function bindScheduled() {
   const box = $('#scheduled');
+  $('#schedule-new').addEventListener('toggle', event => {
+    if (event.currentTarget.open && scheduledCurrent(scheduledView) && !$('#schedule-date').value) prepareScheduleTime();
+  });
+  $('#schedule-date').addEventListener('input', paintScheduleTime);
   const repeat = $('#schedule-repeat');
   for (const days of scheduleDays) repeat.add(new Option(scheduleInterval(days * 86400), String(days * 86400)));
   repeat.addEventListener('change', () => { $('#schedule-repeat-note').hidden = repeat.value === '0'; });

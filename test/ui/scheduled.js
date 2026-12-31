@@ -170,15 +170,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await page.click('#btn-plus');
       await page.click('#btn-schedule');
       await page.waitForSelector('#schedule-text:focus');
+      const ahead = await page.$eval('#schedule-date', el => new Date(el.value).getTime() - Date.now());
+      assert.ok(ahead >= 590000 && ahead <= 660000, 'suggest a time about ten minutes ahead');
       assert.ok(await page.$eval('#scheduled', el => el.scrollWidth <= el.clientWidth));
       assert.equal(await read('#schedule-new summary'), lang === 'ar' ? 'جدولة رسالة' : 'Schedule message');
       await page.type('#schedule-text', 'remember this');
-      const setDate = value => page.$eval('#schedule-date', (el, v) => el.value = v, value);
+      const setDate = value => page.$eval('#schedule-date', (el, v) => {
+        el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }, value);
       await setDate('2020-01-01T12:00');
       await page.click('#schedule-submit');
       assert.equal(await page.evaluate(() => window.schedules.length), 0);
       assert.ok(await read('#schedule-result'));
       await setDate('2035-01-04T08:30');
+      assert.ok((await read('#schedule-submit')).includes(lang === 'ar' ? 'ذكّرني' : 'Remind me'));
+      await page.emulateTimezone('Europe/Paris');
+      await page.click('#schedule-submit');
+      assert.equal(await page.evaluate(() => window.schedules.length), 0, 'a time zone change requires review');
+      assert.equal(await read('#schedule-zone'), 'Europe/Paris');
+      await page.emulateTimezone('Asia/Tokyo');
+      await page.click('#schedule-submit');
+      assert.equal(await read('#schedule-zone'), 'Asia/Tokyo');
       await page.click('#schedule-silent');
       await page.click('#schedule-submit');
       await page.waitForFunction(() => window.schedules.length === 1);
@@ -229,10 +242,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.equal(await page.$eval('#schedule-repeat-options', el => el.hidden), true);
       await page.click('#scheduled-close');
       await page.emulateTimezone('America/New_York');
-      for (const value of ['2035-03-11T02:30', '2035-11-04T01:30']) {
-        assert.ok(await page.evaluate(v => {
-          try { scheduleSeconds({ value: v }); return false; } catch { return true; }
-        }, value), 'reject skipped and ambiguous wall times');
+      for (const legacy of [false, true]) {
+        assert.deepEqual(await page.evaluate(legacy => {
+          const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Temporal');
+          if (legacy) Object.defineProperty(globalThis, 'Temporal', { configurable: true, value: undefined });
+          try {
+            return ['2035-03-11T02:30', '2035-11-04T01:30', '2035-11-04T03:30'].map(value => {
+              try { return scheduleSeconds({ value }); } catch { return null; }
+            });
+          } finally {
+            if (legacy && descriptor) Object.defineProperty(globalThis, 'Temporal', descriptor);
+            else if (legacy) delete globalThis.Temporal;
+          }
+        }, legacy), [null, null, Date.parse('2035-11-04T03:30:00-05:00') / 1000], 'reject skipped and ambiguous wall times');
       }
 
       assert.deepEqual(errors, []);

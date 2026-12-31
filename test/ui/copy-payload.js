@@ -630,6 +630,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       callsAfterFail.includes('Not copied. Uno could not check this message.'), JSON.stringify(callsAfterFail));
     await page.evaluate(() => window.__restoreProtection());
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    // The control for the retirement case, on its own: an unretired row whose
+    // plain clipboard write is refused must still say so. This is the instrument
+    // - if it is red, the press is not reaching the copy at all.
+    await putAndShow(rowFor(7116, 'words whose clipboard refuses them'));
+    await page.evaluate(() => {
+      window.__realClipboard7116 = navigator.clipboard;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          write: () => Promise.reject(new Error('no html route here')),
+          writeText: () => Promise.reject(new Error('refused')),
+        },
+      });
+    });
+    const controlBefore = (await toastCalls()).length;
+    await useAction(7116, 'copy_text');
+    await sleep(700);
+    const controlSaid = (await toastCalls()).slice(controlBefore);
+    check('an unretired row whose plain clipboard refuses still says so',
+      controlSaid.some((t) => /^not copied\.$/i.test(String(t).trim())), JSON.stringify(controlSaid));
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: window.__realClipboard7116 });
+    });
+
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
 

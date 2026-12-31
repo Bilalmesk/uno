@@ -62,13 +62,30 @@ fi
 #
 # The setup is bounded the way a harness is. `fallocate` and `swapon` can block
 # on a full or slow disk, and an unbounded step before the first harness looks
-# exactly like a shard still working: nothing printed, nothing ended. If it does
-# not finish, say so and run without swap rather than hold the job.
-if ! setsid timeout -k 10 120 bash -c '
+# exactly like a shard still working: nothing printed, nothing ended.
+#
+# A bound that reports every failure as a timeout says nothing useful, so the
+# three outcomes are separated by the status the bound returns: 124 is timeout's
+# own, 137 is its SIGKILL after the grace period, and anything else is the setup
+# itself failing with its own code. Each prints its own line and the run
+# continues without swap - a runner without swap still runs the harnesses, it
+# only loses the memory cushion.
+setsid timeout -k 10 120 bash -c '
   sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile &&
     sudo mkswap /swapfile && sudo swapon /swapfile
-'; then
-  echo "the swap setup did not finish within its 120s bound; running without it" >&2
+'
+swap_status=$?
+if [ "$swap_status" -eq 124 ] || [ "$swap_status" -eq 137 ]; then
+  echo "the swap setup did not finish within its 120s bound (exit $swap_status); running without it" >&2
+elif [ "$swap_status" -ne 0 ]; then
+  echo "the swap setup failed (exit $swap_status); running without it" >&2
+fi
+# A setup that stopped part-way leaves the file behind - 4G on a runner that has
+# one disk - so the space is given back unless the swap is actually on. A swap
+# that is off cannot hold anything, so this is safe to run after any outcome.
+if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '^/swapfile$'; then
+  sudo swapoff /swapfile 2>/dev/null || true
+  sudo rm -f /swapfile 2>/dev/null || true
 fi
 free -h
 fail=0

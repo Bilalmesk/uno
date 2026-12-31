@@ -183,8 +183,10 @@ const CAPTURE = () => {
     const uploads = () => page.evaluate(async () => (await (await fetch('/test/uploads')).json()).uploads);
 
     // 1. A voice note reaches the API, addressed to the chat it was recorded in.
+    await page.evaluate(() => document.querySelector('#btn-silent').click());
     await page.click('#btn-mic');
     await page.waitForFunction(() => !document.querySelector('#voice-bar').hidden, { timeout: 6000 });
+    await page.evaluate(() => document.querySelector('#btn-silent').click());
     await sleep(1200);
     await page.click('#voice-send');
     await page.waitForFunction(() => document.querySelector('#voice-bar').hidden, { timeout: 6000 });
@@ -194,6 +196,7 @@ const CAPTURE = () => {
     const sent = first[0] || { fields: {}, fileSize: 0 };
     check('it is addressed to the chat it was recorded in', sent.fields.peer === 'user:1', String(sent.fields.peer));
     check('it goes on the audio path', sent.fields.audio === '1', String(sent.fields.audio));
+    check('it keeps the silent mode from recording start', sent.fields.silent === '1', String(sent.fields.silent));
     check('it carries the duration the timer showed',
       Number(sent.fields.duration) >= 1, String(sent.fields.duration));
     check('it carries the recorded bytes', sent.fileSize === 6, String(sent.fileSize));

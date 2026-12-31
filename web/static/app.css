@@ -4082,7 +4082,20 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .chat-hover-facts { display: flex; gap: 10px; font-size: 11.5px; color: var(--muted); }
 
 /* A composer mode that changes what the send does, so it stays visibly on. */
-#btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+#btn-plus { position: relative; }
+#btn-plus .silent-badge { display: none; }
+#btn-plus[data-silent] .silent-badge {
+  display: block;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  pointer-events: none;
+}
 
 /* Keep all six actions reachable in a direct chat. The profile button
    still covers the title when there isn't room for its portrait. */

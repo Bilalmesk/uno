@@ -23,10 +23,12 @@ type ScheduledHistory struct {
 }
 
 type ScheduledItem struct {
-	Date       int    `json:"date"`
-	Preview    string `json:"preview"`
-	Processing bool   `json:"processing"`
-	Repeats    bool   `json:"repeats"`
+	Date         int    `json:"date"`
+	Preview      string `json:"preview"`
+	Processing   bool   `json:"processing"`
+	Repeats      bool   `json:"repeats"`
+	RepeatPeriod int    `json:"repeat_period,omitempty"`
+	Silent       bool   `json:"silent,omitempty"`
 }
 
 var ErrScheduledHistory = errors.New("Scheduled messages could not be loaded.")
@@ -40,10 +42,19 @@ type ScheduledText struct {
 	Peer         string `json:"peer"`
 	Text         string `json:"text"`
 	ScheduleDate int    `json:"schedule_date"`
+	RepeatPeriod int    `json:"repeat_period,omitempty"`
 	Silent       bool   `json:"silent"`
 }
 
 func (s ScheduledText) Valid() bool {
+	// Telegram repeats in fixed seconds, not calendar months. Do not admit
+	// the test data center's minute-long intervals in a real account.
+	const day = 86400
+	switch s.RepeatPeriod {
+	case 0, day, 7 * day, 14 * day, 30 * day, 91 * day, 182 * day, 365 * day:
+	default:
+		return false
+	}
 	id, err := strconv.ParseInt(s.Account, 10, 64)
 	return err == nil && id > 0 && strconv.FormatInt(id, 10) == s.Account &&
 		validScheduleDate(s.ScheduleDate) && ValidMessageText(s.Text) == nil
@@ -61,7 +72,7 @@ func (m *Manager) ScheduleText(ctx context.Context, draft ScheduledText) error {
 	self, _ := strconv.ParseInt(draft.Account, 10, 64)
 	current := func() bool {
 		m.mu.Lock()
-		same := m.self != nil && m.self.ID == self
+		same := m.self != nil && m.self.ID == self && (draft.RepeatPeriod == 0 || m.self.Premium)
 		m.mu.Unlock()
 		return same && active()
 	}
@@ -81,13 +92,16 @@ func submitScheduledText(ctx context.Context, api scheduledTextRPC, draft Schedu
 	nonce := rand.Int63()
 	req := sendTextRequest(peer, draft.Text, 0, nonce, draft.Silent, nil, 0)
 	req.SetScheduleDate(draft.ScheduleDate)
+	if draft.RepeatPeriod != 0 {
+		req.SetScheduleRepeatPeriod(draft.RepeatPeriod)
+	}
 	result, err := api.MessagesSendMessage(ctx, req)
 	if err != nil || result == nil || !current() || ctx.Err() != nil {
 		return ErrMessageActionUnconfirmed
 	}
 	updates, _, _ := actionUpdates(result)
 	confirmed := confirmedOutgoingMessages(updates, draft.Peer, []int64{nonce}, draft.ScheduleDate)
-	if len(confirmed) != 1 || confirmed[0].Message != draft.Text {
+	if len(confirmed) != 1 || confirmed[0].Message != draft.Text || confirmed[0].ScheduleRepeatPeriod != draft.RepeatPeriod {
 		return ErrMessageActionUnconfirmed
 	}
 	return nil
@@ -185,6 +199,7 @@ func fetchScheduled(ctx context.Context, api scheduledRPC, key string, peer tg.I
 		out.Items = append(out.Items, ScheduledItem{
 			Date: msg.Date, Preview: scheduledPreview(msg),
 			Processing: msg.VideoProcessingPending, Repeats: msg.ScheduleRepeatPeriod > 0,
+			RepeatPeriod: msg.ScheduleRepeatPeriod, Silent: msg.Silent,
 		})
 	}
 	slices.SortStableFunc(out.Items, func(a, b ScheduledItem) int { return a.Date - b.Date })

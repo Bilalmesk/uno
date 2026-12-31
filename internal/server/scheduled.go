@@ -36,7 +36,10 @@ func serveScheduleText(w http.ResponseWriter, r *http.Request, submit func(conte
 		fail(w, http.StatusBadGateway, errors.New("Could not confirm scheduling. Refresh the queue before trying again."))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"peer": draft.Peer, "account": draft.Account, "schedule_date": draft.ScheduleDate, "scheduled": true})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"peer": draft.Peer, "account": draft.Account, "schedule_date": draft.ScheduleDate,
+		"repeat_period": draft.RepeatPeriod, "scheduled": true,
+	})
 }
 
 func serveScheduled(w http.ResponseWriter, r *http.Request, load func(context.Context, string) (tg.ScheduledHistory, error)) {

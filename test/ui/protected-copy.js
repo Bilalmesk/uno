@@ -124,10 +124,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const actions = await page.evaluate(() => Array.from(document.querySelectorAll('#message-menu [data-message-menu-action]'))
       .map((b) => b.dataset.messageMenuAction));
     const item = await page.$(`#message-menu [data-message-menu-action="${action}"]`);
-    if (item) { await item.click(); await sleep(600); }
+    const disabled = item ? await item.evaluate((el) => el.disabled === true) : null;
+    if (item && !disabled) { await item.click(); await sleep(600); }
     await page.keyboard.press('Escape');
     await sleep(150);
-    return { opened: true, actions, clicked: Boolean(item) };
+    return { opened: true, actions, clicked: Boolean(item && !disabled), disabled };
   }
 
   const spies = () => page.evaluate(async () => ({ texts: await Promise.all(window.__textCopies), images: window.__imageCopies,
@@ -188,18 +189,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('a protected photo copies nothing and saves nothing', seen.images === imagesBefore && seen.downloads === 1,
     JSON.stringify(seen));
 
-  // Unknown: the first use is withheld because the core has not answered yet,
-  // and the same action succeeds once it has. Both halves matter - the first
-  // proves unknown does not open the gate, the second proves it is not simply
-  // switched off for this message.
+  // Unknown: the row has not been answered for, so the export entries are offered
+  // disabled - an unanswered ask withholds, because failing open would make the
+  // control bypassable by pulling the network - and the same action succeeds once
+  // the core has answered. Both halves matter: the first proves unknown does not
+  // open the gate, the second proves the action is not simply switched off.
   const unknownMenu = await useAction(505, 'copy_text');
   check('an unknown message still offers the action, so it can be asked about',
     unknownMenu.actions.includes('copy_text'), JSON.stringify(unknownMenu.actions));
+  check('and offers it disabled while the answer is unknown', unknownMenu.disabled === true,
+    JSON.stringify(unknownMenu));
   seen = await spies();
   check('the first use of an unknown message copies nothing', !seen.texts.some((v) => v.includes('not checked this one')),
     JSON.stringify(seen.texts));
-  check('and says why rather than failing silently',
-    seen.toasts.some((v) => /not checked|protected|could not check/i.test(v)), JSON.stringify(seen.toasts));
+  check('and narrates nothing about its own inability',
+    !seen.toasts.some((v) => /not checked|could not check/i.test(v)), JSON.stringify(seen.toasts));
   await useAction(505, 'copy_text');
   seen = await spies();
   check('the same action succeeds once the core has answered',

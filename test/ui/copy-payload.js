@@ -268,10 +268,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('and it does not announce the stale copy as copied',
       copiedCalls.length === 1, `${copiedCalls.length} "Copied" announcements: ${JSON.stringify(copiedCalls)}`);
 
-    // 7b. A refused plain write is the one failure the reader has to hear
-    //     about: nothing reached the clipboard. It used to end in a rejected
+    // 7b. A refused plain write no longer ends in an apology: the text goes to a
+    //     file and the app says where it went. It used to end in a rejected
     //     promise nobody caught - no message, and an unhandled rejection in the
-    //     page - where the old one-line path said "Could not copy".
+    //     page - and then in a "Could not copy" that left the person with nothing.
     await putAndShow(rowFor(7109, 'a copy that will be refused', []));
     await page.evaluate(() => { window.__refuseWrite = true; window.__refuseText = true; });
     const callsBeforeRefusal = (await toastCalls()).length;
@@ -279,8 +279,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(700);
     const refusalCalls = (await toastCalls()).slice(callsBeforeRefusal);
     const unhandled = await page.evaluate(() => window.__unhandled.slice());
-    check('a refused plain write says it could not copy',
-      refusalCalls.some((t) => /could not copy/i.test(t)),
+    check('a refused plain write saves the text and says where it went',
+      refusalCalls.some((t) => /saved to your downloads/i.test(t)),
       JSON.stringify(refusalCalls));
     check('and it leaves no unhandled rejection behind', unhandled.length === 0, JSON.stringify(unhandled));
     check('and it does not claim the copy happened',
@@ -329,8 +329,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       !afterEdit.some((w) => (w.plain || '').includes('old.example')),
       JSON.stringify(afterEdit.map((w) => w.plain)));
     const editToasts = (await toasts()).slice(toastsBeforeEdit);
-    check('and nothing is announced as copied when the row changed under the copy',
-      !editToasts.some((t) => /^copied$/i.test(t.trim())),
+    // The row changing under the copy is asked about once more rather than
+    // refused, so the copy finishes on the current row and announces itself
+    // exactly once - the retired attempt must not announce anything.
+    check('and the copy that survives the re-ask announces itself once',
+      editToasts.filter((t) => /^copied$/i.test(t.trim())).length === 1,
       JSON.stringify(editToasts));
 
     // 9. Equal-start nested spans are the case that produced crossed tags:

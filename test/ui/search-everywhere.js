@@ -125,6 +125,13 @@ function serve() {
       res.write(': open\n\n');
       return;
     }
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      // The real shape the core hands back: a signed-out status, which the page
+      // assigns directly rather than routing through the state handler.
+      req.on('data', () => {});
+      req.on('end', () => json(res, { state: 'unconfigured', self: null, has_api_id: false, configured: false, device_name: '' }));
+      return;
+    }
     if (req.method === 'POST') {
       req.on('data', () => {});
       req.on('end', () => json(res, { ok: true }));
@@ -642,6 +649,108 @@ const snapshot = (page) => page.evaluate(() => ({
       beforeFailedSwitch.until > 0 && afterFailedSwitch.until === 0 && afterFailedSwitch.everywhere === 0 &&
       afterFailedSwitch.session > beforeFailedSwitch.session,
       `earned ${beforeFailedSwitch.until} session ${beforeFailedSwitch.session}; after the failed switch ${afterFailedSwitch.until} / ${afterFailedSwitch.everywhere} session ${afterFailedSwitch.session}`);
+
+    // 21. The directory scope holds a stopped field too. Its timer is a
+    //     different timer and it used to dispatch by itself at expiry, so a stop
+    //     there was a stop in name only.
+    await page.evaluate(() => {
+      state.everywhereNoResume = false; state.everywhereWaitUntil = 0;
+      state.worldNoResume = true; state.worldWaitUntil = Date.now() + 30000;
+    });
+    if (await page.evaluate(() => document.querySelector('#overlay').hidden)) {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    }
+    await page.click('#palette-scopes [data-scope="public"]');
+    await sleep(200);
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    const beforeHeldEdit = app.seen.everywhere.filter((q) => q === 'held directory').length;
+    await page.type('#palette-input', 'held directory');
+    await page.keyboard.press('Enter');
+    await sleep(700);
+    const heldEdit = await page.evaluate(() => ({
+      phase: state.worldSnapshot && state.worldSnapshot.phase,
+      timer: !!state.worldWaitTimer,
+      until: state.worldWaitUntil,
+      text: document.querySelector('#palette-results').textContent.trim(),
+    }));
+    const heldAsked = app.seen.everywhere.filter((q) => q === 'held directory').length - beforeHeldEdit;
+    check('a stopped directory field asks nothing on an edit and arms no timer',
+      heldAsked === 0 && heldEdit.phase === 'stopped' && !heldEdit.timer && heldEdit.until > Date.now(),
+      `${heldAsked} requests, phase ${heldEdit.phase}, timer ${heldEdit.timer}: ${JSON.stringify(heldEdit.text.slice(0, 100))}`);
+
+    // 22. A stopped message field keeps its countdown, rather than saying the
+    //     wait is over the moment it is edited.
+    await page.evaluate(() => { state.worldNoResume = false; state.worldWaitUntil = 0; state.everywhereNoResume = true; state.everywhereWaitUntil = Date.now() + 30000; });
+    if (await page.evaluate(() => document.querySelector('#overlay').hidden)) {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    }
+    await page.click('#palette-scopes [data-scope="everywhere"]');
+    await sleep(200);
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', 'held message');
+    await sleep(200);
+    const heldMessage = await page.evaluate(() => ({
+      phase: state.everywhereSnapshot && state.everywhereSnapshot.phase,
+      wait: state.everywhereSnapshot && state.everywhereSnapshot.wait,
+    }));
+    check('a stopped message field shows the seconds that are left, not zero',
+      heldMessage.phase === 'stopped' && heldMessage.wait > 0,
+      JSON.stringify(heldMessage));
+
+    // 23. A retirement clears the stop with the timers: the flag belongs to the
+    //     account that stopped, and the next account must not inherit it.
+    await page.evaluate(() => {
+      state.everywhereNoResume = true; state.everywhereStoppedBy = 'reader';
+      state.everywhereWaitUntil = Date.now() + 30000;
+      state.remoteSearchSession = 41;
+      state.worldWaitUntil = Date.now() + 30000;
+      state.worldNoResume = true;
+    });
+    await page.evaluate(() => {
+      const out = JSON.parse(JSON.stringify(state.status));
+      out.state = 'ready';
+      delete out.self;
+      handleEvent('state', out);
+    });
+    await sleep(250);
+    const afterRetire = await page.evaluate(() => ({
+      noResume: state.everywhereNoResume, worldNoResume: state.worldNoResume,
+      until: state.everywhereWaitUntil, worldUntil: state.worldWaitUntil,
+    }));
+    check('a retirement clears the stop as well as the deadlines',
+      afterRetire.noResume === false && afterRetire.worldNoResume === false &&
+      afterRetire.until === 0 && afterRetire.worldUntil === 0,
+      JSON.stringify(afterRetire));
+
+    // 24. The real logout, through the button and the POST, rather than a
+    //     synthetic payload: the page assigns that status directly, so nothing
+    //     in the state handler runs, and the search has to be retired here.
+    await page.evaluate(() => {
+      state.remoteSearchSession = 51;
+      state.worldWaitUntil = Date.now() + 30000;
+      state.everywhereWaitUntil = Date.now() + 30000;
+      state.everywhereNoResume = true;
+    });
+    const beforeRealLogout = await page.evaluate(() => ({ until: state.worldWaitUntil, session: state.remoteSearchSession }));
+    page.once('dialog', (d) => d.accept());
+    await page.evaluate(() => document.getElementById('btn-logout').click());
+    await sleep(900);
+    const afterRealLogout = await page.evaluate(() => ({
+      until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil,
+      session: state.remoteSearchSession, noResume: state.everywhereNoResume,
+      signedIn: signedInAccount(),
+    }));
+    check('the logout button retires the session, the wait and the stop',
+      afterRealLogout.until === 0 && afterRealLogout.everywhere === 0 &&
+      afterRealLogout.session > beforeRealLogout.session && afterRealLogout.noResume === false &&
+      afterRealLogout.signedIn === '',
+      `earned ${beforeRealLogout.until} session ${beforeRealLogout.session}; after the button ${afterRealLogout.until} / ${afterRealLogout.everywhere} session ${afterRealLogout.session} noResume ${afterRealLogout.noResume} signedIn "${afterRealLogout.signedIn}"`);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

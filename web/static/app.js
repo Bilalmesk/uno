@@ -58,6 +58,7 @@ const state = {
   // reader has already decided not to sit through should not be restarted by a
   // keystroke.
   everywhereNoResume: false,
+  worldNoResume: false,
   everywhereStoppedBy: 'reader',
   worldRequest: 0,
   worldSnapshot: null,
@@ -17403,10 +17404,13 @@ function beginWorldSearch(query) {
   // A wait that is still running is inherited, not reset: the snapshot is
   // replaced on every keystroke, and a wait kept only on the snapshot was gone
   // by the next character, so the query it was meant to stop went out anyway.
+  // A wait the bound has stopped is inherited the same way and stays stopped:
+  // an edit does not restart a timer that would ask by itself.
   const waiting = state.worldWaitUntil > Date.now();
+  const held = waiting && state.worldNoResume;
   const view = {
     request: ++state.worldRequest, query: String(query || ''),
-    phase: waiting ? 'waiting' : (String(query || '').trim() ? 'pending' : 'idle'),
+    phase: held ? 'stopped' : (waiting ? 'waiting' : (String(query || '').trim() ? 'pending' : 'idle')),
     exact: null, results: [], hidden: 0,
     wait: waiting ? Math.max(1, Math.ceil((state.worldWaitUntil - Date.now()) / 1000)) : 0,
     error: '',
@@ -17417,8 +17421,9 @@ function beginWorldSearch(query) {
   state.worldSnapshot = view;
   // One timer per scope, re-armed rather than stacked, and it reads the current
   // snapshot when it fires so the query typed during the wait is the one that
-  // runs when the wait ends.
-  if (waiting) armWorldWait(state.worldWaitUntil);
+  // runs when the wait ends. A stopped field arms no timer: the retry is the
+  // reader's.
+  if (waiting && !held) armWorldWait(state.worldWaitUntil);
   renderWorldResults();
   return view;
 }
@@ -17436,6 +17441,12 @@ const WORLD_WAIT_RETRIES = 3;
 
 function retireRemoteSearch() {
   state.remoteSearchSession++;
+  // The stop is about one account's wait. A retirement ends the account, so the
+  // stop goes with it: a flag left behind would hold the next account's first
+  // search as though it had stopped it.
+  state.everywhereNoResume = false;
+  state.everywhereStoppedBy = 'reader';
+  state.worldNoResume = false;
   state.everywhereWaitUntil = 0;
   clearEverywhereWait();
   state.worldWaitUntil = 0;
@@ -17513,6 +17524,7 @@ async function runWorldSearch() {
       // deadline stays and the line says how long is left.
       if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
       state.worldWaitTimer = null;
+      state.worldNoResume = true;
       view.phase = 'stopped';
       view.wait = Math.max(0, Math.ceil((state.worldWaitUntil - Date.now()) / 1000));
       renderWorldResults();
@@ -17919,7 +17931,7 @@ function beginEverywhereSearch(query) {
     phase: held ? 'stopped' : (String(query || '').trim() ? 'idle' : 'idle'),
     stoppedBy: state.everywhereStoppedBy,
     wait: held ? Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000)) : 0,
-    hits: [], hidden: 0, truncated: false, wait: 0, error: '',
+    hits: [], hidden: 0, truncated: false, error: '',
   };
   state.everywhereSnapshot = view;
   renderEverywhereResults();
@@ -26553,6 +26565,11 @@ function bindApp() {
     cancelServerDraft();
     try {
       const status = await api('/api/auth/logout', { method: 'POST' });
+      // A logout is the account leaving, not the connection blinking: the search
+      // session, the wait it earned and the stop it was under all go with it.
+      // This path assigns the status directly and never went through the state
+      // handler, so nothing retired the search here.
+      retireRemoteSearch();
       retireSendWaits();
       retireInlineAnimationMedia();
       clearProfileFormats();

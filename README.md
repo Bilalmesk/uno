@@ -85,7 +85,7 @@ What this does not do yet: incoming calls are not supported, group calls are not
 
 ## Playback
 
-Video and voice messages play in the window, with seeking and volume. A video or a voice note is a card with a play button until you press it: nothing is downloaded until then, so a chat full of videos does not pull all of them at once.
+Video and voice messages play in the window, with seeking and volume. Playback starts when you press Play. Uno may load thumbnails or fetch a voice or audio note for its waveform beforehand. New automatic full-media downloads follow **Settings → Download on its own**: the media type must be enabled and its size known and within the chosen limit. Thumbnails and already-cached media are not subject to that download gate.
 
 The player needs a real HTTP origin, because the window refuses to load media over Uno's own `uno://` scheme at all. So the core runs a small media server on loopback, and it is built to be a boring door: it binds `127.0.0.1` on a port the system picks, every request needs a random token minted for exactly one item in this session, a wrong token or a foreign host name is refused, signing out invalidates every token minted before it, and the server never logs a path, a URL or a media id.
 

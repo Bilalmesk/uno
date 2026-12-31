@@ -48,6 +48,10 @@ const state = {
   everywhereRequest: 0,
   everywhereWaitUntil: 0,
   everywhereWaitTimer: null,
+  // The account the page last heard about, kept because a payload that is not
+  // ready carries no `self` and signedInAccount() answers '' for it: the
+  // remembered id is the only thing that can tell a reconnect from a switch.
+  supportOwner: '',
   worldRequest: 0,
   worldSnapshot: null,
   // The flood wait belongs to the account and the scope, not to the answer that
@@ -19955,7 +19959,14 @@ function handleEvent(name, payload) {
       // there, the flood wait it earned is still its own, and retiring the
       // session here dropped that deadline - so the next keystroke asked again
       // during a wait the account had already been told to sit out.
-      const ownerChanged = String(payload.self?.id || '') !== previousSupportOwner;
+      // No owner information is not a different owner. A non-ready payload
+      // carries no `self`, and the ready-again edge is compared against the
+      // account the page last heard about rather than against whatever the
+      // previous status happened to say - which for a reconnect is ''.
+      const reportedOwner = payload.self && payload.self.id != null ? String(payload.self.id) : '';
+      const rememberedOwner = state.supportOwner || '';
+      const ownerChanged = !!reportedOwner && !!rememberedOwner && reportedOwner !== rememberedOwner;
+      if (reportedOwner) state.supportOwner = reportedOwner;
       const connectionReset = payload.state !== 'ready';
       if (ownerChanged || connectionReset) {
         retireActionConfirm();

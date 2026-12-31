@@ -443,6 +443,91 @@ const snapshot = (page) => page.evaluate(() => ({
       publicStopped && publicAsked === 3 && /wait three times, so the search stopped/.test(publicText),
       `stopped: ${publicStopped}, asked ${publicAsked} times: ${JSON.stringify(publicText.slice(0, 120))}`);
 
+    // 15. The reconnect the page actually sees: the core restarts under it, so
+    //     the status goes to a non-ready payload that carries no `self` at all,
+    //     and comes back ready with the same account. "No owner information" is
+    //     not "a different owner": the earned wait is still that account's.
+    await page.evaluate(() => {
+      // Establish the account first: the page has to have heard an owner before
+      // it can tell a reconnect from a switch.
+      const ready = JSON.parse(JSON.stringify(state.status));
+      ready.state = 'ready';
+      handleEvent('state', ready);
+    });
+    await sleep(150);
+    const earnedAgain = await page.evaluate(() => {
+      state.remoteSearchSession = 11;
+      state.worldWaitUntil = Date.now() + 30000;
+      state.everywhereWaitUntil = Date.now() + 30000;
+      return { until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil,
+        session: state.remoteSearchSession, id: state.status.self.id };
+    });
+    await page.evaluate(() => {
+      // The non-ready edge: no `self` in the payload, and no signed-in account.
+      const down = JSON.parse(JSON.stringify(state.status));
+      down.state = 'connecting';
+      delete down.self;
+      handleEvent('state', down);
+    });
+    await sleep(200);
+    const whileDown = await page.evaluate(() => ({ until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil, session: state.remoteSearchSession }));
+    await page.evaluate((id) => {
+      const back = JSON.parse(JSON.stringify(state.status));
+      back.state = 'ready';
+      back.self = Object.assign({}, back.self || {}, { id });
+      handleEvent('state', back);
+    }, earnedAgain.id);
+    await sleep(200);
+    const afterReady = await page.evaluate(() => ({ until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil, session: state.remoteSearchSession }));
+    check('a reconnect that carries no owner at all is not a change of owner',
+      earnedAgain.until > 0 && whileDown.until === earnedAgain.until && afterReady.until === earnedAgain.until &&
+      afterReady.session === earnedAgain.session,
+      `earned ${earnedAgain.until} session ${earnedAgain.session}; down ${whileDown.until}; ready again ${afterReady.until} session ${afterReady.session}`);
+    check('and the message scope keeps its wait across the same reconnect',
+      earnedAgain.everywhere > 0 && whileDown.everywhere === earnedAgain.everywhere && afterReady.everywhere === earnedAgain.everywhere,
+      `earned ${earnedAgain.everywhere}; down ${whileDown.everywhere}; ready again ${afterReady.everywhere}`);
+
+    // 16. Stopping the wait and then pressing Enter asks now, rather than
+    //     leaving a field that looks ready and answers nothing.
+    await page.evaluate(() => { state.everywhereWaitUntil = Date.now() + 30000; state.worldWaitUntil = 0; });
+    if (await page.evaluate(() => document.querySelector('#overlay').hidden)) {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    }
+    await page.click('#palette-scopes [data-scope="everywhere"]');
+    await sleep(150);
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', 'after the stop');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('#everywhere-stop-wait') !== null, { timeout: 6000 });
+    const beforeStopEnter = app.seen.everywhere.filter((q) => q === 'after the stop').length;
+    // Clicked in the page: the countdown re-renders the box every second, so a
+    // node handle taken before the click can be detached by the time it lands.
+    await page.evaluate(() => document.getElementById('everywhere-stop-wait').click());
+    await sleep(150);
+    await page.keyboard.press('Enter');
+    await sleep(600);
+    const afterStopEnter = app.seen.everywhere.filter((q) => q === 'after the stop').length;
+    check('Stop then Enter before the deadline asks now',
+      afterStopEnter === beforeStopEnter + 1,
+      `${beforeStopEnter} -> ${afterStopEnter} requests`);
+
+    // 17. A stopped query asks again once the reader edits it: the bound is on
+    //     that query, not on the field.
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', BOUND_QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /so the search stopped/.test(document.querySelector('#palette-results').textContent), { timeout: 20000 });
+    const beforeEdit = app.seen.everywhere.filter((q) => q === BOUND_QUERY).length;
+    await page.type('#palette-input', ' again');
+    await page.keyboard.press('Enter');
+    await sleep(800);
+    const editedAsked = app.seen.everywhere.filter((q) => q === BOUND_QUERY + ' again').length;
+    check('after the stop, editing the query asks the new one straight away',
+      editedAsked >= 1, `${beforeEdit} for the stopped query, ${editedAsked} for the edited one`);
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   } finally {

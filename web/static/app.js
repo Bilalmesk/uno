@@ -1092,6 +1092,27 @@ Object.assign(AR, {
   'Nobody is listed here.': 'لا أحد مُدرج هنا.',
   'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
   'Owner': 'المالك', 'Admin': 'مشرف', 'Bot': 'بوت',
+  'Administrator rights': 'صلاحيات المشرف',
+  'Promoted by {name}': 'تمت الترقية بواسطة {name}',
+  'Change chat info': 'تغيير معلومات المحادثة',
+  'Post messages': 'نشر الرسائل',
+  'Edit messages': 'تعديل الرسائل',
+  'Delete messages': 'حذف الرسائل',
+  'Ban users': 'حظر المستخدمين',
+  'Invite users': 'دعوة المستخدمين',
+  'Pin messages': 'تثبيت الرسائل',
+  'Add admins': 'إضافة مشرفين',
+  'Remain anonymous': 'البقاء متخفيًا',
+  'Manage calls': 'إدارة المكالمات',
+  'Manage topics': 'إدارة المواضيع',
+  'Post stories': 'نشر القصص',
+  'Edit stories': 'تعديل القصص',
+  'Delete stories': 'حذف القصص',
+  'Manage direct messages': 'إدارة الرسائل المباشرة',
+  'Manage titles': 'إدارة الألقاب',
+  'Manage linked chats': 'إدارة المحادثات المرتبطة',
+  'Manage welcome messages': 'إدارة رسائل الترحيب',
+  'Basic admin access': 'صلاحيات المشرف الأساسية',
   'Deleted account': 'حساب محذوف',
   '{shown} of {total} shown': 'المعروض {shown} من {total}',
   '{total} members': 'الأعضاء: {total}',
@@ -6933,6 +6954,55 @@ function closeMembers() {
   if ($('#members').open) $('#members').close();
 }
 
+function appendAdminDetails(row, member) {
+  if (!member.admin) return;
+  const labels = {
+    change_info: t('Change chat info'),
+    post_messages: t('Post messages'),
+    edit_messages: t('Edit messages'),
+    delete_messages: t('Delete messages'),
+    ban_users: t('Ban users'),
+    invite_users: t('Invite users'),
+    pin_messages: t('Pin messages'),
+    add_admins: t('Add admins'),
+    anonymous: t('Remain anonymous'),
+    manage_call: t('Manage calls'),
+    manage_topics: t('Manage topics'),
+    post_stories: t('Post stories'),
+    edit_stories: t('Edit stories'),
+    delete_stories: t('Delete stories'),
+    manage_direct_messages: t('Manage direct messages'),
+    manage_ranks: t('Manage titles'),
+    manage_linked_peers: t('Manage linked chats'),
+    manage_welcome_messages: t('Manage welcome messages'),
+    other: t('Basic admin access'),
+  };
+  const granted = Array.isArray(member.rights) ? new Set(member.rights) : new Set();
+  const rights = Object.keys(labels).filter(key => granted.has(key));
+  if (!rights.length && !member.rank && !member.promoted_by) return;
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = t('Administrator rights');
+  summary.setAttribute('aria-label', summary.textContent + ' · ' + member.name);
+  details.append(summary);
+  if (member.rank) {
+    const title = document.createElement('bdi');
+    title.textContent = member.rank;
+    details.append(title);
+  }
+  if (member.promoted_by) {
+    const by = document.createElement('p');
+    by.textContent = t('Promoted by {name}').replace('{name}', () => '\u2068' + member.promoted_by + '\u2069');
+    details.append(by);
+  }
+  if (rights.length) {
+    const list = document.createElement('p');
+    list.textContent = rights.map(key => labels[key]).join(' · ');
+    details.append(list);
+  }
+  row.append(details);
+}
+
 async function refreshMembers(view) {
   if (!membersCurrent(view) || view.request) return;
   const status = $('#members-status');
@@ -6981,6 +7051,7 @@ async function refreshMembers(view) {
       if (member.self) row.append(membersBadge(t('You')));
       if (member.kind === 'bot') row.append(membersBadge(t('Bot')));
       if (member.kind === 'deleted') row.append(membersBadge(t('Deleted account')));
+      appendAdminDetails(row, member);
       return row;
     });
     list.replaceChildren(...rows);

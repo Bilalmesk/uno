@@ -24401,8 +24401,10 @@ async function exportWithPermission(message, action, row) {
   if (action === 'copy_image') {
     const imageGuard = exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision });
     const copied = await copyMessageImage(message, imageGuard);
-    // Only the newest copy says anything: a stale one has already given up.
-    if (intent === exportIntent) {
+    // Only the newest copy says anything, and only while the row it copied is
+    // still the row on screen: the intent alone says this action was not
+    // overtaken, not that its message is still there.
+    if (intent === exportIntent && imageGuard()) {
       if (copied === 'copied') toast(t('Copied'));
       else if (copied === 'refused') toast(copyRefusedLine(), true);
     }
@@ -24474,7 +24476,11 @@ async function copyMessageImage(message, current) {
   if (!check()) return 'stale';
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-    return 'copied';
+    // The write settles after the check above, and the clipboard is slow enough
+    // for a chat switch to happen inside it. A write that has landed cannot be
+    // taken back; what can still be decided is whether this copy owns the
+    // result, and a copy whose row retired owns nothing to announce.
+    return check() ? 'copied' : 'stale';
   } catch (err) {
     // The clipboard refused the picture. Nothing is written to disk behind the
     // person's back: the caller says so and offers Save.
@@ -24502,7 +24508,10 @@ async function saveMessageImage(message, current, prefix) {
     mime = String((body && body.mime) || 'image/jpeg').toLowerCase();
     blob = new Blob([bytes], { type: mime });
   } catch (err) {
-    toast(t('Could not save the image.'), true);
+    // The bytes did not arrive. That is only this person's problem to hear about
+    // while the row is still the one on screen; after a switch the sentence
+    // would be about a message nobody is looking at any more.
+    if (check()) toast(t('Could not save the image.'), true);
     return 'failed';
   }
   if (!check()) return 'stale';
@@ -24521,7 +24530,7 @@ async function saveMessageImage(message, current, prefix) {
   } catch (err) {
     link.remove();
     URL.revokeObjectURL(url);
-    toast(t('Could not save the image.'), true);
+    if (check()) toast(t('Could not save the image.'), true);
     return 'failed';
   }
   link.remove();

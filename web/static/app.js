@@ -826,6 +826,7 @@ const AR = {
   'You are not connected. The unread messages will load when the connection returns.': 'لا يوجد اتصال بالإنترنت. ستُحمّل الرسائل غير المقروءة عند عودة الاتصال.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'Saved to your downloads instead': 'تم الحفظ في مجلد التنزيلات بدلًا من النسخ', 'That message is gone.': 'هذه الرسالة لم تعد موجودة.',
   'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Picture in the release notes': 'صورة في ملاحظات الإصدار',
@@ -23859,7 +23860,7 @@ let exportIntent = 0;
 // check happens here, when the action is used, rather than when the menu was
 // offered: a menu built before the answer arrived, or before the message
 // changed, must not act on what it was told then.
-async function exportWithPermission(message, action, row) {
+async function exportWithPermission(message, action, row, movedOnce = false) {
   const intent = ++exportIntent;
   const peer = message.peer_key;
   const scope = chatMenuScope(), load = state.chatLoad;
@@ -23882,7 +23883,18 @@ async function exportWithPermission(message, action, row) {
     String(now.photo_revision || '') !== revision || (now.text || '') !== text ||
     String(now.entities || '') !== entities || now.noforwards !== verdict.state;
   if (moved) {
-    toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+    // The row changed while the answer was out. That is the app's problem to
+    // solve, not the person's to check: ask again about the row as it is now,
+    // once. A second move means the chat is still churning, and the honest
+    // thing then is to say nothing rather than to ask someone to verify it.
+    if (!now || now.deleted) {
+      toast(t('That message is gone.'), true);
+      return;
+    }
+    if (!movedOnce) {
+      await exportWithPermission(now, action, row, true);
+      return;
+    }
     return;
   }
   if (verdict.state !== 'allowed') {
@@ -23896,12 +23908,16 @@ async function exportWithPermission(message, action, row) {
     const stillCurrent = exportStillCurrent({
       message, state: verdict.state, intent, scope, load, peer, revision, text, entities,
     });
-    const wrote = await writeCopyPayload(copyPayload(message), stillCurrent);
+    const payload = copyPayload(message);
+    const wrote = await writeCopyPayload(payload, stillCurrent);
     // Only a copy that is still this copy's clipboard says anything, and only
     // while it is still the newest one.
     if (intent === exportIntent) {
-      if (wrote === 'failed') toast(t('Could not copy'), true);
-      else if (wrote !== 'stale') toast(t('Copied'));
+      if (wrote === 'failed') {
+        // Both clipboard routes were refused. The words still leave the app:
+        // they go to a file, and the line says which of the two happened.
+        if (saveText(payload.plain || '', 'uno-copy.txt')) toast(t('Saved to your downloads instead'));
+      } else if (wrote !== 'stale') toast(t('Copied'));
     }
     return;
   }

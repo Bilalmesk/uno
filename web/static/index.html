@@ -241,6 +241,11 @@
         <div class="story-shelf-rail" id="story-shelf-rail" role="group" aria-label="Active stories"></div>
       </section>
       <div class="chatlist" id="chatlist" role="group" aria-label="Chats"></div>
+      <div id="archive-undo" hidden>
+        <span role="status"><bdi class="row-name" id="archive-undo-name"></bdi><span id="archive-undo-state"></span></span>
+        <button type="button" class="link-btn" id="archive-undo-action" aria-describedby="archive-undo-name archive-undo-state">Undo</button>
+        <button type="button" class="icon-btn small" id="archive-undo-dismiss" aria-label="Dismiss">×</button>
+      </div>
       <!-- A hover card for a chat row. It shows what the list already knows and
            fetches nothing: hovering a chat must never cost a request. -->
       <div class="chat-hover" id="chat-hover" role="tooltip" hidden></div>

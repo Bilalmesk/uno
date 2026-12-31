@@ -153,6 +153,33 @@ function serve() {
       seen.rows.length === 4 && seen.rows[0] === 'user:5012345678' &&
       seen.rows.slice(1).every((key) => ['user:1', 'user:2', 'user:3'].includes(key)), JSON.stringify(seen.rows));
 
+    // Only one confirmed, still reversible move may be undone. This is an
+    // inverse core request, never a cosmetic change to the list.
+    const moveOne = action => page.evaluate(value =>
+      runArchive({ peer: 'user:1', scope: chatMenuScope() }, value), action);
+    const undoHidden = () => page.$eval('#archive-undo', el => el.hidden);
+    await moveOne('archive');
+    check('a confirmed archive offers undo for the named chat', !await undoHidden() &&
+      (await page.$eval('#archive-undo-name', el => el.textContent)) === 'Hamza Amrani');
+    await page.click('#archive-undo-action');
+    await page.waitForFunction(() => !pendingChatMenuActions.size);
+    check('undo unarchives once and restores the original chat',
+      state.posts.map(p => p.action + '/' + p.peer).join() === 'archive/user:1,unarchive/user:1' &&
+      await undoHidden() && (await control()).rows.includes('user:1'), JSON.stringify(state.posts));
+    await moveOne('archive');
+    await moveOne('unarchive');
+    check('unarchive can be reversed too', !await undoHidden());
+    const beforeStaleUndo = state.posts.length;
+    await page.evaluate(() => { accountView.snapshot = { scope: 'other-profile' }; });
+    await page.click('#archive-undo-action');
+    await page.evaluate(() => { accountView.snapshot = null; });
+    check('a stale undo cannot change another account', await undoHidden() && state.posts.length === beforeStaleUndo);
+    state.refused = 'user:1';
+    await moveOne('archive');
+    check('a refused move offers no undo', await undoHidden() && (await control()).rows.includes('user:1'));
+    state.refused = '';
+    state.posts.length = 0;
+
     // Keyboard and pointer selection must not open a chat or mutate the list.
     const chat = id => '#chatlist .row[data-peer="user:' + id + '"]';
     const selected = () => page.$$eval('#chatlist .row[aria-pressed="true"]', nodes => nodes.map(n => n.dataset.peer).sort());

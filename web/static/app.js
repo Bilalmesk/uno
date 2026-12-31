@@ -709,6 +709,7 @@ const AR = {
   'Show selected item': 'عرض العنصر المحدّد',
   'Choose an item above, then set its visibility. Ctrl + right-click also opens the extended menu.': 'اختر عنصرًا أعلاه ثم حدّد طريقة ظهوره. يمكنك أيضًا فتح القائمة الموسّعة بالضغط على Ctrl والنقر بزر الفأرة الأيمن.',
   'More actions': 'إجراءات إضافية',
+  'Undo': 'تراجع',
   'Composer buttons': 'أزرار كتابة الرسائل',
   'Attach stays visible during silent sending so you can turn sound back on.': 'يبقى زر الإرفاق ظاهرًا أثناء الإرسال دون صوت لتتمكّن من إعادة تشغيل الصوت.',
   'Automatic theme': 'السمة التلقائية',
@@ -4213,6 +4214,7 @@ async function archiveAllInView() {
   if (!confirm(question) || !current()) return;
   const button = $('#archive-all');
   archiveAllRunning = true;
+  clearArchiveUndo();
   button?.setAttribute('aria-busy', 'true');
   button?.setAttribute('aria-disabled', 'true');
   let done = 0;
@@ -4322,6 +4324,7 @@ function selectExistingChat(row) {
 
 function renderDialogs() {
   const list = $('#chatlist');
+  if (archiveUndo && !archiveUndo.valid()) clearArchiveUndo();
   syncStoryShelfFolder();
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
@@ -4600,6 +4603,7 @@ const batchLabels = {
   mark_read: 'Mark as read', mark_unread: 'Mark as unread',
 };
 function paintChatBatch(snapshot) {
+  if (archiveUndo) clearArchiveUndo();
   const batch = chatBatch;
   if (!snapshot || !batch.current()) return endChatBatch();
   const selected = [];
@@ -4709,6 +4713,13 @@ async function applyChatBatch(action) {
 
 function bindChatList() {
   const list = $('#chatlist');
+  $('#archive-undo-dismiss').addEventListener('click', clearArchiveUndo);
+  $('#archive-undo-action').addEventListener('click', event => {
+    const request = archiveUndo;
+    if (!event.isTrusted || !request) return;
+    clearArchiveUndo();
+    if (request.valid()) void runArchive(request, request.reverse, null, true);
+  });
   const rowOf = (target) => target.closest('.row[data-peer]');
   const openRow = (row) => openPeer(row.dataset.peer, 0, null, { sourceRow: row });
   $('#chat-batch-cancel').addEventListener('click', () => endChatBatch(true));
@@ -5497,11 +5508,54 @@ function dialogActionFailureCopy(action, err, confirmed) {
 
 // All three archive controls share one in-flight lock. The original peer,
 // action and scope are checked again even when a menu was open during a sync.
-async function runArchive({ peer, scope }, action, button) {
+let archiveUndo = null;
+let archiveSequence = 0;
+
+function clearArchiveUndo() {
+  archiveSequence++;
+  if (!archiveUndo) return;
+  clearTimeout(archiveUndo.timer);
+  archiveUndo = null;
+  const bar = $('#archive-undo');
+  const hadFocus = bar.contains(document.activeElement);
+  bar.hidden = true;
+  $('#archive-undo-name').textContent = '';
+  $('#archive-undo-state').textContent = '';
+  if (hadFocus) $('#chatlist .row[tabindex="0"]')?.focus({ preventScroll: true });
+}
+
+function offerArchiveUndo(peer, scope, action, owner) {
+  const reverse = action === 'archive' ? 'unarchive' : 'archive';
+  const valid = () => {
+    if (!owner() || chatBatch || archiveAllRunning) return false;
+    const entry = state.dialogs.find(d => d.peer.key === peer);
+    return !!entry && chatMenuActions(entry).includes(reverse);
+  };
+  if (!valid()) return;
+  const bar = $('#archive-undo');
+  $('#archive-undo-name').textContent = peerTitle(peerOf(peer), t('Unnamed'));
+  $('#archive-undo-state').textContent = t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.');
+  bar.hidden = false;
+  const request = { peer, scope, reverse, valid };
+  archiveUndo = request;
+  const expire = () => {
+    if (archiveUndo !== request) return;
+    if (bar.contains(document.activeElement) || bar.matches(':hover')) {
+      request.timer = setTimeout(expire, 1000);
+    } else clearArchiveUndo();
+  };
+  request.timer = setTimeout(expire, 15000);
+}
+
+async function runArchive({ peer, scope }, action, button, undoing = false) {
   if (!scope || !peer || !['archive', 'unarchive'].includes(action)) return;
   const dialog = state.dialogs.find(entry => entry.peer.key === peer);
   const current = () => dialogActionCurrent(scope) && state.dialogs.some(entry => entry.peer.key === peer);
   if (!dialog || !current() || !chatMenuActions(dialog).includes(action)) return;
+  clearArchiveUndo();
+  const sequence = archiveSequence;
+  const owner = dialogOwnerGuard();
+  let refreshed = false;
   const actionKey = scope + '|' + peer;
   pendingChatMenuActions.add(actionKey);
   let confirmed = false;
@@ -5534,7 +5588,7 @@ async function runArchive({ peer, scope }, action, button) {
     toast(t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.'));
     // Leaving the archive view when its last chat leaves it reads as breakage;
     // refetch first so the empty state renders with fresh data.
-    await fetchDialogSnapshot(current);
+    refreshed = await fetchDialogSnapshot(current);
   } catch (err) {
     // A failed refresh cannot undo a successful Telegram write.
     if (confirmed) {
@@ -5554,6 +5608,7 @@ async function runArchive({ peer, scope }, action, button) {
   } finally {
     pendingChatMenuActions.delete(actionKey);
     button?.removeAttribute('aria-busy');
+    if (!undoing && refreshed && sequence === archiveSequence) offerArchiveUndo(peer, scope, action, owner);
   }
 }
 
@@ -20414,6 +20469,7 @@ function handleEvent(name, payload) {
       const switchedAccount = signedInAccount() !== previousSupportOwner;
       if (switchedAccount) {
         ++dialogOwnerGeneration;
+        clearArchiveUndo();
         pendingDialogSnapshot = null;
         retireBotCommands();
         sharedMedia?.close(false);

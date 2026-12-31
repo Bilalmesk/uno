@@ -209,7 +209,7 @@ const AR = {
   // same isolates: {size} arrives as Latin letters and a unit inside a
   // right-to-left line, so without them the run reorders.
   'Total: {posts} indexed posts, {variants} variants, {size} of known size.': 'المجموع: عدد المنشورات المفهرسة \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم المعروف \u2066{size}\u2069.',
-  '{never} of {channels} never scanned.': 'لم يُفحص \u2066{never}\u2069 من أصل \u2066{channels}\u2069.',
+  '{never} of {channels} without a finished scan.': 'لم يكتمل الفحص في \u2066{never}\u2069 من أصل \u2066{channels}\u2069.',
   'Every channel has been scanned.': 'فُحصت كل القنوات.',
   // The byte is the one size unit spelled out rather than drawn as a symbol,
   // and Arabic counts bytes with one word for every number.
@@ -22290,20 +22290,25 @@ function vaultChannelScanLine(channel) {
 // what a channel holds on Telegram.
 function vaultChannelsTotal(channels) {
   const number = new Intl.NumberFormat(dateLocale());
-  let posts = 0, variants = 0, bytes = 0, never = 0;
+  let posts = 0, variants = 0, bytes = 0, unfinished = 0;
   for (const channel of channels) {
     posts += channel.indexed_posts;
     variants += channel.indexed_variants;
     bytes += channel.known_bytes;
-    if (!channel.scan_completed) never += 1;
+    if (!channel.scan_completed) unfinished += 1;
   }
   const line = t('Total: {posts} indexed posts, {variants} variants, {size} of known size.')
     .replace('{posts}', number.format(posts))
     .replace('{variants}', number.format(variants))
     .replace('{size}', vaultIndexSize(bytes));
-  if (!never) return line + ' ' + t('Every channel has been scanned.');
-  return line + ' ' + t('{never} of {channels} never scanned.')
-    .replace('{never}', number.format(never))
+  // The count is scans that never finished, not channels that were never
+  // scanned: a channel whose scan started and stopped is a different state from
+  // one nobody ever scanned, and calling both "never scanned" would tell a
+  // reader something untrue about a channel they can see mid-scan in the rows
+  // below. The label says exactly what the predicate counts.
+  if (!unfinished) return line + ' ' + t('Every channel has been scanned.');
+  return line + ' ' + t('{never} of {channels} without a finished scan.')
+    .replace('{never}', number.format(unfinished))
     .replace('{channels}', number.format(channels.length));
 }
 

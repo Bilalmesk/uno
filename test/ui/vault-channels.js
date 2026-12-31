@@ -17,9 +17,13 @@ const channel = (over) => ({
   unknown_size_variants: 2, scan_completed: true, scanned_at: 1798460000, ...over,
 });
 const SCANNED = channel({});
+// A scan that started and stopped: it has a watermark and no completion, which
+// is a different state from a channel nobody ever scanned (NEVER, below). The
+// totals line counts both as "without a finished scan" and must never call the
+// mid-scan one never scanned.
 const PARTIAL = channel({
   peer_key: 'channel:2', title: 'Half scanned', username: '', indexed_posts: 3,
-  indexed_variants: 3, known_bytes: 2048, unknown_size_variants: 0, scan_completed: false, scanned_at: 0,
+  indexed_variants: 3, known_bytes: 2048, unknown_size_variants: 0, scan_completed: false, scanned_at: 1798300000,
 });
 const NEVER = channel({
   peer_key: 'chat:3', title: 'Quiet group', username: '', indexed_posts: 0,
@@ -108,9 +112,19 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       // + 0 posts, 18 + 3 + 0 variants, 4 GB + 2 kB of known size, and two of the
       // three channels never scanned. It is arithmetic over the rows on screen,
       // so it cannot say anything they do not.
+      // Three scan states in the fixture: one finished (SCANNED), one started
+      // and stopped (PARTIAL), one never scanned (NEVER). The total counts the
+      // two without a finished scan and says exactly that; the rows below tell
+      // the two apart in their own words. Asserting the aggregate alone would
+      // let the label drift from the predicate, so the two unfinished states are
+      // asserted separately as well.
       assert.equal(await text(page, '#vault-channels-total'),
-        'Total: 15 indexed posts, 21 variants, 4 GB of known size. 2 of 3 never scanned.',
+        'Total: 15 indexed posts, 21 variants, 4 GB of known size. 2 of 3 without a finished scan.',
         'the totals add up the rows and say what they count');
+      assert.equal(list[1].scan, 'Showing indexed posts before a scan has finished.',
+        'a scan that started and stopped is not called never scanned');
+      assert.equal(list[2].scan, 'No scan has finished for this channel yet.',
+        'and the channel nobody scanned says its own thing');
       assert.equal(list[2].counts, 'Indexed: 0 posts, 0 variants, 0 bytes.',
         'a channel holding nothing is counted in bytes, not "0 byte"');
 

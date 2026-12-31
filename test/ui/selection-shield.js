@@ -41,6 +41,19 @@ const puppeteer = require('puppeteer-core');
     await page.mouse.down();
     await page.mouse.move(box.x + 40, y, { steps: 6 });
 
+    // The property that separates inert from pointer-events alone: a programmatic
+    // focus request. On a subtree that is only pointer-events: none it succeeds;
+    // on an inert one it is refused. This is what the old shield let through.
+    const focusRefused = await page.evaluate(() => {
+      const button = document.querySelector('.msg[data-id="405"] .bubble button');
+      const before = document.activeElement;
+      button.focus();
+      return { took: document.activeElement === button, inside: Boolean(document.activeElement?.closest?.('.msg[data-id="405"] .bubble')),
+        changed: document.activeElement !== before };
+    });
+    assert.equal(focusRefused.took, false, 'a control inside the bubble refuses focus while the press is held');
+    assert.equal(focusRefused.inside, false, 'and focus is not inside the bubble after asking for it');
+
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');

@@ -9,13 +9,13 @@ import (
 	"github.com/gotd/td/tg"
 )
 
-type inviteFixture struct {
+type inviteExportFixture struct {
 	joinRequestFake
 	writes int
 	reply  func(*tg.MessagesExportChatInviteRequest) (tg.ExportedChatInviteClass, error)
 }
 
-func (f *inviteFixture) MessagesExportChatInvite(_ context.Context, r *tg.MessagesExportChatInviteRequest) (tg.ExportedChatInviteClass, error) {
+func (f *inviteExportFixture) MessagesExportChatInvite(_ context.Context, r *tg.MessagesExportChatInviteRequest) (tg.ExportedChatInviteClass, error) {
 	f.writes++
 	return f.reply(r)
 }
@@ -26,7 +26,7 @@ func TestCreateInviteChecksLiveAuthorityAndNeverRotates(t *testing.T) {
 	peer := &tg.InputPeerChannel{ChannelID: 12, AccessHash: 19}
 	active := true
 	session := joinRequestSession{selfID: 42, current: func() bool { return active }}
-	f := &inviteFixture{}
+	f := &inviteExportFixture{}
 	run := func(o InviteOptions) (string, error) { return exportInvite(ctx, f, session, ch, peer, o) }
 	options := InviteOptions{Title: "Guests", Hours: 24, Uses: 1}
 	for _, record := range []tg.ChannelParticipantClass{

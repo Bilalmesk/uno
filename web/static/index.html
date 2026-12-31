@@ -615,6 +615,32 @@
       </button>
     </header>
     <p id="join-requests-status" role="status" aria-atomic="true"></p>
+    <details id="invite-panel" hidden>
+      <summary id="invite-label">Create invite link</summary>
+      <form id="invite-form" method="post" action="/api/invites/create" aria-labelledby="invite-label" autocomplete="off">
+        <label for="invite-title">Link name (optional)</label>
+        <input id="invite-title" name="title" maxlength="32" dir="auto" />
+        <label for="invite-hours">Expires after</label>
+        <select id="invite-hours" name="hours">
+          <option value="1">One hour</option>
+          <option value="24" selected>One day</option>
+          <option value="168">One week</option>
+          <option value="0">Never expires</option>
+        </select>
+        <div><input id="invite-approval" name="approval" type="checkbox" />
+          <label for="invite-approval">Require admin approval</label></div>
+        <div id="invite-limit">
+          <label for="invite-uses">Maximum uses (blank for unlimited)</label>
+          <input id="invite-uses" name="uses" type="number" min="1" max="99999" step="1" value="1" />
+        </div>
+        <button type="submit" class="primary">Create invite link</button>
+      </form>
+      <p id="invite-status" role="status"></p>
+      <div id="invite-result" hidden>
+        <input id="invite-url" dir="ltr" aria-label="Invite link" readonly autocomplete="off" spellcheck="false" />
+        <button type="button" id="invite-copy" class="secondary">Copy</button>
+      </div>
+    </details>
     <ol id="join-requests-list" tabindex="0" aria-labelledby="join-requests-title" hidden></ol>
     <footer><span id="join-requests-count"></span><button type="button" id="join-requests-refresh">Refresh</button></footer>
   </dialog>

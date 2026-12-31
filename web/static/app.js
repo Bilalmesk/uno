@@ -1090,6 +1090,18 @@ Object.assign(AR, {
   '{shown} of {total} shown': 'المعروض {shown} من {total}',
   '{total} members': 'الأعضاء: {total}',
   'Join requests': 'طلبات الانضمام',
+  'Create invite link': 'إنشاء رابط دعوة',
+  'Link name (optional)': 'اسم الرابط (اختياري)',
+  'Expires after': 'تنتهي صلاحيته بعد',
+  'One hour': 'ساعة واحدة', 'One day': 'يوم واحد', 'One week': 'أسبوع واحد',
+  'Never expires': 'لا تنتهي صلاحيته',
+  'Maximum uses (blank for unlimited)': 'الحد الأقصى للاستخدامات (اتركه فارغًا لعدد غير محدود)',
+  'Require admin approval': 'اشتراط موافقة المشرف',
+  'Invite link': 'رابط الدعوة',
+  'Creating invite link…': 'جارٍ إنشاء رابط الدعوة…',
+  'Invite link created.': 'تم إنشاء رابط الدعوة.',
+  'Invite permission is required.': 'تحتاج إلى صلاحية الدعوة.',
+  'Creation was not confirmed. Check your invite links before trying again.': 'تعذّر تأكيد الإنشاء. تحقّق من روابط الدعوة قبل إعادة المحاولة.',
   'Loading join requests…': 'جارٍ تحميل طلبات الانضمام…',
   'Nobody is waiting to join.': 'لا أحد ينتظر الانضمام.',
   '{n} waiting': 'بانتظار الموافقة: {n}',
@@ -6949,6 +6961,7 @@ function openJoinRequests(target) {
 }
 
 function closeJoinRequests() {
+  resetInvitePanel();
   const view = joinRequestsView;
   joinRequestsView = null;
   if (view?.request) view.request.abort();
@@ -6972,7 +6985,8 @@ function joinRequestsRefusal(err) {
 }
 
 async function refreshJoinRequests(view) {
-  if (!joinRequestsCurrent(view) || view.request) return;
+  if (!joinRequestsCurrent(view) || view.request || view.creatingInvite) return;
+  resetInvitePanel();
   const status = $('#join-requests-status');
   const list = $('#join-requests-list');
   const count = $('#join-requests-count');
@@ -6992,6 +7006,7 @@ async function refreshJoinRequests(view) {
     for (const row of data.requests) {
       if (typeof row?.user_key !== 'string' || typeof row.name !== 'string') throw new Error();
     }
+    $('#invite-panel').hidden = false;
     if (!data.requests.length) {
       status.textContent = t('Nobody is waiting to join.');
       return;
@@ -7069,7 +7084,7 @@ function joinRequestRow(view, row) {
 }
 
 async function decideJoinRequest(view, row, approve) {
-  if (!joinRequestsCurrent(view) || view.deciding) return;
+  if (!joinRequestsCurrent(view) || view.deciding || view.creatingInvite) return;
   view.deciding = true;
   const status = $('#join-requests-status');
   const buttons = view.target ? $('#join-requests-list').querySelectorAll('button') : [];
@@ -7103,7 +7118,64 @@ async function decideJoinRequest(view, row, approve) {
   if (said && joinRequestsCurrent(view)) status.textContent = said;
 }
 
+function resetInvitePanel() {
+  const panel = $('#invite-panel');
+  panel.open = false;
+  panel.hidden = true;
+  const form = $('#invite-form');
+  form.reset();
+  form.hidden = false;
+  $('#invite-limit').hidden = false;
+  $('#invite-uses').disabled = false;
+  $('#invite-status').textContent = '';
+  $('#invite-url').value = '';
+  $('#invite-result').hidden = true;
+}
+
+async function createInvite(event) {
+  event.preventDefault();
+  const view = joinRequestsView;
+  const panel = $('#invite-panel');
+  const form = $('#invite-form');
+  if (!event.isTrusted || !joinRequestsCurrent(view) || view.request || view.deciding ||
+      view.creatingInvite || panel.hidden || !panel.open || form.hidden || !form.reportValidity()) return;
+  const { account, peer, scope } = view.target;
+  const approval = $('#invite-approval').checked;
+  const body = { account_id: account, peer, title: $('#invite-title').value.trim(),
+    hours: Number($('#invite-hours').value), uses: approval ? 0 : Number($('#invite-uses').value), approval };
+  view.creatingInvite = true;
+  form.hidden = true;
+  const status = $('#invite-status');
+  status.textContent = t('Creating invite link…');
+  try {
+    const result = await api('/api/invites/create', { method: 'POST', body: JSON.stringify(body), scope, deadlineMs: 17000 });
+    if (!joinRequestsCurrent(view)) return;
+    if (result?.peer !== peer || typeof result.link !== 'string' || !/^https:\/\/t\.me\/\+[A-Za-z0-9_-]{1,256}$/.test(result.link)) throw new Error();
+    $('#invite-url').value = result.link;
+    $('#invite-result').hidden = false;
+    status.textContent = t('Invite link created.');
+    if (panel.open) $('#invite-copy').focus();
+  } catch (err) {
+    if (joinRequestsCurrent(view)) status.textContent = err.status === 403 ? t('Invite permission is required.') :
+      t('Creation was not confirmed. Check your invite links before trying again.');
+  } finally {
+    view.creatingInvite = false;
+  }
+}
+
 function bindJoinRequests() {
+  $('#invite-form').addEventListener('submit', createInvite);
+  $('#invite-approval').addEventListener('change', event => {
+    $('#invite-limit').hidden = $('#invite-uses').disabled = event.target.checked;
+  });
+  $('#invite-copy').addEventListener('click', async event => {
+    const link = $('#invite-url').value;
+    if (!event.isTrusted || !joinRequestsCurrent(joinRequestsView) || !link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast(t('Copied'));
+    } catch { toast(t('Could not copy'), true); }
+  });
   const box = $('#join-requests');
   box.addEventListener('close', () => { if (!box.open) closeJoinRequests(); });
   $('#join-requests-close').addEventListener('click', closeJoinRequests);

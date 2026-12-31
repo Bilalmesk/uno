@@ -729,70 +729,100 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	const size = 64 * streamPart
 	m := &Manager{}
 	var s *MediaStream
-	// The fetch lets one part through per token, so the test decides how far it
-	// gets instead of guessing how long it takes. Without that, the test is a
-	// measurement of the machine: on a fast one the fetch finishes and retires
-	// before the close that is meant to stop it, and the only thing the failure
-	// could say was "false".
-	tokens := make(chan struct{}, 64)
+	// The gate is BEFORE the write, so one admission is one published part. A
+	// gate after the write marks the part and lets ensure return, and run can
+	// then start another range while the first is still blocked - one token
+	// would admit more than one part and this test would measure nothing.
+	permit := make(chan struct{}, 1)
+	waiting := make(chan struct{}, 64) // a range worker is blocked on the gate
 	fetch := func(ctx context.Context, begin, finish int64) error {
 		body := make([]byte, streamPart)
 		for off := begin; off < finish; off += streamPart {
-			if err := ctx.Err(); err != nil {
-				return err
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case waiting <- struct{}{}:
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-permit:
 			}
 			n := min(int64(streamPart), size-off)
 			if _, err := (&streamWriter{s: s}).WriteAt(body[:n], off); err != nil {
 				return err
-			}
-			select {
-			case <-tokens:
-			case <-ctx.Done():
-				return ctx.Err()
 			}
 		}
 		return nil
 	}
 	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
 	go s.run()
-	// Let the first part through and wait for it to land.
-	tokens <- struct{}{}
+	t.Cleanup(s.Close)
+
+	// The runner reaches the gate and waits there: nothing has been written yet.
+	waitBlocked(t, waiting, 5*time.Second)
+	if got := s.Present(); got != 0 {
+		t.Fatalf("%d bytes were written before the first admission", got)
+	}
+	// One admission, one part.
+	permit <- struct{}{}
 	waitPresent(t, s, streamPart, 5*time.Second)
+	// It is waiting again, so the runner did not exit after the first part.
+	waitBlocked(t, waiting, 5*time.Second)
+
 	// The same video is played again, which is what OpenStream does when it
 	// finds a fetch already running: the new play becomes the one a stop names.
 	s.usePlay("play-2")
 	if _, stopped := m.PauseStream("user:1", 7, "play-1"); stopped {
 		t.Fatal("a close for the play that had gone stopped the fetch of the play that had not")
 	}
-	// The fetch is still running: one more token lets one more part land, and
-	// nothing else has been stopped.
-	tokens <- struct{}{}
+	// Exactly the one part that was admitted, and no more: a close for the old
+	// play must not have published anything.
+	if got := s.Present(); got != streamPart {
+		t.Fatalf("%d bytes are here after a close for the old play; exactly one part was admitted", got)
+	}
+
+	// The next admission publishes exactly the next part, so the fetch is still
+	// running and is still gated.
+	permit <- struct{}{}
 	waitPresent(t, s, 2*streamPart, 5*time.Second)
-	// The play that is actually open stops it. The message says which of the two
-	// reasons the close was refused, because "false" alone told us nothing.
+	if got := s.Present(); got != 2*streamPart {
+		t.Fatalf("%d bytes are here after one more admission; exactly two were admitted", got)
+	}
+
+	// The play that is actually open stops it, and the runner exits rather than
+	// being sampled: the close cancels the context, the fetch returns, and the
+	// runner retires the fetch from the manager on its way out.
 	if _, stopped := m.PauseStream("user:1", 7, "play-2"); !stopped {
-		if live := m.streamFor("user:1:7:full"); live == nil {
+		if m.streamFor("user:1:7:full") == nil {
 			t.Fatal("the close for the open play was refused because the fetch was no longer in the manager")
 		}
 		t.Fatal("the close for the open play was refused while the fetch was still running")
 	}
-	// The fetch stops. One part can still land after the close, because the
-	// fetch may already be past its own context check and writing when the close
-	// arrives; what must not happen is that it keeps going. So the assertion is
-	// that the bytes stop advancing within a bounded time, not that no byte ever
-	// lands after the close.
-	at := s.Present()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		time.Sleep(50 * time.Millisecond)
-		got := s.Present()
-		if got == at {
-			break
-		}
+	if s.ctx.Err() == nil {
+		t.Fatal("the last close did not cancel the range workers")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for m.streamFor("user:1:7:full") != nil {
 		if time.Now().After(deadline) {
-			t.Fatalf("the fetch kept arriving after the open play closed: %d bytes, then %d", at, got)
+			t.Fatal("the runner did not exit after the close")
 		}
-		at = got
+		time.Sleep(2 * time.Millisecond)
+	}
+	at := s.Present()
+	time.Sleep(100 * time.Millisecond)
+	if got := s.Present(); got != at {
+		t.Fatalf("%d bytes were here when the runner exited and %d later", at, got)
+	}
+}
+
+// waitBlocked waits for a range worker to reach the gate.
+func waitBlocked(t *testing.T, waiting chan struct{}, within time.Duration) {
+	t.Helper()
+	select {
+	case <-waiting:
+	case <-time.After(within):
+		t.Fatal("no range worker reached the gate")
 	}
 }
 

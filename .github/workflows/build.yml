@@ -1944,6 +1944,11 @@ jobs:
   harness:
     name: The interface is exercised, not just compiled (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    # A shard that stalls holds this required check until GitHub's default six
+    # hours run out, with nothing to end it: on 31 Dec one shard ran 26m16s and
+    # this job had no bound of its own. 45 minutes is well clear of the slowest
+    # honest shard and short enough that a stall ends inside the hour.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

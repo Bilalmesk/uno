@@ -28,16 +28,6 @@ import (
 	"uno/internal/download"
 )
 
-// testHookStream lets a test hold one of the windows where a fetch can be
-// retired between being found and being used, which is where a check-then-act
-// would hand a player a stream that is already gone. The stages are "reuse"
-// (after the lookup, before the re-validation), "insert" (before a new fetch is
-// recorded and this play attached), "kept" (after the record and the attach,
-// before the caller is answered) and "retire" (inside a retirement, before the
-// fetch is dropped from the manager). Nil in production; every call site is one
-// nil check.
-var testHookStream func(stage string, s *MediaStream)
-
 // streamPart is the unit a fetch is asked for in. It is Telegram's own part
 // size, because a range that starts anywhere else is refused by the protocol.
 const streamPart = download.PartSize
@@ -745,8 +735,8 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	}
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if live := m.streamFor(cacheID); live != nil {
-		if testHookStream != nil {
-			testHookStream("reuse", live)
+		if m.testHookStream != nil {
+			m.testHookStream("reuse", live)
 		}
 		// A second play of the same media joins the fetch that is running and
 		// becomes the play a stop has to name. The lookup above is only a hint:
@@ -847,12 +837,12 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	if whole {
 		return s, nil
 	}
-	if testHookStream != nil {
-		testHookStream("insert", nil)
+	if m.testHookStream != nil {
+		m.testHookStream("insert", nil)
 	}
 	other := m.keepStream(cacheID, s, play)
-	if testHookStream != nil {
-		testHookStream("kept", other)
+	if m.testHookStream != nil {
+		m.testHookStream("kept", other)
 	}
 	if other != nil {
 		// keepStream attached this play under the lock it also retires under,
@@ -922,8 +912,8 @@ func (m *Manager) keepStream(cacheID string, s *MediaStream, play string) *Media
 
 // retireStream drops a fetch that is over or was let go.
 func (m *Manager) retireStream(cacheID string, s *MediaStream) {
-	if testHookStream != nil {
-		testHookStream("retire", s)
+	if m.testHookStream != nil {
+		m.testHookStream("retire", s)
 	}
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()

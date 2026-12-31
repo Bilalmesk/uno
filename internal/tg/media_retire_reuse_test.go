@@ -32,7 +32,7 @@ func putStream(t *testing.T, m *Manager, peer string, id int, size int64, play s
 // liveOrRefused is the assertion both of these tests end on, and it is the one
 // a person needs: the reopen either plays the video or says it will not. A
 // stream that is not the live one, and not a stated refusal, is neither.
-func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheID string, want *MediaStream, body []byte) {
+func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheID string, body []byte) {
 	t.Helper()
 	if err != nil {
 		if err.Error() == "" {
@@ -46,9 +46,6 @@ func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheI
 	}
 	if live := m.streamFor(cacheID); got != live {
 		t.Fatalf("the reopen answered a stream the manager does not hold: it is neither the live fetch nor a refusal")
-	}
-	if want != nil && got != want {
-		t.Fatalf("the reopen answered a different stream than the live one the manager holds")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -83,7 +80,7 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 	resume := make(chan struct{})
 	retiring := make(chan *MediaStream, 1)
 	letRetire := make(chan struct{})
-	testHookStream = func(stage string, s *MediaStream) {
+	m.testHookStream = func(stage string, s *MediaStream) {
 		switch stage {
 		case "reuse":
 			reached <- s
@@ -93,7 +90,7 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 			<-letRetire
 		}
 	}
-	defer func() { testHookStream = nil }()
+	defer func() { m.testHookStream = nil }()
 	// A reopen that falls through starts its own fetch; this is what it fetches.
 	// The same bytes the first fetch wrote, so a read that lands on either is
 	// the file's own and not a difference in what was served.
@@ -157,7 +154,7 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 		n, readErr := got.s.ReadAt(context.Background(), b, 0)
 		t.Fatalf("the reopen answered the stream it had already retired: read n=%d err=%v", n, readErr)
 	}
-	liveOrRefused(t, m, got.s, got.err, old.cacheID, nil, body)
+	liveOrRefused(t, m, got.s, got.err, old.cacheID, body)
 }
 
 // The same window on the other path: an open that finds nothing running creates
@@ -174,7 +171,7 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 	letKeep := make(chan struct{})
 	retiring := make(chan *MediaStream, 1)
 	letRetire := make(chan struct{})
-	testHookStream = func(stage string, s *MediaStream) {
+	m.testHookStream = func(stage string, s *MediaStream) {
 		switch stage {
 		case "insert":
 			beforeKeep <- struct{}{}
@@ -184,7 +181,7 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 			<-letRetire
 		}
 	}
-	defer func() { testHookStream = nil }()
+	defer func() { m.testHookStream = nil }()
 
 	type answer struct {
 		s   *MediaStream
@@ -233,5 +230,5 @@ func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
 	if got.err == nil && got.s == dead {
 		t.Fatal("the open attached its play to a fetch that had been retired")
 	}
-	liveOrRefused(t, m, got.s, got.err, dead.cacheID, nil, bytes.Repeat([]byte{0x51}, int(size)))
+	liveOrRefused(t, m, got.s, got.err, dead.cacheID, bytes.Repeat([]byte{0x51}, int(size)))
 }

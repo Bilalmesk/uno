@@ -943,12 +943,7 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 			return state.present, false
 		}
 		if state.present < state.size {
-			m.streamMu.Lock()
-			if m.paused == nil {
-				m.paused = map[string]pausedMedia{}
-			}
-			m.paused[cacheID] = state
-			m.streamMu.Unlock()
+			m.rememberPaused(cacheID, state)
 		}
 		return state.present, true
 	}
@@ -961,6 +956,39 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 		return 0, false
 	}
 	return state.present, true
+}
+
+// Keep only a bounded working set of resume hints. Eviction forgets the
+// bitmap, not the file; a later open must fetch parts it cannot verify anew.
+const pausedMediaLimit = 64
+
+func (m *Manager) rememberPaused(cacheID string, state pausedMedia) {
+	m.streamMu.Lock()
+	defer m.streamMu.Unlock()
+	now := time.Now()
+	for key, existing := range m.paused {
+		if now.Sub(existing.at) > streamLifetime {
+			delete(m.paused, key)
+		}
+	}
+	if now.Sub(state.at) > streamLifetime {
+		return
+	}
+	if m.paused == nil {
+		m.paused = map[string]pausedMedia{}
+	}
+	m.paused[cacheID] = state
+	for len(m.paused) > pausedMediaLimit {
+		var oldest string
+		var oldestAt time.Time
+		found := false
+		for key, existing := range m.paused {
+			if !found || existing.at.Before(oldestAt) || (existing.at.Equal(oldestAt) && key < oldest) {
+				oldest, oldestAt, found = key, existing.at, true
+			}
+		}
+		delete(m.paused, oldest)
+	}
 }
 
 // resumeParts fills a fresh fetch's bookkeeping from what a closed player left,

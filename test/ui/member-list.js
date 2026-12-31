@@ -25,7 +25,8 @@ const ROSTER = {
   live: true,
   members: [
     { key: 'user:5012345678', kind: 'user', name: 'Bilal Meskine', username: 'Bilalmesk', self: true, admin: true, owner: true },
-    { key: 'user:1', kind: 'user', name: 'Hamza Amrani', username: 'hamza_a', admin: true },
+    { key: 'user:1', kind: 'user', name: 'Hamza Amrani', username: 'hamza_a', admin: true,
+      rank: '<b>Moderator</b>', promoted_by: 'Team Lead', rights: ['ban_users', 'manage_call', 'unknown_flag'] },
     { key: 'user:2', kind: 'user', name: 'Sara Bennani' },
     { key: 'user:9', kind: 'bot', name: 'Uno Bot', username: 'unobot' },
   ],
@@ -185,6 +186,19 @@ function serve() {
         JSON.stringify(roster.rows.map((row) => row.handle)));
       check(`the footer says how many the chat holds (${lang})`, roster.count === words.total, roster.count);
       check(`the panel names the chat it belongs to (${lang})`, roster.peer === 'Build Room', roster.peer);
+      await page.focus('#members-list summary');
+      await page.keyboard.press('Enter');
+      const admin = await page.evaluate(() => {
+        const panels = document.querySelectorAll('#members-list details');
+        const d = panels[0];
+        return { count: panels.length, open: d.open, text: d.innerText, markup: !!d.querySelector('b') };
+      });
+      check(`only reported admin rights are shown by keyboard (${lang})`,
+        admin.count === 1 && admin.open && admin.text.includes(lang === 'ar' ? 'حظر المستخدمين' : 'Ban users') &&
+        admin.text.includes(lang === 'ar' ? 'إدارة المكالمات' : 'Manage calls') &&
+        !admin.text.includes('unknown_flag') && !admin.text.includes(lang === 'ar' ? 'إضافة مشرفين' : 'Add admins'), admin.text);
+      check(`the title is plain text and the promoter is named (${lang})`,
+        admin.text.includes('<b>Moderator</b>') && !admin.markup && admin.text.includes('Team Lead'), admin.text);
 
       // Closing and reopening reads again: the roster is never a cache.
       await page.click('#members-close');

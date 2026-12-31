@@ -17,13 +17,17 @@ var ErrPeerMembersUnavailable = errors.New("The member list is unavailable.")
 // cached: a member list is live or it is nothing, and a stale roster is worse
 // than a refusal because it names people who have left.
 type PeerMember struct {
-	Key      string `json:"key"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	Username string `json:"username,omitempty"`
-	Self     bool   `json:"self,omitempty"`
-	Admin    bool   `json:"admin,omitempty"`
-	Owner    bool   `json:"owner,omitempty"`
+	Key        string   `json:"key"`
+	Kind       string   `json:"kind"`
+	Name       string   `json:"name"`
+	Username   string   `json:"username,omitempty"`
+	Self       bool     `json:"self,omitempty"`
+	Admin      bool     `json:"admin,omitempty"`
+	Owner      bool     `json:"owner,omitempty"`
+	Rank       string   `json:"rank,omitempty"`
+	Rights     []string `json:"rights,omitempty"`
+	PromotedBy string   `json:"promoted_by,omitempty"`
+	promoterID int64
 }
 
 // PeerMembers is the roster for one chat. Total is what Telegram says the chat
@@ -148,6 +152,10 @@ func fetchPeerMembers(ctx context.Context, api peerMembersRPC, peer store.Peer, 
 		if mark, ok := flags[id]; ok {
 			member.Admin = mark.Admin
 			member.Owner = mark.Owner
+			member.Rank, member.Rights = mark.Rank, mark.Rights
+			if p := byID[mark.promoterID]; mark.promoterID > 0 && p != nil && !p.Min && !p.Deleted {
+				member.PromotedBy = profileText(p.FirstName+" "+p.LastName, 120, false)
+			}
 		}
 		if member.Name == "" && member.Username == "" {
 			member.Name = "Deleted account"
@@ -197,6 +205,32 @@ func chatParticipantIDs(rows []tg.ChatParticipantClass) ([]int64, map[int64]Peer
 	return ids, flags
 }
 
+// Report only the flags supplied by Telegram. A roster is display data and
+// cannot authorize an admin action. Basic groups have no per-admin flags.
+func memberRights(r tg.ChatAdminRights) []string {
+	var rights []string
+	for _, flag := range []struct {
+		key     string
+		granted bool
+	}{
+		{"change_info", r.ChangeInfo}, {"post_messages", r.PostMessages},
+		{"edit_messages", r.EditMessages}, {"delete_messages", r.DeleteMessages},
+		{"ban_users", r.BanUsers}, {"invite_users", r.InviteUsers},
+		{"pin_messages", r.PinMessages}, {"add_admins", r.AddAdmins},
+		{"anonymous", r.Anonymous}, {"manage_call", r.ManageCall},
+		{"manage_topics", r.ManageTopics}, {"post_stories", r.PostStories},
+		{"edit_stories", r.EditStories}, {"delete_stories", r.DeleteStories},
+		{"manage_direct_messages", r.ManageDirectMessages}, {"manage_ranks", r.ManageRanks},
+		{"manage_linked_peers", r.ManageLinkedPeers}, {"manage_welcome_messages", r.ManageWelcomeMessages},
+		{"other", r.Other},
+	} {
+		if flag.granted {
+			rights = append(rights, flag.key)
+		}
+	}
+	return rights
+}
+
 // channelParticipantIDs reads a channel's roster, where the admin and creator
 // rows are separate types from a plain member.
 func channelParticipantIDs(rows []tg.ChannelParticipantClass) ([]int64, map[int64]PeerMember) {
@@ -215,12 +249,14 @@ func channelParticipantIDs(rows []tg.ChannelParticipantClass) ([]int64, map[int6
 		case *tg.ChannelParticipantAdmin:
 			if v != nil && v.UserID > 0 {
 				ids = append(ids, v.UserID)
-				flags[v.UserID] = PeerMember{Admin: true}
+				flags[v.UserID] = PeerMember{Admin: true, Rank: profileText(v.Rank, 32, false),
+					Rights: memberRights(v.AdminRights), promoterID: v.PromotedBy}
 			}
 		case *tg.ChannelParticipantCreator:
 			if v != nil && v.UserID > 0 {
 				ids = append(ids, v.UserID)
-				flags[v.UserID] = PeerMember{Admin: true, Owner: true}
+				flags[v.UserID] = PeerMember{Admin: true, Owner: true, Rank: profileText(v.Rank, 32, false),
+					Rights: memberRights(v.AdminRights)}
 			}
 		}
 	}

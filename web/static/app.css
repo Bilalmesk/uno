@@ -4055,6 +4055,11 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    ellipsised, a badge is not, because "Owner" is the fact being looked for. */
 #members-list .member-badge { flex: none; margin-inline-start: auto; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: var(--text-2); font-size: 11.5px; }
 #members-list .member-badge + .member-badge { margin-inline-start: 0; }
+#members-list .member-row:has(details) { flex-wrap: wrap; }
+#members-list details { flex: 1 0 100%; min-width: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#members-list summary { cursor: pointer; color: var(--accent); width: fit-content; max-width: 100%; padding-block: 3px; }
+#members-list details p { margin: 4px 0; color: var(--text-2); }
+#members-list details bdi { font-weight: 600; }
 #members :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Join requests borrow the same frame as the roster, and differ where the

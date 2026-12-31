@@ -13,7 +13,9 @@ mod build_stamp;
 mod camera_consent;
 mod download_preferences;
 mod toast;
+mod crash;
 mod toast_activation;
+mod url_scheme;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -495,6 +497,65 @@ mod single_instance {
     pub fn wait_for_quit(handle: isize) -> bool {
         let Some(event) = OwnedHandle::new(handle) else { return false; };
         unsafe { WaitForSingleObject(event.0, INFINITE) == WAIT_OBJECT_0 }
+    }
+
+    fn link_event_name(pid: u32) -> Vec<u16> {
+        wide(&format!("Local\\uno-open-link-{pid}"))
+    }
+
+    /// Each shell owns a separate link event, refused if one already exists, the
+    /// same rule as the quit event and for the same reason: a PID can be reused
+    /// and a stranger's event is not this process's to listen on.
+    ///
+    /// Auto-reset, so one signal wakes the waiter once. The handle is never
+    /// closed here: it belongs to the process, and the waiter below waits on it
+    /// for as long as the process lives.
+    pub fn link_event() -> Option<isize> {
+        unsafe {
+            let event = CreateEventW(std::ptr::null(), 0, 0, link_event_name(std::process::id()).as_ptr());
+            if event == 0 {
+                return None;
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(event);
+                return None;
+            }
+            Some(event)
+        }
+    }
+
+    /// Waits for one link. Not wrapped in `OwnedHandle` on purpose: a loop that
+    /// owns the handle would close it after the first link and wait on a closed
+    /// one for the second.
+    pub fn wait_for_link(handle: isize) -> bool {
+        if handle == 0 {
+            return false;
+        }
+        unsafe { WaitForSingleObject(handle, INFINITE) == WAIT_OBJECT_0 }
+    }
+
+    /// Wakes the running Uno, found the same way `quit_running` finds it: by its
+    /// window, then by checking the process behind that window is this same
+    /// executable. A window titled "Uno" belonging to something else is not a
+    /// reason to signal a name.
+    pub fn signal_link() -> bool {
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), wide("Uno").as_ptr());
+            let mut pid = 0;
+            if hwnd == 0 || GetWindowThreadProcessId(hwnd, &mut pid) == 0 || pid == std::process::id() {
+                return false;
+            }
+            let Some(process) = OwnedHandle::new(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)) else {
+                return false;
+            };
+            if !same_image(process.0) {
+                return false;
+            }
+            let Some(event) = OwnedHandle::new(OpenEventW(EVENT_MODIFY_STATE, 0, link_event_name(pid).as_ptr())) else {
+                return false;
+            };
+            SetEvent(event.0) != 0
+        }
     }
 
     fn image_path(process: isize) -> Option<Vec<u16>> {
@@ -1111,6 +1172,11 @@ fn set_window_icons(window: &tao::window::Window, scale: f64) {
 }
 
 fn main() {
+    // First, before anything can panic: a shell that dies without a report is
+    // the case this exists for, and a hook installed later misses exactly the
+    // startup failures that are hardest to reproduce.
+    crash::install();
+
     // Answered before anything opens a window, so a terminal, a support script
     // or CI can ask a shipped binary what it is. A windowed program has no
     // console of its own, but a redirected stdout still reaches the caller:
@@ -1141,9 +1207,27 @@ fn main() {
         return;
     }
 
+    // A tg:// link arrives as an argument, put there by Windows from the
+    // registry entry the installer writes. It is read before the instance
+    // check because a second Uno exists only to hand its link to the first one.
+    let opening = url_scheme::argument(std::env::args().skip(1));
+
     #[cfg(windows)]
     // One Uno at a time, by name rather than by window title.
     if !single_instance::claim() {
+        // The link is left where the running Uno will find it, and only then is
+        // it asked to come forward. Writing first and signalling second is the
+        // order that matters: the other process reads the file the moment it is
+        // woken, so a signal that arrived before the write would lose the link.
+        if let Some(link) = opening.as_deref() {
+            if url_scheme::write_handoff(link) {
+                if !single_instance::signal_link() {
+                    log_line("link: no running Uno answered, the link was not opened");
+                }
+            } else {
+                log_line("link: could not leave the link for the running Uno");
+            }
+        }
         if single_instance::focus_existing() {
             return;
         }
@@ -1218,6 +1302,15 @@ fn main() {
         }
     }
 
+    // A link that started this process has no other Uno to go to. The script
+    // waits for the page's event handler rather than assuming it is there, so
+    // it can be sent before the window exists, exactly like an activation.
+    // Not Windows-only: a tg:// argument can arrive from any desktop's handler,
+    // and the script is the same one either way.
+    if let Some(link) = opening.clone() {
+        let _ = proxy.send_event(UserEvent::Eval(url_scheme::script(&link)));
+    }
+
     // An upgrade asks a running Uno to leave before it touches the files. The
     // request arrives as an event so the exit happens on the event loop, in the
     // same place and in the same order as the close button.
@@ -1229,6 +1322,24 @@ fn main() {
             std::thread::spawn(move || {
                 if single_instance::wait_for_quit(quit_handle) {
                     let _ = quit_proxy.send_event(UserEvent::Quit);
+                }
+            });
+        }
+    }
+
+    // The same shape for a link: a second Uno cannot open a page of its own, so
+    // it wakes this one and leaves the link in the handoff file.
+    #[cfg(windows)]
+    {
+        let link_proxy = proxy.clone();
+        if let Some(link_handle) = single_instance::link_event() {
+            std::thread::spawn(move || loop {
+                if !single_instance::wait_for_link(link_handle) {
+                    return;
+                }
+                if let Some(link) = url_scheme::take_handoff() {
+                    log_line("link: taken from a second Uno");
+                    let _ = link_proxy.send_event(UserEvent::Eval(url_scheme::script(&link)));
                 }
             });
         }

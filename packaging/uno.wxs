@@ -105,6 +105,22 @@
       </Component>
     </StandardDirectory>
 
+    <!-- tg:// links. Windows hands a registered URL to the executable as its
+         first argument, so this is the only thing that makes a Telegram link
+         clicked in a browser, a document or a chat app open Uno instead of
+         nothing. The key is per-user like everything else here, and the
+         command quotes both the executable and the link: a link can contain a
+         space, and an unquoted %1 would then arrive as two arguments. -->
+    <Component Id="UrlScheme" Directory="INSTALLFOLDER" Guid="c7a1e9d4-2b6f-4f83-9d0a-6e5c8b1f2a73">
+      <RegistryKey Root="HKCU" Key="Software\Classes\tg">
+        <RegistryValue Type="string" Value="URL:Telegram Link" KeyPath="yes" />
+        <RegistryValue Name="URL Protocol" Type="string" Value="" />
+        <RegistryKey Key="shell\open\command">
+          <RegistryValue Type="string" Value="&quot;[INSTALLFOLDER]uno-shell.exe&quot; &quot;%1&quot;" />
+        </RegistryKey>
+      </RegistryKey>
+    </Component>
+
     <Icon Id="UnoIcon" SourceFile="packaging\uno.ico" />
     <!-- The wizard's own banner and back panel, so the installer carries
          the same mark as the app instead of the stock WiX artwork. -->
@@ -131,6 +147,7 @@
       </Feature>
       <ComponentRef Id="UnoSession" />
       <ComponentRef Id="ToastActivator" />
+      <ComponentRef Id="UrlScheme" />
     </Feature>
 
     <!-- The shell is the program a user runs: it opens the window and starts

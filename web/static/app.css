@@ -3548,6 +3548,15 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-preview-fallback { display: grid; align-content: center; gap: 6px; min-inline-size: min(200px, 36vw); min-block-size: 110px; padding: 12px 12px 28px; line-height: 1.3; background: var(--fill-2); }
 .inline-preview-status { font-size: 12px; }
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }
+.inline-anim.shaped[data-state="failed"] .inline-preview-fallback {
+  border-radius: 10px; background: linear-gradient(145deg, var(--fill-1), var(--fill-2));
+}
+.inline-anim.shaped[data-state="failed"] .inline-preview-glyph { display: none; }
+.inline-anim.shaped[data-state="failed"] .inline-preview-status {
+  position: static; inline-size: auto; block-size: auto; clip-path: none; text-align: center;
+}
+.inline-anim.shaped [data-retry-media] { justify-self: center; border-radius: 8px; padding: 6px 12px; }
+.inline-anim.shaped [data-retry-media]:hover { border-color: var(--accent); }
 
 .bubble.media.has-photo > :is(.sender, .quote, .deleted-mark, .inline-keyboard, .album-count) { margin-inline: 10px; }
 .bubble.media.has-photo > :is(.sender, .quote, .deleted-mark) { margin-block-start: 6px; }

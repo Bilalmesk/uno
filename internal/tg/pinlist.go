@@ -55,11 +55,8 @@ type pinListRPC interface {
 
 // Pins answers the messages a chat pins, in the order Telegram answers with.
 //
-// The ids come back rather than whole messages: the bar draws the message it
-// already has in the history, and the ones it does not have are fetched by the
-// same around-history jump the banner already uses. That keeps this a list of
-// ids and nothing else, and it means a pin whose message was deleted simply
-// fails to land rather than disappearing from the list on a guess.
+// The bar prefers the loaded message and uses a short preview when available.
+// Only a jump asks for the history around an older pin.
 //
 // Every row is checked against the chat that was asked and against Telegram's
 // own pinned flag. The filter should only return pinned rows, so the flag is a

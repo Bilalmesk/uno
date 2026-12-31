@@ -63,6 +63,28 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal(await page.$eval('#pinned-preview', el => el.textContent), 'An older <pin>');
     assert.equal(await page.$('#pinned-preview pin'), null);
+    // A deletion can arrive before or after a slow pin list, including when
+    // the message itself has never been in the loaded window.
+    const afterDelete = await page.evaluate(async () => {
+      const original = api;
+      const read = () => document.querySelector('#pinned-preview').textContent;
+      try {
+        handleEvent('delete', {peer_key: 'user:1', ids: [305]});
+        const first = read();
+        api = async (path, options) => {
+          if (!path.startsWith('/api/pins?')) return original(path, options);
+          handleEvent('delete', {peer_key: 'user:1', ids: [305]});
+          return {ids: [305], total: 1, complete: true, previews: {305: 'Stale text'}};
+        };
+        invalidatePins();
+        await askForPins();
+        return [first, read()];
+      } finally { api = original; }
+    });
+    assert.deepEqual(afterDelete, ['Go to message', 'Go to message']);
+    // Reopen with the original fixture before testing a real history jump.
+    await page.reload({waitUntil: 'networkidle2'});
+    await page.waitForSelector('.msg');
 
     // The jump pages back until the message is in view.
     await page.click('#pinned-jump');

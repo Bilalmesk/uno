@@ -70,23 +70,11 @@ fi
 # itself failing with its own code. Each prints its own line and the run
 # continues without swap - a runner without swap still runs the harnesses, it
 # only loses the memory cushion.
-setsid timeout -k 10 120 bash -c '
-  sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile &&
-    sudo mkswap /swapfile && sudo swapon /swapfile
-'
-swap_status=$?
-if [ "$swap_status" -eq 124 ] || [ "$swap_status" -eq 137 ]; then
-  echo "the swap setup did not finish within its 120s bound (exit $swap_status); running without it" >&2
-elif [ "$swap_status" -ne 0 ]; then
-  echo "the swap setup failed (exit $swap_status); running without it" >&2
-fi
-# A setup that stopped part-way leaves the file behind - 4G on a runner that has
-# one disk - so the space is given back unless the swap is actually on. A swap
-# that is off cannot hold anything, so this is safe to run after any outcome.
-if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '^/swapfile$'; then
-  sudo swapoff /swapfile 2>/dev/null || true
-  sudo rm -f /swapfile 2>/dev/null || true
-fi
+# The setup itself lives in swap-setup.sh so the harness in swap-setup.js can run
+# the same code against disposable fixtures and show all three outcomes.
+# shellcheck source=test/ui/swap-setup.sh
+. "$(dirname "$0")/swap-setup.sh"
+setup_swap
 free -h
 fail=0
 
@@ -302,6 +290,11 @@ run() {
   argc+=("$#")
   argv+=("$@")
 }
+
+# The setup that runs before the first harness, proved against disposable
+# fixtures: success, timeout and a plain failure are three outcomes, and every
+# unsuccessful one gives the space back. No fixture server is needed for it.
+run node test/ui/swap-setup.js
 
 start_fixture 8901 || exit 1
 run node test/ui/test.js http://127.0.0.1:8901/#peer=user:1

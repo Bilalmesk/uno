@@ -729,13 +729,20 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 	const size = 64 * streamPart
 	m := &Manager{}
 	var s *MediaStream
-	// Permit one part at a time. Parallel range workers on a fast disk can
-	// otherwise finish the entire file before the second close.
+	// The gate is BEFORE the write, so one admission is one published part. A
+	// gate after the write marks the part and lets ensure return, and run can
+	// then start another range while the first is still blocked - one token
+	// would admit more than one part and this test would measure nothing.
 	permit := make(chan struct{}, 1)
-	permit <- struct{}{}
+	waiting := make(chan struct{}, 64) // a range worker is blocked on the gate
 	fetch := func(ctx context.Context, begin, finish int64) error {
 		body := make([]byte, streamPart)
 		for off := begin; off < finish; off += streamPart {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case waiting <- struct{}{}:
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -749,37 +756,83 @@ func TestALateCloseDoesNotStopTheNextPlay(t *testing.T) {
 		return nil
 	}
 	s = newStreamForTest(t, m, "user:1", 7, "play-1", size, fetch)
-	defer s.Close()
-	go s.run()
-	deadline := time.Now().Add(5 * time.Second)
-	for s.Present() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no bytes arrived, so there was nothing to stop")
-		}
-		time.Sleep(2 * time.Millisecond)
+	done := make(chan struct{})
+	go func() { defer close(done); s.run() }()
+	t.Cleanup(s.Close)
+
+	// The runner reaches the gate and waits there: nothing has been written yet.
+	waitBlocked(t, waiting, 5*time.Second)
+	if got := s.Present(); got != 0 {
+		t.Fatalf("%d bytes were written before the first admission", got)
 	}
+	// One admission, one part.
+	permit <- struct{}{}
+	waitPresent(t, s, streamPart, 5*time.Second)
+	// It is waiting again, so the runner did not exit after the first part.
+	waitBlocked(t, waiting, 5*time.Second)
+
 	// The same video is played again, which is what OpenStream does when it
 	// finds a fetch already running: both plays now share the fetch.
-	s.takePlay("play-2")
+	if !s.takePlay("play-2") {
+		t.Fatal("the second player could not join the running fetch")
+	}
 	if _, stopped := m.PauseStream("user:1", 7, "play-1"); stopped {
 		t.Fatal("a close for the play that had gone stopped the fetch of the play that had not")
 	}
-	// The fetch is still running: this is the assertion the token exists for.
-	at := s.Present()
-	permit <- struct{}{}
-	deadline = time.Now().Add(5 * time.Second)
-	for s.Present() <= at {
-		if time.Now().After(deadline) {
-			t.Fatalf("the fetch stopped at %d bytes after a close that named the older play", at)
-		}
-		time.Sleep(2 * time.Millisecond)
+	// Exactly the one part that was admitted, and no more: a close for the old
+	// play must not have published anything.
+	if got := s.Present(); got != streamPart {
+		t.Fatalf("%d bytes are here after a close for the old play; exactly one part was admitted", got)
 	}
-	// The play that is actually open stops it.
+
+	// The next admission publishes exactly the next part, so the fetch is still
+	// running and is still gated.
+	permit <- struct{}{}
+	waitPresent(t, s, 2*streamPart, 5*time.Second)
+	if got := s.Present(); got != 2*streamPart {
+		t.Fatalf("%d bytes are here after one more admission; exactly two were admitted", got)
+	}
+
+	// The play that is actually open stops it, and the runner exits rather than
+	// being sampled: the close cancels the context, the fetch returns, and the
+	// runner retires the fetch from the manager on its way out.
 	if _, stopped := m.PauseStream("user:1", 7, "play-2"); !stopped {
-		t.Fatal("the close for the play that was open did not stop the fetch")
+		if m.streamFor("user:1:7:full") == nil {
+			t.Fatal("the close for the open play was refused because the fetch was no longer in the manager")
+		}
+		t.Fatal("the close for the open play was refused while the fetch was still running")
 	}
 	if s.ctx.Err() == nil {
 		t.Fatal("the last close did not cancel the range workers")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the runner did not exit after the close")
+	}
+	// The runner's deferred function is what gives the media lease back. A
+	// lease still held here means the fetch that the close ended is still
+	// counted as in use, and the cache cannot be cleared until the process ends.
+	if !m.mediaUse.TryLock() {
+		t.Fatal("the runner exited without releasing the media lease")
+	}
+	m.mediaUse.Unlock()
+	// Exactly the two admitted parts and no more. No permit is outstanding when
+	// the close lands, so a range worker that has not passed the gate can only
+	// take ctx.Done(), and nothing can publish a third part after the runner has
+	// exited. This asserts the count itself instead of sampling it.
+	if got := s.Present(); got != 2*streamPart {
+		t.Fatalf("%d bytes are here after the runner exited; exactly two were admitted", got)
+	}
+}
+
+// waitBlocked waits for a range worker to reach the gate.
+func waitBlocked(t *testing.T, waiting chan struct{}, within time.Duration) {
+	t.Helper()
+	select {
+	case <-waiting:
+	case <-time.After(within):
+		t.Fatal("no range worker reached the gate")
 	}
 }
 

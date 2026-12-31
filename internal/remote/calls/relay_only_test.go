@@ -42,6 +42,49 @@ func TestRelayOnlyRefusesWithoutTurnEndpoint(t *testing.T) {
 	}
 }
 
+func TestRelayOnlyRejectsMalformedTURNBeforeICE(t *testing.T) {
+	for _, tc := range []struct {
+		ip, ipv6 string
+		port     int
+	}{
+		{"relay.invalid", "", 3478},
+		{"192.0.2.1?transport=tcp", "", 3478},
+		{"", "fe80::1%eth0", 3478},
+		{"0.0.0.0", "::", 3478},
+		{"224.0.0.1", "ff02::1", 3478},
+		{"192.0.2.1", "", 65536},
+		{"192.0.2.1", "", -1},
+	} {
+		conns := []tg.PhoneConnectionClass{
+			&tg.PhoneConnectionWebrtc{Turn: true, IP: tc.ip, Ipv6: tc.ipv6, Port: tc.port, Username: "u", Password: "p"},
+			&tg.PhoneConnectionWebrtc{Stun: true, IP: "192.0.2.2", Port: 3478},
+		}
+		if usableTurn(conns) != 0 || len(relayServers(conns)) != 0 {
+			t.Errorf("invalid TURN endpoint admitted: %+v", tc)
+			continue
+		}
+		for _, outgoing := range []bool{true, false} {
+			conn := NewClient(nil, Options{}).newCallConn(outgoing)
+			if err := conn.open(conns); !errors.Is(err, ErrNoRelay) || conn.gatherer != nil {
+				t.Fatalf("endpoint %+v, outgoing=%v: want refusal before gathering, got %v", tc, outgoing, err)
+			}
+		}
+	}
+}
+
+func TestRelayOnlyKeepsValidAddressOfMixedOffer(t *testing.T) {
+	conns := []tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{
+			Turn: true, IP: "relay.invalid", Ipv6: "2001:db8::7", Port: 65535, Username: "u", Password: "p",
+		},
+	}
+	servers := relayServers(conns)
+	if usableTurn(conns) != 1 || len(servers) != 1 || len(servers[0].URLs) != 1 ||
+		servers[0].URLs[0] != "turn:[2001:db8::7]:65535?transport=udp" {
+		t.Fatal("expected only the valid IPv6 TURN URL")
+	}
+}
+
 // The refusal names which case it is, without changing what it is.
 func TestNoRelayErrorNamesReflectorEndpoints(t *testing.T) {
 	withReflector := noRelayError([]tg.PhoneConnectionClass{

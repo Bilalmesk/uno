@@ -106,7 +106,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const row = (id) => `#messages .msg[data-id="${id}"]`;
 
-  async function useAction(id, action) {
+  // Wait for the actual operation instead of assuming a PNG encode will
+  // finish within 600ms. Deliberately held requests use a separate barrier.
+  await page.evaluate(() => {
+    const original = exportWithPermission;
+    const save = saveViewerImage;
+    window.__exports = [];
+    exportWithPermission = (...args) => {
+      const result = original(...args);
+      window.__exports.push(result);
+      return result;
+    };
+    saveViewerImage = (...args) => {
+      const result = save(...args);
+      window.__exports.push(result);
+      return result;
+    };
+  });
+  const settleExports = () => page.evaluate(async () => { await Promise.all(window.__exports.splice(0)); });
+  async function useAction(id, action, hold = '') {
     await page.evaluate((sel) => {
       const el = document.querySelector(sel);
       if (el) el.scrollIntoView({ block: 'center' });
@@ -124,7 +142,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const actions = await page.evaluate(() => Array.from(document.querySelectorAll('#message-menu [data-message-menu-action]'))
       .map((b) => b.dataset.messageMenuAction));
     const item = await page.$(`#message-menu [data-message-menu-action="${action}"]`);
-    if (item) { await item.click(); await sleep(600); }
+    if (item) {
+      await item.click();
+      if (hold) await page.waitForFunction(key => window[key], {timeout: 6000}, hold);
+      else await page.evaluate(async () => { await window.__exports.at(-1); });
+    }
     await page.keyboard.press('Escape');
     await sleep(150);
     return { opened: true, actions, clicked: Boolean(item) };
@@ -244,11 +266,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       return real(input, init);
     };
   });
-  await useAction(501, 'copy_text');
+  await useAction(501, 'copy_text', '__heldOne');
   const heldSpies = await spies();
   await useAction(503, 'copy_image');
   await page.evaluate(() => window.__releaseProtection());
-  await sleep(800);
+  await settleExports();
   seen = await spies();
   check('a newer copy owns the clipboard, and a late answer does not write over it',
     seen.texts.length === heldSpies.texts.length && seen.images === heldSpies.images + 1, JSON.stringify(seen));
@@ -272,10 +294,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     };
   });
   const beforeLate = (await spies()).sizes.length;
-  await useAction(503, 'copy_image');
+  await useAction(503, 'copy_image', '__heldMedia');
   await useAction(506, 'copy_image');
   await page.evaluate(() => window.__releaseMedia());
-  await sleep(900);
+  await settleExports();
   seen = await spies();
   check('a copy still fetching when a newer copy writes does not write over it',
     seen.sizes.length === beforeLate + 1 && seen.sizes[seen.sizes.length - 1].w === 1200 &&
@@ -300,7 +322,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const item = await page.$('#viewer-menu [data-viewer-action="save"]');
     if (!item) { await page.keyboard.press('Escape'); return false; }
     await item.click();
-    await sleep(700);
+    await settleExports();
     return true;
   };
 
@@ -345,10 +367,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       };
     });
     const before = (await spies()).images;
-    await useAction(503, 'copy_image');
+    await useAction(503, 'copy_image', '__heldMedia');
     await page.evaluate(mutate);
     await page.evaluate(() => window.__releaseMedia());
-    await sleep(900);
+    await settleExports();
     const after = await spies();
     check(label, after.images === before, JSON.stringify({ before, after: after.images }));
   };

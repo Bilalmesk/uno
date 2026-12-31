@@ -165,14 +165,19 @@ function serve() {
       return Number(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2));
     });
     check('the descriptions meet the contrast the rest of settings meets', contrast >= 4.5, JSON.stringify(contrast));
-    const cueAtFull = await page.evaluate(() => document.querySelector('#shortcut-more').hidden);
-    check('at the standard height nothing claims there is more below', cueAtFull === true, JSON.stringify(cueAtFull));
-
     // Settings was closed for the Ctrl+K check above, so open it again.
     await page.click('#btn-settings');
     await page.waitForSelector('#settings[open]');
     await page.click('#settings-tab-shortcuts');
     await sleep(250);
+    // Check while the list has layout. A closed dialog reports zero height.
+    const cueAtFull = await page.evaluate(() => {
+      const list = document.querySelector('#shortcut-list');
+      return { height: list.clientHeight, below: list.scrollHeight - list.clientHeight - list.scrollTop,
+        hidden: document.querySelector('#shortcut-more').hidden };
+    });
+    check('at standard height the cue reflects the remaining rows',
+      cueAtFull.height > 0 && cueAtFull.hidden === (cueAtFull.below <= 4), JSON.stringify(cueAtFull));
     await page.setViewport({ width: 1200, height: 520 });
     await sleep(300);
     const shortStart = await page.evaluate(() => {

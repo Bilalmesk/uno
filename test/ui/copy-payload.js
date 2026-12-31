@@ -322,8 +322,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // change, and this one must not depend on a button being there. This surface
     // is the message menu, so the sentence names it - a refusal that says only
     // "not copied" leaves a person with a door in another room and no sign of it.
-    check('and the refusal says so and names where Save is',
-      refusalCalls.some((t) => /^not copied\. save it from the menu\.$/i.test(t.trim())),
+    // The refusal used to point at a Save beside Copy. Save writes the message's
+    // raw text while a copy carries the safe entity targets too, so naming it
+    // promised a payload the app would not deliver; the refusal is plain now.
+    check('and the refusal says only what happened, naming no Save it cannot deliver',
+      refusalCalls.some((t) => /^not copied\.$/i.test(t.trim())) &&
+        !refusalCalls.some((t) => /save/i.test(t)),
       JSON.stringify(refusalCalls));
     check('and it leaves no unhandled rejection behind', unhandled.length === 0, JSON.stringify(unhandled));
     check('and it does not claim the copy happened',
@@ -413,50 +417,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // of the entry, not a sentence: an earlier version of this case asserted a
     // toast and passed for the wrong reason, because there was no entry to click
     // and therefore nothing to say.
-    check('a protected row withholds Copy and Save from the message menu',
-      protectedMenu.opened === true && !protectedMenu.actions.includes('copy_text') &&
-        !protectedMenu.actions.includes('save_text'),
+    check('a protected row withholds Copy from the message menu',
+      protectedMenu.opened === true && !protectedMenu.actions.includes('copy_text'),
       JSON.stringify(protectedMenu));
     check('and nothing is copied from that row', protectedAfter.length === 0,
       JSON.stringify(protectedAfter.map((w) => w.plain)));
-
-    await putAndShow(rowFor(7112, 'words saved on purpose'));
-    const downloadsBefore = await downloads();
-    const saveCalls = (await toastCalls()).length;
-    await useAction(7112, 'save_text');
-    const saveSaid = (await toastCalls()).slice(saveCalls);
-    check('Save in the message menu writes the words to a file',
-      (await downloads()) === downloadsBefore + 1, JSON.stringify({ before: downloadsBefore, after: await downloads() }));
-    check('and it says it saved them', saveSaid.includes('Saved'), JSON.stringify(saveSaid));
-
-    // A Save offered on a refusal, pressed after the row retired: the file must
-    // not appear. The press is the second dispatch, and the guard is asked then.
-    await putAndShow(rowFor(7113, 'words whose save arrives too late'));
-    await page.evaluate(() => {
-      const real = window.fetch.bind(window);
-      let release = null;
-      window.__releaseProt = () => { if (release) { const go = release; release = null; go(); } };
-      window.fetch = (input, init) => {
-        const url = typeof input === 'string' ? input : (input && input.url) || '';
-        if (url.includes('/api/message-protection') && String((init && init.body) || '').includes('7113') && !window.__heldProt7113) {
-          window.__heldProt7113 = true;
-          return new Promise((resolve) => { release = () => resolve(real(input, init)); });
-        }
-        return real(input, init);
-      };
-    });
-    const retiredDownloads = await downloads();
-    const saveRun = useAction(7113, 'save_text');
-    await sleep(300);
-    await page.evaluate(() => {
-      const at = state.messages.findIndex((m) => m.msg_id === 7113);
-      if (at >= 0) state.messages[at] = { ...state.messages[at], text: 'edited while the save was out', noforwards: 'allowed' };
-      if (window.__releaseProt) window.__releaseProt();
-    });
-    await saveRun;
-    await sleep(700);
-    check('a Save whose row changed while it was out writes no file',
-      (await downloads()) === retiredDownloads, JSON.stringify({ before: retiredDownloads, after: await downloads() }));
 
     // An account switch during the ask retires the action the same way.
     await putAndShow(rowFor(7114, 'words whose account changes underneath them'));

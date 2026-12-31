@@ -869,7 +869,6 @@ const AR = {
   'Not copied. The message changed while Uno was checking it.': 'لم يُنسخ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
   'Not saved. The message changed while Uno was checking it.': 'لم يُحفظ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
   'Not copied.': 'لم يُنسخ.',
-  'Not copied. Save it from the menu.': 'لم يُنسخ. احفظه من القائمة.',
   'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
@@ -5478,7 +5477,7 @@ let messageMenuTarget = null;
 const messageMenuLabels = { reply: 'Reply', react: 'Add a reaction', edit: 'Edit', select: 'Select',
   copy_link: 'Copy message link', delete: 'Delete', delete_me: 'Delete for me',
   delete_here: 'Delete from this device', pin: 'Pin', unpin: 'Unpin',
-  forward: 'Forward', save_media: 'Save image', save_text: 'Save', details: 'Message details',
+  forward: 'Forward', save_media: 'Save image', details: 'Message details',
   copy_text: 'Copy text', copy_image: 'Copy image', translate: 'Translate', shot: 'Message shot',
   hide: 'Hide on this device', unhide: 'Show this message again' };
 
@@ -5516,7 +5515,7 @@ function messageLinkFor(message) {
 // landed, and "Telegram could not be reached" would be a guess dressed as a fact.
 // It states the app's own limit, stops, and asks nothing of the reader - which is
 // what separates it from the sentence this replaced.
-const protectionUnchecked = (action) => t(action === 'save_media' || action === 'save' || action === 'save_text'
+const protectionUnchecked = (action) => t(action === 'save_media' || action === 'save'
   ? 'Not saved. Uno could not check this message.'
   : 'Not copied. Uno could not check this message.');
 
@@ -5538,9 +5537,6 @@ function messageMenuActions(row, message) {
     actions.push('shot');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('save_media');
     if (typeof message.text === 'string' && message.text.trim()) actions.push('copy_text');
-    // Saving the words is its own choice, offered beside Copy rather than
-    // performed when the clipboard refuses.
-    if (typeof message.text === 'string' && message.text.trim()) actions.push('save_text');
     if (message.media_kind === 'photo' && $('.shot img[data-media]', row)) actions.push('copy_image');
   }
   // A media message's text is its caption, and Telegram edits captions through
@@ -5579,7 +5575,7 @@ function messageMenuActions(row, message) {
   // back to the chat: the entries above refuse too, and this keeps the menu from
   // offering a control the app will decline to use.
   if (topicReadOnly()) {
-    const reads = ['forward', 'shot', 'save_media', 'save_text', 'copy_text', 'copy_image', 'copy_link',
+    const reads = ['forward', 'shot', 'save_media', 'copy_text', 'copy_image', 'copy_link',
       'details', 'select', 'hide', 'unhide'];
     return actions.filter((action) => reads.includes(action));
   }
@@ -6487,7 +6483,6 @@ function bindMessageMenu() {
     if (action === 'save_media' || action === 'copy_text' || action === 'copy_image') {
       void exportWithPermission(message, action, target.row);
     }
-    if (action === 'save_text') void exportWithPermission(message, 'save_text', target.row);
     if (action === 'pin') void pinMessage(message.msg_id, true);
     if (action === 'unpin') void pinMessage(message.msg_id, false);
     if (action === 'react') {
@@ -12356,46 +12351,22 @@ async function copyText(text, stillCurrent = () => true) {
   }
 }
 
-// saveText writes text to a file, the last route when the clipboard will not
-// take it. The person asked to have the words somewhere; a file is that.
-function saveText(text, name, stillCurrent = () => true) {
-  // The file is the last route, and the action can have retired while the
-  // clipboard was refusing: a retired copy must not leave a file on disk.
-  if (!stillCurrent()) return false;
-  try {
-    const blob = new Blob([text], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = name || 'uno-copy.txt';
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-// copyOrSave is where the routes meet: copy, and if the clipboard will not take
-// it, save it. It answers what happened so a caller says the true thing in one
-// short line instead of an apology.
+// copyOrSave is where the routes meet: it copies, and it says what happened so a
+// caller says the true thing in one short line instead of an apology.
 // copyOrSave is the one path every "copy this" goes through, and it says what
 // happened itself. Six callers once branched on its result and went silent on an
 // outcome they had not been taught, which is a dead click each time. So the
 // talking happens here: a copy announces itself, a refusal says so and offers
 // Save, and a retired action says nothing because a newer one owns the clipboard.
 // A caller gets a boolean for whatever it still has to do, and cannot be silent.
-// The refusal says what happened and where the door is, if the surface has one.
-// A message menu offers Save beside Copy; a selection bar does not, so it says
-// the plain line rather than pointing at a menu that is not there.
-const copyRefusedLine = (where) => t(where === 'menu'
-  ? 'Not copied. Save it from the menu.'
-  : 'Not copied.');
+// The refusal says what happened and stops. It used to point at a Save beside
+// Copy, which was not the same payload - Save writes the message's raw text while
+// a copy carries the safe entity targets too - so naming it promised something
+// the app would not deliver. There is no Save entry to point at now, and a copy
+// that cannot be made says only that.
+const copyRefusedLine = () => t('Not copied.');
 
-async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_text', where = '') {
+async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_text') {
   if (await copyText(text, stillCurrent)) {
     // The clipboard took it, but the action can retire while the write is being
     // made: a success announced for an action nobody owns any more is the same
@@ -12407,7 +12378,7 @@ async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_
   if (!stillCurrent()) return false;
   // The refusal is a sentence, not an action. Saving the words is the menu's own
   // entry, so the sentence says so when the surface has a menu.
-  toast(copyRefusedLine(where), true);
+  toast(copyRefusedLine(), true);
   return false;
 }
 
@@ -24336,7 +24307,7 @@ let exportIntent = 0;
 // cause the app cannot see, and no instruction to go and check anything. The
 // unavailable-answer case is protectionUnchecked above, which is the one
 // implementation of that sentence in the tree.
-const exportMoved = (action) => t(action === 'save_media' || action === 'save' || action === 'save_text'
+const exportMoved = (action) => t(action === 'save_media' || action === 'save'
   ? 'Not saved. The message changed while Uno was checking it.'
   : 'Not copied. The message changed while Uno was checking it.');
 
@@ -24422,7 +24393,7 @@ async function exportWithPermission(message, action, row) {
       if (wrote === 'failed') {
         // Both clipboard routes were refused. Nothing is written behind the
         // person's back, and the sentence says where Save is.
-        toast(copyRefusedLine('menu'), true);
+        toast(copyRefusedLine(), true);
       } else if (wrote !== 'stale') toast(t('Copied'));
     }
     return;
@@ -24433,20 +24404,8 @@ async function exportWithPermission(message, action, row) {
     // Only the newest copy says anything: a stale one has already given up.
     if (intent === exportIntent) {
       if (copied === 'copied') toast(t('Copied'));
-      else if (copied === 'refused') toast(copyRefusedLine('menu'), true);
+      else if (copied === 'refused') toast(copyRefusedLine(), true);
     }
-    return;
-  }
-  if (action === 'save_text') {
-    // Saving the words, asked for on its own. The same ownership the copy needs:
-    // a retired action writes nothing, and a press after the row moved says so.
-    const stillCurrent = exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision, text, entities });
-    // A newer export owns the clipboard, so this one says nothing at all. What
-    // is left here is a change inside the same context, which is the only case
-    // in which the sentence about the message is true.
-    if (intent !== exportIntent) return;
-    if (!stillCurrent()) { toast(exportMoved('save_text'), true); return; }
-    if (saveText(text, 'uno-copy.txt', stillCurrent)) toast(t('Saved'));
     return;
   }
   if (action === 'save_media') {

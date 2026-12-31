@@ -124,7 +124,7 @@ const docs = [
         // the menu builds. Details are offered on every message, and hiding it
         // on this device is offered beside Select, because it is this device's
         // own list and asks Telegram nothing.
-        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','shot','copy_text','save_text','pin','translate','details','hide','select','delete_me']);
+        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','shot','copy_text','pin','translate','details','hide','select','delete_me']);
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(more,item=>item===document.activeElement),true);
       assert.deepEqual(await page.evaluate(()=>window.documentActions),[]);

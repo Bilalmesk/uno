@@ -188,6 +188,30 @@ const puppeteer = require('puppeteer-core');
     });
     assert.equal(retired.selectMode, true, 'a press that outlived its chat ends nothing');
 
+    // 5. A cancelled press commits nothing: the person did not finish the
+    //    gesture, so the whole-message selection stays and no narrowing is made.
+    await page.evaluate(() => {
+      state.active = 'user:1';
+      state.chatLoad = 93;
+      state.selectMode = true;
+      state.selection = new Set([405]);
+      renderSelection();
+    });
+    const box2 = await (await page.$(row + ' .body')).boundingBox();
+    await page.mouse.move(box2.x + 6, box2.y + box2.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box2.x + 80, box2.y + box2.height / 2, { steps: 6 });
+    const cancelled = await page.evaluate(async () => {
+      const bubble = document.querySelector('.msg[data-id="405"] .bubble');
+      window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, isPrimary: true, bubbles: true }));
+      await new Promise((r) => requestAnimationFrame(r));
+      return { selectMode: state.selectMode, inert: bubble.inert, pe: bubble.style.pointerEvents };
+    });
+    await page.mouse.up();
+    assert.equal(cancelled.selectMode, true, 'a cancelled press does not end the whole-message selection');
+    assert.equal(cancelled.inert, true, 'and the bubble is put back');
+    assert.equal(cancelled.pe, '', 'with the pointer events it set cleared');
+
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection narrowing: one drag takes a whole message to a partial text selection.');
   } finally {

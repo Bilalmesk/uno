@@ -3988,11 +3988,11 @@ function bindSelectionNarrowing() {
 
   const restore = () => {
     if (!pressed) return;
-    const { bubble, shielded } = pressed;
+    const { bubble, shielded, wasInert, bubbleEvents } = pressed;
     pressed = null;
-    shielded.forEach(el => { el.style.pointerEvents = ''; });
-    bubble.style.pointerEvents = '';
-    bubble.inert = state.selectMode;
+    shielded.forEach(({ el, value }) => { el.style.pointerEvents = value; });
+    bubble.style.pointerEvents = bubbleEvents;
+    bubble.inert = wasInert;
   };
 
   // A press only means anything while the surface it started on is still the one
@@ -4008,30 +4008,42 @@ function bindSelectionNarrowing() {
     if (!row || !state.selection.has(Number(row.dataset.id))) return;
     const bubble = bubbleUnder(row, event.clientX, event.clientY);
     if (!bubble) return;
-    const shielded = $$(actionInside, bubble);
-    shielded.forEach(el => { el.style.pointerEvents = 'none'; });
+    const shielded = $$(actionInside, bubble).map(el => ({ el, value: el.style.pointerEvents }));
+    shielded.forEach(({ el }) => { el.style.pointerEvents = 'none'; });
+    const wasInert = bubble.inert;
+    const bubbleEvents = bubble.style.pointerEvents;
     bubble.inert = false;
     bubble.style.pointerEvents = 'auto';
     pressed = {
-      bubble, shielded, pointerId: event.pointerId, row: Number(row.dataset.id),
+      bubble, shielded, wasInert, bubbleEvents, pointerId: event.pointerId,
+      row: Number(row.dataset.id), selection: state.selection,
       account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: state.active,
     };
   }, true);
 
-  const finish = event => {
+  // A narrowing is committed only by a release that ends a drag this press
+  // started. A cancel restores and commits nothing: the person did not finish
+  // the gesture, and ending their selection on the way out would be the app
+  // acting on a gesture nobody completed.
+  const finish = (event, commit) => {
     if (!pressed || (event && event.pointerId !== undefined && event.pointerId !== pressed.pointerId)) return;
     const selection = window.getSelection();
-    const narrowed = sameSurface() && state.selection.has(pressed.row) &&
-      Boolean(selection && !selection.isCollapsed && selection.toString().trim() &&
-        pressed.bubble.contains(selection.anchorNode) && pressed.bubble.contains(selection.focusNode));
+    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    const row = document.querySelector(`#messages .msg[data-id="${pressed.row}"]`);
+    const narrowed = commit && sameSurface() && state.selection === pressed.selection &&
+      state.selection.has(pressed.row) && row && row.isConnected && pressed.bubble.isConnected &&
+      !selectionBusy &&
+      Boolean(selection && !selection.isCollapsed && selection.toString().trim() && range &&
+        !range.collapsed && pressed.bubble.contains(range.startContainer) &&
+        pressed.bubble.contains(range.endContainer));
     restore();
     if (narrowed) stopSelect();
   };
 
   // The release is heard wherever it happens, because a drag that leaves the
   // list still ends: a listener on #messages alone would leave the bubble open.
-  window.addEventListener('pointerup', finish, true);
-  window.addEventListener('pointercancel', finish, true);
+  window.addEventListener('pointerup', event => finish(event, true), true);
+  window.addEventListener('pointercancel', event => finish(event, false), true);
   window.addEventListener('blur', () => restore());
   document.addEventListener('visibilitychange', () => { if (document.hidden) restore(); });
 }

@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/tg"
 )
 
 // putStream registers a stream for one media in the manager the way a running
@@ -26,15 +29,60 @@ func putStream(t *testing.T, m *Manager, peer string, id int, size int64, play s
 	return s
 }
 
-// A reopen that finds a stream in the manager and then loses the race to that
-// stream's own retirement must not hand the retired stream back as a successful
-// reopen. The caller gets a handle and no error, and every read of it answers
-// nothing: a player that opens a video, is told it opened, and shows an empty
-// frame with nothing to report.
-//
-// The sequence is the one the hold recorded: a reopen looks up the running
-// fetch, the player that owned it closes while the reopen is holding it, a live
-// fetch for the same media takes its place, and the reopen then finishes.
+// waitPresent waits until the stream holds at least want bytes, and fails with
+// what it did hold rather than hanging when it never gets there.
+func waitPresent(t *testing.T, s *MediaStream, want int64, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for s.Present() < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d bytes arrived within %s", s.Present(), want, within)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// liveOrRefused is the assertion both of these tests end on, and it is the one
+// a person needs: the reopen either plays the video or says it will not. A
+// stream that is not the live one, and not a stated refusal, is neither.
+func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheID string, want *MediaStream, body []byte) {
+	t.Helper()
+	if err != nil {
+		if err.Error() == "" {
+			t.Fatal("the reopen refused with an empty error")
+		}
+		t.Logf("the reopen refused: %v", err)
+		return
+	}
+	if got == nil {
+		t.Fatal("the reopen answered no stream and no error")
+	}
+	if live := m.streamFor(cacheID); got != live {
+		t.Fatalf("the reopen answered a stream the manager does not hold: it is neither the live fetch nor a refusal")
+	}
+	if want != nil && got != want {
+		t.Fatalf("the reopen answered a different stream than the live one the manager holds")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	p := make([]byte, 8)
+	n, readErr := got.ReadAt(ctx, p, 0)
+	if n == 0 && readErr == nil {
+		t.Fatal("the reopen answered zero bytes and no error: a player gets a video that is there and empty, with nothing to report")
+	}
+	if readErr != nil {
+		t.Fatalf("the live stream the reopen answered could not be read: n=%d err=%v", n, readErr)
+	}
+	if len(body) >= n && !bytes.Equal(p[:n], body[:n]) {
+		t.Fatalf("the live stream the reopen answered handed back bytes that are not the file's: %x", p[:n])
+	}
+}
+
+// A reopen that finds a fetch in the manager and then loses the race to that
+// fetch's own retirement must not hand it back as a successful reopen. The
+// caller would get a handle and no error, and every read of it answers nothing:
+// a player that opens a video, is told it opened, and shows an empty frame with
+// nothing to report.
 func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 	const size = 2 * streamPart
 	m, _ := mediaFileFixture(t, make([]byte, size))
@@ -46,8 +94,13 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 
 	reached := make(chan *MediaStream, 1)
 	resume := make(chan struct{})
-	testHookStreamReuse = func(s *MediaStream) { reached <- s; <-resume }
-	defer func() { testHookStreamReuse = nil }()
+	testHookStream = func(stage string, s *MediaStream) {
+		if stage == "reuse" {
+			reached <- s
+			<-resume
+		}
+	}
+	defer func() { testHookStream = nil }()
 
 	type answer struct {
 		s   *MediaStream
@@ -75,9 +128,7 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 		close(resume)
 		t.Fatal("closing the player did not stop its fetch")
 	}
-	// A live fetch for the same media takes its place, with its own bytes, so a
-	// reopen that resumes with the pointer it captured cannot be mistaken for
-	// one that found this.
+	// A live fetch for the same media takes its place, with its own bytes.
 	fresh := putStream(t, m, "user:1", 7, size, "play-C")
 	want := bytes.Repeat([]byte{0x43}, int(streamPart))
 	if _, err := (&streamWriter{s: fresh}).WriteAt(want, 0); err != nil {
@@ -92,17 +143,86 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the reopen did not resolve")
 	}
-
-	p := make([]byte, 8)
-	if n, err := fresh.ReadAt(context.Background(), p, 0); err != nil || n != len(p) || !bytes.Equal(p, want[:8]) || m.streamFor(old.cacheID) != fresh {
-		t.Fatalf("the replacement is no longer what the manager holds: bytes=%x n=%d err=%v", p, n, err)
-	}
 	if got.err == nil && got.s == old {
 		b := make([]byte, 8)
 		n, readErr := got.s.ReadAt(context.Background(), b, 0)
 		t.Fatalf("the reopen answered the stream it had already retired: read n=%d err=%v", n, readErr)
 	}
-	if got.err == nil && got.s == nil {
-		t.Fatal("the reopen answered no stream and no error")
+	liveOrRefused(t, m, got.s, got.err, old.cacheID, fresh, want)
+}
+
+// The same window on the other path: an open that finds nothing running creates
+// a fetch, and the record of it is a second place where a fetch that has been
+// retired can still be in the manager. A play must not be attached to it.
+func TestAnOpenNeverAttachesAPlayToAFetchThatDied(t *testing.T) {
+	const size = 2 * streamPart
+	m, _ := mediaFileFixture(t, make([]byte, size))
+	m.downloadMedia = func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
+		return downloader.NewDownloader().Download(&memoryFile{data: bytes.Repeat([]byte{0x51}, int(size))}, loc), nil
 	}
+	// The map starts empty, so the open below takes the insert path.
+	beforeKeep := make(chan struct{}, 1)
+	letKeep := make(chan struct{})
+	retiring := make(chan *MediaStream, 1)
+	letRetire := make(chan struct{})
+	testHookStream = func(stage string, s *MediaStream) {
+		switch stage {
+		case "insert":
+			beforeKeep <- struct{}{}
+			<-letKeep
+		case "retire":
+			retiring <- s
+			<-letRetire
+		}
+	}
+	defer func() { testHookStream = nil }()
+
+	type answer struct {
+		s   *MediaStream
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		s, err := m.OpenStream("user:1", 7, "play-B")
+		done <- answer{s, err}
+	}()
+	select {
+	case <-beforeKeep:
+	case <-time.After(5 * time.Second):
+		close(letKeep)
+		t.Fatal("the open never reached the record of its own fetch")
+	}
+
+	// A fetch for the same media is recorded and then retired: the flag is set
+	// first and the drop from the manager comes second, which is the gap.
+	dead := putStream(t, m, "user:1", 7, size, "play-A")
+	closed := make(chan struct{})
+	go func() { dead.Close(); close(closed) }()
+	select {
+	case got := <-retiring:
+		if got != dead {
+			close(letKeep)
+			close(letRetire)
+			t.Fatal("the retirement that was held was not the fetch that was closed")
+		}
+	case <-time.After(5 * time.Second):
+		close(letKeep)
+		t.Fatal("the retirement never reached the drop it was meant to race")
+	}
+
+	close(letKeep)
+	var got answer
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		close(letRetire)
+		t.Fatal("the open did not resolve")
+	}
+	close(letRetire)
+	<-closed
+
+	if got.err == nil && got.s == dead {
+		t.Fatal("the open attached its play to a fetch that had been retired")
+	}
+	liveOrRefused(t, m, got.s, got.err, dead.cacheID, nil, bytes.Repeat([]byte{0x51}, int(size)))
 }

@@ -28,11 +28,15 @@ import (
 	"uno/internal/download"
 )
 
-// testHookStreamReuse holds the window between the map lookup and the reuse of
-// what it found, so a test can retire that stream in between and ask what the
-// reopen does with a stream that is no longer live. Nil in production, and a
-// nil check is the whole cost.
-var testHookStreamReuse func(*MediaStream)
+// testHookStream lets a test hold one of the windows where a fetch can be
+// retired between being found and being used, which is where a check-then-act
+// would hand a player a stream that is already gone. The stages are "reuse"
+// (after the lookup, before the re-validation), "insert" (before a new fetch is
+// recorded and this play attached), "kept" (after the record and the attach,
+// before the caller is answered) and "retire" (inside a retirement, before the
+// fetch is dropped from the manager). Nil in production; every call site is one
+// nil check.
+var testHookStream func(stage string, s *MediaStream)
 
 // streamPart is the unit a fetch is asked for in. It is Telegram's own part
 // size, because a range that starts anywhere else is refused by the protocol.
@@ -741,8 +745,8 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	}
 	cacheID := fmt.Sprintf("%s:%d:full", peerKey, msgID)
 	if live := m.streamFor(cacheID); live != nil {
-		if testHookStreamReuse != nil {
-			testHookStreamReuse(live)
+		if testHookStream != nil {
+			testHookStream("reuse", live)
 		}
 		// A second play of the same media joins the fetch that is running and
 		// becomes the play a stop has to name. The lookup above is only a hint:
@@ -843,10 +847,19 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	if whole {
 		return s, nil
 	}
-	s.usePlay(play)
-	if other := m.keepStream(cacheID, s); other != nil {
+	if testHookStream != nil {
+		testHookStream("insert", nil)
+	}
+	other := m.keepStream(cacheID, s, play)
+	if testHookStream != nil {
+		testHookStream("kept", other)
+	}
+	if other != nil {
+		// keepStream attached this play under the lock it also retires under,
+		// so a fetch that is gone by then was never attached to it. Nothing is
+		// done to `other` here: attaching it a second time outside that lock is
+		// the check-then-act this is written to avoid.
 		s.Close()
-		other.usePlay(play)
 		return other, nil
 	}
 	go s.run()
@@ -875,17 +888,23 @@ func (m *Manager) streamFor(cacheID string) *MediaStream {
 	return m.streams[cacheID]
 }
 
-// keepStream records a fetch under its media, and answers the one that was
-// already there, so two requests a moment apart cannot fetch the same file
-// twice.
-func (m *Manager) keepStream(cacheID string, s *MediaStream) *MediaStream {
+// keepStream records a fetch under its media and attaches this play to the
+// fetch that is already there, all in one critical section, so two requests a
+// moment apart cannot fetch the same file twice and a play cannot be attached
+// to a fetch that was retired between the lookup and the attach. A fetch that
+// lost its life in that gap is dropped rather than joined, and the caller's own
+// fetch takes its place.
+func (m *Manager) keepStream(cacheID string, s *MediaStream, play string) *MediaStream {
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
 	if m.streams == nil {
 		m.streams = map[string]*MediaStream{}
 	}
 	if other := m.streams[cacheID]; other != nil {
-		return other
+		if other.takePlay(play) {
+			return other
+		}
+		delete(m.streams, cacheID)
 	}
 	m.streams[cacheID] = s
 	return nil
@@ -893,6 +912,9 @@ func (m *Manager) keepStream(cacheID string, s *MediaStream) *MediaStream {
 
 // retireStream drops a fetch that is over or was let go.
 func (m *Manager) retireStream(cacheID string, s *MediaStream) {
+	if testHookStream != nil {
+		testHookStream("retire", s)
+	}
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
 	if m.streams[cacheID] == s {

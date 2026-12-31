@@ -1420,13 +1420,14 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		tg.ForwardOptions
 		From string `json:"from"`
 		To   string `json:"to"`
 		IDs  []int  `json:"ids"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || !req.Valid() || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
 		fail(w, http.StatusBadRequest, errors.New("Select up to 100 messages and another chat to forward them to."))
 		return
 	}
@@ -1460,7 +1461,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
+	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs, req.ForwardOptions)
 	if err != nil {
 		messageActionFailure(w, err)
 		return

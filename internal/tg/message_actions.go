@@ -22,26 +22,42 @@ type messageActionRPC interface {
 	MessagesEditMessage(context.Context, *tg.MessagesEditMessageRequest) (tg.UpdatesClass, error)
 }
 
+// ForwardOptions are per-send Telegram flags. The default preserves attribution
+// and captions, with normal notification delivery.
+type ForwardOptions struct {
+	DropAuthor        bool `json:"drop_author"`
+	DropMediaCaptions bool `json:"drop_media_captions"`
+	Silent            bool `json:"silent"`
+}
+
+func (o ForwardOptions) Valid() bool { return !o.DropMediaCaptions || o.DropAuthor }
+
 // ForwardMessages only uses Telegram's own forwarding operation. In particular,
 // a protected message must never be reconstructed from cached text or media.
-func (m *Manager) ForwardMessages(ctx context.Context, fromKey, toKey string, ids []int) ([]store.Message, error) {
+func (m *Manager) ForwardMessages(ctx context.Context, fromKey, toKey string, ids []int, opts ForwardOptions) ([]store.Message, error) {
 	client, current := m.linkReadSession(ctx)
 	if !current() {
 		return nil, ErrMessageActionOffline
 	}
-	return m.forwardMessages(ctx, client.API(), current, fromKey, toKey, ids)
+	return m.forwardMessages(ctx, client.API(), current, fromKey, toKey, ids, opts)
 }
 
-func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, current func() bool, fromKey, toKey string, ids []int) ([]store.Message, error) {
-	if !current() || fromKey == toKey || len(ids) == 0 || len(ids) > 100 {
+func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, current func() bool, fromKey, toKey string, ids []int, opts ForwardOptions) ([]store.Message, error) {
+	if !opts.Valid() || !current() || fromKey == toKey || len(ids) == 0 || len(ids) > 100 {
 		return nil, ErrMessageActionStale
 	}
-	from, err := m.inputPeer(fromKey)
-	if err != nil || folderPeerKey(from, 0) != fromKey {
+	m.mu.Lock()
+	var selfID int64
+	if m.self != nil {
+		selfID = m.self.ID
+	}
+	m.mu.Unlock()
+	from, err := m.messagePeer(fromKey)
+	if err != nil || folderPeerKey(from, selfID) != fromKey {
 		return nil, ErrMessageActionStale
 	}
-	to, err := m.resolveInputPeer(toKey, true)
-	if err != nil || folderPeerKey(to, 0) != toKey {
+	to, err := m.outgoingPeer(toKey)
+	if err != nil || folderPeerKey(to, selfID) != toKey {
 		return nil, ErrMessageActionStale
 	}
 	random := make([]int64, len(ids))
@@ -61,7 +77,10 @@ func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, cur
 	if !current() || ctx.Err() != nil {
 		return nil, ErrMessageActionStale
 	}
-	result, err := api.MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{FromPeer: from, ToPeer: to, ID: ids, RandomID: random})
+	result, err := api.MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{
+		FromPeer: from, ToPeer: to, ID: ids, RandomID: random,
+		DropAuthor: opts.DropAuthor, DropMediaCaptions: opts.DropMediaCaptions, Silent: opts.Silent,
+	})
 	if err != nil {
 		return nil, humanError(err)
 	}

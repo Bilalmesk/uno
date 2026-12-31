@@ -537,6 +537,9 @@ const AR = {
   'Choose All topics to write here': 'اختر كل المواضيع للكتابة هنا',
   'recording a voice message…': 'يسجّل رسالة صوتية…',
   'sending a file…': 'يرسل ملفًا…', 'choosing a sticker…': 'يختار ملصقًا…',
+  'Forward up to 100 messages at a time.': 'يمكن إعادة توجيه 100 رسالة كحد أقصى في المرة الواحدة.',
+  'Hide sender names': 'إخفاء أسماء المرسلين', 'Remove captions': 'إزالة التعليقات التوضيحية',
+  'No matching chats.': 'لا توجد محادثات مطابقة.', 'Forwarded to {chat}': 'تمت إعادة التوجيه إلى {chat}',
   'Forward to which chat?': 'إلى أي محادثة تريد الإرسال؟',
   'Search cached messages in this chat': 'ابحث في رسائل هذه المحادثة المحفوظة',
   'Manage your Uno experience': 'خصّص تجربة Uno',
@@ -997,6 +1000,32 @@ Object.assign(AR, {
   'Close sticker': 'إغلاق الملصق',
   'Download episode': 'تنزيل الحلقة', 'Copy episode name': 'نسخ اسم الحلقة', 'Episode actions': 'إجراءات الحلقة',
   'Viewer actions': 'إجراءات العارض',
+  'Bold': 'غامق',
+  'Italic': 'مائل',
+  'Underline': 'تسطير',
+  'Strikethrough': 'يتوسطه خط',
+  'Inline code': 'كود مضمن',
+  'Code block': 'كتلة برمجية',
+  'Spoiler': 'إخفاء المحتوى',
+  'Quote': 'اقتباس',
+  'Clear formatting': 'إزالة التنسيق',
+  'Rotate left in the photo viewer': 'تدوير لليسار في عارض الصور',
+  'Hide reactions in private chats': 'إخفاء التفاعلات في المحادثات الخاصة',
+  'Hide reactions in groups': 'إخفاء التفاعلات في المجموعات',
+  'Hide reactions in channels': 'إخفاء التفاعلات في القنوات',
+  'Round sticker corners': 'تدوير زوايا الملصقات',
+  'Ask before sending a sticker': 'السؤال قبل إرسال ملصق',
+  'Ask before sending a voice message': 'السؤال قبل إرسال رسالة صوتية',
+  'Message menu actions': 'إجراءات قائمة الرسائل',
+  'Extended menu only': 'القائمة الموسعة فقط',
+  'Show in menu': 'إظهار في القائمة',
+  'Hide from menu': 'إخفاء من القائمة',
+  'Use Ctrl + right-click or Shift + F10 for the extended menu.': 'استخدم Ctrl مع النقر بالزر الأيمن أو Shift + F10 للقائمة الموسعة.',
+  'Avatar corners': 'زوايا الصورة الشخصية',
+  'Send sticker': 'إرسال الملصق',
+  'Send this sticker to the current chat?': 'هل تريد إرسال هذا الملصق إلى المحادثة الحالية؟',
+  'Send voice message': 'إرسال الرسالة الصوتية',
+  'Send this voice message? Cancel discards the recording.': 'هل تريد إرسال هذه الرسالة الصوتية؟ يؤدي الإلغاء إلى حذف التسجيل.',
   'Rotate left': 'تدوير لليسار', 'Rotate left (Ctrl+R)': 'تدوير لليسار (Ctrl+R)', 'Zoom in': 'تكبير', 'Zoom out': 'تصغير', 'Fit to window': 'ملاءمة للنافذة',
   'Previous photo': 'الصورة السابقة', 'Next photo': 'الصورة التالية',
   'Previous sticker': 'الملصق السابق', 'Next sticker': 'الملصق التالي',
@@ -3613,7 +3642,8 @@ function reactionsHTML(m) {
   // and it says why. Removing your own stays allowed, so a lapsed account can
   // always take it off.
   const premium = Boolean(state.status?.self?.premium);
-  const disabled = isDeletedPeer(peerOf(m.peer_key)) ? ' disabled' : '';
+  const peer = peerOf(m.peer_key);
+  const disabled = isDeletedPeer(peer) ? ' disabled' : '';
   const chips = list.map((r) => {
     const label = r.emoji || '⭐';
     const chosen = Boolean(r.chosen);
@@ -3637,7 +3667,7 @@ function reactionsHTML(m) {
     }
     return `<button type="button"${disabled} class="reaction${chosen ? ' mine' : ''}" data-react="${esc(r.emoji)}" title="${chosen ? t('Remove your reaction') : t('React')}">${esc(label)} <span>${r.count}</span></button>`;
   }).join('');
-  return `<div class="reactions">${chips}</div>`;
+  return `<div class="reactions" data-chat-kind="${folderCategory(peer || {})}">${chips}</div>`;
 }
 
 // docID stays a string all the way through: a document id is 64-bit and a
@@ -3773,6 +3803,7 @@ function openReactionPicker(msgID) {
 // Selection is scoped to one conversation. Hide the composer without clearing
 // its draft, reply or edit state, and restore keyboard focus when it ends.
 let selectionFocusID = null;
+let selectionRange = null;
 let selectionBusy = null;
 
 function selectableMessage(m) {
@@ -3793,6 +3824,7 @@ function selectionCheckHTML(m) {
 function startSelect(msgID) {
   if (state.selectMode || state.searchTarget || !state.messages.some(m => m.msg_id === msgID && selectableMessage(m))) return;
   selectionFocusID = msgID;
+  selectionRange = null;
   state.selectMode = true;
   state.selection = new Set([msgID]);
   closeEmoji();
@@ -3808,6 +3840,7 @@ function stopSelect(restoreFocus = false) {
   state.selectMode = false;
   state.selection = new Set();
   selectionFocusID = null;
+  selectionRange = null;
   renderSelection();
   if (restoreFocus) {
     const row = $(`#messages .msg[data-id="${focusedRow}"]`);
@@ -3862,10 +3895,36 @@ function focusSelectionCheck(check) {
   check.focus();
 }
 
-function toggleSelected(id) {
+// Keep individually selected rows when a Shift range shrinks or reverses.
+// Only include checkboxes still in the current conversation's rendered window.
+function extendMessageSelection(check) {
+  if (!state.selectMode || state.selection === selectionBusy) return;
+  const checks = $$('#messages .select-check');
+  const ids = checks.map(node => Number(node.closest('.msg').dataset.id));
+  const end = checks.indexOf(check);
+  if (end < 0) return;
+  if (!selectionRange || selectionRange.owner !== state.selection || !ids.includes(selectionRange.anchor)) {
+    selectionRange = { owner: state.selection, anchor: selectionFocusID, base: new Set(state.selection) };
+  }
+  const start = ids.indexOf(selectionRange.anchor);
+  if (start < 0) return;
+  const live = new Set(state.messages.filter(selectableMessage).map(m => m.msg_id));
+  const next = new Set([...selectionRange.base].filter(id => live.has(id)));
+  for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
+    if (live.has(ids[i])) next.add(ids[i]);
+  }
+  state.selection.clear();
+  for (const id of next) state.selection.add(id);
+  focusSelectionCheck(check);
+  renderSelection();
+}
+
+function toggleSelected(id, extend = false) {
   if (!state.selectMode || !Number.isSafeInteger(id) || state.selection === selectionBusy) return;
   const check = $(`#messages .msg[data-id="${id}"] .select-check`);
   if (!check) return;
+  if (extend) return extendMessageSelection(check);
+  selectionRange = null;
   focusSelectionCheck(check);
   if (state.selection.has(id)) state.selection.delete(id);
   else state.selection.add(id);
@@ -3882,7 +3941,7 @@ function bindSelectionHistory() {
     event.stopImmediatePropagation();
   }, true);
   history.addEventListener('keydown', event => {
-    if (!state.selectMode || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!state.selectMode || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     const checks = $$('.select-check', history);
     const index = checks.indexOf(event.target);
@@ -3893,6 +3952,8 @@ function bindSelectionHistory() {
     if (!checks[next]) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (event.shiftKey && index >= 0) return extendMessageSelection(checks[next]);
+    selectionRange = null;
     focusSelectionCheck(checks[next]);
   }, true);
 }
@@ -4672,6 +4733,7 @@ const chatMenuLabels = {
   view_profile: 'View chat profile', clear_history: 'Clear history', delete: 'Delete chat', leave: 'Leave channel',
 };
 const chatMenuIcons = {
+  send: '<path d="M3 4l18 8-18 8 3-8zM6 12h15"/>',
   open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
   mark_read: '<path d="m5 12 4 4 10-10"/>',
   mark_unread: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4 8 8 6 8-6"/>',
@@ -4712,6 +4774,7 @@ async function confirmAction(label, question, icon = 'delete') {
   const pending = { retired: false };
   confirmingAction = pending;
   try {
+    dialog.toggleAttribute('data-send', icon === 'send');
     $('svg', dialog).innerHTML = chatMenuIcons[icon];
     $('#action-confirm-title').textContent = t(label);
     $('#action-confirm-description').textContent = question;
@@ -6060,7 +6123,52 @@ function showMessageDetails(message) {
   $('#alert-modal')?.classList.add('info');
 }
 
-function showMessageMenu(row, point, trigger = null, keyboard = false) {
+// Visibility can only narrow the actions available for this message.
+const menuVisibility = new Map();
+function menuActionVisible(action, extended) {
+  const mode = menuVisibility.get(action);
+  return mode !== 'hidden' && (mode !== 'extended' || extended);
+}
+
+function bindMenuPreferences() {
+  const key = profileKey('uno-message-menu');
+  const panel = $('#menu-preferences');
+  const list = $('#menu-preference-list');
+  const labels = { ...messageMenuLabels, download: 'Download video' };
+  delete labels.select; // Keep an entry point into selection even with everything hidden.
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    for (const action of Object.keys(labels)) {
+      if (['hidden', 'extended'].includes(saved?.[action])) menuVisibility.set(action, saved[action]);
+    }
+  } catch { /* Use the standard menu. */ }
+  panel.addEventListener('toggle', () => {
+    list.hidden = !panel.open;
+    if (!panel.open || list.childElementCount) return;
+    for (const [action, label] of Object.entries(labels)) {
+      const row = document.createElement('div');
+      row.className = 'setting-row';
+      const name = document.createElement('label');
+      name.textContent = t(label);
+      const select = document.createElement('select');
+      name.htmlFor = select.id = 'menu-pref-' + action;
+      select.add(new Option(t('Show in menu'), 'show'));
+      select.add(new Option(t('Extended menu only'), 'extended'));
+      select.add(new Option(t('Hide from menu'), 'hidden'));
+      select.value = menuVisibility.get(action) || 'show';
+      select.addEventListener('change', () => {
+        if (select.value === 'show') menuVisibility.delete(action);
+        else menuVisibility.set(action, select.value);
+        try { localStorage.setItem(key, JSON.stringify(Object.fromEntries(menuVisibility))); }
+        catch { /* Session only. */ }
+      });
+      row.append(name, select);
+      list.append(row);
+    }
+  });
+}
+
+function showMessageMenu(row, point, trigger = null, keyboard = false, extended = keyboard) {
   const message = messageMenuMessage(row);
   if (!message) return false;
   closeChatRowMenu();
@@ -6079,10 +6187,10 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
       rect: bubble.getBoundingClientRect(),
     };
   }
-  const actions = messageMenuActions(row, message);
+  const actions = messageMenuActions(row, message).filter(action => menuActionVisible(action, extended));
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
-  addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
+  if (menuActionVisible('download', extended)) addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   positionMessageMenu(menu, row, point, trigger);
   const target = messageMenuTarget;
@@ -6097,8 +6205,16 @@ function positionMessageMenu(menu, row, point, trigger) {
   const rtl = document.documentElement.dir === 'rtl';
   const x = point?.x ?? (rtl ? bounds.right : bounds.left);
   const y = point?.y ?? bounds.bottom;
-  const w = menu.offsetWidth, h = menu.offsetHeight;
   const inset = popupTopInset();
+  // A long menu centered on a media row can cover its own trigger after
+  // scrolling. Fit the list on the larger side and scroll inside the menu.
+  menu.style.maxBlockSize = '';
+  const above = bounds.top - inset;
+  const below = window.innerHeight - 8 - bounds.bottom;
+  if (trigger && !point && Math.max(above, below) >= 80) {
+    menu.style.maxBlockSize = Math.floor(Math.max(above, below)) + 'px';
+  }
+  const w = menu.offsetWidth, h = menu.offsetHeight;
   const top = y + h > window.innerHeight - 8 ? (point?.y ?? bounds.top) - h : y;
   menu.style.left = Math.max(8, Math.min(rtl ? x - w : x, window.innerWidth - w - 8)) + 'px';
   menu.style.top = Math.max(inset, Math.min(top, window.innerHeight - h - 8)) + 'px';
@@ -6229,7 +6345,7 @@ function bindMessageMenu() {
     const target = event.target;
     if (target.closest('a, button, audio, video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.bubble')?.closest('.msg');
-    if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
+    if (showMessageMenu(row, { x: event.clientX, y: event.clientY }, null, false, event.ctrlKey || event.metaKey)) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
     if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -7891,6 +8007,13 @@ async function sendSticker(docID) {
   button.setAttribute('aria-disabled', 'true');
   stickerStatus('');
   try {
+    if ($('#confirm-sticker').checked) {
+      const approved = await confirmAction('Send sticker', t('Send this sticker to the current chat?'), 'send');
+      if (!approved || !current() || load !== stickerLoad || !button.isConnected || isDeletedPeer(peerOf(peer))) {
+        button.removeAttribute('aria-disabled');
+        return;
+      }
+    }
     const data = await api('/api/send-sticker', {
       method: 'POST',
       body: JSON.stringify({ peer, doc: docID, silent: state.silent === true }),
@@ -8274,24 +8397,45 @@ function composerTextChanged() {
   renderComposerMirror();
 }
 
-// Applying a style over a selection that is already entirely that style takes
-// it away, which is what every editor does. Bold over italic is two spans on
-// one range, never a nested one.
+const COMPOSER_KEYS = { b: 'bold', i: 'italic', m: 'code', u: 'underline', s: 'strike' };
+const COMPOSER_SHIFT_KEYS = { b: 'pre', m: 'code', x: 'strike', p: 'spoiler', q: 'quote', n: 'clear' };
+
+// Toggle only the selected UTF-16 interval. Removing the middle of a style
+// leaves two fragments. Extending it must preserve both unselected ends.
 function applyComposerFormat(type) {
   const box = $('#composer');
-  if (!box || box.disabled || !COMPOSER_FORMATS.includes(type)) return false;
-  const start = box.selectionStart ?? 0;
-  const end = box.selectionEnd ?? 0;
+  if (!box || box.disabled || (type !== 'clear' && !COMPOSER_FORMATS.includes(type))) return false;
+  const start = box.selectionStart;
+  const end = box.selectionEnd;
   if (end <= start) return false;
   const list = composerFormat();
-  const covered = list.some((e) => e.t === type && e.o <= start && e.o + e.l >= end);
-  let next;
-  if (covered) {
-    next = list.filter((e) => !(e.t === type && e.o <= start && e.o + e.l >= end));
-  } else {
-    next = list.filter((e) => !(e.t === type && e.o < end && e.o + e.l > start));
-    next.push({ t: type, o: start, l: end - start });
+  const matching = list.filter(e => e.t === type).sort((a, b) => a.o - b.o);
+  let through = start;
+  for (const e of matching) {
+    if (e.o > through) break;
+    through = Math.max(through, e.o + e.l);
   }
+  const removing = type === 'clear' || through >= end;
+  const next = [];
+  let left = start, right = end;
+  for (const e of list) {
+    const stop = e.o + e.l;
+    if (type !== 'clear' && e.t !== type) {
+      next.push(e);
+    } else if (removing) {
+      if (stop <= start || e.o >= end) next.push(e);
+      else {
+        if (e.o < start) next.push({ ...e, l: start - e.o });
+        if (stop > end) next.push({ ...e, o: end, l: stop - end });
+      }
+    } else if (stop < start || e.o > end) {
+      next.push(e);
+    } else {
+      left = Math.min(left, e.o);
+      right = Math.max(right, stop);
+    }
+  }
+  if (!removing) next.push({ t: type, o: left, l: right - left });
   setComposerFormat(next);
   box.focus();
   return true;
@@ -9336,8 +9480,14 @@ function playerSetVolume(value) {
 
 function playerToggle() {
   const video = playerNode('player-video');
-  if (video.paused) video.play().catch(() => { /* The transport stays usable. */ });
-  else video.pause();
+  if (!video.paused) return video.pause();
+  // A paused seek to the very end can leave ended=false. Play would
+  // immediately pause again on the last frame in that state.
+  if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime >= video.duration) {
+    playerIntentTaken();
+    video.currentTime = 0;
+  }
+  video.play().catch(() => { /* The transport stays usable. */ });
 }
 
 function playerStep(seconds) {
@@ -12658,9 +12808,33 @@ function renderReplyText(target) {
   $('#reply-text').textContent = `${t('Replying to {who}').replace('{who}', () => who)}: ${clipText(target.text || target.media_kind || '', 80)}`;
 }
 
+function forwardDestination(key) {
+  if (key && key === savedMessagesKey()) return { peer: { key, title: t('Saved Messages'), kind: 'user' } };
+  return state.dialogs.find(d => d.peer.key === key);
+}
+
+function filterForwardChats(query) {
+  const term = settingsSearchText(query).replace(/^@/, '');
+  let count = 0;
+  const buttons = $$('#palette-results [data-forward-to]');
+  for (const button of buttons) {
+    const peer = peerOf(button.dataset.forwardTo);
+    const name = $('.hit-title', button).textContent;
+    button.hidden = !settingsSearchText(name + ' ' + (peer?.username || '')).includes(term);
+    if (!button.hidden) count++;
+  }
+  $('#palette-count').textContent = buttons.length && !count ? t('No matching chats.') : '';
+}
+
+function resetForwardOptions() {
+  $('#forward-options').hidden = true;
+  for (const option of $$('#forward-options input')) option.checked = false;
+}
+
 function startForward(msgID) {
   state.searchRequest++;
   const ids = Array.isArray(msgID) ? [...msgID] : [msgID];
+  if (ids.length > 100) return toast(t('Forward up to 100 messages at a time.'), true);
   const view = { ids, from: state.active, load: state.chatLoad, account: signedInAccount(),
     scope: chatMenuScope(), selection: state.selectMode ? state.selection : null };
   state.forwardIDs = ids;
@@ -12668,11 +12842,20 @@ function startForward(msgID) {
   $('#overlay').hidden = false;
   $('#palette-input').value = '';
   $('#palette-input').placeholder = t('Forward to which chat?');
+  $('#palette-input').setAttribute('aria-label', t('Forward to which chat?'));
+  resetForwardOptions();
+  $('#forward-options').hidden = false;
+  const selected = new Set(ids);
+  $('#forward-caption-option').hidden = !state.messages.some(m => selected.has(m.msg_id) &&
+    m.text?.trim() && ['photo', 'video', 'document', 'audio', 'animation', 'file'].includes(m.media_kind));
   // A chat picker has no attachment filters and no message count.
   state.searchSnapshot = null;
   renderSearchFilters();
   $('#palette-count').textContent = '';
-  const rows = state.dialogs
+  const saved = savedMessagesKey();
+  const destinations = state.dialogs.filter(d => d.peer.key !== saved);
+  if (saved) destinations.unshift(forwardDestination(saved));
+  const rows = destinations
     .filter((d) => d.peer.key !== state.active && !isDeletedPeer(peerOf(d.peer.key)))
     .map((d) => `<button class="hit" data-forward-to="${esc(d.peer.key)}">
         <div class="hit-title">${esc(peerTitle(d.peer, t('Unnamed')))}</div>
@@ -12681,7 +12864,7 @@ function startForward(msgID) {
   $('#palette-results').innerHTML = rows || `<div class="hit-empty">${esc(t('No other chats yet.'))}</div>`;
   $$('#palette-results .hit').forEach((b) => {
     const destination = b.dataset.forwardTo;
-    b.addEventListener('click', () => doForward(view, destination));
+    b.addEventListener('click', () => { if (!b.hidden) doForward(view, destination); });
   });
   $('#palette-input').focus();
 }
@@ -12702,7 +12885,13 @@ async function doForward(view, toKey) {
   const { ids, from, selection } = view;
   const current = () => !accountView.changing && view.account && view.account === signedInAccount() &&
     view.scope === chatMenuScope() && from === state.active && view.load === state.chatLoad;
-  const destination = state.dialogs.find(d => d.peer.key === toKey);
+  const destination = forwardDestination(toKey);
+  const options = {};
+  if ($('#forward-hide-author').checked) options.drop_author = true;
+  if (options.drop_author && !$('#forward-caption-option').hidden && $('#forward-hide-caption').checked) {
+    options.drop_media_captions = true;
+  }
+  if ($('#forward-silent').checked) options.silent = true;
   const selected = new Set(ids);
   const messages = state.messages.filter(m => selected.has(m.msg_id));
   const sameSelection = () => !selection || (state.selectMode && state.selection === selection &&
@@ -12726,7 +12915,7 @@ async function doForward(view, toKey) {
   }
   if (selection) { selectionBusy = selection; renderSelection(); }
   try {
-    const data = await api('/api/forward', { method: 'POST', body: JSON.stringify({ from, to: toKey, ids }) });
+    const data = await api('/api/forward', { method: 'POST', body: JSON.stringify({ from, to: toKey, ids, ...options }) });
     if (!current()) return;
     const rows = data?.messages;
     if (!Array.isArray(rows) || rows.length !== ids.length ||
@@ -12736,7 +12925,7 @@ async function doForward(view, toKey) {
       return;
     }
     if (selection && sameSelection()) stopSelect(true);
-    toast(t('Forwarded') + ' to ' + peerTitle(destination.peer, t('Unnamed')));
+    toast(t('Forwarded to {chat}').replace('{chat}', () => peerTitle(destination.peer, t('Unnamed'))));
   } catch (err) {
     // The core refuses a protected forward with a sentence, and it arrives as
     // the server's English. It goes through the same table as every other
@@ -15927,6 +16116,12 @@ async function sendVoiceNote(blob, seconds, target, peaks) {
     toast(t('The conversation changed. The voice note was not sent.'), true);
     return;
   }
+  // The recorder has already stopped and released the microphone.
+  if ($('#confirm-voice').checked) {
+    const approved = await confirmAction('Send voice message',
+      t('Send this voice message? Cancel discards the recording.'), 'send');
+    if (!approved || !isAttachmentTarget(target)) return;
+  }
   const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
   const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
   pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false,
@@ -17286,6 +17481,7 @@ function openSearch(peer = null) {
     };
   }
   state.searchPeer = peer;
+  resetForwardOptions();
   state.forwardID = null;
   state.searchFilter = 'all';
   state.searchSender = '';
@@ -18099,6 +18295,9 @@ function closeOverlays() {
   $("#tmdb-credential").value = "";
   if (state.forwardID) {
     state.forwardID = null;
+    resetForwardOptions();
+    $('#palette-input').value = '';
+    $('#palette-input').setAttribute('aria-label', t('Search every message you have cached'));
     $('#palette-input').placeholder = t('Search every message you have cached');
   }
 }
@@ -18634,7 +18833,7 @@ function findSettingsControls(tab, panel, q) {
     const title = (label.querySelector('strong') || label).textContent;
     add(control, title, label.closest('.setting-row, .extra-row') || label);
   }
-  for (const button of $$('button[id]', panel)) {
+  for (const button of $$('button[id], summary#message-menu-actions', panel)) {
     const row = button.closest('.setting-row');
     const context = row?.querySelector('label strong, strong')?.textContent.trim() || '';
     add(button, button.getAttribute('aria-label') || button.textContent, row || button, context);
@@ -25562,15 +25761,15 @@ function bindApp() {
   });
   updateComposerCount();
   composer.addEventListener('keydown', (e) => {
-    // The four formatting shortcuts. They come before anything else so a
-    // browser binding for the same chord never sees them.
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing) {
-      const key = e.key.toLowerCase();
-      const style = key === 'b' && !e.shiftKey ? 'bold'
-        : key === 'i' && !e.shiftKey ? 'italic'
-          : key === 'm' && e.shiftKey ? 'code'
-            : key === 'b' && e.shiftKey ? 'pre' : '';
-      if (style && applyComposerFormat(style)) { e.preventDefault(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing && e.keyCode !== 229) {
+      // Physical keys keep shortcuts usable under an Arabic keyboard layout.
+      const key = /^[a-z]$/i.test(e.key) ? e.key : e.code?.replace(/^Key/, '');
+      const style = (e.shiftKey ? COMPOSER_SHIFT_KEYS : COMPOSER_KEYS)[key?.toLowerCase()];
+      if (style && composer.selectionEnd > composer.selectionStart) {
+        e.preventDefault();
+        if (!e.repeat) applyComposerFormat(style);
+        return;
+      }
     }
     // Enter confirms an IME candidate rather than sending the current draft.
     // Windows can report the confirmation as an IME-processed key (229)
@@ -25767,6 +25966,7 @@ function bindApp() {
     sendSticker(sticker.dataset.stickerDoc);
   });
   function dismissOutsideStickers(e) {
+    if (e.target.closest('#action-confirm')) return;
     const pop = $('#sticker-pop');
     if (!e.target.isConnected) return;
     if (!pop.hidden && !pop.contains(e.target) && !$('#btn-sticker').contains(e.target)) closeStickers();
@@ -26015,7 +26215,7 @@ function bindApp() {
     }
     if (state.selectMode && !e.target.closest('.msg-actions')) {
       const row = e.target.closest('.msg');
-      if (row) { toggleSelected(parseInt(row.dataset.id, 10)); return; }
+      if (row) { toggleSelected(parseInt(row.dataset.id, 10), e.shiftKey); return; }
     }
     const retryButton = e.target.closest('.msg .bubble .retry');
     if (retryButton) {
@@ -26024,7 +26224,7 @@ function bindApp() {
     }
     const menuButton = e.target.closest('[data-act="menu"]');
     if (menuButton) {
-      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0)) e.preventDefault();
+      if (e.isTrusted && showMessageMenu(menuButton.closest('.msg'), null, menuButton, e.detail === 0, e.detail === 0 || e.ctrlKey || e.metaKey)) e.preventDefault();
       return;
     }
     const btn = e.target.closest('.msg-actions button');
@@ -26233,9 +26433,16 @@ function bindApp() {
     return true;
   };
 
+  // Telegram only accepts caption removal together with hidden attribution.
+  $('#forward-hide-caption').addEventListener('change', event => {
+    if (event.target.checked) $('#forward-hide-author').checked = true;
+  });
+  $('#forward-hide-author').addEventListener('change', event => {
+    if (!event.target.checked) $('#forward-hide-caption').checked = false;
+  });
   let searchTimer = null;
   $('#palette-input').addEventListener('input', (e) => {
-    if (state.forwardID) return;
+    if (state.forwardID) return filterForwardChats(e.target.value);
     clearTimeout(searchTimer);
     if (state.searchScope === 'public') {
       // A directory query is a request to Telegram, so it waits longer than the
@@ -26294,7 +26501,7 @@ function bindApp() {
     }
     const view = state.searchSnapshot;
     if (!state.forwardID && (!searchSnapshotCurrent(view) || view.phase !== 'ready')) return;
-    const hits = $$('#palette-results .hit');
+    const hits = $$('#palette-results .hit:not([hidden])');
     if (!hits.length) return;
     const field = $('#palette-input');
     const focused = document.activeElement;
@@ -26350,7 +26557,8 @@ function bindApp() {
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
-      'uno-translucent-deleted', 'uno-folder-unread-counts',
+      'uno-translucent-deleted', 'uno-folder-unread-counts', 'uno-avatar-radius', 'uno-rounded-stickers', 'uno-message-menu',
+      'uno-hide-user-reactions', 'uno-hide-group-reactions', 'uno-hide-channel-reactions',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
     if (accountView.changing || chatMenuScope() !== scope) return;
@@ -26532,6 +26740,26 @@ function bindApp() {
       try { localStorage.setItem(profileKey(key), element.checked ? '1' : '0'); } catch (e) { /* this window keeps it */ }
     });
   }
+  for (const id of ['hide-user-reactions', 'hide-group-reactions', 'hide-channel-reactions',
+    'rounded-stickers', 'confirm-sticker', 'confirm-voice']) {
+    localToggle($('#' + id), 'data-' + id, 'uno-' + id);
+  }
+  bindMenuPreferences();
+  const radius = $('#avatar-radius');
+  const paintRadius = () => {
+    $('#avatar-radius-value').textContent = radius.value + '%';
+    document.documentElement.style.setProperty('--avatar-radius', radius.value + '%');
+  };
+  try {
+    const value = localStorage.getItem(profileKey('uno-avatar-radius'));
+    if (value !== null && /^(?:[0-9]|[1-4][0-9]|50)$/.test(value)) radius.value = value;
+  } catch { /* use circular avatars */ }
+  paintRadius();
+  radius.addEventListener('input', paintRadius);
+  radius.addEventListener('change', () => {
+    paintRadius();
+    try { localStorage.setItem(profileKey('uno-avatar-radius'), radius.value); } catch { /* session only */ }
+  });
   localToggle(noTails, 'data-no-tails', 'uno-no-tails');
   localToggle(translucentDeleted, 'data-translucent-deleted', 'uno-translucent-deleted');
   const wideMessages = $('#wide-messages');

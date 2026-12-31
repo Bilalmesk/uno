@@ -111,7 +111,18 @@ const { overflow } = require('./overflow');
           sends.push(JSON.parse(req.postData() || '{}'));
         }
       });
-      await page.click('#sticker-body button[data-sticker-doc="7361600000000000001"]');
+      await page.$eval('#confirm-sticker', el => { el.checked = !el.checked; el.dispatchEvent(new Event('change')); });
+      const chosenSticker = '#sticker-body button[data-sticker-doc="7361600000000000001"]';
+      await page.click(chosenSticker);
+      await page.waitForSelector('#action-confirm[open]');
+      assert.equal(sends.length, 0);
+      await page.click('#action-confirm-cancel');
+      await page.waitForSelector(chosenSticker + ':not([aria-disabled])');
+      assert.equal(sends.length, 0, 'cancelling leaves the sticker in the picker');
+      await page.click(chosenSticker);
+      await page.waitForSelector('#action-confirm[open]');
+      await page.click('#action-confirm-approve');
+      await page.$eval('#confirm-sticker', el => { el.checked = !el.checked; el.dispatchEvent(new Event('change')); });
       await page.waitForSelector('#sticker-pop[hidden]');
       check(`${label}: the click sent exactly one sticker`, sends.length === 1, `${sends.length} requests`);
       check(`${label}: it sent the document the cell named`,

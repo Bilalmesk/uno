@@ -620,6 +620,11 @@
       </div>
       <p class="palette-count" id="palette-count" role="status" aria-atomic="true"></p>
       <div class="palette-results" id="palette-results" aria-label="Search results"></div>
+      <div id="forward-options" class="palette-filters" hidden>
+        <label><input id="forward-hide-author" type="checkbox"> <span>Hide sender names</span></label>
+        <label id="forward-caption-option"><input id="forward-hide-caption" type="checkbox"> <span>Remove captions</span></label>
+        <label><input id="forward-silent" type="checkbox"> <span>Send without sound</span></label>
+      </div>
       <!-- Filters are for message search only. The forward picker shares this
            overlay to choose a chat, where an attachment filter means nothing.
            This row is painted above the results it narrows (see the `order`
@@ -805,6 +810,34 @@
             </div>
             <input type="checkbox" id="translucent-deleted" aria-describedby="translucent-deleted-note" />
           </div>
+          <details id="menu-preferences">
+            <summary id="message-menu-actions"><strong>Message menu actions</strong></summary>
+            <p>Use Ctrl + right-click or Shift + F10 for the extended menu.</p>
+            <div id="menu-preference-list" hidden></div>
+          </details>
+          <div class="setting-row">
+            <div>
+              <label for="avatar-radius"><strong>Avatar corners</strong></label>
+              <p><output id="avatar-radius-value" for="avatar-radius">50%</output></p>
+            </div>
+            <input type="range" id="avatar-radius" min="0" max="50" step="1" value="50" />
+          </div>
+          <div class="setting-row">
+            <label for="hide-user-reactions"><strong>Hide reactions in private chats</strong></label>
+            <input type="checkbox" id="hide-user-reactions" />
+          </div>
+          <div class="setting-row">
+            <label for="hide-group-reactions"><strong>Hide reactions in groups</strong></label>
+            <input type="checkbox" id="hide-group-reactions" />
+          </div>
+          <div class="setting-row">
+            <label for="hide-channel-reactions"><strong>Hide reactions in channels</strong></label>
+            <input type="checkbox" id="hide-channel-reactions" />
+          </div>
+          <div class="setting-row">
+            <label for="rounded-stickers"><strong>Round sticker corners</strong></label>
+            <input type="checkbox" id="rounded-stickers" />
+          </div>
           <div class="setting-row">
             <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and folder layout for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
             <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
@@ -885,6 +918,14 @@
         </section>
         <section class="settings-card" id="settings-panel-privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" tabindex="0" hidden>
           <h4 class="settings-card-title" id="settings-privacy">Privacy</h4>
+          <div class="setting-row">
+            <label for="confirm-sticker"><strong>Ask before sending a sticker</strong></label>
+            <input type="checkbox" id="confirm-sticker" />
+          </div>
+          <div class="setting-row">
+            <label for="confirm-voice"><strong>Ask before sending a voice message</strong></label>
+            <input type="checkbox" id="confirm-voice" />
+          </div>
           <div class="setting-row">
           <div>
             <label for="read-time-privacy"><strong>Exact read time</strong></label>
@@ -1090,6 +1131,16 @@
             <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Close the search, cancel a selection, or close what is open</dd></div>
             <div class="shortcut-row"><dt id="shortcut-send-keys"><kbd>Enter</kbd></dt><dd>Send the message you have written</dd></div>
             <div class="shortcut-row"><dt id="shortcut-newline-keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>Start a new line instead of sending</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>B</kbd></dt><dd>Bold</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>I</kbd></dt><dd>Italic</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>U</kbd></dt><dd>Underline</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd></dt><dd>Strikethrough</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>M</kbd></dt><dd>Inline code</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd></dt><dd>Code block</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>Spoiler</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Q</kbd></dt><dd>Quote</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>Clear formatting</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>R</kbd></dt><dd>Rotate left in the photo viewer</dd></div>
             <div class="shortcut-row"><dt><kbd>Up</kbd> <kbd>Down</kbd></dt><dd>Move through the chat list one chat at a time</dd></div>
             <div class="shortcut-row"><dt><kbd>Page Up</kbd> <kbd>Page Down</kbd></dt><dd>Move through the chat list a screen at a time</dd></div>
             <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>

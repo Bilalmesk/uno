@@ -26,15 +26,15 @@ Profiles and people,deletecontact,0,26,26,23,36,49,14,23,26,26,26,27
 Profiles and people,importcontacts,0,1,1,1,6,14,3,1,1,1,3,2
 Profiles and people,getcontacts,0,7,7,7,11,72,1,7,7,8,7,15
 Profiles and people,nearby,6,3,27,0,2,34,9,0,3,2,2,3
-Profiles and people,savedmessages,128,480,466,409,330,168,629,414,450,469,454,458
-Conversation list,archive,415,1587,1489,1148,708,995,527,1130,1606,1384,1544,1593
+Profiles and people,savedmessages,130,480,466,409,330,168,629,414,450,469,454,458
+Conversation list,archive,417,1587,1489,1148,708,995,527,1130,1606,1384,1544,1593
 Conversation list,unarchive,72,120,104,117,28,47,17,117,120,120,117,108
 Conversation list,dialogfilter,13,133,180,134,167,588,0,134,156,130,147,180
 Conversation list,chatfolder,119,12,15,11,476,100,545,11,12,12,11,11
 Conversation list,unreadmark,87,66,67,55,56,97,0,55,67,66,70,73
 Conversation list,markasread,10,162,172,161,14,11,19,161,164,162,161,167
 Conversation list,unreadmentions,101,62,67,61,84,231,45,60,62,62,66,67
-Conversation list,pinnedchat,5,90,98,79,61,25,43,79,98,84,98,95
+Conversation list,pinnedchat,7,90,98,79,61,25,43,79,98,84,98,95
 Conversation list,dialogpin,38,22,22,22,48,99,10,22,22,22,28,33
 Conversation list,reorderpinned,0,41,41,37,4,25,0,37,41,37,41,44
 Conversation list,muted,308,1197,1263,1143,660,1759,505,1077,1209,1167,1225,1231
@@ -52,17 +52,17 @@ Composer,blockquote,12,280,328,265,300,792,193,265,277,291,283,319
 Composer,monospace,16,186,131,112,89,263,133,128,130,175,132,136
 Composer,spoiler,162,1506,1558,1420,647,1701,502,1421,1503,1550,1533,1614
 Composer,clearformatting,3,1,1,1,17,0,8,1,1,1,1,1
-Composer,autocomplete,22,419,419,394,41,165,331,395,420,419,413,432
-Composer,emoji,544,8929,9125,7683,4207,5337,3123,7653,9021,8711,9276,9408
+Composer,autocomplete,23,419,419,394,41,165,331,395,420,419,413,432
+Composer,emoji,560,8929,9125,7683,4207,5337,3123,7653,9021,8711,9276,9408
 Composer,shortcode,75,0,0,0,4,3,0,0,0,0,0,0
-Composer,typing,313,176,180,166,514,576,207,145,177,210,222,247
+Composer,typing,312,176,180,166,514,576,207,145,177,210,222,247
 Composer,sendas,7,499,501,434,439,336,1166,436,492,522,520,498
 Composer,schedulemessage,0,10,18,10,32,5,29,9,10,10,12,10
-Composer,silent,230,761,810,661,360,800,146,526,767,808,773,775
+Composer,silent,233,761,810,661,360,800,146,526,767,808,773,775
 Composer,sendwhenonline,0,5,5,5,23,82,18,5,5,5,5,5
 Composer,messageeffect,22,22,22,22,34,29,123,22,22,42,23,22
-Composer,sendmedia,25,411,435,394,75,63,54,395,413,417,433,473
-Messages,forwardmessages,16,66,55,37,99,86,24,52,40,45,51,57
+Composer,sendmedia,26,411,435,394,75,63,54,395,413,417,433,473
+Messages,forwardmessages,19,66,55,37,99,86,24,52,40,45,51,57
 Messages,dropauthor,10,4,3,2,6,25,0,2,3,3,3,3
 Messages,dropmediacaptions,9,2,2,2,6,10,0,2,2,2,2,2
 Messages,sendmessage,53,322,335,285,493,624,473,271,324,328,351,464
@@ -103,10 +103,10 @@ Media,downloadmanager,0,149,148,152,5,182,1,152,148,154,161,151
 Media,exportfile,1,11,11,7,0,0,0,7,11,11,16,14
 Media,saveas,3,26,32,26,1,24,31,26,30,26,25,27
 Media,clipboard,139,975,1017,934,250,851,123,558,979,990,640,1052
-Media,gifs,2,406,462,394,274,354,38,401,469,412,464,422
-Media,stickers,306,5874,6006,4927,2788,2672,1911,4926,5954,5460,6215,6062
-Media,stickerpack,95,221,240,39,60,23,8,38,233,61,222,224
-Media,customemoji,137,2179,2244,2014,1409,1454,935,1984,2227,2168,2328,2263
+Media,gifs,35,406,462,394,274,354,38,401,469,412,464,422
+Media,stickers,396,5874,6006,4927,2788,2672,1911,4926,5954,5460,6215,6062
+Media,stickerpack,100,221,240,39,60,23,8,38,233,61,222,224
+Media,customemoji,138,2179,2244,2014,1409,1454,935,1984,2227,2168,2328,2263
 Search,searchglobal,7,17,17,13,12,24,1,13,17,17,19,18
 Search,searchmessages,0,42,43,39,70,8,170,42,41,40,40,43
 Search,searchhistory,0,0,0,0,1,59,5,0,0,0,0,0
@@ -133,7 +133,7 @@ Groups and channels,participants,56,1340,1402,1307,468,1772,326,1308,1395,1340,1
 Groups and channels,forumtopic,198,774,804,736,287,708,878,736,790,785,892,799
 Groups and channels,getforumtopics,5,7,7,7,11,68,9,7,7,7,7,9
 Groups and channels,discussion,193,234,227,194,224,273,59,220,197,199,227,211
-Groups and channels,replies,272,1032,1116,982,311,515,225,996,1056,1130,1096,1094
+Groups and channels,replies,273,1032,1116,982,311,515,225,996,1056,1130,1096,1094
 Groups and channels,adminlog,0,595,607,515,292,595,0,515,586,593,628,609
 Groups and channels,slowmode,13,304,308,292,72,181,99,292,306,308,313,308
 Groups and channels,linkedchat,1,7,7,7,97,172,94,10,7,8,10,7
@@ -156,9 +156,9 @@ Interactive,groupcall,7,2958,2983,2923,1275,4210,1133,2906,2982,2952,3106,2992
 Interactive,videocall,43,9,6,6,16,45,40,6,6,6,6,6
 Interactive,phonecall,151,177,178,170,911,616,26,170,177,177,177,179
 Interactive,screenshare,0,35,35,34,25,12,1,29,35,34,46,35
-Settings and desktop,theme,1231,5051,5906,3548,2310,3821,10910,3354,5200,5086,3844,5466
+Settings and desktop,theme,1234,5051,5906,3548,2310,3821,10910,3354,5200,5086,3844,5466
 Settings and desktop,wallpaper,0,900,915,866,1025,1172,297,864,911,901,880,922
-Settings and desktop,fontsize,384,228,224,214,1379,1732,1391,227,229,228,237,224
+Settings and desktop,fontsize,385,228,224,214,1379,1732,1391,227,229,228,237,224
 Settings and desktop,language,271,1920,2170,1059,1793,3188,1910,1029,1982,1944,1882,2028
 Settings and desktop,translations,28,78,101,74,239,274,87,78,94,181,89,81
 Settings and desktop,keyboardshortcut,13,1,1,1,403,203,1,1,1,1,1,1
@@ -169,7 +169,7 @@ Settings and desktop,badge,364,3140,3503,2939,883,1180,1027,2852,3213,3237,3115,
 Settings and desktop,notification,255,2384,2544,2241,1762,1567,928,2213,2473,2492,2389,2678
 Settings and desktop,sound,59,824,909,787,263,422,431,707,829,811,791,893
 Settings and desktop,proxy,535,2029,2604,1934,55,1409,652,1908,2139,2325,2100,2420
-Settings and desktop,cachelimit,6,1,0,0,10,12,0,0,0,0,0,0
+Settings and desktop,cachelimit,7,1,0,0,10,12,0,0,0,0,0,0
 Settings and desktop,clearcache,12,14,21,11,8,119,17,11,14,31,14,18
 Settings and desktop,exportdata,0,10,10,10,0,0,0,10,10,10,10,10
 Settings and desktop,powersaving,0,329,370,285,10,53,190,273,367,318,351,354

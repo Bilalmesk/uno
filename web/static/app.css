@@ -2590,6 +2590,9 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 /* Reactions and multi-select. */
 /* Bot menu buttons stay visually grouped by their original rows. */
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+[data-hide-reactions-channel] #messages[data-chat-category="channel"] .reactions,
+[data-hide-reactions-group] #messages[data-chat-category="group"] .reactions,
+[data-hide-reactions-user] #messages[data-chat-category="user"] .reactions { display: none; }
 .reaction {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 12px; cursor: pointer;

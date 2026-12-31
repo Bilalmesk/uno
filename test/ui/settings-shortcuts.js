@@ -128,7 +128,8 @@ function serve() {
     });
     check('choosing the section selects it', panel.selected === 'true', JSON.stringify(panel.selected));
     check('the page is shown, not just present', panel.hidden === false, JSON.stringify(panel.hidden));
-    check('it lists ten shortcuts', panel.rows.length === 10, JSON.stringify(panel.rows.length));
+    check('it lists eleven shortcuts including chat selection', panel.rows.length === 11 &&
+      panel.rows.some(r => r.keys.join('+') === 'Ctrl+Space' && r.what.includes('Shift + Space')), JSON.stringify(panel.rows.length));
     check('every row says what the keys do', panel.rows.every((r) => r.what.length > 0), JSON.stringify(panel.rows.map((r) => r.what)));
     const labels = panel.rows.map((r) => r.plain);
     check('the list names Ctrl+K, Esc and Enter by their keys',
@@ -471,7 +472,7 @@ function serve() {
     check('in Arabic the page is translated, not left in English',
       ar.translatedTitle && !ar.stillEnglish, JSON.stringify(ar));
     check('in Arabic the page is mirrored right to left', ar.dir === 'rtl' && ar.lang === 'ar', JSON.stringify(ar));
-    check('in Arabic the rows are still all there', ar.rows === 10, JSON.stringify(ar.rows));
+    check('in Arabic the rows are still all there', ar.rows === 11, JSON.stringify(ar.rows));
     const arMode=await settings(arabic,'ctrl-enter');
     check('Arabic alternate keys/title localized',arMode.send==='Ctrl + Enter' && arMode.newline.includes('أو') &&
       arMode.title==='إرسال (Ctrl+Enter)',JSON.stringify(arMode));

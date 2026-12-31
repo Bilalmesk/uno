@@ -177,6 +177,7 @@ function serve() {
       (await selected()).join() === 'user:1,user:2,user:3', JSON.stringify(await selected()));
     await page.click(chat(2));
     await page.evaluate(() => { state.dialogs[0].dialog.unread_mentions = 1; renderDialogs(); });
+    check('a mention alone offers mark as read', await page.$eval('#chat-batch-read', el => el.dataset.batchAction === 'mark_read'));
     check('selection survives a row replacement without opening a chat',
       (await selected()).join() === 'user:1,user:3' && await page.evaluate(() => state.active === 'user:1'));
     await page.click('#chat-batch-archive');

@@ -617,6 +617,13 @@ const AR = {
   'Message bubble radius': 'نصف قطر فقاعة الرسالة',
   'How round a message bubble is on this device only.': 'مقدار استدارة فقاعة الرسالة على هذا الجهاز فقط.',
   'No message tails': 'بلا ذيول للرسائل',
+  'Hide reactions in channels': 'إخفاء التفاعلات في القنوات',
+  'Hide reactions in groups': 'إخفاء التفاعلات في المجموعات',
+  'Hide reactions in private chats': 'إخفاء التفاعلات في المحادثات الخاصة',
+  'Hide reaction counts and emoji below messages on this device. You can still react from the message menu.':
+    'أخفِ أعداد التفاعلات ورموزها أسفل الرسائل على هذا الجهاز. لا يزال بإمكانك التفاعل من قائمة الرسالة.',
+  'Select chats. Use Space to toggle a chat or Shift + Space to select a range.':
+    'حدّد المحادثات. اضغط على مفتاح المسافة لتحديد محادثة أو إلغاء تحديدها، أو على Shift مع مفتاح المسافة لتحديد نطاق.',
   'Draw every bubble with the same corners, so a run of messages has no pointed corner on its first one. On this device only.': 'ارسم كل الفقاعات بالزوايا نفسها، بحيث لا تكون لأول رسالة في مجموعة زاوية مدبّبة. على هذا الجهاز فقط.',
   'Fade kept deleted messages': 'إخفاء الرسائل المحذوفة المحفوظة',
   'Draw a message the other person deleted, and Uno kept, faded on this device. Its text stays readable. Nothing changes on Telegram.': 'اعرض الرسالة التي حذفها الطرف الآخر واحتفظ بها أونو باهتة على هذا الجهاز. يبقى نصّها مقروءًا. لا يتغيّر شيء في تيليجرام.',
@@ -4584,7 +4591,7 @@ function paintChatBatch(snapshot) {
     button.setAttribute('aria-label', button.title);
     button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + chatMenuIcons[action] + '</svg>';
   };
-  show('read', selected.some(item => item.unread || item.unread_mark) ? 'mark_read' : 'mark_unread');
+  show('read', selected.some(dialogUnread) ? 'mark_read' : 'mark_unread');
   show('mute', selected.some(item => !item.isMuted) ? 'mute' : 'unmute');
   show('archive', selected.some(item => item.archived) ? 'unarchive' : 'archive');
 }
@@ -5209,7 +5216,7 @@ function chatMenuActions(dialog) {
   const actions = ['open'];
   const peer = dialog.peer.key;
   if (pendingChatMenuActions.has(chatMenuScope() + '|' + peer)) return actions;
-  const unread = dialog.dialog.unread > 0 || dialog.dialog.unread_mark;
+  const unread = dialogUnread(dialog.dialog);
   actions.push(unread ? 'mark_read' : 'mark_unread');
   actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
   if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');
@@ -8678,6 +8685,7 @@ function paintPeerProfileCalls() {
 }
 
 function renderChatHead(peer) {
+  $('#messages').dataset.chatCategory = folderCategory(peer);
   paintOutgoingCallControls(peer);
   // The header is painted for the chat that is now open, so this is the one
   // place that knows a roster on screen belongs to a chat nobody is reading:
@@ -14895,6 +14903,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
   if (peer) renderChatHead(peer);
+  else delete $('#messages').dataset.chatCategory;
   if (!around && linked?.botAttempt) showBotLink(linked.botAttempt);
   $('#empty-chat').hidden = true;
   $('#chat-pane').hidden = false;
@@ -20161,6 +20170,7 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        endChatBatch();
         retireActionConfirm();
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
@@ -26443,6 +26453,7 @@ function bindApp() {
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
       'uno-translucent-deleted', 'uno-folder-unread-counts',
+      'uno-hide-reactions-channel', 'uno-hide-reactions-group', 'uno-hide-reactions-user',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
     if (accountView.changing || chatMenuScope() !== scope) return;
@@ -26626,6 +26637,10 @@ function bindApp() {
   }
   localToggle(noTails, 'data-no-tails', 'uno-no-tails');
   localToggle(translucentDeleted, 'data-translucent-deleted', 'uno-translucent-deleted');
+  for (const category of ['channel', 'group', 'user']) {
+    const id = 'hide-reactions-' + category;
+    localToggle($('#' + id), 'data-' + id, 'uno-' + id);
+  }
   const wideMessages = $('#wide-messages');
   // Off until it is asked for: a layout that changes under someone on update
   // reads as a bug, whatever the setting is called.
@@ -26841,7 +26856,10 @@ function withTimeout(promise, ms, message) {
 
 function applyAccountSnapshot(data) {
   const previous = accountView.snapshot;
-  if (previous?.scope !== data.scope || previous?.active !== data.active) retireActionConfirm();
+  if (previous?.scope !== data.scope || previous?.active !== data.active) {
+    endChatBatch();
+    retireActionConfirm();
+  }
   accountView.snapshot = data;
 }
 

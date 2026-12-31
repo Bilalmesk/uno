@@ -815,6 +815,21 @@
             <input type="checkbox" id="translucent-deleted" aria-describedby="translucent-deleted-note" />
           </div>
           <div class="setting-row">
+            <div>
+              <label for="hide-reactions-channel"><strong>Hide reactions in channels</strong></label>
+              <p id="hide-reactions-note">Hide reaction counts and emoji below messages on this device. You can still react from the message menu.</p>
+            </div>
+            <input type="checkbox" id="hide-reactions-channel" aria-describedby="hide-reactions-note" />
+          </div>
+          <div class="setting-row">
+            <label for="hide-reactions-group"><strong>Hide reactions in groups</strong></label>
+            <input type="checkbox" id="hide-reactions-group" aria-describedby="hide-reactions-note" />
+          </div>
+          <div class="setting-row">
+            <label for="hide-reactions-user"><strong>Hide reactions in private chats</strong></label>
+            <input type="checkbox" id="hide-reactions-user" aria-describedby="hide-reactions-note" />
+          </div>
+          <div class="setting-row">
             <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and folder layout for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
             <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
           </div>
@@ -1104,6 +1119,7 @@
             <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>
             <div class="shortcut-row"><dt>A letter</dt><dd>With the chat list focused, jump to the next chat whose name starts with it</dd></div>
             <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>F10</kbd></dt><dd>Open the selected chat's menu</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Space</kbd></dt><dd>Select chats. Use Space to toggle a chat or Shift + Space to select a range.</dd></div>
           </dl>
             <p class="shortcut-more" id="shortcut-more" hidden>More shortcuts below</p></div>
           <p class="settings-note">On macOS, Command takes the place of Ctrl in the two search shortcuts.</p>

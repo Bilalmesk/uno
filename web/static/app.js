@@ -52,6 +52,9 @@ const state = {
   // ready carries no `self` and signedInAccount() answers '' for it: the
   // remembered id is the only thing that can tell a reconnect from a switch.
   supportOwner: '',
+  // Bumped on every non-ready edge: the connection generation, which is what a
+  // result in flight belongs to.
+  connectionGeneration: 0,
   // Set when the reader stops the countdown or the bound is reached: from then
   // until the deadline passes, no view of this field resumes by itself, not even
   // one built by editing the query. It counts consecutive waits, and a wait the
@@ -17338,8 +17341,14 @@ function worldSnapshotCurrent(view) {
 // Results belong to a query. A Telegram wait applies across queries, but
 // only to the method and session that received it.
 function remoteSearchOwnerCurrent(view) {
+  // Which connection asked, separately from which account and which session. A
+  // result in flight when the connection drops belongs to the connection that
+  // asked: it may not paint into the one that came back, and it may not rearm
+  // its deadline. The account and the session are unchanged by a reconnect, so
+  // without this they cannot tell the two apart.
   return !accountView.changing && !!view.account && view.account === signedInAccount() &&
-    view.scope === chatMenuScope() && view.session === state.remoteSearchSession;
+    view.scope === chatMenuScope() && view.session === state.remoteSearchSession &&
+    view.connection === state.connectionGeneration;
 }
 
 function searchWaitDeadline(failure) {
@@ -17416,7 +17425,9 @@ function beginWorldSearch(query) {
     error: '',
     // Which account asked. A directory answer belongs to the session that asked
     // for it; without this the guard cannot tell one account from another.
+    // Which connection asked is separate again: see remoteSearchOwnerCurrent.
     account: signedInAccount(), scope: chatMenuScope(), session: state.remoteSearchSession,
+    connection: state.connectionGeneration,
   };
   state.worldSnapshot = view;
   // One timer per scope, re-armed rather than stacked, and it reads the current
@@ -17928,6 +17939,7 @@ function beginEverywhereSearch(query) {
   const view = {
     request: ++state.everywhereRequest, query: String(query || ''),
     account: signedInAccount(), scope: chatMenuScope(), session: state.remoteSearchSession,
+    connection: state.connectionGeneration,
     phase: held ? 'stopped' : (String(query || '').trim() ? 'idle' : 'idle'),
     stoppedBy: state.everywhereStoppedBy,
     wait: held ? Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000)) : 0,
@@ -20224,6 +20236,7 @@ function handleEvent(name, payload) {
       if (reportedOwner) state.supportOwner = reportedOwner;
       else if (loggedOut) state.supportOwner = '';
       const connectionReset = payload.state !== 'ready';
+      if (connectionReset) state.connectionGeneration++;
       if (ownerChanged || connectionReset) {
         retireActionConfirm();
         // The one thing a reconnect keeps: the session and the deadline it

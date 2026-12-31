@@ -42,6 +42,13 @@ const QUERY = 'notes';
 const TRUNCATED_QUERY = 'everything';
 const WAIT_QUERY = 'wait please';
 const BOUND_QUERY = 'throttled please';
+const ACROSS_QUERY = 'held across a reconnect';
+const CURRENT_QUERY = 'held on this connection';
+// Released by the test, from outside the stub's own scope.
+let releaseAcross = () => {};
+let releaseCurrent = () => {};
+let acrossGate;
+let currentGate;
 const PUBLIC_BOUND_QUERY = 'throttled directory please';
 const HIDDEN_QUERY = 'no text';
 const FAILED_QUERY = 'offline please';
@@ -50,6 +57,10 @@ function serve() {
   const seen = { everywhere: [], around: [] };
   let holdFirst = true, releaseFirst;
   const responseGate = new Promise(resolve => { releaseFirst = resolve; });
+  // Two holds the test releases by hand, for the connection-generation cases.
+  acrossGate = new Promise((r) => { releaseAcross = r; });
+  currentGate = new Promise((r) => { releaseCurrent = r; });
+
   const json = (res, obj, status = 200) => {
     const body = Buffer.from(JSON.stringify(obj));
     res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
@@ -101,6 +112,11 @@ function serve() {
       if (q === WAIT_QUERY) {
         res.writeHead(429, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ retry_after: 30 }));
+      }
+      if (q === ACROSS_QUERY || q === CURRENT_QUERY) {
+        const gate = q === ACROSS_QUERY ? acrossGate : currentGate;
+        gate.then(() => { try { json(res, { query: q, hits: HITS }); } catch (e) { /* the page went away */ } });
+        return;
       }
       if (q === BOUND_QUERY || q === PUBLIC_BOUND_QUERY) {
         // The same answer three times, with a wait short enough that the bound
@@ -751,6 +767,93 @@ const snapshot = (page) => page.evaluate(() => ({
       afterRealLogout.session > beforeRealLogout.session && afterRealLogout.noResume === false &&
       afterRealLogout.signedIn === '',
       `earned ${beforeRealLogout.until} session ${beforeRealLogout.session}; after the button ${afterRealLogout.until} / ${afterRealLogout.everywhere} session ${afterRealLogout.session} noResume ${afterRealLogout.noResume} signedIn "${afterRealLogout.signedIn}"`);
+
+    // 25. A result in flight belongs to the connection that asked. Held across a
+    //     reconnect it must not paint into the new connection and must not move
+    //     its deadline; held on the connection that is still up, it paints. The
+    //     pair is the point: either half alone cannot tell "dropped because the
+    //     connection changed" from "dropped because it never worked".
+    // The real logout above signed the page out, so sign it back in first: this
+    // case is about a result held across a reconnect, not about a signed-out page.
+    await page.evaluate(() => {
+      const back = JSON.parse(JSON.stringify(state.status));
+      back.state = 'ready';
+      back.self = { id: 424242, first_name: 'Bilal', last_name: 'Meskine', username: 'bilalmesk', phone: '', photo_id: 0, photo_dc: 0, bot: false };
+      handleEvent('state', back);
+    });
+    await sleep(200);
+    await page.evaluate(() => {
+      state.everywhereNoResume = false; state.everywhereWaitUntil = 0;
+      state.worldNoResume = false; state.worldWaitUntil = 0;
+    });
+    if (await page.evaluate(() => document.querySelector('#overlay').hidden)) {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    }
+    await page.click('#palette-scopes [data-scope="everywhere"]');
+    await sleep(150);
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', ACROSS_QUERY);
+    await page.keyboard.press('Enter');
+    await sleep(400);
+    const beforeAcross = await page.evaluate(() => ({
+      until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil,
+      hits: state.everywhereSnapshot ? state.everywhereSnapshot.hits.length : -1,
+      generation: state.connectionGeneration, id: state.status.self && state.status.self.id,
+    }));
+    // The reconnect: not ready, no owner, then ready again with the same account.
+    await page.evaluate(() => {
+      const down = JSON.parse(JSON.stringify(state.status));
+      down.state = 'connecting';
+      delete down.self;
+      handleEvent('state', down);
+    });
+    await sleep(150);
+    await page.evaluate((id) => {
+      const back = JSON.parse(JSON.stringify(state.status));
+      back.state = 'ready';
+      back.self = Object.assign({}, back.self || {}, { id });
+      handleEvent('state', back);
+    }, beforeAcross.id);
+    await sleep(150);
+    releaseAcross();
+    await sleep(700);
+    const afterAcross = await page.evaluate(() => ({
+      until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil,
+      hits: state.everywhereSnapshot ? state.everywhereSnapshot.hits.length : -1,
+      generation: state.connectionGeneration,
+      box: document.querySelector('#palette-results').textContent.trim(),
+    }));
+    check('a result held across a reconnect paints nothing and moves no deadline',
+      afterAcross.hits === 0 && afterAcross.until === beforeAcross.until &&
+      afterAcross.everywhere === beforeAcross.everywhere &&
+      afterAcross.generation === beforeAcross.generation + 1,
+      `hits ${beforeAcross.hits} -> ${afterAcross.hits}, deadline ${beforeAcross.until} -> ${afterAcross.until}, generation ${beforeAcross.generation} -> ${afterAcross.generation}`);
+
+    // The positive half: the same hold, no reconnect, and it paints. The palette
+    // is reopened first, because the dropped result left the field in the state
+    // a dropped result leaves it in and this half is not about that state.
+    await page.keyboard.press('Escape');
+    await sleep(150);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    await page.click('#palette-scopes [data-scope="everywhere"]');
+    await sleep(150);
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', CURRENT_QUERY);
+    await page.keyboard.press('Enter');
+    await sleep(400);
+    const heldOnThisConnection = await page.evaluate(() => (state.everywhereSnapshot ? state.everywhereSnapshot.hits.length : -1));
+    releaseCurrent();
+    await sleep(700);
+    const paintedHere = await page.evaluate(() => (state.everywhereSnapshot ? state.everywhereSnapshot.hits.length : -1));
+    check('a result held on the connection that is still up paints',
+      heldOnThisConnection === 0 && paintedHere > 0,
+      `${heldOnThisConnection} while held, ${paintedHere} after the release; asked ${JSON.stringify(app.seen.everywhere.slice(-3))}`);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

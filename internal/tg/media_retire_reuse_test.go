@@ -31,9 +31,10 @@ func putStream(t *testing.T, m *Manager, peer string, id int, size int64, play s
 	return s
 }
 
-// liveOrRefused is the assertion both of these tests end on, and it is the one
-// a person needs: the reopen either plays the video or says it will not. A
-// stream that is not the live one, and not a stated refusal, is neither.
+// liveOrRefused is the outcome the player needs: a live fetch, a finished
+// readable replacement, or a stated refusal. Completion can retire a fresh
+// fetch before the caller can check the map, so map absence alone is not a
+// failed reopen. The race tests separately reject their exact retired pointer.
 func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheID string, body []byte) {
 	t.Helper()
 	if err != nil {
@@ -46,11 +47,26 @@ func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheI
 	if got == nil {
 		t.Fatal("the reopen answered no stream and no error")
 	}
-	if live := m.streamFor(cacheID); got != live {
-		t.Fatalf("the reopen answered a stream the manager does not hold: it is neither the live fetch nor a refusal")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	if live := m.streamFor(cacheID); got != live {
+		// A successful fresh fetch can finish and retire before this assertion.
+		// Do not excuse a dead/partial fetch or a different live map winner:
+		// require a finished, non-closed handle and independently read the
+		// entire expected file, not just the part a retired fetch may have.
+		got.mu.Lock()
+		finished := got.wholeFile && got.retired && !got.closed && got.present == got.size
+		got.mu.Unlock()
+		if live != nil || !finished || got.cacheID != cacheID || int64(len(body)) != got.Size() {
+			t.Fatal("the reopen answered neither the live fetch nor a complete replacement")
+		}
+		p := make([]byte, len(body))
+		n, readErr := got.ReadAt(ctx, p, 0)
+		if readErr != nil || n != len(body) || !bytes.Equal(p, body) {
+			t.Fatalf("the completed replacement is not fully readable: n=%d err=%v", n, readErr)
+		}
+		return
+	}
 	p := make([]byte, 8)
 	n, readErr := got.ReadAt(ctx, p, 0)
 	if n == 0 && readErr == nil {
@@ -62,6 +78,33 @@ func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheI
 	if len(body) >= n && !bytes.Equal(p[:n], body[:n]) {
 		t.Fatalf("the live stream the reopen answered handed back bytes that are not the file's: %x", p[:n])
 	}
+}
+
+// A fast successful fetch can finish before the player checks its handle.
+// Force that ordering rather than depending on which goroutine wins a race.
+func TestACompletedOpenRemainsReadableAfterRetirement(t *testing.T) {
+	body := append(bytes.Repeat([]byte{0x71}, int(streamPart)), bytes.Repeat([]byte{0x72}, int(streamPart))...)
+	m, _ := mediaFileFixture(t, body)
+	m.downloadMedia = func(loc tg.InputFileLocationClass) (*downloader.Builder, error) {
+		return downloader.NewDownloader().Download(&memoryFile{data: body}, loc), nil
+	}
+
+	got, err := m.OpenStream("user:1", 7, "play-B")
+	if err != nil || got == nil {
+		t.Fatalf("opening a fresh fetch: stream=%v err=%v", got != nil, err)
+	}
+	t.Cleanup(got.Close)
+	deadline := time.Now().Add(5 * time.Second)
+	for m.streamFor(got.cacheID) != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the fresh fetch did not retire after completion")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !got.Complete() {
+		t.Fatal("the fresh fetch did not complete")
+	}
+	liveOrRefused(t, m, got, nil, got.cacheID, body)
 }
 
 // A reopen that finds a fetch in the manager and then loses the race to that
@@ -160,7 +203,7 @@ func TestAReopenNeverHandsBackTheStreamItRetired(t *testing.T) {
 		n, readErr := got.s.ReadAt(context.Background(), b, 0)
 		t.Fatalf("the reopen answered the stream it had already retired: read n=%d err=%v", n, readErr)
 	}
-	liveOrRefused(t, m, got.s, got.err, old.cacheID, body)
+	liveOrRefused(t, m, got.s, got.err, old.cacheID, fetched)
 }
 
 // The same window on the other path: an open that finds nothing running creates

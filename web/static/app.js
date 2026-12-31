@@ -12418,8 +12418,9 @@ async function writeCopyPayload(payload, stillCurrent = () => true) {
     // A refused plain write is the one failure the reader has to hear about:
     // nothing reached the clipboard at all. It is reported as an answer rather
     // than thrown, because a rejected promise nobody catches is a message
-    // nobody sees and an unhandled rejection in the page.
-    return 'failed';
+    // nobody sees and an unhandled rejection in the page. A refusal that
+    // arrives after the action retired is not this copy's to report at all.
+    return stillCurrent() ? 'failed' : 'stale';
   }
   return stillCurrent() ? 'plain' : 'stale';
 }
@@ -24387,9 +24388,11 @@ async function exportWithPermission(message, action, row) {
     });
     const payload = copyPayload(message);
     const wrote = await writeCopyPayload(payload, stillCurrent);
-    // Only a copy that is still this copy's clipboard says anything, and only
-    // while it is still the newest one.
-    if (intent === exportIntent) {
+    // Only a copy that is still this copy's clipboard says anything: the newest
+    // one, and one whose row and context are still the ones on screen. The
+    // intent alone says the action was not overtaken, not that its message is
+    // still there.
+    if (intent === exportIntent && stillCurrent()) {
       if (wrote === 'failed') {
         // Both clipboard routes were refused. Nothing is written behind the
         // person's back, and the sentence says where Save is.

@@ -517,6 +517,9 @@ run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-resume-bound.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
+# Closing the player stops the fetch behind it: the page names the video it
+# stopped watching, once, and says nothing while the player is open.
+run node test/ui/player-stop-fetch.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/boot-splash.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-resume.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-next-episode.js http://127.0.0.1:8907/#peer=user:1

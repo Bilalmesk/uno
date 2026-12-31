@@ -165,6 +165,9 @@ type Manager struct {
 	// starting a second one.
 	streamMu sync.Mutex
 	streams  map[string]*MediaStream
+	// paused holds what a closed player left of one media, so the next play of
+	// it does not start from zero. Same lock and key as streams.
+	paused map[string]pausedMedia
 
 	mu    sync.Mutex
 	cfg   config.Config
@@ -342,6 +345,14 @@ type Manager struct {
 	// file reference, without a Telegram client. nil means the connected
 	// client's own downloader.
 	downloadMedia func(tg.InputFileLocationClass) (*downloader.Builder, error)
+
+	// testHookStream holds the windows a test needs to retire a fetch between
+	// the moment it is found and the moment it is used, which is where a
+	// check-then-act would hand a player a stream that is already gone. It is a
+	// field rather than a package variable so one manager's test cannot hold
+	// another manager's window. Nil in production, and every call site is one
+	// nil check.
+	testHookStream func(stage string, s *MediaStream)
 	// refreshVideoPreview renews an expired video still from its source. A test
 	// sets it for the same reason as downloadMedia.
 	refreshVideoPreview func(context.Context, store.Message, MediaInfo) (MediaInfo, error)

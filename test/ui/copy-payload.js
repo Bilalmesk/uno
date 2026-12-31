@@ -654,6 +654,42 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: window.__realClipboard7116 });
     });
 
+    // The experiment, on top of the instrument above: the plain write is held,
+    // the row retires while it is held, and the refusal lands afterwards. Nothing
+    // is said, the clipboard is exactly what it was, and the surface is usable.
+    await putAndShow(rowFor(7117, 'words whose refusal arrives after a switch'));
+    await page.evaluate(() => {
+      window.__realClipboard7117 = navigator.clipboard;
+      window.__held7117 = null;
+      window.__release7117 = () => { const go = window.__held7117; window.__held7117 = null; if (go) go(); };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          write: () => Promise.reject(new Error('no html route here')),
+          writeText: () => new Promise((_, reject) => { window.__held7117 = () => reject(new Error('refused')); }),
+        },
+      });
+    });
+    const retiredBefore = { notices: (await toastCalls()).length, writes: (await writes()).length };
+    await useAction(7117, 'copy_text');
+    await page.evaluate(() => {
+      const at = state.messages.findIndex((m) => m.msg_id === 7117);
+      if (at >= 0) state.messages[at] = { ...state.messages[at], text: 'edited while the refusal was out' };
+      window.__release7117();
+    });
+    await sleep(900);
+    const retiredAfter = { notices: (await toastCalls()).slice(retiredBefore.notices), writes: (await writes()).length };
+    check('a plain refusal that lands after the row retired says nothing',
+      retiredAfter.notices.length === 0, JSON.stringify(retiredAfter.notices));
+    check('and the clipboard is exactly what it was before the press',
+      retiredAfter.writes === retiredBefore.writes, JSON.stringify(retiredAfter));
+    const usable = await page.evaluate(async () => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: window.__realClipboard7117 });
+      const row = document.querySelector('.msg[data-id="7117"]');
+      return Boolean(row && row.querySelector('.msg-more, .msg-actions [data-act="menu"]'));
+    });
+    check('and the row is still usable afterwards', usable === true, String(usable));
+
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));
 

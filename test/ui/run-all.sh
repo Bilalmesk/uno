@@ -65,6 +65,27 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 free -h
 fail=0
+
+# GitHub's workflow commands are line-based and percent-encoded: a % begins an
+# escape, a carriage return or newline ends the command, and a title ends at the
+# first colon or comma. A case line can carry all of them - a JSON payload with a
+# percentage, a multi-line detail - so both parts are encoded before they are
+# printed.
+escape_annotation_data() {
+  local s=$1
+  s=${s//'%'/'%25'}
+  s=${s//$'\r'/'%0D'}
+  s=${s//$'\n'/'%0A'}
+  printf '%s' "$s"
+}
+escape_annotation_title() {
+  local s
+  s=$(escape_annotation_data "$1")
+  s=${s//':'/'%3A'}
+  s=${s//','/'%2C'}
+  printf '%s' "$s"
+}
+
 # One bounded run of one harness: echoed to the step log as before, and kept
 # so a failure can name the case it died on.
 run_bounded() {
@@ -78,8 +99,13 @@ run_harness() {
   # gets a line of its own that cannot be confused with an argument.
   echo "--- $*"
   local verdict=passed
-  local out="$fixture_dir/harness.$$.log"
-  local code=0 reason=passed last_case=
+  # One file per attempt. Both attempts used to append to one file, so the last
+  # line of a failing retry could be the first attempt's PASS - an annotation
+  # naming the wrong case, or a PASS that displaced a real FAIL.
+  local first_out="$fixture_dir/harness.$$.1.log"
+  local retry_out="$fixture_dir/harness.$$.2.log"
+  local out=$first_out
+  local code=0 reason=passed last_case= case_label="last output"
   # A harness whose Chrome does not exit leaves an orphan renderer holding
   # hundreds of MB; ~55 launches later the runner runs out of memory and the
   # OOM killer takes the whole job mid-harness, with no FAILED line anywhere.
@@ -96,8 +122,10 @@ run_harness() {
     pkill -f "chrome.*--headless" 2>/dev/null
     pkill -f "chrome-headless-shell" 2>/dev/null
     echo "retrying once: $*"
-    run_bounded "$out" "$@"; code=$?
+    run_bounded "$retry_out" "$@"; code=$?
     if [ "$code" -ne 0 ]; then fail=1; verdict=failed; echo "FAILED: $*"; fi
+    # The attempt that decided the verdict is the one whose output names it.
+    out=$retry_out
   fi
   pkill -f "chrome.*--headless" 2>/dev/null
   pkill -f "chrome-headless-shell" 2>/dev/null
@@ -120,15 +148,31 @@ run_harness() {
       # is the only statement about what it was doing.
       last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
     else
-      last_case=$(grep -aE '^(PASS|FAIL|ok)[[:space:]]' "$out" 2>/dev/null | tail -1)
-      [ -n "$last_case" ] || last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+      # The case that failed, not the last case that ran: a harness can print a
+      # failure and then print ok, and naming the ok line sends the reader to a
+      # case that passed. Only when no line says FAIL is the last output used,
+      # and then it is described as the last output rather than the failing case.
+      last_case=$(grep -aE '^FAIL[[:space:]]' "$out" 2>/dev/null | tail -1)
+      if [ -n "$last_case" ]; then case_label="failing case"; else
+        last_case=$(grep -av '^[[:space:]]*$' "$out" 2>/dev/null | tail -1)
+      fi
     fi
     echo "last case started: ${last_case:-nothing was printed}"
+    # A workflow command, not just a log line. GitHub turns ::error:: on stdout
+    # into a run annotation, and the annotation is readable where the job log is
+    # not: a red run then names its own failing case to anyone who opens it,
+    # without touching a workflow file. The harness and its arguments are in the
+    # title, the case it died on is the body.
+    local name=harness a
+    for a in "$@"; do case "$a" in *.js) name=${a##*/} ;; esac; done
+    printf '::error title=%s::%s\n' \
+      "$(escape_annotation_title "harness $name $case_label")" \
+      "$(escape_annotation_data "${last_case:-nothing was printed}")"
     echo "----- last lines from $* -----"
     tail -15 "$out" 2>/dev/null
     echo "----- end of $* -----"
   fi
-  rm -f "$out"
+  rm -f "$first_out" "$retry_out"
 }
 # Readiness comes from our child after it binds, not an HTTP response from
 # whichever process happens to be listening. Keep it as this shell's own job.
@@ -254,6 +298,11 @@ run node test/ui/scheduled.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/silent-send.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/chat-load.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/desktop-shortcuts.js http://127.0.0.1:8901/#peer=user:1
+# The four places the page still behaved like a page - a selection over the
+# chrome, a picture lifted out of the window, the engine's focus rectangle, a
+# scroll that chained to the document - and the two things they must not break:
+# a message still selects and copies, a file dropped from the desktop arrives.
+run node test/ui/engine-artefacts.js http://127.0.0.1:8901/#peer=user:1
 # Desktop pane resize; narrow layout remains a single reading surface.
 run node test/ui/shell-layout.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
@@ -359,6 +408,37 @@ stop_fixture
 
 start_fixture 8920 app-media || exit 1
 run node test/ui/message-media-drawn.js http://127.0.0.1:8920/
+stop_fixture
+
+# The gate's own promises, measured at the network: a picture starts when the
+# list settles, and not while the reader holds the list or reads a menu on its
+# row. Three of the four cases fail on a tree without the deferral.
+start_fixture 8933 app-media || exit 1
+run node test/ui/media-scroll-gate.js http://127.0.0.1:8933/
+stop_fixture
+
+# The pictures the site shows are part of the page: a capture that no longer
+# matches what the page draws is a red run naming the file, not something a
+# reader has to spot. This regenerates them in memory and compares.
+start_fixture 8665 app || exit 1
+# The committed demos are the runner's own renders, so a capture anywhere else
+# differs at the glyph edges. CI asks the question that has an answer there; a
+# local run reports the same difference with its numbers and does not pretend to
+# arbitrate it. --check stays strict, and is what CI runs.
+#
+# The two modes are two calls rather than one with a variable, because the list
+# of `run node` lines in this file is itself a test fixture
+# (test/ui/test_fixture_runner.py reads it as the expected commands). The local
+# branch goes through a helper so the single `run node` line below is the one CI
+# executes and the expectation stays exactly one entry for this harness.
+run_report() {
+  run node "$1" --report "${@:2}"
+}
+if [ -n "${CI:-}" ]; then
+run node test/ui/site-screenshots.js --check http://127.0.0.1:8665/
+else
+  run_report test/ui/site-screenshots.js http://127.0.0.1:8665/
+fi
 stop_fixture
 
 start_fixture 8921 app-live || exit 1
@@ -480,6 +560,21 @@ run node test/ui/delete-confirm-ar.js http://127.0.0.1:8907/#peer=user:1
 # five seconds of holding each end the wait. Last in the group because it hides
 # a message, and the fixture remembers that.
 run node test/ui/selection-paint.js http://127.0.0.1:8907/#peer=user:1
+stop_fixture
+
+# A stream that stops and comes back: what the page missed has to arrive, and
+# what the reader was doing has to survive it. The gap is real - the fixture
+# closes its streams and changes the world while they are down.
+start_fixture 8970 || exit 1
+run node test/ui/resync-after-gap.js http://127.0.0.1:8970/#peer=user:1
+stop_fixture
+
+# A reply that lands on top of events it predates. The window read is held open
+# by the fixture, an event is delivered while it is held, and the reply is
+# released on top of it: the event's fact has to survive. Four kinds, because a
+# journal written around one of them is usually a journal of that one.
+start_fixture 8973 || exit 1
+run node test/ui/resync-journal.js http://127.0.0.1:8973/#peer=user:1
 stop_fixture
 
 start_fixture 8908 || exit 1
@@ -624,6 +719,23 @@ stop_fixture
 # have to follow Telegram's flag rather than the message kind.
 start_fixture 8951 app-protected || exit 1
 run node test/ui/protected-copy.js http://127.0.0.1:8951/#peer=user:1
+stop_fixture
+
+# What a copy hands over: the address behind a link's label, the spans the bubble
+# draws, and nothing a refused scheme or an escaping rule should have kept out.
+# The clipboard is stubbed in the page, so this measures the payload and the call
+# shape, not whether a real paste renders it.
+start_fixture 8981 || exit 1
+run node test/ui/copy-payload.js http://127.0.0.1:8981/#peer=user:1
+stop_fixture
+
+# What building a copy payload costs, and whether it costs a frame: a long
+# message carrying forty entities, built fifty times per rep, with the page's
+# frames read while twenty of those builds run back to back. The ceilings are
+# wide on purpose - this runs on a shared machine - so what they catch is a
+# change that goes wrong by orders of magnitude, not a slow afternoon.
+start_fixture 8961 app || exit 1
+run node test/ui/copy-cost.js http://127.0.0.1:8961/#peer=user:1
 stop_fixture
 
 # A photo placeholder is the photo itself, blurred, before any request is made -

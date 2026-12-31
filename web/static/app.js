@@ -233,6 +233,7 @@ const AR = {
   'contact': 'جهة اتصال',
 
   'Support report': 'تقرير الدعم',
+  'Uno asked this device’s database for write-ahead logging and did not get it, so it is using a rollback journal. In that mode a write waits behind an open reader and fails once the busy timeout runs out.': 'طلب أونو من قاعدة بيانات هذا الجهاز تفعيل السجل المسبق ولم يحصل عليه، لذا فهي تستخدم سجل التراجع. في هذا الوضع تنتظر الكتابة خلف قارئ مفتوح وتفشل عند انتهاء مهلة الانشغال.',
   'The report holds this build’s version and platform, the connection state, counts of chats and peers, and for the last failed upload and the last failed thumbnail: the error text, the file size and a pseudonymous chat reference. It also holds the last call’s summary: what Telegram offered, whether a relay was usable, how far the call got and where it stopped, with no address or identity in it. It holds nothing else about your messages, and the raw log is separate and off.': 'يحتوي التقرير على إصدار هذا البناء والمنصّة، وحالة الاتصال، وعدد المحادثات والأقران، ولآخر محاولة رفع فاشلة وآخر صورة مصغّرة فاشلة: نص الخطأ، وحجم الملف، ومرجع محادثة مستعار. ويحتوي أيضًا على ملخّص آخر مكالمة: ما عرضه تيليجرام، وهل كان المرحّل صالحًا للاستخدام، وإلى أي مرحلة وصلت المكالمة وأين توقّفت، دون أي عنوان أو هوية. ولا يحتوي أي شيء آخر عن رسائلك، والسجل الخام منفصل ومتوقف.','Review support report': 'معاينة تقرير الدعم',
   'Copy reviewed report': 'نسخ التقرير بعد معاينته',
   'Support report unavailable. No private data was copied.': 'تقرير الدعم غير متاح. لم تُنسخ أي بيانات خاصة.',
@@ -855,7 +856,7 @@ const AR = {
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
   // reused rather than re-invented here.
-  'Message details': 'تفاصيل الرسالة', 'Original post': 'المنشور الأصلي',
+  'Message details': 'تفاصيل الرسالة', 'Message ID': 'معرّف الرسالة', 'Original post': 'المنشور الأصلي',
   'Forwards': 'إعادة التوجيه', 'Name': 'الاسم', 'Size': 'الحجم', 'Type': 'النوع',
   'Resolution': 'الأبعاد', 'Duration': 'المدة', 'Data centre': 'مركز البيانات',
   'Editing message · Enter to save, Esc to cancel': 'تعديل الرسالة · اضغط Enter للحفظ أو Esc للإلغاء',
@@ -867,6 +868,8 @@ const AR = {
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
   'Seek in the video': 'التقدّم داخل الفيديو',
+  '{elapsed} of {duration}': '{elapsed} من {duration}',
+  'Video duration unknown': 'مدة الفيديو غير معروفة',
   'Close player': 'إغلاق المشغّل', 'Fullscreen': 'ملء الشاشة', 'Exit fullscreen': 'الخروج من ملء الشاشة',
   'Volume': 'مستوى الصوت', 'Back 10 seconds': 'رجوع ١٠ ثوانٍ', 'Forward 10 seconds': 'تقدّم ١٠ ثوانٍ',
   // The sentences this branch took out of the wait ("Preparing video…",
@@ -1467,12 +1470,15 @@ const toastSeen = new Map();
 // One sentence per thing that went wrong. The same failure on the same action
 // fires once, not once per attempt.
 
-// A link dragged out of the window is a browser gesture: it hands the address
-// to the desktop and leaves a ghost of the row behind. The window is an app, so
-// a link only ever opens the way the app opens one - a click that the app
-// answers itself.
+// A link or a picture dragged out of the window is a browser gesture: it hands
+// the address or the file to the desktop and leaves a ghost of the element
+// behind. The window is an app, so a link only ever opens the way the app opens
+// one - a click that the app answers itself - and a picture stays where it is.
+// The page marks the pictures it draws as not draggable; this catches whatever
+// is drawn without that mark, so the gesture is shut for the whole window
+// rather than for the elements somebody remembered.
 document.addEventListener('dragstart', (event) => {
-  const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  const target = event.target instanceof Element ? event.target.closest('a[href], img') : null;
   if (target) event.preventDefault();
 }, true);
 
@@ -1791,7 +1797,14 @@ function mediaSrc(path, retry = false, startAllowed = null, scope = '', animatio
   return entry.promise;
 }
 
-async function showInlineImage(card, retry = false) {
+async function showInlineImage(card, retry = false, owner = null) {
+  // The owner is the card's own, from its markup, unless a caller that already
+  // holds one passes it. There is no default from the session: a card with no
+  // owner cannot start a load, and a caller that does not hold one cannot give
+  // it one.
+  const bound = owner || inlinePreviewOwnerOf(card);
+  if (!bound) return;
+  const ownerStill = () => bound.account === signedInAccount() && bound.scope === chatMenuScope();
   if (card.dataset.state === 'loading') return;
   if (card.classList.contains('missing') && !retry) {
     // Nothing to ask for yet: the message says the file is gone, so a request
@@ -1811,9 +1824,9 @@ async function showInlineImage(card, retry = false) {
   const generation = inlineAnimationGeneration;
   const animationCurrent = () => card.isConnected && video?.isConnected &&
     !card.dataset.animationRetired && scope && account && scope === chatMenuScope() &&
-    account === signedInAccount() && generation === inlineAnimationGeneration;
+    account === signedInAccount() && generation === inlineAnimationGeneration && ownerStill();
   const current = () => video ? animationCurrent() : card.isConnected && (!photo ||
-    (scope && !accountView.changing && scope === chatMenuScope()));
+    (scope && !accountView.changing && scope === chatMenuScope())) && ownerStill();
   if (!current() || (video && accountView.changing)) return;
   card.dataset.state = 'loading';
   const image = $('img[data-media]', card);
@@ -1824,7 +1837,16 @@ async function showInlineImage(card, retry = false) {
   const media = video || image;
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
   const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
-  if (!current()) return;
+  if (!current() || !ownerStill()) return;
+  if (inlinePreviewMenuHolds(card)) {
+    // A menu is open on this row. Landing the picture now would replace the row
+    // under the menu and take it away, so the card goes back to the queue and
+    // the menu's own close starts it again.
+    delete card.dataset.state;
+    if (status) status.textContent = '';
+    inlinePreviewQueue.set(card, inlinePreviewOwner());
+    return;
+  }
   if (!src || (video && accountView.changing)) {
     if (video) releaseAnimationOwner(video);
     card.dataset.state = 'failed';
@@ -1929,12 +1951,203 @@ function animControls(card, video) {
   bar.hidden = false;
 }
 
+// A picture is decoded when the list has stopped moving, not while it is being
+// scrolled past: a row the reader is throwing past is not one they are looking
+// at, and decoding it inside the scroll's own frames is what a fast scroll
+// through a photo-heavy chat feels as a hitch. The blur stands in until the list
+// settles, which is the same thing every other client shows.
+//
+// Three rules keep that from costing the reader anything they did reach for:
+//   - the queue belongs to one scroll, so every scroll event bumps a generation
+//     and cancels the frame that was draining the last one; a stale frame cannot
+//     start anything;
+//   - a card's owner (account and chat scope) is recorded when it is admitted,
+//     and a card whose owner has retired is dropped rather than started, so a
+//     picture cannot be fetched for a chat or an account that is gone;
+//   - the drain never runs during a pointer gesture and never while a menu is
+//     open, because a load landing under an open menu is what closes it.
+const INLINE_PREVIEW_QUIET_MS = 120;
+// How far outside the list a queued picture still counts as one the reader is
+// about to see, matching the observer's own root margin.
+const INLINE_PREVIEW_MARGIN = 240;
+// How many queued pictures may start in one frame, and how many cards one frame
+// may look at: a long scroll can queue hundreds, and examining all of them in a
+// single turn is its own stall.
+const INLINE_PREVIEW_FLUSH_BATCH = 3;
+const INLINE_PREVIEW_SCAN_BUDGET = 24;
+const inlinePreviewQueue = new Map();
+let inlinePreviewGeneration = 0;
+let inlinePreviewFrame = 0;
+let inlinePreviewQuiet = 0;
+let inlinePreviewReleaseTimer = 0;
+let messagesScrolling = 0;
+// A press is a state, not an event: while one is held, nothing deferred may
+// start, and the observer below is as bound by that as the queue is. Every path
+// a press can end on clears it - release, cancel, a move with no buttons left
+// (the release we never saw), and the window losing focus.
+let inlinePreviewPressed = false;
+
+// The owner a card is born with. A row is built for the conversation that is
+// open, so the account and scope at build time are that conversation's - and
+// they are written into the markup, so the card carries them for the rest of its
+// life. Nothing downstream re-reads the session to find out whose card this is:
+// an account change after the row was built must not relabel it.
+function inlinePreviewOwner() {
+  const account = signedInAccount();
+  const scope = chatMenuScope();
+  return account && scope ? { account, scope } : null;
+}
+function inlinePreviewOwnerAttr() {
+  const owner = inlinePreviewOwner();
+  return owner ? `${owner.account}|${owner.scope}` : '';
+}
+function inlinePreviewOwnerOf(card) {
+  const raw = card?.dataset?.previewOwner || '';
+  const at = raw.indexOf('|');
+  if (at <= 0) return null;
+  const account = raw.slice(0, at);
+  const scope = raw.slice(at + 1);
+  return account && scope ? { account, scope } : null;
+}
+function inlinePreviewOwnerCurrent(owner) {
+  return Boolean(owner) && owner.account === signedInAccount() && owner.scope === chatMenuScope();
+}
+function inlinePreviewMenuOpen() {
+  return Boolean(messageMenuTarget || chatMenuTarget);
+}
+// Whether an open menu belongs to the row this card lives in: a load that lands
+// in that row is what takes the menu away, so it waits for the menu to close.
+function inlinePreviewMenuHolds(card) {
+  const row = messageMenuTarget && messageMenuTarget.row;
+  return Boolean(row && row.contains && row.contains(card));
+}
+function cancelInlinePreviewFrame() {
+  if (inlinePreviewFrame) { cancelAnimationFrame(inlinePreviewFrame); inlinePreviewFrame = 0; }
+}
+function stopInlinePreviews() {
+  inlinePreviewGeneration++;
+  cancelInlinePreviewFrame();
+  clearTimeout(inlinePreviewQuiet);
+  inlinePreviewQuiet = 0;
+}
+function scheduleInlinePreviewDrain() {
+  if (messagesScrolling || inlinePreviewPressed || inlinePreviewMenuOpen() || !inlinePreviewQueue.size) return;
+  cancelInlinePreviewFrame();
+  const generation = inlinePreviewGeneration;
+  inlinePreviewFrame = requestAnimationFrame(() => {
+    inlinePreviewFrame = 0;
+    if (generation !== inlinePreviewGeneration) return;
+    drainInlinePreviews(generation);
+  });
+}
+function drainInlinePreviews(generation) {
+  const list = document.getElementById('messages');
+  if (!list) { inlinePreviewQueue.clear(); return; }
+  // Read the list's own box every frame: a list that moved between frames makes
+  // last frame's rectangle the wrong answer for what is on screen now.
+  const bounds = list.getBoundingClientRect();
+  let started = 0;
+  let examined = 0;
+  for (const [card, owner] of inlinePreviewQueue) {
+    if (started >= INLINE_PREVIEW_FLUSH_BATCH || examined >= INLINE_PREVIEW_SCAN_BUDGET) break;
+    examined++;
+    inlinePreviewQueue.delete(card);
+    if (!card.isConnected) continue;
+    // An admission that had no account or scope to record is checked against
+    // the session at start instead, so a card is never stranded unloaded.
+    if (!inlinePreviewOwnerCurrent(owner)) continue;
+    // Every continuation re-checks what admission checked: a press that began
+    // while this frame was running, a menu that opened, or a new scroll all stop
+    // the start.
+    if (inlinePreviewPressed || inlinePreviewMenuOpen() || generation !== inlinePreviewGeneration) return;
+    const box = card.getBoundingClientRect();
+    const near = box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
+    if (!near) { inlinePreviewObserver.observe(card); continue; }
+    void showInlineImage(card, false, owner);
+    started++;
+  }
+  if (inlinePreviewQueue.size && generation === inlinePreviewGeneration &&
+      !inlinePreviewPressed && !inlinePreviewMenuOpen()) {
+    inlinePreviewFrame = requestAnimationFrame(() => {
+      inlinePreviewFrame = 0;
+      if (generation !== inlinePreviewGeneration) return;
+      if (inlinePreviewPressed || inlinePreviewMenuOpen()) return;
+      drainInlinePreviews(generation);
+    });
+  }
+}
+// The list's own scrolling, re-armed on every event: a scroll longer than the
+// quiet window must not stop counting as a scroll halfway through it.
+function noteMessagesScroll() {
+  inlinePreviewGeneration++;
+  cancelInlinePreviewFrame();
+  clearTimeout(messagesScrolling);
+  messagesScrolling = setTimeout(() => { messagesScrolling = 0; }, INLINE_PREVIEW_QUIET_MS);
+  clearTimeout(inlinePreviewQuiet);
+  inlinePreviewQuiet = setTimeout(() => {
+    inlinePreviewQuiet = 0;
+    scheduleInlinePreviewDrain();
+  }, INLINE_PREVIEW_QUIET_MS);
+}
+// A pointer is a stronger signal than a scroll: while one is down, nothing
+// deferred may start, so a load can never land between a press and the click it
+// becomes.
+function noteInlinePreviewPress() {
+  inlinePreviewPressed = true;
+  clearTimeout(inlinePreviewReleaseTimer);
+  inlinePreviewReleaseTimer = 0;
+  stopInlinePreviews();
+}
+function noteInlinePreviewRelease() {
+  inlinePreviewPressed = false;
+  clearTimeout(inlinePreviewReleaseTimer);
+  // A click or a context menu opens within a few milliseconds of the release,
+  // so the drain waits out the quiet window before it may start anything. The
+  // menu check inside scheduleInlinePreviewDrain then holds it until the menu
+  // is closed.
+  inlinePreviewReleaseTimer = setTimeout(() => {
+    inlinePreviewReleaseTimer = 0;
+    scheduleInlinePreviewDrain();
+  }, INLINE_PREVIEW_QUIET_MS);
+}
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
   for (const { target, isIntersecting } of entries) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
-    if (target.isConnected && isIntersecting) void showInlineImage(target);
+    if (!target.isConnected || !isIntersecting) continue;
+    // One owner decides when a picture may start: while the list is moving or a
+    // pointer is held, the queue owns it and the observer only admits; with
+    // neither in play the observer starts it directly. The observer must not
+    // start what the press stopped, which is the hole this branch closes.
+    //
+    // The owner comes from the card, not from the session. A card built before
+    // an account change carries the account it was built for, and one built with
+    // no owner at all is refused rather than adopted by whoever is signed in by
+    // the time it comes on screen.
+    const owner = inlinePreviewOwnerOf(target);
+    if (!owner) continue;
+    if (messagesScrolling || inlinePreviewPressed) {
+      inlinePreviewQueue.set(target, owner);
+      continue;
+    }
+    void showInlineImage(target, false, owner);
   }
-}, { rootMargin: '240px' });
+}, { rootMargin: INLINE_PREVIEW_MARGIN + 'px' });
+
+const messagesList = document.getElementById('messages');
+messagesList?.addEventListener('scroll', noteMessagesScroll, { passive: true });
+messagesList?.addEventListener('pointerdown', noteInlinePreviewPress, { passive: true, capture: true });
+window.addEventListener('pointerup', noteInlinePreviewRelease, { passive: true });
+window.addEventListener('pointercancel', noteInlinePreviewRelease, { passive: true });
+// A release that never arrives - the pointer left the window, or the button came
+// up somewhere the page did not hear - would leave the press flag stuck and the
+// pictures with it. A move with no buttons down is that release, and a window
+// that lost focus has none to give.
+window.addEventListener('pointermove', (event) => {
+  if (inlinePreviewPressed && !event.buttons) noteInlinePreviewRelease();
+}, { passive: true });
+window.addEventListener('blur', () => {
+  if (inlinePreviewPressed) noteInlinePreviewRelease();
+});
 
 // A preview's picture is a band inside a card, not a photo to open: it loads
 // when it is near the viewport, through the same queue and cache as every other
@@ -4562,6 +4775,7 @@ function closeChatRowMenu(restore = false) {
   if (!chatMenuTarget) return;
   const target = chatMenuTarget;
   chatMenuTarget = null;
+  scheduleInlinePreviewDrain();
   $('#chat-row-menu').hidden = true;
   const row = chatMenuRow(target.peer);
   row?.removeAttribute('aria-expanded');
@@ -5471,6 +5685,18 @@ function messageInTopic(msg, topic) {
   return !msg.reply_to_top && msg.reply_to === topic;
 }
 
+// What makes a message belong to the window that is open right now: the peer, the
+// topic the reader is in, and the two filters the window applies to its own rows.
+// The live path and the journal both ask this one question, so they cannot drift
+// into two rules that agree by coincidence - which is how the journal ended up
+// scoped by peer alone, then by peer and side effects, then by peer and topic.
+function inOpenWindow(msg) {
+  if (!msg || msg.peer_key !== state.active) return false;
+  if (hiddenTimedService(msg) || hiddenEffective(msg)) return false;
+  const topicHere = state.topicPeer === state.active ? state.topic : 0;
+  return messageInTopic(msg, topicHere);
+}
+
 function topicWriteBlocked(peer) {
   if (state.topicPeer !== peer || state.topic <= 0) return false;
   toast(t('Choose All topics to write here'));
@@ -5752,6 +5978,7 @@ function closeMessageMenu(restore = false) {
   const target = messageMenuTarget;
   if (!target) return;
   messageMenuTarget = null;
+  scheduleInlinePreviewDrain();
   const menu = $('#message-menu');
   menu.hidden = true;
   menu.replaceChildren();
@@ -5789,16 +6016,27 @@ function closeMessageMenu(restore = false) {
 // fact the core already holds - nothing is asked of Telegram when it opens - and
 // a fact Telegram has not reported is left out rather than shown as a zero.
 function messageDetailLines(message) {
-  const stamp = ts => new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(ts * 1000));
+  // Detail timestamps carry seconds in the reader's local timezone, independent
+  // of the compact clock preference used for conversation rows. Malformed
+  // dates are omitted; one invalid field must not hide the remaining facts.
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'medium' });
+  const stamp = ts => {
+    if (!Number.isSafeInteger(ts) || ts <= 0) return '';
+    const date = new Date(ts * 1000);
+    return Number.isFinite(date.getTime()) ? format.format(date) : '';
+  };
   const count = n => Number(n).toLocaleString(dateLocale());
   const lines = [];
   const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
-  add(t('Sent'), message.ts ? stamp(message.ts) : '');
-  add(t('Edited'), message.edit_ts ? stamp(message.edit_ts) : '');
+  // Telegram's actual message IDs are positive int32 values, scoped to the
+  // message's chat. Local stand-ins and malformed IDs are not Telegram IDs.
+  add(t('Message ID'), Number.isSafeInteger(message.msg_id) &&
+    message.msg_id > 0 && message.msg_id <= 2147483647 ? String(message.msg_id) : '');
+  add(t('Sent'), stamp(message.ts));
+  add(t('Edited'), stamp(message.edit_ts));
   // A forward's own header carries when the original was published, which is a
   // different question from when this copy arrived.
-  add(t('Original post'), message.fwd_date ? stamp(message.fwd_date) : '');
+  add(t('Original post'), stamp(message.fwd_date));
   add(t('views'), message.views ? count(message.views) : '');
   add(t('Forwards'), message.forwards ? count(message.forwards) : '');
   add(t('comments'), message.replies ? count(message.replies) : '');
@@ -5830,6 +6068,16 @@ function showMessageMenu(row, point, trigger = null, keyboard = false) {
   messageMenuTarget = { row, trigger, keyboard, message, text: message.text, editTS: message.edit_ts,
     id: message.msg_id, peer: message.peer_key,
     load: state.chatLoad, scope: chatMenuScope(), account: signedInAccount() };
+  // A scroll event may have been queued before this pointer opened the menu.
+  // Ignore a notification only when the current target and actual anchor did
+  // not move. A real scroll still dismisses the pointer menu.
+  if (!keyboard && point) {
+    const history = $('#messages'), bubble = $('.bubble', row);
+    if (history && bubble) messageMenuTarget.pointerAnchor = {
+      top: history.scrollTop, left: history.scrollLeft,
+      rect: bubble.getBoundingClientRect(),
+    };
+  }
   const actions = messageMenuActions(row, message);
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
   menu.hidden = false;
@@ -5946,6 +6194,24 @@ function bindMessageActionPlacement(history) {
   if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(history);
 }
 
+// A pointer is not a keyboard. Chrome counts a clicked scroll container as
+// :focus-visible, so the history drew the app's focus ring after every click -
+// a ring no desktop app draws around its conversation. The mark below is what
+// tells the two apart: a press sets it, any key clears it, and losing focus
+// clears it, so the ring belongs to the keyboard and to nothing else.
+function bindHistoryFocusMark() {
+  const history = $('#messages');
+  // The last input decides, wherever it happened. Scoped to the history this
+  // went stale: a press that did not take focus left the mark set, and the Tab
+  // that later brought focus in fired on another element, so nothing cleared it
+  // and a keyboard reader got no ring. Document-wide there is no sequence that
+  // leaves the app believing a keyboard is a pointer.
+  const pointer = () => { history.dataset.pointerFocus = ''; };
+  const keyboard = () => { delete history.dataset.pointerFocus; };
+  document.addEventListener('pointerdown', pointer, true);
+  document.addEventListener('keydown', keyboard, true);
+}
+
 function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
@@ -5965,20 +6231,63 @@ function bindMessageMenu() {
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY })) event.preventDefault();
   });
   history.addEventListener('keydown', event => {
-    if (!event.isTrusted || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey) return;
     const request = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
+    // A held key repeats: the menu opens once, but a held arrow keeps moving
+    // down the conversation the way it does in every other list in the app.
+    if (request && event.repeat) return;
     if (request && window.getSelection()?.isCollapsed === false) return;
-    if (!request && (!event.target.matches('.msg') || !['ArrowUp', 'ArrowDown'].includes(event.key))) return;
+    // The conversation is one tab stop, so the arrows have to start the walk
+    // from the list itself: every other list in the app takes its arrows from
+    // its container, and this one only ever took them from a row that already
+    // had focus, which nothing but the Menu key could give it. A live selection
+    // owns the arrows, the same rule the menu handler above applies.
+    const step = ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key);
+    // A live selection owns the arrows wherever they are pressed, not only on
+    // the list: a row that already had focus would otherwise walk the
+    // conversation and leave the reader's selection behind.
+    if (step && window.getSelection()?.isCollapsed === false) return;
+    if (event.target === history && step && !event.shiftKey) {
+      const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      if (!rows.length) return;
+      const bounds = history.getBoundingClientRect();
+      const shown = rows.filter(row => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom > bounds.top && rect.top < bounds.bottom;
+      });
+      // Down and Up land on the same row the Menu key would: the two ways in
+      // must agree, or the menu and the arrows open on different messages.
+      const row = event.key === 'Home' ? (shown[0] || rows[0])
+        : event.key === 'End' ? (shown[shown.length - 1] || rows[rows.length - 1])
+        : visibleTarget();
+      if (!row) return;
+      event.preventDefault();
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      return;
+    }
+    if (!request && (!event.target.matches('.msg') ||
+      !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key))) return;
     const trigger = request && event.target.matches(messageMenuTrigger) ? event.target : null;
     const row = event.target === history ? visibleTarget() :
       trigger ? trigger.closest('.msg') : event.target.matches('.msg') ? event.target : null;
     if (!row) return;
     if (request) {
       if (showMessageMenu(row, null, trigger, true)) event.preventDefault();
-    } else if (event.target !== history && !event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    } else if (event.target !== history && !event.shiftKey &&
+      ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       const rows = [...history.querySelectorAll('.msg')].filter(messageMenuMessage);
+      const bounds = history.getBoundingClientRect();
+      const shown = rows.filter(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.bottom > bounds.top && rect.top < bounds.bottom;
+      });
       const index = rows.indexOf(row);
-      const next = index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
+      // Home and End mean the same thing from a row as from the list: the first
+      // and the last message on screen. The arrows keep their one-step walk.
+      const next = event.key === 'Home' ? (shown[0] || rows[0])
+        : event.key === 'End' ? (shown[shown.length - 1] || rows[rows.length - 1])
+        : index >= 0 ? rows[index + (event.key === 'ArrowDown' ? 1 : -1)] : null;
       if (next) { event.preventDefault(); next.tabIndex = -1; next.focus(); }
     }
   });
@@ -6053,6 +6362,13 @@ function bindMessageMenu() {
     // Tab can queue a scroll before Enter opens the menu. Follow the same
     // visible keyboard trigger, but never carry actions to a replacement row.
     const { trigger, row } = target;
+    const anchor = target.pointerAnchor;
+    if (anchor && messageMenuCurrent(target) && messageMenuMessage(row) === target.message) {
+      const rect = $('.bubble', row)?.getBoundingClientRect();
+      if (rect && history.scrollTop === anchor.top && history.scrollLeft === anchor.left &&
+          rect.top === anchor.rect.top && rect.bottom === anchor.rect.bottom &&
+          rect.left === anchor.rect.left && rect.right === anchor.rect.right) return;
+    }
     if (target.keyboard && trigger && row.contains(trigger) && messageMenuCurrent(target) &&
         messageMenuMessage(row) === target.message) {
       const box = history.getBoundingClientRect();
@@ -7424,6 +7740,7 @@ function closeStickers(restore = false) {
   pop.hidden = true;
   $('#sticker-packs').replaceChildren();
   $('#sticker-body').replaceChildren();
+  $('#sticker-body').removeAttribute('aria-labelledby');
   const trigger = $('#btn-sticker');
   trigger.setAttribute('aria-expanded', 'false');
   if (restore) trigger.focus({ preventScroll: true });
@@ -7447,7 +7764,10 @@ function stickerButtons() {
 function paintStickerPacks() {
   const strip = $('#sticker-packs');
   strip.hidden = stickerPacks.length === 0;
-  strip.innerHTML = stickerPacks.map((pack) => `<button type="button" role="tab" tabindex="${pack.id === stickerOpenSet ? '0' : '-1'}" data-sticker-set="${esc(String(pack.id))}" aria-controls="sticker-body" aria-selected="${String(pack.id === stickerOpenSet)}" title="${esc(pack.title)}">${esc(pack.title)}</button>`).join('');
+  strip.innerHTML = stickerPacks.map((pack) => `<button type="button" id="sticker-tab-${esc(String(pack.id))}" role="tab" tabindex="${pack.id === stickerOpenSet ? '0' : '-1'}" data-sticker-set="${esc(String(pack.id))}" aria-controls="sticker-body" aria-selected="${String(pack.id === stickerOpenSet)}" title="${esc(pack.title)}">${esc(pack.title)}</button>`).join('');
+  const selected = strip.querySelector('[aria-selected="true"]');
+  if (selected) $('#sticker-body').setAttribute('aria-labelledby', selected.id);
+  else $('#sticker-body').removeAttribute('aria-labelledby');
 }
 
 function paintStickerGrid(docs) {
@@ -7456,9 +7776,9 @@ function paintStickerGrid(docs) {
     body.innerHTML = `<p class="sticker-empty">${esc(t('This pack has no stickers.'))}</p>`;
     return;
   }
-  body.innerHTML = docs.map((doc) => {
+  body.innerHTML = docs.map((doc, i) => {
     const name = doc.alt || t('Sticker');
-    return `<button type="button" tabindex="-1" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
+    return `<button type="button" tabindex="${i === 0 ? 0 : -1}" data-sticker-doc="${doc.doc}" aria-label="${esc(name)}" title="${esc(name)}"><span class="sticker-missing" aria-hidden="true"></span></button>`;
   }).join('');
   for (const button of stickerButtons()) {
     const art = stickerArt.get(button.dataset.stickerDoc);
@@ -7564,8 +7884,10 @@ async function sendSticker(docID) {
   if (!current?.() || isDeletedPeer(peerOf(peer))) return closeStickers();
   if (!stickerID(docID)) return;
   const button = $('#sticker-body').querySelector(`button[data-sticker-doc="${CSS.escape(String(docID))}"]`);
-  if (!button || button.disabled) return;
-  button.disabled = true;
+  if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+  // Native disabled drops keyboard focus to the document. Guard repeat
+  // activation here without moving focus, including when the server refuses.
+  button.setAttribute('aria-disabled', 'true');
   stickerStatus('');
   try {
     const data = await api('/api/send-sticker', {
@@ -7583,7 +7905,7 @@ async function sendSticker(docID) {
     }
   } catch (err) {
     if (!current() || load !== stickerLoad) return;
-    button.disabled = false;
+    button.removeAttribute('aria-disabled');
     stickerStatus(err.message);
   }
 }
@@ -8916,6 +9238,16 @@ function playerTime(seconds) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
+// Give the native slider a spoken clock rather than raw fractional seconds.
+// The thumb owns this value even during a pending drag. Change it only when
+// the spoken text changes, and never claim a total before metadata arrives.
+function paintPlayerSeekValue(seek, position, duration) {
+  const value = duration > 0 && Number.isFinite(duration)
+    ? t('{elapsed} of {duration}').replace('{elapsed}', playerTime(position)).replace('{duration}', playerTime(duration))
+    : t('Video duration unknown');
+  if (seek.getAttribute('aria-valuetext') !== value) seek.setAttribute('aria-valuetext', value);
+}
+
 /* The buffered range the transport draws. A seekable stream reports several
    ranges; the one under the playhead is the one worth showing. */
 function playerBufferedEnd(video, at) {
@@ -8962,6 +9294,7 @@ function paintPlayer() {
     seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
     seek.style.setProperty('--buffered', `${duration ? (playerBufferedEnd(video, at) / duration) * 100 : 0}%`);
   }
+  paintPlayerSeekValue(seek, playerView.dragging ? Number(seek.value) : at, duration);
   playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(duration)}`;
   const paused = video.paused;
   const toggle = playerNode('player-toggle');
@@ -9610,6 +9943,7 @@ function bindVideoPlayer() {
     const at = Number(seek.value) || 0;
     const duration = Number.isFinite(video.duration) ? video.duration : 0;
     seek.style.setProperty('--played', `${duration ? (at / duration) * 100 : 0}%`);
+    paintPlayerSeekValue(seek, at, duration);
     playerNode('player-time').textContent = `${playerTime(at)} / ${playerTime(video.duration || 0)}`;
   });
   const commitSeek = () => {
@@ -10494,8 +10828,8 @@ function videoPoster(m, info, icon, length, size) {
     ? `/api/media-b64?peer=${encodeURIComponent(m.peer_key)}&id=${encodeURIComponent(m.msg_id)}&thumb=1`
     : '';
   const facts = [length, size].filter(Boolean).join(' · ');
-  return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ' data-state="new"' : ''}>
-    ${thumbnail ? `<img data-media="${esc(src)}" alt="" hidden />` : ''}
+  return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ` data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"` : ''}>
+    ${thumbnail ? `<img data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
     <span class="play-ico">${icon}</span>
     ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
@@ -10537,11 +10871,11 @@ function inlineImage(m, kind) {
   // is what the placeholder shows instead of a grey block. Most photos carry
   // one; the ones that do not keep the plain placeholder rather than pretending.
   const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
-  return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}"${ratio}>
+  return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
-      <img data-media="${esc(src)}" alt="" hidden />
+      <img data-media="${esc(src)}" alt="" draggable="false" hidden />
     </button>
-    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" />` : ''}
+    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" draggable="false" />` : ''}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
@@ -10574,7 +10908,7 @@ function animationHTML(m, label) {
   const h = Number(info.h);
   const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
   const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
-  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">
@@ -11253,7 +11587,7 @@ function pagePreviewHTML(m) {
   const host = linkHost(url);
   const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
   const media = picture
-    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" hidden /></span>`
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
     : '';
   const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
     (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
@@ -11577,6 +11911,165 @@ function bindPollVotes() {
 // Apply filtering only to visible runs after slicing at entity boundaries.
 // The original offsets, link destinations and message data stay unchanged.
 const ZALGO_RUN = /([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f])\1{3,}/gu;
+// ---- the clipboard payload -------------------------------------------------
+// Telegram keeps a link's address in the entity, not in the text, so a copy that
+// writes message.text hands over the label and drops the destination. The
+// payload is built from both: the plain flavour carries the address after the
+// label, the html flavour carries the spans the bubble draws.
+//
+// A spoiler is included, untagged: it hides text from someone looking over the
+// reader's shoulder, and the reader can reveal it with one tap, so omitting it
+// would drop content from a paste they asked for. The protection gate is the
+// control for content the sender restricted, and it is checked before any of
+// this runs. A label that already IS the address is not appended twice.
+const COPY_TAGS = {
+  bold: ['<b>', '</b>'], italic: ['<i>', '</i>'], underline: ['<u>', '</u>'],
+  strike: ['<s>', '</s>'], code: ['<code>', '</code>'], pre: ['<pre>', '</pre>'],
+  blockquote: ['<blockquote>', '</blockquote>'],
+  // The core sends `quote`, not `blockquote`; the bubble draws it as a block,
+  // so the paste does too.
+  quote: ['<blockquote>', '</blockquote>'],
+};
+
+function copyEntities(m) {
+  const text = m?.text || '';
+  let ents = [];
+  try { ents = JSON.parse(m?.entities || '[]') || []; } catch (e) { ents = []; }
+  return { text, ents: ents.filter((e) => e && e.l > 0 && e.o >= 0 && e.o + e.l <= text.length) };
+}
+
+// The address an entity stands for, in the form a paste should carry: a
+// texturl's own url, a bare url's text, mailto: and tel: for the two that have
+// no url field of their own.
+function copyAddress(e, text) {
+  // `u` is the field the bubble reads too (tagFor, app.js:11573); `url` is not
+  // what a message entity carries, and reading it silently appended nothing.
+  if (e.t === 'texturl' || e.t === 'text_link') return e.u || '';
+  const raw = text.slice(e.o, e.o + e.l);
+  if (e.t === 'url') return raw;
+  if (e.t === 'email') return 'mailto:' + raw;
+  if (e.t === 'phone') return 'tel:' + raw;
+  return '';
+}
+
+function copyPlainText(m) {
+  const { text, ents } = copyEntities(m);
+  const edits = [];
+  for (const e of ents) {
+    if (e.t === 'spoiler') continue;   // copied as plain text, untagged
+    const href = copyAddress(e, text);
+    // The same allowlist as the html flavour: a scheme safeHref refuses is not
+    // pasted into the plain text either.
+    if (!href || !safeHref(href)) continue;
+    const label = text.slice(e.o, e.o + e.l).trim();
+    // Plain text pastes into fields that want the address, not the scheme, so
+    // mailto: and tel: are stripped here and kept only in the html flavour.
+    const bare = href.replace(/^mailto:/i, '').replace(/^tel:/i, '').trim();
+    if (label === href.trim() || label === bare) continue;   // never doubled
+    edits.push({ at: e.o + e.l, remove: 0, insert: ' (' + bare + ')' });
+  }
+  // From the end backwards, so an edit never moves the offsets of the next one.
+  edits.sort((a, b) => b.at - a.at);
+  let out = text;
+  for (const ed of edits) out = out.slice(0, ed.at) + ed.insert + out.slice(ed.at + ed.remove);
+  return out;
+}
+
+function copyHTMLText(m) {
+  const { text, ents } = copyEntities(m);
+  // The spans in the order the bubble opens them: an earlier start first, and
+  // at the same start the longer one outside, which is renderText's own rule.
+  // Equal starts are the case that produced crossed tags - <b><i>ab</b> cd</i>
+  // is not html - so the nesting is built with a stack rather than by emitting
+  // every open and every close at one offset and hoping the order agrees.
+  const spans = [];
+  for (const e of ents) {
+    if (e.t === 'spoiler') continue;
+    const href = copyAddress(e, text);
+    let pair = null;
+    if (href) {
+      const safe = safeHref(href);
+      if (!safe) continue;
+      pair = [`<a href="${esc(safe)}">`, '</a>'];
+    } else {
+      pair = COPY_TAGS[e.t] || null;
+    }
+    if (!pair) continue;
+    spans.push({ start: e.o, end: e.o + e.l, open: pair[0], close: pair[1], seq: spans.length });
+  }
+  spans.sort((a, b) => a.start - b.start || b.end - a.end || a.seq - b.seq);
+  const points = Array.from(new Set(spans.flatMap((s) => [s.start, s.end]))).sort((a, b) => a - b);
+  const byStart = new Map();
+  for (const sp of spans) {
+    if (!byStart.has(sp.start)) byStart.set(sp.start, []);
+    byStart.get(sp.start).push(sp);
+  }
+  const stack = [];
+  let out = '';
+  let cursor = 0;
+  for (const p of points) {
+    if (p > cursor) out += esc(text.slice(cursor, p));
+    // Innermost first: the top of the stack is the span that opened last, so a
+    // span that ends here closes before the one that contains it.
+    while (stack.length && stack[stack.length - 1].end === p) out += stack.pop().close;
+    // A span ending here that is not on top means the input crosses itself.
+    // It is closed where it sits rather than left open past its end: the paste
+    // is a fragment, and a fragment with a span hanging past its own end is
+    // repaired by whoever parses it, differently from what the bubble draws.
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].end === p) out += stack.splice(i, 1)[0].close;
+    }
+    for (const sp of (byStart.get(p) || [])) { out += sp.open; stack.push(sp); }
+    cursor = p;
+  }
+  while (stack.length) out += stack.pop().close;
+  if (cursor < text.length) out += esc(text.slice(cursor));
+  // Block-level spans are closed around the whole message by the tags above, so
+  // the payload is one fragment and never a document.
+  return out;
+}
+
+function copyPayload(m) {
+  return { plain: copyPlainText(m), html: copyHTMLText(m) };
+}
+
+// Write both flavours when the browser takes them, plain when it refuses
+// text/html: a refusal must degrade the paste, not lose it.
+async function writeCopyPayload(payload, stillCurrent = () => true) {
+  const plain = payload.plain || '';
+  const html = payload.html || '';
+  if (html && typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+        'text/html': new Blob([html], { type: 'text/html' }),
+      })]);
+      // A write the clipboard already took cannot be taken back; what is asked
+      // here is whether it is still this copy's clipboard. If a newer copy owns
+      // it, this one says nothing rather than claiming the newer result.
+      return stillCurrent() ? 'html' : 'stale';
+    } catch (_) {
+      // The address is already in the plain flavour, so the fallback keeps the
+      // destination the html flavour would have carried.
+    }
+  }
+  // The fallback is a SECOND dispatch, and it runs after an await. A copy that
+  // a newer one overtook, or whose row retired, while the first write was in
+  // flight must not write at all - the rejection is the newest fact about this
+  // copy, not a licence to write the older payload.
+  if (!stillCurrent()) return 'stale';
+  try {
+    await navigator.clipboard.writeText(plain);
+  } catch (_) {
+    // A refused plain write is the one failure the reader has to hear about:
+    // nothing reached the clipboard at all. It is reported as an answer rather
+    // than thrown, because a rejected promise nobody catches is a message
+    // nobody sees and an unhandled rejection in the page.
+    return 'failed';
+  }
+  return stillCurrent() ? 'plain' : 'stale';
+}
+
 function renderText(m) {
   const filter = document.documentElement.hasAttribute('data-filter-zalgo');
   const visible = value => esc(filter ? value.replace(ZALGO_RUN, (_, mark) => mark.repeat(3)) : value);
@@ -11748,7 +12241,7 @@ function drawCustomEmoji(el, one) {
   el.textContent = '';
   const media = isVideo
     ? Object.assign(document.createElement('video'), { src, autoplay: true, loop: true, muted: true, playsInline: true })
-    : Object.assign(document.createElement('img'), { src, alt: '' });
+    : Object.assign(document.createElement('img'), { src, alt: '', draggable: false });
   el.append(media);
   el.dataset.painted = '1';
 }
@@ -12706,6 +13199,43 @@ function restoreInlineFocus(box, target) {
   return true;
 }
 
+// A row is not a button, so the inline-focus path above never saw it: a full
+// re-render replaced every row and left focus on the document, which made the
+// arrows dead until the list was tabbed into again. A desktop list keeps its
+// place across a rebuild, so the row is found again by its message id.
+//
+// The id alone is not enough to find it. Message ids are per chat, so id 708
+// exists in every chat and in every load of the same chat, and a rebuild after
+// an account switch, a reload or a chat change would put the keyboard back on a
+// row the reader was never in. What has to match is the painted list: the id is
+// only used when the list the rows were painted for is still the list that is
+// current, and the identity is taken from that painted list rather than read at
+// the moment of capture - a capture during a change would record the new list
+// for a row that belongs to the old one.
+function captureRowFocus(box) {
+  const active = document.activeElement;
+  if (!signedInAccount() || !chatMenuScope() || !state.active || messagesPaintedOwner !== messagesPaintKey()) return null;
+  return active && active.matches('.msg') && box.contains(active) ? { id: active.dataset.id, owner: messagesPaintedOwner } : null;
+}
+
+function restoreRowFocus(box, target) {
+  // The owner has to be the list this render painted, and both comparisons are
+  // deliberate. At the only call site messagesPaintedOwner was set to
+  // messagesPaintKey() a few lines above, so the two agree there; they are kept
+  // because the captured owner is the painted one, so the painted key is what
+  // makes the guard true of the fact it recorded, and the current key is what
+  // makes it true of the list on screen now. A caller that had not just painted
+  // would need both, and this reads as the rule rather than as one call site's
+  // arithmetic.
+  if (!target || !signedInAccount() || target.owner !== messagesPaintKey() || target.owner !== messagesPaintedOwner || document.activeElement !== document.body) return false;
+  const id = target.id;
+  const row = $(`.msg[data-id="${CSS.escape(id)}"]`, box);
+  if (!row) return false;
+  row.tabIndex = -1;
+  row.focus({ preventScroll: true });
+  return true;
+}
+
 function setInlineButtonWaiting(btn, waiting) {
   if (waiting) {
     btn.setAttribute('aria-busy', 'true');
@@ -13097,6 +13627,7 @@ function renderMessages(forceFrom) {
   }
   const box = $('#messages');
   const focusedInline = captureInlineFocus(box);
+  const focusedRow = captureRowFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
   const focusedDownload = !state.selectMode && document.activeElement?.matches('#messages [data-video-save]')
     ? document.activeElement.dataset : null;
@@ -13170,7 +13701,8 @@ function renderMessages(forceFrom) {
     for (const id of state.selection) if (!selectable.has(id)) state.selection.delete(id);
     renderSelection();
     if (reselect) ($('#messages .select-check[tabindex="0"]') || box).focus({ preventScroll: true });
-  } else if (!restoreInlineFocus(box, focusedInline) && focusedDownload?.peer === state.active) {
+  } else if (!restoreInlineFocus(box, focusedInline) && !restoreRowFocus(box, focusedRow) &&
+    focusedDownload?.peer === state.active) {
     const next = $$('.video-download', box).find((b) =>
       b.dataset.peer === focusedDownload.peer && b.dataset.msgId === focusedDownload.msgId);
     next?.focus({ preventScroll: true });
@@ -13459,7 +13991,10 @@ function placeJumpRow() {
   const notice = $('#channel-join');
   const shown = (el) => Boolean(el && !el.hidden && el.getClientRects().length);
   const parent = shown(composer) ? composer : shown(notice) ? notice : composer;
-  if (parent && row.parentElement !== parent) parent.append(row);
+  // Prepended, not appended: the bubble floats above the composer, so the tab
+  // order has to reach it before the controls underneath it. It is positioned
+  // absolutely, so where it sits in the markup costs no layout.
+  if (parent && row.parentElement !== parent) parent.prepend(row);
 }
 
 function paintJumpVisibility() {
@@ -17252,6 +17787,8 @@ Object.assign(AR, {
   'Could not confirm the change.': 'تعذّر تأكيد التغيير.',
   ' Reopen Settings to check the current value.': ' أعد فتح الإعدادات للتحقق من القيمة الحالية.',
   'Your chats did not load:': 'لم تُحمّل محادثاتك:',
+  'Your chats may be out of date; catching up.': 'قد تكون محادثاتك قديمة؛ جارٍ التحديث.',
+  'Your chats may be out of date.': 'قد تكون محادثاتك قديمة.',
   'Loading your chats…': 'جارٍ تحميل محادثاتك…',
   'Still loading your chats…': 'لا يزال تحميل محادثاتك جاريًا…',
   'Telegram says this account has no chats yet.': 'يقول تيليجرام إن هذا الحساب لا يحتوي على محادثات بعد.',
@@ -18061,7 +18598,10 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  // Search Arabic labels with or without ordinary vowel marks and shadda.
+  // Keep letters (including hamza), other scripts and the displayed label intact.
+  return String(value || '').normalize('NFKC').replace(/[\u064b-\u0652]/g, '')
+    .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
 function settingsControlAvailable(node, panel) {
@@ -18896,6 +19436,12 @@ function supportReportText(info) {
     platform: known(info.platform, ['windows', 'linux', 'darwin', 'freebsd']),
     connection: known(info.connection, ['ready', 'connecting', 'setup_needed', 'sign_in_needed', 'unavailable']),
     counts: info.counts ? { dialogs: count(info.counts.dialogs), peers: count(info.counts.peers) } : null,
+    // How the local database writes its journal. "rollback" means SQLite
+    // refused write-ahead logging, and then a write can fail while the app is
+    // reading - which is the difference between a slow moment and a message
+    // that never lands. The value travels so support can see it, and a line
+    // above the report says so in the reader's own language.
+    journal: known(info.journal || 'unknown', ['wal', 'rollback', 'off', 'memory', 'other', 'unknown']),
     // The last call, bounded the same way as everything else here. Three
     // states a reader has to be able to tell apart: a response from before
     // this field existed (null), a session that placed no call (placed: false),
@@ -18923,7 +19469,13 @@ function supportReportText(info) {
       thumbnail: operation(info.operations.thumbnail),
     },
   };
-  return t('Support report') + '\n' + JSON.stringify(report, null, 2);
+  // Only the rollback family carries this consequence. An older core that does
+  // not send the field, or a mode this build does not know, is not evidence
+  // about this device and gets no sentence.
+  const journalWarning = report.journal === 'rollback'
+    ? t('Uno asked this device’s database for write-ahead logging and did not get it, so it is using a rollback journal. In that mode a write waits behind an open reader and fails once the busy timeout runs out.') + '\n'
+    : '';
+  return t('Support report') + '\n' + journalWarning + JSON.stringify(report, null, 2);
 }
 
 function bindSupportView(root) {
@@ -19440,6 +19992,9 @@ async function renderEffectList() {
 // One place where a pushed update is applied, whether it arrived over the
 // shell's pipe or over server-sent events in standalone mode.
 function handleEvent(name, payload) {
+  // Recorded before it is applied, reduced to the window's part of it, so the
+  // replay carries the same fact the page acted on rather than a later guess.
+  resyncJournalRecord(name, payload);
   switch (name) {
     case 'outgoing_call':
       callPhase(payload);
@@ -19473,7 +20028,10 @@ function handleEvent(name, payload) {
         retireInlineAnimationMedia();
       }
       state.status = payload;
-      if (signedInAccount() !== previousSupportOwner) {
+      const switchedAccount = signedInAccount() !== previousSupportOwner;
+      if (switchedAccount) {
+        ++dialogOwnerGeneration;
+        pendingDialogSnapshot = null;
         retireBotCommands();
         sharedMedia?.close(false);
         if (vaultIndexView) closeVault();
@@ -19494,7 +20052,7 @@ function handleEvent(name, payload) {
       }
       paintOutgoingCallControls(peerOf(state.active));
       if (channelJoin && !channelJoinCurrent(channelJoin)) closeChannelJoin();
-      $('#sync-dot').classList.toggle('off', payload.state !== 'ready');
+      syncSyncDot();
       if (myProfileEdit && !myProfileCurrent(myProfileEdit)) clearMyProfile();
       renderLogin(payload);
       if (peerProfileView && !peerProfileCurrent(peerProfileView)) closePeerProfile();
@@ -19510,6 +20068,31 @@ function handleEvent(name, payload) {
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
+      } else if (switchedAccount && wasReady) {
+        // A switch that arrives while this page is already showing an account
+        // leaves the old account's rows, photos and conversation titles in front
+        // of whoever is signed in now, and their preview cards stay observable
+        // and fetchable. The login path retires them by hiding the app; this
+        // path never goes through the login, so it has to retire them itself.
+        // The conversation reset is the same one the not-ready branch does; the
+        // list is emptied with it because nothing else on this path repaints it.
+        state.peers = {};
+        resetConversation();
+        adoptReadyAccount();
+        state.dialogs = [];
+        state.messages = [];
+        $('#messages').replaceChildren();
+        $('#chat-pane').hidden = true;
+        $('#empty-chat').hidden = false;
+        $('#app').classList.remove('reading');
+        renderDialogs();
+        paintMessageListState();
+        // Retiring the rows is half the job: the new account's list has to be
+        // asked for. Nothing else on this path does it - the core sends a
+        // dialogs event when it syncs, and until it does the reader is looking
+        // at a list of one, the account's own Saved Messages row. refreshDialogs
+        // fetches the snapshot and syncs when the account has none yet.
+        void refreshDialogs();
       }
       break;
     }
@@ -19527,9 +20110,10 @@ function handleEvent(name, payload) {
       applyMediaProgress(payload);
       break;
     case 'folders': {
-      const session = state.status?.self?.id;
+      const current = dialogOwnerGuard();
+      if (!current()) break;
       api('/api/dialogs').then((data) => {
-        if (state.status?.state !== 'ready' || state.status?.self?.id !== session) return;
+        if (!current()) return;
         if (Object.hasOwn(data, 'chat_folders')) {
           applyChatFolders(data.chat_folders);
           renderDialogs();
@@ -19557,10 +20141,9 @@ function handleEvent(name, payload) {
       const edited = name === 'service_updated' || payload.edited === true;
       // A topic view shows one conversation. A live message for another root is
       // not this topic's, and appending it would put a sibling's text in the
-      // window - the core's own read drops the same rows.
-      const topicHere = state.topicPeer === state.active ? state.topic : 0;
-      const inThisTopic = messageInTopic(msg, topicHere);
-      if (msg.peer_key === state.active && inThisTopic) {
+      // window - the core's own read drops the same rows. The journal asks the
+      // same question through the same function.
+      if (inOpenWindow(msg)) {
         // Whether this arrival is the first unread one is decided before it is
         // appended: if it is, the line that was missing has to be drawn, and an
         // append alone never re-runs the pass that draws it.
@@ -19815,11 +20398,148 @@ function handleEvent(name, payload) {
   }
 }
 
+// A stream that stops and comes back leaves the page's model suspect until a
+// full resync completes. Three surfaces answer to one flag, so they cannot
+// disagree: the dot, the banner and the resync itself.
+//
+// The banner is debounced because a normal reconnect in this app takes about
+// three seconds (the browser's own EventSource retry, measured at 3010-3050ms),
+// and a banner that flashed on every ordinary hiccup would teach the reader to
+// ignore the one that matters. The dot is immediate: it is a dot, and it is
+// meant to go grey.
+const RESYNC_BANNER_AFTER_MS = 4000;
+const RESYNC_COOLDOWN_MS = 2000;
+const resyncState = { suspect: false, downSince: 0, running: false, cooldownUntil: 0, timer: 0, said: '', generation: 0 };
+
+// What the stream delivered while a window read was in flight. The merge adopts
+// the reply as if nothing happened in between, so an event that landed after the
+// read left is overwritten by a reply that predates it: a row the reader watched
+// disappear comes back. The journal is replayed after the merge, which makes the
+// newer fact win - the same shape fetchDialogSnapshot already uses for the list.
+//
+// It records the FACT reduced to its effect on the open window, and only when the
+// fact belongs to that window. Replaying the event through handleEvent would run
+// everything else it does a second time - a notification, a latency sample, the
+// unread work - for a message the reader has already been told about, which is a
+// side effect rather than a wrong pixel: a count that goes up twice.
+let resyncJournal = null;
+
+function resyncJournalRecord(name, payload) {
+  if (!resyncJournal) return;
+  // The window this journal was admitted for, not the one that is active now: a
+  // reader who moved to another chat while the reply was in flight must not have
+  // the event attributed to the window they moved to.
+  const peer = resyncJournal.peer;
+  const topic = resyncJournal.topic;
+  if (name === 'message' || name === 'service_updated') {
+    const msg = payload?.message;
+    // An upsert is the unsafe case without attribution: presence and content
+    // depend on which window it belongs to, and "which window" is the same
+    // question the live path asks, against the window this journal is for.
+    if (!msg || msg.peer_key !== peer) return;
+    if (hiddenTimedService(msg) || hiddenEffective(msg)) return;
+    if (!messageInTopic(msg, topic)) return;
+    resyncJournal.entries.push({ kind: 'upsert', msg, edited: payload.edited === true || name === 'service_updated' });
+    return;
+  }
+  if (name === 'message_gone') {
+    if (!payload || payload.peer_key !== peer) return;
+    resyncJournal.entries.push({ kind: 'remove', ids: [payload.msg_id] });
+    return;
+  }
+  if (name === 'delete') {
+    // A timed service is not a row in this window.
+    if (payload?.service_only) return;
+    // A delete with a peer is checked against this window. A delete without one
+    // is about the common ID sequence and is recorded anyway, because a removal
+    // is the one effect that is safe without attribution: it can only remove,
+    // and applying it twice is the same as applying it once. An upsert is the
+    // opposite - a row's presence and content depend on which chat it belongs
+    // to - which is why the scoping is right for upserts and wrong as a blanket
+    // rule for removals.
+    if (payload?.peer_key) {
+      if (payload.peer_key !== peer) return;
+    } else if (!/^(user|chat):/.test(peer)) {
+      // A delete with no peer is only about the shared user/basic-chat ID
+      // sequence - the same condition the live handler applies. In a channel or
+      // a supergroup an id means nothing on its own, and removing by it would
+      // take a row that has nothing to do with the delete.
+      return;
+    }
+    const ids = (payload.ids || []).filter((id) => Number.isSafeInteger(id) && id > 0);
+    if (!ids.length) return;
+    resyncJournal.entries.push({ kind: 'remove', ids, kept: payload.kept === true });
+  }
+}
+
+// The window's part of what was recorded, and nothing else.
+function resyncJournalReplay(entries) {
+  let changed = false;
+  for (const entry of entries) {
+    if (entry.kind === 'upsert') { appendMessage(entry.msg, entry.edited); changed = true; continue; }
+    if (entry.kind === 'remove') {
+      if (entry.kept) {
+        for (const m of state.messages) if (entry.ids.includes(m.msg_id)) m.deleted = true;
+      } else {
+        state.messages = state.messages.filter((m) => !entry.ids.includes(m.msg_id));
+      }
+      changed = true;
+    }
+  }
+  if (changed) paintMessagesNow();
+}
+
+function syncSyncDot() {
+  const dot = $('#sync-dot');
+  if (!dot) return;
+  dot.classList.toggle('off', state.status?.state !== 'ready' || resyncState.suspect);
+}
+
+function showResyncBanner(text) {
+  if (resyncState.said === text) return;
+  resyncState.said = text;
+  showListBanner(t(text), false);
+}
+
+function setSuspect(on) {
+  resyncState.suspect = !!on;
+  if (!on) {
+    clearTimeout(resyncState.timer);
+    resyncState.timer = 0;
+    resyncState.said = '';
+    hideListBanner();
+  }
+  syncSyncDot();
+}
+
+// The page's own reconnect, for the case the browser will not retry: an
+// EventSource that got a non-200 is closed for good, and a stream that closed
+// that way must not leave the page waiting for an open that will never come.
+let eventRetryTimer = 0;
+
+// The stream this page is subscribed to, so the resync can ask whether the thing
+// it is catching up from is actually back. The API answers over HTTP whether or
+// not the event stream is open, so without this a retry that fires inside the
+// browser's own reconnect window reads and paints against a stream that is still
+// CONNECTING, and the open that follows has nothing left to ask for.
+let eventStream = null;
+
+function streamIsOpen() {
+  // The packaged app has no EventSource: its channel is the shell's pipe, and it
+  // never raises the error this mechanism answers, so there is nothing to wait
+  // for and nothing to consult.
+  if (useBridge()) return true;
+  // EventSource.OPEN is 1. CONNECTING (0) is the state a retry must not act in,
+  // and CLOSED (2) is the state the page's own reconnect below replaces.
+  return !!eventStream && eventStream.readyState === 1;
+}
+
 function connectEvents() {
   // In the packaged app the shell pushes events over its pipe; there is no
   // server to subscribe to.
   if (useBridge()) return;
   const src = new EventSource('/api/events');
+  eventStream = src;
   for (const name of ['state', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
     src.addEventListener(name, (e) => {
       let payload = null;
@@ -19827,7 +20547,269 @@ function connectEvents() {
       handleEvent(name, payload);
     });
   }
-  src.onerror = () => { $('#sync-dot').classList.add('off'); };
+  src.onerror = () => {
+    // Every error is a new generation, whether or not the page was already
+    // suspect: a second gap during a resync must invalidate the answers the
+    // first one is still waiting on, or a reply that left before the second gap
+    // is adopted as if nothing had happened since.
+    resyncState.generation += 1;
+    if (!resyncState.suspect) {
+      resyncState.suspect = true;
+      resyncState.downSince = Date.now();
+      resyncState.said = '';
+      clearTimeout(resyncState.timer);
+      resyncState.timer = setTimeout(() => {
+        // Only while it is still down: a gap that ended inside the window says
+        // nothing at all, which is the point of waiting.
+        // Only if nothing has been said yet: a resync that already failed has
+        // said its own sentence, and "catching up" must not overwrite it.
+        if (resyncState.suspect && !resyncState.running && !resyncState.said &&
+            state.status?.state === 'ready') {
+          showResyncBanner('Your chats may be out of date; catching up.');
+        }
+      }, RESYNC_BANNER_AFTER_MS);
+    }
+    syncSyncDot();
+    clearTimeout(eventRetryTimer);
+    eventRetryTimer = setTimeout(() => {
+      if (!resyncState.suspect || resyncState.running) return;
+      if (src.readyState === 2) {   // EventSource.CLOSED: the browser gave up.
+        try { src.close(); } catch (err) { /* already closed */ }
+        connectEvents();
+      }
+    }, 2500);
+  };
+  src.onopen = () => {
+    // The first open is the connection, not a gap: there is nothing to catch up
+    // on and the flag is already clear.
+    if (!resyncState.suspect) { syncSyncDot(); return; }
+    void runResync();
+  };
+}
+
+// What a window resync did, as a named answer rather than a boolean. A boolean
+// made one value stand for five states - no chat open, status not ready, the
+// read throwing, a superseded window, an empty reply - and the caller turned all
+// of them into "the window failed". That is why a gap with no chat open left the
+// page saying it was out of date forever: there was nothing to reconcile, the
+// condition never changed, and the retry could never succeed.
+//
+//   Done   - merged; the page is caught up.
+//   NoChat - nothing in the window to reconcile. This is a SUCCESS: the status
+//            and the dialog list are the reader's page, and both were read.
+//   Stale  - a second gap, an account change or a topic change overtook this
+//            reply. Not a failure: the answer is to the wrong question, and the
+//            newer run is already coming.
+//   Failed - the read threw or answered something unusable. Only this one is
+//            worth telling the reader about.
+const RESYNC = { Done: 'done', NoChat: 'nochat', Stale: 'stale', Failed: 'failed' };
+
+// One bounded resync at a time, with a cooldown so a stream that flaps cannot
+// start a storm of them. The suspect flag clears only when every step of it
+// completed: a half-reconciled page that claims to be connected is the lie this
+// whole mechanism exists to prevent.
+async function runResync() {
+  if (resyncState.running) return;
+  // Both retries - the one that waits out the cooldown and the one at the end of
+  // a failed run - come through here, so this is the one place the question is
+  // asked: is the stream that dropped actually open again? While it is not, the
+  // page stays suspect and says so, and the open that eventually arrives does the
+  // catch-up. Reading here instead would clear the flag against a stream that is
+  // still down, and the open would then find nothing left to do - so everything
+  // that happened between that read and the open would never be asked for.
+  if (!streamIsOpen()) { syncSyncDot(); return; }
+  if (Date.now() < resyncState.cooldownUntil) {
+    // A stream that flaps reopens inside the cooldown. Dropping the resync there
+    // would leave the page suspect with nothing coming to clear it, so it is
+    // scheduled for when the cooldown ends instead.
+    clearTimeout(resyncState.timer);
+    resyncState.timer = setTimeout(() => {
+      if (resyncState.suspect && !resyncState.running) void runResync();
+    }, Math.max(50, resyncState.cooldownUntil - Date.now()));
+    return;
+  }
+  if (state.status?.state !== 'ready' || accountView.changing) { syncSyncDot(); return; }
+  resyncState.running = true;
+  resyncState.cooldownUntil = Date.now() + RESYNC_COOLDOWN_MS;
+  // What this resync is answering for. A reply that left before any of these
+  // changed is an answer to a question nobody is asking any more, and adopting
+  // it would replace newer truth with older: a ready identity that arrived while
+  // the status was in flight, a topic the reader opened while the window was in
+  // flight, or a second gap after either.
+  const generation = resyncState.generation;
+  const owner = signedInAccount();
+  const topic = topicForPeer(state.active);
+  const superseded = () => generation !== resyncState.generation ||
+    signedInAccount() !== owner || topicForPeer(state.active) !== topic;
+  // A reply overtaken by a newer gap, account or topic is not a failure: it
+  // answered a question nobody is asking any more, and the newer run owns the
+  // answer. Marked so the catch can tell the two apart without reading the text.
+  const overtaken = () => Object.assign(new Error('superseded'), { stale: true });
+  try {
+    // The status is the payload itself, the same shape the boot read stores in
+    // state.status. `.app` is only there for a build that nests it.
+    const payload = await api('/api/state');
+    if (superseded()) throw overtaken();
+    const app = payload?.state ? payload : payload?.app;
+    if (!app || app.state !== 'ready') throw new Error('status');
+    if (String(app.self?.id ?? '') !== signedInAccount()) {
+      // The account changed while the stream was down. That is the reset's job,
+      // not a reconcile: adopt the new status and stop.
+      handleEvent('state', app);
+      setSuspect(false);
+      return;
+    }
+    const listed = await fetchDialogSnapshot();
+    // false means either "a newer run overtook this one" or "the read failed",
+    // and those two want opposite answers: one says nothing, the other says the
+    // page is out of date. Asking is cheap; guessing here is what put a failure
+    // sentence on a page that was only overtaken.
+    if (!listed) throw superseded() ? overtaken() : new Error('list');
+    if (superseded()) throw overtaken();
+    // A window read that failed is not a window that was reconciled: the page is
+    // still holding whatever it held before the gap, and saying it is caught up
+    // would be the one lie this mechanism exists to prevent. No chat open is not
+    // that case - there is no window to be wrong about, and the list the reader
+    // is looking at has just been read.
+    const window = await resyncOpenWindow(topic);
+    if (window === RESYNC.Failed) throw new Error('window');
+    if (window === RESYNC.Stale || superseded()) throw overtaken();
+    if (state.status?.state === 'ready' && chatMenuScope()) void loadStories();
+    setSuspect(false);
+  } catch (err) {
+    // The sentence changes once, plainly, and then it stays quiet: "catching up"
+    // that never finishes is worse than saying it could not. An overtaken run
+    // says nothing at all - the newer one is already answering, and a banner for
+    // it would claim the page is stuck when it is being reconciled.
+    if (!err?.stale) {
+      showResyncBanner('Your chats may be out of date.');
+      syncSyncDot();
+    }
+  } finally {
+    resyncState.running = false;
+    // A resync that failed - or was superseded by a second gap - leaves the page
+    // suspect, and nothing else is coming to clear it: the stream is back and
+    // will not error again. One retry per cooldown, so a core that is still
+    // restarting is asked again and a page that was overtaken is reconciled
+    // once the thing that overtook it has settled.
+    if (resyncState.suspect) {
+      clearTimeout(resyncState.timer);
+      resyncState.timer = setTimeout(() => {
+        if (resyncState.suspect && !resyncState.running) void runResync();
+      }, RESYNC_COOLDOWN_MS);
+    }
+  }
+}
+
+// The open chat's window, re-read without the open path.
+//
+// openPeer() is the one call that clears the composer: it resets state.messages,
+// replaces the rows and calls restoreDraft(). A resync that went through it
+// would lose a draft the reader was writing, so this function names none of
+// that - not openPeer, not restoreDraft, not a reset of state.messages, not
+// box.replaceChildren(). The wrong read is not guarded against here; it is not
+// expressible.
+//
+// It re-reads the latest page for the active peer and merges it: an id the page
+// already holds takes the reply's text when the reply's edit is newer, an id the
+// page does not hold is inserted in order, and an id INSIDE THE REPLY'S RANGE
+// that the reply does not contain is gone. A row this machine made - a stand-in
+// for a send Telegram has not confirmed - is never removed, whatever its
+// position: `local` and the synthetic id space are facts about the row, and a
+// range is only a proxy for "the server told me about this window".
+async function resyncOpenWindow(topicAtStart = null) {
+  const key = state.active;
+  // No chat open is not a failure and not an empty answer: the reader is looking
+  // at the list, and the list is what runResync has already reconciled.
+  if (!key) return RESYNC.NoChat;
+  if (state.status?.state !== 'ready' || accountView.changing) return RESYNC.Stale;
+  const scope = chatMenuScope();
+  const topicWanted = topicAtStart === null ? topicForPeer(key) : topicAtStart;
+  // The peer and the scope are not enough: a forum's topic is part of which
+  // window this is, and a reply for the same peer in another topic is a reply
+  // for a window the reader has left.
+  const current = () => state.active === key && chatMenuScope() === scope &&
+    topicForPeer(key) === topicWanted &&
+    state.status?.state === 'ready' && !accountView.changing;
+  const params = new URLSearchParams({ peer: key, limit: '50' });
+  const topic = topicForPeer(key);
+  if (topic > 0) params.set('topic', String(topic));
+  let data;
+  // The topic the live path would use for this window, which is the open topic
+  // view, not topicForPeer's remembered selection: the journal has to answer the
+  // same question the message handler answers or the two disagree about which
+  // window an arrival belongs to.
+  const journalTopic = state.topicPeer === key ? state.topic : 0;
+  const journal = { peer: key, topic: journalTopic, generation: resyncState.generation, entries: [] };
+  resyncJournal = journal;
+  try {
+    data = await api('/api/messages?' + params);
+  } catch (err) {
+    return RESYNC.Failed;
+  } finally {
+    // The read is over; anything still arriving is an ordinary event and is
+    // applied by the page as it always was. The entries already recorded are
+    // replayed below, after the merge.
+    if (resyncJournal === journal) resyncJournal = null;
+  }
+  if (!current()) return RESYNC.Stale;
+  // The core answers 200 with the cached page and refresh_failed when the live
+  // read did not happen, so a non-empty body is not evidence of a read. The
+  // ordinary load path names it rather than treating it as one; the resync has
+  // no "stale but shown" state and does not need one - Failed keeps what the
+  // page holds, stays suspect and retries, which is the only honest thing to say
+  // about a page nobody could refresh.
+  if (data && data.refresh_failed) return RESYNC.Failed;
+  const reply = (Array.isArray(data?.messages) ? data.messages : [])
+    .filter((m) => m && m.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
+      !hiddenTimedService(m) && !hiddenEffective(m))
+    .sort((a, b) => a.msg_id - b.msg_id);
+  // An empty window is an answer: the reader's window has nothing in it. It is
+  // not a read that failed, and treating it as one is what made an empty chat
+  // look like a broken connection.
+  if (!reply.length) return RESYNC.Done;
+  const byId = new Map(reply.map((m) => [m.msg_id, m]));
+  const low = reply[0].msg_id, high = reply[reply.length - 1].msg_id;
+  const fromId = state.messages[state.memFrom]?.msg_id;
+  const toId = state.messages[state.memTo - 1]?.msg_id;
+  const next = [];
+  for (const message of state.messages) {
+    const fresh = byId.get(message.msg_id);
+    if (fresh) {
+      const edited = Number(fresh.edit_ts || 0) > Number(message.edit_ts || 0);
+      next.push(edited ? mergeEditVisibility(message, fresh) : message);
+      continue;
+    }
+    // A row the reader made and the server has not answered: a send still in
+    // flight (`pending`), a copy the core gave back without an id (`local`), or
+    // one in the synthetic id space. Skipped by those facts, not by where it
+    // sits - a range is a proxy for "the server told me about this window", and
+    // this row is the one thing in the list the server has not told us about.
+    const mine = message.pending === true || message.local === true || isStandInID(message.msg_id);
+    const serverRow = !mine && message.peer_key === key;
+    if (serverRow && message.msg_id >= low && message.msg_id <= high) continue;
+    next.push(message);
+  }
+  const known = new Set(next.map((m) => m.msg_id));
+  for (const message of reply) if (!known.has(message.msg_id)) next.push(message);
+  next.sort((a, b) => a.msg_id - b.msg_id);
+  // The generation is checked against the one this read was admitted with, at the
+  // last moment before the page is changed: a second gap between the read and the
+  // apply makes the reply an answer to a question nobody is asking. Everything
+  // from that check to this line is synchronous, so it cannot move in between.
+  if (journal.generation !== resyncState.generation || !current()) return RESYNC.Stale;
+  state.messages = next;
+  // The reply is the older fact for everything in the journal: replay what
+  // arrived while it was in flight so the newer fact wins.
+  resyncJournalReplay(journal.entries);
+  const indexOf = (id, fallback) => {
+    const at = next.findIndex((m) => m.msg_id === id);
+    return at < 0 ? fallback : at;
+  };
+  state.memFrom = Math.max(0, Math.min(next.length, indexOf(fromId, state.memFrom)));
+  state.memTo = Math.max(state.memFrom, Math.min(next.length, indexOf(toId, state.memTo - 1) + 1));
+  renderMessages();
+  return RESYNC.Done;
 }
 
 // A failure to load chats is shown, never swallowed: an empty list that hides
@@ -20075,10 +21057,18 @@ function applyDialogs(data, changes = []) {
 }
 
 let pendingDialogSnapshot = null;
+let dialogOwnerGeneration = 0;
+
+// Two different ready identities can be announced under one bridge scope, and
+// the same identity can return later. Neither belongs to the previous refresh.
+function dialogOwnerGuard() {
+  const generation = dialogOwnerGeneration, owner = signedInAccount(), scope = chatMenuScope();
+  return () => generation === dialogOwnerGeneration && signedInAccount() === owner &&
+    state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+}
 
 async function fetchDialogSnapshot(stillCurrent = () => true) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current() || !stillCurrent()) return false;
   const request = { current, journal: [] };
   pendingDialogSnapshot = request;
@@ -20109,14 +21099,16 @@ async function fetchDialogSnapshot(stillCurrent = () => true) {
 }
 
 async function refreshDialogs(syncIfEmpty = true) {
+  const current = dialogOwnerGuard();
   try {
-    if (!await fetchDialogSnapshot()) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length && syncIfEmpty) {
       await loadChats();
     } else {
       hideListBanner();
     }
   } catch (err) {
+    if (!current()) return;
     showListBanner(t('Your chats did not load:') + ' ' + err.message, true);
   }
 }
@@ -20124,13 +21116,12 @@ async function refreshDialogs(syncIfEmpty = true) {
 // loadChats asks the core to pull the chat list now, retries a couple of times,
 // and says what happened when it cannot.
 async function loadChats(attempt = 1) {
-  const scope = chatMenuScope();
-  const current = () => state.status?.state === 'ready' && !accountView.changing && chatMenuScope() === scope;
+  const current = dialogOwnerGuard();
   if (!current()) return;
   showListBanner('', false);
   try {
     await api('/api/sync', { method: 'POST', body: '{}' });
-    if (!await fetchDialogSnapshot(current)) return;
+    if (!await fetchDialogSnapshot(current) || !current()) return;
     if (!state.dialogs.length) {
       showListBanner(t('Telegram says this account has no chats yet.'), false);
       return;
@@ -20146,13 +21137,12 @@ async function loadChats(attempt = 1) {
   }
 }
 
-async function enterApp() {
+function adoptReadyAccount() {
   const account = state.status?.self?.id ?? null;
   // The flood wait belongs to the account that earned it. A different account
   // must not inherit the previous one's countdown, and its timer must not
-  // resume a search from a session that has gone. This is the one place a
-  // session is adopted, so it is the one place the wait is dropped; a reconnect
-  // with the same account keeps the wait it is still serving.
+  // resume a search from a session that has gone. A same-account reconnect
+  // keeps the wait it is still serving.
   if (state.worldAccount !== account) {
     state.worldAccount = account;
     clearWorldWait();
@@ -20171,11 +21161,6 @@ async function enterApp() {
     state.topicAccount = account;
     retireChosenTopics();
   }
-  $('#boot').hidden = true;
-  $('#login').hidden = true;
-  $('#app').hidden = false;
-  // Signed in: the empty pane says what to do next, not that you are signed out.
-  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   if (state.status?.self) {
     const name = [state.status.self.first_name, state.status.self.last_name].filter(Boolean).join(' ') || t('You');
     const el = $('#btn-me');
@@ -20185,6 +21170,10 @@ async function enterApp() {
       avatarCache.clear();
     }
     let face = el.querySelector('.sidebar-avatar');
+    if (face?.dataset.avatar && face.dataset.avatar !== key) {
+      face.remove(); // Never reuse an image or its pending hydration for the new owner.
+      face = null;
+    }
     if (!face) {
       face = document.createElement('span');
       face.className = 'sidebar-avatar';
@@ -20199,6 +21188,15 @@ async function enterApp() {
     hydrateAvatar(face, true);
     applyPremiumChip(!!state.premiumOn);
   }
+}
+
+async function enterApp() {
+  adoptReadyAccount();
+  $('#boot').hidden = true;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  // Signed in: the empty pane says what to do next, not that you are signed out.
+  $('#empty-chat-copy').textContent = t('Choose a chat on the left to start reading.');
   await refreshDialogs();
   void loadStories();
   try { state.about = await api('/api/about'); } catch (e) {}
@@ -22756,13 +23754,17 @@ async function selectionExportVerdict(peer, rows) {
 // not only "is this the same message": identity is not permission. A message
 // that became protected, or was removed, or turned one-time, while the bytes
 // were in flight must not be written, and the revision alone would never say so.
-function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision }) {
+function exportStillCurrent({ message, state: verdictState, intent, scope, load, peer, revision, text, entities }) {
   return () => {
     if (intent !== exportIntent || accountView.changing) return false;
     if (scope !== chatMenuScope() || load !== state.chatLoad || peer !== state.active) return false;
     const row = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
     if (!row || row.deleted || row.ttl || row.media_kind !== message.media_kind) return false;
     if (String(row.photo_revision || '') !== revision) return false;
+    // The content, not only the row's identity: an edit that changes where a
+    // link points keeps the words and changes the payload.
+    if (text !== undefined && (row.text || '') !== text) return false;
+    if (entities !== undefined && String(row.entities || '') !== entities) return false;
     // The answer that opened this export has to still be the answer: allowed,
     // and the row still allowed rather than protected or unknown.
     return verdictState === 'allowed' && row.noforwards === 'allowed';
@@ -22785,6 +23787,10 @@ async function exportWithPermission(message, action, row) {
   const scope = chatMenuScope(), load = state.chatLoad;
   const revision = String(message.photo_revision || '');
   const text = message.text || '';
+  // The entities are part of the content: a message edited to point at another
+  // address keeps the same words, so comparing the text alone would paste the
+  // address the row had before the edit.
+  const entities = String(message.entities || '');
   const verdict = await messageProtection(message);
   // A newer export owns the clipboard now, so this one says nothing at all -
   // neither a write nor a late "Copied" over the newer result.
@@ -22795,7 +23801,8 @@ async function exportWithPermission(message, action, row) {
   const now = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
   const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
     load !== state.chatLoad || now.media_kind !== message.media_kind ||
-    String(now.photo_revision || '') !== revision || (now.text || '') !== text || now.noforwards !== verdict.state;
+    String(now.photo_revision || '') !== revision || (now.text || '') !== text ||
+    String(now.entities || '') !== entities || now.noforwards !== verdict.state;
   if (moved) {
     toast(t('Could not confirm the result. Check the chat before trying again.'), true);
     return;
@@ -22806,7 +23813,18 @@ async function exportWithPermission(message, action, row) {
   }
   const src = $('.shot img[data-media]', row)?.currentSrc || $('.shot img[data-media]', row)?.src || '';
   if (action === 'copy_text') {
-    navigator.clipboard.writeText(message.text || '').then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+    // The address lives in the entity, not the text, so the payload is built
+    // from both. A copy of a link message used to paste the label alone.
+    const stillCurrent = exportStillCurrent({
+      message, state: verdict.state, intent, scope, load, peer, revision, text, entities,
+    });
+    const wrote = await writeCopyPayload(copyPayload(message), stillCurrent);
+    // Only a copy that is still this copy's clipboard says anything, and only
+    // while it is still the newest one.
+    if (intent === exportIntent) {
+      if (wrote === 'failed') toast(t('Could not copy'), true);
+      else if (wrote !== 'stale') toast(t('Copied'));
+    }
     return;
   }
   if (action === 'copy_image') {
@@ -24636,6 +25654,53 @@ function bindApp() {
     openStickers();
     pop.focus({ preventScroll: true });
   });
+  // Pack tabs use manual activation: moving focus must not download a pack.
+  // The strip sits below the pictures. Up enters the grid; Down past its
+  // last row returns to the selected pack. Native buttons handle Enter/Space.
+  $('#sticker-pop').addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey ||
+        event.metaKey || event.shiftKey || !stickerCurrent?.()) return;
+    const key = event.key;
+    if (!['Home', 'End', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return;
+    const pack = event.target.closest('[data-sticker-set]');
+    const cell = event.target.closest('[data-sticker-doc]');
+    if (!pack && !cell) return;
+    const strip = $('#sticker-packs');
+    const activeTab = strip.querySelector('[aria-selected="true"]');
+    const body = $('#sticker-body');
+    const dir = getComputedStyle(pack ? strip : body).direction === 'rtl' ? -1 : 1;
+    const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+    const step = key === 'ArrowRight' ? dir : -dir;
+    let target;
+    if (pack) {
+      const tabs = [...strip.querySelectorAll('[data-sticker-set]')];
+      const at = tabs.indexOf(pack);
+      if (horizontal) target = tabs[(at + step + tabs.length) % tabs.length];
+      else if (key === 'Home') target = tabs[0];
+      else if (key === 'End') target = tabs.at(-1);
+      else if (key === 'ArrowUp' && pack === activeTab) target = body.querySelector('[data-sticker-doc]');
+    } else {
+      const cells = stickerButtons();
+      const at = cells.indexOf(cell);
+      const columns = getComputedStyle(body).gridTemplateColumns.split(' ').length;
+      if (horizontal) {
+        const next = cells[at + step];
+        if (next?.offsetTop === cell.offsetTop) target = next;
+      } else if (key === 'Home') target = cells[0];
+      else if (key === 'End') target = cells.at(-1);
+      else if (key === 'ArrowUp') target = cells[at - columns];
+      else if (key === 'ArrowDown') target = cells[at + columns] ||
+        (Math.floor(at / columns) === Math.floor((cells.length - 1) / columns) ? activeTab : cells.at(-1));
+    }
+    event.preventDefault();
+    if (target && !target.disabled) {
+      const group = target.hasAttribute('data-sticker-set') ? strip : body;
+      const previous = group.querySelector('[tabindex="0"]');
+      if (previous) previous.tabIndex = -1;
+      target.tabIndex = 0;
+      target.focus();
+    }
+  });
   $('#sticker-pop').addEventListener('click', (ev) => {
     const pack = ev.target.closest('[data-sticker-set]');
     if (pack) {
@@ -24643,7 +25708,10 @@ function bindApp() {
       const id = pack.dataset.stickerSet;
       if (!stickerID(id) || id === stickerOpenSet) return;
       localStorage.setItem(profileKey('sticker-pack'), id);
+      const keepFocus = document.activeElement === pack;
       openStickerSet(id);
+      // Selecting repaints the tabs synchronously, before the network reply.
+      if (keepFocus) $('#sticker-packs [aria-selected="true"]')?.focus();
       return;
     }
     const sticker = ev.target.closest('button[data-sticker-doc]');
@@ -25934,6 +27002,7 @@ async function boot() {
         bindFolderIconPicker();
         bindChatRowMenu();
   bindMessageMenu();
+  bindHistoryFocusMark();
         bindChatHeaderMenu();
         bindScheduled();
   bindMembers();

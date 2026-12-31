@@ -32,8 +32,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     window.__downloads = 0;
     window.__toasts = [];
     const clipboard = navigator.clipboard || {};
-    clipboard.writeText = (text) => { window.__textCopies.push(String(text)); return Promise.resolve(); };
+    clipboard.writeText = (text) => { window.__textCopies.push(Promise.resolve(String(text))); return Promise.resolve(); };
     clipboard.write = (items) => {
+      const first = items && items[0];
+      // A native ClipboardItem keeps its parts to itself and answers getType;
+      // the stub this file installs keeps them in `parts`. Both are read here,
+      // so a text payload is counted as a copy whichever one is in the page.
+      const parts = (first && first.parts) || {};
+      const types = (first && (first.types || Object.keys(parts))) || [];
+      const textType = types.find((t) => t === 'text/plain' || t === 'text/html');
+      if (textType) {
+        window.__textCopies.push(Promise.resolve()
+          .then(() => (parts[textType] ? parts[textType] : first.getType(textType)))
+          .then((blob) => blob.text()));
+        return Promise.resolve();
+      }
       window.__imageCopies += 1;
       // What was written, not only that something was: the size of the picture
       // on the clipboard is the difference between the photo and its preview.
@@ -117,7 +130,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return { opened: true, actions, clicked: Boolean(item) };
   }
 
-  const spies = () => page.evaluate(async () => ({ texts: window.__textCopies, images: window.__imageCopies,
+  const spies = () => page.evaluate(async () => ({ texts: await Promise.all(window.__textCopies), images: window.__imageCopies,
     downloads: window.__downloads, toasts: window.__toasts, sizes: await Promise.all(window.__imageSizes),
     saved: await Promise.all(window.__savedSizes) }));
 

@@ -17,6 +17,10 @@
   --scroll-thumb: color-mix(in srgb, var(--text-2) 55%, transparent);
   --scroll-thumb-strong: color-mix(in srgb, var(--text-2) 80%, transparent);
   --scroll-rest: transparent;
+  /* One selection colour for the whole window, from the theme's own accent.
+     It was the composer's alone, so every other selection - a name, a label, a
+     message - painted the engine's blue in every theme. */
+  --selection-bg: color-mix(in srgb, var(--accent) 38%, transparent);
 }
 :root.scrolling { --scroll-rest: var(--scroll-thumb); }
 * { scrollbar-width: thin; scrollbar-color: var(--scroll-rest) transparent; }
@@ -66,6 +70,34 @@
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-thumb-strong); }
+
+/* The window is not a document. Three gestures belong to a page rather than to
+   an app, and Telegram Desktop has none of them because it draws all of this
+   itself: dragging a selection across the labels, lifting a picture out of the
+   window as a file, and painting its own selection colour.
+
+   The chrome is named here; the content is not. An allowlist of the surfaces
+   that must stay selectable is always one surface short, and it fails silently:
+   the first version of this exempted `.viewer` while the story viewer is
+   `.story-viewer`, so the story caption and the release notes could no longer
+   be copied and every test still passed. Naming the chrome instead means a
+   surface added tomorrow is selectable without anyone remembering it, and
+   forgetting one here leaves a label that can be dragged over - visible and
+   harmless - rather than text nobody can copy.
+
+   The list pane is named by its two chrome parts rather than as a whole: the
+   banner that says why the list is empty is a message, not a label, and it sits
+   in the same pane as the heading and the rows. */
+.titlebar,
+.sidebar,
+.list-head,
+.chatlist,
+.chat-head { user-select: none; }
+::selection { background: var(--selection-bg); }
+/* A picture is content, not a file to hand to the desktop: dragging one used to
+   raise the engine's drag ghost. The page sets draggable where it draws pictures
+   and links; this is the backstop for anything drawn later. */
+img, a { -webkit-user-drag: none; }
 
 /* Themes. The default pair are Telegram's own palettes, so the app looks like
    the client people already know; Uno's blue-purple is kept as a third theme.
@@ -1216,8 +1248,25 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
   /* The composer occupies its own flex row, including reply and edit previews. */
   padding: 14px 22px 16px;
   display: flex; flex-direction: column; gap: 2px;
+  /* The end of the history is the end: scrolling past it must not chain to the
+     document underneath, which has nothing to scroll and answers with a page's
+     edge glow. */
+  overscroll-behavior: contain;
 }
 .messages::-webkit-scrollbar { width: 8px; }
+/* The history takes focus so the keyboard can scroll it and so focus comes back
+   to it after an action. The engine drew its own rectangle around the whole list
+   while it held focus - 1px, grey, in no stylesheet of ours - the one ring in
+   the app that the app did not draw. This is the accent inset the list's rows
+   already use. It is a ring and not nothing: removing the engine's without
+   putting one back leaves a keyboard user with no idea where they are. */
+#messages:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#messages:focus:not(:focus-visible) { outline: none; }
+/* A press inside the conversation marks the history as pointer-focused, and a
+   pressed scroll container is not a keyboard user: no ring, the way no desktop
+   app rings its conversation because the pointer landed in it. Any key or a
+   lost focus clears the mark, so tabbing in always draws the ring. */
+#messages[data-pointer-focus]:focus-visible { outline: none; }
 .load-more { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 14px; }
 
 .msg { display: flex; gap: 9px; max-width: min(560px, 72%); padding: 0; }
@@ -1642,7 +1691,8 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
    transparent and a mirror positioned over that exact box draws the text with
    the formatting; the caret and the selection stay the browser's. */
 .composer #composer { color: transparent; caret-color: var(--text); }
-.composer #composer::selection { background: rgba(64, 132, 214, .38); }
+/* The composer's selection used to be its own blue. It is the window's one
+   --selection-bg now, so it follows the theme like everything else. */
 .composer-mirror {
   position: absolute; z-index: 2; pointer-events: none; overflow: hidden;
   padding: 7px 4px; border: 0; border-radius: 0; font-size: 15px; line-height: 21px;
@@ -2377,6 +2427,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
   padding: 4px;
 }
 .sticker-body button:hover { background: var(--fill-2); }
+.sticker-body button[aria-disabled="true"] { opacity: .6; cursor: progress; }
 .sticker-body img { inline-size: 100%; block-size: 100%; object-fit: contain; pointer-events: none; }
 .sticker-body .sticker-missing {
   inline-size: 100%;

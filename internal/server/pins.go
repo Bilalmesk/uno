@@ -18,9 +18,8 @@ type pinListSource interface {
 
 // handlePins answers a chat's pinned message ids, newest pin first.
 //
-// The ids only: the bar draws the message it already holds in the history, and
-// one it does not hold is fetched by the around-history jump the banner already
-// uses. An empty list is a 200 with no ids, because "nothing is pinned" is an
+// IDs may include short display previews from the same pin search.
+// An empty list is a 200 with no ids, because "nothing is pinned" is an
 // answer rather than a failure.
 func (s *Server) handlePins(w http.ResponseWriter, r *http.Request) {
 	peer := r.URL.Query().Get("peer")

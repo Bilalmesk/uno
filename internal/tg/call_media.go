@@ -80,7 +80,15 @@ func newCallMedia(ctx context.Context, stop context.CancelFunc, offer string, vi
 			case media.ready <- struct{}{}:
 			default:
 			}
-		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed, webrtc.PeerConnectionStateDisconnected:
+		case webrtc.PeerConnectionStateDisconnected:
+			// A transient interruption on the local browser leg can recover.
+			// Recheck the same peer connection, never dial a second call.
+			time.AfterFunc(4*time.Second, func() {
+				if pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected {
+					stop()
+				}
+			})
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			stop()
 		}
 	})

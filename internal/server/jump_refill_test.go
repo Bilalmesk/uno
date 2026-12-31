@@ -84,6 +84,32 @@ func TestUnreadJumpReportsAnUnansweredRefill(t *testing.T) {
 	}
 }
 
+func TestTimedOutUnreadOnlyUsesExactCachedBoundary(t *testing.T) {
+	const peer = "channel:803"
+	for _, tc := range []struct {
+		id   int
+		err  error
+		want int
+	}{
+		{501, context.DeadlineExceeded, 200},
+		{502, context.DeadlineExceeded, 502},
+		{501, errors.New("access refused"), 502},
+	} {
+		_, handler := fixtureMessageHistoryHandler(t, []store.Message{{PeerKey: peer, MsgID: tc.id, Text: "cached boundary"}},
+			messageHistoryFixture{around: func(context.Context, string, int) ([]store.Message, error) { return nil, tc.err }})
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/messages?peer="+peer+"&around=501&refill=1", nil))
+		var body struct {
+			Cached   bool            `json:"unread_cached"`
+			Messages []store.Message `json:"messages"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != tc.want || body.Cached != (tc.want == 200) ||
+			(body.Cached && (len(body.Messages) != 1 || body.Messages[0].MsgID != 501)) {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestOnlyUnreadRefillCanAdvancePastMissingID(t *testing.T) {
 	const peer = "channel:801"
 	_, handler := fixtureMessageHistoryHandler(t, nil, messageHistoryFixture{

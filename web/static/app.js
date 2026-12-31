@@ -47,6 +47,7 @@ const state = {
   everywhereSnapshot: null,
   everywhereRequest: 0,
   everywhereWaitUntil: 0,
+  everywhereWaitTimer: null,
   worldRequest: 0,
   worldSnapshot: null,
   // The flood wait belongs to the account and the scope, not to the answer that
@@ -931,6 +932,8 @@ Object.assign(AR, {
   'Type a name or @username to search Telegram’s public directory.': 'اكتب اسمًا أو @اسم_مستخدم للبحث في دليل تيليجرام العام.',
   'Searching Telegram…': 'جارٍ البحث في تيليجرام…',
   'Telegram asks you to wait {s}s before searching again.': 'يطلب تيليجرام الانتظار {s} ثانية قبل البحث مرة أخرى.',
+  'Stop waiting': 'إيقاف الانتظار',
+  'Telegram asked this account to wait three times, so the search stopped. Try again later.': 'طلب تيليجرام من هذا الحساب الانتظار ثلاث مرات، فأُوقف البحث. جرّب مرة أخرى لاحقًا.',
   'Telegram is rate limiting this account. Try again shortly.': 'تيليجرام يحدّ من طلبات هذا الحساب. حاول بعد قليل.',
   'Could not search the public directory. Try again.': 'تعذّر البحث في الدليل العام. حاول مرة أخرى.',
   'Telegram did not answer the directory request. Try again in a moment.': 'لم يجب تيليجرام على طلب الدليل. حاول بعد قليل.',
@@ -17244,9 +17247,18 @@ function beginWorldSearch(query) {
 // Ending a wait is one thing, so it is one function: the field is the account's
 // and the timer is the thing that would resume a search from a session that has
 // gone. Both go together or neither does.
+// How many consecutive flood waits one query may earn before the search stops.
+// Three, and the reason is the account: a second wait already says the account
+// is throttled rather than unlucky, a third is the last one worth paying for,
+// and a fourth only lengthens a wait the reader's account has already been
+// charged. Reaching it stops the search and says so - a search that stops
+// silently looks exactly like a search that found nothing.
+const WORLD_WAIT_RETRIES = 3;
+
 function retireRemoteSearch() {
   state.remoteSearchSession++;
   state.everywhereWaitUntil = 0;
+  clearEverywhereWait();
   state.worldWaitUntil = 0;
   if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
   state.worldWaitTimer = null;
@@ -17307,6 +17319,18 @@ async function runWorldSearch() {
   }
   if (!worldSnapshotCurrent(view)) return;
   if (failure?.status === 429) {
+    view.floodWaits = (view.floodWaits || 0) + 1;
+    if (view.floodWaits >= WORLD_WAIT_RETRIES) {
+      // The bound is reached: nothing more is asked, and the surface says why
+      // rather than going quiet. The wait is cleared so no timer resumes it.
+      state.worldWaitUntil = 0;
+      if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
+      state.worldWaitTimer = null;
+      view.phase = 'stopped';
+      view.wait = 0;
+      renderWorldResults();
+      return;
+    }
     view.phase = 'waiting';
     view.wait = Math.max(0, Math.ceil((state.worldWaitUntil - Date.now()) / 1000));
     if (view.wait) armWorldWait(state.worldWaitUntil);
@@ -17326,6 +17350,7 @@ async function runWorldSearch() {
   // The server sends [] for an answer that matched nothing, and null only from
   // a build that predates that. Both mean "no rows", and neither is a failure:
   // reading null as a broken answer would turn "nothing matched" into an error.
+  view.floodWaits = 0;
   const rows = Array.isArray(data.results) ? data.results : (data.results == null ? [] : null);
   if (!rows) {
     view.phase = 'failed';
@@ -17401,6 +17426,13 @@ function renderWorldResults() {
       ? t('Telegram asks you to wait {s}s before searching again.').replace('{s}', String(view.wait))
       : t('Telegram is rate limiting this account. Try again shortly.');
     box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
+    return;
+  }
+  if (view.phase === 'stopped') {
+    // Not silence, and not the same sentence as "nothing matched": the reader
+    // has to be able to tell that the search gave up from that it found nothing.
+    box.innerHTML = `<div class="hit-empty" role="status">${
+      esc(t('Telegram asked this account to wait three times, so the search stopped. Try again later.'))}</div>`;
     return;
   }
   if (view.phase === 'failed') {
@@ -17702,9 +17734,14 @@ async function runEverywhereSearch() {
   if (!everywhereSnapshotCurrent(view) || !view.query.trim() || view.phase === 'pending') return;
   // A wait has to stop the queries, not just describe them: every extra request
   // lengthens it, and the account that pays is the reader's.
+  // A query that has stopped is not asked again until the reader changes it:
+  // the stop is the whole point of the bound, and a keystroke that re-asked
+  // would make the bound decorative.
+  if (view.phase === 'stopped') return;
   if (state.everywhereWaitUntil && Date.now() < state.everywhereWaitUntil) {
     view.phase = 'waiting';
     view.wait = Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
+    armEverywhereWait();
     renderEverywhereResults();
     return;
   }
@@ -17721,8 +17758,20 @@ async function runEverywhereSearch() {
   state.everywhereWaitUntil = Math.max(state.everywhereWaitUntil, searchWaitDeadline(failure));
   if (!everywhereSnapshotCurrent(view)) return;
   if (failure?.status === 429) {
+    view.floodWaits = (view.floodWaits || 0) + 1;
+    if (view.floodWaits >= WORLD_WAIT_RETRIES) {
+      // The bound, reached: nothing more is asked, the deadline is dropped so
+      // no countdown resumes it, and the surface says it stopped.
+      state.everywhereWaitUntil = 0;
+      clearEverywhereWait();
+      view.phase = 'stopped';
+      view.wait = 0;
+      renderEverywhereResults();
+      return;
+    }
     view.phase = 'waiting';
     view.wait = Math.max(0, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
+    armEverywhereWait();
     renderEverywhereResults();
     return;
   }
@@ -17759,6 +17808,53 @@ function everywhereErrorLine(code) {
   }
 }
 
+// The countdown is a control, not a condition: it ticks where the reader can see
+// it, it asks again by itself when it runs out, and it can be stopped - a wait
+// the reader cannot see or end is a wait they cannot tell from a hung search.
+function clearEverywhereWait() {
+  if (state.everywhereWaitTimer) clearTimeout(state.everywhereWaitTimer);
+  state.everywhereWaitTimer = null;
+}
+
+function armEverywhereWait() {
+  clearEverywhereWait();
+  const left = state.everywhereWaitUntil - Date.now();
+  if (!(left > 0)) return;
+  state.everywhereWaitTimer = setTimeout(() => {
+    state.everywhereWaitTimer = null;
+    const view = state.everywhereSnapshot;
+    if (!view || view.phase !== 'waiting') return;
+    if (state.everywhereWaitUntil > Date.now()) {
+      view.wait = Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
+      renderEverywhereResults();
+      armEverywhereWait();
+      return;
+    }
+    state.everywhereWaitUntil = 0;
+    view.wait = 0;
+    // Not 'pending': that is the flag that says a request is already in flight,
+    // and the guard in runEverywhereSearch would read this wake as a duplicate
+    // and drop it. The search sets 'pending' itself when it goes out.
+    view.phase = 'idle';
+    void runEverywhereSearch();
+    // A second at a time, so the number the reader sees is the number left, not
+    // the number that was left when the wait started.
+  }, Math.min(left, 1000));
+}
+
+function stopEverywhereWait() {
+  // Stopping is the reader's decision, and it is not a failure: the field goes
+  // back to what it says before a search, and Enter asks again.
+  state.everywhereWaitUntil = 0;
+  clearEverywhereWait();
+  const view = state.everywhereSnapshot;
+  if (view && view.phase === 'waiting') {
+    view.phase = 'idle';
+    view.wait = 0;
+  }
+  renderEverywhereResults();
+}
+
 function renderEverywhereResults() {
   if (state.searchScope !== 'everywhere') return;
   const box = $('#palette-results');
@@ -17783,6 +17879,21 @@ function renderEverywhereResults() {
       ? t('Telegram asks you to wait {s}s before searching again.').replace('{s}', String(view.wait))
       : t('Telegram is rate limiting this account. Try again shortly.');
     box.innerHTML = `<div class="hit-empty" role="status">${esc(line)}</div>`;
+    // The countdown's other half: a wait the reader can end.
+    const stop = document.createElement('button');
+    stop.type = 'button';
+    stop.className = 'hit-stop-wait';
+    stop.id = 'everywhere-stop-wait';
+    stop.textContent = t('Stop waiting');
+    stop.addEventListener('click', stopEverywhereWait);
+    box.appendChild(stop);
+    return;
+  }
+  if (view.phase === 'stopped') {
+    // Not silence, and not "nothing matched": the reader has to be able to tell
+    // that the search gave up from that it found nothing.
+    box.innerHTML = `<div class="hit-empty" role="status">${
+      esc(t('Telegram asked this account to wait three times, so the search stopped. Try again later.'))}</div>`;
     return;
   }
   if (view.phase === 'failed') {

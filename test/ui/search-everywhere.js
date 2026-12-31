@@ -41,6 +41,8 @@ const HITS = [
 const QUERY = 'notes';
 const TRUNCATED_QUERY = 'everything';
 const WAIT_QUERY = 'wait please';
+const BOUND_QUERY = 'throttled please';
+const PUBLIC_BOUND_QUERY = 'throttled directory please';
 const HIDDEN_QUERY = 'no text';
 const FAILED_QUERY = 'offline please';
 
@@ -79,6 +81,15 @@ function serve() {
     // The local scope answers nothing: this file is about the other one, and an
     // empty answer keeps a cached row from being mistaken for a remote one.
     if (p === '/api/search') return json(res, { hits: [] });
+    if (p === '/api/search/public') {
+      const q = url.searchParams.get('q');
+      seen.everywhere.push(q);
+      if (q === PUBLIC_BOUND_QUERY) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ retry_after: 1 }));
+      }
+      return json(res, { query: q, hits: HITS });
+    }
     if (p === '/api/search/everywhere') {
       const q = url.searchParams.get('q');
       seen.everywhere.push(q);
@@ -90,6 +101,12 @@ function serve() {
       if (q === WAIT_QUERY) {
         res.writeHead(429, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ retry_after: 30 }));
+      }
+      if (q === BOUND_QUERY || q === PUBLIC_BOUND_QUERY) {
+        // The same answer three times, with a wait short enough that the bound
+        // can be reached inside a test: the point is the stop, not the wait.
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ retry_after: 1 }));
       }
       if (q === FAILED_QUERY) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
@@ -348,6 +365,83 @@ const snapshot = (page) => page.evaluate(() => ({
     check('a different owner still drops the wait and retires the session',
       afterOwner.until === 0 && afterOwner.session > afterReconnect.session,
       `after the owner change ${afterOwner.until} session ${afterOwner.session} (was ${afterReconnect.session})`);
+
+    // 12. The bound on repeated flood waits, and that reaching it says so. A
+    //     second wait already says the account is throttled rather than unlucky;
+    //     three is the last one worth paying for. After the third the search
+    //     stops - and it stops out loud, because a search that goes quiet looks
+    //     exactly like a search that found nothing.
+    // The palette is closed by now (an earlier case pressed Escape), so open it
+    // again before choosing the scope.
+    if (await page.evaluate(() => document.querySelector('#overlay').hidden)) {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('k');
+      await page.keyboard.up('Control');
+      await page.waitForFunction(() => !document.querySelector('#overlay').hidden);
+    }
+    await page.click('#palette-scopes [data-scope="everywhere"]');
+    await sleep(150);
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    const beforeBound = app.seen.everywhere.filter((q) => q === BOUND_QUERY).length;
+    await page.type('#palette-input', BOUND_QUERY);
+    await page.keyboard.press('Enter');
+    // Three waits of one second each, then the stop: wait for it rather than
+    // sleeping for a guess.
+    const stopped = await page.waitForFunction(() => /stopped/.test(document.querySelector('#palette-results').textContent),
+      { timeout: 20000 }).then(() => true).catch(() => false);
+    const asked = app.seen.everywhere.filter((q) => q === BOUND_QUERY).length - beforeBound;
+    const stoppedText = await page.$eval('#palette-results', (el) => el.textContent.trim());
+    check('a third flood wait stops the search instead of asking again',
+      stopped && asked === 3, `stopped: ${stopped}, asked ${asked} times: ${JSON.stringify(stoppedText.slice(0, 120))}`);
+    check('and it says it stopped rather than looking like an empty answer',
+      /wait three times, so the search stopped/.test(stoppedText) && !/Nothing matched/.test(stoppedText),
+      JSON.stringify(stoppedText.slice(0, 160)));
+    await sleep(2500);
+    const stillThree = app.seen.everywhere.filter((q) => q === BOUND_QUERY).length - beforeBound;
+    check('and nothing asks again after it has stopped', stillThree === 3, `asked ${stillThree} times after the stop`);
+
+    // 13. The countdown is a control, not a condition: it ticks where the reader
+    //     can see it, and it can be stopped. A wait nobody can see or end is a
+    //     wait the reader cannot tell from a hung search.
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.type('#palette-input', WAIT_QUERY);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /wait \d+s/.test(document.querySelector('#palette-results').textContent), { timeout: 6000 });
+    const ticked = await page.$eval('#palette-results', (el) => el.textContent);
+    await sleep(1400);
+    const tickedLater = await page.$eval('#palette-results', (el) => el.textContent);
+    const seconds = (text) => Number((text.match(/wait (\d+)s/) || [])[1]);
+    check('the wait counts down where the reader can see it',
+      seconds(ticked) > seconds(tickedLater) && seconds(tickedLater) > 0,
+      `${ticked} -> ${tickedLater}`);
+    check('and it offers a way to stop it',
+      await page.$('#everywhere-stop-wait') !== null, 'no stop control on the wait');
+    await page.click('#everywhere-stop-wait');
+    await sleep(200);
+    const stoppedByHand = await page.evaluate(() => ({
+      text: document.querySelector('#palette-results').textContent.trim(),
+      until: state.everywhereWaitUntil,
+      timer: !!state.everywhereWaitTimer,
+    }));
+    check('stopping it ends the wait and leaves the field ready to ask again',
+      /Press Enter/.test(stoppedByHand.text) && stoppedByHand.until === 0 && !stoppedByHand.timer,
+      JSON.stringify(stoppedByHand));
+
+    // 14. The same bound on the directory scope, which has its own request path:
+    //     a bound on one surface is not a bound on the other.
+    await page.click('#palette-scopes [data-scope="public"]');
+    await sleep(200);
+    await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    const beforePublic = app.seen.everywhere.filter((q) => q === PUBLIC_BOUND_QUERY).length;
+    await page.type('#palette-input', PUBLIC_BOUND_QUERY);
+    await page.keyboard.press('Enter');
+    const publicStopped = await page.waitForFunction(() => /so the search stopped/.test(document.querySelector('#palette-results').textContent),
+      { timeout: 20000 }).then(() => true).catch(() => false);
+    const publicAsked = app.seen.everywhere.filter((q) => q === PUBLIC_BOUND_QUERY).length - beforePublic;
+    const publicText = await page.$eval('#palette-results', (el) => el.textContent.trim());
+    check('the directory scope stops after three waits too, and says so',
+      publicStopped && publicAsked === 3 && /wait three times, so the search stopped/.test(publicText),
+      `stopped: ${publicStopped}, asked ${publicAsked} times: ${JSON.stringify(publicText.slice(0, 120))}`);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

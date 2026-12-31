@@ -12075,7 +12075,10 @@ async function copyText(text) {
 
 // saveText writes text to a file, the last route when the clipboard will not
 // take it. The person asked to have the words somewhere; a file is that.
-function saveText(text, name) {
+function saveText(text, name, stillCurrent = () => true) {
+  // The file is the last route, and the action can have retired while the
+  // clipboard was refusing: a retired copy must not leave a file on disk.
+  if (!stillCurrent()) return false;
   try {
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
@@ -12096,9 +12099,13 @@ function saveText(text, name) {
 // copyOrSave is where the routes meet: copy, and if the clipboard will not take
 // it, save it. It answers what happened so a caller says the true thing in one
 // short line instead of an apology.
-async function copyOrSave(text, name) {
+async function copyOrSave(text, name, stillCurrent = () => true) {
   if (await copyText(text)) return 'copied';
-  if (saveText(text, name)) return 'saved';
+  // The clipboard refused. Before a file is written, the action has to still be
+  // the one the person took: the fallback is a second dispatch, and a retired
+  // action must not make it.
+  if (!stillCurrent()) return 'stale';
+  if (saveText(text, name, stillCurrent)) return 'saved';
   return 'failed';
 }
 
@@ -23730,7 +23737,8 @@ async function surfaceMenuAction(action) {
         return;
       }
     }
-    const how = await copyOrSave(text, 'uno-copy.txt');
+    const how = await copyOrSave(text, 'uno-copy.txt',
+      () => intent === exportIntent && surfaceMenuCurrent(target));
     if (how === 'copied') toast(t('Copied'));
     else if (how === 'saved') toast(t('Saved to your downloads instead'));
     return;
@@ -23954,7 +23962,7 @@ async function exportWithPermission(message, action, row) {
       if (wrote === 'failed') {
         // Both clipboard routes were refused. The words still leave the app:
         // they go to a file, and the line says which of the two happened.
-        if (saveText(payload.plain || '', 'uno-copy.txt')) toast(t('Saved to your downloads instead'));
+        if (saveText(payload.plain || '', 'uno-copy.txt', stillCurrent)) toast(t('Saved to your downloads instead'));
       } else if (wrote !== 'stale') toast(t('Copied'));
     }
     return;
@@ -26024,7 +26032,8 @@ function bindApp() {
       const verdict = await selectionExportVerdict(peer, chosen);
       if (intent !== exportIntent || !current() || stamp() !== before) return;
       if (!verdict.ok) { toast(verdict.reason, true); return; }
-      const how = await copyOrSave(text, 'uno-copy.txt');
+      const how = await copyOrSave(text, 'uno-copy.txt',
+        () => intent === exportIntent && current() && stamp() === before);
       if (current()) {
         if (how === 'copied') toast(t('Copied'));
         else if (how === 'saved') toast(t('Saved to your downloads instead'));

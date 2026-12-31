@@ -340,6 +340,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       editToasts.includes('Not copied. The message changed while Uno was checking it.'),
       JSON.stringify(editToasts));
 
+    // 11. The clipboard refuses, and the action has retired by the time it does.
+    //     The file fallback is a second dispatch, so it must consult the same
+    //     ownership the copy does: a retired action leaves no file behind and
+    //     claims no save.
+    const guarded = await page.evaluate(async () => {
+      let asked = 0;
+      // Both clipboard routes have to refuse for the file route to be reached:
+      // the text field route answers true in this browser, so it is stubbed out
+      // for the length of the call and put back after it.
+      const realExec = document.execCommand.bind(document);
+      window.__refuseText = true;
+      document.execCommand = () => false;
+      const how = await copyOrSave('words nobody asked for any more', 'uno-copy.txt',
+        () => { asked += 1; return false; });
+      document.execCommand = realExec;
+      window.__refuseText = false;
+      return { how, asked };
+    });
+    check('a retired copy that the clipboard refused falls back to nothing',
+      guarded.how === 'stale' && guarded.asked >= 1, JSON.stringify(guarded));
+    const stillSaves = await page.evaluate(async () => {
+      const realExec = document.execCommand.bind(document);
+      window.__refuseText = true;
+      document.execCommand = () => false;
+      const how = await copyOrSave('words somebody still wants', 'uno-copy.txt', () => true);
+      document.execCommand = realExec;
+      window.__refuseText = false;
+      return how;
+    });
+    check('and a copy that is still current still falls back to a file',
+      stillSaves === 'saved', JSON.stringify(stillSaves));
+
     // 9. Equal-start nested spans are the case that produced crossed tags:
     //    <b><i>ab</b> cd</i> is not html. The longer span opens first and the
     //    inner one closes first, and the exact string is the assertion.

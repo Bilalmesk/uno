@@ -135,6 +135,20 @@ func (s *MediaStream) usePlay(play string) {
 	s.mu.Unlock()
 }
 
+// takePlay makes this stream the play a stop has to name, and answers whether
+// it was still live to take it. A stream that has been closed or retired cannot
+// become a play again: it would answer every read with nothing and no error, so
+// a caller that took it would have been told a video opened when it had not.
+func (s *MediaStream) takePlay(play string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.retired {
+		return false
+	}
+	s.play = play
+	return true
+}
+
 // Size is how big the file is, which is known before any of it has arrived.
 func (s *MediaStream) Size() int64 { return s.size }
 
@@ -731,9 +745,13 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 			testHookStreamReuse(live)
 		}
 		// A second play of the same media joins the fetch that is running and
-		// becomes the play a stop has to name.
-		live.usePlay(play)
-		return live, nil
+		// becomes the play a stop has to name. The lookup above is only a hint:
+		// the fetch it found can be retired before it is used, so the reuse
+		// re-checks it under the lock that retires, and a fetch that is gone
+		// falls through to a new one rather than being handed back retired.
+		if again := m.reuseStream(cacheID, play); again != nil {
+			return again, nil
+		}
 	}
 	dir := filepath.Join(m.dir, "media")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -833,6 +851,21 @@ func (m *Manager) OpenStream(peerKey string, msgID int, play string) (*MediaStre
 	}
 	go s.run()
 	return s, nil
+}
+
+// reuseStream answers the live fetch for one media and makes it the play a stop
+// names. The lookup, the liveness check and the play all happen under the lock
+// that retires a fetch, so a reopen cannot resume with a stream that was
+// retired between being found and being used - the window a check-then-act
+// leaves open, and the one a player that closed lands in.
+func (m *Manager) reuseStream(cacheID, play string) *MediaStream {
+	m.streamMu.Lock()
+	defer m.streamMu.Unlock()
+	s := m.streams[cacheID]
+	if s == nil || !s.takePlay(play) {
+		return nil
+	}
+	return s
 }
 
 // streamFor is the fetch already running for one media, if there is one.

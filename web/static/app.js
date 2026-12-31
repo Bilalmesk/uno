@@ -52,6 +52,13 @@ const state = {
   // ready carries no `self` and signedInAccount() answers '' for it: the
   // remembered id is the only thing that can tell a reconnect from a switch.
   supportOwner: '',
+  // Set when the reader stops the countdown or the bound is reached: from then
+  // until the deadline passes, no view of this field resumes by itself, not even
+  // one built by editing the query. It counts consecutive waits, and a wait the
+  // reader has already decided not to sit through should not be restarted by a
+  // keystroke.
+  everywhereNoResume: false,
+  everywhereStoppedBy: 'reader',
   worldRequest: 0,
   worldSnapshot: null,
   // The flood wait belongs to the account and the scope, not to the answer that
@@ -937,7 +944,10 @@ Object.assign(AR, {
   'Searching Telegram…': 'جارٍ البحث في تيليجرام…',
   'Telegram asks you to wait {s}s before searching again.': 'يطلب تيليجرام الانتظار {s} ثانية قبل البحث مرة أخرى.',
   'Stop waiting': 'إيقاف الانتظار',
-  'Telegram asked this account to wait three times, so the search stopped. Try again later.': 'طلب تيليجرام من هذا الحساب الانتظار ثلاث مرات، فأُوقف البحث. جرّب مرة أخرى لاحقًا.',
+  'Telegram asked this account to wait three times, so the search stopped.': 'طلب تيليجرام من هذا الحساب الانتظار ثلاث مرات، فأُوقف البحث.',
+  'Stopped. The search will not resume by itself.': 'أُوقف البحث. لن يستأنف من تلقاء نفسه.',
+  'Telegram asked for {s}s more; you can try again after that.': 'طلب تيليجرام الانتظار {s} ثانية إضافية؛ يمكنك المحاولة بعدها.',
+  'You can try again now.': 'يمكنك المحاولة الآن.',
   'Telegram is rate limiting this account. Try again shortly.': 'تيليجرام يحدّ من طلبات هذا الحساب. حاول بعد قليل.',
   'Could not search the public directory. Try again.': 'تعذّر البحث في الدليل العام. حاول مرة أخرى.',
   'Telegram did not answer the directory request. Try again in a moment.': 'لم يجب تيليجرام على طلب الدليل. حاول بعد قليل.',
@@ -17297,11 +17307,19 @@ async function runWorldSearch() {
   // request lengthens it, and the account that pays is the reader's. Read from
   // the scope, because the view in hand is the one this keystroke just built.
   if (state.worldWaitUntil > Date.now()) {
-    view.phase = 'waiting';
+    view.phase = view.phase === 'stopped' ? 'stopped' : 'waiting';
     view.wait = Math.ceil((state.worldWaitUntil - Date.now()) / 1000);
-    armWorldWait(state.worldWaitUntil);
+    if (view.phase === 'waiting') armWorldWait(state.worldWaitUntil);
     renderWorldResults();
     return;
+  }
+  if (view.phase === 'stopped') {
+    // The deadline has passed and the reader asked: the count starts again,
+    // because it counted consecutive waits and this one was waited out.
+    state.worldWaitUntil = 0;
+    view.floodWaits = 0;
+    view.phase = 'idle';
+    view.wait = 0;
   }
   const params = new URLSearchParams({ q: view.query.trim() });
   let data, failure;
@@ -17325,13 +17343,13 @@ async function runWorldSearch() {
   if (failure?.status === 429) {
     view.floodWaits = (view.floodWaits || 0) + 1;
     if (view.floodWaits >= WORLD_WAIT_RETRIES) {
-      // The bound is reached: nothing more is asked, and the surface says why
-      // rather than going quiet. The wait is cleared so no timer resumes it.
-      state.worldWaitUntil = 0;
+      // The bound is reached: the automatic resume ends here and the surface
+      // says why rather than going quiet. Telegram's wait still applies, so the
+      // deadline stays and the line says how long is left.
       if (state.worldWaitTimer) clearTimeout(state.worldWaitTimer);
       state.worldWaitTimer = null;
       view.phase = 'stopped';
-      view.wait = 0;
+      view.wait = Math.max(0, Math.ceil((state.worldWaitUntil - Date.now()) / 1000));
       renderWorldResults();
       return;
     }
@@ -17434,9 +17452,13 @@ function renderWorldResults() {
   }
   if (view.phase === 'stopped') {
     // Not silence, and not the same sentence as "nothing matched": the reader
-    // has to be able to tell that the search gave up from that it found nothing.
-    box.innerHTML = `<div class="hit-empty" role="status">${
-      esc(t('Telegram asked this account to wait three times, so the search stopped. Try again later.'))}</div>`;
+    // has to be able to tell that the search stopped from that it found nothing,
+    // and how long the account still has to wait before a retry is sent.
+    const why = t('Telegram asked this account to wait three times, so the search stopped.');
+    const left = view.wait > 0
+      ? t('Telegram asked for {s}s more; you can try again after that.').replace('{s}', String(view.wait))
+      : t('You can try again now.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(why + ' ' + left)}</div>`;
     return;
   }
   if (view.phase === 'failed') {
@@ -17722,10 +17744,16 @@ function everywhereSnapshotCurrent(view) {
 }
 
 function beginEverywhereSearch(query) {
+  // An edit inside a wait the reader has stopped, or one the bound stopped, does
+  // not start a fresh wait that would resume by itself: the field stays stopped
+  // and shows what is left, and the retry is the reader's.
+  const held = state.everywhereNoResume && Date.now() < state.everywhereWaitUntil;
   const view = {
     request: ++state.everywhereRequest, query: String(query || ''),
     account: signedInAccount(), scope: chatMenuScope(), session: state.remoteSearchSession,
-    phase: String(query || '').trim() ? 'idle' : 'idle',
+    phase: held ? 'stopped' : (String(query || '').trim() ? 'idle' : 'idle'),
+    stoppedBy: state.everywhereStoppedBy,
+    wait: held ? Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000)) : 0,
     hits: [], hidden: 0, truncated: false, wait: 0, error: '',
   };
   state.everywhereSnapshot = view;
@@ -17738,10 +17766,24 @@ async function runEverywhereSearch() {
   if (!everywhereSnapshotCurrent(view) || !view.query.trim() || view.phase === 'pending') return;
   // A wait has to stop the queries, not just describe them: every extra request
   // lengthens it, and the account that pays is the reader's.
-  // A query that has stopped is not asked again until the reader changes it:
-  // the stop is the whole point of the bound, and a keystroke that re-asked
-  // would make the bound decorative.
-  if (view.phase === 'stopped') return;
+  // A stopped query asks nothing until the deadline has passed: the stop is the
+  // automatic resume ending, not Telegram's wait. Once the deadline has passed
+  // the retry is the reader's - a stopped search never resumes by itself.
+  if (view.phase === 'stopped') {
+    if (Date.now() < state.everywhereWaitUntil) {
+      if (state.everywhereWaitTimer === null) armEverywhereWait();
+      view.wait = Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
+      renderEverywhereResults();
+      return;
+    }
+    // The deadline is behind us and the reader asked: the count starts again,
+    // because what it counted was consecutive waits, and this one was waited out.
+    state.everywhereWaitUntil = 0;
+    state.everywhereNoResume = false;
+    view.floodWaits = 0;
+    view.phase = 'idle';
+    view.wait = 0;
+  }
   if (state.everywhereWaitUntil && Date.now() < state.everywhereWaitUntil) {
     view.phase = 'waiting';
     view.wait = Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
@@ -17764,12 +17806,16 @@ async function runEverywhereSearch() {
   if (failure?.status === 429) {
     view.floodWaits = (view.floodWaits || 0) + 1;
     if (view.floodWaits >= WORLD_WAIT_RETRIES) {
-      // The bound, reached: nothing more is asked, the deadline is dropped so
-      // no countdown resumes it, and the surface says it stopped.
-      state.everywhereWaitUntil = 0;
+      // The bound, reached: the automatic resume stops here, and so does
+      // everything else - but Telegram's wait still applies, so the deadline
+      // stays and the surface says how long is left.
       clearEverywhereWait();
+      state.everywhereNoResume = true;
+      state.everywhereStoppedBy = 'bound';
       view.phase = 'stopped';
-      view.wait = 0;
+      view.stoppedBy = 'bound';
+      view.wait = Math.max(0, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
+      if (view.wait > 0) armEverywhereWait();
       renderEverywhereResults();
       return;
     }
@@ -17827,11 +17873,19 @@ function armEverywhereWait() {
   state.everywhereWaitTimer = setTimeout(() => {
     state.everywhereWaitTimer = null;
     const view = state.everywhereSnapshot;
-    if (!view || view.phase !== 'waiting') return;
+    if (!view || (view.phase !== 'waiting' && view.phase !== 'stopped')) return;
     if (state.everywhereWaitUntil > Date.now()) {
       view.wait = Math.max(1, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
       renderEverywhereResults();
       armEverywhereWait();
+      return;
+    }
+    // A stopped view reaches its deadline and stops there: the wait is over, and
+    // the retry is the reader's to make. Only a wait that was never stopped
+    // resumes by itself.
+    if (view.phase === 'stopped') {
+      view.wait = 0;
+      renderEverywhereResults();
       return;
     }
     state.everywhereWaitUntil = 0;
@@ -17847,14 +17901,19 @@ function armEverywhereWait() {
 }
 
 function stopEverywhereWait() {
-  // Stopping is the reader's decision, and it is not a failure: the field goes
-  // back to what it says before a search, and Enter asks again.
-  state.everywhereWaitUntil = 0;
+  // Stop cancels the automatic resume, not Telegram's wait. The deadline the
+  // server gave the account stays where it is, the field keeps showing how long
+  // is left, and nothing is asked until it has passed - asking inside it only
+  // lengthens the wait the account has already been charged for.
   clearEverywhereWait();
+  state.everywhereNoResume = true;
+  state.everywhereStoppedBy = 'reader';
   const view = state.everywhereSnapshot;
-  if (view && view.phase === 'waiting') {
-    view.phase = 'idle';
-    view.wait = 0;
+  if (view) {
+    view.phase = 'stopped';
+    view.stoppedBy = 'reader';
+    view.wait = Math.max(0, Math.ceil((state.everywhereWaitUntil - Date.now()) / 1000));
+    if (view.wait > 0) armEverywhereWait();
   }
   renderEverywhereResults();
 }
@@ -17895,9 +17954,15 @@ function renderEverywhereResults() {
   }
   if (view.phase === 'stopped') {
     // Not silence, and not "nothing matched": the reader has to be able to tell
-    // that the search gave up from that it found nothing.
-    box.innerHTML = `<div class="hit-empty" role="status">${
-      esc(t('Telegram asked this account to wait three times, so the search stopped. Try again later.'))}</div>`;
+    // that the search stopped from that it found nothing, and how long the
+    // account still has to wait before a retry will be sent.
+    const why = view.stoppedBy === 'bound'
+      ? t('Telegram asked this account to wait three times, so the search stopped.')
+      : t('Stopped. The search will not resume by itself.');
+    const left = view.wait > 0
+      ? t('Telegram asked for {s}s more; you can try again after that.').replace('{s}', String(view.wait))
+      : t('You can try again now.');
+    box.innerHTML = `<div class="hit-empty" role="status">${esc(why + ' ' + left)}</div>`;
     return;
   }
   if (view.phase === 'failed') {
@@ -19965,8 +20030,16 @@ function handleEvent(name, payload) {
       // previous status happened to say - which for a reconnect is ''.
       const reportedOwner = payload.self && payload.self.id != null ? String(payload.self.id) : '';
       const rememberedOwner = state.supportOwner || '';
-      const ownerChanged = !!reportedOwner && !!rememberedOwner && reportedOwner !== rememberedOwner;
+      // Three answers, not two. A payload that is ready and carries no owner is a
+      // LOGOUT: the account is gone, so the session and the wait it earned go
+      // with it. A payload that is not ready and carries no owner is a
+      // RECONNECT: the account is late, not gone, and its wait is still its own.
+      // A payload that carries an owner different from the remembered one is a
+      // SWITCH. Only the reconnect keeps the deadline.
+      const loggedOut = payload.state === 'ready' && !reportedOwner && !!rememberedOwner;
+      const ownerChanged = (!!reportedOwner && !!rememberedOwner && reportedOwner !== rememberedOwner) || loggedOut;
       if (reportedOwner) state.supportOwner = reportedOwner;
+      else if (loggedOut) state.supportOwner = '';
       const connectionReset = payload.state !== 'ready';
       if (ownerChanged || connectionReset) {
         retireActionConfirm();

@@ -416,16 +416,19 @@ const snapshot = (page) => page.evaluate(() => ({
       `${ticked} -> ${tickedLater}`);
     check('and it offers a way to stop it',
       await page.$('#everywhere-stop-wait') !== null, 'no stop control on the wait');
-    await page.click('#everywhere-stop-wait');
-    await sleep(200);
+    await page.evaluate(() => document.getElementById('everywhere-stop-wait').click());
+    await sleep(250);
     const stoppedByHand = await page.evaluate(() => ({
       text: document.querySelector('#palette-results').textContent.trim(),
       until: state.everywhereWaitUntil,
-      timer: !!state.everywhereWaitTimer,
     }));
-    check('stopping it ends the wait and leaves the field ready to ask again',
-      /Press Enter/.test(stoppedByHand.text) && stoppedByHand.until === 0 && !stoppedByHand.timer,
-      JSON.stringify(stoppedByHand));
+    // Stop cancels the automatic resume, not Telegram's wait: the deadline the
+    // server gave the account stays where it is and the field says how long is
+    // left, because a request inside it only lengthens the wait.
+    check('stopping the countdown keeps the wait and says how long is left',
+      stoppedByHand.until > Date.now() && /Stopped\. The search will not resume by itself\./.test(stoppedByHand.text) &&
+      /asked for \d+s more/.test(stoppedByHand.text),
+      JSON.stringify(stoppedByHand.text.slice(0, 140)));
 
     // 14. The same bound on the directory scope, which has its own request path:
     //     a bound on one surface is not a bound on the other.
@@ -487,9 +490,10 @@ const snapshot = (page) => page.evaluate(() => ({
       earnedAgain.everywhere > 0 && whileDown.everywhere === earnedAgain.everywhere && afterReady.everywhere === earnedAgain.everywhere,
       `earned ${earnedAgain.everywhere}; down ${whileDown.everywhere}; ready again ${afterReady.everywhere}`);
 
-    // 16. Stopping the wait and then pressing Enter asks now, rather than
-    //     leaving a field that looks ready and answers nothing.
-    await page.evaluate(() => { state.everywhereWaitUntil = Date.now() + 30000; state.worldWaitUntil = 0; });
+    // 16. Stop then Enter before the deadline asks nothing, and after it the
+    //     retry is the reader's: the stop ends the automatic resume, not the
+    //     wait Telegram set on the account.
+    await page.evaluate(() => { state.everywhereNoResume = false; state.everywhereWaitUntil = Date.now() + 30000; state.worldWaitUntil = 0; });
     if (await page.evaluate(() => document.querySelector('#overlay').hidden)) {
       await page.keyboard.down('Control');
       await page.keyboard.press('k');
@@ -503,35 +507,112 @@ const snapshot = (page) => page.evaluate(() => ({
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#everywhere-stop-wait') !== null, { timeout: 6000 });
     const beforeStopEnter = app.seen.everywhere.filter((q) => q === 'after the stop').length;
-    // Clicked in the page: the countdown re-renders the box every second, so a
-    // node handle taken before the click can be detached by the time it lands.
     await page.evaluate(() => document.getElementById('everywhere-stop-wait').click());
     await sleep(150);
     await page.keyboard.press('Enter');
-    // Bounded and reported rather than a hang: a harness that reds by timing out
-    // tells the next person nothing about what broke.
-    let afterStopEnter = beforeStopEnter;
-    for (let i = 0; i < 20 && afterStopEnter <= beforeStopEnter; i++) {
+    await sleep(800);
+    const afterStopEnter = app.seen.everywhere.filter((q) => q === 'after the stop').length;
+    const waitStillShown = await page.$eval('#palette-results', (el) => el.textContent.trim());
+    check('Stop then Enter before the deadline asks nothing and keeps the wait shown',
+      afterStopEnter === beforeStopEnter && /asked for \d+s more/.test(waitStillShown),
+      `${beforeStopEnter} -> ${afterStopEnter} requests, ${JSON.stringify(waitStillShown.slice(0, 120))}`);
+    // The deadline passes, and now the retry the reader asks for goes out.
+    await page.evaluate(() => { state.everywhereWaitUntil = Date.now() + 250; });
+    await sleep(500);
+    await page.keyboard.press('Enter');
+    let afterDeadline = afterStopEnter;
+    for (let i = 0; i < 20 && afterDeadline === afterStopEnter; i++) {
       await sleep(150);
-      afterStopEnter = app.seen.everywhere.filter((q) => q === 'after the stop').length;
+      afterDeadline = app.seen.everywhere.filter((q) => q === 'after the stop').length;
     }
-    check('Stop then Enter before the deadline asks now',
-      afterStopEnter === beforeStopEnter + 1,
-      `${beforeStopEnter} -> ${afterStopEnter} requests`);
+    check('and after the deadline the retry the reader asks for goes out',
+      afterDeadline === afterStopEnter + 1, `${afterStopEnter} -> ${afterDeadline} requests`);
 
-    // 17. A stopped query asks again once the reader edits it: the bound is on
-    //     that query, not on the field.
+    // 17. A stopped query is not asked again by an edit inside the deadline, and
+    //     is asked once the deadline has passed.
     await page.$eval('#palette-input', (el) => { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.type('#palette-input', BOUND_QUERY);
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => /so the search stopped/.test(document.querySelector('#palette-results').textContent), { timeout: 20000 });
     const beforeEdit = app.seen.everywhere.filter((q) => q === BOUND_QUERY).length;
+    await page.evaluate(() => { state.everywhereWaitUntil = Date.now() + 30000; });
     await page.type('#palette-input', ' again');
     await page.keyboard.press('Enter');
     await sleep(800);
-    const editedAsked = app.seen.everywhere.filter((q) => q === BOUND_QUERY + ' again').length;
-    check('after the stop, editing the query asks the new one straight away',
-      editedAsked >= 1, `${beforeEdit} for the stopped query, ${editedAsked} for the edited one`);
+    const editedInside = app.seen.everywhere.filter((q) => q === BOUND_QUERY + ' again').length;
+    const editedShown = await page.$eval('#palette-results', (el) => el.textContent.trim());
+    check('editing a stopped query inside the deadline asks nothing',
+      editedInside === 0 && /asked for \d+s more/.test(editedShown),
+      `${beforeEdit} for the stopped query, ${editedInside} for the edit: ${JSON.stringify(editedShown.slice(0, 120))}`);
+    await page.evaluate(() => { state.everywhereWaitUntil = Date.now() + 250; });
+    await sleep(500);
+    await page.keyboard.press('Enter');
+    let editedAfter = editedInside;
+    for (let i = 0; i < 20 && editedAfter === editedInside; i++) {
+      await sleep(150);
+      editedAfter = app.seen.everywhere.filter((q) => q === BOUND_QUERY + ' again').length;
+    }
+    check('and past the deadline the edited query is asked', editedAfter >= 1,
+      `${editedInside} -> ${editedAfter} requests for the edited query`);
+
+    // 18. The account-switch path, which is a different branch from the
+    //     retirement: a reconnect is not a switch, so what a switch resets stays
+    //     put - and a real switch still resets it.
+    const genBefore = await page.evaluate(() => dialogOwnerGeneration);
+    await page.evaluate((id) => {
+      const down = JSON.parse(JSON.stringify(state.status));
+      down.state = 'connecting';
+      delete down.self;
+      handleEvent('state', down);
+      const back = JSON.parse(JSON.stringify(state.status));
+      back.state = 'ready';
+      back.self = Object.assign({}, back.self || {}, { id });
+      handleEvent('state', back);
+    }, earnedAgain.id);
+    await sleep(250);
+    const genAfterReconnect = await page.evaluate(() => dialogOwnerGeneration);
+    check('a reconnect does not run the account-switch path',
+      genAfterReconnect === genBefore,
+      `generation ${genBefore} -> ${genAfterReconnect} across a reconnect`);
+    await page.evaluate(() => {
+      const other = JSON.parse(JSON.stringify(state.status));
+      other.state = 'ready';
+      other.self = Object.assign({}, other.self || {}, { id: 909090 });
+      handleEvent('state', other);
+    });
+    await sleep(250);
+    const genAfterSwitch = await page.evaluate(() => dialogOwnerGeneration);
+    check('and a different account still does', genAfterSwitch > genAfterReconnect,
+      `generation ${genAfterReconnect} -> ${genAfterSwitch} across a switch`);
+
+    // 19. A logout is not a reconnect. A ready payload with no owner means the
+    //     account is gone, so the session and the wait it earned go with it -
+    //     the opposite of the temporary reconnect, which keeps them.
+    await page.evaluate(() => {
+      const back = JSON.parse(JSON.stringify(state.status));
+      back.state = 'ready';
+      back.self = Object.assign({}, back.self || {}, { id: 424242 });
+      handleEvent('state', back);
+    });
+    await sleep(150);
+    const beforeLogout = await page.evaluate(() => {
+      state.remoteSearchSession = 21;
+      state.worldWaitUntil = Date.now() + 30000;
+      state.everywhereWaitUntil = Date.now() + 30000;
+      return { until: state.worldWaitUntil, session: state.remoteSearchSession };
+    });
+    await page.evaluate(() => {
+      const out = JSON.parse(JSON.stringify(state.status));
+      out.state = 'ready';
+      delete out.self;
+      handleEvent('state', out);
+    });
+    await sleep(250);
+    const afterLogout = await page.evaluate(() => ({ until: state.worldWaitUntil, everywhere: state.everywhereWaitUntil, session: state.remoteSearchSession }));
+    check('a logout retires the session and the wait it earned',
+      beforeLogout.until > 0 && afterLogout.until === 0 && afterLogout.everywhere === 0 &&
+      afterLogout.session > beforeLogout.session,
+      `earned ${beforeLogout.until} session ${beforeLogout.session}; after the logout ${afterLogout.until} / ${afterLogout.everywhere} session ${afterLogout.session}`);
 
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();

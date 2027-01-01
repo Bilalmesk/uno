@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -41,31 +42,44 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	awaitStarted := func(want string) {
+	// The admitted requests run concurrently, so which one reaches the handler
+	// first says nothing: what matters is that each of them did, exactly once.
+	awaitArrivals := func(want ...string) {
 		t.Helper()
-		select {
-		case got := <-started:
-			if got != want {
-				t.Fatalf("handler saw %q, want %q", got, want)
+		seen := map[string]int{}
+		deadline := time.After(3 * time.Second)
+		for len(seen) < len(want) {
+			select {
+			case got := <-started:
+				seen[got]++
+			case <-deadline:
+				t.Fatalf("handler saw %v, want each of %v", seen, want)
 			}
-		case <-time.After(3 * time.Second):
-			t.Fatalf("no request reached the handler for %q", want)
+		}
+		for _, w := range want {
+			if seen[w] != 1 {
+				t.Fatalf("handler saw %q %d times, want once: %v", w, seen[w], seen)
+			}
+		}
+		for got := range seen {
+			if !slices.Contains(want, got) {
+				t.Fatalf("handler saw an unexpected request %q", got)
+			}
 		}
 	}
 
 	// Eight avatars fill the ordinary pool.
+	avatars := make([]string, 0, 8)
 	for i := 1; i <= 8; i++ {
 		send(i, fmt.Sprintf("/api/avatar-b64?peer=user:%d", i))
+		avatars = append(avatars, fmt.Sprintf("avatar peer=user:%d", i))
 	}
-	for i := 1; i <= 8; i++ {
-		awaitStarted(fmt.Sprintf("avatar peer=user:%d", i))
-	}
+	awaitArrivals(avatars...)
 
 	// Two visible thumbnails take the overflow slots.
 	send(10, "/api/media-b64?peer=channel:10&id=600&thumb=1")
 	send(11, "/api/media-b64?peer=channel:10&id=601&thumb=1")
-	awaitStarted("media peer=channel:10&id=600&thumb=1")
-	awaitStarted("media peer=channel:10&id=601&thumb=1")
+	awaitArrivals("media peer=channel:10&id=600&thumb=1", "media peer=channel:10&id=601&thumb=1")
 
 	// Every slot is now taken. None of these is a visible thumbnail.
 	refused := []struct {

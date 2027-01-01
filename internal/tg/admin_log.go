@@ -62,7 +62,7 @@ func adminLogAnswer(err error, current func() bool) error {
 // fetch's classification with stale identity on top of it. It is a function so
 // the composition can be tested from a raw error through the fetch to the
 // answer, rather than each half on its own.
-func adminLogCompose(page AdminPage, err error, current func() bool) (AdminPage, func() bool, error) {
+func adminLogCompose(page AdminPage, err error, current func() bool, peer string) (AdminPage, func() bool, error) {
 	if current == nil || !current() {
 		return AdminPage{}, nil, ErrAdminLog
 	}
@@ -73,6 +73,7 @@ func adminLogCompose(page AdminPage, err error, current func() bool) (AdminPage,
 		// answer for whoever is current now.
 		return AdminPage{}, current, adminLogAnswer(err, current)
 	}
+	page.Peer = peer
 	return page, current, nil
 }
 
@@ -144,12 +145,9 @@ func (m *Manager) AdminLog(ctx context.Context, account, key, filter string, bef
 	// proves nothing. Stale identity outranks the error: a failure from a
 	// session that is no longer the one asked about cannot be a retry for this
 	// account.
-	page, current, err := adminLogCompose(page, err, session.current)
-	if err != nil {
-		return AdminPage{}, nil, err
-	}
-	page.Peer = key
-	return page, current, nil
+	// The whole of the manager's answer is the composition, so there is no second
+	// place here that could drop the session on the way back to the route.
+	return adminLogCompose(page, err, session.current, key)
 }
 
 func fetchAdminLog(ctx context.Context, api adminLogRPC, channel tg.InputChannelClass, filter string, before int64) (AdminPage, error) {

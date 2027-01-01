@@ -159,7 +159,10 @@ func TestAdminLogStaleIdentityOutranksError(t *testing.T) {
 }
 
 // The composition Dot named: the fetch classifies its own failure, and the
-// manager must not classify it a second time. A sentinel read as an unknown
+// manager must not classify it a second time. This is the manager's whole return
+// path - `Manager.AdminLog` ends by returning exactly what `adminLogCompose`
+// gives back - so a session that is dropped between the compose and the route is
+// a failure here rather than only in a wiring nobody tests. A sentinel read as an unknown
 // error turned a denial into "proves nothing", so the route answered 502 for a
 // 406 refusal.
 func TestAdminLogCompositionKeepsItsAnswer(t *testing.T) {
@@ -185,7 +188,7 @@ func TestAdminLogCompositionKeepsItsAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeAdminLog{err: tc.err}
 			page, err := fetchAdminLog(t.Context(), f, channel, "all", 0)
-			_, _, got := adminLogCompose(page, err, tc.current)
+			_, _, got := adminLogCompose(page, err, tc.current, "channel:72")
 			if !errors.Is(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
@@ -195,12 +198,12 @@ func TestAdminLogCompositionKeepsItsAnswer(t *testing.T) {
 	// once more before writing the status; a stale session returns neither.
 	f := &fakeAdminLog{err: tgerr.New(420, "FLOOD_WAIT")}
 	page, err := fetchAdminLog(t.Context(), f, channel, "all", 0)
-	_, session, err := adminLogCompose(page, err, current)
+	_, session, err := adminLogCompose(page, err, current, "channel:72")
 	if !errors.Is(err, ErrAdminLogRetryable) || session == nil || !session() {
 		t.Fatalf("a failure lost its session: %v, has session: %v", err, session != nil)
 	}
 	page, err = fetchAdminLog(t.Context(), f, channel, "all", 0)
-	_, session, err = adminLogCompose(page, err, held)
+	_, session, err = adminLogCompose(page, err, held, "channel:72")
 	if !errors.Is(err, ErrAdminLog) || session != nil {
 		t.Fatalf("a stale failure kept a session: %v, has session: %v", err, session != nil)
 	}
@@ -211,8 +214,8 @@ func TestAdminLogCompositionKeepsItsAnswer(t *testing.T) {
 		{ID: 9, Date: 10, Action: &tg.ChannelAdminLogEventActionChangeTitle{NewValue: "x"}},
 	}}}
 	page, err = fetchAdminLog(t.Context(), f, channel, "all", 0)
-	composed, good, err := adminLogCompose(page, err, current)
-	if err != nil || len(composed.Events) != 1 || good == nil || !good() {
-		t.Fatalf("a good page failed to compose: %v", err)
+	composed, good, err := adminLogCompose(page, err, current, "channel:72")
+	if err != nil || len(composed.Events) != 1 || good == nil || !good() || composed.Peer != "channel:72" {
+		t.Fatalf("a good page failed to compose: %v, peer %q", err, composed.Peer)
 	}
 }

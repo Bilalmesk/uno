@@ -1154,6 +1154,15 @@ Object.assign(AR, {
   'Could not confirm the change. Refresh before trying again.': 'تعذّر تأكيد التغيير. حدّث القائمة قبل المحاولة مجددًا.',
   'Ban applied.': 'تم الحظر.',
   'Ban lifted.': 'تم رفع الحظر.',
+  'Choose a ban duration.': 'اختر مدة الحظر.',
+  'Telegram accepted the unban.': 'قبل تيليجرام رفع الحظر.',
+  'Telegram accepted the ban. Requested end: {when}.': 'قبل تيليجرام الحظر. النهاية المطلوبة: {when}.',
+  'Telegram accepted a permanent ban.': 'قبل تيليجرام حظرًا دائمًا.',
+  'Permanent': 'دائم',
+  'Holds rights you cannot grant.': 'لديه صلاحيات لا تستطيع منحها.',
+  'You cannot edit this administrator.': 'لا تستطيع تعديل هذا المشرف.',
+  'This member cannot be given administrator rights.': 'لا يمكن منح هذا العضو صلاحيات المشرف.',
+  'This administrator holds rights you cannot grant.': 'لدى هذا المشرف صلاحيات لا تستطيع منحها.',
   'Search this page': 'البحث في هذه الصفحة',
   'No matching members.': 'لا يوجد أعضاء مطابقون.',
   'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
@@ -7048,6 +7057,24 @@ function bindMemberBans() {
   });
 }
 
+// The durations the core accepts. Anything else, including an empty value -
+// which Number('') reads as 0, a ban with no end - is refused here rather than
+// sent as the most destructive reading of a missing answer.
+const banDurations = [0, 1, 24, 168, 720];
+
+function banDuration(value) {
+  if (typeof value !== 'string' || !/^\d{1,4}$/.test(value)) return null;
+  const hours = Number(value);
+  return banDurations.includes(hours) ? hours : null;
+}
+
+// Telegram's end date is seconds, and 0 means the ban has no end.
+function banExpiry(until) {
+  if (!Number.isInteger(until) || until < 0) return '';
+  if (until === 0) return t('Permanent');
+  return new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(until * 1000));
+}
+
 function filterBanRows(view) {
   if (!currentBanView(view) || !view.loaded || view.choice || view.sending) return;
   const list = $('#ban-rows');
@@ -7087,6 +7114,7 @@ async function loadBanMembers() {
     const rows = data.members.map(row => {
       if (!/^user:[1-9]\d*$/.test(row?.key) || row.key === 'user:' + account ||
           typeof row.name !== 'string' || typeof row.revision !== 'string' || !row.revision) throw new Error();
+      if (row.until !== undefined && (!Number.isInteger(row.until) || row.until < 0)) throw new Error();
       const item = document.createElement('li');
       const name = document.createElement('bdi');
       name.textContent = [row.name, row.username && '@' + row.username, row.key.slice(5)].filter(Boolean).join(' · ');
@@ -7108,7 +7136,16 @@ async function loadBanMembers() {
         $('#ban-choice').hidden = false;
         $('#ban-cancel').focus();
       });
-      item.append(name, button);
+      item.append(name);
+      // A thirty-day ban and a ban with no end were drawn the same; the end is
+      // already on the wire, so the row says it.
+      if (unban) {
+        const when = document.createElement('span');
+        when.className = 'member-when';
+        when.textContent = banExpiry(row.until ?? 0);
+        item.append(when);
+      }
+      item.append(button);
       return item;
     });
     list.replaceChildren(...rows);
@@ -7125,14 +7162,24 @@ async function submitMemberBan(view) {
   const { row } = view.choice;
   const { account, peer } = view.parent.target;
   const action = view.mode === 'banned' ? 'unban' : 'ban';
-  const hours = action === 'unban' ? 0 : Number($('#ban-hours').value);
+  const status = $('#ban-status');
+  // Number('') is 0 and the core reads 0 as a ban with no end, so a missing
+  // duration used to arrive as the most destructive reading of an empty value.
+  // It is refused here, before anything is sent.
+  let hours = 0;
+  if (action === 'ban') {
+    hours = banDuration($('#ban-hours').value);
+    if (hours === null) {
+      status.textContent = t('Choose a ban duration.');
+      return;
+    }
+  }
   view.sending = true;
   view.loaded = false;
   view.choice = null;
   $('#ban-choice').hidden = true;
   $('#ban-rows').replaceChildren();
   $('#ban-close').focus();
-  const status = $('#ban-status');
   setWaiting(status, t('Applying decision…'));
   try {
     const data = await withTimeout(api('/api/member-bans', {
@@ -7140,8 +7187,15 @@ async function submitMemberBan(view) {
       body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
     }), 20500);
     if (!currentBanView(view)) return;
-    if (data?.peer !== peer || data.user !== row.key || data.action !== action) throw new Error();
-    status.textContent = action === 'ban' ? t('Ban applied.') : t('Ban lifted.');
+    if (data?.peer !== peer || data.user !== row.key || data.action !== action ||
+        !Number.isInteger(data.until) || data.until < 0) throw new Error();
+    // Telegram answers an edit with an update, not with the resulting
+    // participant, so the line says what was accepted and carries the end that
+    // was accepted with it.
+    status.textContent = action === 'unban' ? t('Telegram accepted the unban.')
+      : data.until > 0
+        ? t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => banExpiry(data.until))
+        : t('Telegram accepted a permanent ban.');
   } catch {
     if (currentBanView(view)) status.textContent = t('Could not confirm the change. Refresh before trying again.');
   } finally {
@@ -7207,13 +7261,13 @@ function membersCurrent(view) {
 function openMembers(target) {
   if (!chatHeaderMenuCurrent(target) || membersView) return;
   membersView = { target, request: null };
-  $('#admin-log-controls').hidden = !target.peer.startsWith('channel:');
+  $('#admin-log-controls').hidden = true;
   $('#admin-log-toggle').setAttribute('aria-pressed', 'false');
   $('#admin-log-filter').value = 'all';
   $('#admin-log-filter').hidden = true;
   $('#admin-log-older').hidden = true;
   $('#members-peer').textContent = target.title;
-  $('#manage-bans').hidden = !target.peer.startsWith('channel:');
+  $('#manage-bans').hidden = true;
   $('#members').showModal();
   void refreshMembers(membersView);
 }
@@ -7232,6 +7286,10 @@ function closeMembers() {
 }
 
 let adminEditor = null;
+
+// The server's one refusal that is about the member and not about this
+// account's rights.
+const ADMIN_BEYOND_CEILING = 'This administrator holds rights you cannot grant.';
 
 function currentAdminEditor(view) {
   return Boolean(view && view === adminEditor && membersCurrent(view.parent) && $('#admin-edit').open);
@@ -7305,8 +7363,11 @@ async function openAdminEditor(parent, member) {
     $('#admin-dismiss').hidden = !data.existing;
     $('#admin-fields').hidden = false;
     status.textContent = '';
-  } catch {
-    if (currentAdminEditor(view)) status.textContent = t('Cannot edit this member. Refresh and check your rights.');
+  } catch (err) {
+    if (!currentAdminEditor(view)) return;
+    status.textContent = err?.message === ADMIN_BEYOND_CEILING
+      ? t('This administrator holds rights you cannot grant.')
+      : t('Cannot edit this member. Refresh and check your rights.');
   }
 }
 
@@ -7531,14 +7592,26 @@ async function refreshMembers(view, before = '') {
         !Number.isInteger(data.total) || data.total < 0 || data.members.length > 200) throw new Error();
     for (const member of data.members) {
       if (typeof member?.key !== 'string' || typeof member.name !== 'string' ||
-          !['user', 'bot', 'deleted'].includes(member.kind)) throw new Error();
+          !['user', 'bot', 'deleted'].includes(member.kind) ||
+          (member.editable !== undefined && typeof member.editable !== 'boolean') ||
+          (member.edit_blocked !== undefined && !['rights', 'managed', 'ineligible'].includes(member.edit_blocked))) throw new Error();
     }
     if (!data.members.length) {
       status.textContent = t('Nobody is listed here.');
       return;
     }
-    const canEdit = view.target.peer.startsWith('channel:') && data.members.some(m =>
-      m.self && (m.owner || (m.admin && Array.isArray(m.rights) && m.rights.includes('add_admins'))));
+    // What this account may do here comes from its own participant row, not
+    // from whether it happens to be on this page of the roster: the owner of a
+    // large channel can be outside the first 200 recent members, and a page
+    // that does not name the caller says nothing about the caller.
+    const viewer = data.viewer && typeof data.viewer === 'object' ? data.viewer : null;
+    if (viewer && ((viewer.rights !== undefined && !Array.isArray(viewer.rights)) ||
+        (viewer.ceiling !== undefined && !Array.isArray(viewer.ceiling)))) throw new Error();
+    const viewerRights = Array.isArray(viewer?.rights) ? viewer.rights : [];
+    // An entry whose only possible outcome is a refusal is worse than an entry
+    // that is not there, so neither is drawn without the right to use it.
+    $('#manage-bans').hidden = !(viewer && (viewer.owner === true || viewerRights.includes('ban_users')));
+    $('#admin-log-controls').hidden = !(viewer && (viewer.owner === true || viewer.admin === true));
     const rows = data.members.map((member) => {
       const row = document.createElement('li');
       row.className = 'member-row';
@@ -7562,13 +7635,28 @@ async function refreshMembers(view, before = '') {
       if (member.kind === 'bot') row.append(membersBadge(t('Bot')));
       if (member.kind === 'deleted') row.append(membersBadge(t('Deleted account')));
       appendAdminDetails(row, member);
-      if (canEdit && !member.owner && !member.self && member.kind === 'user') {
+      if (member.editable === true) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'edit-admin';
         button.textContent = member.admin ? t('Edit administrator') : t('Promote to admin');
         button.setAttribute('aria-label', button.textContent + ' · ' + member.name);
         button.addEventListener('click', () => void openAdminEditor(view, member));
+        row.append(button);
+      } else if (member.edit_blocked) {
+        // A member this account may not touch keeps the entry, disabled, and
+        // names which of the two reasons it is rather than offering a click
+        // that can only end in a refusal.
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'edit-admin';
+        button.disabled = true;
+        button.textContent = member.admin ? t('Edit administrator') : t('Promote to admin');
+        const reason = member.edit_blocked === 'rights' ? t('Holds rights you cannot grant.')
+          : member.edit_blocked === 'ineligible' ? t('This member cannot be given administrator rights.')
+            : t('You cannot edit this administrator.');
+        button.title = reason;
+        button.setAttribute('aria-label', button.textContent + ' · ' + member.name + ' · ' + reason);
         row.append(button);
       }
       return row;

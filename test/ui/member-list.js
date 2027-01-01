@@ -19,17 +19,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NOW = Math.floor(Date.UTC(2026, 11, 19, 11, 0) / 1000);
 const CHANNEL = { key: 'channel:3', kind: 'channel', id: 3, access_hash: 77, title: 'Build Room', username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 };
 const PERSON = { key: 'user:1', kind: 'user', id: 1, access_hash: 5, title: 'Hamza Amrani', username: 'hamza_a', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 };
+const VIEWER = {
+  owner: true, admin: true,
+  rights: ['ban_users', 'add_admins', 'manage_call'],
+  ceiling: ['ban_users', 'add_admins', 'invite_users', 'change_info', 'manage_call'],
+};
 const ROSTER = {
   peer: 'channel:3',
   total: 4,
   live: true,
+  viewer: VIEWER,
   members: [
     { key: 'user:5012345678', kind: 'user', name: 'Bilal Meskine', username: 'Bilalmesk', self: true, admin: true, owner: true },
-    { key: 'user:1', kind: 'user', name: 'Hamza Amrani', username: 'hamza_a', admin: true,
+    { key: 'user:1', kind: 'user', name: 'Hamza Amrani', username: 'hamza_a', admin: true, editable: true,
       rank: '<b>Moderator</b>', promoted_by: 'Team Lead', rights: ['ban_users', 'manage_call', 'unknown_flag'] },
-    { key: 'user:2', kind: 'user', name: 'Sara Bennani' },
+    { key: 'user:2', kind: 'user', name: 'Sara Bennani', editable: true },
     { key: 'user:9', kind: 'bot', name: 'Uno Bot', username: 'unobot' },
   ],
+};
+// The three shapes this review found: an account with no rights here, an owner
+// who is not on the page of the roster, and an administrator holding a right
+// the caller may not grant.
+const PAYLOADS = {
+  member: { ...ROSTER, viewer: {}, members: ROSTER.members.map(({ editable, ...m }) => m) },
+  absent: { ...ROSTER, members: ROSTER.members.filter((m) => !m.self) },
+  blocked: { ...ROSTER, members: ROSTER.members.map((m) => m.key === 'user:1' ? { ...m, editable: undefined, edit_blocked: 'rights' }
+    : m.key === 'user:2' ? { ...m, editable: undefined, edit_blocked: 'ineligible' } : m) },
 };
 const state = { mode: 'ok', held: null };
 const decisions = [];
@@ -73,7 +88,7 @@ function serve() {
       const peer = url.searchParams.get('peer');
       if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
       if (peer !== ROSTER.peer) return json(res, { error: 'The member list is unavailable.' }, 404);
-      const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : ROSTER;
+      const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : (PAYLOADS[state.mode] || ROSTER);
       // 'slow' holds the answer so a case can change the chat while it is out.
       if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
       return json(res, payload);
@@ -109,7 +124,8 @@ function serve() {
           const data = JSON.parse(raw);
           decisions.push(data);
           if (state.mode === 'deny-ban') return json(res, {}, 403);
-          json(res, { peer: data.peer, user: data.user, action: data.action });
+          const until = data.action === 'unban' ? 0 : (data.hours > 0 ? NOW + data.hours * 3600 : 0);
+          json(res, { peer: data.peer, user: data.user, action: data.action, until });
         });
         return;
       }
@@ -117,7 +133,8 @@ function serve() {
       if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
           state.mode === 'no-ban-rights') return json(res, {}, 403);
       return json(res, { peer: CHANNEL.key, mode, members: [
-        { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode },
+        { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode,
+          ...(mode === 'banned' ? { until: NOW + 720 * 3600 } : {}) },
       ] });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
@@ -269,12 +286,39 @@ function serve() {
       await page.select('#ban-hours', '168');
       await page.click('#ban-confirm');
       await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      const accepted = await page.$eval('#ban-status', el => el.textContent);
+      const acceptedWords = await page.evaluate((until) => {
+        const when = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(until * 1000));
+        return t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => when);
+      }, NOW + 168 * 3600);
       check(`one scoped timed ban (${lang})`, decisions.length === 1 && decisions[0].account_id === '5012345678' &&
         decisions[0].peer === CHANNEL.key && decisions[0].user === 'user:2' && decisions[0].revision === 'test-recent' &&
-        decisions[0].action === 'ban' && decisions[0].hours === 168 &&
-        await page.$eval('#ban-status', el => el.textContent) === (lang === 'ar' ? 'تم الحظر.' : 'Ban applied.'));
+        decisions[0].action === 'ban' && decisions[0].hours === 168, JSON.stringify(decisions[0]));
+      check(`the line says what was accepted and the end that was requested (${lang})`, accepted === acceptedWords, accepted + ' != ' + acceptedWords);
+
+      // A duration that is not one of the accepted values used to reach the core
+      // as Number('') = 0, a ban with no end. It is refused instead.
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      await page.evaluate(() => { document.querySelector('#ban-hours').value = ''; });
+      const sentBefore = decisions.length;
+      await page.click('#ban-confirm');
+      await sleep(200);
+      const refusedDuration = await page.evaluate(() => ({
+        status: document.querySelector('#ban-status').textContent,
+        choice: document.querySelector('#ban-choice').hidden,
+      }));
+      check(`an empty duration is refused, not sent as permanent (${lang})`,
+        decisions.length === sentBefore && refusedDuration.choice === false &&
+        refusedDuration.status === (lang === 'ar' ? 'اختر مدة الحظر.' : 'Choose a ban duration.'),
+        JSON.stringify({ sent: decisions.length - sentBefore, ...refusedDuration }));
       await page.select('#ban-mode', 'banned');
       await choose();
+      const listedEnd = await page.evaluate(() => document.querySelector('#ban-rows .member-when')?.textContent || '');
+      const wantedEnd = await page.evaluate((until) =>
+        new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(until * 1000)),
+        NOW + 720 * 3600);
+      check(`a thirty-day ban shows its end in the banned list (${lang})`, listedEnd === wantedEnd, listedEnd + ' != ' + wantedEnd);
       state.mode = 'deny-ban';
       await page.click('#ban-confirm');
       await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
@@ -491,6 +535,63 @@ function serve() {
       const personActions = await openMenu();
       check(`a person's header menu offers no member list (${lang})`, !personActions.includes('members'), JSON.stringify(personActions));
       await page.keyboard.press('Escape');
+
+      // An account with no rights here is offered none of the three entries:
+      // before this, every one of them was a click that ended in a refusal.
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(400);
+      state.mode = 'member';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+      const asMember = await page.evaluate(() => ({
+        bans: document.querySelector('#manage-bans').hidden,
+        log: document.querySelector('#admin-log-controls').hidden,
+        edits: document.querySelectorAll('#members-list .edit-admin').length,
+      }));
+      check(`a plain member is offered no ban, log or edit entry (${lang})`,
+        asMember.bans === true && asMember.log === true && asMember.edits === 0, JSON.stringify(asMember));
+      await page.click('#members-close');
+      await sleep(150);
+
+      // The owner outside the page of the roster still gets every entry, which
+      // is what reading the caller's own row buys.
+      state.mode = 'absent';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+      const absent = await page.evaluate(() => ({
+        rows: document.querySelectorAll('#members-list .member-row').length,
+        bans: document.querySelector('#manage-bans').hidden,
+        log: document.querySelector('#admin-log-controls').hidden,
+        edits: document.querySelectorAll('#members-list .edit-admin').length,
+      }));
+      check(`the caller outside the page still gets the entries (${lang})`,
+        absent.rows === 3 && absent.bans === false && absent.log === false && absent.edits === 2, JSON.stringify(absent));
+      await page.click('#members-close');
+      await sleep(150);
+
+      // An administrator holding a right beyond the ceiling keeps the entry,
+      // disabled, and says which reason it is.
+      state.mode = 'blocked';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForSelector('#members-list [data-member="user:1"] .edit-admin', { timeout: 5000 });
+      const blocked = await page.evaluate(() => {
+        const held = document.querySelector('#members-list [data-member="user:1"] .edit-admin');
+        const paid = document.querySelector('#members-list [data-member="user:2"] .edit-admin');
+        return {
+          disabled: held.disabled, title: held.title, label: held.getAttribute('aria-label'),
+          paid: paid && paid.disabled, paidTitle: paid && paid.title,
+        };
+      });
+      check(`an administrator beyond the ceiling is disabled with its reason (${lang})`,
+        blocked.disabled === true && blocked.title.length > 0 && blocked.label.includes(blocked.title) &&
+        blocked.paid === true && blocked.paidTitle.length > 0 && blocked.paidTitle !== blocked.title,
+        JSON.stringify(blocked));
+      state.mode = 'ok';
+      await page.click('#members-close');
+      await sleep(150);
 
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));
       await context.close();

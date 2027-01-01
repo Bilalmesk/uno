@@ -13,6 +13,11 @@ import (
 
 var ErrAdminEdit = errors.New("administrator edit unavailable")
 
+// ErrAdminBeyondCeiling is the one refusal the reader can act on: the target
+// holds a right this account may not grant, which is a fact about that
+// administrator rather than about the reader's own rights.
+var ErrAdminBeyondCeiling = errors.New("This administrator holds rights you cannot grant.")
+
 // The caller chooses a user from the same live roster that Members displays.
 // Ownership and bot management use different workflows.
 type AdminEditor struct {
@@ -44,9 +49,109 @@ type adminTarget struct {
 	id, access      int64
 	name, rank      string
 	joined          int
+	found           bool
 	existing        bool
 	rights, ceiling tg.ChatAdminRights
 }
+
+// participantUserID is the account a roster row is about, whatever form it takes.
+// It covers every member of the pinned schema's ChannelParticipantClass -
+// ChannelParticipant, ChannelParticipantSelf, ChannelParticipantAdmin,
+// ChannelParticipantCreator, ChannelParticipantBanned and ChannelParticipantLeft -
+// so a schema bump that adds a form is a visible edit here rather than a row that
+// silently stops counting. A banned or left row names its user through Peer.
+func participantUserID(p tg.ChannelParticipantClass) int64 {
+	switch a := p.(type) {
+	case *tg.ChannelParticipant:
+		if a != nil {
+			return a.UserID
+		}
+	case *tg.ChannelParticipantSelf:
+		if a != nil {
+			return a.UserID
+		}
+	case *tg.ChannelParticipantAdmin:
+		if a != nil {
+			return a.UserID
+		}
+	case *tg.ChannelParticipantCreator:
+		if a != nil {
+			return a.UserID
+		}
+	case *tg.ChannelParticipantBanned:
+		if a != nil {
+			return peerUserID(a.Peer)
+		}
+	case *tg.ChannelParticipantLeft:
+		if a != nil {
+			return peerUserID(a.Peer)
+		}
+	}
+	return 0
+}
+
+// userRowID is the same question for the users list, which carries both User and
+// UserEmpty in the pinned schema.
+func userRowID(u tg.UserClass) int64 {
+	switch a := u.(type) {
+	case *tg.User:
+		if a != nil {
+			return a.ID
+		}
+	case *tg.UserEmpty:
+		if a != nil {
+			return a.ID
+		}
+	}
+	return 0
+}
+
+func peerUserID(p tg.PeerClass) int64 {
+	if u, ok := p.(*tg.PeerUser); ok && u != nil {
+		return u.UserID
+	}
+	return 0
+}
+
+// adminEligible is the one rule for whether a member's own rows allow the
+// administrator editor to act. The roster listing calls it to decide whether to
+// offer the entry; the editor calls it before it writes. Whatever it refuses, the
+// listing must not offer.
+//
+// A positive join date is required. Zero or negative means the freshness of the
+// row is unknown, and unknown is refused rather than assumed: on a permission
+// surface the conservative direction is the only one worth taking, and a control
+// never bends a check to match itself.
+func adminEligible(u *tg.User, p tg.ChannelParticipantClass) bool {
+	if u == nil || u.ID <= 0 || u.Self || u.Bot || u.Min || u.Deleted || u.AccessHash == 0 {
+		return false
+	}
+	if profileText(u.FirstName+" "+u.LastName, 120, false) == "" {
+		return false
+	}
+	// Only two forms can be given or edited: a plain member, and an administrator
+	// whose row Telegram says this account may edit. A ban, a departure, the
+	// caller's own row and the creator are refused by falling out of this switch.
+	switch a := p.(type) {
+	case *tg.ChannelParticipant:
+		// A paid subscription row cannot be promoted.
+		return a != nil && a.UserID == u.ID && a.SubscriptionUntilDate == 0 && a.Date > 0
+	case *tg.ChannelParticipantAdmin:
+		if a == nil || a.UserID != u.ID || a.Date <= 0 || !a.CanEdit || a.Self {
+			return false
+		}
+		if profileText(a.Rank, 16, false) != a.Rank {
+			return false
+		}
+		// A right this build does not model cannot be preserved on save.
+		known := a.AdminRights
+		known.Flags = 0
+		known.SetFlags()
+		return known.Flags == a.AdminRights.Flags
+	}
+	return false
+}
+
 type editAdminRPC interface {
 	ChannelsGetChannels(context.Context, []tg.InputChannelClass) (tg.MessagesChatsClass, error)
 	ChannelsGetParticipant(context.Context, *tg.ChannelsGetParticipantRequest) (*tg.ChannelsChannelParticipant, error)
@@ -64,6 +169,7 @@ func adminGrantFields(r *tg.ChatAdminRights) map[string]*bool {
 		"manage_call": &r.ManageCall, "manage_topics": &r.ManageTopics, "post_stories": &r.PostStories,
 		"edit_stories": &r.EditStories, "delete_stories": &r.DeleteStories, "manage_direct_messages": &r.ManageDirectMessages,
 		"manage_ranks": &r.ManageRanks, "manage_welcome_messages": &r.ManageWelcomeMessages,
+		"manage_linked_peers": &r.ManageLinkedPeers, "other": &r.Other,
 	}
 }
 
@@ -74,11 +180,14 @@ func grantCeiling(actor tg.ChannelParticipantClass, channel *tg.Channel, id int6
 	}
 	grants := tg.ChatAdminRights{
 		ChangeInfo: true, DeleteMessages: true, BanUsers: true, InviteUsers: true, AddAdmins: true, ManageWelcomeMessages: true,
+		ManageLinkedPeers: true, Other: true,
 		PostStories: true, EditStories: true, DeleteStories: true,
 		PostMessages: channel.Broadcast, EditMessages: channel.Broadcast, ManageDirectMessages: channel.Broadcast,
 		PinMessages: channel.Megagroup, ManageRanks: channel.Megagroup, ManageCall: channel.Megagroup,
 		Anonymous: channel.Megagroup, ManageTopics: channel.Megagroup && channel.Forum,
 	}
+	// Only the creator and an administrator may grant anything; a plain member, a
+	// ban, a departure or the caller's own row has no ceiling.
 	switch a := actor.(type) {
 	case *tg.ChannelParticipantCreator:
 		if a == nil || a.UserID != id {
@@ -133,6 +242,9 @@ func readAdminTarget(ctx context.Context, api editAdminRPC, ch *tg.InputChannel,
 	if err != nil || me == nil || !s.current() {
 		return none, ErrAdminEdit
 	}
+	// The caller must be the creator or an administrator with add_admins; every
+	// other form - a plain member, a self row, a ban, a departure - is refused by
+	// the default arm.
 	switch a := me.Participant.(type) {
 	case *tg.ChannelParticipantAdmin:
 		if a == nil || a.UserID != s.selfID || !a.AdminRights.AddAdmins {
@@ -165,52 +277,61 @@ func readAdminTarget(ctx context.Context, api editAdminRPC, ch *tg.InputChannel,
 	if !ok {
 		return none, ErrAdminEdit
 	}
-	t := adminTarget{ceiling: ceiling}
+	// Exactly one user row and one participant row, or nothing: a second entry
+	// for the same account, in either list and in any form, is an answer this
+	// build does not understand.
+	var person *tg.User
+	people := 0
 	for _, raw := range page.Users {
-		u, _ := raw.(*tg.User)
-		if u == nil || "user:"+strconv.FormatInt(u.ID, 10) != user {
+		if id := userRowID(raw); id <= 0 || "user:"+strconv.FormatInt(id, 10) != user {
 			continue
 		}
-		if t.id != 0 || u.ID <= 0 || u.ID == s.selfID || u.Self || u.Bot || u.Min || u.Deleted || u.AccessHash == 0 {
-			return none, ErrAdminEdit
+		people++
+		// An empty row is a row: it counts for ambiguity, but it describes
+		// nothing the editor could act on.
+		if u, ok := raw.(*tg.User); ok {
+			person = u
 		}
-		t.id, t.access = u.ID, u.AccessHash
-		t.name = profileText(u.FirstName+" "+u.LastName, 120, false)
 	}
-	if t.id == 0 || t.name == "" {
+	if people != 1 || person == nil || person.ID == s.selfID {
 		return none, ErrAdminEdit
 	}
+	// One user, one row. A second row for the same account in any form - a ban
+	// beside a membership, two administrator rows - makes the identity
+	// ambiguous, and ambiguous is refused rather than resolved by picking one.
+	var row tg.ChannelParticipantClass
+	rows := 0
 	for _, raw := range page.Participants {
-		switch a := raw.(type) {
-		case *tg.ChannelParticipant:
-			if a != nil && a.UserID == t.id {
-				if t.joined != 0 || a.SubscriptionUntilDate != 0 || a.Date <= 0 {
-					return none, ErrAdminEdit
-				}
-				t.joined = a.Date
-			}
-		case *tg.ChannelParticipantAdmin:
-			if a != nil && a.UserID == t.id {
-				if t.joined != 0 || a.Date <= 0 || !a.CanEdit || a.Self || profileText(a.Rank, 16, false) != a.Rank {
-					return none, ErrAdminEdit
-				}
-				t.existing, t.joined, t.rank, t.rights = true, a.Date, a.Rank, a.AdminRights
-				known := t.rights
-				known.Flags = 0
-				known.SetFlags()
-				if known.Flags != t.rights.Flags {
-					return none, ErrAdminEdit
-				}
-				allowed := memberRights(ceiling)
-				for _, key := range memberRights(t.rights) {
-					if !slices.Contains(allowed, key) {
-						return none, ErrAdminEdit
-					}
-				}
+		if participantUserID(raw) != person.ID {
+			continue
+		}
+		rows++
+		row = raw
+	}
+	if rows != 1 || row == nil || !adminEligible(person, row) {
+		return none, ErrAdminEdit
+	}
+	t := adminTarget{
+		id: person.ID, access: person.AccessHash,
+		name:  profileText(person.FirstName+" "+person.LastName, 120, false),
+		found: true, ceiling: ceiling,
+	}
+	// adminEligible has already refused every other form, so only these two reach
+	// this switch.
+	switch a := row.(type) {
+	case *tg.ChannelParticipant:
+		t.joined = a.Date
+	case *tg.ChannelParticipantAdmin:
+		t.existing, t.joined, t.rank, t.rights = true, a.Date, a.Rank, a.AdminRights
+		// The caller's ceiling is a separate question with its own refusal.
+		allowed := memberRights(ceiling)
+		for _, key := range memberRights(t.rights) {
+			if !slices.Contains(allowed, key) {
+				return none, ErrAdminBeyondCeiling
 			}
 		}
 	}
-	if t.joined == 0 || ctx.Err() != nil || !s.current() {
+	if ctx.Err() != nil || !s.current() {
 		return none, ErrAdminEdit
 	}
 	return t, nil

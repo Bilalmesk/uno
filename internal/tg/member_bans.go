@@ -47,6 +47,8 @@ func canBan(ctx context.Context, api banRPC, channel tg.InputChannelClass, s joi
 	if err != nil || result == nil || !s.current() || ctx.Err() != nil {
 		return false
 	}
+	// Only the creator and an administrator with ban_users may ban; a plain
+	// member, a self row, a ban and a departure all fall through to false.
 	switch v := result.Participant.(type) {
 	case *tg.ChannelParticipantCreator:
 		return v != nil && v.UserID == s.selfID
@@ -189,18 +191,18 @@ func (m *Manager) takeBanMember(s joinRequestSession, key, user, revision, actio
 	return r, row, true
 }
 
-func (m *Manager) DecideMemberBan(ctx context.Context, account, key, user, revision, action string, hours int) error {
+func (m *Manager) DecideMemberBan(ctx context.Context, account, key, user, revision, action string, hours int) (int, error) {
 	s, err := m.joinRequestSession()
 	if err != nil || strconv.FormatInt(s.selfID, 10) != account || !ValidBanDecision(action, hours) {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
 	review, row, ok := m.takeBanMember(s, key, user, revision, action)
 	if !ok {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
 	ch, peer, err := m.channelInputs(key)
 	if err != nil || !validJoinChannel(peer, key) || peer.(*tg.InputPeerChannel).AccessHash != review.access {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
 	return applyMemberBan(ctx, s.client.API(), ch, s, row, hours, func() bool {
 		_, latest, err := m.channelInputs(key)
@@ -208,18 +210,22 @@ func (m *Manager) DecideMemberBan(ctx context.Context, account, key, user, revis
 	})
 }
 
-func applyMemberBan(ctx context.Context, api banRPC, ch tg.InputChannelClass, s joinRequestSession, row BanMember, hours int, current func() bool) error {
+// applyMemberBan sends one restriction and returns the end it asked for, in
+// seconds, or 0 for a ban with no end. Telegram answers the edit with an
+// update and not with the resulting participant, so what this reports is what
+// was accepted, not what was verified afterwards.
+func applyMemberBan(ctx context.Context, api banRPC, ch tg.InputChannelClass, s joinRequestSession, row BanMember, hours int, current func() bool) (int, error) {
 	if row.userID == s.selfID || row.userID <= 0 || row.access == 0 || !current() || !canBan(ctx, api, ch, s) {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
 	target := &tg.InputPeerUser{UserID: row.userID, AccessHash: row.access}
 	info, err := api.ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{Channel: ch, Participant: target})
 	if err != nil || info == nil {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
 	fresh, ok := banMemberRow(info.Participant, info.Users, s.selfID, row.banned)
 	if !ok || fresh != row || !canBan(ctx, api, ch, s) {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
 	rights := tg.ChatBannedRights{}
 	if !row.banned {
@@ -227,7 +233,7 @@ func applyMemberBan(ctx context.Context, api banRPC, ch tg.InputChannelClass, s 
 		if hours > 0 {
 			until := time.Now().Unix() + int64(hours)*3600
 			if until > 1<<31-1 {
-				return ErrBanUnavailable
+				return 0, ErrBanUnavailable
 			}
 			rights.UntilDate = int(until)
 		}
@@ -235,11 +241,11 @@ func applyMemberBan(ctx context.Context, api banRPC, ch tg.InputChannelClass, s 
 	// Telegram has no conditional edit. Revalidate just before the single
 	// write. An unban clears the block and never sends an invitation.
 	if !current() || !s.current() || ctx.Err() != nil {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
 	result, err := api.ChannelsEditBanned(ctx, &tg.ChannelsEditBannedRequest{Channel: ch, Participant: target, BannedRights: rights})
 	if err != nil || result == nil || ctx.Err() != nil || !s.current() || !current() {
-		return ErrBanUnavailable
+		return 0, ErrBanUnavailable
 	}
-	return nil
+	return rights.UntilDate, nil
 }

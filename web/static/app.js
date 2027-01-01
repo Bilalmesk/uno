@@ -31,6 +31,8 @@ const state = {
   pendingHistory: null,
   pendingOlderHistory: null,
   pendingNewerHistory: null,
+  resumeLoad: 0,
+  historyAfter: 0,
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
@@ -1154,6 +1156,15 @@ Object.assign(AR, {
   'Could not confirm the change. Refresh before trying again.': 'تعذّر تأكيد التغيير. حدّث القائمة قبل المحاولة مجددًا.',
   'Ban applied.': 'تم الحظر.',
   'Ban lifted.': 'تم رفع الحظر.',
+  'Choose a ban duration.': 'اختر مدة الحظر.',
+  'Telegram accepted the unban.': 'قبل تيليجرام رفع الحظر.',
+  'Telegram accepted the ban. Requested end: {when}.': 'قبل تيليجرام الحظر. النهاية المطلوبة: {when}.',
+  'Telegram accepted a permanent ban.': 'قبل تيليجرام حظرًا دائمًا.',
+  'Permanent': 'دائم',
+  'Holds rights you cannot grant.': 'لديه صلاحيات لا تستطيع منحها.',
+  'You cannot edit this administrator.': 'لا تستطيع تعديل هذا المشرف.',
+  'This member cannot be given administrator rights.': 'لا يمكن منح هذا العضو صلاحيات المشرف.',
+  'This administrator holds rights you cannot grant.': 'لدى هذا المشرف صلاحيات لا تستطيع منحها.',
   'Search this page': 'البحث في هذه الصفحة',
   'No matching members.': 'لا يوجد أعضاء مطابقون.',
   'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
@@ -1918,6 +1929,7 @@ function drainMediaQueue() {
         // A media element refuses a data: URL here ("rejected by URL safety
         // check"), so video bytes go through a blob URL instead. Same bytes,
         // same origin, and the element will play it.
+        entry.cost = reply.data.length;
         const binary = atob(reply.data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -1930,8 +1942,10 @@ function drainMediaQueue() {
       }
       const src = `data:${mime};base64,${reply.data}`;
       const probe = new Image();
+      probe.decoding = 'async';
       probe.src = src;
       await withTimeout(probe.decode(), MEDIA_DECODE_MS, 'decode did not finish');
+      entry.cost = probe.naturalWidth * probe.naturalHeight * 4 + src.length * 2;
       return src;
     })().catch((err) => {
       console.warn(`uno: ${describeRequest(path)} failed: ${err?.message || err}`);
@@ -1945,9 +1959,15 @@ function drainMediaQueue() {
         src = '';
       }
       resolve(src);
+      // Bound retained decoded image estimates as well as the entry count.
+      // Mounted media and in-flight requests own their lifetime separately.
+      let bytes = 0;
+      for (const item of mediaCache.values()) bytes += item.cost || 0;
       for (const [key, candidate] of mediaCache) {
-        if (mediaCache.size <= 48) break;
-        if (candidate.until) evictMediaEntry(key, candidate);
+        if (mediaCache.size <= 48 && bytes <= 48 * 1024 * 1024) break;
+        if (!candidate.until) continue;
+        bytes -= candidate.cost || 0;
+        evictMediaEntry(key, candidate);
       }
     }).finally(() => {
       mediaRequests--;
@@ -2004,7 +2024,7 @@ async function showInlineImage(card, retry = false, owner = null) {
   }
   const photo = card.classList.contains('shot');
   const video = $('video[data-media]', card);
-  const scope = photo || video ? chatMenuScope() : '';
+  const scope = chatMenuScope();
   const account = signedInAccount();
   const generation = inlineAnimationGeneration;
   const animationCurrent = () => card.isConnected && video?.isConnected &&
@@ -2021,7 +2041,7 @@ async function showInlineImage(card, retry = false, owner = null) {
   if (button) button.hidden = true;
   const media = video || image;
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
-  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
+  const src = await mediaSrc(media.dataset.media, retry, current, scope, animation);
   if (!current() || !ownerStill()) return;
   if (inlinePreviewMenuHolds(card)) {
     // A menu is open on this row. Landing the picture now would replace the row
@@ -2231,10 +2251,10 @@ function drainInlinePreviews(generation) {
   // Read the list's own box every frame: a list that moved between frames makes
   // last frame's rectangle the wrong answer for what is on screen now.
   const bounds = list.getBoundingClientRect();
-  let started = 0;
+  const visible = [], nearby = [];
   let examined = 0;
   for (const [card, owner] of inlinePreviewQueue) {
-    if (started >= INLINE_PREVIEW_FLUSH_BATCH || examined >= INLINE_PREVIEW_SCAN_BUDGET) break;
+    if (examined >= INLINE_PREVIEW_SCAN_BUDGET) break;
     examined++;
     inlinePreviewQueue.delete(card);
     if (!card.isConnected) continue;
@@ -2248,8 +2268,14 @@ function drainInlinePreviews(generation) {
     const box = card.getBoundingClientRect();
     const near = box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
     if (!near) { inlinePreviewObserver.observe(card); continue; }
-    void showInlineImage(card, false, owner);
-    started++;
+    const queue = box.bottom > bounds.top && box.top < bounds.bottom ? visible : nearby;
+    queue.push([card, owner]);
+  }
+  // Finish geometry reads before a request changes the card's loading UI.
+  let started = 0;
+  for (const [card, owner] of visible.concat(nearby)) {
+    if (started++ < INLINE_PREVIEW_FLUSH_BATCH) void showInlineImage(card, false, owner);
+    else inlinePreviewQueue.set(card, owner);
   }
   if (inlinePreviewQueue.size && generation === inlinePreviewGeneration &&
       !inlinePreviewPressed && !inlinePreviewMenuOpen()) {
@@ -2296,7 +2322,11 @@ function noteInlinePreviewRelease() {
   }, INLINE_PREVIEW_QUIET_MS);
 }
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
-  for (const { target, isIntersecting } of entries) {
+  const bounds = document.getElementById('messages')?.getBoundingClientRect();
+  const visible = (entry) => bounds && entry.boundingClientRect?.bottom > bounds.top &&
+    entry.boundingClientRect.top < bounds.bottom;
+  const ordered = [...entries].sort((a, b) => Number(visible(b)) - Number(visible(a)));
+  for (const { target, isIntersecting } of ordered) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
     if (!target.isConnected || !isIntersecting) continue;
     // One owner decides when a picture may start: while the list is moving or a
@@ -2352,10 +2382,12 @@ async function showPageMedia(box) {
   box.dataset.state = 'loading';
   const image = $('img[data-page-media]', box);
   if (!image) return;
-  const src = await mediaSrc(image.dataset.pageMedia);
-  if (!box.isConnected) return;
+  const scope = chatMenuScope();
+  const current = () => box.isConnected && scope === chatMenuScope() && !accountView.changing;
+  const src = await mediaSrc(image.dataset.pageMedia, false, current, scope);
+  if (!current()) return;
   if (!src) {
-    box.hidden = true;
+    box.hidden = !box.querySelector('.inline-preview-blur');
     box.dataset.state = 'failed';
     return;
   }
@@ -7048,6 +7080,24 @@ function bindMemberBans() {
   });
 }
 
+// The durations the core accepts. Anything else, including an empty value -
+// which Number('') reads as 0, a ban with no end - is refused here rather than
+// sent as the most destructive reading of a missing answer.
+const banDurations = [0, 1, 24, 168, 720];
+
+function banDuration(value) {
+  if (typeof value !== 'string' || !/^\d{1,4}$/.test(value)) return null;
+  const hours = Number(value);
+  return banDurations.includes(hours) ? hours : null;
+}
+
+// Telegram's end date is seconds, and 0 means the ban has no end.
+function banExpiry(until) {
+  if (!Number.isInteger(until) || until < 0) return '';
+  if (until === 0) return t('Permanent');
+  return new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(until * 1000));
+}
+
 function filterBanRows(view) {
   if (!currentBanView(view) || !view.loaded || view.choice || view.sending) return;
   const list = $('#ban-rows');
@@ -7087,6 +7137,7 @@ async function loadBanMembers() {
     const rows = data.members.map(row => {
       if (!/^user:[1-9]\d*$/.test(row?.key) || row.key === 'user:' + account ||
           typeof row.name !== 'string' || typeof row.revision !== 'string' || !row.revision) throw new Error();
+      if (row.until !== undefined && (!Number.isInteger(row.until) || row.until < 0)) throw new Error();
       const item = document.createElement('li');
       const name = document.createElement('bdi');
       name.textContent = [row.name, row.username && '@' + row.username, row.key.slice(5)].filter(Boolean).join(' · ');
@@ -7108,7 +7159,16 @@ async function loadBanMembers() {
         $('#ban-choice').hidden = false;
         $('#ban-cancel').focus();
       });
-      item.append(name, button);
+      item.append(name);
+      // A thirty-day ban and a ban with no end were drawn the same; the end is
+      // already on the wire, so the row says it.
+      if (unban) {
+        const when = document.createElement('span');
+        when.className = 'member-when';
+        when.textContent = banExpiry(row.until ?? 0);
+        item.append(when);
+      }
+      item.append(button);
       return item;
     });
     list.replaceChildren(...rows);
@@ -7125,14 +7185,24 @@ async function submitMemberBan(view) {
   const { row } = view.choice;
   const { account, peer } = view.parent.target;
   const action = view.mode === 'banned' ? 'unban' : 'ban';
-  const hours = action === 'unban' ? 0 : Number($('#ban-hours').value);
+  const status = $('#ban-status');
+  // Number('') is 0 and the core reads 0 as a ban with no end, so a missing
+  // duration used to arrive as the most destructive reading of an empty value.
+  // It is refused here, before anything is sent.
+  let hours = 0;
+  if (action === 'ban') {
+    hours = banDuration($('#ban-hours').value);
+    if (hours === null) {
+      status.textContent = t('Choose a ban duration.');
+      return;
+    }
+  }
   view.sending = true;
   view.loaded = false;
   view.choice = null;
   $('#ban-choice').hidden = true;
   $('#ban-rows').replaceChildren();
   $('#ban-close').focus();
-  const status = $('#ban-status');
   setWaiting(status, t('Applying decision…'));
   try {
     const data = await withTimeout(api('/api/member-bans', {
@@ -7140,8 +7210,15 @@ async function submitMemberBan(view) {
       body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
     }), 20500);
     if (!currentBanView(view)) return;
-    if (data?.peer !== peer || data.user !== row.key || data.action !== action) throw new Error();
-    status.textContent = action === 'ban' ? t('Ban applied.') : t('Ban lifted.');
+    if (data?.peer !== peer || data.user !== row.key || data.action !== action ||
+        !Number.isInteger(data.until) || data.until < 0) throw new Error();
+    // Telegram answers an edit with an update, not with the resulting
+    // participant, so the line says what was accepted and carries the end that
+    // was accepted with it.
+    status.textContent = action === 'unban' ? t('Telegram accepted the unban.')
+      : data.until > 0
+        ? t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => banExpiry(data.until))
+        : t('Telegram accepted a permanent ban.');
   } catch {
     if (currentBanView(view)) status.textContent = t('Could not confirm the change. Refresh before trying again.');
   } finally {
@@ -7207,13 +7284,13 @@ function membersCurrent(view) {
 function openMembers(target) {
   if (!chatHeaderMenuCurrent(target) || membersView) return;
   membersView = { target, request: null };
-  $('#admin-log-controls').hidden = !target.peer.startsWith('channel:');
+  $('#admin-log-controls').hidden = true;
   $('#admin-log-toggle').setAttribute('aria-pressed', 'false');
   $('#admin-log-filter').value = 'all';
   $('#admin-log-filter').hidden = true;
   $('#admin-log-older').hidden = true;
   $('#members-peer').textContent = target.title;
-  $('#manage-bans').hidden = !target.peer.startsWith('channel:');
+  $('#manage-bans').hidden = true;
   $('#members').showModal();
   void refreshMembers(membersView);
 }
@@ -7232,6 +7309,10 @@ function closeMembers() {
 }
 
 let adminEditor = null;
+
+// The server's one refusal that is about the member and not about this
+// account's rights.
+const ADMIN_BEYOND_CEILING = 'This administrator holds rights you cannot grant.';
 
 function currentAdminEditor(view) {
   return Boolean(view && view === adminEditor && membersCurrent(view.parent) && $('#admin-edit').open);
@@ -7305,8 +7386,11 @@ async function openAdminEditor(parent, member) {
     $('#admin-dismiss').hidden = !data.existing;
     $('#admin-fields').hidden = false;
     status.textContent = '';
-  } catch {
-    if (currentAdminEditor(view)) status.textContent = t('Cannot edit this member. Refresh and check your rights.');
+  } catch (err) {
+    if (!currentAdminEditor(view)) return;
+    status.textContent = err?.message === ADMIN_BEYOND_CEILING
+      ? t('This administrator holds rights you cannot grant.')
+      : t('Cannot edit this member. Refresh and check your rights.');
   }
 }
 
@@ -7531,14 +7615,26 @@ async function refreshMembers(view, before = '') {
         !Number.isInteger(data.total) || data.total < 0 || data.members.length > 200) throw new Error();
     for (const member of data.members) {
       if (typeof member?.key !== 'string' || typeof member.name !== 'string' ||
-          !['user', 'bot', 'deleted'].includes(member.kind)) throw new Error();
+          !['user', 'bot', 'deleted'].includes(member.kind) ||
+          (member.editable !== undefined && typeof member.editable !== 'boolean') ||
+          (member.edit_blocked !== undefined && !['rights', 'managed', 'ineligible'].includes(member.edit_blocked))) throw new Error();
     }
     if (!data.members.length) {
       status.textContent = t('Nobody is listed here.');
       return;
     }
-    const canEdit = view.target.peer.startsWith('channel:') && data.members.some(m =>
-      m.self && (m.owner || (m.admin && Array.isArray(m.rights) && m.rights.includes('add_admins'))));
+    // What this account may do here comes from its own participant row, not
+    // from whether it happens to be on this page of the roster: the owner of a
+    // large channel can be outside the first 200 recent members, and a page
+    // that does not name the caller says nothing about the caller.
+    const viewer = data.viewer && typeof data.viewer === 'object' ? data.viewer : null;
+    if (viewer && ((viewer.rights !== undefined && !Array.isArray(viewer.rights)) ||
+        (viewer.ceiling !== undefined && !Array.isArray(viewer.ceiling)))) throw new Error();
+    const viewerRights = Array.isArray(viewer?.rights) ? viewer.rights : [];
+    // An entry whose only possible outcome is a refusal is worse than an entry
+    // that is not there, so neither is drawn without the right to use it.
+    $('#manage-bans').hidden = !(viewer && (viewer.owner === true || viewerRights.includes('ban_users')));
+    $('#admin-log-controls').hidden = !(viewer && (viewer.owner === true || viewer.admin === true));
     const rows = data.members.map((member) => {
       const row = document.createElement('li');
       row.className = 'member-row';
@@ -7562,13 +7658,28 @@ async function refreshMembers(view, before = '') {
       if (member.kind === 'bot') row.append(membersBadge(t('Bot')));
       if (member.kind === 'deleted') row.append(membersBadge(t('Deleted account')));
       appendAdminDetails(row, member);
-      if (canEdit && !member.owner && !member.self && member.kind === 'user') {
+      if (member.editable === true) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'edit-admin';
         button.textContent = member.admin ? t('Edit administrator') : t('Promote to admin');
         button.setAttribute('aria-label', button.textContent + ' · ' + member.name);
         button.addEventListener('click', () => void openAdminEditor(view, member));
+        row.append(button);
+      } else if (member.edit_blocked) {
+        // A member this account may not touch keeps the entry, disabled, and
+        // names which of the two reasons it is rather than offering a click
+        // that can only end in a refusal.
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'edit-admin';
+        button.disabled = true;
+        button.textContent = member.admin ? t('Edit administrator') : t('Promote to admin');
+        const reason = member.edit_blocked === 'rights' ? t('Holds rights you cannot grant.')
+          : member.edit_blocked === 'ineligible' ? t('This member cannot be given administrator rights.')
+            : t('You cannot edit this administrator.');
+        button.title = reason;
+        button.setAttribute('aria-label', button.textContent + ' · ' + member.name + ' · ' + reason);
         row.append(button);
       }
       return row;
@@ -11834,6 +11945,18 @@ function mediaDuration(seconds) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${tail}` : `${minutes}:${tail}`;
 }
 
+// Legacy cached rows can still contain raw stripped bytes. Only a complete
+// JPEG is an image, and only path commands belong inside the sticker SVG.
+function previewLayer(info, sticker = false) {
+  if (sticker && typeof info.outline === 'string' && info.outline.length <= 16386 &&
+      /^M[0-9aAcChHlLmMqQsStTvVzZ., -]+z$/.test(info.outline)) {
+    return `<svg class="inline-outline" viewBox="0 0 512 512" aria-hidden="true"><path d="${esc(info.outline)}"/></svg>`;
+  }
+  const mini = info.minithumb;
+  if (typeof mini !== 'string' || mini.length > 8192 || !mini.startsWith('/9j/')) return '';
+  return `<img class="inline-preview-blur" src="data:image/jpeg;base64,${esc(mini)}" decoding="async" alt="" aria-hidden="true" draggable="false" />`;
+}
+
 function videoPoster(m, info, icon, length, size) {
   // Only request an advertised still image, never the movie itself.
   const thumbnail = typeof info.thumb_type === 'string' && info.thumb_type !== '';
@@ -11842,7 +11965,8 @@ function videoPoster(m, info, icon, length, size) {
     : '';
   const facts = [length, size].filter(Boolean).join(' · ');
   return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ` data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"` : ''}>
-    ${thumbnail ? `<img data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
+    ${previewLayer(info)}
+    ${thumbnail ? `<img decoding="async" data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
     <span class="play-ico">${icon}</span>
     ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
@@ -11878,17 +12002,12 @@ function inlineImage(m, kind) {
   const classes = photo
     ? `inline-preview shot shaped${knownRatio ? '' : ' unknown-ratio'}`
     : `inline-preview inline-sticker${knownRatio ? ' shaped' : ''}`;
-  // Telegram ships a stripped preview inside the photo itself: a JPEG header
-  // and tail with the middle missing, which blurs up to the photo's own shape.
-  // It is the only thing that can be painted before any request is made, so it
-  // is what the placeholder shows instead of a grey block. Most photos carry
-  // one; the ones that do not keep the plain placeholder rather than pretending.
-  const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
+  const mini = !missing && (photo || knownRatio) ? previewLayer(info, !photo) : '';
   return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
-      <img data-media="${esc(src)}" alt="" draggable="false" hidden />
+      <img decoding="async" data-media="${esc(src)}" alt="" draggable="false" hidden />
     </button>
-    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" draggable="false" />` : ''}
+    ${mini}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
@@ -11921,7 +12040,9 @@ function animationHTML(m, label) {
   const h = Number(info.h);
   const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
   const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
-  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  const mini = shaped ? previewLayer(info, m.media_kind === 'sticker') : '';
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}${mini ? ' has-blur' : ''}" data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+    ${mini}
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">
@@ -12448,7 +12569,11 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;
       if (portrait) cls.push(' is-portrait');
       const save = videoSaveControl(m);
-      html += `<div class="video-surface${portrait ? ' is-portrait' : ''}">
+      const round = m.media_kind === 'round';
+      const measured = Number.isSafeInteger(info.w) && Number.isSafeInteger(info.h) && info.w > 0 && info.h > 0;
+      const frame = round ? '1 / 1' : measured ? `${info.w} / ${info.h}` : '';
+      if (round) cls.push(' round-message');
+      html += `<div class="video-surface${portrait ? ' is-portrait' : ''}"${frame ? ` style="--video-frame: ${frame}"` : ''}>
         <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
           ${videoPoster(m, info, ico, length, size)}
         </button>
@@ -12523,7 +12648,10 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (hasCaption) {
-    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
+    // Bound ink from extreme combining runs without changing text, entity
+    // offsets or the user's optional stacked-mark filtering preference.
+    const stacked = /\p{M}{8,}/u.test(m.text);
+    html += `<span class="body${stacked ? ' stacked-marks' : ''}" dir="auto">${renderText(m)}</span>`;
     const versions = earlierVersions(m);
     // One previous version keeps the line it has always had. More than one
     // opens into the list, because a bubble that grows a paragraph for every
@@ -12600,7 +12728,7 @@ function pagePreviewHTML(m) {
   const host = linkHost(url);
   const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
   const media = picture
-    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}">${previewLayer(info)}<img decoding="async" data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
     : '';
   const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
     (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
@@ -14171,14 +14299,21 @@ function stepCtx(ctx, m) {
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
-  ctx.lastSender = m.sender_key;
+  ctx.lastSender = m.media_kind === 'service' ? '' : m.sender_key;
   ctx.lastTs = m.ts;
 }
 
 // ctxBefore is the context the message at idx is drawn in.
 function ctxBefore(idx) {
   const ctx = newMsgCtx();
-  for (let i = 0; i < idx && i < state.messages.length; i++) stepCtx(ctx, state.messages[i]);
+  // Only the immediate predecessor controls grouping. Positive IDs are
+  // chronological, so the last server row also tells us if we crossed unread.
+  let i = Math.min(idx, state.messages.length) - 1;
+  if (i >= 0) stepCtx(ctx, state.messages[i]);
+  if (ctx.unreadEligible && !ctx.unreadMarked) {
+    while (i >= 0 && !telegramCursor(state.messages[i].msg_id)) i--;
+    if (i >= 0) ctx.unreadMarked = unreadBoundary(state.messages[i], ctx);
+  }
   return ctx;
 }
 
@@ -14379,11 +14514,11 @@ async function activateInlineButton(btn) {
    that id is what makes an album look like one post rather than a stack of
    unrelated photos, each with its own timestamp. Members are consecutive, so
    walking outwards from this message finds the run it belongs to. */
-function albumInfo(m) {
+function albumInfo(m, index) {
   const gid = Number(mediaInfoOf(m).grouped_id) || 0;
   if (!gid) return null;
   const list = state.messages;
-  const at = list.findIndex((x) => x.msg_id === m.msg_id && x.peer_key === m.peer_key);
+  const at = list[index] === m ? index : list.findIndex((x) => x.msg_id === m.msg_id && x.peer_key === m.peer_key);
   if (at < 0) return null;
   let start = at;
   while (start > 0 && (Number(mediaInfoOf(list[start - 1]).grouped_id) || 0) === gid) start--;
@@ -14435,7 +14570,7 @@ function msgActionButton(act, label, extra = '') {
     `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons[act] || ''}</svg></button>`;
 }
 
-function messageMarkup(m, ctx) {
+function messageMarkup(m, ctx, index) {
   let html = '';
   if (unreadBoundary(m, ctx) && !ctx.unreadMarked) {
     html += `<div class="divider unread"><span>${t('Unread messages')}</span></div>`;
@@ -14460,7 +14595,7 @@ function messageMarkup(m, ctx) {
   // bubble, the actions and the keyboard the message arrived with.
   const media = Boolean(m.media_kind) && m.media_kind !== 'page';
   const keyboard = inlineKeyboardHTML(m);
-  const album = albumInfo(m);
+  const album = albumInfo(m, index);
   {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
@@ -14710,7 +14845,7 @@ function renderMessages(forceFrom) {
   // Keep a visible message in place, not its old absolute scroll coordinate.
   const anchors = !atBottom && !state.pinBottom && typeof forceFrom !== 'number'
     ? visibleMessageAnchors(box) : [];
-  const len = state.messages.length;
+  const len = contiguousLength();
   let from;
   let to;
   if (typeof forceFrom === 'number') {
@@ -14726,7 +14861,7 @@ function renderMessages(forceFrom) {
   }
   const ctx = ctxBefore(from);
   let html = '';
-  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx, i);
   state.msgCtx = ctx;
   state.memFrom = from;
   state.memTo = to;
@@ -14802,6 +14937,7 @@ function appendDOM(msgs) {
   if (!msgs.length || state.memTo < state.messages.length - msgs.length) return false;
   const box = messageBox();
   const atBottom = nearHistoryEnd(box);
+  if (!atBottom && state.memTo - state.memFrom >= MESSAGE_DOM_CAP) return false;
   const ctx = state.msgCtx || newMsgCtx();
   ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
@@ -14818,6 +14954,7 @@ function appendDOM(msgs) {
   // Only trim while the reader is at the bottom: dropping rows above them
   // would move what they are reading.
   if (atBottom) trimTop(box);
+  else trimBottom(box);
   queueQuoteSources();
   return true;
 }
@@ -14874,7 +15011,7 @@ function appendWindow(from, to) {
   const ctx = state.msgCtx || ctxBefore(from);
   ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
-  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx, i);
   state.msgCtx = ctx;
   state.memTo = to;
   box.appendChild(nodesFromHTML(html));
@@ -14889,16 +15026,15 @@ function prependWindow(from, to) {
   const box = messageBox();
   const ctx = ctxBefore(from);
   let html = '';
-  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx, i);
   const oldHead = to < state.messages.length ? state.messages[to] : null;
-  if (oldHead) html += messageMarkup(oldHead, ctx);
+  if (oldHead) html += messageMarkup(oldHead, ctx, to);
   const head = box.querySelector('.msg');
   // The insertion point can be offscreen and regrouping changes its
   // bottom margin. Keep a visible bubble steady across the whole update.
   const anchors = visibleMessageAnchors(box);
   if (head) {
-    const above = head.previousElementSibling;
-    if (above && above.classList.contains('divider')) above.remove();
+    while (head.previousElementSibling?.classList.contains('divider')) head.previousElementSibling.remove();
   }
   const marker = $('#history-older', box) || $('#load-more', box);
   const at = head || (marker ? marker.nextSibling : box.firstChild);
@@ -15044,7 +15180,7 @@ function jumpShouldShow() {
   const box = $('#messages');
   if (!box) return false;
   if (box.querySelector('#chat-retry')) return true;
-  if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) return true;
+  if (hasNewerHistory() || (unreadJumpView && unreadJumpCurrent(unreadJumpView))) return true;
   return state.memTo < state.messages.length || !nearHistoryEnd(box);
 }
 
@@ -15276,6 +15412,7 @@ function scanVisibleUnread() {
     $('#search-context').hidden = true;
     $('#chat-pane').classList.remove('search-context');
     state.searchTarget = 0;
+    paintJumpVisibility();
     const maxID = state.messages.reduce((top2, m) => m.peer_key === state.active &&
         Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top2, m.msg_id) : top2, 0);
     if (maxID && !topicReadBlocked(state.active)) {
@@ -15360,12 +15497,70 @@ function openArchiveFolder() {
   revealFolderChip($('#folders'));
 }
 
+// Remember viewport geometry only, scoped to this signed-in session. Never
+// keep message bodies or reuse positions across accounts, topics or links.
+const readingPositions = new Map();
+function positionKey(peer) {
+  return JSON.stringify([signedInAccount(), chatMenuScope(), peer]);
+}
+
+function rememberReadingPosition() {
+  const key = state.active;
+  if (!key || accountView.changing || !signedInAccount() || state.historyFor !== state.chatLoad ||
+      state.searchTarget || topicForPeer(key) || channelJoin?.peer === key || !state.messages.length) return;
+  const box = $('#messages');
+  if (!box.clientHeight) return;
+  const scope = positionKey(key);
+  readingPositions.delete(scope);
+  if (!hasNewerHistory() && state.memTo === state.messages.length && nearHistoryEnd(box)) return;
+  const anchor = visibleMessageAnchors(box).find(a => telegramCursor(Number(a.id)));
+  if (!anchor) return;
+  readingPositions.set(scope, { id: Number(anchor.id), offset: anchor.top - box.getBoundingClientRect().top });
+  if (readingPositions.size > 128) readingPositions.delete(readingPositions.keys().next().value);
+}
+
+function hasNewerHistory() {
+  return state.historyAfter > 0 && state.resumeLoad > 0 && state.resumeLoad === state.chatLoad;
+}
+
+// A cursor only bounds the visit that requested it. A later search or
+// linked-post window must still draw its target, including hidden rows.
+function activeHistoryEdge() {
+  return state.historyAfter && (hasNewerHistory() || unreadJumpCurrent(unreadJumpView))
+    ? state.historyAfter : 0;
+}
+
+// The suffix may contain live arrivals or a reconnect snapshot beyond a gap.
+// Keep those messages for edits, badges and deduplication, but only paint up
+// to the last page actually traversed.
+function contiguousLength() {
+  let end = state.messages.length;
+  const edge = activeHistoryEdge();
+  if (edge && state.messages[end - 1]?.msg_id > edge) {
+    let start = 0;
+    while (start < end) {
+      const mid = (start + end) >>> 1;
+      if (state.messages[mid].msg_id <= edge) start = mid + 1;
+      else end = mid;
+    }
+  }
+  return end;
+}
+
+function acceptHistoryEdge(data, key) {
+  const high = (data.messages || []).reduce((max, m) =>
+    m?.peer_key === key ? Math.max(max, telegramCursor(m.msg_id)) : max, 0);
+  const top = telegramCursor(state.dialogs.find(d => d.peer.key === key)?.dialog?.top_message);
+  if (high > activeHistoryEdge()) state.historyAfter = high < top ? high : 0;
+}
+
 function closeCurrentChat() {
   if (!state.active) return;
   // What is in the composer is the person's text, and the save that keeps it is
   // on a 250 ms timer. Closing the chat cancels that timer, so the write happens
   // here first: a window closed a moment after typing must not lose the draft.
   flushDraftSave();
+  rememberReadingPosition();
   resetConversation();
   renderDialogs();
   const row = $('#chatlist .row[data-peer]');
@@ -15425,6 +15620,9 @@ function resetConversation() {
   state.pendingHistory = null;
   state.historyBefore = null;
   state.pendingOlderHistory = null;
+  state.pendingNewerHistory = null;
+  state.historyAfter = 0;
+  state.loadingNewer = false;
   closeStickers();
   state.active = null;
   state.messages = [];
@@ -15625,7 +15823,7 @@ function pruneReplyPreviews(key, messages) {
   }
 }
 
-function applyHistory(key, data, changes) {
+function applyHistory(key, data, changes, previewTail = false) {
   // A page that lands after the reader has left its chat is stale. The answers
   // and the messages are one page, so both are refused together: guarding the
   // answers alone left the messages of a page for another chat drawn into the
@@ -15700,11 +15898,30 @@ function applyHistory(key, data, changes) {
   rememberPeers(peers);
   // An identical refresh should not replace bubbles, cancel selections, or
   // reload an image the reader is already looking at.
-  if (changed || wasEmpty) renderMessages();
+  if (changed || wasEmpty) {
+    // Keep the whole cached page available to loadOlder, but only build the
+    // tail for first paint. Jumps and saved anchors need their exact window.
+    const box = previewTail && wasEmpty && messages.length > 12 ? messageBox() : null;
+    let from = 0;
+    if (box) {
+      // Estimate work only. CSS still sizes each bubble from its own metadata.
+      // Leave a short scroll lead and measure the result below for compact
+      // themes, panorama photos and other rows shorter than the estimate.
+      let remaining = box.clientHeight + 160;
+      from = messages.length;
+      while (from && (remaining > 0 || messages.length - from < 8)) {
+        const kind = messages[--from].media_kind;
+        remaining -= ['photo', 'video', 'round', 'sticker', 'gif'].includes(kind) ? 144 : 40;
+      }
+    }
+    renderMessages(from > 0 ? from : undefined);
+    if (from > 0 && box.scrollHeight <= box.clientHeight + 64) prependWindow(0, from);
+  }
   if (!messages.length && !data.refresh_failed && !(state.historyBefore > 0)) loadBotIntro();
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  if (key !== state.active) rememberReadingPosition();
   closeStickers();
   sharedMedia?.close(false);
   // The Vault is the index of the peer it was opened for.
@@ -15755,6 +15972,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const refusal = linked?.joinUnconfirmed ? 'Could not confirm membership. Reopen this channel to check.' :
     (retainPreview && channelJoin.refusal) || '';
   const fromLink = linked !== null || mayJoin;
+  const resume = !around && !fromLink && !opts.latest && !unreadAtOpen && !topic &&
+    key !== state.active && telegramCursor(rowAtOpen.top_message) && signedInAccount()
+    ? readingPositions.get(positionKey(key)) : null;
   const linkAccount = signedInAccount();
   const scope = chatMenuScope();
   if (fromLink && (!linkAccount || accountView.changing)) return false;
@@ -15781,6 +16001,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   endOutgoingCall();
   translator?.retire?.(); retireMessageShot();
   const load = ++state.chatLoad;
+  state.resumeLoad = resume ? load : 0;
+  state.historyAfter = 0;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
   } : null;
@@ -15831,7 +16053,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const eb = $('#edit-bar'); if (eb) eb.hidden = true;
   // Don't let back-scrolling compete with the first page while it is in flight.
   state.hasMore = false;
-  restoreDraft();
+  if (!opts.sending) restoreDraft();
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
   if (peer) renderChatHead(peer);
@@ -15852,21 +16074,39 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   box.replaceChildren();
   paintMessageListState();
   if (focusLatestHistory) box.focus({ preventScroll: true });
-  const loading = setTimeout(() => {
+  const loading = requestAnimationFrame(() => {
     if (current() && !box.childElementCount) {
       // A shape in the space the history will fill, not the word "loading"
       // where the messages belong.
-      box.innerHTML = `<div class="hit-empty" role="status">${waitingMarkup(t('Loading…'))}</div>`;
+      box.innerHTML = `<div class="hit-empty history-loading" role="status" aria-label="${esc(t('Loading…'))}">
+        <span class="waiting-shape" aria-hidden="true"></span>
+        <span class="waiting-shape" aria-hidden="true"></span>
+        <span class="waiting-shape" aria-hidden="true"></span>
+      </div>`;
       paintMessageListState();
     }
-  }, 150);
+  });
 
   let allowPreview = true;
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
   if (topic > 0) params.set('topic', String(topic));
   let aroundID = around || (jumpView ? jumpView.post : 0);
-  if (aroundID) params.set('around', String(aroundID));
+  if (aroundID || resume) params.set('around', String(aroundID || resume.id));
+  // Only ordinary history can resume. This is not a search context or a
+  // receipt. Read the local slice immediately and revalidate it separately.
+  const resumeUnavailable = () => {
+    // Back can hide the pane without changing the visit ID. A late
+    // response must not reopen the chat or schedule a read receipt.
+    if (!current() || !$('#app').classList.contains('reading')) return false;
+    readingPositions.delete(positionKey(key));
+    return openPeer(key, 0, null, { latest: true });
+  };
+  const landResume = () => {
+    if (!resume) return;
+    restoreMessageAnchor(box, [{ id: String(resume.id), top: box.getBoundingClientRect().top + resume.offset }]);
+    paintJumpVisibility();
+  };
   // A jump aims at a message that arrived while the chat was closed, so it is
   // usually not in the cache: the route has to fetch the window from Telegram,
   // the same way a linked post does. Without this every channel with unread
@@ -15881,13 +16121,32 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const preview = topic > 0 || aroundID || channelPreview ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
+      if (resume && !data.messages.some(m => m.peer_key === key && m.msg_id === resume.id)) return;
+      if (resume) acceptHistoryEdge(data, key);
       previewLength = data.messages.length;
-      applyHistory(key, data, changes);
+      applyHistory(key, data, changes, !resume);
+      landResume();
     }).catch(() => { /* The normal history request can still succeed. */ });
 
   try {
+    if (resume) params.set('refill', '1');
     let data = await api('/api/messages?' + params);
     if (!current()) return false;
+    if (resume && !data.messages?.some(m => m.peer_key === key && m.msg_id === resume.id)) {
+      return resumeUnavailable();
+    }
+    if (data.refresh_failed && !data.messages?.length && !aroundID && !channelPreview &&
+        !['retired', 'cancelled'].includes(data.refresh_reason)) {
+      await preview;
+      if (!current()) return false;
+      if (previewLength && state.messages.length) {
+        state.hasMore = previewLength >= 50;
+        toast(t(data.refresh_reason === 'flood_wait'
+          ? 'Telegram asked us to wait. Showing cached messages.'
+          : 'Showing cached messages. Use Reload history to try again.'));
+        return true;
+      }
+    }
     allowPreview = false;
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
@@ -15944,7 +16203,11 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       jumpView.post = 0;
       setSearchContext(0, null, null);
     }
-    state.historyBefore = aroundID ? null : wireHistoryCursor(data);
+    if (resume || jumpView) {
+      state.historyAfter = 0;
+      acceptHistoryEdge(data, key);
+    }
+    state.historyBefore = aroundID || resume ? null : wireHistoryCursor(data);
     // Acceptance is published before the paint that reads it: the answer is in
     // hand and current, and a window whose rows happen not to change still has
     // to be drawn as accepted. The comparison below repaints in that case,
@@ -15960,11 +16223,22 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // returns. Older pages load through loadOlder; newer pages through
     // loadNewer and Back to latest.
     if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
-    state.hasMore = jumpView ? true :
+    state.hasMore = jumpView || resume ? true :
       (!around && (state.historyBefore === null
         ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)
         : state.historyBefore > 0));
     paintOlderHistoryControl();
+    // A complete response can exceed the requested page size, for example
+    // when it includes the remainder of a media group. Restore every row
+    // that fits the DOM window even on an identical refresh.
+    if (previewLength && !resume && state.memFrom > 0 && state.messages.length <= MESSAGE_DOM_CAP &&
+        state.memTo === state.messages.length && !selectionLiveInMessages()) {
+      prependWindow(0, state.memFrom);
+    }
+    if (resume) {
+      if (!previewLength) landResume();
+      return true;
+    }
     if (aroundID) {
       const hit = box.querySelector(`.msg[data-id="${aroundID}"]`);
       if (hit) {
@@ -16055,6 +16329,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   } catch (err) {
     await preview;
     if (!current()) return false;
+    if (resume && (err.status === 404 || err.code === 'history_refill_stale' || !state.messages.length)) {
+      return resumeUnavailable();
+    }
     if (jumpView && !linkView && err.status === 404) {
       // The boundary may be gone because it has already been read elsewhere or
       // deleted. That is not a failure of the jump, and it is the same answer for
@@ -16085,7 +16362,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       toast(t(offlineNow()
         ? 'You are not connected. The unread messages will load when the connection returns.'
         : 'Telegram did not answer with the unread messages. Opened the newest ones instead.'), true);
-      void openPeer(key, 0, { latest: true });
+      void openPeer(key, 0, null, { latest: true });
       return true;
     }
     if (state.messages.length) {
@@ -16114,25 +16391,50 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     }
     return false;
   } finally {
-    clearTimeout(loading);
+    cancelAnimationFrame(loading);
     if (current()) state.pendingHistory = null;
   }
 }
 
-function noteOlderDeletion(ids, kept) {
-  const pending = state.pendingOlderHistory;
-  if (!pending?.current() || pending.overflow || !Array.isArray(ids)) return;
-  for (const id of ids) {
-    if (!Number.isSafeInteger(id) || id <= 0 || id >= pending.before) continue;
-    if (pending.deleted.get(id) === false) continue;
-    if (!pending.deleted.has(id) && pending.deleted.size >= 256) {
-      // Discard this response rather than forgetting just one deletion.
-      pending.overflow = true;
-      pending.deleted.clear();
-      return;
+// A page is a snapshot taken before some of the events already on screen.
+// Keep only changes that can intersect it, and fail closed on overflow.
+function notePageChange(id, edit, kept) {
+  if (!telegramCursor(id)) return;
+  for (const page of [state.pendingOlderHistory, state.pendingNewerHistory]) {
+    if (!page?.current() || page.overflow || !onPageSide(page, id)) continue;
+    if (!page.changes.has(id) && page.changes.size >= 256) {
+      page.overflow = true;
+      page.changes.clear();
+      continue;
     }
-    pending.deleted.set(id, kept === true);
+    const prior = page.changes.get(id);
+    if (prior?.removed) continue;
+    if (edit && (edit.edit_ts || 0) < (prior?.edit?.edit_ts || 0)) continue;
+    page.changes.set(id, {
+      edit: edit || prior?.edit, kept: prior?.kept || kept === true, removed: !edit && !kept,
+    });
   }
+}
+
+function onPageSide(page, id) {
+  return page.before ? id < page.before : id > page.after;
+}
+
+function pageRows(page, snapshot) {
+  const rows = new Map();
+  for (const row of snapshot) {
+    const id = telegramCursor(row?.msg_id);
+    if (!id || !onPageSide(page, id) || !inOpenWindow(row)) continue;
+    const change = page.changes.get(id);
+    if (change?.removed) continue;
+    const edit = change?.edit;
+    const message = edit && (edit.edit_ts || 0) >= (row.edit_ts || 0) && !staleCallUpdate(row, edit)
+      ? mergeCounters(row, mergeEditVisibility(row, edit)) : row;
+    if ((rows.get(id)?.edit_ts || 0) > (message.edit_ts || 0)) continue;
+    rows.set(id, change?.kept ? { ...message, deleted: true } : message);
+  }
+  for (const m of state.messages) rows.delete(m.msg_id);
+  return [...rows.values()].sort((a, b) => a.msg_id - b.msg_id);
 }
 
 async function loadOlder() {
@@ -16149,7 +16451,7 @@ async function loadOlder() {
   const before = state.historyBefore ?? state.messages.find(m => m.msg_id > 0)?.msg_id;
   if (!Number.isSafeInteger(before) || before <= 0) return;
   const pending = {
-    before, deleted: new Map(), overflow: false,
+    before, changes: new Map(), overflow: false,
     current: () => state.pendingOlderHistory === pending && state.chatLoad === load &&
       state.active === key && chatMenuScope() === scope && !accountView.changing,
   };
@@ -16167,14 +16469,8 @@ async function loadOlder() {
       toast(t('Could not load this chat.'), true);
       return;
     }
-    const known = new Set(state.messages.map(m => m.msg_id));
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
-    const older = snapshot
-      .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && !hiddenEffective(m) &&
-        pending.deleted.get(m.msg_id) !== false)
-      .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
-      .sort((a, b) => a.msg_id - b.msg_id);
+    const older = pageRows(pending, snapshot);
     const peers = data.peers || {};
     for (const [key, peer] of Object.entries(peers)) {
       if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
@@ -16306,11 +16602,11 @@ async function jumpToBeginning(target) {
 // state.hasMore stays for the older direction, so this checks the chat's own
 // top_message to know whether anything newer exists.
 async function loadNewer() {
-  // Only an unread jump lands on a bounded window short of the newest message;
+  // Resuming or jumping to unread can leave a bounded window short of the newest message.
   // an ordinary open loads the latest page, so there is nothing newer to ask
   // for there.
-  if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView)) return;
-  if (!state.active || !state.messages.length || state.loadingNewer) return;
+  if (!hasNewerHistory() && (!unreadJumpView || !unreadJumpCurrent(unreadJumpView))) return;
+  if (!state.active || !state.messages.length || state.loadingNewer || state.pendingHistory) return;
   const key = state.active;
   // The newer-page route cannot name a topic, and the core refuses it there
   // rather than mixing the forum's conversations: a topic's newest messages
@@ -16318,12 +16614,11 @@ async function loadNewer() {
   if (topicForPeer(key) > 0) return;
   const row = state.dialogs.find((d) => d.peer.key === key);
   const top = telegramCursor(row?.dialog?.top_message);
-  const newest = state.messages.reduce((max, m) => m.peer_key === key &&
-    Number.isSafeInteger(m.msg_id) && m.msg_id > 0 ? Math.max(max, m.msg_id) : max, 0);
+  const newest = activeHistoryEdge() || state.messages.findLast(m => telegramCursor(m.msg_id))?.msg_id;
   if (!top || !newest || newest >= top) return;
   const load = state.chatLoad, scope = chatMenuScope();
   const pending = {
-    after: newest,
+    after: newest, changes: new Map(), overflow: false,
     current: () => state.pendingNewerHistory === pending && state.chatLoad === load &&
       state.active === key && chatMenuScope() === scope && !accountView.changing,
   };
@@ -16331,14 +16626,16 @@ async function loadNewer() {
   state.loadingNewer = true;
   try {
     const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&after=${newest}&limit=50`);
-    if (!pending.current()) return;
-    const snapshot = Array.isArray(data.messages) ? data.messages : [];
-    const known = new Set(state.messages.map((m) => m.msg_id));
-    const newer = snapshot
-      .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > newest &&
-        !hiddenTimedService(m) && !hiddenEffective(m) && !known.has(m.msg_id))
-      .sort((a, b) => a.msg_id - b.msg_id);
-    state.loadingNewer = false;
+    if (!pending.current() || pending.overflow) return;
+    if (data.refresh_failed) {
+      if (!['cancelled', 'retired'].includes(data.refresh_reason)) {
+        toast(t(data.refresh_reason === 'flood_wait'
+          ? 'Telegram asked us to wait. Showing cached messages.'
+          : 'Showing cached messages. Use Reload history to try again.'));
+      }
+      return;
+    }
+    const newer = pageRows(pending, Array.isArray(data.messages) ? data.messages : []);
     // A newer page brings quotes too, in the same shape as every other page.
     // This is where a fresh message lands, and the message it quotes is usually
     // above the bounded window the reader walked down from, so without the
@@ -16346,16 +16643,23 @@ async function loadNewer() {
     // original message".
     const scope = replyScope(key);
     applyPageReplies(key, data);
+    const oldEnd = contiguousLength();
+    acceptHistoryEdge(data, key);
+    const box = $('#messages');
+    const anchors = visibleMessageAnchors(box);
     if (newer.length) {
-      const box = $('#messages');
-      const atBottom = nearHistoryEnd(box);
-      state.messages = state.messages.concat(newer);
+      if (oldEnd === state.messages.length) state.messages.push(...newer);
+      else {
+        const tail = state.messages.splice(oldEnd).concat(newer);
+        tail.sort((a, b) => a.msg_id - b.msg_id);
+        state.messages = state.messages.concat(tail);
+      }
       pruneReplyPreviews(scope, state.messages);
-      appendDOM(newer);
-      // The reader was at the bottom of the window: keep them at the bottom so
-      // the freshly loaded page is in view and the walk continues down to the
-      // newest message instead of stopping at the old edge.
-      if (atBottom) box.scrollTop = box.scrollHeight;
+    }
+    if (state.memTo === oldEnd && oldEnd < contiguousLength()) {
+      appendWindow(oldEnd, Math.min(contiguousLength(), oldEnd + MESSAGE_PAGE));
+      restoreMessageAnchor(box, anchors);
+      paintJumpVisibility();
     }
   } catch (err) {
     if (pending.current()) toast(err.message, true);
@@ -16377,6 +16681,13 @@ function appendMessage(msg, edited = false) {
   // does not come back because a copy of it was delivered.
   if (hiddenEffective(msg)) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
+  const edge = activeHistoryEdge();
+  if (known < 0 && !edited && edge && msg.msg_id > edge) {
+    let at = state.messages.length;
+    while (at && state.messages[at - 1].msg_id > msg.msg_id) at--;
+    state.messages.splice(at, 0, msg);
+    return;
+  }
   // An edit to an unloaded older message is not a new bubble at the bottom.
   if ((edited && known < 0) || (known >= 0 && (
     (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0) || staleCallUpdate(state.messages[known], msg)
@@ -16404,6 +16715,15 @@ function appendMessage(msg, edited = false) {
       state.messages[local] = msg;
       replaceRow(msg);
     } else {
+      const last = state.messages.at(-1);
+      if (msg.msg_id > 0 && last && (last.msg_id < 0 || last.msg_id > msg.msg_id)) {
+        const index = state.messages.findIndex(m => m.msg_id < 0 || m.msg_id > msg.msg_id);
+        state.messages.splice(index, 0, msg);
+        if (index < state.memFrom) state.memFrom++;
+        state.memTo++;
+        renderMessages();
+        return;
+      }
       state.messages.push(msg);
       // The window is not at the newest message when the reader is up in the
       // history: the bubble is drawn when they come back down to it.
@@ -17310,12 +17630,48 @@ function updateComposerCount() {
   paintComposerControls();
 }
 
+let lastLocalMessageID = 0;
+
+// A live echo can beat the send response. Reconcile by server ID and keep
+// newer edits, even for two simultaneous sends with identical text.
+function settleTextSend(pending, message) {
+  const index = state.messages.findIndex(m => m.msg_id === pending.msg_id);
+  if (index < 0) return;
+  pending.pending = false;
+  pending.local = !message;
+  if (!message) {
+    replaceRow(pending);
+    return;
+  }
+  const wasLast = index === state.messages.length - 1;
+  state.messages.splice(index, 1);
+  const known = state.messages.find(m => m.msg_id === message.msg_id);
+  const tail = state.messages.at(-1);
+  if (!known && wasLast && (!tail || (tail.msg_id > 0 && tail.msg_id < message.msg_id)) &&
+      dropLastRow(pending.msg_id)) {
+    state.messages.push(message);
+    state.msgCtx = ctxBefore(state.messages.length - 1);
+    state.memTo = state.messages.length - 1;
+    appendDOM([message]);
+    scrollToLatest();
+  } else {
+    if (!known) {
+      const at = state.messages.findIndex(m => m.msg_id < 0 || m.msg_id > message.msg_id);
+      state.messages.splice(at < 0 ? state.messages.length : at, 0, message);
+    }
+    renderMessages();
+  }
+  if (!known) state.pendingHistory?.push({message, edited: false});
+  const top = telegramCursor(state.dialogs.find(d => d.peer.key === message.peer_key)?.dialog?.top_message);
+  if (!top || message.msg_id >= top) touchDialog(message.peer_key, known || message);
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const raw = box.value;
   const text = raw.trim();
   const peer = state.active;
-  const current = textSendView(peer);
+  let current = textSendView(peer);
   // Editing is not sending. An empty composer during an edit means the caption
   // is being cleared, and saveEdit decides whether this message can be emptied;
   // checking the text here first would leave that clear with no way to ask.
@@ -17346,10 +17702,11 @@ async function sendMessage() {
   // send has actually gone: a refused send keeps the draft for the retry.
   refreshRowPreview(peer);
   box.style.height = 'auto';
+  lastLocalMessageID = Math.min(-Date.now(), lastLocalMessageID - 1);
   const pending = {
     peer_key: peer,
     reply_to: replyTo,
-    msg_id: -Date.now(),
+    msg_id: lastLocalMessageID,
     sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
     ts: Math.floor(Date.now() / 1000),
     text,
@@ -17360,6 +17717,16 @@ async function sendMessage() {
     media_json: '',
   };
   pending.pending = true;
+  if (activeHistoryEdge()) {
+    // A pending row at the end of a partial history must not make an unseen
+    // live suffix look contiguous. Start a latest-page visit now. Its cache
+    // and live responses both retain the synthetic row until the send settles.
+    const unsent = state.messages.filter(m => m.msg_id < 0);
+    void openPeer(peer, 0, null, { latest: true, sending: true });
+    current = textSendView(peer);
+    if (!current) return;
+    state.messages.push(...unsent);
+  }
   state.messages.push(pending);
   // Sending puts the reader back on the newest message, so the window follows
   // them there and the bubble is drawn where they will look for it.
@@ -17381,33 +17748,11 @@ async function sendMessage() {
     clearServerDraft(peer, sendDraft);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
-    const dropped = dropLastRow(pending.msg_id);
-    state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
-    let tail;
-    if (message) {
-      tail = message;
-    } else {
-      // The core says the message went but had no copy to hand back. Keep the
-      // bubble where it is and stop calling it pending; the copy that arrives
-      // later takes its place.
-      pending.pending = false;
-      pending.local = true;
-      tail = pending;
-    }
-    state.messages.push(tail);
-    if (dropped) {
-      state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([tail]);
-      scrollToLatest();
-    } else {
-      state.pinBottom = true;
-      renderMessages();
-    }
+    settleTextSend(pending, message);
     if ((state.replyTo || 0) === replyTo) {
       state.replyTo = null;
       $('#reply-bar').hidden = true;
     }
-    touchDialog(peer, message);
   } catch (err) {
     // The account's refusal remains relevant after switching chats, but not
     // after switching or retiring the account/session that made the request.
@@ -17444,20 +17789,7 @@ async function retrySend(id) {
     clearServerDraft(peer, sendDraft);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
-    const dropped = dropLastRow(row.msg_id);
-    state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
-    row.pending = false;
-    row.local = !message;
-    const tail = message || row;
-    state.messages.push(tail);
-    if (dropped) {
-      state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([tail]);
-      scrollToLatest();
-    } else {
-      renderMessages();
-    }
-    touchDialog(peer, message);
+    settleTextSend(row, message);
   } catch (err) {
     startSendWait(peer, err, waitOwner);
     if (!current()) return;
@@ -21246,6 +21578,7 @@ function handleEvent(name, payload) {
           !state.messages.some((m) => m.peer_key === state.active && !m.out && !m.deleted &&
             telegramCursor(m.msg_id) > read.floor);
         state.pendingHistory?.push({ message: msg, edited });
+        if (edited) notePageChange(msg.msg_id, msg);
         retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
         refreshQuoteSourceRows(msg.peer_key, msg.msg_id);
@@ -21277,7 +21610,7 @@ function handleEvent(name, payload) {
       // message in a chat that is not open. In an ordinary view of the chat the
       // reader sees it at once, so it is not unread.
       const historicalView = state.active && state.active === msg.peer_key &&
-        state.searchTarget > 0 && !msg.out && !edited;
+        (state.searchTarget > 0 || hasNewerHistory()) && !msg.out && !edited;
       const change = { msg, edited, unread: !msg.out && (msg.peer_key !== state.active || historicalView) };
       // Told once, and only for a chat that is not already on screen in
       // front of the person.
@@ -21446,7 +21779,7 @@ function handleEvent(name, payload) {
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
       for (const id of ids) retireQuoteSource(state.active, id, !payload.kept);
       state.pendingHistory?.push({ ids, kept: payload.kept });
-      noteOlderDeletion(ids, payload.kept);
+      for (const id of ids) notePageChange(id, null, payload.kept);
       if (payload.kept) {
         // Keeping deleted messages is on: the message stays and says it was
         // deleted. Nothing else about it changes.
@@ -21815,12 +22148,12 @@ async function resyncOpenWindow(topicAtStart = null) {
   // at the list, and the list is what runResync has already reconciled.
   if (!key) return RESYNC.NoChat;
   if (state.status?.state !== 'ready' || accountView.changing) return RESYNC.Stale;
-  const scope = chatMenuScope();
+  const scope = chatMenuScope(), load = state.chatLoad;
   const topicWanted = topicAtStart === null ? topicForPeer(key) : topicAtStart;
   // The peer and the scope are not enough: a forum's topic is part of which
   // window this is, and a reply for the same peer in another topic is a reply
   // for a window the reader has left.
-  const current = () => state.active === key && chatMenuScope() === scope &&
+  const current = () => state.active === key && state.chatLoad === load && chatMenuScope() === scope &&
     topicForPeer(key) === topicWanted &&
     state.status?.state === 'ready' && !accountView.changing;
   const params = new URLSearchParams({ peer: key, limit: '50' });
@@ -27202,7 +27535,9 @@ function bindApp() {
     }
   });
 
+  let historyGestureLoad = -1;
   const noteUnreadScrollIntent = (event) => {
+    if (event.isTrusted) historyGestureLoad = state.chatLoad;
     const view = unreadJumpView;
     if (!event.isTrusted || !view?.peer.startsWith('channel:') || view.unresolved ||
         view.finalRead || !unreadJumpCurrent(view)) return;
@@ -27222,6 +27557,8 @@ function bindApp() {
   historyBox.addEventListener('touchmove', noteUnreadScrollIntent, { passive: true });
   historyBox.addEventListener('pointerdown', noteUnreadScrollIntent, { capture: true });
   historyBox.addEventListener('keydown', noteUnreadScrollIntent);
+  let lastHistoryLoad = -1;
+  let lastHistoryTop = 0;
   historyBox.addEventListener('scroll', () => {
     // An unread jump sits in real contiguous history, not a search result:
     // walking up asks for older messages like any other chat, and the bar
@@ -27230,14 +27567,22 @@ function bindApp() {
       $('#jump').hidden = true; paintJumpRow(); scanVisibleUnread(); return;
     }
     const box = $('#messages');
-    if (box.scrollTop < HISTORY_EDGE) loadOlder();
+    // Start I/O a viewport ahead. Keep the smaller threshold for sticky
+    // bottom behavior and for inserting pages already in memory.
+    const lead = historyGestureLoad === state.chatLoad
+      ? Math.max(HISTORY_EDGE, Math.min(1200, box.clientHeight)) : HISTORY_EDGE;
+    const delta = lastHistoryLoad === state.chatLoad ? box.scrollTop - lastHistoryTop : 0;
+    lastHistoryLoad = state.chatLoad;
+    lastHistoryTop = box.scrollTop;
+    if (box.scrollTop < (!state.memFrom && delta < 0 ? lead : HISTORY_EDGE)) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.
     // Explicit Latest uses its own bounded render below.
-    if (state.memTo < state.messages.length && nearHistoryEnd(box)) {
+    const available = contiguousLength();
+    if (state.memTo < available && nearHistoryEnd(box)) {
       const anchors = visibleMessageAnchors(box);
-      appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
+      appendWindow(state.memTo, Math.min(available, state.memTo + MESSAGE_PAGE));
       restoreMessageAnchor(box, anchors);
     }
     // Reaching the bottom of a bounded jump window asks the core for the
@@ -27248,8 +27593,8 @@ function bindApp() {
     // the messages it holds; the strip's own visibility decision stays in
     // paintJumpVisibility, which asks jumpShouldShow() rather than the scroll
     // position alone.
-    const memoryEnd = state.memTo >= state.messages.length;
-    if (memoryEnd && nearHistoryEnd(box)) void loadNewer();
+    const memoryEnd = state.memTo >= available;
+    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < (delta > 0 ? lead : HISTORY_EDGE)) void loadNewer();
     paintJumpVisibility();
     scanVisibleUnread();
   });
@@ -27276,7 +27621,7 @@ function bindApp() {
     // end of that window instead of at the newest message. Anywhere else the
     // button is what it looks like, a scroll to the bottom of the list.
     const box = $('#messages');
-    if (box.querySelector('#chat-retry') || (unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
+    if (box.querySelector('#chat-retry') || hasNewerHistory() || (unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
       if (unreadJumpView) unreadJumpView.scrollIntent = null;
       void openPeer(state.active, 0, null, { latest: true });
       return;

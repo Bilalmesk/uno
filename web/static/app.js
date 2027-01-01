@@ -4217,9 +4217,25 @@ function bindSelectionNarrowing() {
     return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
   }) || null;
 
-  const restore = () => {
+  // A press that ends without committing leaves nothing of its own behind: the
+  // partial highlight the drag painted is not a selection the person finished,
+  // and keeping it would leave a range that the whole-message selection knows
+  // nothing about. Only a range this press painted is cleared - one that lies in
+  // the bubble it started on and differs from the text that was there before -
+  // so an ordinary selection made since is left alone.
+  const clearOwnedRange = (press) => {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const owned = press.bubble.isConnected && press.bubble.contains(range.startContainer) &&
+      press.bubble.contains(range.endContainer) && selection.toString() !== press.rangeThen;
+    if (owned) selection.removeAllRanges();
+  };
+
+  const restore = (clearRange = false) => {
     if (!pressed) return;
     const { bubble, shielded, bubbleEvents } = pressed;
+    if (clearRange) clearOwnedRange(pressed);
     pressed = null;
     shielded.forEach(({ el, value, inert }) => { el.style.pointerEvents = value; el.inert = inert; });
     bubble.style.pointerEvents = bubbleEvents;
@@ -4278,7 +4294,7 @@ function bindSelectionNarrowing() {
         selection.toString() !== pressed.rangeThen && range && !range.collapsed &&
         pressed.bubble.contains(range.startContainer) &&
         pressed.bubble.contains(range.endContainer));
-    restore();
+    restore(!commit);
     if (narrowed) stopSelect();
   };
 
@@ -4296,8 +4312,8 @@ function bindSelectionNarrowing() {
   }, true);
   window.addEventListener('pointerup', event => finish(event, true), true);
   window.addEventListener('pointercancel', event => finish(event, false), true);
-  window.addEventListener('blur', () => restore());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) restore(); });
+  window.addEventListener('blur', () => restore(true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) restore(true); });
 }
 
 function bindSelectionHistory() {

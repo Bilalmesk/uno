@@ -51,13 +51,28 @@ const puppeteer = require('puppeteer-core');
       const bubble = document.querySelector('.msg[data-id="405"] .bubble');
       window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, isPrimary: true, bubbles: true }));
       await new Promise((r) => requestAnimationFrame(r));
-      return { selectMode: state.selectMode, inert: bubble.inert, pe: bubble.style.pointerEvents };
+      return {
+        selectMode: state.selectMode, inert: bubble.inert, pe: bubble.style.pointerEvents,
+        // The range the cancelled drag painted, read immediately: a partial
+        // highlight left behind is a selection nobody finished.
+        textNow: window.getSelection()?.toString() || '',
+        ranges: window.getSelection()?.rangeCount || 0,
+      };
     }, pressId);
     await page.mouse.up();
+    const afterRelease = await page.evaluate(() => ({
+      text: window.getSelection()?.toString() || '',
+      ranges: window.getSelection()?.rangeCount || 0,
+      selectMode: state.selectMode,
+    }));
 
     assert.equal(after.selectMode, true, 'a cancelled press does not end the whole-message selection');
     assert.equal(after.inert, true, 'and the bubble is put back');
     assert.equal(after.pe, '', 'with the pointer events it set cleared');
+    assert.equal(after.textNow, '', 'a cancelled press leaves no partial highlight of its own');
+    assert.equal(after.ranges, 0, 'and no range of its own');
+    assert.equal(afterRelease.text, '', 'still none after the release');
+    assert.equal(afterRelease.ranges, 0, 'and no range after the release either');
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection cancel: a cancelled press restores and commits no narrowing.');
   } finally {

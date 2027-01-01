@@ -1,0 +1,214 @@
+// Package media reads the few facts about an uploaded file that Telegram needs
+// in order to lay it out: a video's pixel size and duration.
+//
+// Telegram classifies an upload by the attributes attached to it, not by the
+// mime type the sender claims. A video sent without DocumentAttributeVideo is
+// stored and shown as an animation, which is what a GIF is. The attributes need
+// the pixel size, so the size has to be read from the bytes.
+package media
+
+import (
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+)
+
+// ErrNoMetadata means the bytes are not a container this package can read, or
+// they carry no video track. Callers must not treat it as a zero size.
+var ErrNoMetadata = errors.New("no readable video metadata")
+
+// Video is what a video container states about itself. Both fields come from
+// the file; nothing here is estimated.
+type Video struct {
+	Width    int
+	Height   int
+	Duration int // seconds, rounded down
+}
+
+// moovLimit bounds how much of a moov box is held in memory. A real moov is a
+// few kilobytes; this only stops a malformed file from being read whole.
+const moovLimit = 16 << 20
+
+// ProbeMP4 reads the pixel size and duration of an ISO base media (MP4/MOV)
+// file without reading the media data: it walks the top-level boxes and only
+// loads moov.
+func ProbeMP4(path string) (Video, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Video{}, err
+	}
+	defer f.Close()
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return Video{}, err
+	}
+	moov, err := findBox(f, size, 0, 0, "moov")
+	if err != nil {
+		return Video{}, err
+	}
+	if len(moov) == 0 {
+		return Video{}, ErrNoMetadata
+	}
+	video, err := readMoov(moov)
+	if err != nil {
+		return Video{}, err
+	}
+	if video.Width <= 0 || video.Height <= 0 {
+		return Video{}, ErrNoMetadata
+	}
+	return video, nil
+}
+
+// findBox returns the payload of the first box of the wanted type among the
+// children of the given range. A moov box is loaded into memory; any other box
+// is skipped by seeking, so an mdat of any size costs nothing.
+func findBox(f *os.File, size, offset, depth int64, want string) ([]byte, error) {
+	if depth > 4 {
+		return nil, ErrNoMetadata
+	}
+	for offset < size {
+		var header [8]byte
+		if _, err := f.ReadAt(header[:], offset); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil, ErrNoMetadata
+			}
+			return nil, err
+		}
+		boxLen := int64(binary.BigEndian.Uint32(header[:4]))
+		kind := string(header[4:8])
+		body := offset + 8
+		switch boxLen {
+		case 1:
+			// A 64-bit length follows the type.
+			var wide [8]byte
+			if _, err := f.ReadAt(wide[:], offset+8); err != nil {
+				return nil, ErrNoMetadata
+			}
+			boxLen = int64(binary.BigEndian.Uint64(wide[:]))
+			body = offset + 16
+		case 0:
+			// The box runs to the end of the file.
+			boxLen = size - offset
+		}
+		if boxLen < body-offset || offset+boxLen > size {
+			return nil, ErrNoMetadata
+		}
+		payload := boxLen - (body - offset)
+		if kind == want {
+			if payload > moovLimit {
+				return nil, ErrNoMetadata
+			}
+			buf := make([]byte, payload)
+			if _, err := f.ReadAt(buf, body); err != nil {
+				return nil, ErrNoMetadata
+			}
+			return buf, nil
+		}
+		offset += boxLen
+	}
+	return nil, nil
+}
+
+// readMoov walks the moov payload. The duration comes from mvhd; the size from
+// the first track header that states a non-zero size, which is the video track
+// in a normal file.
+func readMoov(moov []byte) (Video, error) {
+	var video Video
+	found := false
+	for _, box := range children(moov) {
+		switch box.kind {
+		case "mvhd":
+			if seconds, ok := mvhdDuration(box.body); ok {
+				video.Duration = seconds
+			}
+		case "trak":
+			for _, inner := range children(box.body) {
+				if inner.kind != "tkhd" {
+					continue
+				}
+				w, h, ok := tkhdSize(inner.body)
+				if ok && !found {
+					video.Width, video.Height, found = w, h, true
+				}
+			}
+		}
+	}
+	if !found {
+		return Video{}, ErrNoMetadata
+	}
+	return video, nil
+}
+
+type box struct {
+	kind string
+	body []byte
+}
+
+// children splits a payload into its boxes, skipping anything it cannot frame
+// rather than guessing at the rest.
+func children(payload []byte) []box {
+	var boxes []box
+	for len(payload) >= 8 {
+		boxLen := int64(binary.BigEndian.Uint32(payload[:4]))
+		kind := string(payload[4:8])
+		body := int64(8)
+		if boxLen == 1 {
+			if len(payload) < 16 {
+				return boxes
+			}
+			boxLen = int64(binary.BigEndian.Uint64(payload[8:16]))
+			body = 16
+		}
+		if boxLen < body || boxLen > int64(len(payload)) {
+			return boxes
+		}
+		boxes = append(boxes, box{kind: kind, body: payload[body:boxLen]})
+		payload = payload[boxLen:]
+	}
+	return boxes
+}
+
+// mvhdDuration returns the movie duration in whole seconds.
+func mvhdDuration(body []byte) (int, bool) {
+	if len(body) < 20 {
+		return 0, false
+	}
+	version := body[0]
+	if version == 1 {
+		if len(body) < 32 {
+			return 0, false
+		}
+		timescale := binary.BigEndian.Uint32(body[20:24])
+		duration := binary.BigEndian.Uint64(body[24:32])
+		if timescale == 0 {
+			return 0, false
+		}
+		return int(duration / uint64(timescale)), true
+	}
+	timescale := binary.BigEndian.Uint32(body[12:16])
+	duration := binary.BigEndian.Uint32(body[16:20])
+	if timescale == 0 {
+		return 0, false
+	}
+	return int(duration / timescale), true
+}
+
+// tkhdSize returns the track's display size. Both fields are 16.16 fixed point.
+func tkhdSize(body []byte) (int, int, bool) {
+	var tail int
+	switch {
+	case len(body) == 0:
+		return 0, 0, false
+	case body[0] == 1:
+		tail = 4 + 8 + 8 + 4 + 4 + 8 + 8 + 2 + 2 + 2 + 2 + 36
+	default:
+		tail = 4 + 4 + 4 + 4 + 4 + 4 + 8 + 2 + 2 + 2 + 2 + 36
+	}
+	if len(body) < tail+8 {
+		return 0, 0, false
+	}
+	w := int(binary.BigEndian.Uint32(body[tail : tail+4]))
+	h := int(binary.BigEndian.Uint32(body[tail+4 : tail+8]))
+	return w >> 16, h >> 16, true
+}

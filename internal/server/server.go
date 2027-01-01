@@ -1591,6 +1591,11 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	caption := r.FormValue("caption")
 	audio := r.FormValue("audio") == "1"
 	duration, _ := strconv.Atoi(r.FormValue("duration"))
+	// The composer measures a video's pixel size and duration from the file it
+	// is about to send, so Telegram can lay the message out. Absent numbers stay
+	// absent: the uploader reads them from the file rather than sending a zero.
+	width, _ := strconv.Atoi(r.FormValue("width"))
+	height, _ := strconv.Atoi(r.FormValue("height"))
 	// The recording's envelope, in the same one-byte-per-slice form Telegram
 	// uses. Refused rather than clamped when it is not that shape: a wave drawn
 	// from a malformed envelope would be a shape nothing measured.
@@ -1632,6 +1637,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	var msg store.Message
 	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
 		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent, waveform)
+	} else if tg.VideoMime(mime) {
+		msg, err = s.mgr.SendVideo(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, width, height, silent)
 	} else {
 		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
@@ -1656,6 +1663,8 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 		DataB64  string `json:"data_b64"`
 		Audio    bool   `json:"audio"`
 		Duration int    `json:"duration"`
+		Width    int    `json:"width"`
+		Height   int    `json:"height"`
 		Silent   bool   `json:"silent"`
 		Waveform []byte `json:"waveform"`
 	}
@@ -1707,6 +1716,8 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	var msg store.Message
 	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
 		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent, req.Waveform)
+	} else if tg.VideoMime(mime) {
+		msg, err = s.mgr.SendVideo(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Width, req.Height, req.Silent)
 	} else {
 		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}

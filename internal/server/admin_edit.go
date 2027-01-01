@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +15,17 @@ import (
 
 func adminEditIDs(account, peer, user string) bool {
 	return validAccountID(account) && validDialogActionPeer(peer) && strings.HasPrefix(peer, "channel:") && validDialogActionPeer(user) && strings.HasPrefix(user, "user:") && user != "user:"+account
+}
+
+// adminEditRefusal keeps the one refusal that is about the target rather than
+// about the reader's rights: an administrator holding a right this account may
+// not grant is a fact about that administrator, and saying "check your rights"
+// would send the reader looking for a problem that is not theirs.
+func adminEditRefusal(err error) error {
+	if errors.Is(err, tg.ErrAdminBeyondCeiling) {
+		return tg.ErrAdminBeyondCeiling
+	}
+	return tg.ErrAdminEdit
 }
 func (s *Server) handleReviewAdmin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -27,7 +39,7 @@ func (s *Server) handleReviewAdmin(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	editor, current, err := s.mgr.ReviewAdmin(ctx, account, peer, user)
 	if err != nil || current == nil {
-		fail(w, http.StatusForbidden, tg.ErrAdminEdit)
+		fail(w, http.StatusForbidden, adminEditRefusal(err))
 		return
 	}
 	payload, err := json.Marshal(editor)
@@ -66,7 +78,7 @@ func (s *Server) handleEditAdmin(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.mgr.EditAdmin(ctx, d.account, d.peer, d.user, d.revision, d.change); err != nil {
-		fail(w, http.StatusConflict, tg.ErrAdminEdit)
+		fail(w, http.StatusConflict, adminEditRefusal(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"peer": d.peer, "user": d.user, "action": d.change.Action})

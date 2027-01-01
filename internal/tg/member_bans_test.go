@@ -79,24 +79,30 @@ func TestMemberBansCheckListAndDecision(t *testing.T) {
 		}
 		row := rows[0]
 		f.changed = true
-		if applyMemberBan(ctx, f, ch, s, row, 0, s.current) == nil || len(f.writes) > 0 {
+		if _, err := applyMemberBan(ctx, f, ch, s, row, 0, s.current); err == nil || len(f.writes) > 0 {
 			t.Fatal("promoted target")
 		}
 		f.changed = false
 		f.checks, f.revoked = 0, true
-		if applyMemberBan(ctx, f, ch, s, row, 0, s.current) == nil || len(f.writes) > 0 {
+		if _, err := applyMemberBan(ctx, f, ch, s, row, 0, s.current); err == nil || len(f.writes) > 0 {
 			t.Fatal("revoked authority")
 		}
 		f.revoked = false
-		if applyMemberBan(ctx, f, ch, s, row, 0, func() bool { return false }) == nil || len(f.writes) > 0 {
+		if _, err := applyMemberBan(ctx, f, ch, s, row, 0, func() bool { return false }); err == nil || len(f.writes) > 0 {
 			t.Fatal("retired review")
 		}
 		hours := 24
 		if banned {
 			hours = 0
 		}
-		if applyMemberBan(ctx, f, ch, s, row, hours, s.current) != nil || len(f.writes) != 1 {
+		// The end that was accepted comes back with the answer: a ban of thirty
+		// days and a ban with no end are otherwise the same line on screen.
+		until, err := applyMemberBan(ctx, f, ch, s, row, hours, s.current)
+		if err != nil || len(f.writes) != 1 {
 			t.Fatal("not written exactly once")
+		}
+		if until != f.writes[0].BannedRights.UntilDate || (hours == 0 && until != 0) {
+			t.Fatalf("the accepted end was not reported: %d", until)
 		}
 		req := f.writes[0]
 		target := req.Participant.(*tg.InputPeerUser)
@@ -110,7 +116,7 @@ func TestMemberBansCheckListAndDecision(t *testing.T) {
 			t.Fatal("duration changed")
 		}
 		f.refused = true
-		if applyMemberBan(ctx, f, ch, s, row, hours, s.current) != ErrBanUnavailable || len(f.writes) != 2 {
+		if _, err := applyMemberBan(ctx, f, ch, s, row, hours, s.current); !errors.Is(err, ErrBanUnavailable) || len(f.writes) != 2 {
 			t.Fatal("refusal was retried or hidden")
 		}
 	}

@@ -3,12 +3,58 @@ package tg
 import (
 	"context"
 	"errors"
+	"net"
 	"strconv"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
+// ErrAdminLog is the answer that proves nothing: a result that could not be
+// trusted, a session that was not the one asked about, or a caller mistake.
+// The interface must treat it as unverified - withdraw what it cannot stand
+// behind, and never as a statement about what the account may do.
 var ErrAdminLog = errors.New("admin log unavailable")
+
+// ErrAdminLogDenied is Telegram's own refusal to this account here. It is the
+// only answer that is evidence about authority, and the only one the interface
+// may retire a control on.
+var ErrAdminLogDenied = errors.New("admin log denied")
+
+// ErrAdminLogRetryable is a request that did not complete - a transport or
+// timeout failure, a cancellation, a flood wait. It says nothing about
+// authority, so the interface keeps its controls and offers the retry.
+var ErrAdminLogRetryable = errors.New("admin log did not complete")
+
+// adminLogFailure sorts a failed call into the three answers above. Only a
+// typed refusal from Telegram is a denial; a request that never arrived, or an
+// answer that cannot be trusted, proves nothing about the right to read.
+func adminLogFailure(err error) error {
+	switch {
+	case err == nil:
+		return ErrAdminLog
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return ErrAdminLogRetryable
+	}
+	if wait, ok := tgerr.AsFloodWait(err); ok && wait > 0 {
+		return ErrAdminLogRetryable
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return ErrAdminLogRetryable
+	}
+	if rpcErr, typed := tgerr.As(err); typed && rpcErr != nil {
+		switch rpcErr.Code {
+		case 400, 403:
+			// CHAT_ADMIN_REQUIRED, CHANNEL_INVALID, CHANNEL_PRIVATE and the
+			// rest of the refusals: Telegram has answered, and the answer is no.
+			return ErrAdminLogDenied
+		case 420, 500:
+			return ErrAdminLogRetryable
+		}
+	}
+	return ErrAdminLog
+}
 
 // Return summaries only. Raw actions can contain deleted messages, locations,
 // private invite links and complete user records. Never put them in the store.
@@ -39,7 +85,13 @@ func (m *Manager) AdminLog(ctx context.Context, account, key, filter string, bef
 	}
 	// Telegram authorizes each page. Invite rights aren't a prerequisite for log access.
 	page, err := fetchAdminLog(ctx, session.client.API(), channel, filter, before)
-	if err != nil || !session.current() {
+	if err != nil {
+		// The three answers stay distinct: the route turns them into 403 for a
+		// denial, 503 for a request that did not complete, and 502 for anything
+		// that proves nothing.
+		return AdminPage{}, nil, err
+	}
+	if !session.current() {
 		return AdminPage{}, nil, ErrAdminLog
 	}
 	page.Peer = key
@@ -48,8 +100,11 @@ func (m *Manager) AdminLog(ctx context.Context, account, key, filter string, bef
 
 func fetchAdminLog(ctx context.Context, api adminLogRPC, channel tg.InputChannelClass, filter string, before int64) (AdminPage, error) {
 	const limit = 50
-	if before < 0 || ctx.Err() != nil {
+	if before < 0 {
 		return AdminPage{}, ErrAdminLog
+	}
+	if ctx.Err() != nil {
+		return AdminPage{}, ErrAdminLogRetryable
 	}
 	req := &tg.ChannelsGetAdminLogRequest{Channel: channel, Limit: limit, MaxID: before}
 	switch filter {
@@ -66,7 +121,13 @@ func fetchAdminLog(ctx context.Context, api adminLogRPC, channel tg.InputChannel
 		return AdminPage{}, ErrAdminLog
 	}
 	result, err := api.ChannelsGetAdminLog(ctx, req)
-	if err != nil || ctx.Err() != nil || result == nil || len(result.Events) > limit {
+	if err != nil {
+		return AdminPage{}, adminLogFailure(err)
+	}
+	if ctx.Err() != nil {
+		return AdminPage{}, ErrAdminLogRetryable
+	}
+	if result == nil || len(result.Events) > limit {
 		return AdminPage{}, ErrAdminLog
 	}
 	names := make(map[int64]string)

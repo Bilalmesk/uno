@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,5 +32,43 @@ func TestAdminLogBoundAtHandoff(t *testing.T) {
 		if w.Code != tc.code || called != (tc.code != 400) || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "Private") != (tc.code == 200) {
 			t.Fatalf("handoff failed for %+v: %d", tc, w.Code)
 		}
+	}
+}
+
+// The route is where the three answers become something the page can act on: a
+// denial it may retire a control on, a request that did not complete which it
+// should retry with the control in hand, and an answer that proves nothing.
+func TestAdminLogAnswersAreDistinct(t *testing.T) {
+	const path = "/api/admin-log?peer=channel:72&account_id=9&filter=all"
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"a denial is a refusal", tg.ErrAdminLogDenied, http.StatusForbidden},
+		{"a request that did not complete is retryable", tg.ErrAdminLogRetryable, http.StatusServiceUnavailable},
+		{"an answer that proves nothing is not a refusal", tg.ErrAdminLog, http.StatusBadGateway},
+		{"an untyped failure is not a refusal", errors.New("boom"), http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
+				func(context.Context, string, string, string, int64) (tg.AdminPage, func() bool, error) {
+					return tg.AdminPage{}, nil, tc.err
+				})
+			if w.Code != tc.code {
+				t.Fatalf("%s: got %d, want %d", tc.name, w.Code, tc.code)
+			}
+		})
+	}
+	// The positive control: the same route with a page answers 200, so the codes
+	// above are the route's decision rather than the only thing it can return.
+	w := httptest.NewRecorder()
+	serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
+		func(_ context.Context, _, key, _, _ string) (tg.AdminPage, func() bool, error) {
+			return tg.AdminPage{Peer: key, Events: []tg.AdminEvent{}}, func() bool { return true }, nil
+		})
+	if w.Code != http.StatusOK {
+		t.Fatalf("control: got %d, want 200", w.Code)
 	}
 }

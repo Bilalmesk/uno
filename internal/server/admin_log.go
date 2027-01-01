@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -36,7 +37,15 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	page, current, err := load(ctx, account, peer, filter, before)
-	if err != nil || page.Peer != peer || current == nil {
+	if err != nil {
+		fail(w, adminLogStatus(err), err)
+		return
+	}
+	// A page that belongs to a session which has since changed is not this
+	// session's answer. It is the one 403 here that is not about authority, and
+	// withdrawing on it is right either way: the answer came from an account
+	// that is no longer the one asking.
+	if page.Peer != peer || current == nil {
 		fail(w, http.StatusForbidden, tg.ErrAdminLog)
 		return
 	}
@@ -47,4 +56,18 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = w.Write(body)
+}
+
+// adminLogStatus is the whole of what the interface needs to tell the three
+// answers apart: a refusal it may retire a control on, a request that did not
+// complete and should be retried with the control still in hand, and an answer
+// that proves nothing, which the interface treats as unverified.
+func adminLogStatus(err error) int {
+	switch {
+	case errors.Is(err, tg.ErrAdminLogDenied):
+		return http.StatusForbidden
+	case errors.Is(err, tg.ErrAdminLogRetryable):
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusBadGateway
 }

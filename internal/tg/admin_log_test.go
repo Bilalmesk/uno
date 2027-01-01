@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 type fakeAdminLog struct {
@@ -77,5 +79,43 @@ func TestAdminLogRefusesStaleOrMalformedResults(t *testing.T) {
 	f.err = errors.New("private error")
 	if p, err := fetchAdminLog(t.Context(), f, channel, "all", 0); err != ErrAdminLog || len(p.Events) > 0 {
 		t.Fatal("leaked refusal")
+	}
+}
+
+// The three answers have to stay distinct all the way out of the manager: a
+// refusal is the only one that is evidence about authority, a request that did
+// not complete is the one the interface should retry, and everything else
+// proves nothing. A single error for all three is what made the interface read
+// a transient as a denial.
+func TestAdminLogFailureIsTyped(t *testing.T) {
+	channel := &tg.InputChannel{ChannelID: 72, AccessHash: 987654321}
+	for _, tc := range []struct {
+		name string
+		log  *tg.ChannelsAdminLogResults
+		err  error
+		want error
+	}{
+		{"a refusal is a denial", nil, tgerr.New(403, "CHAT_ADMIN_REQUIRED"), ErrAdminLogDenied},
+		{"a bad request is a denial", nil, tgerr.New(400, "CHANNEL_INVALID"), ErrAdminLogDenied},
+		{"a flood wait is retryable", nil, tgerr.New(420, "FLOOD_WAIT"), ErrAdminLogRetryable},
+		{"a transport failure is retryable", nil, &net.OpError{Op: "dial", Err: errors.New("no route")}, ErrAdminLogRetryable},
+		{"a server failure is retryable", nil, tgerr.New(500, "INTERNAL"), ErrAdminLogRetryable},
+		{"a plain failure proves nothing", nil, errors.New("boom"), ErrAdminLog},
+		{"no result proves nothing", nil, nil, ErrAdminLog},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeAdminLog{log: tc.log, err: tc.err}
+			if _, err := fetchAdminLog(t.Context(), f, channel, "all", 0); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+	// The positive control: the same call with a page answers with the page, so
+	// the cases above are the sorting and not the only output of the function.
+	good := &fakeAdminLog{log: &tg.ChannelsAdminLogResults{Events: []tg.ChannelAdminLogEvent{
+		{ID: 9, Date: 10, Action: &tg.ChannelAdminLogEventActionChangeTitle{NewValue: "x"}},
+	}}}
+	if page, err := fetchAdminLog(t.Context(), good, channel, "all", 0); err != nil || len(page.Events) != 1 {
+		t.Fatalf("a good page failed: %v", err)
 	}
 }

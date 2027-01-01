@@ -1,0 +1,70 @@
+name: Client interaction checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: ['web/static/**', 'test/ui/**', '.github/workflows/client-check.yml']
+permissions:
+  contents: read
+jobs:
+  chat-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Test pins, unread jumps and calls with synthetic chats
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+          UNO_PIN_SHOTS: '1'
+        run: |
+          failed=0
+          check_ui() {
+            python3 test/ui/stub.py "$1" "$2" &
+            server=$!
+            node "test/ui/$3.js" "http://127.0.0.1:$1/#peer=$4" || failed=1
+            kill "$server" || true
+            wait "$server" || true
+          }
+          check_ui 8968 app-pins pinned-bar channel:901
+          check_ui 8969 app-pins-paged pinned-bar-paged channel:901
+          check_ui 8948 app-pinned pinned-banner user:1
+          check_ui 8945 app-unread unread-jump user:2
+          check_ui 8902 app chat-empty-states user:1
+          check_ui 8901 app outgoing-call user:1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-bars
+          path: pin-*.png
+          retention-days: 3
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix test/ui --no-audit --no-fund
+      - name: Run focused controls against synthetic data
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          python3 test/ui/stub.py 8909 app &
+          server=$!
+          trap 'kill "$server"' EXIT
+          failed=0
+          for name in scheduled composer-menu-theme archive-all message-menu-actions settings-search message-font color-themes peer-id chat-row-swipe silent-send; do
+            echo "Checking $name"
+            node "test/ui/$name.js" 'http://127.0.0.1:8909/#peer=user:1' || failed=1
+          done
+          exit "$failed"

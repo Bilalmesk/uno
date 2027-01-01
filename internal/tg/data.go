@@ -2894,6 +2894,7 @@ func (m *Manager) mediaFileRevision(ctx context.Context, peerKey string, msgID i
 	}
 	mime := mimeFor(info, path, thumb)
 	_ = m.st.SetMediaPath(cacheID, path, mime, size)
+	m.mediaAdded.Add(size)
 	return path, mime, nil
 }
 

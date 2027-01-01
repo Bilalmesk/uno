@@ -156,9 +156,12 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
-	mediaUse    sync.RWMutex
-	support     diag.ProfileSupport
-	callSupport diag.CallSupport
+	mediaUse         sync.RWMutex
+	mediaAdded       atomic.Int64
+	mediaTrimStarted atomic.Bool
+	mediaTrimming    atomic.Bool
+	support          diag.ProfileSupport
+	callSupport      diag.CallSupport
 
 	// streams holds the media being fetched while they are watched, so a second
 	// request for the same video joins the fetch already running instead of

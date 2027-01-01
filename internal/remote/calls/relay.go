@@ -147,19 +147,46 @@ func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
 // A peer's type claim alone can't prove the route. Local TURN-only
 // gathering remains mandatory even when the remote claims a relay.
 func remoteRelay(line string) *webrtc.ICECandidate {
-	if len(line) > 2048 || strings.ContainsAny(line, "\x00\r\n") {
+	line = strings.TrimPrefix(line, "a=")
+	if len(line) > 512 || !strings.HasPrefix(line, "candidate:") {
 		return nil
 	}
-	addr, err := netip.ParseAddr(candidateAddress(line))
+	// Require unambiguous ASCII tokens before passing anything to ICE.
+	fields := strings.Split(line, " ")
+	if len(fields) < 8 || len(fields) > 8+2*16 || len(fields)%2 != 0 ||
+		fields[1] != "1" || !strings.EqualFold(fields[2], "udp") ||
+		fields[6] != "typ" || fields[7] != "relay" {
+		return nil
+	}
+	for _, token := range fields {
+		if token == "" {
+			return nil
+		}
+		for i := range len(token) {
+			if token[i] < '!' || token[i] > '~' {
+				return nil
+			}
+		}
+	}
+	foundation := strings.TrimPrefix(fields[0], "candidate:")
+	if len(foundation) == 0 || len(foundation) > 32 {
+		return nil
+	}
+	for _, c := range foundation {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
+			return nil
+		}
+	}
+	priority, err := strconv.ParseUint(fields[3], 10, 32)
+	if err != nil || fields[3][0] == '0' || len(fields[5]) > 5 {
+		return nil
+	}
+	addr, err := netip.ParseAddr(fields[4])
 	if err != nil || addr.Zone() != "" {
 		return nil
 	}
 	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() && !addr.IsLoopback() {
-		return nil
-	}
-	fields := strings.Fields(line)
-	if len(fields) < 8 || fields[6] != "typ" || fields[7] != "relay" {
 		return nil
 	}
 	port, err := strconv.ParseUint(fields[5], 10, 16)
@@ -169,6 +196,7 @@ func remoteRelay(line string) *webrtc.ICECandidate {
 	cand, err := parseCandidate(line)
 	if err != nil || !relayCandidateOnly(cand) || cand.Component != 1 ||
 		cand.Protocol != webrtc.ICEProtocolUDP || cand.Port != uint16(port) ||
+		cand.Priority != uint32(priority) || cand.Foundation != foundation ||
 		!net.ParseIP(cand.Address).Equal(net.IP(addr.AsSlice())) {
 		return nil
 	}

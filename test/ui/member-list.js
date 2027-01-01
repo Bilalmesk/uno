@@ -149,12 +149,21 @@ function serve() {
         return;
       }
       const mode = url.searchParams.get('mode');
-      if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
-          state.mode === 'no-ban-rights') return json(res, {}, 403);
-      return json(res, { peer: CHANNEL.key, mode, members: [
-        { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode,
-          ...(mode === 'banned' ? { until: NOW + 720 * 3600 } : {}) },
-      ] });
+      const answer = () => {
+        if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
+            state.mode === 'no-ban-rights') return json(res, {}, 403);
+        json(res, { peer: CHANNEL.key, mode, members: [
+          { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode,
+            ...(mode === 'banned' ? { until: NOW + 720 * 3600 } : {}) },
+        ] });
+      };
+      // 'holdBanList' keeps the roster so a case can move the session while the
+      // list is genuinely in flight, which is when a late row would be stamped.
+      if (state.holdBanList) {
+        state.heldBanList = answer;
+        return;
+      }
+      return answer();
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -390,7 +399,9 @@ function serve() {
       }, { timeout: 3000 }).catch(() => {});
       const unknown = await page.evaluate(() => ({
         text: document.querySelector('#ban-status').textContent,
-        claimed: document.querySelector('#ban-status').textContent.includes('accepted'),
+        // Language-independent: anything that is not the "may have been applied"
+        // sentence is the interface claiming an outcome it cannot stand behind.
+        claimed: !/may have been applied|طُبّق/.test(document.querySelector('#ban-status').textContent),
         rows: Boolean(document.querySelector('#ban-rows button')),
       }));
       check(`an admitted decision whose session moved is not published as applied (${lang})`,
@@ -415,6 +426,57 @@ function serve() {
       await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
       check(`a decision is settled once (${lang})`,
         decisions.length === beforeDouble + 1, `${decisions.length - beforeDouble} sent`);
+
+      // A list that lands after the session moved is refused before any of its
+      // rows are published: a late row must not be usable as a fresh review.
+      state.mode = 'ok';
+      state.holdBanList = true;
+      state.heldBanList = null;
+      await page.click('#ban-refresh');
+      const listDeadline = Date.now() + 5000;
+      while (!state.heldBanList && Date.now() < listDeadline) await new Promise((r) => setTimeout(r, 20));
+      check(`the ban list read is in flight before the session moves (${lang})`, Boolean(state.heldBanList));
+      await page.evaluate(() => bumpSessionGeneration());
+      state.holdBanList = false;
+      state.heldBanList();
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('القائمة قديمة') || text.includes('list is out of date');
+      }, { timeout: 3000 }).catch(() => {});
+      const lateList = await page.evaluate(() => ({
+        text: document.querySelector('#ban-status').textContent,
+        rows: Boolean(document.querySelector('#ban-rows button')),
+      }));
+      check(`a list that lands after the session moved publishes no rows (${lang})`,
+        !lateList.rows && /القائمة قديمة|list is out of date/.test(lateList.text), JSON.stringify(lateList));
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
+      // A rejection that belongs to a session that has moved is not this
+      // session's failure: it is an outcome nobody can claim.
+      state.mode = 'deny-ban';
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      state.holdBan = true;
+      state.heldBan = null;
+      const beforeRejected = decisions.length;
+      await page.click('#ban-confirm');
+      const rejectDeadline = Date.now() + 5000;
+      while (!state.heldBan && Date.now() < rejectDeadline) await new Promise((r) => setTimeout(r, 20));
+      await page.evaluate(() => bumpSessionGeneration());
+      state.holdBan = false;
+      state.heldBan();
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('طُبّق') || text.includes('may have been applied');
+      }, { timeout: 3000 }).catch(() => {});
+      const rejected = await page.$eval('#ban-status', el => el.textContent);
+      check(`a held rejection from a moved session is not reported as this session's failure (${lang})`,
+        !/تعذّر تأكيد|Could not confirm/.test(rejected) && /طُبّق|may have been applied/.test(rejected) &&
+        decisions.length === beforeRejected + 1, rejected);
+      state.mode = 'ok';
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
 
       state.mode = 'no-ban-rights';
       await page.click('#ban-refresh');

@@ -10,6 +10,8 @@ media and incoming-call logic are unchanged. Some standard-library-only
 upstream tests are retained; product-path tests live in internal/tg.
 
 Changes from that tag:
+- Check the full channel list before storing stream identifiers. Reject
+  duplicate streams, malformed codecs and invalid retransmission links.
 - Validate peer ICE credentials, DTLS roles and SHA-2 fingerprint formatting
   before consuming queued relay candidates. Certificate checks stay in Pion.
 - Bound ICE relay silence to approximately 20 seconds (5 seconds to

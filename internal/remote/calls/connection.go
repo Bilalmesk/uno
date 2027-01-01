@@ -469,6 +469,9 @@ func (c *Conn) handleNegotiate(data []byte) error {
 	if err := jsonUnmarshal(data, &msg); err != nil {
 		return errors.Wrap(err, "decode NegotiateChannels")
 	}
+	if !validRemoteChannels(&msg) {
+		return errors.New("invalid remote channels")
+	}
 	c.mu.Lock()
 	if c.negotiated {
 		c.mu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -143,6 +144,97 @@ func noRelayError(conns []tg.PhoneConnectionClass) error {
 // half stops holding.
 func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
 	return cand != nil && cand.Typ == webrtc.ICECandidateTypeRelay
+}
+
+var (
+	codecName    = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,32}$`)
+	feedbackName = regexp.MustCompile(`^[a-zA-Z0-9-]{1,32}$`)
+)
+
+func visibleToken(s string) bool {
+	if len(s) > 256 {
+		return false
+	}
+	for _, ch := range s {
+		if ch < '!' || ch > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+func validRemotePayloads(payloads []sigPayloadType) bool {
+	if len(payloads) > 64 {
+		return false
+	}
+	var seen [128]bool
+	for _, p := range payloads {
+		if p.ID < 0 || p.ID >= len(seen) || seen[p.ID] || !codecName.MatchString(p.Name) ||
+			p.Clockrate < 1 || p.Clockrate > 384000 || p.Channels < 0 || p.Channels > 8 ||
+			len(p.FeedbackTypes) > 16 || len(p.Parameters) > 32 {
+			return false
+		}
+		seen[p.ID] = true
+		for _, f := range p.FeedbackTypes {
+			if !feedbackName.MatchString(f.Type) || (f.Subtype != "" && !feedbackName.MatchString(f.Subtype)) {
+				return false
+			}
+		}
+		for key, value := range p.Parameters {
+			if !visibleToken(key) || !visibleToken(value) || strings.ContainsAny(key, ";=") ||
+				strings.Contains(value, ";") || (key == "" && strings.Contains(value, "=")) {
+				return false
+			}
+		}
+	}
+	// An RTX payload may refer to a codec later in the same media section.
+	for _, p := range payloads {
+		if apt, ok := p.Parameters["apt"]; ok {
+			target, err := strconv.ParseUint(apt, 10, 7)
+			if err != nil || int(target) == p.ID || !seen[target] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validStreamID(s string) bool {
+	return len(s) > 0 && len(s) <= 10 && s[0] != '0' && parseSSRC(s) != 0
+}
+
+// A bad later section must not commit earlier SSRCs or consume the sole
+// negotiation slot. Check the entire offer or answer first.
+func validRemoteChannels(msg *negotiateChannelsMessage) bool {
+	if !validStreamID(msg.ExchangeID) || len(msg.Contents) == 0 || len(msg.Contents) > 16 {
+		return false
+	}
+	streams := make(map[string]bool)
+	for _, c := range msg.Contents {
+		if (c.Type != "audio" && c.Type != "video") || !validStreamID(c.Ssrc) || streams[c.Ssrc] ||
+			len(c.RtpExtensions) > 32 || len(c.SsrcGroups) > 8 || !validRemotePayloads(c.PayloadTypes) {
+			return false
+		}
+		streams[c.Ssrc] = true
+		var extensions [256]bool
+		for _, ext := range c.RtpExtensions {
+			if ext.ID < 1 || ext.ID >= len(extensions) || extensions[ext.ID] || ext.URI == "" || !visibleToken(ext.URI) {
+				return false
+			}
+			extensions[ext.ID] = true
+		}
+		for _, g := range c.SsrcGroups {
+			if len(g.Ssrcs) < 2 || len(g.Ssrcs) > 4 || (g.Semantics != "FID" && g.Semantics != "SIM" && g.Semantics != "FEC-FR") {
+				return false
+			}
+			for _, id := range g.Ssrcs {
+				if !validStreamID(id) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func iceToken(token string, minLength, maxLength int) bool {

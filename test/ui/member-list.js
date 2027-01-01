@@ -770,9 +770,13 @@ function serve() {
         failedLog.toggleDisabled === false && backFailed.logHidden === false && backFailed.rows > 0,
         JSON.stringify({ ...failedLog, ...backFailed }));
 
-      // 6d. A confirmed refusal is an answer about the right: after the 403
-      //     settles, nothing can ask again - not the filter, not the cursor,
-      //     not a trusted Refresh - and the way back still works.
+      // 6d. A 403 is an unverified answer, not a verdict: the core's log route
+      //     returns it for a real denial and for transport and owner failures
+      //     alike, so the page withdraws the controls without claiming the
+      //     right is gone. After the 403 settles nothing can ask again - not
+      //     the filter, not the cursor, not a trusted Refresh - and the way
+      //     back still works, with a fresh roster read re-verifying the right
+      //     so the log can be entered and read again.
       await reopen('ok');
       await page.click('#admin-log-toggle');
       await page.waitForSelector('#members-list .admin-event', { timeout: 5000 }).catch(() => {});
@@ -792,21 +796,21 @@ function serve() {
       await page.click('#members-refresh');
       await sleep(500);
       const deniedAfter = await controls();
-      check(`after a refused log read nothing asks again (${lang})`,
+      check(`an unverified log answer withdraws the controls, so nothing asks again (${lang})`,
         refusedShown && deniedAfter.logReads === denied.logReads,
         JSON.stringify({ refusedShown, refusedText, before: denied.logReads, after: deniedAfter.logReads }));
 
       await page.click('#admin-log-toggle');
       await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 }).catch(() => {});
       const backFresh = await controls();
-      check(`the way back returns a fresh roster after a refused log read (${lang})`,
+      check(`the way back returns a fresh roster after an unverified answer (${lang})`,
         backFresh.log.hidden === false, JSON.stringify(backFresh));
 
       await page.click('#admin-log-toggle');
       await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'), { timeout: 5000 }).catch(() => {});
       await sleep(300);
       const grantedAgain = await controls();
-      check(`a newly verified grant allows the log again (${lang})`,
+      check(`a fresh roster read re-verifies the right and the log reads again (${lang})`,
         grantedAgain.logReads === backFresh.logReads + 1,
         JSON.stringify({ before: backFresh.logReads, after: grantedAgain.logReads }));
 

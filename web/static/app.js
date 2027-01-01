@@ -7604,7 +7604,7 @@ function paintMemberControls(viewer) {
 
 // paintControlsFromView draws the controls from the rights the view holds. It
 // is separate from the derivation because a right can also be withdrawn by an
-// answer rather than by a new viewer: a confirmed refusal to read the log is
+// answer rather than by a new viewer: an unverified answer to a log read is
 // exactly that, and it has to reach the controls without inventing a viewer.
 function paintControlsFromView() {
   const canBan = Boolean(membersView?.canBan);
@@ -7631,8 +7631,9 @@ function paintControlsFromView() {
 async function refreshMembers(view, before = '') {
   if (!membersCurrent(view) || view.request) return;
   // Refresh, filter and cursor all land here, so the right is asked once, here,
-  // rather than at each caller: a reader whose log access was refused cannot
-  // ask again by pressing refresh.
+  // rather than at each caller: a reader whose log answer came back unverified
+  // cannot ask again by pressing refresh, and one whose right is confirmed asks
+  // here and nowhere else.
   if (view.log && !view.canReadLog) return;
   const status = $('#members-status');
   const list = $('#members-list');
@@ -7739,10 +7740,18 @@ async function refreshMembers(view, before = '') {
   } catch (err) {
     if (!membersCurrent(view)) return;
     if (view.log) {
-      // A refusal is an answer about the right, not a transport fault: the core
-      // has said no, so the log right and its cursor are retired and nothing
-      // asks again until the roster is read afresh. A general failure stays a
-      // failure - it is retryable and it says nothing about permission.
+      // A 403 here is an unverified answer, not a verdict on the right. The
+      // core's log route returns 403 for a real denial and equally for an
+      // upstream RPC, network or timeout failure, a cancelled context, a stale
+      // owner or a malformed result: internal/tg/admin_log.go:41-43,68-70
+      // collapses those into ErrAdminLog, and internal/server/admin_log.go:35-44
+      // maps them to 403. So the answer cannot tell us which one happened, and
+      // the page takes the reading that grants less rather than more - the
+      // controls are withdrawn and the cursor dropped, because a page nobody
+      // can re-verify is not worth keeping. Nothing claims the right is gone:
+      // the status line asks the reader to check their access, and the way to
+      // settle an unverified answer is Back, a fresh roster read, and asking
+      // again, which is what the recovery test drives.
       if (err && err.status === 403) {
         view.canReadLog = false;
         view.before = '';

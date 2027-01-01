@@ -1169,6 +1169,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                 })
             return self._json({"dialogs": dialogs})
         if p == '/api/messages':
+            # A core that answers slowly, for the harnesses that measure what a
+            # person sees while a page is in flight. Only the live page is held:
+            # the cached read is the core's own SQLite and answers immediately,
+            # which is the split the real core has (server.go reads the store,
+            # then asks Telegram). Set with POST /test/messages-delay.
+            live_delay = STATS.get('messages_delay_ms', 0)
+            if live_delay and 'cached=1' not in self.path:
+                _sleep(float(live_delay) / 1000.0)
             with WINDOW_HOLD_LOCK:
                 hold = WINDOW_HOLD_NEXT["armed"]
                 WINDOW_HOLD_NEXT["armed"] = False
@@ -1815,6 +1823,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             body = json.loads(raw or b'{}')
             STATS['state_delay_ms'] = int(body.get('ms') or 0)
             return self._json({"ms": STATS['state_delay_ms']})
+        if route == '/test/messages-delay':
+            # How long the live history page is held. A harness that measures
+            # paging on a slow link sets this and clears it afterwards; the
+            # cached read is never held, so the page's own cache-first paint is
+            # unchanged and the delay models the network alone.
+            body = json.loads(raw or b'{}')
+            STATS['messages_delay_ms'] = int(body.get('ms') or 0)
+            return self._json({"ms": STATS['messages_delay_ms']})
         if route == '/test/fail-window':
             body = json.loads(raw or b'{}')
             STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)

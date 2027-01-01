@@ -386,6 +386,9 @@ stop_fixture
 # so paging up does not wait at the edge for a round trip.
 start_fixture 8934 app-long || exit 1
 run node test/ui/chat-prefetch.js http://127.0.0.1:8934/#peer=user:1
+# The same chat on a bad network: the live page is held for 800ms, and a reader
+# walking up must keep reading rather than park at the top of the history.
+run node test/ui/chat-slow-page.js http://127.0.0.1:8934/#peer=user:1
 stop_fixture
 
 start_fixture 8919 app-blanks || exit 1

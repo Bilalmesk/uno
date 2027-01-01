@@ -31,6 +31,8 @@ const state = {
   pendingHistory: null,
   pendingOlderHistory: null,
   pendingNewerHistory: null,
+  resumeLoad: 0,
+  historyAfter: 0,
   searchPeer: null,
   searchRequest: 0,
   searchTarget: 0,
@@ -14259,14 +14261,21 @@ function stepCtx(ctx, m) {
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
-  ctx.lastSender = m.sender_key;
+  ctx.lastSender = m.media_kind === 'service' ? '' : m.sender_key;
   ctx.lastTs = m.ts;
 }
 
 // ctxBefore is the context the message at idx is drawn in.
 function ctxBefore(idx) {
   const ctx = newMsgCtx();
-  for (let i = 0; i < idx && i < state.messages.length; i++) stepCtx(ctx, state.messages[i]);
+  // Only the immediate predecessor controls grouping. Positive IDs are
+  // chronological, so the last server row also tells us if we crossed unread.
+  let i = Math.min(idx, state.messages.length) - 1;
+  if (i >= 0) stepCtx(ctx, state.messages[i]);
+  if (ctx.unreadEligible && !ctx.unreadMarked) {
+    while (i >= 0 && !telegramCursor(state.messages[i].msg_id)) i--;
+    if (i >= 0) ctx.unreadMarked = unreadBoundary(state.messages[i], ctx);
+  }
   return ctx;
 }
 
@@ -14798,7 +14807,7 @@ function renderMessages(forceFrom) {
   // Keep a visible message in place, not its old absolute scroll coordinate.
   const anchors = !atBottom && !state.pinBottom && typeof forceFrom !== 'number'
     ? visibleMessageAnchors(box) : [];
-  const len = state.messages.length;
+  const len = contiguousLength();
   let from;
   let to;
   if (typeof forceFrom === 'number') {
@@ -14890,6 +14899,7 @@ function appendDOM(msgs) {
   if (!msgs.length || state.memTo < state.messages.length - msgs.length) return false;
   const box = messageBox();
   const atBottom = nearHistoryEnd(box);
+  if (!atBottom && state.memTo - state.memFrom >= MESSAGE_DOM_CAP) return false;
   const ctx = state.msgCtx || newMsgCtx();
   ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
@@ -14906,6 +14916,7 @@ function appendDOM(msgs) {
   // Only trim while the reader is at the bottom: dropping rows above them
   // would move what they are reading.
   if (atBottom) trimTop(box);
+  else trimBottom(box);
   queueQuoteSources();
   return true;
 }
@@ -15132,7 +15143,7 @@ function jumpShouldShow() {
   const box = $('#messages');
   if (!box) return false;
   if (box.querySelector('#chat-retry')) return true;
-  if (unreadJumpView && unreadJumpCurrent(unreadJumpView)) return true;
+  if (hasNewerHistory() || (unreadJumpView && unreadJumpCurrent(unreadJumpView))) return true;
   return state.memTo < state.messages.length || !nearHistoryEnd(box);
 }
 
@@ -15364,6 +15375,7 @@ function scanVisibleUnread() {
     $('#search-context').hidden = true;
     $('#chat-pane').classList.remove('search-context');
     state.searchTarget = 0;
+    paintJumpVisibility();
     const maxID = state.messages.reduce((top2, m) => m.peer_key === state.active &&
         Number.isInteger(m.msg_id) && m.msg_id <= 2147483647 ? Math.max(top2, m.msg_id) : top2, 0);
     if (maxID && !topicReadBlocked(state.active)) {
@@ -15448,12 +15460,62 @@ function openArchiveFolder() {
   revealFolderChip($('#folders'));
 }
 
+// Remember viewport geometry only, scoped to this signed-in session. Never
+// keep message bodies or reuse positions across accounts, topics or links.
+const readingPositions = new Map();
+function positionKey(peer) {
+  return JSON.stringify([signedInAccount(), chatMenuScope(), peer]);
+}
+
+function rememberReadingPosition() {
+  const key = state.active;
+  if (!key || accountView.changing || !signedInAccount() || state.historyFor !== state.chatLoad ||
+      state.searchTarget || topicForPeer(key) || channelJoin?.peer === key || !state.messages.length) return;
+  const box = $('#messages');
+  if (!box.clientHeight) return;
+  const scope = positionKey(key);
+  readingPositions.delete(scope);
+  if (!hasNewerHistory() && state.memTo === state.messages.length && nearHistoryEnd(box)) return;
+  const anchor = visibleMessageAnchors(box).find(a => telegramCursor(Number(a.id)));
+  if (!anchor) return;
+  readingPositions.set(scope, { id: Number(anchor.id), offset: anchor.top - box.getBoundingClientRect().top });
+  if (readingPositions.size > 128) readingPositions.delete(readingPositions.keys().next().value);
+}
+
+function hasNewerHistory() {
+  return state.historyAfter > 0 && state.resumeLoad === state.chatLoad;
+}
+
+// The suffix may contain live arrivals or a reconnect snapshot beyond a gap.
+// Keep those messages for edits, badges and deduplication, but only paint up
+// to the last page actually traversed.
+function contiguousLength() {
+  let end = state.messages.length;
+  if (state.historyAfter && state.messages[end - 1]?.msg_id > state.historyAfter) {
+    let start = 0;
+    while (start < end) {
+      const mid = (start + end) >>> 1;
+      if (state.messages[mid].msg_id <= state.historyAfter) start = mid + 1;
+      else end = mid;
+    }
+  }
+  return end;
+}
+
+function acceptHistoryEdge(data, key) {
+  const high = (data.messages || []).reduce((max, m) =>
+    m?.peer_key === key ? Math.max(max, telegramCursor(m.msg_id)) : max, 0);
+  const top = telegramCursor(state.dialogs.find(d => d.peer.key === key)?.dialog?.top_message);
+  if (high > state.historyAfter) state.historyAfter = high < top ? high : 0;
+}
+
 function closeCurrentChat() {
   if (!state.active) return;
   // What is in the composer is the person's text, and the save that keeps it is
   // on a 250 ms timer. Closing the chat cancels that timer, so the write happens
   // here first: a window closed a moment after typing must not lose the draft.
   flushDraftSave();
+  rememberReadingPosition();
   resetConversation();
   renderDialogs();
   const row = $('#chatlist .row[data-peer]');
@@ -15513,6 +15575,9 @@ function resetConversation() {
   state.pendingHistory = null;
   state.historyBefore = null;
   state.pendingOlderHistory = null;
+  state.pendingNewerHistory = null;
+  state.historyAfter = 0;
+  state.loadingNewer = false;
   closeStickers();
   state.active = null;
   state.messages = [];
@@ -15793,6 +15858,7 @@ function applyHistory(key, data, changes) {
 }
 
 async function openPeer(key, around = 0, linked = null, opts = {}) {
+  if (key !== state.active) rememberReadingPosition();
   closeStickers();
   sharedMedia?.close(false);
   // The Vault is the index of the peer it was opened for.
@@ -15843,6 +15909,9 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const refusal = linked?.joinUnconfirmed ? 'Could not confirm membership. Reopen this channel to check.' :
     (retainPreview && channelJoin.refusal) || '';
   const fromLink = linked !== null || mayJoin;
+  const resume = !around && !fromLink && !opts.latest && !unreadAtOpen && !topic &&
+    key !== state.active && telegramCursor(rowAtOpen.top_message) && signedInAccount()
+    ? readingPositions.get(positionKey(key)) : null;
   const linkAccount = signedInAccount();
   const scope = chatMenuScope();
   if (fromLink && (!linkAccount || accountView.changing)) return false;
@@ -15869,6 +15938,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   endOutgoingCall();
   translator?.retire?.(); retireMessageShot();
   const load = ++state.chatLoad;
+  state.resumeLoad = resume ? load : 0;
+  state.historyAfter = 0;
   const linkView = openingPost ? {
     peer: key, post: around, load, account, scope, verifyAccess: linked.verifyAccess === true,
   } : null;
@@ -15940,21 +16011,28 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   box.replaceChildren();
   paintMessageListState();
   if (focusLatestHistory) box.focus({ preventScroll: true });
-  const loading = setTimeout(() => {
+  const loading = requestAnimationFrame(() => {
     if (current() && !box.childElementCount) {
       // A shape in the space the history will fill, not the word "loading"
       // where the messages belong.
       box.innerHTML = `<div class="hit-empty" role="status">${waitingMarkup(t('Loading…'))}</div>`;
       paintMessageListState();
     }
-  }, 150);
+  });
 
   let allowPreview = true;
   let previewLength = 0;
   const params = new URLSearchParams({ peer: key, limit: '50' });
   if (topic > 0) params.set('topic', String(topic));
   let aroundID = around || (jumpView ? jumpView.post : 0);
-  if (aroundID) params.set('around', String(aroundID));
+  if (aroundID || resume) params.set('around', String(aroundID || resume.id));
+  // Only ordinary history can resume. This is not a search context or a
+  // receipt. Read the local slice immediately and revalidate it separately.
+  const landResume = () => {
+    if (!resume) return;
+    restoreMessageAnchor(box, [{ id: String(resume.id), top: box.getBoundingClientRect().top + resume.offset }]);
+    paintJumpVisibility();
+  };
   // A jump aims at a message that arrived while the chat was closed, so it is
   // usually not in the cache: the route has to fetch the window from Telegram,
   // the same way a linked post does. Without this every channel with unread
@@ -15969,13 +16047,32 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const preview = topic > 0 || aroundID || channelPreview ? Promise.resolve() :
     api('/api/messages?' + params + '&cached=1').then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
+      if (resume && !data.messages.some(m => m.peer_key === key && m.msg_id === resume.id)) return;
+      if (resume) acceptHistoryEdge(data, key);
       previewLength = data.messages.length;
       applyHistory(key, data, changes);
+      landResume();
     }).catch(() => { /* The normal history request can still succeed. */ });
 
   try {
+    if (resume) params.set('refill', '1');
     let data = await api('/api/messages?' + params);
     if (!current()) return false;
+    if (resume && !data.messages?.some(m => m.peer_key === key && m.msg_id === resume.id)) {
+      readingPositions.delete(positionKey(key));
+      return openPeer(key, 0, null, { latest: true });
+    }
+    if (data.refresh_failed && !data.messages?.length && !aroundID && !channelPreview) {
+      await preview;
+      if (!current()) return false;
+      if (previewLength && state.messages.length) {
+        state.hasMore = previewLength >= 50;
+        toast(t(data.refresh_reason === 'flood_wait'
+          ? 'Telegram asked us to wait. Showing cached messages.'
+          : 'Showing cached messages. Use Reload history to try again.'));
+        return true;
+      }
+    }
     allowPreview = false;
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
@@ -16032,7 +16129,11 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       jumpView.post = 0;
       setSearchContext(0, null, null);
     }
-    state.historyBefore = aroundID ? null : wireHistoryCursor(data);
+    if (resume || jumpView) {
+      state.historyAfter = 0;
+      acceptHistoryEdge(data, key);
+    }
+    state.historyBefore = aroundID || resume ? null : wireHistoryCursor(data);
     // Acceptance is published before the paint that reads it: the answer is in
     // hand and current, and a window whose rows happen not to change still has
     // to be drawn as accepted. The comparison below repaints in that case,
@@ -16048,11 +16149,15 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // returns. Older pages load through loadOlder; newer pages through
     // loadNewer and Back to latest.
     if (boundaryBefore !== hasUnreadBoundary()) renderMessages();
-    state.hasMore = jumpView ? true :
+    state.hasMore = jumpView || resume ? true :
       (!around && (state.historyBefore === null
         ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)
         : state.historyBefore > 0));
     paintOlderHistoryControl();
+    if (resume) {
+      if (!previewLength) landResume();
+      return true;
+    }
     if (aroundID) {
       const hit = box.querySelector(`.msg[data-id="${aroundID}"]`);
       if (hit) {
@@ -16143,6 +16248,10 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   } catch (err) {
     await preview;
     if (!current()) return false;
+    if (resume && (err.status === 404 || err.code === 'history_refill_stale' || !state.messages.length)) {
+      readingPositions.delete(positionKey(key));
+      return openPeer(key, 0, null, { latest: true });
+    }
     if (jumpView && !linkView && err.status === 404) {
       // The boundary may be gone because it has already been read elsewhere or
       // deleted. That is not a failure of the jump, and it is the same answer for
@@ -16173,7 +16282,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       toast(t(offlineNow()
         ? 'You are not connected. The unread messages will load when the connection returns.'
         : 'Telegram did not answer with the unread messages. Opened the newest ones instead.'), true);
-      void openPeer(key, 0, { latest: true });
+      void openPeer(key, 0, null, { latest: true });
       return true;
     }
     if (state.messages.length) {
@@ -16202,25 +16311,50 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     }
     return false;
   } finally {
-    clearTimeout(loading);
+    cancelAnimationFrame(loading);
     if (current()) state.pendingHistory = null;
   }
 }
 
-function noteOlderDeletion(ids, kept) {
-  const pending = state.pendingOlderHistory;
-  if (!pending?.current() || pending.overflow || !Array.isArray(ids)) return;
-  for (const id of ids) {
-    if (!Number.isSafeInteger(id) || id <= 0 || id >= pending.before) continue;
-    if (pending.deleted.get(id) === false) continue;
-    if (!pending.deleted.has(id) && pending.deleted.size >= 256) {
-      // Discard this response rather than forgetting just one deletion.
-      pending.overflow = true;
-      pending.deleted.clear();
-      return;
+// A page is a snapshot taken before some of the events already on screen.
+// Keep only changes that can intersect it, and fail closed on overflow.
+function notePageChange(id, edit, kept) {
+  if (!telegramCursor(id)) return;
+  for (const page of [state.pendingOlderHistory, state.pendingNewerHistory]) {
+    if (!page?.current() || page.overflow || !onPageSide(page, id)) continue;
+    if (!page.changes.has(id) && page.changes.size >= 256) {
+      page.overflow = true;
+      page.changes.clear();
+      continue;
     }
-    pending.deleted.set(id, kept === true);
+    const prior = page.changes.get(id);
+    if (prior?.removed) continue;
+    if (edit && (edit.edit_ts || 0) < (prior?.edit?.edit_ts || 0)) continue;
+    page.changes.set(id, {
+      edit: edit || prior?.edit, kept: prior?.kept || kept === true, removed: !edit && !kept,
+    });
   }
+}
+
+function onPageSide(page, id) {
+  return page.before ? id < page.before : id > page.after;
+}
+
+function pageRows(page, snapshot) {
+  const rows = new Map();
+  for (const row of snapshot) {
+    const id = telegramCursor(row?.msg_id);
+    if (!id || !onPageSide(page, id) || !inOpenWindow(row)) continue;
+    const change = page.changes.get(id);
+    if (change?.removed) continue;
+    const edit = change?.edit;
+    const message = edit && (edit.edit_ts || 0) >= (row.edit_ts || 0) && !staleCallUpdate(row, edit)
+      ? mergeCounters(row, mergeEditVisibility(row, edit)) : row;
+    if ((rows.get(id)?.edit_ts || 0) > (message.edit_ts || 0)) continue;
+    rows.set(id, change?.kept ? { ...message, deleted: true } : message);
+  }
+  for (const m of state.messages) rows.delete(m.msg_id);
+  return [...rows.values()].sort((a, b) => a.msg_id - b.msg_id);
 }
 
 async function loadOlder() {
@@ -16237,7 +16371,7 @@ async function loadOlder() {
   const before = state.historyBefore ?? state.messages.find(m => m.msg_id > 0)?.msg_id;
   if (!Number.isSafeInteger(before) || before <= 0) return;
   const pending = {
-    before, deleted: new Map(), overflow: false,
+    before, changes: new Map(), overflow: false,
     current: () => state.pendingOlderHistory === pending && state.chatLoad === load &&
       state.active === key && chatMenuScope() === scope && !accountView.changing,
   };
@@ -16255,14 +16389,8 @@ async function loadOlder() {
       toast(t('Could not load this chat.'), true);
       return;
     }
-    const known = new Set(state.messages.map(m => m.msg_id));
     const snapshot = Array.isArray(data.messages) ? data.messages : [];
-    const older = snapshot
-      .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > 0 &&
-        m.msg_id < before && !known.has(m.msg_id) && !hiddenTimedService(m) && !hiddenEffective(m) &&
-        pending.deleted.get(m.msg_id) !== false)
-      .map(m => pending.deleted.get(m.msg_id) === true ? { ...m, deleted: true } : m)
-      .sort((a, b) => a.msg_id - b.msg_id);
+    const older = pageRows(pending, snapshot);
     const peers = data.peers || {};
     for (const [key, peer] of Object.entries(peers)) {
       if (peer?.key === key && isDeletedPeer(peer)) showDeletedPeer(key);
@@ -16394,11 +16522,11 @@ async function jumpToBeginning(target) {
 // state.hasMore stays for the older direction, so this checks the chat's own
 // top_message to know whether anything newer exists.
 async function loadNewer() {
-  // Only an unread jump lands on a bounded window short of the newest message;
+  // Resuming or jumping to unread can leave a bounded window short of the newest message.
   // an ordinary open loads the latest page, so there is nothing newer to ask
   // for there.
-  if (!unreadJumpView || !unreadJumpCurrent(unreadJumpView)) return;
-  if (!state.active || !state.messages.length || state.loadingNewer) return;
+  if (!hasNewerHistory() && (!unreadJumpView || !unreadJumpCurrent(unreadJumpView))) return;
+  if (!state.active || !state.messages.length || state.loadingNewer || state.pendingHistory) return;
   const key = state.active;
   // The newer-page route cannot name a topic, and the core refuses it there
   // rather than mixing the forum's conversations: a topic's newest messages
@@ -16406,12 +16534,11 @@ async function loadNewer() {
   if (topicForPeer(key) > 0) return;
   const row = state.dialogs.find((d) => d.peer.key === key);
   const top = telegramCursor(row?.dialog?.top_message);
-  const newest = state.messages.reduce((max, m) => m.peer_key === key &&
-    Number.isSafeInteger(m.msg_id) && m.msg_id > 0 ? Math.max(max, m.msg_id) : max, 0);
+  const newest = state.historyAfter || state.messages.findLast(m => telegramCursor(m.msg_id))?.msg_id;
   if (!top || !newest || newest >= top) return;
   const load = state.chatLoad, scope = chatMenuScope();
   const pending = {
-    after: newest,
+    after: newest, changes: new Map(), overflow: false,
     current: () => state.pendingNewerHistory === pending && state.chatLoad === load &&
       state.active === key && chatMenuScope() === scope && !accountView.changing,
   };
@@ -16419,14 +16546,8 @@ async function loadNewer() {
   state.loadingNewer = true;
   try {
     const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&after=${newest}&limit=50`);
-    if (!pending.current()) return;
-    const snapshot = Array.isArray(data.messages) ? data.messages : [];
-    const known = new Set(state.messages.map((m) => m.msg_id));
-    const newer = snapshot
-      .filter(m => m?.peer_key === key && Number.isSafeInteger(m.msg_id) && m.msg_id > newest &&
-        !hiddenTimedService(m) && !hiddenEffective(m) && !known.has(m.msg_id))
-      .sort((a, b) => a.msg_id - b.msg_id);
-    state.loadingNewer = false;
+    if (!pending.current() || pending.overflow || data.refresh_failed) return;
+    const newer = pageRows(pending, Array.isArray(data.messages) ? data.messages : []);
     // A newer page brings quotes too, in the same shape as every other page.
     // This is where a fresh message lands, and the message it quotes is usually
     // above the bounded window the reader walked down from, so without the
@@ -16434,16 +16555,23 @@ async function loadNewer() {
     // original message".
     const scope = replyScope(key);
     applyPageReplies(key, data);
+    const oldEnd = contiguousLength();
+    acceptHistoryEdge(data, key);
+    const box = $('#messages');
+    const anchors = visibleMessageAnchors(box);
     if (newer.length) {
-      const box = $('#messages');
-      const atBottom = nearHistoryEnd(box);
-      state.messages = state.messages.concat(newer);
+      if (oldEnd === state.messages.length) state.messages.push(...newer);
+      else {
+        const tail = state.messages.splice(oldEnd).concat(newer);
+        tail.sort((a, b) => a.msg_id - b.msg_id);
+        state.messages = state.messages.concat(tail);
+      }
       pruneReplyPreviews(scope, state.messages);
-      appendDOM(newer);
-      // The reader was at the bottom of the window: keep them at the bottom so
-      // the freshly loaded page is in view and the walk continues down to the
-      // newest message instead of stopping at the old edge.
-      if (atBottom) box.scrollTop = box.scrollHeight;
+    }
+    if (state.memTo === oldEnd && oldEnd < contiguousLength()) {
+      appendWindow(oldEnd, Math.min(contiguousLength(), oldEnd + MESSAGE_PAGE));
+      restoreMessageAnchor(box, anchors);
+      paintJumpVisibility();
     }
   } catch (err) {
     if (pending.current()) toast(err.message, true);
@@ -16465,6 +16593,12 @@ function appendMessage(msg, edited = false) {
   // does not come back because a copy of it was delivered.
   if (hiddenEffective(msg)) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
+  if (known < 0 && !edited && state.historyAfter && msg.msg_id > state.historyAfter) {
+    let at = state.messages.length;
+    while (at && state.messages[at - 1].msg_id > msg.msg_id) at--;
+    state.messages.splice(at, 0, msg);
+    return;
+  }
   // An edit to an unloaded older message is not a new bubble at the bottom.
   if ((edited && known < 0) || (known >= 0 && (
     (msg.edit_ts || 0) < (state.messages[known].edit_ts || 0) || staleCallUpdate(state.messages[known], msg)
@@ -16492,6 +16626,15 @@ function appendMessage(msg, edited = false) {
       state.messages[local] = msg;
       replaceRow(msg);
     } else {
+      const last = state.messages.at(-1);
+      if (msg.msg_id > 0 && last && (last.msg_id < 0 || last.msg_id > msg.msg_id)) {
+        const index = state.messages.findIndex(m => m.msg_id < 0 || m.msg_id > msg.msg_id);
+        state.messages.splice(index, 0, msg);
+        if (index < state.memFrom) state.memFrom++;
+        state.memTo++;
+        renderMessages();
+        return;
+      }
       state.messages.push(msg);
       // The window is not at the newest message when the reader is up in the
       // history: the bubble is drawn when they come back down to it.
@@ -21334,6 +21477,7 @@ function handleEvent(name, payload) {
           !state.messages.some((m) => m.peer_key === state.active && !m.out && !m.deleted &&
             telegramCursor(m.msg_id) > read.floor);
         state.pendingHistory?.push({ message: msg, edited });
+        if (edited) notePageChange(msg.msg_id, msg);
         retireQuoteSource(msg.peer_key, msg.msg_id, false, true, msg.hidden === true ? true : null);
         appendMessage(msg, edited);
         refreshQuoteSourceRows(msg.peer_key, msg.msg_id);
@@ -21365,7 +21509,7 @@ function handleEvent(name, payload) {
       // message in a chat that is not open. In an ordinary view of the chat the
       // reader sees it at once, so it is not unread.
       const historicalView = state.active && state.active === msg.peer_key &&
-        state.searchTarget > 0 && !msg.out && !edited;
+        (state.searchTarget > 0 || hasNewerHistory()) && !msg.out && !edited;
       const change = { msg, edited, unread: !msg.out && (msg.peer_key !== state.active || historicalView) };
       // Told once, and only for a chat that is not already on screen in
       // front of the person.
@@ -21534,7 +21678,7 @@ function handleEvent(name, payload) {
       if (payload.peer_key ? payload.peer_key !== state.active : !/^(user|chat):/.test(state.active)) break;
       for (const id of ids) retireQuoteSource(state.active, id, !payload.kept);
       state.pendingHistory?.push({ ids, kept: payload.kept });
-      noteOlderDeletion(ids, payload.kept);
+      for (const id of ids) notePageChange(id, null, payload.kept);
       if (payload.kept) {
         // Keeping deleted messages is on: the message stays and says it was
         // deleted. Nothing else about it changes.
@@ -21903,12 +22047,12 @@ async function resyncOpenWindow(topicAtStart = null) {
   // at the list, and the list is what runResync has already reconciled.
   if (!key) return RESYNC.NoChat;
   if (state.status?.state !== 'ready' || accountView.changing) return RESYNC.Stale;
-  const scope = chatMenuScope();
+  const scope = chatMenuScope(), load = state.chatLoad;
   const topicWanted = topicAtStart === null ? topicForPeer(key) : topicAtStart;
   // The peer and the scope are not enough: a forum's topic is part of which
   // window this is, and a reply for the same peer in another topic is a reply
   // for a window the reader has left.
-  const current = () => state.active === key && chatMenuScope() === scope &&
+  const current = () => state.active === key && state.chatLoad === load && chatMenuScope() === scope &&
     topicForPeer(key) === topicWanted &&
     state.status?.state === 'ready' && !accountView.changing;
   const params = new URLSearchParams({ peer: key, limit: '50' });
@@ -27290,7 +27434,9 @@ function bindApp() {
     }
   });
 
+  let historyGestureLoad = -1;
   const noteUnreadScrollIntent = (event) => {
+    if (event.isTrusted) historyGestureLoad = state.chatLoad;
     const view = unreadJumpView;
     if (!event.isTrusted || !view?.peer.startsWith('channel:') || view.unresolved ||
         view.finalRead || !unreadJumpCurrent(view)) return;
@@ -27310,6 +27456,8 @@ function bindApp() {
   historyBox.addEventListener('touchmove', noteUnreadScrollIntent, { passive: true });
   historyBox.addEventListener('pointerdown', noteUnreadScrollIntent, { capture: true });
   historyBox.addEventListener('keydown', noteUnreadScrollIntent);
+  let lastHistoryLoad = -1;
+  let lastHistoryTop = 0;
   historyBox.addEventListener('scroll', () => {
     // An unread jump sits in real contiguous history, not a search result:
     // walking up asks for older messages like any other chat, and the bar
@@ -27318,14 +27466,22 @@ function bindApp() {
       $('#jump').hidden = true; paintJumpRow(); scanVisibleUnread(); return;
     }
     const box = $('#messages');
-    if (box.scrollTop < HISTORY_EDGE) loadOlder();
+    // Start I/O a viewport ahead. Keep the smaller threshold for sticky
+    // bottom behavior and for inserting pages already in memory.
+    const lead = historyGestureLoad === state.chatLoad
+      ? Math.max(HISTORY_EDGE, Math.min(1200, box.clientHeight)) : HISTORY_EDGE;
+    const delta = lastHistoryLoad === state.chatLoad ? box.scrollTop - lastHistoryTop : 0;
+    lastHistoryLoad = state.chatLoad;
+    lastHistoryTop = box.scrollTop;
+    if (box.scrollTop < (!state.memFrom && delta < 0 ? lead : HISTORY_EDGE)) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.
     // Explicit Latest uses its own bounded render below.
-    if (state.memTo < state.messages.length && nearHistoryEnd(box)) {
+    const available = contiguousLength();
+    if (state.memTo < available && nearHistoryEnd(box)) {
       const anchors = visibleMessageAnchors(box);
-      appendWindow(state.memTo, Math.min(state.messages.length, state.memTo + MESSAGE_PAGE));
+      appendWindow(state.memTo, Math.min(available, state.memTo + MESSAGE_PAGE));
       restoreMessageAnchor(box, anchors);
     }
     // Reaching the bottom of a bounded jump window asks the core for the
@@ -27336,8 +27492,8 @@ function bindApp() {
     // the messages it holds; the strip's own visibility decision stays in
     // paintJumpVisibility, which asks jumpShouldShow() rather than the scroll
     // position alone.
-    const memoryEnd = state.memTo >= state.messages.length;
-    if (memoryEnd && nearHistoryEnd(box)) void loadNewer();
+    const memoryEnd = state.memTo >= available;
+    if (memoryEnd && box.scrollHeight - box.scrollTop - box.clientHeight < (delta > 0 ? lead : HISTORY_EDGE)) void loadNewer();
     paintJumpVisibility();
     scanVisibleUnread();
   });
@@ -27364,7 +27520,7 @@ function bindApp() {
     // end of that window instead of at the newest message. Anywhere else the
     // button is what it looks like, a scroll to the bottom of the list.
     const box = $('#messages');
-    if (box.querySelector('#chat-retry') || (unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
+    if (box.querySelector('#chat-retry') || hasNewerHistory() || (unreadJumpView && unreadJumpCurrent(unreadJumpView))) {
       if (unreadJumpView) unreadJumpView.scrollIntent = null;
       void openPeer(state.active, 0, null, { latest: true });
       return;

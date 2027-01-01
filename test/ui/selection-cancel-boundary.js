@@ -34,16 +34,25 @@ const puppeteer = require('puppeteer-core');
 
     // Counts clears, and remembers the boundary of the range that was cleared.
     const instrument = () => page.evaluate(() => {
+      // A boundary is the nodes and offsets, not the text: the same words appear
+      // at other places in a bubble, so equal text is not equal range.
+      const pathOf = (node) => {
+        const path = [];
+        for (let n = node; n && n.parentNode; n = n.parentNode) {
+          path.unshift(Array.prototype.indexOf.call(n.parentNode.childNodes, n));
+        }
+        return path.join('/');
+      };
+      window.__boundary = (range) => range ? {
+        text: range.toString(),
+        startPath: pathOf(range.startContainer), startOffset: range.startOffset,
+        endPath: pathOf(range.endContainer), endOffset: range.endOffset,
+      } : null;
       window.__clears = [];
       const selection = window.getSelection();
       const real = selection.removeAllRanges.bind(selection);
       selection.removeAllRanges = () => {
-        const r = selection.rangeCount ? selection.getRangeAt(0) : null;
-        window.__clears.push(r ? {
-          text: selection.toString(),
-          start: [r.startContainer.nodeType, r.startOffset],
-          end: [r.endContainer.nodeType, r.endOffset],
-        } : null);
+        window.__clears.push(window.__boundary(selection.rangeCount ? selection.getRangeAt(0) : null));
         real();
       };
       window.__pressId = null;
@@ -59,8 +68,8 @@ const puppeteer = require('puppeteer-core');
     await page.mouse.move(box.x + 6, y);
     await page.mouse.down();
     await page.mouse.move(box.x + 70, y, { steps: 1 });
-    const painted = await page.evaluate(() => window.getSelection().toString());
-    assert.ok(painted.length > 0, 'the single move painted a range');
+    const painted = await page.evaluate(() => window.__boundary(window.getSelection().getRangeAt(0)));
+    assert.ok(painted.text.length > 0, 'the single move painted a range');
     const cancelled = await page.evaluate(async () => {
       const id = window.__pressId;
       window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, isPrimary: true, bubbles: true }));
@@ -69,7 +78,8 @@ const puppeteer = require('puppeteer-core');
     });
     await page.mouse.up();
     assert.equal(cancelled.clears.length, 1, 'one move then cancel clears the range it painted: ' + JSON.stringify(cancelled.clears));
-    assert.equal(cancelled.clears[0]?.text, painted, 'and it clears exactly that range, not some other');
+    assert.deepEqual(cancelled.clears[0], painted,
+      'and it clears exactly that boundary - nodes and offsets - not just the same words');
     assert.equal(cancelled.textNow, '', 'nothing of it is left on screen');
     assert.equal(cancelled.selectMode, true, 'while the whole-message selection is still on');
 

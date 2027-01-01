@@ -26,9 +26,11 @@ const puppeteer = require('puppeteer-core');
 
     const box = await (await page.$(row + ' .body')).boundingBox();
     const y = box.y + box.height / 2;
+    // One move only: the press's own record is what a one-move drag produces,
+    // not what a longer drag leaves behind.
     await page.mouse.move(box.x + 6, y);
     await page.mouse.down();
-    await page.mouse.move(box.x + 60, y, { steps: 8 });
+    await page.mouse.move(box.x + 70, y, { steps: 1 });
     const painted = await page.evaluate(() => window.getSelection().toString());
     assert.ok(painted.length > 0, 'the press painted a range to retire');
 

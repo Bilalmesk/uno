@@ -4227,13 +4227,17 @@ function bindSelectionNarrowing() {
   // watched the browser make, not by where the range happens to be now: a newer
   // selection inside the same bubble is a different range with different
   // boundaries, and clearing on "same bubble and different text" would erase it.
+  // A range is the one a press owns only when both of its boundaries are the
+  // ones that press painted: the same nodes and the same offsets. Equal text at
+  // another place in the bubble is a different range.
+  const sameOwnedRange = (range, owned) => Boolean(range && owned) &&
+    range.startContainer === owned.startContainer && range.startOffset === owned.startOffset &&
+    range.endContainer === owned.endContainer && range.endOffset === owned.endOffset;
+
   const clearOwnedRange = (press) => {
     const selection = window.getSelection();
-    const owned = press.observedRange;
-    if (!selection || !selection.rangeCount || !owned) return;
-    const range = selection.getRangeAt(0);
-    if (range.startContainer !== owned.startContainer || range.startOffset !== owned.startOffset ||
-        range.endContainer !== owned.endContainer || range.endOffset !== owned.endOffset) return;
+    if (!selection || !selection.rangeCount) return;
+    if (!sameOwnedRange(selection.getRangeAt(0), press.observedRange)) return;
     selection.removeAllRanges();
   };
 
@@ -4298,7 +4302,10 @@ function bindSelectionNarrowing() {
       Boolean(moved && selection && !selection.isCollapsed && selection.toString().trim() &&
         selection.toString() !== pressed.rangeThen && range && !range.collapsed &&
         pressed.bubble.contains(range.startContainer) &&
-        pressed.bubble.contains(range.endContainer));
+        pressed.bubble.contains(range.endContainer) &&
+        // The range being committed has to be the one this press admitted, not
+        // any range that happens to be selected in the same bubble by now.
+        sameOwnedRange(range, pressed.observedRange));
     restore(!narrowed);
     if (narrowed) stopSelect();
   };
@@ -4331,13 +4338,17 @@ function bindSelectionNarrowing() {
   }, true);
   document.addEventListener('selectionchange', () => {
     if (!pressed || !pressed.awaitingMove) return;
+    // The arm is spent by the next selection change whatever it turns out to be.
+    // A move that produces no usable range - a rejected change, a drag over the
+    // edge - would otherwise leave the arm set, and a later selection made by
+    // something else would then be recorded as this press's own.
+    pressed.awaitingMove = false;
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount) return;
     const range = selection.getRangeAt(0);
     if (!pressed.bubble.isConnected || !pressed.bubble.contains(range.startContainer) ||
         !pressed.bubble.contains(range.endContainer)) return;
     if (selection.toString() === pressed.rangeThen) return;
-    pressed.awaitingMove = false;
     pressed.observedRange = {
       startContainer: range.startContainer, startOffset: range.startOffset,
       endContainer: range.endContainer, endOffset: range.endOffset,

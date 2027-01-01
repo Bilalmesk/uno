@@ -133,9 +133,18 @@ function serve() {
         req.on('end', () => {
           const data = JSON.parse(raw);
           decisions.push(data);
-          if (state.mode === 'deny-ban') return json(res, {}, 403);
-          const until = data.action === 'unban' ? 0 : (data.hours > 0 ? NOW + data.hours * 3600 : 0);
-          json(res, { peer: data.peer, user: data.user, action: data.action, until });
+          const answer = () => {
+            if (state.mode === 'deny-ban') return json(res, {}, 403);
+            const until = data.action === 'unban' ? 0 : (data.hours > 0 ? NOW + data.hours * 3600 : 0);
+            json(res, { peer: data.peer, user: data.user, action: data.action, until });
+          };
+          // 'hold' keeps the answer so a case can move the session while the
+          // decision is out, which is the moment the interface cannot take back.
+          if (state.holdBan) {
+            state.heldBan = answer;
+            return;
+          }
+          answer();
         });
         return;
       }
@@ -336,6 +345,53 @@ function serve() {
         decisions.length === 2 && decisions[1].action === 'unban' && decisions[1].hours === 0 &&
         decisions[1].revision === 'test-banned' && !(await page.$('#ban-rows li')) &&
         (await page.$eval('#ban-status', el => el.textContent)).includes(lang === 'ar' ? 'تعذّر تأكيد' : 'Could not confirm'));
+      // A review belongs to the session that made it. If the session moves
+      // before the call goes out, nothing is sent at all.
+      state.mode = 'ok';
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      await page.evaluate(() => bumpSessionGeneration());
+      const beforeMoved = decisions.length;
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('قديمة') || text.includes('out of date');
+      });
+      check(`a review from a session that moved is never sent (${lang})`,
+        decisions.length === beforeMoved, `${decisions.length - beforeMoved} sent`);
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
+      // A call that was already admitted cannot be taken back. If the session
+      // moves while it is out, the interface records an outcome it cannot claim
+      // and offers no further decision until the list is read again.
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      state.holdBan = true;
+      state.heldBan = null;
+      const beforeHeld = decisions.length;
+      await page.click('#ban-confirm');
+      const heldDeadline = Date.now() + 5000;
+      while (!state.heldBan && Date.now() < heldDeadline) await new Promise((r) => setTimeout(r, 20));
+      check(`the decision reached the core once before the session moved (${lang})`,
+        Boolean(state.heldBan) && decisions.length === beforeHeld + 1, `${decisions.length - beforeHeld} sent`);
+      await page.evaluate(() => bumpSessionGeneration());
+      state.holdBan = false;
+      state.heldBan();
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('طُبّق') || text.includes('may have been applied');
+      });
+      const unknown = await page.evaluate(() => ({
+        text: document.querySelector('#ban-status').textContent,
+        claimed: document.querySelector('#ban-status').textContent.includes('accepted'),
+        rows: Boolean(document.querySelector('#ban-rows button')),
+      }));
+      check(`an admitted decision whose session moved is not published as applied (${lang})`,
+        !unknown.claimed && !unknown.rows && decisions.length === beforeHeld + 1, JSON.stringify(unknown));
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
       state.mode = 'no-ban-rights';
       await page.click('#ban-refresh');
       await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);

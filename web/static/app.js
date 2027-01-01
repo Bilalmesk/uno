@@ -1154,6 +1154,8 @@ Object.assign(AR, {
   'Could not confirm the change. Refresh before trying again.': 'تعذّر تأكيد التغيير. حدّث القائمة قبل المحاولة مجددًا.',
   'Ban applied.': 'تم الحظر.',
   'Ban lifted.': 'تم رفع الحظر.',
+  'This review is out of date. Reload the member list before deciding again.': 'هذه المراجعة قديمة. أعد تحميل قائمة الأعضاء قبل أن تقرّر مرة أخرى.',
+  'The change may have been applied. Reload the member list to see the current state.': 'قد يكون التغيير قد طُبّق. أعد تحميل قائمة الأعضاء لترى الحالة الحالية.',
   'Choose a ban duration.': 'اختر مدة الحظر.',
   'Telegram accepted the unban.': 'قبل تيليجرام رفع الحظر.',
   'Telegram accepted the ban. Requested end: {when}.': 'قبل تيليجرام الحظر. النهاية المطلوبة: {when}.',
@@ -7096,7 +7098,7 @@ async function loadBanMembers() {
   if (!membersCurrent(membersView) || !$('#member-bans').open || banView?.sending) return;
   banView?.request.abort();
   const mode = $('#ban-mode').value;
-  const view = banView = { parent: membersView, mode, request: new AbortController() };
+  const view = banView = { parent: membersView, mode, request: new AbortController(), stale: false, outcome: '' };
   const { peer, account } = view.parent.target;
   const list = $('#ban-rows');
   const status = $('#ban-status');
@@ -7126,8 +7128,16 @@ async function loadBanMembers() {
       button.textContent = unban ? t('Unban member') : t('Ban member');
       button.setAttribute('aria-label', button.textContent + ' · ' + name.textContent);
       button.addEventListener('click', () => {
-        if (!currentBanView(view) || view.choice || view.sending) return;
-        view.choice = { row, button };
+        if (!currentBanView(view) || view.choice || view.sending || view.stale) return;
+        view.choice = { row, button, reviewed: {
+          account: signedInAccount(),
+          generation: sessionGeneration,
+          peer: view.parent.target.peer,
+          user: row.key,
+          action: unban ? 'unban' : 'ban',
+          revision: row.revision,
+          capability: view.parent.capability || '',
+        } };
         list.hidden = true;
         status.textContent = '';
         $('#ban-tools').hidden = true;
@@ -7160,9 +7170,29 @@ async function loadBanMembers() {
   }
 }
 
+// A reviewed decision belongs to the session that reviewed it: the account, the
+// generation, the peer, the exact member and the permission that was proved when
+// the list was read. Anything else is a different decision and has to be taken
+// again, rather than being sent under a session that never reviewed it.
+function banReviewCurrent(view, reviewed) {
+  if (!reviewed || !view || !currentBanView(view) || !membersCurrent(view.parent)) return false;
+  return reviewed.account === signedInAccount()
+    && reviewed.generation === sessionGeneration
+    && reviewed.peer === view.parent.target.peer
+    && reviewed.capability === (view.parent.capability || '');
+}
+
 async function submitMemberBan(view) {
-  if (!currentBanView(view) || !view.choice || view.sending) return;
+  if (!currentBanView(view) || !view.choice || view.sending || view.stale) return;
+  const reviewed = view.choice.reviewed;
   const { row } = view.choice;
+  if (!banReviewCurrent(view, reviewed)) {
+    view.choice = null;
+    clearBanChoice();
+    view.stale = true;
+    $('#ban-status').textContent = t('This review is out of date. Reload the member list before deciding again.');
+    return;
+  }
   const { account, peer } = view.parent.target;
   const action = view.mode === 'banned' ? 'unban' : 'ban';
   const status = $('#ban-status');
@@ -7190,8 +7220,19 @@ async function submitMemberBan(view) {
       body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
     }), 20500);
     if (!currentBanView(view)) return;
+    // The call was admitted, so it may have applied whatever happened next. If
+    // the session it was reviewed under is gone, the interface does not publish
+    // the outcome as its own and does not offer another decision until the list
+    // is read again.
+    if (!banReviewCurrent(view, reviewed)) {
+      view.outcome = 'unknown';
+      view.stale = true;
+      status.textContent = t('The change may have been applied. Reload the member list to see the current state.');
+      return;
+    }
     if (data?.peer !== peer || data.user !== row.key || data.action !== action ||
         !Number.isInteger(data.until) || data.until < 0) throw new Error();
+    view.outcome = 'applied';
     // Telegram answers an edit with an update, not with the resulting
     // participant, so the line says what was accepted and carries the end that
     // was accepted with it.
@@ -19753,6 +19794,16 @@ function signedInAccount() {
   return state.status?.state === 'ready' && id ? String(id) : '';
 }
 
+// The session a decision is taken under: the account, and a generation that
+// moves whenever the account is switched or the core is replaced. A review is
+// only about the session that made it, and this is how the interface can tell
+// the same peer and the same member id in one session from another.
+let sessionGeneration = 0;
+function bumpSessionGeneration() {
+  sessionGeneration += 1;
+  return sessionGeneration;
+}
+
 function savedMessagesKey() {
   const id = signedInAccount();
   return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
@@ -21520,6 +21571,8 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      // The core is gone, so nothing reviewed under it can settle here.
+      bumpSessionGeneration();
       endOutgoingCall();
       cancelUnknownChatRefresh();
       ++linkNavigation;
@@ -28258,6 +28311,8 @@ async function chooseAccount(id) {
   if (!accountView.snapshot || accountView.changing || id === accountView.snapshot.active) return;
   const status = $('#account-switch-status');
   status.textContent = t(id ? 'Switching account…' : 'Preparing a new account…');
+  // A review taken under the old account is not this account's decision.
+  bumpSessionGeneration();
   setAccountSwitchBusy(true);
   saveDraft(); // The exact old profile still owns this document and draft.
   for (const media of $$('#chat audio, #chat video')) media.pause();

@@ -471,6 +471,10 @@ run node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/update-notice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-review.js http://127.0.0.1:8902/#peer=user:1
+# Two accounts that share a peer key and message ids, switched through the app's
+# own dialog. The switch replaces the document, so this is the seam every case
+# that needs a second account reuses rather than rebuilding.
+run node test/ui/two-account-held.js http://127.0.0.1:8902/
 run node test/ui/media-deadline.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/markup-entities.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1

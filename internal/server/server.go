@@ -52,6 +52,10 @@ type Server struct {
 	dir string
 	st  *store.Store
 	mgr *tg.Manager
+	// uploads is the same manager seen through the narrow interface the upload
+	// routes use. It is a separate field so a test can replace only this and
+	// drive the real handlers.
+	uploads uploadSender
 	// joinReq is the two join-request calls this server makes. A field rather
 	// than a direct call on mgr so the route's status contract can be driven by
 	// a fake: the mapping from an error to a status is user-visible, and it is
@@ -117,7 +121,7 @@ type Server struct {
 
 // New builds the server and registers every route.
 func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *tg.Hub, media *stream.Server) *Server {
-	s := &Server{cfg: cfg, dir: dir, st: st, search: st.SearchPeer, mgr: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, mediaStreams: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, dir: dir, st: st, search: st.SearchPeer, mgr: mgr, uploads: mgr, joinReq: mgr, peerActions: mgr, protection: mgr, discussion: mgr, replySource: mgr, topics: mgr, pins: mgr, botCommands: mgr, translate: mgr, shot: mgr, draft: mgr, stories: mgr, everywhere: mgr, mediaStreams: mgr, hub: hub, stream: media, updates: update.NewClient(), tmdb: tmdb.New(), mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -1597,6 +1601,19 @@ func voiceWaveform(field string) ([]byte, error) {
 	return raw, nil
 }
 
+// uploadSender is the send side of an upload and the account it belongs to. It
+// is an interface at the narrowest point - the call the route makes - so the
+// two HTTP entry points can be driven by a fake. The choice of call, the peer,
+// the caption and the measured numbers are what the page depends on, and a
+// route that dropped one of them would otherwise pass every test around it.
+type uploadSender interface {
+	SendAudio(ctx context.Context, peerKey, path, name, mime, caption string, duration int, silent bool, waveform []byte) (store.Message, error)
+	SendVideo(ctx context.Context, peerKey, path, name, mime, caption string, duration, width, height int, silent bool) (store.Message, error)
+	SendFile(ctx context.Context, peerKey, path, name, mime, caption string, silent bool) (store.Message, error)
+	SupportGeneration() uint64
+	RecordSupport(generation uint64, op diag.SupportOperation, peer string, bytes int64, elapsed time.Duration, err error)
+}
+
 // uploadPlan is which manager call an upload makes, and with which measured
 // numbers. It is a plain value so the choice can be tested without a Telegram
 // client: the part of this route that changed for the video fix is exactly this
@@ -1685,19 +1702,19 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
-	started, generation := time.Now(), s.mgr.SupportGeneration()
+	started, generation := time.Now(), s.uploads.SupportGeneration()
 	mime := mimeOf(header)
 	plan := planUpload(mime, audio, duration, measuredSide(width), measuredSide(height))
 	var msg store.Message
 	switch plan.kind {
 	case "audio":
-		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, silent, waveform)
+		msg, err = s.uploads.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, silent, waveform)
 	case "video":
-		msg, err = s.mgr.SendVideo(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, plan.width, plan.height, silent)
+		msg, err = s.uploads.SendVideo(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, plan.width, plan.height, silent)
 	default:
-		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
+		msg, err = s.uploads.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
-	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
+	s.uploads.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, peer, header.Size, mimeOf(header), err)
 		failUpload(w, err)
@@ -1767,18 +1784,18 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
-	started, generation := time.Now(), s.mgr.SupportGeneration()
+	started, generation := time.Now(), s.uploads.SupportGeneration()
 	var msg store.Message
 	plan := planUpload(mime, req.Audio, req.Duration, measuredSide(req.Width), measuredSide(req.Height))
 	switch plan.kind {
 	case "audio":
-		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, req.Silent, req.Waveform)
+		msg, err = s.uploads.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, req.Silent, req.Waveform)
 	case "video":
-		msg, err = s.mgr.SendVideo(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, plan.width, plan.height, req.Silent)
+		msg, err = s.uploads.SendVideo(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, plan.width, plan.height, req.Silent)
 	default:
-		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
+		msg, err = s.uploads.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}
-	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
+	s.uploads.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)
 	if err != nil {
 		s.recordUploadFailure(r, req.Peer, int64(len(raw)), mime, err)
 		failUpload(w, err)

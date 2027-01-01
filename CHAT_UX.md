@@ -134,8 +134,9 @@ Line references below are for the baseline in `web/static/app.js` unless noted.
 
 Windows x64, i3-6100U, headless Chrome, GPU disabled, 1,200 × 800. The paired
 run used the same `test/ui/conversation-bench.cjs` on the baseline and the
-updated web code at f4ea8b6. It creates 100,008 synthetic mixed records in
-JavaScript. A mock fetch serves 50 at a time, with 350 ms live latency and
+updated web code before the final rebase (the conversation changes
+through 101d900, before incorporating the upstream permissions merge). It creates 100,008
+synthetic mixed records in JavaScript. A mock fetch serves 50 at a time, with 350 ms live latency and
 45 ms page latency. Each chat open starts after an animation frame and ends
 one frame after detecting message markup. Five opens reuse the same page.
 This measures a browser paint proxy. Real desktop presentation through IPC
@@ -199,13 +200,24 @@ decode. This is a geometry assertion for these examples only.
 
 ## Verification and open issues
 
-The Windows Go build passed. The first full suite exposed Windows handle
+After rebasing onto 6f6219a the Windows Go build and both new conversation
+browser tests passed again. The first full suite exposed Windows handle
 cleanup failures, including an early send-ID fixture that left SQLite open.
 The corrected fixtures passed their targeted tests. The unrelated 20,000-row
 Vault scan also exceeded its 120 s budget on the hard drive on repeated runs.
 The same test measured 14.22 s of scan work on the SSD after setting GOTMPDIR.
 Changing the Windows TEMP and TMP variables alone left the Go fixtures on the
-hard drive. The hard-drive performance failure remains open.
+hard drive. The hard-drive performance failure remains open. Two redundant
+runs against superseded revisions on that drive were stopped after the rebase.
+
+The rebased run also caught intermittent teardown failures in the media
+stream race tests on Windows. A successful replacement can still own a
+handle or be saving its path when the fixture closes SQLite. The shared
+assertion now schedules stream cleanup and requires the media lock to become
+available before closing the database. All four tests passed five consecutive
+iterations with the added check. The final Windows build and full Go suite
+passed with a local SSD directory for GOTMPDIR (`go build -p 1 ./cmd/uno`
+and `go test -timeout=30m -p 2 ./...`).
 
 Browser evidence is from synthetic loopback
 fixtures. I ran targeted scripts across the implementation, including the

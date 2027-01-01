@@ -319,6 +319,7 @@ run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/outgoing-call.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/history-cursor.js http://127.0.0.1:8901/
+run node test/ui/conversation-window.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
 # Draft sync: composer text is stored as the Telegram draft on a slower
 # debounce, send and an emptied composer clear it, a refusal is silent.
@@ -756,6 +757,7 @@ stop_fixture
 # and an honest empty box for the photos Telegram ships no stripped preview for.
 start_fixture 8952 app-placeholder || exit 1
 run node test/ui/photo-placeholder.js http://127.0.0.1:8952/#peer=user:1
+run node test/ui/conversation-preview.js http://127.0.0.1:8952/
 stop_fixture
 
 # The page half of the build's protection probe: told by the core that this

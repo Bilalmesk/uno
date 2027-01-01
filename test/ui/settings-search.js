@@ -525,6 +525,23 @@ const puppeteer = require('puppeteer-core');
     for (const letter of ['آ', 'أ', 'إ']) {
       assert.equal(await page.evaluate(c => settingsSearchText(c), letter), letter);
     }
+
+    // The marks the owner named alongside the vowel marks: maddah above, hamza
+    // above and hamza below. A query carrying them finds the label, and the mark
+    // is what is stripped - the letter it sat on is not, and a hamza that is a
+    // letter of its own still tells two words apart, which the loop above holds.
+    for (const [mark, name] of [['\u0653', 'maddah above'], ['\u0654', 'hamza above'], ['\u0655', 'hamza below']]) {
+      assert.equal(await page.evaluate(m => settingsSearchText('ه' + m), mark), 'ه',
+        name + ' is ignored and its letter is kept');
+      await search(plainPeerLabel.replace('ه', 'ه' + mark));
+      assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
+        name + ' in a query still finds the label');
+    }
+    // And the other direction: the label without the marks is found by a query
+    // without them, and a query with a mark that changes the letter is not.
+    await search(plainPeerLabel);
+    assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
+      'the plain label still finds itself after the marks were added to the strip list');
     await search('إظهار محرك المحادثة في الملف الشخصي');
     assert.deepEqual(await results(), [], 'different Arabic letters are not equivalent');
 

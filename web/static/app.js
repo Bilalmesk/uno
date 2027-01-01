@@ -15901,9 +15901,9 @@ function applyHistory(key, data, changes, previewTail = false) {
   if (changed || wasEmpty) {
     // Keep the whole cached page available to loadOlder, but only build the
     // tail for first paint. Jumps and saved anchors need their exact window.
-    const box = messageBox();
+    const box = previewTail && wasEmpty && messages.length > 12 ? messageBox() : null;
     let from = 0;
-    if (previewTail && wasEmpty && messages.length > 12) {
+    if (box) {
       // Estimate work only. CSS still sizes each bubble from its own metadata.
       // Leave a short scroll lead and measure the result below for compact
       // themes, panorama photos and other rows shorter than the estimate.
@@ -16095,6 +16095,13 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   if (aroundID || resume) params.set('around', String(aroundID || resume.id));
   // Only ordinary history can resume. This is not a search context or a
   // receipt. Read the local slice immediately and revalidate it separately.
+  const resumeUnavailable = () => {
+    // Back can hide the pane without changing the visit ID. A late
+    // response must not reopen the chat or schedule a read receipt.
+    if (!current() || !$('#app').classList.contains('reading')) return false;
+    readingPositions.delete(positionKey(key));
+    return openPeer(key, 0, null, { latest: true });
+  };
   const landResume = () => {
     if (!resume) return;
     restoreMessageAnchor(box, [{ id: String(resume.id), top: box.getBoundingClientRect().top + resume.offset }]);
@@ -16126,8 +16133,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     let data = await api('/api/messages?' + params);
     if (!current()) return false;
     if (resume && !data.messages?.some(m => m.peer_key === key && m.msg_id === resume.id)) {
-      readingPositions.delete(positionKey(key));
-      return openPeer(key, 0, null, { latest: true });
+      return resumeUnavailable();
     }
     if (data.refresh_failed && !data.messages?.length && !aroundID && !channelPreview &&
         !['retired', 'cancelled'].includes(data.refresh_reason)) {
@@ -16321,8 +16327,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     await preview;
     if (!current()) return false;
     if (resume && (err.status === 404 || err.code === 'history_refill_stale' || !state.messages.length)) {
-      readingPositions.delete(positionKey(key));
-      return openPeer(key, 0, null, { latest: true });
+      return resumeUnavailable();
     }
     if (jumpView && !linkView && err.status === 404) {
       // The boundary may be gone because it has already been read elsewhere or
@@ -17722,7 +17727,7 @@ async function sendMessage() {
   state.messages.push(pending);
   // Sending puts the reader back on the newest message, so the window follows
   // them there and the bubble is drawn where they will look for it.
-  if (!state.memTo || state.memTo < state.messages.length - 1) {
+  if (state.memTo < state.messages.length - 1) {
     state.pinBottom = true;
     forceMessagesPaint();
   } else {

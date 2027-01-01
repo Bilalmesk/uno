@@ -202,6 +202,62 @@ const puppeteer = require('puppeteer-core');
     assert.equal(afterNearRelease.selectMode, true,
       'and the whole-message selection stays on, because the release did not narrow to anything this press made');
 
+    // The same near-boundary range on a fresh press with no cancel before it.
+    // This is the case finish(true) actually has to answer: the real release is
+    // the first thing that ends the press, so nothing has retired it first, and
+    // a range this press did not paint must be neither narrowed to nor cleared.
+    await page.goto('about:blank');
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
+    await page.waitForSelector(row + ' .body', { visible: true });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+    await (await page.$(row + ' .body')).click({ button: 'right' });
+    await page.waitForSelector('#message-menu [data-message-menu-action="select"]', { visible: true });
+    await page.click('#message-menu [data-message-menu-action="select"]');
+    await page.waitForFunction(() => state.selectMode === true);
+    await page.evaluate(() => {
+      window.__clears = 0;
+      window.__scriptSelecting = false;
+      const selection = window.getSelection();
+      const real = selection.removeAllRanges.bind(selection);
+      selection.removeAllRanges = () => { if (!window.__scriptSelecting) window.__clears += 1; real(); };
+      window.__pressId = null;
+      window.addEventListener('pointerdown', (e) => { if (window.__pressId === null) window.__pressId = e.pointerId; }, true);
+    });
+    const box5 = await (await page.$(row + ' .body')).boundingBox();
+    const y5 = box5.y + box5.height / 2;
+    await page.mouse.move(box5.x + 6, y5);
+    await page.mouse.down();
+    await page.mouse.move(box5.x + 70, y5, { steps: 1 });
+    await new Promise((r) => setTimeout(r, 120));
+    const painted5 = await page.evaluate(() => window.getSelection()?.toString() || '');
+    const near5 = await page.evaluate(() => {
+      const selection = window.getSelection();
+      const painted = selection.getRangeAt(0);
+      const range = document.createRange();
+      range.setStart(painted.startContainer, painted.startOffset + 1);
+      range.setEnd(painted.endContainer, Math.max(painted.startOffset + 1, painted.endOffset - 1));
+      window.__scriptSelecting = true;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      window.__scriptSelecting = false;
+      return selection.toString();
+    });
+    assert.ok(painted5.length > near5.length,
+      'the press painted more than the one-character-in range it was given: ' + JSON.stringify({ painted5, near5 }));
+    // The person's own release, with no cancel before it in this press.
+    await page.mouse.up();
+    const afterFreshRelease = await page.evaluate(() => ({
+      clears: window.__clears,
+      text: window.getSelection()?.toString() || '',
+      selectMode: state.selectMode,
+    }));
+    assert.equal(afterFreshRelease.clears, 0,
+      'a real release clears nothing when the range is not this press\'s: ' + JSON.stringify(afterFreshRelease));
+    assert.notEqual(afterFreshRelease.text, painted5,
+      'and it does not narrow to the range the press painted: ' + JSON.stringify(afterFreshRelease));
+    assert.equal(afterFreshRelease.selectMode, true,
+      'and the whole-message selection stays on, because the release narrowed to nothing this press made');
+
     // A synthesised release carrying the right pointer id is not the person
     // letting go: it must not commit, clear or end the gesture.
     await page.goto('about:blank');

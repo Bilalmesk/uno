@@ -182,6 +182,7 @@ type Manager struct {
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
 	banReview   *memberBanReview    // guarded by mu
+	adminReview *adminEditReview    // guarded by mu
 
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
@@ -1046,6 +1047,7 @@ func (m *Manager) setSelf(u *tg.User) error {
 	m.self = self
 	m.joinReview = nil
 	m.banReview = nil
+	m.adminReview = nil
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
@@ -1078,6 +1080,7 @@ func (m *Manager) stop(wait bool) bool {
 	m.pinLookups = nil
 	m.joinReview = nil
 	m.banReview = nil
+	m.adminReview = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()

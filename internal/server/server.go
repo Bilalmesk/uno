@@ -143,6 +143,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/invites/create", s.handleCreateInvite)
 	s.mux.HandleFunc("GET /api/member-bans", s.handleBanMembers)
 	s.mux.HandleFunc("POST /api/member-bans", s.handleBanDecision)
+	s.mux.HandleFunc("GET /api/admin-rights", s.handleReviewAdmin)
+	s.mux.HandleFunc("POST /api/admin-rights", s.handleEditAdmin)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/history/reload", s.handleHistoryReload)

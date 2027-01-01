@@ -1159,6 +1159,25 @@ Object.assign(AR, {
   'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
   'Owner': 'المالك', 'Admin': 'مشرف', 'Bot': 'بوت',
   'Administrator rights': 'صلاحيات المشرف',
+  'Edit administrator': 'تعديل المشرف',
+  'Promote to admin': 'ترقية إلى مشرف',
+  'Custom title': 'اللقب المخصّص',
+  'Review changes': 'مراجعة التغييرات',
+  'Dismiss admin': 'إعفاء المشرف',
+  'Back to permissions': 'العودة إلى الصلاحيات',
+  'Confirm changes': 'تأكيد التغييرات',
+  'Confirm dismissal': 'تأكيد الإعفاء',
+  'Checking administrator rights…': 'جارٍ التحقّق من صلاحيات المشرف…',
+  'Cannot edit this member. Refresh and check your rights.': 'لا يمكن تعديل هذا العضو. حدّث القائمة وتحقّق من صلاحياتك.',
+  'Choose at least one right.': 'اختر صلاحية واحدة على الأقل.',
+  'No changes to save.': 'لا توجد تغييرات لحفظها.',
+  'Granted rights': 'الصلاحيات الممنوحة',
+  'Removed rights': 'الصلاحيات المُزالة',
+  'Remove title': 'إزالة اللقب',
+  'This removes all administrator rights. The person stays in the chat.': 'ستُزال كل صلاحيات الإشراف. سيبقى الشخص في المحادثة.',
+  'Administrator updated.': 'تم تحديث المشرف.',
+  'Administrator dismissed.': 'تم إعفاء المشرف.',
+  'This allows the member to appoint other administrators.': 'يسمح هذا للعضو بتعيين مشرفين آخرين.',
   'Promoted by {name}': 'تمت الترقية بواسطة {name}',
   'Change chat info': 'تغيير معلومات المحادثة',
   'Post messages': 'نشر الرسائل',
@@ -7137,6 +7156,7 @@ async function submitMemberBan(view) {
 }
 
 function bindMembers() {
+  bindAdminEditor();
   bindMemberBans();
   const box = $('#members');
   box.addEventListener('close', () => { if (!box.open) closeMembers(); });
@@ -7199,6 +7219,7 @@ function openMembers(target) {
 }
 
 function closeMembers() {
+  closeAdminEditor();
   closeMemberBans();
   const view = membersView;
   membersView = null;
@@ -7210,9 +7231,149 @@ function closeMembers() {
   if ($('#members').open) $('#members').close();
 }
 
-function appendAdminDetails(row, member) {
-  if (!member.admin) return;
-  const labels = {
+let adminEditor = null;
+
+function currentAdminEditor(view) {
+  return Boolean(view && view === adminEditor && membersCurrent(view.parent) && $('#admin-edit').open);
+}
+
+function closeAdminEditor() {
+  const view = adminEditor;
+  adminEditor = null;
+  view?.request.abort();
+  $('#admin-fields').hidden = true;
+  $('#admin-check').hidden = true;
+  $('#admin-rank').value = '';
+  $('#admin-choices').replaceChildren();
+  $('#admin-diff').replaceChildren();
+  for (const id of ['#admin-where', '#admin-who', '#admin-status']) $(id).textContent = '';
+  if ($('#admin-edit').open) $('#admin-edit').close();
+}
+
+function bindAdminEditor() {
+  const box = $('#admin-edit');
+  box.addEventListener('close', () => { if (!box.open) closeAdminEditor(); });
+  $('#admin-close').addEventListener('click', closeAdminEditor);
+  $('#admin-review').addEventListener('click', () => reviewAdminChange(false));
+  $('#admin-dismiss').addEventListener('click', () => reviewAdminChange(true));
+  $('#admin-back').addEventListener('click', () => {
+    if (!currentAdminEditor(adminEditor) || !adminEditor.decision) return;
+    adminEditor.decision = null;
+    $('#admin-check').hidden = true;
+    $('#admin-fields').hidden = false;
+    $('#admin-review').focus();
+  });
+  $('#admin-commit').addEventListener('click', event => {
+    if (event.isTrusted) void submitAdminChange(adminEditor);
+  });
+}
+
+async function openAdminEditor(parent, member) {
+  if (!membersCurrent(parent) || adminEditor) return;
+  const { account, peer, title } = parent.target;
+  const view = adminEditor = { parent, request: new AbortController() };
+  const status = $('#admin-status');
+  $('#admin-where').textContent = title;
+  $('#admin-who').textContent = member.name + ' · ' + member.key.slice(5);
+  $('#admin-heading').textContent = member.admin ? t('Edit administrator') : t('Promote to admin');
+  status.textContent = t('Checking administrator rights…');
+  $('#admin-edit').showModal();
+  try {
+    const query = new URLSearchParams({ account_id: account, peer, user: member.key });
+    const data = await withTimeout(api('/api/admin-rights?' + query, {
+      cache: 'no-store', deadlineMs: 20000, signal: view.request.signal,
+    }), 20500);
+    if (!currentAdminEditor(view)) return;
+    const labels = adminRightLabels();
+    if (data?.peer !== peer || data.user !== member.key || data.existing !== Boolean(member.admin) ||
+        data.name !== member.name || typeof data.revision !== 'string' || !data.revision ||
+        typeof data.rank !== 'string' || !Array.isArray(data.allowed) || !Array.isArray(data.rights) ||
+        !data.allowed.length || data.allowed.some(key => !Object.hasOwn(labels, key)) ||
+        data.rights.some(key => !data.allowed.includes(key))) throw new Error();
+    const controls = data.allowed.map(key => {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = key;
+      input.checked = data.rights.includes(key);
+      label.append(input, labels[key]);
+      return label;
+    });
+    view.data = data;
+    $('#admin-choices').replaceChildren(...controls);
+    $('#admin-rank').value = data.rank;
+    $('#admin-dismiss').hidden = !data.existing;
+    $('#admin-fields').hidden = false;
+    status.textContent = '';
+  } catch {
+    if (currentAdminEditor(view)) status.textContent = t('Cannot edit this member. Refresh and check your rights.');
+  }
+}
+
+function reviewAdminChange(dismiss) {
+  const view = adminEditor;
+  if (!currentAdminEditor(view) || !view.data || view.decision || view.sent) return;
+  const { data } = view;
+  const rights = dismiss ? [] : Array.from($('#admin-choices').querySelectorAll('input:checked'), el => el.value);
+  const rank = dismiss ? '' : $('#admin-rank').value.trim();
+  const status = $('#admin-status');
+  if (!dismiss && !rights.length) {
+    status.textContent = t('Choose at least one right.');
+    return;
+  }
+  const added = rights.filter(key => !data.rights.includes(key));
+  const removed = data.rights.filter(key => !rights.includes(key));
+  if (!dismiss && !added.length && !removed.length && rank === data.rank) {
+    status.textContent = t('No changes to save.');
+    return;
+  }
+  const summary = $('#admin-diff');
+  const labels = adminRightLabels();
+  summary.replaceChildren();
+  const line = text => {
+    const p = document.createElement('p');
+    p.textContent = text;
+    summary.append(p);
+  };
+  if (dismiss) line(t('This removes all administrator rights. The person stays in the chat.'));
+  if (added.length) line(t('Granted rights') + ' · ' + added.map(key => labels[key]).join(' · '));
+  if (added.includes('add_admins')) line(t('This allows the member to appoint other administrators.'));
+  if (removed.length) line(t('Removed rights') + ' · ' + removed.map(key => labels[key]).join(' · '));
+  if (!dismiss && rank !== data.rank) line(rank ? t('Custom title') + ' · ' + rank : t('Remove title'));
+  view.decision = { rights, rank, action: dismiss ? 'dismiss' : 'save' };
+  status.textContent = '';
+  $('#admin-commit').textContent = dismiss ? t('Confirm dismissal') : t('Confirm changes');
+  $('#admin-fields').hidden = true;
+  $('#admin-check').hidden = false;
+  $('#admin-back').focus();
+}
+
+async function submitAdminChange(view) {
+  if (!currentAdminEditor(view) || !view.decision || view.sent) return;
+  view.sent = true;
+  const { data, decision } = view;
+  const { account, peer } = view.parent.target;
+  const status = $('#admin-status');
+  $('#admin-check').hidden = true;
+  $('#admin-close').focus();
+  status.textContent = t('Applying decision…');
+  try {
+    const reply = await withTimeout(api('/api/admin-rights', {
+      method: 'POST', deadlineMs: 20000, signal: view.request.signal,
+      body: JSON.stringify({ account_id: account, peer, user: data.user, revision: data.revision, ...decision }),
+    }), 20500);
+    if (!currentAdminEditor(view)) return;
+    if (reply?.peer !== peer || reply.user !== data.user || reply.action !== decision.action) throw new Error();
+    status.textContent = decision.action === 'save' ? t('Administrator updated.') : t('Administrator dismissed.');
+  } catch {
+    if (currentAdminEditor(view)) status.textContent = t('Could not confirm the change. Refresh before trying again.');
+  } finally {
+    if (currentAdminEditor(view)) void refreshMembers(view.parent);
+  }
+}
+
+function adminRightLabels() {
+  return {
     change_info: t('Change chat info'),
     post_messages: t('Post messages'),
     edit_messages: t('Edit messages'),
@@ -7233,6 +7394,11 @@ function appendAdminDetails(row, member) {
     manage_welcome_messages: t('Manage welcome messages'),
     other: t('Basic admin access'),
   };
+}
+
+function appendAdminDetails(row, member) {
+  if (!member.admin) return;
+  const labels = adminRightLabels();
   const granted = Array.isArray(member.rights) ? new Set(member.rights) : new Set();
   const rights = Object.keys(labels).filter(key => granted.has(key));
   if (!rights.length && !member.rank && !member.promoted_by) return;
@@ -7371,6 +7537,8 @@ async function refreshMembers(view, before = '') {
       status.textContent = t('Nobody is listed here.');
       return;
     }
+    const canEdit = view.target.peer.startsWith('channel:') && data.members.some(m =>
+      m.self && (m.owner || (m.admin && Array.isArray(m.rights) && m.rights.includes('add_admins'))));
     const rows = data.members.map((member) => {
       const row = document.createElement('li');
       row.className = 'member-row';
@@ -7394,6 +7562,15 @@ async function refreshMembers(view, before = '') {
       if (member.kind === 'bot') row.append(membersBadge(t('Bot')));
       if (member.kind === 'deleted') row.append(membersBadge(t('Deleted account')));
       appendAdminDetails(row, member);
+      if (canEdit && !member.owner && !member.self && member.kind === 'user') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'edit-admin';
+        button.textContent = member.admin ? t('Edit administrator') : t('Promote to admin');
+        button.setAttribute('aria-label', button.textContent + ' · ' + member.name);
+        button.addEventListener('click', () => void openAdminEditor(view, member));
+        row.append(button);
+      }
       return row;
     });
     list.replaceChildren(...rows);

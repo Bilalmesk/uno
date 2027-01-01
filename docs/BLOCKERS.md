@@ -36,3 +36,8 @@
 * **Local compiler capacity** — Compiling the generated gotd package on
   the desktop stalled under memory pressure. Local compiler runs were stopped.
   Use the Linux race suite and Windows build in GitHub Actions for Go results.
+* **Live administrator edits** — Verify promotion, title clearing, the
+  channel and forum rights offered, rejection of stale rosters and dismissal
+  on a disposable Telegram test group. The RPC replaces a complete grant set
+  without a server-side comparison. Re-read the actor and target first.
+  Keep unsupported rights and ownership transfer outside this editor.

@@ -33,6 +33,7 @@ const ROSTER = {
 };
 const state = { mode: 'ok', held: null };
 const decisions = [];
+const adminWrites = [];
 
 function serve() {
   const json = (res, obj, code = 200) => {
@@ -76,6 +77,29 @@ function serve() {
       // 'slow' holds the answer so a case can change the chat while it is out.
       if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
       return json(res, payload);
+    }
+    if (p === '/api/admin-rights') {
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', part => { body += part; });
+        req.on('end', () => {
+          const change = JSON.parse(body);
+          adminWrites.push(change);
+          if (change.action === 'dismiss') return json(res, {}, 409);
+          json(res, { peer: change.peer, user: change.user, action: change.action });
+        });
+        return;
+      }
+      const user = url.searchParams.get('user');
+      const member = ROSTER.members.find(m => m.key === user);
+      if (!member || url.searchParams.get('peer') !== CHANNEL.key || url.searchParams.get('account_id') !== '5012345678') {
+        return json(res, {}, 403);
+      }
+      return json(res, {
+        user, name: member.name, peer: CHANNEL.key, existing: !!member.admin,
+        rank: member.admin ? 'Mod' : '', rights: member.admin ? ['ban_users'] : [],
+        allowed: ['ban_users', 'add_admins', 'invite_users'], revision: 'review-' + user,
+      });
     }
     if (p === '/api/member-bans') {
       if (req.method === 'POST') {
@@ -279,6 +303,56 @@ function serve() {
         !admin.text.includes('unknown_flag') && !admin.text.includes(lang === 'ar' ? 'إضافة مشرفين' : 'Add admins'), admin.text);
       check(`the title is plain text and the promoter is named (${lang})`,
         admin.text.includes('<b>Moderator</b>') && !admin.markup && admin.text.includes('Team Lead'), admin.text);
+
+      adminWrites.length = 0;
+      const editUser = async id => {
+        const selector = '#members-list [data-member="user:' + id + '"] .edit-admin';
+        await page.waitForSelector(selector, { visible: true });
+        await page.click(selector);
+        await page.waitForSelector('#admin-choices input', { visible: true });
+      };
+      check(`no authoring button for owner, self or bot (${lang})`,
+        await page.$$eval('#members-list .edit-admin', buttons => buttons.length === 2 &&
+          buttons.every(b => ['user:1','user:2'].includes(b.closest('li').dataset.member))));
+      await editUser(2);
+      check(`promotion starts without grants and no dismissal (${lang})`,
+        !(await page.$('#admin-choices :checked')) && await page.$eval('#admin-dismiss', button => button.hidden));
+      await page.click('#admin-review');
+      check(`empty grants are refused (${lang})`, !adminWrites.length && await page.$eval('#admin-check', el => el.hidden));
+      await page.click('#admin-choices [value="add_admins"]');
+      await page.click('#admin-review');
+      check(`delegation is explicit and back is focused (${lang})`,
+        !adminWrites.length && await page.evaluate(language => document.activeElement.id === 'admin-back' &&
+          document.querySelector('#admin-diff').innerText.includes(language === 'ar' ? 'بتعيين مشرفين' : 'appoint other administrators'), lang));
+      await page.click('#admin-back');
+      await page.click('#admin-choices [value="add_admins"]');
+      await page.click('#admin-choices [value="invite_users"]');
+      await page.type('#admin-rank', '<b>Lead</b>');
+      await page.click('#admin-review');
+      check(`review uses text for the new title (${lang})`,
+        !(await page.$('#admin-diff b')) && (await page.$eval('#admin-diff', el => el.textContent)).includes('<b>Lead</b>'));
+      await page.click('#admin-commit');
+      await page.waitForFunction(text => document.querySelector('#admin-status').textContent === text, { timeout: 5000 },
+        lang === 'ar' ? 'تم تحديث المشرف.' : 'Administrator updated.');
+      const promotion = adminWrites[0];
+      check(`only confirmed grants were submitted (${lang})`,
+        adminWrites.length === 1 && promotion.rights.join() === 'invite_users' && promotion.action === 'save' &&
+        promotion.user === 'user:2' && promotion.rank === '<b>Lead</b>' && promotion.revision === 'review-user:2' &&
+        promotion.peer === CHANNEL.key && promotion.account_id === '5012345678');
+      await page.click('#admin-close');
+      await editUser(1);
+      check(`only server-provided rights are available (${lang})`,
+        await page.$$eval('#admin-choices input', all => all.length === 3 && all.filter(i => i.checked).map(i => i.value).join() === 'ban_users'));
+      await page.click('#admin-dismiss');
+      check(`dismissal waits for its own confirmation (${lang})`,
+        adminWrites.length === 1 && await page.$eval('#admin-commit', el => el.textContent) === (lang === 'ar' ? 'تأكيد الإعفاء' : 'Confirm dismissal'));
+      await page.click('#admin-commit');
+      await page.waitForFunction(text => document.querySelector('#admin-status').textContent.includes(text), { timeout: 5000 },
+        lang === 'ar' ? 'تعذّر تأكيد' : 'Could not confirm');
+      check(`dismissal refusal consumes the review once (${lang})`, adminWrites.length === 2 &&
+        adminWrites[1].action === 'dismiss' && !adminWrites[1].rights.length && adminWrites[1].user === 'user:1');
+      await page.click('#admin-close');
+      await page.waitForSelector('#members-list .member-row', { visible: true });
 
       await page.click('#admin-log-toggle');
       await page.waitForSelector('#members-list .admin-event');

@@ -603,6 +603,22 @@
   </dialog>
 
   <!-- The people in a group, read from Telegram when it opens. -->
+  <dialog id="admin-edit" class="modal" aria-labelledby="admin-heading" aria-describedby="admin-who">
+    <header><h2 id="admin-heading"></h2><button type="button" id="admin-close" autofocus>Close</button></header>
+    <bdi id="admin-where"></bdi>
+    <strong><bdi id="admin-who"></bdi></strong>
+    <p role="status" aria-atomic="true" id="admin-status"></p>
+    <div id="admin-fields" hidden>
+      <label><span>Custom title</span><input id="admin-rank" dir="auto" maxlength="16" autocomplete="off"></label>
+      <fieldset><legend>Administrator rights</legend><div id="admin-choices"></div></fieldset>
+      <footer><button type="button" id="admin-dismiss">Dismiss admin</button><button type="button" id="admin-review">Review changes</button></footer>
+    </div>
+    <div id="admin-check" hidden>
+      <div id="admin-diff"></div>
+      <footer><button type="button" id="admin-back">Back to permissions</button><button type="button" id="admin-commit"></button></footer>
+    </div>
+  </dialog>
+
   <dialog id="member-bans" class="modal" aria-labelledby="ban-title" aria-describedby="ban-peer">
     <header>
       <div><h2 id="ban-title">Manage bans</h2><bdi id="ban-peer"></bdi></div>

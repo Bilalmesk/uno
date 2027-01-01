@@ -45,19 +45,7 @@ func readBanDecision(body io.Reader) (banDecision, bool) {
 	var d banDecision
 	var hours *int
 	fields := map[string]any{"account_id": &d.account, "peer": &d.peer, "user": &d.user, "revision": &d.revision, "action": &d.action, "hours": &hours}
-	dec := json.NewDecoder(body)
-	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return d, false
-	}
-	for dec.More() {
-		key, err := dec.Token()
-		name, ok := key.(string)
-		if err != nil || !ok || fields[name] == nil || dec.Decode(fields[name]) != nil {
-			return d, false
-		}
-		delete(fields, name)
-	}
-	if token, err := dec.Token(); err != nil || token != json.Delim('}') || dec.Decode(new(any)) != io.EOF || len(fields) != 0 || hours == nil {
+	if !readExactFields(body, fields) || hours == nil {
 		return d, false
 	}
 	d.hours = *hours

@@ -47,7 +47,29 @@ func adminLogAnswer(err error, current func() bool) error {
 	if err == nil {
 		return nil
 	}
+	// The fetch has already classified its own failure. Classifying a second
+	// time would read a sentinel as an unknown error and turn a denial into
+	// "proves nothing", so an answer that is already one of the three is kept
+	// as it is - after the owner check, which outranks all three.
+	switch {
+	case errors.Is(err, ErrAdminLogDenied), errors.Is(err, ErrAdminLogRetryable), errors.Is(err, ErrAdminLog):
+		return err
+	}
 	return adminLogFailure(err)
+}
+
+// adminLogCompose is the manager's whole answer once the call has returned: the
+// fetch's classification with stale identity on top of it. It is a function so
+// the composition can be tested from a raw error through the fetch to the
+// answer, rather than each half on its own.
+func adminLogCompose(page AdminPage, err error, current func() bool) (AdminPage, func() bool, error) {
+	if err != nil {
+		return AdminPage{}, nil, adminLogAnswer(err, current)
+	}
+	if current == nil || !current() {
+		return AdminPage{}, nil, ErrAdminLog
+	}
+	return page, current, nil
 }
 
 // adminLogFailure sorts a failed call into the three answers above. Only a
@@ -113,19 +135,17 @@ func (m *Manager) AdminLog(ctx context.Context, account, key, filter string, bef
 	}
 	// Telegram authorizes each page. Invite rights aren't a prerequisite for log access.
 	page, err := fetchAdminLog(ctx, session.client.API(), channel, filter, before)
+	// The three answers stay distinct: the route turns them into 403 for a
+	// denial, 503 for a request that did not complete, and 502 for anything that
+	// proves nothing. Stale identity outranks the error: a failure from a
+	// session that is no longer the one asked about cannot be a retry for this
+	// account.
+	page, current, err := adminLogCompose(page, err, session.current)
 	if err != nil {
-		// The three answers stay distinct: the route turns them into 403 for a
-		// denial, 503 for a request that did not complete, and 502 for anything
-		// that proves nothing. Stale identity outranks the error: a failure from
-		// a session that is no longer the one asked about cannot be a retry for
-		// this account.
-		return AdminPage{}, nil, adminLogAnswer(err, session.current)
-	}
-	if !session.current() {
-		return AdminPage{}, nil, ErrAdminLog
+		return AdminPage{}, nil, err
 	}
 	page.Peer = key
-	return page, session.current, nil
+	return page, current, nil
 }
 
 func fetchAdminLog(ctx context.Context, api adminLogRPC, channel tg.InputChannelClass, filter string, before int64) (AdminPage, error) {

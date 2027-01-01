@@ -157,3 +157,48 @@ func TestAdminLogStaleIdentityOutranksError(t *testing.T) {
 		t.Fatalf("a good answer became %v", got)
 	}
 }
+
+// The composition Dot named: the fetch classifies its own failure, and the
+// manager must not classify it a second time. A sentinel read as an unknown
+// error turned a denial into "proves nothing", so the route answered 502 for a
+// 406 refusal.
+func TestAdminLogCompositionKeepsItsAnswer(t *testing.T) {
+	channel := &tg.InputChannel{ChannelID: 72, AccessHash: 987654321}
+	held := func() bool { return false }
+	current := func() bool { return true }
+	transport := &net.OpError{Op: "dial", Err: errors.New("no route")}
+	for _, tc := range []struct {
+		name    string
+		err     error
+		current func() bool
+		want    error
+	}{
+		{"a 406 denial stays a denial through the manager", tgerr.New(406, "CHANNEL_PRIVATE"), current, ErrAdminLogDenied},
+		{"a 403 denial stays a denial", tgerr.New(403, "CHAT_ADMIN_REQUIRED"), current, ErrAdminLogDenied},
+		{"a flood wait stays retryable", tgerr.New(420, "FLOOD_WAIT"), current, ErrAdminLogRetryable},
+		{"a transport failure stays retryable", transport, current, ErrAdminLogRetryable},
+		{"an unknown failure stays unverified", errors.New("boom"), current, ErrAdminLog},
+		{"a bad cursor stays unverified", tgerr.New(400, "MSG_ID_INVALID"), current, ErrAdminLog},
+		{"a held session turns a denial into unverified", tgerr.New(406, "CHANNEL_PRIVATE"), held, ErrAdminLog},
+		{"a held session turns a retry into unverified", tgerr.New(420, "FLOOD_WAIT"), held, ErrAdminLog},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeAdminLog{err: tc.err}
+			page, err := fetchAdminLog(t.Context(), f, channel, "all", 0)
+			_, _, got := adminLogCompose(page, err, tc.current)
+			if !errors.Is(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// The positive control: a good page composes to a page, with the session it
+	// came from, so the rows above are the sorting and not the only output.
+	f := &fakeAdminLog{log: &tg.ChannelsAdminLogResults{Events: []tg.ChannelAdminLogEvent{
+		{ID: 9, Date: 10, Action: &tg.ChannelAdminLogEventActionChangeTitle{NewValue: "x"}},
+	}}}
+	page, err := fetchAdminLog(t.Context(), f, channel, "all", 0)
+	composed, session, err := adminLogCompose(page, err, current)
+	if err != nil || len(composed.Events) != 1 || session == nil || !session() {
+		t.Fatalf("a good page failed to compose: %v", err)
+	}
+}

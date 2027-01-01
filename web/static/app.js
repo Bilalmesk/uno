@@ -7109,7 +7109,8 @@ async function loadBanMembers() {
       // The right this list is being read under, from the parent's own answer:
       // `canBan` is set by the roster read and cleared when a later read
       // withdraws it, so it is a snapshot of authority and not of the chat.
-      rights: membersView.canBan && membersView.viewerKnown ? 'ban' : '' } };
+      rights: membersView.canBan && membersView.viewerKnown ? 'ban' : '',
+      rightsGeneration: membersView.rightsGeneration ?? memberRightsGeneration } };
   const { peer, account } = view.parent.target;
   const list = $('#ban-rows');
   const status = $('#ban-status');
@@ -7173,6 +7174,7 @@ async function loadBanMembers() {
     // been withdrawn, is not this session's answer, and its rows must not be
     // published as if it were.
     if (view.owner.generation !== sessionGeneration || view.owner.account !== signedInAccount() ||
+        view.owner.rightsGeneration !== (view.parent.rightsGeneration ?? memberRightsGeneration) ||
         !view.parent.canBan || !view.parent.viewerKnown) {
       view.stale = true;
       status.textContent = t('This list is out of date. Reload it before deciding.');
@@ -7197,6 +7199,10 @@ function banReviewCurrent(view, reviewed) {
     && reviewed.generation === sessionGeneration
     && reviewed.peer === view.parent.target.peer
     && reviewed.rights === 'ban'
+    // The rights have not changed since the review, in either direction: a
+    // withdrawal followed by a regrant reads as true again, and only the
+    // generation can tell that the review is not the one that was taken.
+    && reviewed.rightsGeneration === (view.parent.rightsGeneration ?? memberRightsGeneration)
     // The right has to still be there now, not only when the review was taken:
     // a refresh that withdraws it retires the review rather than letting an
     // already-open choice go out on authority nobody currently has.
@@ -7667,6 +7673,12 @@ async function loadAdminEvents(view, request, before, list, status) {
 // previous answer's rights are not this answer's - and an empty page is not the
 // same thing as an unverified viewer: a valid empty roster can still come with
 // a viewer who may ban.
+// The rights this panel holds change over time, and a change in either direction
+// - a withdrawal and a later regrant - makes an earlier review stale. A Boolean
+// comparison cannot see that, because it reads the same before and after; a
+// counter that only ever moves can.
+let memberRightsGeneration = 0;
+
 function paintMemberControls(viewer) {
   const known = Boolean(viewer) && typeof viewer === 'object';
   const rights = Array.isArray(viewer?.rights) ? viewer.rights : [];
@@ -7676,9 +7688,14 @@ function paintMemberControls(viewer) {
   if (membersView) {
     // Two rights, not one: a viewer may be allowed to ban and not to read the
     // log, or the other way round, and every entry point asks its own.
+    const before = `${membersView.viewerKnown}:${membersView.canBan}:${membersView.canReadLog}`;
     membersView.viewerKnown = known;
     membersView.canBan = channel && (owner || rights.includes('ban_users'));
     membersView.canReadLog = channel && (owner || admin);
+    if (before !== `${membersView.viewerKnown}:${membersView.canBan}:${membersView.canReadLog}`) {
+      memberRightsGeneration += 1;
+      membersView.rightsGeneration = memberRightsGeneration;
+    }
     // A refresh that withdraws the right retires any review already open on it.
     // The account and the generation have not moved, so only this can stop a
     // decision taken under authority that is no longer there.

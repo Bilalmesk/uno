@@ -76,6 +76,7 @@ function serve() {
     }
     if (p === '/api/admin-log') {
       const params = url.searchParams;
+      state.logReads = (state.logReads || 0) + 1;
       if (params.get('peer') !== CHANNEL.key || params.get('account_id') !== '5012345678' ||
           params.get('filter') === 'calls') return json(res, {}, 403);
       const first = { actor: '<b>Moderator</b>', kind: 'admin', date: NOW };
@@ -125,6 +126,7 @@ function serve() {
       });
     }
     if (p === '/api/member-bans') {
+      if (req.method !== 'POST') state.bansReads = (state.bansReads || 0) + 1;
       if (req.method === 'POST') {
         let raw = '';
         req.on('data', part => { raw += part; });
@@ -612,7 +614,8 @@ function serve() {
           log: { hidden: document.querySelector('#admin-log-controls').hidden },
           banOpen: document.querySelector('#member-bans').open,
         }));
-        return { ...dom, reads: state.membersReads || 0, decisions: decisions.length };
+        return { ...dom, reads: state.membersReads || 0, decisions: decisions.length,
+          bansReads: state.bansReads || 0, logReads: state.logReads || 0 };
       };
       const reopen = async (mode) => {
         state.mode = mode;
@@ -652,13 +655,21 @@ function serve() {
       if (state.held) state.held(true);
       await page.waitForFunction(() => document.querySelector('#members-status').textContent.trim().length > 0, { timeout: 5000 }).catch(() => {});
       const failed = await controls();
-      await page.evaluate(() => document.querySelector('#manage-bans').click());
-      await sleep(250);
+      // dispatchEvent, not click(): a click on a disabled control is discarded by
+      // the browser before any listener runs, so it would prove the attribute and
+      // not the guard. A dispatched event reaches the handler whatever the
+      // disabled state says, which is the thing being tested.
+      await page.evaluate(() => {
+        for (const sel of ['#manage-bans', '#admin-log-toggle']) {
+          document.querySelector(sel).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        }
+      });
+      await sleep(300);
       const failedAfter = await controls();
-      check(`a refresh that fails leaves nothing that needs a right, and the handler does not run (${lang})`,
+      check(`a refresh that fails leaves nothing that needs a right, and neither handler runs (${lang})`,
         failed.bans.hidden === true && failed.log.hidden === true && failedAfter.banOpen === false &&
-        failedAfter.decisions === failed.decisions,
-        JSON.stringify({ ...failed, after: { banOpen: failedAfter.banOpen, decisions: failedAfter.decisions } }));
+        failedAfter.bansReads === failed.bansReads && failedAfter.logReads === failed.logReads,
+        JSON.stringify({ ...failed, after: { banOpen: failedAfter.banOpen, bansReads: failedAfter.bansReads, logReads: failedAfter.logReads } }));
 
       // 4. An empty page with a verified viewer keeps them: the page is empty,
       //    the person is not unknown.
@@ -677,12 +688,87 @@ function serve() {
       // 6. Two different rights are two different answers.
       await reopen('ban-only');
       const banOnly = await controls();
-      check(`a viewer who may ban but not administer sees bans and not the log (${lang})`,
-        banOnly.bans.hidden === false && banOnly.log.hidden === true, JSON.stringify(banOnly));
+      await page.evaluate(() => document.querySelector('#admin-log-toggle').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      await sleep(300);
+      const banOnlyAfter = await controls();
+      check(`a viewer who may ban but not administer sees bans and not the log, and the log handler refuses (${lang})`,
+        banOnly.bans.hidden === false && banOnly.log.hidden === true && banOnlyAfter.logReads === banOnly.logReads,
+        JSON.stringify({ ...banOnly, logReadsAfter: banOnlyAfter.logReads }));
       await reopen('log-only');
       const logOnly = await controls();
-      check(`a viewer who administers but may not ban sees the log and not bans (${lang})`,
-        logOnly.bans.hidden === true && logOnly.log.hidden === false, JSON.stringify(logOnly));
+      await page.evaluate(() => document.querySelector('#manage-bans').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      await sleep(300);
+      const logOnlyAfter = await controls();
+      check(`a viewer who administers but may not ban sees the log and not bans, and the ban handler refuses (${lang})`,
+        logOnly.bans.hidden === true && logOnly.log.hidden === false && logOnlyAfter.banOpen === false &&
+        logOnlyAfter.bansReads === logOnly.bansReads,
+        JSON.stringify({ ...logOnly, banOpenAfter: logOnlyAfter.banOpen, bansReadsAfter: logOnlyAfter.bansReads }));
+
+      // 6b. Positive, with a real trusted click: entering the log reads it.
+      await reopen('ok');
+      const beforeLog = await controls();
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'), { timeout: 5000 }).catch(() => {});
+      await sleep(300);
+      const afterLog = await controls();
+      check(`a trusted click on the log toggle reads the log (${lang})`,
+        afterLog.logReads === beforeLog.logReads + 1, JSON.stringify({ before: beforeLog.logReads, after: afterLog.logReads }));
+      // The other counter needs a positive control too, or "no ban request"
+      // cannot be told apart from an endpoint that was never wired.
+      await page.evaluate(() => { for (const sel of ['#member-bans', '#admin-log-controls']) { const d = document.querySelector(sel); if (d && d.open) d.close(); } });
+      await reopen('ok');
+      const beforeBan = await controls();
+      await page.click('#manage-bans');
+      await page.waitForFunction(() => document.querySelector('#member-bans').open, { timeout: 5000 }).catch(() => {});
+      await sleep(400);
+      const afterBan = await controls();
+      check(`a trusted click on Manage bans reads the ban list (${lang})`,
+        afterBan.banOpen === true && afterBan.bansReads === beforeBan.bansReads + 1,
+        JSON.stringify({ before: beforeBan.bansReads, after: afterBan.bansReads, open: afterBan.banOpen }));
+      await page.evaluate(() => { const d = document.querySelector('#member-bans'); if (d.open) d.close(); });
+      await reopen('ok');
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'), { timeout: 5000 }).catch(() => {});
+      await sleep(300);
+
+      // And the way back stays usable, which is the thing a withdrawn right
+      // must not take away.
+      await page.click('#admin-log-toggle');
+      await sleep(400);
+      const back = await controls();
+      check(`the way back to the roster stays usable (${lang})`,
+        back.log.hidden === false && (await page.$eval('#admin-log-toggle', el => el.disabled)) === false, JSON.stringify(back));
+
+      // 6c. The way back works in the states where the log is not usable:
+      //     a filter transition in flight, and a log read that failed.
+      await reopen('ok');
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .admin-event', { timeout: 5000 }).catch(() => {});
+      await page.select('#admin-log-filter', 'rights');
+      await page.waitForFunction(() => !!window.__releaseLog, { timeout: 5000 }).catch(() => {});
+      const heldLog = Boolean(await page.evaluate(() => !!window.__releaseLog));
+      await page.click('#admin-log-toggle');
+      await sleep(400);
+      const backHeld = await page.evaluate(() => ({
+        logHidden: document.querySelector('#admin-log-controls').hidden,
+        toggleDisabled: document.querySelector('#admin-log-toggle').disabled,
+        filterHidden: document.querySelector('#admin-log-filter').hidden,
+      }));
+      await page.evaluate(() => { if (window.__releaseLog) { window.__releaseLog(); window.__releaseLog = null; } });
+      check(`the way back works while a filter transition is in flight (${lang})`,
+        heldLog && backHeld.toggleDisabled === false && backHeld.filterHidden === true, JSON.stringify({ heldLog, ...backHeld }));
+
+      await page.click('#admin-log-toggle');
+      await sleep(300);
+      await page.select('#admin-log-filter', 'calls');
+      await page.waitForFunction(() => (document.querySelector('#members-status').textContent || '').trim().length > 0, { timeout: 5000 }).catch(() => {});
+      const failedLog = await page.evaluate(() => ({ status: document.querySelector('#members-status').textContent.trim(), toggleDisabled: document.querySelector('#admin-log-toggle').disabled }));
+      await page.click('#admin-log-toggle');
+      await sleep(400);
+      const backFailed = await page.evaluate(() => ({ logHidden: document.querySelector('#admin-log-controls').hidden, rows: document.querySelectorAll('#members-list .member-row').length }));
+      check(`the way back works after a log read that failed (${lang})`,
+        failedLog.toggleDisabled === false && backFailed.logHidden === false && backFailed.rows > 0,
+        JSON.stringify({ ...failedLog, ...backFailed }));
 
       // 7. The account retires while the read is out: the answer belongs to an
       //    account that is no longer signed in, so it hands out nothing.

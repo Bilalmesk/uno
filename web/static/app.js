@@ -7035,15 +7035,17 @@ function bindMemberBans() {
   box.addEventListener('close', () => { if (!box.open) closeMemberBans(); });
   $('#ban-close').addEventListener('click', closeMemberBans);
   $('#manage-bans').addEventListener('click', () => {
-    if (!membersCurrent(membersView) || !membersView.target.peer.startsWith('channel:') ||
-        !membersView.viewerKnown || box.open) return;
+    if (!membersCurrent(membersView) || !membersView.canBan || box.open) return;
     $('#ban-mode').value = 'banned';
     $('#ban-peer').textContent = membersView.target.title;
     box.showModal();
     void loadBanMembers();
   });
-  $('#ban-refresh').addEventListener('click', () => void loadBanMembers());
-  $('#ban-mode').addEventListener('change', () => void loadBanMembers());
+  // The ban dialog outlives a withdrawn right if it was open when the answer
+  // changed, so its own entry points ask the parent view as well.
+  const banAllowed = () => Boolean(membersView && membersView.canBan && currentBanView(banView));
+  $('#ban-refresh').addEventListener('click', () => { if (banAllowed()) void loadBanMembers(); });
+  $('#ban-mode').addEventListener('change', () => { if (banAllowed()) void loadBanMembers(); });
   $('#ban-search').addEventListener('input', () => filterBanRows(banView));
   $('#ban-cancel').addEventListener('click', () => {
     if (!currentBanView(banView) || banView.sending) return;
@@ -7219,14 +7221,17 @@ function bindMembers() {
   $('#members-refresh').addEventListener('click', event => {
     if (event.isTrusted) void refreshMembers(membersView);
   });
+  // Entering the log needs the right; leaving it never does.
   $('#admin-log-toggle').addEventListener('click', () => {
-    if (membersCurrent(membersView)) switchAdminLog(!membersView.log);
+    if (!membersCurrent(membersView)) return;
+    if (membersView.log) switchAdminLog(false);
+    else if (membersView.canReadLog) switchAdminLog(true);
   });
   $('#admin-log-filter').addEventListener('change', () => {
-    if (membersCurrent(membersView) && membersView.log) switchAdminLog(true);
+    if (membersCurrent(membersView) && membersView.log && membersView.canReadLog) switchAdminLog(true);
   });
   $('#admin-log-older').addEventListener('click', () => {
-    if (membersCurrent(membersView) && membersView.log && membersView.before) {
+    if (membersCurrent(membersView) && membersView.log && membersView.canReadLog && membersView.before) {
       void refreshMembers(membersView, membersView.before);
     }
   });
@@ -7489,12 +7494,15 @@ function appendAdminDetails(row, member) {
 }
 
 function switchAdminLog(log) {
-  const { target, request } = membersView;
+  const { target, request, canBan, canReadLog, viewerKnown } = membersView;
   if (!target.peer.startsWith('channel:')) return;
   request?.abort();
   // A request that already resolved can outlive abort. Give each filter
   // its own view identity so the old page can never overwrite the new one.
-  membersView = { target, request: null, log };
+  // The rights belong to the viewer, not to the read, so they carry across the
+  // switch: a log read does not ask about them again, and dropping them here
+  // would make the cursor and the filter refuse a reader who may use them.
+  membersView = { target, request: null, log, canBan, canReadLog, viewerKnown };
   $('#admin-log-toggle').setAttribute('aria-pressed', String(log));
   $('#admin-log-filter').hidden = !log;
   void refreshMembers(membersView);
@@ -7587,12 +7595,24 @@ function paintMemberControls(viewer) {
   const bans = $('#manage-bans');
   bans.hidden = !(channel && (owner || rights.includes('ban_users')));
   bans.disabled = bans.hidden;
-  $('#admin-log-controls').hidden = !(channel && (owner || admin));
-  for (const id of ['#admin-log-toggle', '#admin-log-filter', '#admin-log-older']) {
+  const canReadLog = channel && (owner || admin);
+  $('#admin-log-controls').hidden = !canReadLog && !membersView?.log;
+  // The toggle is the way in AND the way back. Withdrawing the right must not
+  // strand a reader inside the log, so it stays usable to leave while entering
+  // is gated on the right itself.
+  const toggle = $('#admin-log-toggle');
+  if (toggle) toggle.disabled = !canReadLog && !membersView?.log;
+  for (const id of ['#admin-log-filter', '#admin-log-older']) {
     const el = $(id);
-    if (el) el.disabled = $('#admin-log-controls').hidden;
+    if (el) el.disabled = !canReadLog;
   }
-  if (membersView) membersView.viewerKnown = known;
+  if (membersView) {
+    // Two rights, not one: a viewer may be allowed to ban and not to read the
+    // log, or the other way round, and every entry point asks its own.
+    membersView.viewerKnown = known;
+    membersView.canBan = channel && (owner || rights.includes('ban_users'));
+    membersView.canReadLog = channel && (owner || admin);
+  }
 }
 
 async function refreshMembers(view, before = '') {

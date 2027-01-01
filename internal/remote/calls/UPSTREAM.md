@@ -5,11 +5,14 @@ see LICENSE). The root module remains pinned to gotd/td v0.180.0 and
 go.sum (module h1:elaCV/+HNJQgn9x2pTuDXdPNMuDby7rAclPJxa/2JGc=). The
 checked-in upstream.patch and CI compare verify the copy against the pinned
 module before testing. This private package copies only the direct 1:1 call implementation;
-group-call files are intentionally excluded. The original signaling, DH,
+group-call files are intentionally excluded. The original signaling format, DH,
 media and incoming-call logic are unchanged. Some standard-library-only
 upstream tests are retained; product-path tests live in internal/tg.
 
 Changes from that tag:
+- Ignore absent updates and inbound signaling packets over 1 MiB before
+  decoding in either direction. Uno also checks the size before retaining
+  an independent copy in the 64-entry outgoing call queue.
 - Calls are relay-only. relayServers returns only the phoneConnectionWebrtc
   entries flagged turn, the gatherer is pinned to ICETransportPolicyRelay, and
   Conn.sendCandidate drops non-relay candidates and clears the related endpoint

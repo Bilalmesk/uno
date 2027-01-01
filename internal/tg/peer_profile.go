@@ -21,14 +21,15 @@ var ErrPeerProfileUnavailable = errors.New("Chat profile is unavailable.")
 // PeerProfile is a display-only projection, never a raw Telegram envelope or
 // store.Peer. Only a confirmed positive member-count hint is persisted.
 type PeerProfile struct {
-	Peer     string `json:"peer"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	Username string `json:"username,omitempty"`
-	About    string `json:"about,omitempty"`
-	Phone    string `json:"phone,omitempty"`
-	Contact  bool   `json:"contact,omitempty"`
-	Mutual   bool   `json:"mutual,omitempty"`
+	GroupDefaults *GroupDefaults `json:"group_defaults,omitempty"`
+	Peer          string         `json:"peer"`
+	Kind          string         `json:"kind"`
+	Name          string         `json:"name"`
+	Username      string         `json:"username,omitempty"`
+	About         string         `json:"about,omitempty"`
+	Phone         string         `json:"phone,omitempty"`
+	Contact       bool           `json:"contact,omitempty"`
+	Mutual        bool           `json:"mutual,omitempty"`
 	// Blocked is whether this account has blocked the user, as Telegram's own
 	// UserFull reported it. Only live reads know it; a cached profile is false.
 	Blocked     bool              `json:"blocked,omitempty"`
@@ -330,8 +331,9 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 			photo, hasPhoto := ch.Photo.(*tg.ChatPhoto)
 			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
 			return PeerProfile{Peer: peer.Key, Kind: kind, Name: profileText(ch.Title, 120, false),
-				GroupCall: profileGroupCall(ctx, api, info),
-				Username:  profileUsername(ch.Username), Verified: ch.Verified,
+				GroupDefaults: groupDefaults(ch),
+				GroupCall:     profileGroupCall(ctx, api, info),
+				Username:      profileUsername(ch.Username), Verified: ch.Verified,
 				About: profileText(info.About, 1500, true), MemberCount: profileCount(count, hasCount),
 				OnlineCount: profileCount(online, hasOnline && kind == "supergroup"),
 				Avatar:      avatar, Live: true, PeerID: strconv.FormatInt(peer.ID, 10)}, true

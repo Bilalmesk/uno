@@ -423,6 +423,10 @@ func (m *Manager) SetSharedCredentialRoot(root string) {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.statusLocked()
+}
+
+func (m *Manager) statusLocked() Status {
 	return Status{
 		State:       m.state,
 		Error:       m.err,
@@ -1181,6 +1185,10 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 
 // SignIn submits the login code.
 func (m *Manager) SignIn(ctx context.Context, code string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1237,6 +1245,14 @@ func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCal
 // ResendCode asks Telegram to send the login code again. Which channel it uses
 // is Telegram's choice; the result updates what the screen says.
 func (m *Manager) ResendCode(ctx context.Context) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
+	return m.resendCode(ctx)
+}
+
+func (m *Manager) resendCode(ctx context.Context) error {
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1269,13 +1285,17 @@ func (m *Manager) ResendCode(ctx context.Context) error {
 // RequestCallCode asks for the code by phone call. Telegram only offers that
 // when it said a call was the next option, so the screen only shows it then.
 func (m *Manager) RequestCallCode(ctx context.Context) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	m.mu.Lock()
 	canCall := m.canCall
 	m.mu.Unlock()
 	if !canCall {
 		return errors.New("Telegram has not offered a phone call for this login")
 	}
-	if err := m.ResendCode(ctx); err != nil {
+	if err := m.resendCode(ctx); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1302,6 +1322,10 @@ func (m *Manager) loadPasswordHint(ctx context.Context) {
 
 // SignUp creates the account for a number Telegram said has none.
 func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1331,16 +1355,85 @@ func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error 
 	return m.finishLogin(ctx, authz)
 }
 
+// LeavePasswordStep forgets the pending login locally. Never log out, reset
+// the account, send another code or change the Telegram password here.
+func (m *Manager) LeavePasswordStep() (Status, bool) {
+	if !m.credentialsMu.TryLock() {
+		return Status{}, false
+	}
+	defer m.credentialsMu.Unlock()
+	m.mu.Lock()
+	if m.state != StateNeedPassword || m.self != nil || m.logoutCleanup != 0 || m.runContext == nil || m.runContext.Err() != nil {
+		m.mu.Unlock()
+		return Status{}, false
+	}
+	m.phone, m.codeHash, m.codeChannel, m.passwordHint = "", "", "", ""
+	m.codeLength, m.canCall = 0, false
+	m.state, m.err = StateNeedPhone, ""
+	status := m.statusLocked()
+	m.mu.Unlock()
+	m.hub.Publish(Event{Type: "state", Data: status})
+	return status, true
+}
+
 // SubmitPassword completes a two-factor login.
 func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
+	if password == "" {
+		return errors.New("enter your two-step password")
+	}
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
+	m.mu.Lock()
+	client, run := m.client, m.runContext
+	m.mu.Unlock()
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return client != nil && run != nil && run.Err() == nil && m.client == client &&
+			m.runContext == run && m.state == StateNeedPassword && m.self == nil && m.logoutCleanup == 0
+	}
+	if !current() {
+		return errors.New("the password request expired, start sign-in again")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(run, cancel)
+	defer stop()
 	if err := m.waitConnected(ctx); err != nil {
 		return err
 	}
-	authz, err := m.client.Auth().Password(ctx, password)
+	authz, err := checkLoginPassword(ctx, current, func() (*tg.AuthAuthorization, error) {
+		return client.Auth().Password(ctx, password)
+	})
 	if err != nil {
-		return humanError(err)
+		return err
 	}
 	return m.finishLogin(ctx, authz)
+}
+
+// gotd obtains a new challenge on every Password invocation. Only an
+// explicitly spent challenge warrants another invocation for this submit.
+func checkLoginPassword(ctx context.Context, current func() bool, check func() (*tg.AuthAuthorization, error)) (*tg.AuthAuthorization, error) {
+	expired := errors.New("the password request expired, start sign-in again")
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	result, err := check()
+	if tgerr.Is(err, "SRP_ID_INVALID") && ctx.Err() == nil && current() {
+		result, err = check()
+	}
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	if err != nil {
+		return nil, humanError(err)
+	}
+	if result == nil {
+		return nil, expired
+	}
+	return result, nil
 }
 
 func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) error {
@@ -1416,8 +1509,12 @@ func humanError(err error) error {
 		return &WaitError{D: d}
 	}
 	switch {
-	case tgerr.Is(err, "PASSWORD_HASH_INVALID"):
+	case errors.Is(err, auth.ErrPasswordInvalid), tgerr.Is(err, "PASSWORD_HASH_INVALID"):
 		return errors.New("that password is not correct")
+	case tgerr.Is(err, "SRP_PASSWORD_CHANGED"):
+		return errors.New("the two-step password changed, enter the current password")
+	case tgerr.Is(err, "SRP_ID_INVALID"):
+		return errors.New("the password request expired, start sign-in again")
 	case tgerr.Is(err, "PHONE_CODE_INVALID"):
 		return errors.New("that login code is not correct")
 	case tgerr.Is(err, "PHONE_CODE_EXPIRED"):

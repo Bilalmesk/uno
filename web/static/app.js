@@ -290,7 +290,7 @@ const AR = {
   'Create your account': 'أنشئ حسابك', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
-  'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
+  'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Show password': 'إظهار كلمة المرور', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
   'Archived chats': 'المحادثات المؤرشفة',
   'Voice call': 'مكالمة صوتية', 'Video call': 'مكالمة فيديو', 'Start call': 'بدء المكالمة',
   'End call': 'إنهاء المكالمة',
@@ -1000,6 +1000,34 @@ Object.assign(AR, {
   'Group call': 'مكالمة جماعية',
   'Call participants': 'المشاركون في المكالمة',
   'Scheduled call': 'مكالمة مجدولة',
+  'Could not return to phone sign-in. Try again.': 'تعذرت العودة إلى تسجيل الدخول بالهاتف. حاول مرة أخرى.',
+  'that password is not correct': 'كلمة المرور غير صحيحة',
+  'the password request expired, start sign-in again': 'انتهت صلاحية طلب كلمة المرور. ابدأ تسجيل الدخول مجددًا.',
+  'the two-step password changed, enter the current password': 'تغيرت كلمة مرور التحقق بخطوتين. أدخل كلمة المرور الحالية.',
+  'Group permissions': 'أذونات المجموعة',
+  'Allow members to': 'السماح للأعضاء بما يلي',
+  'Send text': 'إرسال النصوص',
+  'Send photos': 'إرسال الصور',
+  'Send videos': 'إرسال الفيديوهات',
+  'Send files': 'إرسال الملفات',
+  'Send music': 'إرسال الموسيقى',
+  'Send voice messages': 'إرسال الرسائل الصوتية',
+  'Send video messages': 'إرسال رسائل الفيديو',
+  'Send stickers': 'إرسال الملصقات',
+  'Send GIFs': 'إرسال الصور المتحركة',
+  'Send games': 'إرسال الألعاب',
+  'Send polls': 'إرسال استطلاعات الرأي',
+  'Use inline bots': 'استخدام البوتات المضمنة',
+  'Embed links': 'تضمين معاينات الروابط',
+  'Edit own tag': 'تعديل الوسم الشخصي',
+  'Change group info': 'تغيير معلومات المجموعة',
+  'Review permissions': 'مراجعة الأذونات',
+  'Apply permissions': 'تطبيق الأذونات',
+  'Back to editing': 'العودة إلى التعديل',
+  'Allow for members': 'السماح للأعضاء',
+  'Restrict for members': 'منع الأعضاء',
+  'Group permissions updated.': 'تم تحديث أذونات المجموعة.',
+  'Could not confirm permissions. Reopen the profile to check.': 'تعذر تأكيد الأذونات. أعد فتح الملف الشخصي للتحقق.',
   'Notify me when the call starts': 'أبلغني عند بدء المكالمة',
   'Call reminder enabled.': 'تم تفعيل تذكير المكالمة.',
   'Call reminder disabled.': 'تم إيقاف تذكير المكالمة.',
@@ -1143,6 +1171,14 @@ Object.assign(AR, {
   'Manage bans': 'إدارة الحظر',
   'Banned members': 'الأعضاء المحظورون',
   'Recent members': 'الأعضاء الجدد',
+  'Limit member permissions': 'تقييد صلاحيات الأعضاء',
+  'Restrict member': 'تقييد العضو',
+  'The member stays in the group. Only selected actions will be restricted.': 'يبقى العضو في المجموعة. تُقيّد الإجراءات المحددة فقط.',
+  'Temporarily prevent this member from': 'منع هذا العضو مؤقتًا من',
+  'Restriction duration': 'مدة التقييد',
+  'Apply restrictions': 'تطبيق القيود',
+  'Choose an action and a temporary duration.': 'اختر إجراءً ومدة مؤقتة.',
+  'Telegram accepted restrictions until {when}.': 'وافق تيليجرام على القيود حتى {when}.',
   'Ban duration': 'مدة الحظر',
   '30 days': '٣٠ يومًا',
   'Until unbanned': 'حتى رفع الحظر',
@@ -2663,7 +2699,30 @@ async function refreshQRLogin() {
   }
 }
 
+let passwordAttempt = null;
+
+function maskLoginPassword() {
+  $('#two-step-password').type = 'password';
+  $('#pw-toggle').setAttribute('aria-pressed', 'false');
+}
+
 function renderLogin(status) {
+  if (status.state !== 'need_password') {
+    const returning = passwordAttempt?.back && status.state === 'need_phone';
+    passwordAttempt = null;
+    $('#password-back').disabled = false;
+    $('#password-hint').textContent = '';
+    if (returning) {
+      $('#form-code input').value = '';
+      $('#form-phone input').value = '';
+      queueMicrotask(() => $('#form-phone input').focus());
+    }
+    const field = $('#two-step-password');
+    field.value = '';
+    field.disabled = $('#pw-toggle').disabled = false;
+    maskLoginPassword();
+    loginBusy($('#form-password'), !!state.waitTimer);
+  }
   if (status.state !== 'need_phone' || status.logout_cleanup_pending) stopQRLogin();
   $('#qr-start').hidden = !!status.logout_cleanup_pending;
   // A sign-in that reuses the same numeric account id is still a new session, so
@@ -2873,7 +2932,7 @@ function bindLogin() {
     const input = $('#two-step-password');
     const shown = input.type === 'text';
     input.type = shown ? 'password' : 'text';
-    $('#pw-toggle').textContent = shown ? t('Show') : t('Hide');
+    $('#pw-toggle').setAttribute('aria-pressed', String(!shown));
     input.focus();
   });
 
@@ -2917,9 +2976,39 @@ function bindLogin() {
     finally { loginBusy(f, false); }
   });
 
+  $('#password-back').addEventListener('click', async () => {
+    if (passwordAttempt || state.status.state !== 'need_password') return;
+    const attempt = passwordAttempt = {back:true};
+    const f = $('#form-password');
+    maskLoginPassword();
+    f.password.value = '';
+    f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/auth/password/back', {method:'POST', body:'{}'});
+      if (attempt !== passwordAttempt) return;
+      if (status?.state !== 'need_phone') throw new Error();
+      state.status = status;
+      renderLogin(status);
+    } catch {
+      if (attempt !== passwordAttempt) return;
+      passwordAttempt = null;
+      f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = false;
+      loginBusy(f, !!state.waitTimer);
+      if (!state.waitTimer) {
+        $('#login-error').hidden = false;
+        $('#login-error').textContent = t('Could not return to phone sign-in. Try again.');
+      }
+      f.password.focus();
+    }
+  });
   $('#form-password').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
+    if (passwordAttempt || state.waitTimer || state.status.state !== 'need_password' || !f.password.value) return;
+    const attempt = passwordAttempt = {};
+    maskLoginPassword();
+    f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = true;
     $('#login-error').hidden = true;
     loginBusy(f, true);
     try {
@@ -2927,11 +3016,21 @@ function bindLogin() {
         method: 'POST',
         body: JSON.stringify({ password: f.password.value }),
       });
+      if (attempt !== passwordAttempt) return;
       state.status = status;
       renderLogin(status);
       if (status.state === 'ready') enterApp();
-    } catch (err) { loginFail(err); }
-    finally { loginBusy(f, false); }
+    } catch (err) {
+      if (attempt !== passwordAttempt) return;
+      loginFail(err.retryAfter ? err : new Error(t(err.message)));
+    } finally {
+      if (attempt === passwordAttempt) {
+        passwordAttempt = null;
+        f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = false;
+        loginBusy(f, !!state.waitTimer);
+        f.password.select();
+      }
+    }
   });
 }
 
@@ -7039,6 +7138,10 @@ function currentBanView(view) {
 }
 
 function clearBanChoice() {
+  $('#member-limit-options').replaceChildren();
+  $('#member-limits').hidden = true;
+  $('#ban-hours option[value="0"]').disabled = false;
+  $('#ban-hours option[value="0"]').hidden = false;
   $('#ban-choice').hidden = true;
   $('#ban-person').textContent = '';
   $('#ban-hours').value = '24';
@@ -7116,6 +7219,34 @@ function filterBanRows(view) {
     : query ? t('No matching members.') : t('No eligible members on this page.');
 }
 
+function showMemberLimits(allowed) {
+  const options = $('#member-limit-options');
+  const inputs = new Map();
+  for (const [key, label] of Object.entries(groupDefaultLabels)) {
+    if (allowed[key] !== true) continue;
+    const row = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = key;
+    inputs.set(key, input);
+    row.append(input, document.createTextNode(t(label)));
+    options.append(row);
+  }
+  const links = inputs.get('links');
+  const text = inputs.get('text');
+  if (links && text) {
+    let prior = false;
+    text.addEventListener('change', () => {
+      if (text.checked) prior = links.checked;
+      links.disabled = text.checked;
+      links.checked = text.checked || prior;
+    });
+  }
+  $('#member-limits').hidden = false;
+  const forever = $('#ban-hours option[value="0"]');
+  forever.disabled = forever.hidden = true;
+}
+
 async function loadBanMembers() {
   if (!membersCurrent(membersView) || !$('#member-bans').open || banView?.sending) return;
   banView?.request.abort();
@@ -7138,6 +7269,9 @@ async function loadBanMembers() {
     if (!currentBanView(view)) return;
     if (data?.peer !== peer || data.mode !== mode || !Array.isArray(data.members) || data.members.length > 200) throw new Error();
     const unban = mode === 'banned';
+    const restrict = mode === 'restrict';
+    const allowed = data.defaults?.allowed;
+    if (restrict && !Object.keys(groupDefaultLabels).some(k => allowed?.[k] === true)) throw new Error();
     const rows = data.members.map(row => {
       if (!/^user:[1-9]\d*$/.test(row?.key) || row.key === 'user:' + account ||
           typeof row.name !== 'string' || typeof row.revision !== 'string' || !row.revision) throw new Error();
@@ -7147,7 +7281,7 @@ async function loadBanMembers() {
       name.textContent = [row.name, row.username && '@' + row.username, row.key.slice(5)].filter(Boolean).join(' · ');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = unban ? t('Unban member') : t('Ban member');
+      button.textContent = restrict ? t('Restrict member') : unban ? t('Unban member') : t('Ban member');
       button.setAttribute('aria-label', button.textContent + ' · ' + name.textContent);
       button.addEventListener('click', () => {
         if (!currentBanView(view) || view.choice || view.sending) return;
@@ -7160,8 +7294,15 @@ async function loadBanMembers() {
           : t('This removes the member and prevents rejoining for the selected duration.');
         $('#ban-time').hidden = unban;
         $('#ban-confirm').textContent = unban ? t('Confirm unban') : t('Confirm ban');
+        $('#ban-time span').textContent = restrict ? t('Restriction duration') : t('Ban duration');
+        if (restrict) {
+          showMemberLimits(allowed);
+          $('#ban-effect').textContent = t('The member stays in the group. Only selected actions will be restricted.');
+          $('#ban-confirm').textContent = t('Apply restrictions');
+        }
         $('#ban-choice').hidden = false;
-        $('#ban-cancel').focus();
+        if (restrict) $('#member-limit-options input').focus();
+        else $('#ban-cancel').focus();
       });
       item.append(name);
       // A thirty-day ban and a ban with no end were drawn the same; the end is
@@ -7188,14 +7329,20 @@ async function submitMemberBan(view) {
   if (!currentBanView(view) || !view.choice || view.sending) return;
   const { row } = view.choice;
   const { account, peer } = view.parent.target;
-  const action = view.mode === 'banned' ? 'unban' : 'ban';
+  const restrict = view.mode === 'restrict';
+  const action = restrict ? 'restrict' : view.mode === 'banned' ? 'unban' : 'ban';
   const status = $('#ban-status');
   // Number('') is 0 and the core reads 0 as a ban with no end, so a missing
   // duration used to arrive as the most destructive reading of an empty value.
   // It is refused here, before anything is sent.
   let hours = 0;
-  if (action === 'ban') {
+  const deny = [...$$('#member-limit-options input:checked')].map(input => input.value);
+  if (action === 'ban' || restrict) {
     hours = banDuration($('#ban-hours').value);
+    if (restrict && (!hours || !deny.length)) {
+      status.textContent = t('Choose an action and a temporary duration.');
+      return;
+    }
     if (hours === null) {
       status.textContent = t('Choose a ban duration.');
       return;
@@ -7209,17 +7356,18 @@ async function submitMemberBan(view) {
   $('#ban-close').focus();
   setWaiting(status, t('Applying decision…'));
   try {
-    const data = await withTimeout(api('/api/member-bans', {
+    const data = await withTimeout(api(restrict ? '/api/member-restrictions' : '/api/member-bans', {
       method: 'POST', deadlineMs: 20000, signal: view.request.signal,
-      body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
+      body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, hours, ...(restrict ? {deny} : {action}) }),
     }), 20500);
     if (!currentBanView(view)) return;
     if (data?.peer !== peer || data.user !== row.key || data.action !== action ||
-        !Number.isInteger(data.until) || data.until < 0) throw new Error();
+        !Number.isInteger(data.until) || data.until < 0 || (restrict && !data.until)) throw new Error();
     // Telegram answers an edit with an update, not with the resulting
     // participant, so the line says what was accepted and carries the end that
     // was accepted with it.
-    status.textContent = action === 'unban' ? t('Telegram accepted the unban.')
+    status.textContent = restrict ? t('Telegram accepted restrictions until {when}.').replace('{when}', () => banExpiry(data.until))
+      : action === 'unban' ? t('Telegram accepted the unban.')
       : data.until > 0
         ? t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => banExpiry(data.until))
         : t('Telegram accepted a permanent ban.');
@@ -9770,6 +9918,110 @@ function cachedPeerProfile(peer) {
   };
 }
 
+const groupDefaultLabels = {
+  text: 'Send text', photos: 'Send photos', videos: 'Send videos', music: 'Send music',
+  files: 'Send files', voice: 'Send voice messages', round: 'Send video messages',
+  stickers: 'Send stickers', gifs: 'Send GIFs', games: 'Send games', inline: 'Use inline bots',
+  polls: 'Send polls', links: 'Embed links', reactions: 'Reactions', invite: 'Invite users',
+  topics: 'Manage topics', tags: 'Edit own tag', pin: 'Pin messages', info: 'Change group info',
+};
+
+function appendGroupDefaults(rows, defaults, view) {
+  const allowed = defaults?.allowed;
+  if (!allowed || !/^[a-f0-9]{64}$/.test(defaults.revision) ||
+      typeof allowed.text !== 'boolean' || typeof allowed.links !== 'boolean') return;
+  const make = (tag, text) => {
+    const el = document.createElement(tag);
+    if (text) el.textContent = t(text);
+    return el;
+  };
+  const wrapper = make('div'), dd = make('dd'), box = make('details');
+  box.id = 'group-defaults';
+  const fields = make('fieldset'), inputs = new Map();
+  fields.append(make('legend', 'Allow members to'));
+  for (const [key, label] of Object.entries(groupDefaultLabels)) {
+    if (typeof allowed[key] !== 'boolean') continue;
+    const input = make('input'), row = make('label');
+    input.type = 'checkbox';
+    input.name = key;
+    input.checked = allowed[key];
+    inputs.set(key, input);
+    row.append(input, document.createTextNode(t(label)));
+    fields.append(row);
+  }
+  const review = make('button', 'Review permissions'), apply = make('button', 'Apply permissions');
+  const back = make('button', 'Back to editing'), changes = make('div'), note = make('p');
+  for (const button of [review, apply, back]) button.type = 'button';
+  note.setAttribute('role', 'status');
+  changes.hidden = true;
+  fields.append(review);
+  box.append(make('summary', 'Group permissions'), fields, changes, note);
+  dd.append(box);
+  wrapper.append(make('dt', 'Group permissions'), dd);
+  wrapper.firstChild.hidden = true;
+  rows.append(wrapper);
+  const current = () => peerProfileCurrent(view) && box.isConnected && $('#peer-profile').open;
+  const changed = () => [...inputs.keys()].filter(k => inputs.get(k).checked !== allowed[k]);
+  const update = () => {
+    const links = inputs.get('links');
+    links.disabled = !inputs.get('text').checked;
+    if (links.disabled) links.checked = false;
+    review.disabled = changed().length === 0;
+  };
+  fields.addEventListener('change', () => {
+    note.textContent = '';
+    update();
+  });
+  update();
+  let pending;
+  review.onclick = () => {
+    if (!current() || review.disabled) return;
+    pending = changed();
+    changes.replaceChildren();
+    for (const enabled of [true, false]) {
+      const list = make('ul');
+      for (const k of pending) {
+        if (inputs.get(k).checked === enabled) list.append(make('li', groupDefaultLabels[k]));
+      }
+      if (list.childElementCount) changes.append(make('strong', enabled ? 'Allow for members' : 'Restrict for members'), list);
+    }
+    changes.append(back, apply);
+    fields.hidden = true;
+    changes.hidden = false;
+    back.focus();
+  };
+  back.onclick = () => {
+    changes.hidden = true;
+    fields.hidden = false;
+    review.focus();
+  };
+  apply.onclick = async () => {
+    if (!current() || changes.hidden || apply.disabled || !pending?.length) return;
+    apply.disabled = back.disabled = true;
+    const fail = 'Could not confirm permissions. Reopen the profile to check.';
+    try {
+      const result = await withTimeout(api('/api/peer-profile/group-defaults', {
+        method: 'POST', scope: view.scope,
+        body: JSON.stringify({account_id: view.account, peer: view.peer, revision: defaults.revision, changes: pending}),
+      }), 17000, fail);
+      if (!current()) return;
+      const next = result?.group_defaults;
+      if (result?.peer !== view.peer || !/^[a-f0-9]{64}$/.test(next?.revision) ||
+          next.revision === defaults.revision || [...inputs].some(([k, input]) => next.allowed?.[k] !== input.checked)) throw new Error();
+      Object.assign(allowed, next.allowed);
+      defaults.revision = next.revision;
+      changes.hidden = true;
+      fields.hidden = false;
+      apply.disabled = back.disabled = false;
+      update();
+      note.textContent = t('Group permissions updated.');
+      box.querySelector('summary').focus();
+    } catch {
+      if (current()) note.textContent = t(fail);
+    }
+  };
+}
+
 function appendCallReminder(parent, call, view) {
   if (typeof call.reminder !== 'boolean' || !/^[a-f0-9]{64}$/.test(call.revision) ||
       call.scheduled * 1000 <= Date.now()) return;
@@ -9857,6 +10109,7 @@ function paintPeerProfile(profile, view, status = '') {
       }
       const fmt = new Intl.NumberFormat(dateLocale());
       const call = profile.group_call;
+      if (kind === 'supergroup' && view.peer.startsWith('channel:')) appendGroupDefaults(rows, profile.group_defaults, view);
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(call?.participants) && call.participants >= 0 &&
           (call.scheduled == null || (Number.isInteger(call.scheduled) && call.scheduled > 0 && call.scheduled <= 2147483647))) {

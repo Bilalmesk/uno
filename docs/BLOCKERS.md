@@ -1,5 +1,30 @@
 # Parity blockers and verification limits
 
+* **Signaling interoperability** — Exercise the 1 MiB inbound limit with
+  controlled voice and video peers. The ceiling applies to the encoded wire
+  packet. The receive queue is bounded separately. Keep protocol V2 until
+  SCTP negotiation and teardown are verified. Neither path permits direct media.
+
+* **Returning from two-step sign-in** — Back discards the local pending
+  sign-in without issuing an account operation. Test starting a different
+  phone or QR sign-in on Telegram's test servers after this transition.
+  Changing or removing a password can affect Telegram Passport data.
+  Keep destructive reset and removal separate from ordinary navigation.
+
+* **Two-step challenge refresh** — A real expired challenge and server
+  throttling have only been simulated. Confirm on Telegram's test network
+  with a disposable two-step account. Do not deliberately trigger rate
+  limits or use a personal account. No recovery or reset is attempted.
+
+* **Live group defaults** — Verify readback against a disposable supergroup,
+  especially Telegram normalization of grouped media flags. The API replaces
+  the entire default policy and offers no atomic comparison with the previous
+  policy. Uno checks a fresh revision before writing and verifies the result
+  afterwards. Do not retry an uncertain result. Legacy blanket restrictions,
+  timed policies, unavailable defaults and inconsistent text/preview states
+  stay outside this editor. Basic groups and individual exceptions need
+  separate flows.
+
 * **Scheduled call reminders** — Web A sends a subscription RPC separately
   from joining. Its call builder projects TURN passwords only on the phone
   call connection path. Keep group media disabled. A disposable Telegram
@@ -58,3 +83,12 @@
   and reset warnings with synthetic fixtures first. No account was created,
   reset or recovered. Live checks need isolated test credentials and a
   controlled recovery destination. Never substitute a personal session.
+
+## Temporary member restrictions
+
+Only eligible ordinary members in the first 200 recent results can receive
+new limits. Exclude paid memberships and existing exceptions. Offer finite
+presets until lifting an exception is supported. Telegram can change roles
+or defaults between the final checks and the write. Acceptance does not
+verify enforcement or expiry. Both need controlled test accounts with an
+admin and a member in a test supergroup. No personal accounts used.

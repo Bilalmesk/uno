@@ -14,6 +14,25 @@ import (
 	"github.com/gotd/td/tg"
 )
 
+func TestOversizedSignalNeverReachesDecoder(t *testing.T) {
+	for _, outgoing := range []bool{true, false} {
+		key := testKey(t)
+		sender := newSignalingEncryption(key, !outgoing)
+		receiver := newSignalingEncryption(key, outgoing)
+		packet, err := sender.encryptMessage(make([]byte, 1<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &Client{call: &call{input: tg.InputPhoneCall{ID: 9}, sig: receiver, conn: &Conn{}}}
+		if err := client.HandleSignalingData(t.Context(), &tg.UpdatePhoneCallSignalingData{PhoneCallID: 9, Data: packet}); err != nil {
+			t.Fatal(err)
+		}
+		if len(receiver.seen) != 0 || len(receiver.toAck) != 0 {
+			t.Fatal("oversized wire packet affected signaling state")
+		}
+	}
+}
+
 // The refusal is the whole point: with no turn endpoint there is no path that
 // keeps the local address private, so the call must not reach ICE at all.
 func TestRelayOnlyRefusesWithoutTurnEndpoint(t *testing.T) {

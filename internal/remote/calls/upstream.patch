@@ -25,7 +25,13 @@
  	}
  }
  
-@@ -186,6 +191,7 @@
+@@ -92 +97,4 @@
+-func (c *Client) HandleSignalingData(ctx context.Context, u *tg.UpdatePhoneCallSignalingData) error {
++func (c *Client) HandleSignalingData(ctx context.Context, u *tg.UpdatePhoneCallSignalingData) error {
++	if u == nil || len(u.Data) > MaxInboundSignalBytes {
++		return nil
++	}
+@@ -186,6 +194,7 @@
  		Protocol: callProtocol(),
  	})
  	if err != nil {
@@ -33,7 +39,7 @@
  		c.clearActive(cl)
  		return nil, errors.Wrap(err, "request call")
  	}
-@@ -200,6 +206,7 @@
+@@ -200,6 +209,7 @@
  	select {
  	case accepted = <-cl.accepted:
  	case d := <-cl.discarded:
@@ -41,7 +47,7 @@
  		c.clearActive(cl)
  		return nil, discardedError(d)
  	case <-ctx.Done():
-@@ -230,14 +237,22 @@
+@@ -230,14 +240,22 @@
  		return nil, errors.Errorf("unexpected confirm-call response %T", confirm.PhoneCall)
  	}
  
@@ -65,7 +71,7 @@
  	sig := newSignalingEncryption(key, cl.isCaller)
  
  	conn.emit = func(payload []byte) {
-@@ -263,10 +278,12 @@
+@@ -263,10 +281,12 @@
  	c.mu.Unlock()
  
  	if err := conn.open(conns); err != nil {

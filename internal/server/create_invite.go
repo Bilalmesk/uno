@@ -20,25 +20,32 @@ func readInviteOptions(body io.Reader) (string, string, tg.InviteOptions, bool) 
 	var title *string
 	var approval *bool
 	fields := map[string]any{"account_id": &account, "peer": &peer, "hours": &hours, "uses": &uses, "title": &title, "approval": &approval}
-	dec := json.NewDecoder(body)
 	var empty tg.InviteOptions
-	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return "", "", empty, false
-	}
-	for dec.More() {
-		token, err := dec.Token()
-		name, ok := token.(string)
-		if err != nil || !ok || fields[name] == nil || dec.Decode(fields[name]) != nil {
-			return "", "", empty, false
-		}
-		delete(fields, name)
-	}
-	if token, err := dec.Token(); err != nil || token != json.Delim('}') || dec.Decode(new(any)) != io.EOF ||
+	if !readExactFields(body, fields) ||
 		account == nil || peer == nil || hours == nil || uses == nil || title == nil || approval == nil {
 		return "", "", empty, false
 	}
 	opts := tg.InviteOptions{Hours: *hours, Uses: *uses, Title: *title, Approval: *approval}
 	return *account, *peer, opts, validAccountID(*account) && validDialogActionPeer(*peer) && strings.HasPrefix(*peer, "channel:") && opts.Valid()
+}
+
+// Require one complete object. Callers supply fresh field maps and check
+// nullable pointers before using default-sensitive values.
+func readExactFields(body io.Reader, fields map[string]any) bool {
+	dec := json.NewDecoder(body)
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return false
+	}
+	for dec.More() {
+		token, err := dec.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || fields[name] == nil || dec.Decode(fields[name]) != nil {
+			return false
+		}
+		delete(fields, name)
+	}
+	token, err := dec.Token()
+	return err == nil && token == json.Delim('}') && len(fields) == 0 && dec.Decode(new(any)) == io.EOF
 }
 
 func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {

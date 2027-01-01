@@ -7626,6 +7626,13 @@ function paintControlsFromView() {
     const el = $(id);
     if (el) el.disabled = !canReadLog;
   }
+  // Refresh asks through refreshMembers, which refuses while the log answer is
+  // unverified. A control that looks live and quietly does nothing is a worse
+  // answer than one that says it cannot: with the log open and no right, it is
+  // marked unavailable, and the way back stays the toggle, which never needed
+  // the right.
+  const refresh = $('#members-refresh');
+  if (refresh && inLog && !canReadLog) refresh.setAttribute('aria-disabled', 'true');
 }
 
 async function refreshMembers(view, before = '') {
@@ -7756,6 +7763,12 @@ async function refreshMembers(view, before = '') {
         view.canReadLog = false;
         view.before = '';
         $('#admin-log-older').hidden = true;
+        // The filter that was refused is dropped with the cursor. Leaving it
+        // selected is what would make re-entry ask the same refused question:
+        // the reader would come back through a fresh roster only to be refused
+        // again, with the filter disabled and no way to pick another. The
+        // unfiltered log is the route that is always available to ask for.
+        $('#admin-log-filter').value = 'all';
         paintControlsFromView();
       }
     } else {
@@ -7767,7 +7780,10 @@ async function refreshMembers(view, before = '') {
   } finally {
     if (membersCurrent(view)) {
       view.request = null;
-      button.removeAttribute('aria-disabled');
+      // The button was disabled for the length of the read. It comes back
+      // unless the read left the log open with no right, where pressing it
+      // would only be refused again.
+      if (!(view.log && !view.canReadLog)) button.removeAttribute('aria-disabled');
     }
   }
 }

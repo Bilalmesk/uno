@@ -438,7 +438,11 @@ function serve() {
         await page.$eval('#members-status', s => s.textContent) === (lang === 'ar' ? 'لم يتم العثور على أحداث.' : 'No events found.') &&
         !(await page.$('.admin-event')));
       await page.select('#admin-log-filter', 'calls');
-      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'));
+      // The refusal settles into the unverified state: the sentence is on
+      // screen and Refresh is marked unavailable rather than left looking live.
+      await page.waitForFunction(
+        (words) => document.querySelector('#members-status').textContent.trim() === words.logRefused,
+        { timeout: 5000 }, words).catch(() => {});
       check(`admin log refusal is distinct from empty (${lang})`,
         (await page.$eval('#members-status', s => s.textContent)).includes(lang === 'ar' ? 'تعذّر تحميل سجل المشرفين' : 'Could not load the admin log'));
       await page.click('#admin-log-toggle');
@@ -613,6 +617,10 @@ function serve() {
           bans: { hidden: document.querySelector('#manage-bans').hidden, disabled: document.querySelector('#manage-bans').disabled },
           log: { hidden: document.querySelector('#admin-log-controls').hidden },
           banOpen: document.querySelector('#member-bans').open,
+          filter: document.querySelector('#admin-log-filter').value,
+          filterDisabled: document.querySelector('#admin-log-filter').disabled,
+          olderHidden: document.querySelector('#admin-log-older').hidden,
+          refreshDisabled: document.querySelector('#members-refresh').getAttribute('aria-disabled'),
         }));
         return { ...dom, reads: state.membersReads || 0, decisions: decisions.length,
           bansReads: state.bansReads || 0, logReads: state.logReads || 0 };
@@ -789,6 +797,9 @@ function serve() {
         await sleep(100);
       }
       const denied = await controls();
+      check(`an unverified log answer drops the refused filter and marks Refresh unavailable (${lang})`,
+        denied.filter === 'all' && denied.filterDisabled === true && denied.refreshDisabled === 'true',
+        JSON.stringify({ filter: denied.filter, filterDisabled: denied.filterDisabled, refreshDisabled: denied.refreshDisabled }));
       await page.evaluate(() => {
         document.querySelector('#admin-log-filter').dispatchEvent(new Event('change', { bubbles: true }));
         document.querySelector('#admin-log-older').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -807,12 +818,24 @@ function serve() {
         backFresh.log.hidden === false, JSON.stringify(backFresh));
 
       await page.click('#admin-log-toggle');
-      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'), { timeout: 5000 }).catch(() => {});
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .admin-event').length > 0, { timeout: 5000 }).catch(() => {});
       await sleep(300);
       const grantedAgain = await controls();
-      check(`a fresh roster read re-verifies the right and the log reads again (${lang})`,
-        grantedAgain.logReads === backFresh.logReads + 1,
-        JSON.stringify({ before: backFresh.logReads, after: grantedAgain.logReads }));
+      const recovered = await page.evaluate(() => ({
+        events: document.querySelectorAll('#members-list .admin-event').length,
+        status: document.querySelector('#members-status').textContent.trim(),
+      }));
+      // A request that was merely admitted proves nothing about recovery: the
+      // filter that was refused would be asked again and refused again. So this
+      // asserts the page that came back - rows drawn, the ordinary status line
+      // rather than the refusal sentence, the unfiltered route selected, and
+      // the cursor and Refresh live again.
+      check(`a fresh roster read re-verifies the right and the log opens on the unfiltered route (${lang})`,
+        grantedAgain.logReads === backFresh.logReads + 1 && recovered.events > 0 &&
+        recovered.status === '' && grantedAgain.filter === 'all' &&
+        grantedAgain.olderHidden === false && grantedAgain.refreshDisabled === null,
+        JSON.stringify({ before: backFresh.logReads, after: grantedAgain.logReads, ...recovered,
+          filter: grantedAgain.filter, olderHidden: grantedAgain.olderHidden, refreshDisabled: grantedAgain.refreshDisabled }));
 
       // 7. The account retires while the read is out: the answer belongs to an
       //    account that is no longer signed in, so it hands out nothing. The

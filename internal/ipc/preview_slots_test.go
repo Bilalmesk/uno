@@ -68,7 +68,9 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 		}
 	}
 
-	// Eight avatars fill the ordinary pool.
+	// Eight avatars fill the ordinary pool. Both overflow slots stay EMPTY for
+	// the negative control below: with a slot free, a refusal would prove
+	// nothing, because even a request that wrongly qualified would be admitted.
 	avatars := make([]string, 0, 8)
 	for i := 1; i <= 8; i++ {
 		send(i, fmt.Sprintf("/api/avatar-b64?peer=user:%d", i))
@@ -76,12 +78,8 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 	}
 	awaitArrivals(avatars...)
 
-	// Two visible thumbnails take the overflow slots.
-	send(10, "/api/media-b64?peer=channel:10&id=600&thumb=1")
-	send(11, "/api/media-b64?peer=channel:10&id=601&thumb=1")
-	awaitArrivals("media peer=channel:10&id=600&thumb=1", "media peer=channel:10&id=601&thumb=1")
-
-	// Every slot is now taken. None of these is a visible thumbnail.
+	// Each of these is not a visible thumbnail, and both overflow slots are
+	// free. Each must still be refused, and none may reach the handler.
 	refused := []struct {
 		id   int
 		path string
@@ -99,7 +97,7 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 	seen := map[int64]bool{}
 	for _, resp := range out.wait(t, len(refused)) {
 		if resp.Status != http.StatusServiceUnavailable {
-			t.Fatalf("request %d was admitted into a slot it does not own: %+v", resp.ID, resp)
+			t.Fatalf("request %d took a slot it does not own: %+v", resp.ID, resp)
 		}
 		seen[resp.ID] = true
 	}
@@ -108,12 +106,24 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 			t.Fatalf("no refusal for request %d", r.id)
 		}
 	}
-	// Nothing of theirs reached the handler: the refusals were decided at the
-	// slot, not by the route answering badly afterwards.
 	select {
 	case extra := <-started:
 		t.Fatalf("a request that is not a visible thumbnail reached the handler: %s", extra)
 	default:
+	}
+
+	// Now the two visible thumbnails take the two overflow slots.
+	send(10, "/api/media-b64?peer=channel:10&id=600&thumb=1")
+	send(11, "/api/media-b64?peer=channel:10&id=601&thumb=1")
+	awaitArrivals("media peer=channel:10&id=600&thumb=1", "media peer=channel:10&id=601&thumb=1")
+
+	// With both of them held, a third visible thumbnail has nowhere to go: it is
+	// refused rather than queued behind a slot it cannot have.
+	send(18, "/api/media-b64?peer=channel:10&id=603&thumb=1")
+	for _, resp := range out.wait(t, 1) {
+		if resp.ID != 18 || resp.Status != http.StatusServiceUnavailable {
+			t.Fatalf("a third thumbnail was admitted past two slots: %+v", resp)
+		}
 	}
 
 	// The admitted requests each settle exactly once, with their own answer.

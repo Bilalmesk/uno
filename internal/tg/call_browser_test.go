@@ -24,10 +24,21 @@ import (
 // Under the race detector, on a runner that is also building other packages,
 // the browser alone can take a large part of that budget before the first frame
 // is encoded.
+// The whole run gets ONE aggregate deadline, built from these two shares, and
+// nothing enforces a share on its own: a slow start spends the media phases'
+// room and a slow phase spends the start's. The names say share rather than
+// limit because that is what they are, and a run that runs out has to be read
+// as the sum expiring unless a phase's own timer is what fired.
 const (
-	callBrowserStart = 45 * time.Second
-	callBrowserPhase = 25 * time.Second
+	callBrowserStartShare = 45 * time.Second
+	callBrowserPhase      = 25 * time.Second
 )
+
+// errCallBrowserBudget is the cause this test attaches to its own timer, so the
+// one deadline it owns can be told apart from a deadline it inherited. Both
+// arrive as context.DeadlineExceeded, so the error's kind cannot distinguish
+// them and only the cause can.
+var errCallBrowserBudget = errors.New("this test's own outer budget expired")
 
 // callBrowserLog records the boundaries the page crossed, in order and against
 // the moment Chrome was started, so a failure names the last one instead of
@@ -80,37 +91,64 @@ func callBrowserTail(output string) string {
 // rather than a guess made from how long the whole thing took.
 type callBrowserStages struct {
 	mu      sync.Mutex
-	waiting map[string]chan struct{}
+	waiting map[string]*callBrowserStage
 	expired string
 }
 
+// callBrowserStage is one phase's single token. Finishing and expiring both
+// claim it, under the same lock, and only the claim that arrives first wins -
+// so a phase cannot be recorded as finished after its deadline stopped the
+// browser, and a deadline cannot be recorded after the media arrived.
+type callBrowserStage struct {
+	done    chan struct{}
+	claimed bool
+}
+
 func newCallBrowserStages() *callBrowserStages {
-	return &callBrowserStages{waiting: make(map[string]chan struct{})}
+	return &callBrowserStages{waiting: make(map[string]*callBrowserStage)}
 }
 
 func (s *callBrowserStages) begin(phase string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	done := make(chan struct{})
-	s.waiting[phase] = done
-	return done
+	stage := &callBrowserStage{done: make(chan struct{})}
+	s.waiting[phase] = stage
+	return stage.done
 }
 
-func (s *callBrowserStages) finish(phase string) {
+// finish claims the phase for the media that arrived. It reports false when the
+// deadline already claimed it, which is the case the caller must not read as a
+// phase that completed.
+func (s *callBrowserStages) finish(phase string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if done, ok := s.waiting[phase]; ok {
-		close(done)
-		delete(s.waiting, phase)
+	stage, ok := s.waiting[phase]
+	if !ok || stage.claimed {
+		return false
 	}
+	stage.claimed = true
+	close(stage.done)
+	delete(s.waiting, phase)
+	return true
 }
 
-func (s *callBrowserStages) expire(phase string) {
+// expire claims the phase for its deadline. It reports false when the media
+// already claimed it, so the browser is not stopped for a phase that completed
+// in the same moment its timer fired.
+func (s *callBrowserStages) expire(phase string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	stage, ok := s.waiting[phase]
+	if !ok || stage.claimed {
+		return false
+	}
+	stage.claimed = true
+	close(stage.done)
+	delete(s.waiting, phase)
 	if s.expired == "" {
 		s.expired = phase
 	}
+	return true
 }
 
 func (s *callBrowserStages) expiredPhase() string {
@@ -133,11 +171,11 @@ const (
 	callBrowserExitParent
 )
 
-func classifyCallBrowserExit(parentErr, budgetErr error, stage string) callBrowserExit {
+func classifyCallBrowserExit(cause, parentErr error, stage string) callBrowserExit {
 	switch {
 	case stage != "":
 		return callBrowserExitStage
-	case errors.Is(budgetErr, context.DeadlineExceeded):
+	case errors.Is(cause, errCallBrowserBudget):
 		return callBrowserExitBudget
 	case parentErr != nil:
 		return callBrowserExitParent
@@ -157,11 +195,14 @@ func TestCallBrowserMedia(t *testing.T) {
 		}
 		t.Skip("google-chrome is not installed")
 	}
-	budget := callBrowserStart + 2*callBrowserPhase
+	budget := callBrowserStartShare + 2*callBrowserPhase
 	// The outer deadline is one number for the whole run, and it is the last
-	// thing that stops the browser. Each phase has its own deadline below.
+	// thing that stops the browser. Each phase has its own deadline below. The
+	// cause is attached here rather than read off the error later: a package
+	// deadline expiring sets DeadlineExceeded on the parent and, through it, on
+	// this context, so the error alone cannot say whose deadline it was.
 	parent := t.Context()
-	ctx, cancel := context.WithTimeout(parent, budget)
+	ctx, cancel := context.WithTimeoutCause(parent, budget, errCallBrowserBudget)
 	defer cancel()
 	log := &callBrowserLog{}
 	stages := newCallBrowserStages()
@@ -206,9 +247,10 @@ func TestCallBrowserMedia(t *testing.T) {
 			defer timer.Stop()
 			select {
 			case <-timer.C:
-				stages.expire(phase)
-				log.add(phase + ": no media inside its own " + callBrowserPhase.String() + " deadline")
-				cancel()
+				if stages.expire(phase) {
+					log.add(phase + ": no media inside its own " + callBrowserPhase.String() + " deadline")
+					cancel()
+				}
 			case <-finished:
 			case <-ctx.Done():
 			}
@@ -257,8 +299,17 @@ func TestCallBrowserMedia(t *testing.T) {
 	select {
 	case message := <-result:
 		elapsed := time.Since(log.t0)
+		// A phase that already ran out is not a pass, however cheerfully the page
+		// reports afterwards: the browser was stopped because that phase had no
+		// media, and the result path must not be able to report success for a run
+		// whose deadline already ended it.
+		expired := stages.expiredPhase()
 		cancel()
 		<-done
+		if expired != "" {
+			t.Fatalf("the %s phase received no media inside its own %s deadline, so this test stopped Chrome after %.2fs; the page reported %q afterwards, which is not a pass. Boundaries: %s. Browser stderr: %s",
+				expired, callBrowserPhase, elapsed.Seconds(), message, log.String(), callBrowserTail(output.String()))
+		}
 		if message != "ok" {
 			t.Fatalf("the browser media round trip failed after %.2fs: %s (boundaries: %s)", elapsed.Seconds(), message, log.String())
 		}
@@ -267,17 +318,17 @@ func TestCallBrowserMedia(t *testing.T) {
 		t.Logf("browser media round trip passed in %.2fs; boundaries: %s", elapsed.Seconds(), log.String())
 	case err := <-done:
 		elapsed := time.Since(log.t0)
-		// Read both errors before stopping anything. cancel() below makes
+		// Read both before stopping anything. cancel() below makes the cause and
 		// ctx.Err() non-nil for every case, so a Chrome exit that happened while
 		// the budget was still open would be reported as a cancellation from
-		// outside - the three-way message failing in the one case it exists for.
-		budgetErr := ctx.Err()
+		// outside - the four-way message failing in the one case it exists for.
+		cause := context.Cause(ctx)
 		parentErr := parent.Err()
 		cancel()
 		// Chrome is gone and the page never sent a result. Which case it is
 		// decides who has to look at it, so the message says which one.
 		phase := stages.expiredPhase()
-		switch classifyCallBrowserExit(parentErr, budgetErr, phase) {
+		switch classifyCallBrowserExit(cause, parentErr, phase) {
 		case callBrowserExitStage:
 			t.Fatalf("the %s phase received no media inside its own %s deadline, so this test stopped Chrome after %.2fs (%v). Boundaries: %s. Browser stderr: %s",
 				phase, callBrowserPhase, elapsed.Seconds(), err, log.String(), callBrowserTail(output.String()))
@@ -285,7 +336,7 @@ func TestCallBrowserMedia(t *testing.T) {
 			t.Fatalf("this test's own outer %s budget expired after %.2fs, and it then stopped Chrome (%v). No single phase ran out; the whole run did. Boundaries: %s. Browser stderr: %s",
 				budget, elapsed.Seconds(), err, log.String(), callBrowserTail(output.String()))
 		case callBrowserExitParent:
-			t.Fatalf("the test's parent context was cancelled after %.2fs (%v), which is the package being stopped from outside - the shard or go test's own timeout - and not this test's %s budget. Boundaries: %s. Browser stderr: %s",
+			t.Fatalf("the test's parent context stopped it after %.2fs (%v), which is a deadline or cancellation from the package - the shard or go test's own timeout - and not this test's %s budget. Boundaries: %s. Browser stderr: %s",
 				elapsed.Seconds(), parentErr, budget, log.String(), callBrowserTail(output.String()))
 		default:
 			t.Fatalf("Chrome exited on its own after %.2fs (%v) while this test's budget was still open, so this is a browser fault rather than a slow run. Boundaries: %s. Browser stderr: %s",
@@ -300,29 +351,102 @@ func TestCallBrowserMedia(t *testing.T) {
 // reach - a browser that leaves while the budget is still open.
 func TestCallBrowserExitClassification(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		parentErr error
-		budgetErr error
-		stage     string
-		want      callBrowserExit
+		name   string
+		cause  error
+		parent error
+		stage  string
+		want   callBrowserExit
 	}{
-		{"a phase that ran out is the phase's own deadline", nil, context.Canceled, "audio", callBrowserExitStage},
-		{"a phase that ran out wins over the outer budget it caused", nil, context.DeadlineExceeded, "video", callBrowserExitStage},
-		{"the outer budget expiring is this test's deadline", nil, context.DeadlineExceeded, "", callBrowserExitBudget},
+		{"a phase that ran out is the phase's own deadline", context.Canceled, nil, "audio", callBrowserExitStage},
+		{"a phase that ran out wins over everything else stopping too", context.Canceled, context.DeadlineExceeded, "video", callBrowserExitStage},
+		{"this test's own budget expiring is its own deadline", errCallBrowserBudget, nil, "", callBrowserExitBudget},
 		{"a cancelled parent is the package stopping us", context.Canceled, context.Canceled, "", callBrowserExitParent},
-		{"a parent deadline is the package's own bound", context.DeadlineExceeded, context.Canceled, "", callBrowserExitParent},
-		// Both non-nil is the row where the order of the two reads decides the
-		// answer. A DeadlineExceeded on this context can only come from this
-		// test's own timer - a parent cancellation arrives here as Canceled - so
-		// our own budget is named even when the package is stopping too, and the
-		// bound that gets widened is the one that actually fired.
-		{"our budget and the package both stopping is still our budget", context.Canceled, context.DeadlineExceeded, "", callBrowserExitBudget},
-		{"Chrome leaving with the budget open is a browser fault", nil, context.Canceled, "", callBrowserExitChrome},
+		{"Chrome leaving with the budget open is a browser fault", context.Canceled, nil, "", callBrowserExitChrome},
 		{"Chrome leaving with everything open is a browser fault", nil, nil, "", callBrowserExitChrome},
 	} {
-		if got := classifyCallBrowserExit(tc.parentErr, tc.budgetErr, tc.stage); got != tc.want {
+		if got := classifyCallBrowserExit(tc.cause, tc.parent, tc.stage); got != tc.want {
 			t.Errorf("%s: classified as %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The pair the table cannot fake. A parent with a real deadline, and this test's
+// own context derived from it the way the browser test derives it: when the
+// parent's deadline is the one that expires, BOTH the parent and the derived
+// context report DeadlineExceeded, so the error kind cannot say whose deadline
+// fired and only the cause can. A fabricated pair of errors would test the
+// precedence of two values the real code never produces.
+func TestCallBrowserExitTellsItsOwnDeadlineFromThePackages(t *testing.T) {
+	parent, stopParent := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer stopParent()
+	inherited, stopInherited := context.WithTimeoutCause(parent, time.Hour, errCallBrowserBudget)
+	defer stopInherited()
+	<-inherited.Done()
+	if !errors.Is(parent.Err(), context.DeadlineExceeded) {
+		t.Fatalf("the parent deadline did not expire: %v", parent.Err())
+	}
+	if !errors.Is(inherited.Err(), context.DeadlineExceeded) {
+		t.Fatalf("a parent deadline did not reach the derived context as DeadlineExceeded, so this case is not the one it claims: %v", inherited.Err())
+	}
+	if got := classifyCallBrowserExit(context.Cause(inherited), parent.Err(), ""); got != callBrowserExitParent {
+		t.Errorf("a parent deadline that expired was classified as %v, want the parent: both errors are DeadlineExceeded, so only the cause separates them", got)
+	}
+
+	// And the other order, which must be named as this test's own budget: its
+	// timer firing while the parent is still open.
+	open := t.Context()
+	own, stopOwn := context.WithTimeoutCause(open, 20*time.Millisecond, errCallBrowserBudget)
+	defer stopOwn()
+	<-own.Done()
+	if open.Err() != nil {
+		t.Fatalf("the parent was stopped too, so this is not the case it claims: %v", open.Err())
+	}
+	if !errors.Is(context.Cause(own), errCallBrowserBudget) {
+		t.Fatalf("this test's own timer did not leave its cause behind: %v", context.Cause(own))
+	}
+	if got := classifyCallBrowserExit(context.Cause(own), open.Err(), ""); got != callBrowserExitBudget {
+		t.Errorf("this test's own budget expiring was classified as %v, want its own budget", got)
+	}
+}
+
+// One phase has one token. The media arriving and the deadline expiring claim
+// the same one under the same lock, and only the first claim wins - so a phase
+// whose deadline stopped the browser cannot then be recorded as finished, and a
+// phase that finished cannot have its deadline reported as the reason the run
+// ended.
+func TestCallBrowserPhaseClaimsOneToken(t *testing.T) {
+	stages := newCallBrowserStages()
+	finished := stages.begin("audio")
+	if !stages.finish("audio") {
+		t.Fatalf("the media arriving first did not claim the phase")
+	}
+	select {
+	case <-finished:
+	default:
+		t.Errorf("finishing the phase did not close its channel")
+	}
+	if stages.expire("audio") {
+		t.Errorf("the deadline claimed a phase the media had already finished")
+	}
+	if got := stages.expiredPhase(); got != "" {
+		t.Errorf("a phase that finished was recorded as expired: %q", got)
+	}
+
+	stages = newCallBrowserStages()
+	expired := stages.begin("video")
+	if !stages.expire("video") {
+		t.Fatalf("the deadline arriving first did not claim the phase")
+	}
+	select {
+	case <-expired:
+	default:
+		t.Errorf("expiring the phase did not close its channel")
+	}
+	if stages.finish("video") {
+		t.Errorf("the media claimed a phase its own deadline had already ended")
+	}
+	if got := stages.expiredPhase(); got != "video" {
+		t.Errorf("the expired phase was not recorded: %q", got)
 	}
 }
 
@@ -385,5 +509,5 @@ async function roundTrip(video) {
 }
 report('page: script started');
 roundTrip(false).then(() => roundTrip(true)).then(() => 'ok', String)
-  .then(body => { report('page: finished'); return fetch('/result', {method:'POST', body}); });
+  .then(body => report('page: finished').then(() => fetch('/result', {method:'POST', body})));
 </script>`

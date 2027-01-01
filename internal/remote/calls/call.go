@@ -25,6 +25,7 @@ type Client struct {
 	onIncoming func(*IncomingCall)
 
 	summarize func(Summary)
+	video     bool
 	sumMu     sync.Mutex
 	summary   Summary
 
@@ -55,6 +56,7 @@ func NewClient(api *tg.Client, opts Options) *Client {
 		log:       log.For(opts.Logger),
 		rand:      opts.Random,
 		summarize: opts.Summarize,
+		video:     opts.Video,
 	}
 }
 
@@ -248,6 +250,7 @@ func (c *Client) Request(ctx context.Context, user tg.InputUserClass) (*Conn, er
 func (c *Client) newCallConn(isCaller bool) *Conn {
 	conn := newConn(isCaller, c.log)
 	conn.note = c.note
+	conn.initialVideo = isCaller && c.video
 	return conn
 }
 

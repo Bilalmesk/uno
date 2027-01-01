@@ -152,6 +152,27 @@ func TestRelayOnlyGatherOptionsAreRelay(t *testing.T) {
 	}
 }
 
+func TestInitialMediaStateMatchesCallMode(t *testing.T) {
+	for _, tc := range []struct {
+		outgoing, video bool
+		want            string
+	}{
+		{true, false, "inactive"},
+		{true, true, "active"},
+		{false, true, "inactive"},
+	} {
+		conn := NewClient(nil, Options{Video: tc.video}).newCallConn(tc.outgoing)
+		var messages [][]byte
+		conn.emit = func(data []byte) { messages = append(messages, data) }
+		conn.sendMediaState()
+		var state mediaStateMessage
+		if len(messages) != 1 || jsonUnmarshal(messages[0], &state) != nil ||
+			state.Type != typeMediaState || state.VideoState != tc.want || state.ScreencastState != "inactive" {
+			t.Fatalf("wrong initial media state for %+v: %+v", tc, state)
+		}
+	}
+}
+
 func TestChannelAdmissionIsAtomic(t *testing.T) {
 	c := NewClient(nil, Options{}).newCallConn(false)
 	c.neg = newContentNegotiation()

@@ -22,6 +22,8 @@ type Options struct {
 	// caller decides where it lands, so this package keeps no global state and
 	// a summary can be bound to the authorization that started the call.
 	Summarize func(Summary)
+	// Video is the confirmed outgoing call mode, independent of codec support.
+	Video bool
 }
 
 func (o *Options) setDefaults() {

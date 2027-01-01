@@ -7105,7 +7105,11 @@ async function loadBanMembers() {
   // are freshly stamped with the new session's generation.
   const view = banView = { parent: membersView, mode, request: new AbortController(), stale: false, outcome: '',
     owner: { account: signedInAccount(), generation: sessionGeneration,
-      peer: membersView.target.peer, capability: membersView.capability || '' } };
+      peer: membersView.target.peer,
+      // The right this list is being read under, from the parent's own answer:
+      // `canBan` is set by the roster read and cleared when a later read
+      // withdraws it, so it is a snapshot of authority and not of the chat.
+      rights: membersView.canBan && membersView.viewerKnown ? 'ban' : '' } };
   const { peer, account } = view.parent.target;
   const list = $('#ban-rows');
   const status = $('#ban-status');
@@ -7165,9 +7169,11 @@ async function loadBanMembers() {
       item.append(button);
       return item;
     });
-    // A list read under a session that is gone is not this session's answer, and
-    // its rows must not be published as if it were.
-    if (view.owner.generation !== sessionGeneration || view.owner.account !== signedInAccount()) {
+    // A list read under a session that is gone, or under a right that has since
+    // been withdrawn, is not this session's answer, and its rows must not be
+    // published as if it were.
+    if (view.owner.generation !== sessionGeneration || view.owner.account !== signedInAccount() ||
+        !view.parent.canBan || !view.parent.viewerKnown) {
       view.stale = true;
       status.textContent = t('This list is out of date. Reload it before deciding.');
       return;
@@ -7190,7 +7196,11 @@ function banReviewCurrent(view, reviewed) {
   return reviewed.account === signedInAccount()
     && reviewed.generation === sessionGeneration
     && reviewed.peer === view.parent.target.peer
-    && reviewed.capability === (view.parent.capability || '');
+    && reviewed.rights === 'ban'
+    // The right has to still be there now, not only when the review was taken:
+    // a refresh that withdraws it retires the review rather than letting an
+    // already-open choice go out on authority nobody currently has.
+    && view.parent.canBan === true && view.parent.viewerKnown === true;
 }
 
 async function submitMemberBan(view) {
@@ -7669,6 +7679,14 @@ function paintMemberControls(viewer) {
     membersView.viewerKnown = known;
     membersView.canBan = channel && (owner || rights.includes('ban_users'));
     membersView.canReadLog = channel && (owner || admin);
+    // A refresh that withdraws the right retires any review already open on it.
+    // The account and the generation have not moved, so only this can stop a
+    // decision taken under authority that is no longer there.
+    if (banView && !membersView.canBan) {
+      banView.stale = true;
+      banView.choice = null;
+      clearBanChoice();
+    }
   }
   paintControlsFromView();
 }

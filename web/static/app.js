@@ -7592,20 +7592,6 @@ function paintMemberControls(viewer) {
   const owner = known && viewer.owner === true;
   const admin = known && viewer.admin === true;
   const channel = Boolean(membersView && membersView.target.peer.startsWith('channel:'));
-  const bans = $('#manage-bans');
-  bans.hidden = !(channel && (owner || rights.includes('ban_users')));
-  bans.disabled = bans.hidden;
-  const canReadLog = channel && (owner || admin);
-  $('#admin-log-controls').hidden = !canReadLog && !membersView?.log;
-  // The toggle is the way in AND the way back. Withdrawing the right must not
-  // strand a reader inside the log, so it stays usable to leave while entering
-  // is gated on the right itself.
-  const toggle = $('#admin-log-toggle');
-  if (toggle) toggle.disabled = !canReadLog && !membersView?.log;
-  for (const id of ['#admin-log-filter', '#admin-log-older']) {
-    const el = $(id);
-    if (el) el.disabled = !canReadLog;
-  }
   if (membersView) {
     // Two rights, not one: a viewer may be allowed to ban and not to read the
     // log, or the other way round, and every entry point asks its own.
@@ -7613,10 +7599,41 @@ function paintMemberControls(viewer) {
     membersView.canBan = channel && (owner || rights.includes('ban_users'));
     membersView.canReadLog = channel && (owner || admin);
   }
+  paintControlsFromView();
+}
+
+// paintControlsFromView draws the controls from the rights the view holds. It
+// is separate from the derivation because a right can also be withdrawn by an
+// answer rather than by a new viewer: a confirmed refusal to read the log is
+// exactly that, and it has to reach the controls without inventing a viewer.
+function paintControlsFromView() {
+  const canBan = Boolean(membersView?.canBan);
+  const canReadLog = Boolean(membersView?.canReadLog);
+  const inLog = Boolean(membersView?.log);
+  const bans = $('#manage-bans');
+  if (bans) {
+    bans.hidden = !canBan;
+    bans.disabled = !canBan;
+  }
+  const controls = $('#admin-log-controls');
+  if (controls) controls.hidden = !canReadLog && !inLog;
+  // The toggle is the way in AND the way back. Withdrawing the right must not
+  // strand a reader inside the log, so it stays usable to leave while entering
+  // is gated on the right itself.
+  const toggle = $('#admin-log-toggle');
+  if (toggle) toggle.disabled = !canReadLog && !inLog;
+  for (const id of ['#admin-log-filter', '#admin-log-older']) {
+    const el = $(id);
+    if (el) el.disabled = !canReadLog;
+  }
 }
 
 async function refreshMembers(view, before = '') {
   if (!membersCurrent(view) || view.request) return;
+  // Refresh, filter and cursor all land here, so the right is asked once, here,
+  // rather than at each caller: a reader whose log access was refused cannot
+  // ask again by pressing refresh.
+  if (view.log && !view.canReadLog) return;
   const status = $('#members-status');
   const list = $('#members-list');
   const count = $('#members-count');
@@ -7721,9 +7738,22 @@ async function refreshMembers(view, before = '') {
       : t('{total} members').replace('{total}', String(data.total));
   } catch (err) {
     if (!membersCurrent(view)) return;
-    // A failed read proves nothing about a right: whatever the last answer
-    // allowed is withdrawn rather than left standing over a list nobody has.
-    if (!view.log) paintMemberControls(null);
+    if (view.log) {
+      // A refusal is an answer about the right, not a transport fault: the core
+      // has said no, so the log right and its cursor are retired and nothing
+      // asks again until the roster is read afresh. A general failure stays a
+      // failure - it is retryable and it says nothing about permission.
+      if (err && err.status === 403) {
+        view.canReadLog = false;
+        view.before = '';
+        $('#admin-log-older').hidden = true;
+        paintControlsFromView();
+      }
+    } else {
+      // A failed read proves nothing about a right: whatever the last answer
+      // allowed is withdrawn rather than left standing over a list nobody has.
+      paintMemberControls(null);
+    }
     status.textContent = view.log ? t('Could not load the admin log. Check your admin access.') : t('Could not load the member list.');
   } finally {
     if (membersCurrent(view)) {

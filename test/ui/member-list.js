@@ -186,8 +186,8 @@ function serve() {
     // assertion written in English would pass in one language and fail in the
     // other for the wrong reason.
     const WORDS = {
-      en: { owner: 'Owner', admin: 'Admin', bot: 'Bot', you: 'You', total: '4 members', paged: '4 of 40 shown', refused: 'Could not load the member list.' },
-      ar: { owner: 'المالك', admin: 'مشرف', bot: 'بوت', you: 'أنت', total: 'الأعضاء: 4', paged: 'المعروض 4 من 40', refused: 'تعذّر تحميل قائمة الأعضاء.' },
+      en: { owner: 'Owner', admin: 'Admin', bot: 'Bot', you: 'You', total: '4 members', paged: '4 of 40 shown', refused: 'Could not load the member list.', nobody: 'Nobody is listed here.', logRefused: 'Could not load the admin log. Check your admin access.' },
+      ar: { owner: 'المالك', admin: 'مشرف', bot: 'بوت', you: 'أنت', total: 'الأعضاء: 4', paged: 'المعروض 4 من 40', refused: 'تعذّر تحميل قائمة الأعضاء.', nobody: 'لا أحد مُدرج هنا.', logRefused: 'تعذّر تحميل سجل المشرفين. تحقّق من صلاحيات الإشراف.' },
     };
     for (const lang of ['en', 'ar']) {
       const words = WORDS[lang];
@@ -770,12 +770,61 @@ function serve() {
         failedLog.toggleDisabled === false && backFailed.logHidden === false && backFailed.rows > 0,
         JSON.stringify({ ...failedLog, ...backFailed }));
 
+      // 6d. A confirmed refusal is an answer about the right: after the 403
+      //     settles, nothing can ask again - not the filter, not the cursor,
+      //     not a trusted Refresh - and the way back still works.
+      await reopen('ok');
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .admin-event', { timeout: 5000 }).catch(() => {});
+      await page.select('#admin-log-filter', 'calls');
+      let refusedText = '';
+      let refusedShown = false;
+      for (let i = 0; i < 40; i++) {
+        refusedText = await page.evaluate(() => document.querySelector('#members-status').textContent.trim());
+        if (refusedText === words.logRefused) { refusedShown = true; break; }
+        await sleep(100);
+      }
+      const denied = await controls();
+      await page.evaluate(() => {
+        document.querySelector('#admin-log-filter').dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('#admin-log-older').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+      await page.click('#members-refresh');
+      await sleep(500);
+      const deniedAfter = await controls();
+      check(`after a refused log read nothing asks again (${lang})`,
+        refusedShown && deniedAfter.logReads === denied.logReads,
+        JSON.stringify({ refusedShown, refusedText, before: denied.logReads, after: deniedAfter.logReads }));
+
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 }).catch(() => {});
+      const backFresh = await controls();
+      check(`the way back returns a fresh roster after a refused log read (${lang})`,
+        backFresh.log.hidden === false, JSON.stringify(backFresh));
+
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'), { timeout: 5000 }).catch(() => {});
+      await sleep(300);
+      const grantedAgain = await controls();
+      check(`a newly verified grant allows the log again (${lang})`,
+        grantedAgain.logReads === backFresh.logReads + 1,
+        JSON.stringify({ before: backFresh.logReads, after: grantedAgain.logReads }));
+
       // 7. The account retires while the read is out: the answer belongs to an
-      //    account that is no longer signed in, so it hands out nothing.
+      //    account that is no longer signed in, so it hands out nothing. The
+      //    held read is the panel's own opening read, which is the path a
+      //    person takes when the account changes underneath them.
       state.mode = 'slow';
       state.held = null;
-      await page.click('#members-refresh');
-      for (let i = 0; i < 25 && !state.held; i++) await sleep(100);
+      await page.evaluate(() => {
+        for (const sel of ['#member-bans', '#members', '#admin-edit']) { const d = document.querySelector(sel); if (d && d.open) d.close(); }
+      });
+      await sleep(200);
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(400);
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      for (let i = 0; i < 30 && !state.held; i++) await sleep(100);
       const retiredHeld = Boolean(state.held);
       await page.evaluate(() => { accountView.changing = true; });
       if (state.held) state.held();

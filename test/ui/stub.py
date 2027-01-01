@@ -1176,12 +1176,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             # then asks Telegram). Set with POST /test/messages-delay.
             live_delay = STATS.get('messages_delay_ms', 0)
             if live_delay and 'cached=1' not in self.path:
-                # Counted, not only slept. A harness that measures a slow link has
-                # to be able to prove this branch ran; without the count it can
-                # only show that the reader kept reading, which a fixture that
-                # held nothing would also pass.
-                STATS['messages_delay_holds'] = STATS.get('messages_delay_holds', 0) + 1
                 _sleep(float(live_delay) / 1000.0)
+                # Counted after the sleep, not before it. A mutant that keeps the
+                # counter and drops the sleep would otherwise pass the harness's
+                # check, and the harness would go on calling the link slow.
+                STATS['messages_delay_holds'] = STATS.get('messages_delay_holds', 0) + 1
             with WINDOW_HOLD_LOCK:
                 hold = WINDOW_HOLD_NEXT["armed"]
                 WINDOW_HOLD_NEXT["armed"] = False

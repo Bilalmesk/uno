@@ -162,6 +162,25 @@ async function run(page) {
   const set = await setDelay(page, SLOW_MS);
   assert.equal(set.holds, 0, 'the fixture had already held a live page before the walk began');
 
+  // The hold is measured, not just counted: the live read has to actually take
+  // the time, and the cached read has to not take it. A counter alone would
+  // pass against a fixture that kept the count and dropped the sleep.
+  const timing = await page.evaluate(async () => {
+    const cachedStart = performance.now();
+    await fetch('/api/messages?peer=user:1&limit=50&cached=1');
+    const cached = performance.now() - cachedStart;
+    const liveStart = performance.now();
+    await fetch('/api/messages?peer=user:1&limit=50');
+    return { cached: Math.round(cached), live: Math.round(performance.now() - liveStart) };
+  });
+  assert.ok(timing.live >= SLOW_MS * 0.9,
+    `the live page answered in ${timing.live}ms on a ${SLOW_MS}ms knob, so the fixture did not hold it`);
+  assert.ok(timing.cached < SLOW_MS / 2,
+    `the cached read took ${timing.cached}ms; the hold is meant to model the network, not the local read`);
+  // Those two reads are setup for the measurement; the counter starts again.
+  const reset = await setDelay(page, SLOW_MS);
+  assert.equal(reset.holds, 0, 'the fixture counted a hold before the walk began');
+
   // 2. Walk up with the browser's own wheel. main gates its prefetch lead on a
   // trusted gesture, and a synthetic WheelEvent is not one - a harness that
   // fakes the gesture measures the 160px fallback and calls it the app.
@@ -225,6 +244,10 @@ async function run(page) {
   const sorted = [...ids].sort((a, b) => a - b);
   assert.equal(sorted[sorted.length - 1] - sorted[0], sorted.length - 1,
     'the loaded history has a hole in it, so a page was merged out of order');
+  // Sorting first would hide a wrong order, so the order on screen is asserted
+  // on its own: a page merged into the wrong place can still sort into a run.
+  const ascending = ids.every((id, i) => i === 0 || id > ids[i - 1]);
+  assert.ok(ascending, 'the loaded history is out of order on screen');
 
   // 6. Downwards, on the same slow link. A fresh open already holds every row
   // below the reader, so this walks inside loaded history: it asserts the pane
@@ -265,6 +288,32 @@ async function run(page) {
   // nothing and leave the pane readable. This is the readable-edge half of
   // Dot's missing-edge case; the oldest-edge half needs a fixture small enough
   // to reach the oldest row on a held link, and is not in this file yet.
+  // Walk to the bottom rather than setting it once: the pane can grow under the
+  // scroll while the newest rows mount.
+  await page.evaluate(async () => {
+    const box = document.querySelector('#messages');
+    const deadline = performance.now() + 5000;
+    while (performance.now() < deadline) {
+      box.scrollTop = box.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(r));
+      if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) break;
+    }
+  });
+  const atNewest = await page.evaluate(() => {
+    const box = document.querySelector('#messages');
+    const rows = [...box.querySelectorAll('.msg')];
+    const last = rows[rows.length - 1];
+    const newest = state.messages[state.messages.length - 1];
+    return {
+      fromBottom: Math.round(box.scrollHeight - box.scrollTop - box.clientHeight),
+      lastId: last ? Number(last.dataset.id) : null,
+      newestId: newest ? Number(newest.msg_id) : null,
+    };
+  });
+  assert.ok(atNewest.fromBottom <= 4,
+    `the pane is ${atNewest.fromBottom}px from the bottom, so the newest row is not on screen`);
+  assert.equal(atNewest.lastId, atNewest.newestId,
+    'the last row on screen is not the newest message, so "no more to ask for" is not the case being measured');
   const liveBeforeEdge = live.n;
   await startSampling(page);
   for (let i = 0; i < 60; i += 1) {
@@ -286,13 +335,19 @@ async function run(page) {
     down,
     keys,
     edge,
+    timing,
+    open: [
+      'the oldest edge on a held link needs a fixture small enough to reach it',
+      'an account switch with a held response needs a long chat on two accounts',
+      'the trusted downward boundary fetch is not exercised here',
+    ],
     shot,
   }, null, 2)}\n`);
 
   console.log(`slow page: ${walk.count} messages, ${liveDuringWalk} live page(s) held ${held.holds}, `
     + `${walk.stallMs}ms parked at the top, ${walk.blankMs}ms blank over ${walk.samples} frames; `
     + `still reader fetched ${liveDuringRest}; down ${down.blankMs}ms blank; keys ${keys.blankMs}ms blank; `
-    + `newest edge asked ${liveAtEdge}; shot ${shot}`);
+    + `newest edge asked ${liveAtEdge}; live ${timing.live}ms, cached ${timing.cached}ms; shot ${shot}`);
 }
 
 (async () => {

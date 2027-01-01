@@ -139,6 +139,90 @@ const puppeteer = require('puppeteer-core');
     assert.ok(unrelated2.length > 0, 'the unrelated selection was made');
     assert.equal(afterNoChange.clears, 0,
       'a press whose move changed nothing clears no range at all: ' + JSON.stringify(afterNoChange));
+    // A selection one character in from the one this press painted is a
+    // different range. It must survive the press's retirement and cannot be the
+    // range the press narrows to.
+    await page.goto('about:blank');
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
+    await page.waitForSelector(row + ' .body', { visible: true });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+    await (await page.$(row + ' .body')).click({ button: 'right' });
+    await page.waitForSelector('#message-menu [data-message-menu-action="select"]', { visible: true });
+    await page.click('#message-menu [data-message-menu-action="select"]');
+    await page.waitForFunction(() => state.selectMode === true);
+    await page.evaluate(() => {
+      window.__clears = 0;
+      window.__scriptSelecting = false;
+      const selection = window.getSelection();
+      const real = selection.removeAllRanges.bind(selection);
+      selection.removeAllRanges = () => { if (!window.__scriptSelecting) window.__clears += 1; real(); };
+      window.__pressId = null;
+      window.addEventListener('pointerdown', (e) => { if (window.__pressId === null) window.__pressId = e.pointerId; }, true);
+    });
+    const box3 = await (await page.$(row + ' .body')).boundingBox();
+    const y3 = box3.y + box3.height / 2;
+    await page.mouse.move(box3.x + 6, y3);
+    await page.mouse.down();
+    await page.mouse.move(box3.x + 70, y3, { steps: 1 });
+    await new Promise((r) => setTimeout(r, 120));
+    const nearBoundary = await page.evaluate(() => {
+      // One character in at both ends of the range the press painted.
+      const selection = window.getSelection();
+      const painted = selection.getRangeAt(0);
+      const range = document.createRange();
+      range.setStart(painted.startContainer, painted.startOffset + 1);
+      range.setEnd(painted.endContainer, Math.max(painted.startOffset + 1, painted.endOffset - 1));
+      window.__scriptSelecting = true;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      window.__scriptSelecting = false;
+      return selection.toString();
+    });
+    const afterNear = await page.evaluate(async () => {
+      window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.__pressId, isPrimary: true, bubbles: true }));
+      await new Promise((r) => requestAnimationFrame(r));
+      return { clears: window.__clears };
+    });
+    await page.mouse.up();
+    assert.ok(nearBoundary.length > 0, 'the near-boundary selection was made');
+    assert.equal(afterNear.clears, 0,
+      'a range one character in is not the press\'s range: ' + JSON.stringify(afterNear));
+
+    // A synthesised release carrying the right pointer id is not the person
+    // letting go: it must not commit, clear or end the gesture.
+    await page.goto('about:blank');
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
+    await page.waitForSelector(row + ' .body', { visible: true });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+    await (await page.$(row + ' .body')).click({ button: 'right' });
+    await page.waitForSelector('#message-menu [data-message-menu-action="select"]', { visible: true });
+    await page.click('#message-menu [data-message-menu-action="select"]');
+    await page.waitForFunction(() => state.selectMode === true);
+    await page.evaluate(() => {
+      window.__clears = 0;
+      const selection = window.getSelection();
+      const real = selection.removeAllRanges.bind(selection);
+      selection.removeAllRanges = () => { window.__clears += 1; real(); };
+      window.__pressId = null;
+      window.addEventListener('pointerdown', (e) => { if (window.__pressId === null) window.__pressId = e.pointerId; }, true);
+    });
+    const box4 = await (await page.$(row + ' .body')).boundingBox();
+    const y4 = box4.y + box4.height / 2;
+    await page.mouse.move(box4.x + 6, y4);
+    await page.mouse.down();
+    await page.mouse.move(box4.x + 70, y4, { steps: 1 });
+    await new Promise((r) => setTimeout(r, 120));
+    const forged = await page.evaluate(async () => {
+      window.dispatchEvent(new PointerEvent('pointerup', {
+        pointerId: window.__pressId, isPrimary: true, bubbles: true,
+      }));
+      await new Promise((r) => requestAnimationFrame(r));
+      return { selectMode: state.selectMode, clears: window.__clears, text: window.getSelection()?.toString() || '' };
+    });
+    assert.equal(forged.selectMode, true, 'a synthesised release does not end the gesture');
+    assert.equal(forged.clears, 0, 'and clears nothing');
+    assert.ok(forged.text.length > 0, 'and the press keeps its range');
+    await page.mouse.up();
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection owned range: a retired press clears only the range it painted.');
   } finally {

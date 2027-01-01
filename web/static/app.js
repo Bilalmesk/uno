@@ -4230,10 +4230,12 @@ function bindSelectionNarrowing() {
   // A range is the one a press owns only when both of its boundaries are the
   // ones that press painted: the same nodes and the same offsets. Equal text at
   // another place in the bubble is a different range.
+  // Exact boundaries. A nearby range is a different range: admitting one that is
+  // a character out at each end would let an independently made selection be
+  // cleared or narrowed as if this press had made it.
   const sameOwnedRange = (range, owned) => Boolean(range && owned) &&
-    range.startContainer === owned.startContainer && range.endContainer === owned.endContainer &&
-    Math.abs(range.startOffset - owned.startOffset) <= 2 &&
-    Math.abs(range.endOffset - owned.endOffset) <= 2;
+    range.startContainer === owned.startContainer && range.startOffset === owned.startOffset &&
+    range.endContainer === owned.endContainer && range.endOffset === owned.endOffset;
 
   const clearOwnedRange = (press) => {
     const selection = window.getSelection();
@@ -4292,6 +4294,9 @@ function bindSelectionNarrowing() {
   // acting on a gesture nobody completed.
   const finish = (event, commit) => {
     if (!pressed || (event && event.pointerId !== undefined && event.pointerId !== pressed.pointerId)) return;
+    // Only the person can end their own gesture. A synthesised pointerup that
+    // happens to carry the right pointer id is not a release.
+    if (commit && event && event.isTrusted === false) return;
     const selection = window.getSelection();
     const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
     // The press owns the row and bubble it was made on, not whatever now carries

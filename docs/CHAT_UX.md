@@ -5,55 +5,288 @@ media, set against what Uno does in the same place. The conversation is the part
 of the app people spend their time in, so this is the screen where a wrong choice
 is felt at once.
 
-Written 1 January 2027 against Uno `6114c96` on `main`. The reference revisions
-are the pinned ones in [CLIENT-AUDIT.md](CLIENT-AUDIT.md): Telegram Desktop
-`2955f0e9e3`, AyuGram `faba7eebce`, Web K `1ae8c3d000`, Web A `5ccf8da819`,
-Unigram `89e59151c2`.
+Two sources are folded together here: a source review of the pinned clients with
+per-file line numbers, and measurements taken on this box. Where they disagree
+the measurement wins and says so; where nothing was measured, the document says
+that instead of implying a result.
 
-**What was read for this note.** Telegram Desktop `history_widget.cpp` and
-`history/view/history_view_list_widget.cpp`; AyuGram `history_widget.cpp` and
-`ayu/ui/settings/settings_chats.cpp`; Web K `lib/appManagers/appMessagesManager.ts`;
-Uno `web/static/app.js` and `internal/server/server.go`. Web A and Unigram are
-cited from the existing audit, not re-read in this pass, and no row here rests on
-them alone. The other six clients are Telegram Desktop forks: their history code
-is the code quoted here, and the fork-specific differences are not chat-view
-behaviour.
+## Reference implementations
 
-Numbers in section 4 come from the fixture in `test/ui/stub.py` in a headless
-Chromium, and section 5 says how to rebuild them.
+Each of these eight clients uses separate initial, upward and downward requests.
+The first load can straddle an unread ID. Scroll preloading compares remaining
+distance on both sides with a multiple of viewport height, skipping hidden,
+uninitialized and pending initial views. Message sizing runs against available
+width. A photo has geometry before the auto-load decision. The view caches its
+scaled image and blurs lower-resolution sources until the large image is ready.
+The data layer retains decoded sizes and lazily decodes the embedded thumbnail.
+These are shared behaviors in the inspected paths. The line numbers below are
+specific to each fork, under `Telegram/SourceFiles/`.
 
-## 1. Loading history
+* H is `history/history_widget.cpp` (initial / up / down / scroll).
+* M is `history/view/history_view_message.cpp` (resize).
+* P is `history/view/media/history_view_photo.cpp` (measure / load / blur).
+* C is `data/data_photo_media.cpp` (inline bytes / size cache).
 
-| What it decides | The reference behaviour | Uno | Where Uno stands |
-| --- | --- | --- | --- |
-| What is on screen while the first page is in flight | Desktop draws the chat it already holds and asks for the rest; the list is populated from `History` items before any request completes (`history_view_list_widget.cpp:2464-2481`). | The page asks for its cached rows first and paints them as they arrive: `api('/api/messages?...&cached=1')` in `app.js:15882`, applied by `applyHistory` before the live answer. The core reads its own SQLite first (`internal/server/server.go:907`) and only then goes to Telegram (`:924`). | Met. Measured in section 4: with the live page held for 1.5s the rows were on screen in 474ms and did not move when it landed. |
-| What is on screen when nothing is cached | Desktop shows the empty chat with a progress indicator until the first page arrives. | A loading shape after 150ms (`app.js:15855`), then the rows. | Met, and the same as the reference. A first open of a chat this device has never seen has nothing honest to paint. |
-| Page size and cursor | Desktop asks in slices and keeps a cursor per chat (`HistoryWidget::loadMessages`, `history_widget.cpp:5401`). Web K pages by `offsetId`/`offsetDate` (`appMessagesManager.ts:6215-6250`). | 50 messages by `before`, `historyPageURL` in `app.js:14541`. Newer pages by `after` (`app.js:16333`). | Met. |
-| **When the next page is asked for** | **Desktop and AyuGram load while the reader is still three screens from the edge**: `constexpr auto kPreloadHeightsCount = 3; // when 3 screens to scroll left make a preload request` (`history_widget.cpp:243`, used by `preloadHistoryByScroll` at `:5713-5729`; AyuGram the same at `:252` and `:5884-5899`). | **The next page was asked for 160px from the top** (`HISTORY_EDGE` at `app.js:15033`, used by the scroll handler at `:27233` before this change). | **Gap, fixed in the change beside this note.** On a link with a 1.2s round trip the reader waited 1219ms at the top for every page; three screens of history is what removes that wait. |
-| How many rows are in the document | Desktop keeps a bounded set of rendered items and paints only what is near the viewport. | A window of 250 rows, rebuilt on each paint (`MESSAGE_DOM_CAP`, `app.js:14018`; `renderMessages`, `:14684`). | **Met for the painted document only.** Section 4 measures a 100,000-message chat at the same paint cost as a 10,000-message one because the document holds 250 rows. That is a bound on the DOM, **not on the history in memory**: `state.messages` accumulates every page the reader walks through and `ctxBefore` replays the rows before them, so a long walk holds more than one page. Nothing here measures that retention. |
-| Where a chat opens | Desktop opens on the newest message unless there is an unread boundary, then on the boundary. | `openPeer` lands on the first unread (`app.js:15707-15742`), and "Back to latest" leaves the unread window instead of re-entering it. | Met. |
-| The reader's place when rows are inserted above | Desktop keeps the visible item steady across a prepend. | `visibleMessageAnchors` / `restoreMessageAnchor` (`app.js:14553`, `:14565`) move the scroll by the delta of a visible row, on prepends, edits and deletions. | Met. Section 4 measures a 32px drift when the live page replaced the cached one, which is the boundary rounding of that correction. |
-| Duplicates, order, and rows that vanish between pages | Desktop reconciles deletions and keeps the order it was given. | Older pages are filtered against the loaded ids and against deletions reported while the page was in flight (`noteOlderDeletion`, `app.js:16122`); `test/ui/older-history-deletion.js` and `test/ui/history-cursor.js` hold that. | Met, and covered by harnesses. |
-| Rate limits and reconnects | Desktop shows the history it has and states why it cannot refresh. | The same, in words: "Telegram asked us to wait. Showing cached messages." and "Telegram is slow to answer…" (`app.js:859-860`), with the failure category logged by the core (`internal/server/server.go:943`). | Met. |
+| Client and revision | H | M | P | C |
+| --- | --- | --- | --- | --- |
+| Telegram Desktop [2955f0e9e3](https://github.com/telegramdesktop/tdesktop/blob/2955f0e9e3a079d3a89d0793d8c99cfd9746e921/Telegram/SourceFiles/history/history_widget.cpp) | 5330/5401/5493/5713 | 6843 | 325/441/647 | 39/113 |
+| AyuGram [faba7eebce](https://github.com/AyuGram/AyuGramDesktop/blob/faba7eebce033a27b06187059898a612373ceb6d/Telegram/SourceFiles/history/history_widget.cpp) | 5501/5572/5664/5884 | 6950 | 330/446/652 | 39/113 |
+| TDesktop-x64 [a7dab9ad88](https://github.com/TDesktop-x64/tdesktop/blob/a7dab9ad88712f4a649b8b87d2273b0d18ff8a5a/Telegram/SourceFiles/history/history_widget.cpp) | 5265/5336/5428/5648 | 6765 | 326/443/650 | 39/113 |
+| Materialgram [bb524b361d](https://github.com/materialgram/materialgram/blob/bb524b361d206c9cb2e8b25c4770e003775363e4/Telegram/SourceFiles/history/history_widget.cpp) | 4990/5061/5153/5370 | 6612 | 329/443/646 | 38/112 |
+| Kotatogram [4561e1a33b](https://github.com/kotatogram/kotatogram-desktop/blob/4561e1a33bb55feb692282d8ae5ba1bf6f7a72f3/Telegram/SourceFiles/history/history_widget.cpp) | 4919/4990/5082/5299 | 6614 | 233/383/586 | 38/112 |
+| SereinGram [49acf83edf](https://github.com/eltavine/SereinGram/blob/49acf83edf06dba44c5d5cfe69813e9dbea957e3/Telegram/SourceFiles/history/history_widget.cpp) | 5160/5231/5323/5543 | 6707 | 330/444/647 | 39/113 |
+| exteragram [96f90f3586](https://github.com/CoCisochki/exteragram-desktop/blob/96f90f3586540c878d387e80b69810d2c9880628/Telegram/SourceFiles/history/history_widget.cpp) | 5304/5375/5467/5687 | 6746 | 325/439/645 | 39/113 |
+| exDesktop [e5f576cd1c](https://github.com/metawka/exDesktop/blob/e5f576cd1c4a2bf0b9468828fb765582506b1b0c/Telegram/SourceFiles/history/history_widget.cpp) | 5624/5695/5787/6007 | 7074 | 329/449/661 | 39/113 |
 
-## 2. Layout and scrolling
+* Web A (Ajaxy [5ccf8da819](https://github.com/Ajaxy/telegram-tt/blob/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/global/actions/api/messages.ts#L2474)) varies API offsets by direction and overlaps an
+  edge in `src/global/actions/api/messages.ts:2474–2522`.
+  `src/components/middle/MessageList.tsx:962,1320` corrects scroll by an
+  anchor's pixel delta. `src/components/middle/message/Photo.tsx:85–108`
+  combines measured dimensions, load progress, blur and a full-image transition.
+  `src/util/mediaLoader.ts:18–65` uses prepared media in memory and Cache API types.
+* Web K (morethanwords [1ae8c3d000](https://github.com/morethanwords/tweb/blob/1ae8c3d000d58329e23e92a64edfe5a7ca48c83e/src/lib/appManagers/appMessagesManager.ts#L14202)) checks access and slices history storage
+  in `src/lib/appManagers/appMessagesManager.ts:14202ff`.
+  `src/components/chat/bubbles.ts:1801,3149,5183` trims after quiet time,
+  creates a ScrollSaver and loads by edge. `src/components/wrappers/photo.ts:83–111,251–337`
+  sizes the attachment, consults a thumbnail cache, blurs and queues lazy work.
+* Unigram ([89e59151c2](https://github.com/UnigramDev/Unigram/blob/89e59151c249b160d495b2c07eabbf183c20960d/Telegram/ViewModels/DialogViewModel.cs#L901)) requests directional slices and falls back from local
+  to remote on empty or misplaced results in `Telegram/ViewModels/DialogViewModel.cs:901–1003,1734–1750`.
+  `Telegram/Controls/Chats/ChatHistoryView.cs:185,550–575` keeps items in view
+  and accounts for deferred realization. Under `Telegram/Controls/Messages/`,
+  `MessageBubble.xaml.cs:3764–4063` constrains measured width and
+  `Content/PhotoContent.xaml.cs:367–391` uses a local thumbnail or minithumbnail
+  and requests a missing file with priority through `Telegram/Services/ClientService.cs:1269`.
 
-| What it decides | The reference behaviour | Uno | Where Uno stands |
-| --- | --- | --- | --- |
-| Cost of a scroll | Desktop paints a bounded set of items per frame and reuses them. | The window is rebuilt as HTML on a paint (`renderMessages`, `app.js:14684`), not reused node by node. Measured: 17ms median frame and 23ms worst at 250 rows in a 20,000-message chat. | Measured, not proven inside a frame budget. A 17ms median with a 22ms maximum in the 100,000-message case is above a 16ms frame on the worst samples, so this is "close to a frame at this window size", not "fits in one". The rebuild is why a larger window would cost more, which is why the window is capped rather than grown. |
-| The window's head and tail | Desktop extends in the direction the reader moves. | `loadOlder` prepends (`app.js:16138`), the scroll handler extends the bottom window one page at a time (`appendWindow` at `app.js:27240`), and `trimBottom` keeps the document bounded. | Met. |
-| Row shape before the picture arrives | Desktop lays the photo out from the file's dimensions and blurs the stripped preview inside it. | The ratio comes from the message metadata before any bytes (`app.js:11862-11868`), and the stripped preview is painted under it when Telegram carried one (`:11886`). | Met. Measured layout shift on a cached open with a slow live page: 0.0009. |
+## Uno baseline and gaps found
 
-## 3. Media
+Line references below are for the baseline in `web/static/app.js` unless noted.
 
-| What it decides | The reference behaviour | Uno | Where Uno stands |
-| --- | --- | --- | --- |
-| When a file is fetched | Desktop fetches what is on screen and what is about to be. | `IntersectionObserver` for inline previews and page media (`app.js:2298`, `:2340`), so a chat full of pictures does not pull every file. | Met. |
-| Decoding off the paint | Desktop decodes before it draws. | The preview path decodes a detached probe image before it is revealed (`app.js:1932-1934`), with a timeout; avatars decode the same way (`:2413`). | Met. |
-| Progress, cancel, retry | Desktop shows a progress ring, cancels on request, and offers a retry. | Upload and download progress with cancel (`test/ui/attachment-progress.js`), a retry on a failed preview (`data-retry-media` in the placeholder markup). | Met. |
-| Which file goes first | Desktop orders downloads by visibility. | The observer fires in viewport order, which is visibility order for what is on screen; an opened photo taking the next free slot is a separate open change (#894). | Partial: the ordering is a consequence of the observer, not a queue that states a priority. |
+* History already uses local storage (`internal/store`), an account-scoped open,
+  simultaneous cached and live reads, channel unread verification, and a flood gate
+  (`internal/tg/history_flood_gate.go`). At 15204–15590 the pane is cleared for
+  up to 150 ms. Topics, jumps and access checks skip preview. An empty failed
+  refresh can displace a good preview. The jump-unavailable fallback passes latest
+  as the linked-post argument. No per-chat pixel position survives navigation.
+* At 15619–15911 both page filters exclude previously loaded IDs but accept repeats
+  inside the response. Only older requests remember deletions. Edits to unloaded
+  rows are dropped. A late arrival is pushed out of order. A live tail during a
+  bounded jump can move the next cursor beyond unseen history. Newer pages pin to
+  their end, skipping all intermediate rows. Forum topics lack an after route.
+* The 250-row DOM window at 13515,14296–14410 still retains the backing array.
+  Live appends while reading can exceed the cap. Context at 13676 formats every
+  preceding day. A fixed 160 px lead at 14530,26730–26749 leaves little time for
+  network latency. Redrawing the entire window and scanning every anchor cost layout.
+* Photo and sticker ratios, album grouping, animation, round/video playback,
+  waveform, files, custom emoji and page previews have distinct paths at
+  11177–12095,12713,13880. `internal/tg/data.go:1295,1359` stores stripped bytes
+  as-is and ignores document outlines and embedded previews. At 11383 these
+  bytes are treated as a complete JPEG. The existing placeholder test uses a
+  complete JPEG. Ready hides the blur immediately. Posters use preset ratios.
+  Full-resolution inline images, animated sticker formats, album seams and
+  exact placeholder parity need checking.
+* The queue at 1758–2207 and `internal/mediacache` already manage resources.
+  Visible priority, decoded memory, disk eviction, background decode and
+  progress/cancel/retry across every transfer type need independent verification.
+* Existing grouping, dates, unread bar, reply, forward, reactions, selection,
+  menu, jump, draft, send state and bidi paths (3868,3958,5630,12874,13155,
+  13935,14579,15245,16810) do not establish visual parity. Verify interactions
+  during replacement, mixed Arabic captions, failed sends and reconnection.
+  Message text and timestamp matching for local echoes (15897) can be ambiguous.
 
-## 4. The adverse cases, measured
+## Implementation decisions
+
+* Uno still owns history in SQLite. For an ordinary open, `openPeer` in
+  `web/static/app.js` starts the local and live reads together. The first paint
+  mounts the tail of the local page based on viewport height. The rest is available
+  immediately to upward scrolling. The next frame shows a loading shape if
+  neither read has answered. An empty failed refresh keeps a usable preview.
+* A saved position is a message ID and pixel offset. The 128-entry session map
+  is keyed by account, scope and peer. First unread, explicit links and Back to
+  latest take precedence. Topic and access-checked views keep separate rules.
+  A missing anchor falls back to latest. Restart persistence is unverified.
+* `loadOlder`, `loadNewer`, `pageRows` and `contiguousLength` keep a page cursor
+  independent of live arrivals. Page merges order and deduplicate rows and
+  reconcile in-flight changes. The 256-entry change log discards an overflowing
+  request. A real scroll can trigger prefetch up to one viewport ahead, capped
+  at 1,200 px. Prepending and appending restore visible anchors. Reconnect still
+  uses the existing scoped journal. The after-page route in
+  `internal/server/server.go` refreshes its cached result after a failed fetch.
+* `sendMessage` and `settleTextSend` use distinct pending IDs, keep live edits
+  and reconcile server IDs even when two identical sends resolve in reverse.
+  Sending from a partial history starts a latest visit. Existing send, receipt,
+  retry and wait controls remain. ID-less responses still rely on heuristics.
+* `internal/tg/data.go` expands stripped JPEG scans on ingestion and decodes
+  sticker paths. The UI accepts a restricted SVG path and validates preview
+  bytes. Old stored previews may need a refresh. Photos, posters and stickers
+  use metadata where present. Full originals remain subject to user download
+  preferences. Inline quality is limited by the available image.
+* `hydrateImages` and the media queue prioritize visible work. Asynchronous
+  decode hints and a fade keep the placeholder through load. The retained image
+  cache targets 48 entries and 48 MiB of estimated decoded images. This excludes
+  mounted images and other browser allocations. `internal/mediacache/trim.go`
+  removes the oldest eligible generated files first. The per-profile 1 GiB
+  budget is soft. Trimming runs asynchronously on a new download and after
+  roughly 16 MiB of writes, with a five-minute grace period and a reader lock.
+* Inspection of the Arabic fixture showed a run of 30 combining marks crossing
+  into the preceding voice message. The CSS now clips extreme runs locally.
+  Normal shaping, the original text and UTF-16 entity offsets are preserved.
+* Upload tests use Seek to check the exact closed-file error across platforms.
+  On Windows Stat returned a raw invalid-handle error. The waiting-stage test
+  now also releases and checks the retained first file after ownership checks.
+
+## Measurements
+
+Windows x64, i3-6100U, headless Chrome, GPU disabled, 1,200 × 800. The paired
+run used the same `test/ui/conversation-bench.cjs` on the baseline and the
+updated web code before the final rebase (the conversation changes
+through 101d900, before incorporating the upstream permissions merge). It creates 100,008
+synthetic mixed records in JavaScript. A mock fetch serves 50 at a time, with 350 ms live latency and
+45 ms page latency. Each chat open starts after an animation frame and ends
+one frame after detecting message markup. Five opens reuse the same page.
+This measures a browser paint proxy. Real desktop presentation through IPC
+and SQLite is unverified. Some fixture types use fallback rendering, including
+the synthetic `webpage` label. Real media transfers are outside this benchmark.
+
+| Paired observation | Before 102c264 | After |
+| --- | ---: | ---: |
+| Opens in order, rounded ms | 192, 212, 34, 28, 33 | 135, 31, 18, 17, 23 |
+| Median open, ms | 33.9 | 22.6 |
+| Opens under 100 ms | 3 of 5 | 4 of 5 |
+| Frame interval median / p95 / max, ms | 16.7 / 16.8 / 33.4 | 16.7 / 16.8 / 33.4 |
+| Intervals under 16 ms | 0 of 240 | 0 of 240 |
+| JavaScript heap after scroll, MiB | 16.35 | 16.13 |
+| Loaded / unique / mounted | 300 / 300 / 250 | 300 / 300 / 250 |
+
+**Both latency targets remain open.** A 60 Hz animation-frame interval already
+takes about 16.7 ms. This measures delivery cadence, including missed frames.
+It cannot isolate CPU frame work. The heap includes fixture data and excludes
+native and GPU memory. The scroll exercise crosses several pages, not all 100,008
+messages. The peak was unchanged in this pair. Results varied under load.
+
+| Earlier runs, same harness | First / median open, ms | p95 / max interval, ms | Heap MiB |
+| --- | ---: | ---: | ---: |
+| Original baseline | 178 / 38.5 | 16.7 / 33.4 | 16.25 |
+| Before reducing initial DOM work | 121 / 50.4 | 16.7 / 16.8 | 16.40 |
+| Smaller initial window during Go tests | 249 / 32.2 | 16.8 / 66.6 | 16.22 |
+| Repeat baseline | 179 / 49.9 | 16.8 / 16.8 | 16.30 |
+| Before media-aware row estimates | 120 / 28.2 | 16.8 / 33.3 | 16.30 |
+| Row estimates during other tests | 106 / 27.3 | 16.8 / 83.4 | 15.92 |
+
+The separate `test/conversation_bench_test.go` benchmark persists 100,008
+rows to a temporary SQLite database. Over 100 reads each, the mean latest,
+around, older and newer reads were **0.623, 1.524, 0.864 and 1.312 ms**.
+Each read checks peer and ascending IDs. The database is already open.
+These post-change numbers should not be added to the browser observations.
+The store implementation did not change.
+
+### Reproduction
+
+Use the project's UI test dependencies, set CHROME_PATH to a local Chrome
+binary, then start the app fixture in one terminal and run the benchmarks
+from the repository root in a second terminal.
+
+```sh
+python test/ui/stub.py 8901 app
+```
+
+```sh
+node test/ui/conversation-bench.cjs http://127.0.0.1:8901/
+node test/ui/conversation-window.js http://127.0.0.1:8901/
+go test ./test -run '^$' -bench '^BenchmarkConversationCache$' -benchtime=100x
+```
+
+For screenshots run `test/ui/conversation-preview.js` against a separate
+`app-placeholder` fixture with UNO_SHOTS pointing at an existing directory.
+The test holds both history and media independently. Inspection covered the
+loading skeleton, embedded blur beside the no-preview fallback and decoded
+images. The two photo boxes and both parent rows moved **0 CSS px** across
+decode. This is a geometry assertion for these examples only.
+
+## Verification and open issues
+
+After rebasing onto 6f6219a the Windows Go build and both new conversation
+browser tests passed again. The first full suite exposed Windows handle
+cleanup failures, including an early send-ID fixture that left SQLite open.
+The corrected fixtures passed their targeted tests. The unrelated 20,000-row
+Vault scan also exceeded its 120 s budget on the hard drive on repeated runs.
+The same test measured 14.22 s of scan work on the SSD after setting GOTMPDIR.
+Changing the Windows TEMP and TMP variables alone left the Go fixtures on the
+hard drive. The hard-drive performance failure remains open. Two redundant
+runs against superseded revisions on that drive were stopped after the rebase.
+
+The rebased run also caught intermittent teardown failures in the media
+stream race tests on Windows. A successful replacement can still own a
+handle or be saving its path when the fixture closes SQLite. The shared
+assertion now schedules stream cleanup and requires the media lock to become
+available before closing the database. All four tests passed five consecutive
+iterations with the added check. The final Windows build and full Go suite
+passed with a local SSD directory for GOTMPDIR (`go build -p 1 ./cmd/uno`
+and `go test -timeout=30m -p 2 ./...`).
+
+Browser evidence is from synthetic loopback
+fixtures. I ran targeted scripts across the implementation, including the
+following cases. This was not a full run of every UI script.
+
+* Cached open, stale responses, empty states, short pages, deleted rows, live
+  inserts, jumps in both directions, return to latest and interrupted requests.
+  The conversation-window fixture measured 0 px drift on resume and on forward
+  paging. A simulated FLOOD_WAIT kept all 50 cached rows without a read receipt.
+  Reconnect, replay and offline-state fixtures passed.
+* A reply test found a stale unread cursor suppressing the target of a later
+  jump. Scoping it to the active view fixed the test. The selection test
+  exposed a transient 40 px scroll oscillation when loading an older page.
+  The loader now floats outside the rows. Geometry, message selection,
+  menu, selection repaint, bubble shape, replies, quote jump, forward, draft
+  navigation, draft/send order, send scope, wait and reaction checks passed.
+* Photo fallback, media geometry, drawing, scroll gate, animation ownership,
+  round video, emoji entities, attachment progress, download progress, RTL and
+  entity offsets passed. The link-preview failure fallback missed once, then
+  all 33 checks passed on rerun. The intermittency remains unexplained.
+* Several browser startups timed out and passed on retry. Cold silent-send
+  navigation exceeded its 6 s deadline repeatedly. A diagnostic copy loaded a
+  static icon first (6.887 s), then the same assertions passed in English and
+  Arabic. Cold silent-send is **unverified**. The committed test is unchanged.
+
+### Additional regressions caught by the interface suite
+
+* A direct pending send into an empty conversation bypassed incremental append.
+  The first message now uses the same append path as subsequent messages.
+* A page-state-only unread test exposed an unnecessary DOM lookup during live
+  history application. Only a cached-tail paint reads the viewport size.
+* A keyboard test timed out after Back because the response for a missing
+  resume anchor started a second visit. The fallback now checks both the
+  visit and pane visibility before requesting latest.
+* A fixture returned 52 animations on a 50-row request. The cached tail was
+  drawn but the rest of an identical page stayed unmounted. The refresh
+  now fills responses up to the 250-row display cap.
+
+### Remaining conversation work
+
+1. Prove first-open and frame targets in a native release build with actual
+   IPC, disk reads and presentation timing. Profile first layout, long tasks,
+   memory after a full traversal and media decoding on supported devices.
+   Browser asynchronous decoding does not establish thread placement.
+2. Extend session anchors to restart and topic history. Preserve verification
+   before displaying protected, linked or unread channel windows. Bound the
+   backing array as well as mounted rows. Verify sparse cache continuity,
+   reconnect after long gaps, expired rows, missing anchors and repeated
+   rate limits on a real Telegram session. Offline, delay and interruption
+   tests used simulated responses only.
+3. Verify zero shift for every media type, including incomplete metadata,
+   animated stickers, mixed albums, custom emoji, link previews and failed
+   loads. Check real client rendering quality, original-file transitions,
+   transfer progress, cancellation and retry across every transport.
+4. Compare the reference apps side by side on supported desktop hardware.
+   Exact parity for grouping, dividers, navigation, statuses, reactions,
+   menus and complex bidirectional text remains **unverified**.
+
+**What the reference clients do about the distance, in one line.** Desktop and
+AyuGram start the preload while three screens of scroll remain
+(`constexpr auto kPreloadHeightsCount = 3` in `history_widget.cpp:243`, used by
+`preloadHistoryByScroll` at `:5713-5729`; AyuGram the same at `:252` and
+`:5884-5899`). Uno's own lead is described under implementation decisions below.
+
+## Paging and the slow link, measured
 
 Two cases the brief names and nobody had measured: a very large history, and a
 network that is slow rather than absent.
@@ -102,7 +335,7 @@ synthetic pages through the same routes), `FLOOD_WAIT` under real throttling,
 Arabic and mixed right-to-left text at scroll speed, and anything about the
 Windows shell's own frame timing.
 
-## 5. Rebuilding these numbers
+### Rebuilding the paging numbers
 
     python3 test/ui/stub.py 8980 app-long            # LONG_CHAT defaults to 10000
     LONG_CHAT=100000 python3 test/ui/stub.py 8981 app-long
@@ -121,7 +354,7 @@ what is cached and visible (`css-recalc-cost`), what the network costs (the held
 live page), and what a frame costs (`LONG_CHAT` at 250 rows). Neither adds a
 fixture of its own; both extend `app-long` / `LONG_CHAT`, which already exists.
 
-## 6. What this leaves
+## What this leaves
 
 1. **Paging at the edge** (fixed in the change beside this note): the next page is
    asked for three screens out, the distance Telegram Desktop and AyuGram use.

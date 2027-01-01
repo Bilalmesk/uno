@@ -48,12 +48,19 @@ async function install(page) {
     window.ipc = { postMessage(raw) {
       const req = JSON.parse(raw);
       const { id, path, account_scope: view } = req;
-      calls.push({ path, scope: view });
-      const reply = (status, body, scopeForReply = view) => {
+      calls.push({ path, scope: view, body: req.body });
+      const reply = (status, body, scopeForReply = view, onDeliver) => {
         const token = holds.find((h) => !h.released && path.startsWith(h.prefix) &&
           (!h.scopeOnly || h.scopeOnly === scopeForReply));
-        const send = () => queueMicrotask(() => window.__unoReply(id, status, body, scopeForReply));
-        if (token) { token.waiters.push(send); return; }
+        const send = () => queueMicrotask(() => {
+          // Whatever the reply changes about the fixture's own state happens
+          // when the answer is delivered, not when the request is made: a case
+          // has to be able to hold the switch and see the old account still
+          // running.
+          if (onDeliver) onDeliver();
+          window.__unoReply(id, status, body, scopeForReply);
+        });
+        if (token) { token.waiters.push(send); token.pending = (token.pending || 0) + 1; return; }
         send();
       };
       if (path === '/api/accounts/bootstrap') {
@@ -63,8 +70,8 @@ async function install(page) {
         });
       }
       if (path === '/api/accounts/select') {
-        sessionStorage.fixtureActive = req.body.id;
-        return reply(200, { reload: true });
+        const next = req.body.id;
+        return reply(200, { reload: true }, view, () => { sessionStorage.fixtureActive = next; });
       }
       if (view !== scope()) return reply(409, { error: 'stale profile' });
       if (path === '/api/state') {
@@ -80,6 +87,13 @@ async function install(page) {
       }
       if (path === '/api/read' || path === '/api/read-partial') return reply(200, { ok: true });
       if (path.startsWith('/api/avatar')) return reply(404, { error: 'no fixture photo' });
+      // A route the fixture does not know is a 500 when it is one the app needs
+      // to run, so a case fails where it should rather than passing on an empty
+      // answer that hid a missing stub.
+      const critical = ['/api/messages', '/api/dialogs', '/api/state', '/api/accounts', '/api/read'];
+      if (critical.some((prefix) => path.startsWith(prefix))) {
+        return reply(500, { error: 'fixture does not answer ' + path });
+      }
       return reply(200, {});
     } };
   }, { scopes: SCOPES, self: { primary: A.self, [B.profile]: B.self }, secondProfile: B.profile });

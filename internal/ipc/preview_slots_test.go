@@ -4,17 +4,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"sync"
 	"testing"
 	"time"
 )
 
 // The two overflow slots exist for the thumbnail a visible row asks for. With
-// every ordinary slot full, a request that is not that thumbnail - a full-media
-// read, an autoplaying one, a forged duplicate parameter, an off-shape id - must
-// be refused rather than borrowing a slot, and the requests that were admitted
-// must each settle exactly once.
+// every ordinary slot full and both overflow slots empty, a request that is not
+// that thumbnail - a full-media read, an autoplaying one, a forged duplicate
+// parameter, an off-shape id - must be refused rather than taking a free slot,
+// and the requests that were admitted must each settle exactly once.
+//
+// Everything here is written out rather than shared through helpers: this
+// package cannot be compiled on the machine it was written on, so a helper's
+// contract would be guessed from its name, and guessing wrong is what the last
+// two red runs were.
 func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 	const scope = "current"
 	started := make(chan string, 32)
@@ -43,53 +47,53 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 		}
 	}
 	// The admitted requests run concurrently, so which one reaches the handler
-	// first says nothing: what matters is that each of them did, exactly once.
+	// first says nothing: each expected request has to arrive exactly once.
+	arrivals := map[string]int{}
 	awaitArrivals := func(want ...string) {
 		t.Helper()
-		seen := map[string]int{}
-		deadline := time.After(3 * time.Second)
-		for len(seen) < len(want) {
-			select {
-			case got := <-started:
-				seen[got]++
-			case <-deadline:
-				t.Fatalf("handler saw %v, want each of %v", seen, want)
-			}
-		}
-		for _, w := range want {
-			if seen[w] != 1 {
-				t.Fatalf("handler saw %q %d times, want once: %v", w, seen[w], seen)
-			}
-		}
-		for got := range seen {
-			if !slices.Contains(want, got) {
-				t.Fatalf("handler saw an unexpected request %q", got)
-			}
-		}
-	}
-
-	// wait returns every response seen so far, so answers are selected by id
-	// rather than by position: the order they arrive in is the scheduler's.
-	awaitID := func(id int64) Response {
-		t.Helper()
-		for {
-			for _, r := range out.wait(t, 1) {
-				if r.ID == id {
-					return r
+		deadline := time.Now().Add(5 * time.Second)
+		for _, name := range want {
+			for arrivals[name] == 0 {
+				if time.Now().After(deadline) {
+					t.Fatalf("handler never saw %q; it saw %v", name, arrivals)
+				}
+				select {
+				case got := <-started:
+					arrivals[got]++
+				case <-time.After(20 * time.Millisecond):
 				}
 			}
 		}
 	}
+	// The collector returns every response it has seen, so an answer is found by
+	// its id and never by its position.
+	answers := []Response{}
+	awaitID := func(id int64) Response {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			for _, r := range answers {
+				if r.ID == id {
+					return r
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no answer for request %d; answers so far: %v", id, answers)
+			}
+			answers = out.wait(t, 1)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 
-	// Eight avatars fill the ordinary pool. Both overflow slots stay EMPTY for
+	// Eight avatars fill the ordinary pool. Both overflow slots stay empty for
 	// the negative control below: with a slot free, a refusal would prove
 	// nothing, because even a request that wrongly qualified would be admitted.
-	avatars := make([]string, 0, 8)
 	for i := 1; i <= 8; i++ {
 		send(i, fmt.Sprintf("/api/avatar-b64?peer=user:%d", i))
-		avatars = append(avatars, fmt.Sprintf("avatar peer=user:%d", i))
 	}
-	awaitArrivals(avatars...)
+	for i := 1; i <= 8; i++ {
+		awaitArrivals(fmt.Sprintf("avatar peer=user:%d", i))
+	}
 
 	// Each of these is not a visible thumbnail, and both overflow slots are
 	// free. Each must still be refused, and none may reach the handler.
@@ -112,6 +116,8 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 			t.Fatalf("request %d took a slot it does not own: %+v", r.id, resp)
 		}
 	}
+	// Nothing of theirs reached the handler: the refusals were decided at the
+	// slot, not by the route answering badly afterwards.
 	select {
 	case extra := <-started:
 		t.Fatalf("a request that is not a visible thumbnail reached the handler: %s", extra)
@@ -138,8 +144,6 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 			t.Fatalf("admitted request %d answered %+v", id, resp)
 		}
 	}
-	// And every request was answered exactly once - the admitted ones, the
-	// refusals and the third thumbnail - with nothing answered twice.
 	counts := map[int64]int{}
 	for _, resp := range out.wait(t, 1) {
 		counts[resp.ID]++

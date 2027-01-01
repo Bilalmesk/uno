@@ -350,15 +350,21 @@ function serve() {
       state.mode = 'ok';
       await page.select('#ban-mode', 'recent');
       await choose();
+      const accountBefore = await page.evaluate(() => signedInAccount());
       await page.evaluate(() => bumpSessionGeneration());
+      const accountAfter = await page.evaluate(() => signedInAccount());
       const beforeMoved = decisions.length;
       await page.click('#ban-confirm');
       await page.waitForFunction(() => {
         const text = document.querySelector('#ban-status').textContent;
         return text.includes('قديمة') || text.includes('out of date');
-      });
+      }, { timeout: 3000 }).catch(() => {});
+      const refusedMoved = await page.$eval('#ban-status', el => el.textContent);
       check(`a review from a session that moved is never sent (${lang})`,
-        decisions.length === beforeMoved, `${decisions.length - beforeMoved} sent`);
+        decisions.length === beforeMoved && /قديمة|out of date/.test(refusedMoved),
+        `${decisions.length - beforeMoved} sent, status ${refusedMoved}`);
+      check(`the same account after a restart is still a moved session (${lang})`,
+        Boolean(accountBefore) && accountBefore === accountAfter, `${accountBefore} -> ${accountAfter}`);
       await page.click('#ban-refresh');
       await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
 
@@ -381,7 +387,7 @@ function serve() {
       await page.waitForFunction(() => {
         const text = document.querySelector('#ban-status').textContent;
         return text.includes('طُبّق') || text.includes('may have been applied');
-      });
+      }, { timeout: 3000 }).catch(() => {});
       const unknown = await page.evaluate(() => ({
         text: document.querySelector('#ban-status').textContent,
         claimed: document.querySelector('#ban-status').textContent.includes('accepted'),
@@ -391,6 +397,24 @@ function serve() {
         !unknown.claimed && !unknown.rows && decisions.length === beforeHeld + 1, JSON.stringify(unknown));
       await page.click('#ban-refresh');
       await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
+      // A decision is settled once: a second confirm while the first is out is
+      // not a second call.
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      state.holdBan = true;
+      state.heldBan = null;
+      const beforeDouble = decisions.length;
+      await page.click('#ban-confirm');
+      const doubleDeadline = Date.now() + 5000;
+      while (!state.heldBan && Date.now() < doubleDeadline) await new Promise((r) => setTimeout(r, 20));
+      await page.click('#ban-confirm').catch(() => {});
+      await page.click('#ban-confirm').catch(() => {});
+      state.holdBan = false;
+      state.heldBan();
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      check(`a decision is settled once (${lang})`,
+        decisions.length === beforeDouble + 1, `${decisions.length - beforeDouble} sent`);
 
       state.mode = 'no-ban-rights';
       await page.click('#ban-refresh');

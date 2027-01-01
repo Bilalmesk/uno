@@ -4,7 +4,14 @@ name: Client source inventory
 # unchanged pins thirteen times per commit.
 on:
   workflow_dispatch:
+  # A push on a branch that is also open as a pull request matched both
+  # triggers, so one edit to these files ran the whole matrix twice - 26 jobs
+  # for a 13-client matrix. The pull request run is the one that reviews the
+  # change; the push run is for the integrated result after it lands, which is
+  # only ever main.
   push:
+    branches:
+      - main
     paths:
       - '.github/workflows/client-inventory.yml'
       - 'test/client-audit/**'

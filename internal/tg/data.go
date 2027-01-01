@@ -2265,7 +2265,7 @@ var ErrUploadNotSubmitted = errors.New("attachment was not submitted to the chat
 // SendFile uploads a local file and sends it to a chat. A silent send asks
 // Telegram to deliver it silently, the same request flag a text send sets.
 func (m *Manager) SendFile(ctx context.Context, peerKey string, path string, name string, mime string, caption string, silent bool) (store.Message, error) {
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{}, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{}, silent, nil)
 }
 
 // SendAudio uploads an audio file and asks Telegram to treat it as a music
@@ -2277,7 +2277,31 @@ func (m *Manager) SendAudio(ctx context.Context, peerKey, path, name, mime, capt
 	} else if duration > 86400 {
 		duration = 86400
 	}
-	return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{audio: true, duration: duration, waveform: waveform}, silent)
+	return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{audio: true, duration: duration, waveform: waveform}, silent, nil)
+}
+
+// uploadSession snapshots the account an upload belongs to and returns a guard
+// that answers whether it is still that account. A video is admitted under this
+// snapshot, probed against the caller's context, and re-checked before the
+// bytes are staged and again at settlement - so an account that was retired or
+// switched while the file was being measured cannot leave a stale upload
+// behind, and the outcome is recorded against the account it started under.
+func (m *Manager) uploadSession(ctx context.Context) (*telegram.Client, func() bool) {
+	m.mu.Lock()
+	client, self, epoch, run := m.client, m.self, m.vaultScanEpoch, m.runContext
+	ready := m.state == StateReady && m.logoutCleanup == 0
+	m.mu.Unlock()
+	if !ready || client == nil || self == nil || self.ID <= 0 || run == nil || run.Err() != nil || ctx.Err() != nil {
+		return nil, func() bool { return false }
+	}
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return ctx.Err() == nil && run.Err() == nil && m.runContext != nil && m.runContext.Err() == nil &&
+			m.client == client && m.self == self && m.vaultScanEpoch == epoch &&
+			m.state == StateReady && m.logoutCleanup == 0
+	}
+	return client, current
 }
 
 // VideoMime reports whether Telegram can play these bytes inline. The set is
@@ -2311,9 +2335,15 @@ func (m *Manager) SendVideo(ctx context.Context, peerKey, path, name, mime, capt
 	} else if duration > MaxVideoSecs {
 		duration = MaxVideoSecs
 	}
+	_, current := m.uploadSession(ctx)
+	if !current() {
+		return store.Message{}, ErrUploadOffline
+	}
 	if !videoSizePlausible(width, height) {
 		width, height = 0, 0
-		if probed, err := media.ProbeMP4(path); err == nil {
+		// The caller's context, not a background one: the probe runs before the
+		// upload is admitted, and a cancelled send must not wait for a file walk.
+		if probed, err := media.ProbeMP4Context(ctx, path); err == nil {
 			width, height = probed.Width, probed.Height
 			if duration == 0 {
 				duration = probed.Duration
@@ -2328,6 +2358,11 @@ func (m *Manager) SendVideo(ctx context.Context, peerKey, path, name, mime, capt
 	} else if duration > MaxVideoSecs {
 		duration = MaxVideoSecs
 	}
+	// The account that admitted the upload has to still be the account sending
+	// it: the probe reads a file and an account switch can happen inside that.
+	if !current() {
+		return store.Message{}, ErrUploadNotSubmitted
+	}
 	if !videoSizePlausible(width, height) {
 		// No size to lay the video out with. Sending the video attribute with a
 		// zero size would draw a squashed picture, so the file goes as a plain
@@ -2335,10 +2370,10 @@ func (m *Manager) SendVideo(ctx context.Context, peerKey, path, name, mime, capt
 		// sent: the fix for a video that looked like a GIF cannot be a path that
 		// makes one.
 		diag.Warnf(diag.OpUpload, peerKey, "video with no readable size sent as a file (mime %s)", mime)
-		return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{document: true}, silent)
+		return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{document: true}, silent, current)
 	}
 	return m.sendUpload(ctx, peerKey, path, name, mime, caption,
-		uploadShape{video: true, duration: duration, width: width, height: height}, silent)
+		uploadShape{video: true, duration: duration, width: width, height: height}, silent, current)
 }
 
 // videoSizePlausible reports whether both sides are a size Telegram can lay a
@@ -2347,7 +2382,7 @@ func videoSizePlausible(width, height int) bool {
 	return width > 0 && height > 0 && width <= MaxVideoSide && height <= MaxVideoSide
 }
 
-func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, shape uploadShape, silent bool) (store.Message, error) {
+func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, caption string, shape uploadShape, silent bool, allowed func() bool) (store.Message, error) {
 	// Before anything is uploaded: a caption over the ceiling costs the whole
 	// file and is refused by Telegram only after it arrives.
 	if err := ValidCaption(caption); err != nil {
@@ -2362,7 +2397,7 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%w: %w", ErrUploadNotSubmitted, err)
 	}
-	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, shape: shape, silent: silent})
+	return m.sendFile(ctx, fileSend{client: client, target: ip, peer: peerKey, path: path, name: name, mime: mime, caption: caption, shape: shape, silent: silent, allowed: allowed})
 }
 
 // uploadShape says how Telegram should classify an upload. Every field here is

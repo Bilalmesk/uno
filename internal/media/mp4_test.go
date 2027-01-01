@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -145,5 +146,36 @@ func TestProbeMP4RefusesAMalformedChild(t *testing.T) {
 	bad := mkbox("moov", tkhdOf(32, 16), []byte{0, 0, 0, 200, 't', 'r', 'a', 'k'})
 	if _, err := ProbeMP4(writeBytes(t, append(mkbox("ftyp", []byte("isom")), bad...))); !errors.Is(err, ErrNoMetadata) {
 		t.Fatalf("err = %v, want ErrNoMetadata", err)
+	}
+}
+
+// The box cap is exact. A file with one more top-level box than the cap is
+// refused, and the same file one box under it is read, so the promise in the
+// comment is the behaviour rather than a number nobody tested.
+func TestProbeMP4BoxCapIsExact(t *testing.T) {
+	filler := func(n int) [][]byte {
+		boxes := make([][]byte, n)
+		for i := range boxes {
+			boxes[i] = mkbox("free", []byte("x"))
+		}
+		return boxes
+	}
+	// movie() is two top-level boxes, so the filler is the rest of the cap.
+	under := append(filler(maxBoxes-2), movie(trak("vide", 64, 32)))
+	if _, err := ProbeMP4(writeBytes(t, bytes.Join(under, nil))); err != nil {
+		t.Fatalf("a file at the cap was refused: %v", err)
+	}
+	over := append(filler(maxBoxes-1), movie(trak("vide", 64, 32)))
+	if _, err := ProbeMP4(writeBytes(t, bytes.Join(over, nil))); !errors.Is(err, ErrNoMetadata) {
+		t.Fatalf("a file one box over the cap gave %v, want ErrNoMetadata", err)
+	}
+}
+
+// A cancelled send does not finish the walk.
+func TestProbeMP4StopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ProbeMP4Context(ctx, fixture(t)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }

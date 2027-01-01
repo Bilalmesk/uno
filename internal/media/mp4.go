@@ -82,7 +82,10 @@ func findBox(ctx context.Context, f *os.File, size, offset, depth int64, want st
 		return nil, ErrNoMetadata
 	}
 	for walked := 0; offset < size; walked++ {
-		if walked > maxBoxes {
+		// The cap is the number of boxes, not one more than it: the check is
+		// before the box is read, so exactly maxBoxes boxes are walked and the
+		// next one is refused.
+		if walked >= maxBoxes {
 			return nil, ErrNoMetadata
 		}
 		if err := ctx.Err(); err != nil {

@@ -3,6 +3,7 @@ package tg
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,7 +49,10 @@ func captureUpload(t *testing.T, send func(*Manager) (store.Message, error)) (*t
 		}
 	})
 	client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
-	m := &Manager{st: st, self: &Self{ID: 30}, client: client}
+	// A ready manager with a live run context: an upload is admitted under the
+	// account it starts with, and a manager with no run to retire is not a state
+	// production can be in.
+	m := &Manager{st: st, self: &Self{ID: 30}, client: client, state: StateReady, runContext: context.Background()}
 	msg, err := send(m)
 	if err != nil {
 		t.Fatalf("send: %v", err)
@@ -203,5 +207,37 @@ func TestVideoMimeIsNarrow(t *testing.T) {
 		if VideoMime(mime) {
 			t.Fatalf("%q must not be treated as a video", mime)
 		}
+	}
+}
+
+// An upload belongs to the account it was admitted under. A manager whose run
+// has been retired must refuse before anything is staged, so a switched account
+// cannot leave a stale video behind on the old one.
+func TestSendVideoRefusesARetiredAccount(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	path := writeStage(t, "clip.mp4", bytes.Repeat([]byte("v"), 64))
+
+	sent := 0
+	mock := telegram.MiddlewareFunc(func(_ tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+			sent++
+			return fmt.Errorf("nothing may be sent: %T", in)
+		}
+	})
+	client := telegram.NewClient(1, "unused", telegram.Options{Middlewares: []telegram.Middleware{mock}})
+	retired, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := &Manager{st: st, self: &Self{ID: 30}, client: client, state: StateReady, runContext: retired}
+
+	if _, err := m.SendVideo(context.Background(), "user:30", path, "clip.mp4", "video/mp4", "", 5, 640, 360, false); !errors.Is(err, ErrUploadOffline) {
+		t.Fatalf("err = %v, want ErrUploadOffline", err)
+	}
+	if sent != 0 {
+		t.Fatalf("%d RPCs were made for a retired account, want none", sent)
 	}
 }

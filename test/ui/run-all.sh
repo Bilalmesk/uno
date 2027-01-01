@@ -566,6 +566,9 @@ run node test/ui/selection-narrowing.js http://127.0.0.1:8907/#peer=user:1
 # A cancelled press, arriving after the drag already made a range: it restores
 # and commits nothing, because the person never finished the gesture.
 run node test/ui/selection-cancel.js http://127.0.0.1:8907/#peer=user:1
+# A retired press clears the range it painted and nothing else: a selection in
+# the same bubble that this press did not make survives it.
+run node test/ui/selection-owned-range.js http://127.0.0.1:8907/#peer=user:1
 # A held press keeps the keyboard and focus out of the bubble, not only the
 # pointer.
 run node test/ui/selection-shield.js http://127.0.0.1:8907/#peer=user:1

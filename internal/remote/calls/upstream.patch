@@ -303,7 +303,11 @@
 @@ -366 +451 @@
 -		c.log.Debug(context.Background(), "Add remote candidate", log.Error(err))
 +		c.log.Debug(context.Background(), "Could not add remote relay")
-@@ -473,16 +558,54 @@
+@@ -386,0 +472,3 @@
++	if !validRemoteChannels(&msg) {
++		return errors.New("invalid remote channels")
++	}
+@@ -473,16 +561,54 @@
  }
  
  func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
@@ -359,7 +363,7 @@
  func (c *Conn) emitJSON(v any) {
  	data, err := jsonMarshal(v)
  	if err != nil {
-@@ -644,41 +767,14 @@
+@@ -644,41 +770,14 @@
  	}
  }
  

@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-90 reference paths read through EOF. The 93,627 pinned blobs include
+93 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,526 paths remain unread. Directory entries and submodule pointers
+and 93,523 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -24,9 +24,9 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | TDesktop-x64/tdesktop | `a7dab9ad88` | 7,783 | 4 |
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
-| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 28 |
-| morethanwords/tweb | `1ae8c3d000` | 11,748 | 11 |
-| UnigramDev/Unigram | `89e59151c2` | 3,528 | 18 |
+| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 29 |
+| morethanwords/tweb | `1ae8c3d000` | 11,748 | 12 |
+| UnigramDev/Unigram | `89e59151c2` | 3,528 | 19 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
 | telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 5 |
 | eltavine/SereinGram | `49acf83edf` | 8,531 | 4 |
@@ -75,6 +75,7 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `src/lib/calls/p2p/negotiator.ts` lines 1–309
 * `src/lib/calls/p2p/exchangeIds.ts` lines 1–41
 * `src/lib/calls/p2p/messages.ts` lines 1–286
+* `src/lib/calls/p2p/channelTranslator.ts` lines 1–376
 * `src/components/auth/AuthQrCode.tsx` lines 1–210
 * `src/components/right/management/ManageChatAdministrators.tsx` lines 1–193
 * `src/components/right/management/ManageGroupAdminRights.tsx` lines 1–704
@@ -103,6 +104,7 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `src/pages/cards/AuthCodeCard.tsx` lines 1–633
 * `src/pages/sentCode.ts` lines 1–118
 * `src/components/codeInputField.tsx` lines 1–298
+* `src/pages/cards/EmailSetupCard.tsx` lines 1–44
 
 ### UnigramDev files read through EOF
 
@@ -110,6 +112,7 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `Telegram/Views/Supergroups/SupergroupBannedPage.xaml.cs` lines 1–117
 * `Telegram/Views/Supergroups/SupergroupBannedPage.xaml` lines 1–65
 * `Telegram/ViewModels/Supergroups/SupergroupMembersViewModelBase.cs` lines 1–163
+* `Telegram/Collections/SearchMembersAndUsersCollection.cs` lines 1–134
 * `Telegram/Views/Chats/Popups/ChatInviteLinkPopup.xaml.cs` lines 1–378
 * `Telegram/ViewModels/Supergroups/SupergroupChooseMemberViewModel.cs` lines 1–50
 * `Telegram/Views/Supergroups/Popups/SupergroupChooseMemberPopup.xaml.cs` lines 1–211
@@ -127,14 +130,12 @@ Telegram Desktop only, read through EOF in addition to those four paths
 
 ### Next source files
 
-1. Read Unigram `Telegram/Collections/SearchMembersAndUsersCollection.cs`
-   from line 1 to trace search, paging and cancellation.
-
-2. Read Web K `src/pages/cards/EmailSetupCard.tsx` from line 1 and trace
-   transitions into login email verification with synthetic data.
-
-3. Read Web A `src/lib/calls/p2p/channelTranslator.ts` from line 1. Compare
-   channel validation, offer ordering and mapping into SDP.
+1. Read Web K `src/pages/cards/EmailSetupCodeCard.tsx` from line 1.
+   Check cancellation, resend, and challenge replacement.
+2. Read Web A `src/lib/calls/p2p/mediaController.ts` from line 1.
+   Trace microphone, camera, presentation and media state changes.
+3. Read Unigram `Telegram/ViewModels/Supergroups/SupergroupMembersViewModel.cs`
+   from line 1 to trace the member list actions and role checks.
 
 ## License notes
 

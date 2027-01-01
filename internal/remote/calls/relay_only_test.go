@@ -152,6 +152,65 @@ func TestRelayOnlyGatherOptionsAreRelay(t *testing.T) {
 	}
 }
 
+func TestChannelAdmissionIsAtomic(t *testing.T) {
+	c := NewClient(nil, Options{}).newCallConn(false)
+	c.neg = newContentNegotiation()
+	c.audioSSRC, c.videoSSRC = 20, 21
+	replies := 0
+	c.emit = func([]byte) { replies++ }
+	makeOffer := func() negotiateChannelsMessage {
+		return negotiateChannelsMessage{Type: typeNegotiateChannels, ExchangeID: "4294967295", Contents: []mediaContent{audioContent(10), videoContent(11)}}
+	}
+	for name, change := range map[string]func(*negotiateChannelsMessage){
+		"zero":     func(m *negotiateChannelsMessage) { m.ExchangeID = "0" },
+		"overflow": func(m *negotiateChannelsMessage) { m.ExchangeID = "4294967296" },
+		"empty":    func(m *negotiateChannelsMessage) { m.Contents = nil },
+		"count": func(m *negotiateChannelsMessage) {
+			for i := range 15 {
+				m.Contents = append(m.Contents, videoContent(uint32(100+i)))
+			}
+		},
+		"duplicate":     func(m *negotiateChannelsMessage) { m.Contents[1].Ssrc = "10" },
+		"bad group":     func(m *negotiateChannelsMessage) { m.Contents[1].SsrcGroups[0].Ssrcs[1] = "01" },
+		"bad transport": func(m *negotiateChannelsMessage) { m.Contents[1].Type = "data" },
+		"extension":     func(m *negotiateChannelsMessage) { m.Contents[1].RtpExtensions[0].ID = 3 },
+		"line break":    func(m *negotiateChannelsMessage) { m.Contents[1].RtpExtensions[0].URI = "urn:x\r\n" },
+		"duplicate codec": func(m *negotiateChannelsMessage) {
+			m.Contents[1].PayloadTypes = append(m.Contents[1].PayloadTypes, videoContent(11).PayloadTypes[0])
+		},
+		"rate":         func(m *negotiateChannelsMessage) { m.Contents[1].PayloadTypes[0].Clockrate = 384001 },
+		"parameter":    func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].Parameters["a"] = "b;c" },
+		"feedback":     func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].FeedbackTypes[0].Type = "a b" },
+		"self":         func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].Parameters["apt"] = "111" },
+		"other stream": func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].Parameters["apt"] = "100" },
+	} {
+		msg := makeOffer()
+		change(&msg)
+		data, err := jsonMarshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.onSignal(data) == nil || c.negotiated || replies != 0 || c.neg.peerAudio != 0 || c.neg.peerVideo != 0 {
+			t.Fatal(name)
+		}
+	}
+	msg := makeOffer()
+	rtx := sigPayloadType{ID: 127, Name: "rtx", Clockrate: 90000, Parameters: map[string]string{"apt": "100"}}
+	msg.Contents[1].PayloadTypes = append([]sigPayloadType{rtx}, msg.Contents[1].PayloadTypes...)
+	data, err := jsonMarshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.onSignal(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !c.negotiated || replies != 1 || c.neg.peerAudio != 10 || c.neg.peerVideo != 11 {
+		t.Fatal("valid retransmitted offer was not applied once")
+	}
+}
+
 func TestRemoteSetupAdmission(t *testing.T) {
 	fp := sigFingerprint{Hash: "sha-256", Setup: "actpass", Fingerprint: strings.Repeat("Ab:", 31) + "00"}
 	valid := initialSetupMessage{Type: typeInitialSetup, Ufrag: "a+/1", Pwd: strings.Repeat("j", 22), Fingerprints: []sigFingerprint{fp}}

@@ -15503,7 +15503,12 @@ function reloadCurrentHistory() {
   const retry = $('#chat-retry');
   if (retry) { retry.disabled = true; retry.textContent = t('Loading…'); }
   void reloadHistoryThen(peer, view, owner).finally(() => {
-    if (historyRetry === owner) historyRetry = null;
+    // The node captured at the start belongs to the request that captured it.
+    // A later retry on the same peer - or the same node reused after a switch -
+    // is someone else's request now, and re-enabling it here would settle a
+    // button that is still loading their answer.
+    if (historyRetry !== owner) return;
+    historyRetry = null;
     if (retry?.isConnected) { retry.disabled = false; retry.textContent = t('Try again'); }
   });
 }
@@ -16221,7 +16226,22 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       }
     }
     allowPreview = false;
-    if (jumpView && data?.unread_cached === true) toast(t('Telegram is slow to answer. Showing cached messages.'));
+    if (jumpView && data?.unread_cached === true) {
+      // A cached window is not a verified cursor. It can hold the first unread
+      // anchor and the newest rows with a hole between them, so it is painted
+      // as an unresolved preview: no history edge is accepted and no read is
+      // advanced from it (scanVisibleUnread skips an unresolved view). The
+      // rows stay on screen, because they are real messages; what is missing is
+      // the proof that the window is continuous.
+      jumpView.unresolved = true;
+      state.historyAfter = 0;
+      state.historyBefore = null;
+      state.historyFor = load;
+      applyHistory(key, data, changes);
+      renderMessages();
+      toast(t('Telegram is slow to answer. Showing cached messages.'));
+      return true;
+    }
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());

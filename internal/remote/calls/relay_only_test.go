@@ -152,6 +152,50 @@ func TestRelayOnlyGatherOptionsAreRelay(t *testing.T) {
 	}
 }
 
+func TestRemoteSetupAdmission(t *testing.T) {
+	fp := sigFingerprint{Hash: "sha-256", Setup: "actpass", Fingerprint: strings.Repeat("Ab:", 31) + "00"}
+	valid := initialSetupMessage{Type: typeInitialSetup, Ufrag: "a+/1", Pwd: strings.Repeat("j", 22), Fingerprints: []sigFingerprint{fp}}
+	for hash, size := range map[string]int{"SHA-256": 32, "sha-384": 48, "sha-512": 64} {
+		msg := valid
+		msg.Ufrag, msg.Pwd = strings.Repeat("x", 256), strings.Repeat("y", 256)
+		msg.Fingerprints = []sigFingerprint{fp, fp, fp, {Hash: hash, Setup: "passive", Fingerprint: strings.Repeat("A0:", size-1) + "88"}}
+		if !validRemoteSetup(&msg) || !validRemoteSetup(&valid) {
+			t.Fatal("valid remote setup rejected", hash)
+		}
+	}
+	for i, change := range []func(*initialSetupMessage){
+		func(m *initialSetupMessage) { m.Ufrag = "abc" },
+		func(m *initialSetupMessage) { m.Ufrag = "bad\n" },
+		func(m *initialSetupMessage) { m.Pwd = strings.Repeat("a", 21) },
+		func(m *initialSetupMessage) { m.Pwd = strings.Repeat("a", 257) },
+		func(m *initialSetupMessage) { m.Fingerprints = nil },
+		func(m *initialSetupMessage) { m.Fingerprints = []sigFingerprint{fp, fp, fp, fp, fp} },
+		func(m *initialSetupMessage) { m.Fingerprints = append(m.Fingerprints, sigFingerprint{}) },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Setup = "holdconn" },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Hash = "sha-1" },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Fingerprint = fp.Fingerprint[3:] },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Fingerprint = "GG" + fp.Fingerprint[2:] },
+		func(m *initialSetupMessage) {
+			m.Fingerprints[0].Fingerprint = strings.Replace(fp.Fingerprint, ":", "-", 1)
+		},
+	} {
+		msg := valid
+		msg.Fingerprints = []sigFingerprint{fp}
+		change(&msg)
+		data, err := jsonMarshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, outgoing := range []bool{true, false} {
+			c := NewClient(nil, Options{}).newCallConn(outgoing)
+			c.pendingRemote = []*webrtc.ICECandidate{{}}
+			if c.onSignal(data) == nil || c.remoteReady || len(c.pendingRemote) != 1 {
+				t.Fatalf("invalid setup %d advanced transport", i)
+			}
+		}
+	}
+}
+
 func TestRemoteRelayGrammar(t *testing.T) {
 	const base = "candidate:1 1 udp 123 192.0.2.1 4000 typ relay"
 	exact := base + " x " + strings.Repeat("z", 512-len(base)-3)

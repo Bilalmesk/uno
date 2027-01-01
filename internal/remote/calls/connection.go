@@ -345,6 +345,9 @@ func (c *Conn) handleInitialSetup(data []byte) error {
 	if err := jsonUnmarshal(data, &msg); err != nil {
 		return errors.Wrap(err, "decode InitialSetup")
 	}
+	if !validRemoteSetup(&msg) {
+		return errors.New("invalid remote transport setup")
+	}
 
 	c.mu.Lock()
 	if c.remoteReady {

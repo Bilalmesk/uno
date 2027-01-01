@@ -1,6 +1,7 @@
 package calls
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
@@ -144,6 +145,48 @@ func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
 	return cand != nil && cand.Typ == webrtc.ICECandidateTypeRelay
 }
 
+func iceToken(token string, minLength, maxLength int) bool {
+	if len(token) < minLength || len(token) > maxLength {
+		return false
+	}
+	for _, c := range token {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate all advertised fingerprints before advancing the single ICE
+// generation. Pion still authenticates the certificate during DTLS.
+func validRemoteSetup(msg *initialSetupMessage) bool {
+	if !iceToken(msg.Ufrag, 4, 256) || !iceToken(msg.Pwd, 22, 256) ||
+		len(msg.Fingerprints) == 0 || len(msg.Fingerprints) > 4 {
+		return false
+	}
+	for _, fp := range msg.Fingerprints {
+		switch fp.Setup {
+		case "active", "passive", "actpass":
+		default:
+			return false
+		}
+		size := map[string]int{"sha-256": 32, "sha-384": 48, "sha-512": 64}[strings.ToLower(fp.Hash)]
+		if size == 0 || len(fp.Fingerprint) != 3*size-1 {
+			return false
+		}
+		for i := 0; i < len(fp.Fingerprint); i += 3 {
+			if i > 0 && fp.Fingerprint[i-1] != ':' {
+				return false
+			}
+			var octet [1]byte
+			if _, err := hex.Decode(octet[:], []byte(fp.Fingerprint[i:i+2])); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // A peer's type claim alone can't prove the route. Local TURN-only
 // gathering remains mandatory even when the remote claims a relay.
 func remoteRelay(line string) *webrtc.ICECandidate {
@@ -169,13 +212,8 @@ func remoteRelay(line string) *webrtc.ICECandidate {
 		}
 	}
 	foundation := strings.TrimPrefix(fields[0], "candidate:")
-	if len(foundation) == 0 || len(foundation) > 32 {
+	if !iceToken(foundation, 1, 32) {
 		return nil
-	}
-	for _, c := range foundation {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
-			return nil
-		}
 	}
 	priority, err := strconv.ParseUint(fields[3], 10, 32)
 	if err != nil || fields[3][0] == '0' || len(fields[5]) > 5 {

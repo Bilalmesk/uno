@@ -247,16 +247,20 @@
  		c.mu.Lock()
  		c.dtlsConnected = s == webrtc.DTLSTransportStateConnected
  		c.mu.Unlock()
-@@ -332,0 +406,4 @@
+@@ -273,0 +347,3 @@
++	}
++	if !validRemoteSetup(&msg) {
++		return errors.New("invalid remote transport setup")
+@@ -332,0 +409,4 @@
 +// A Conn accepts a single ICE generation. Limit both pre-setup storage
 +// and the number of endpoints handed to the agent after setup.
 +const maxRemoteRelays = 64
 +
-@@ -333,0 +411,3 @@
+@@ -333,0 +414,3 @@
 +	if len(data) > 64*1024 {
 +		return errors.New("oversized candidate message")
 +	}
-@@ -340,0 +421,15 @@
+@@ -340,0 +424,15 @@
 +		if c.firedDisconnect || len(c.remoteRelays) >= maxRemoteRelays {
 +			break
 +		}
@@ -272,13 +276,13 @@
 +			c.remoteRelays = make(map[string]struct{})
 +		}
 +		c.remoteRelays[key] = struct{}{}
-@@ -342 +437 @@
+@@ -342 +440 @@
 -			c.pendingRemote = append(c.pendingRemote, ic)
 +			c.pendingRemote = append(c.pendingRemote, cand)
-@@ -345 +440 @@
+@@ -345 +443 @@
 -		c.addRemoteCandidate(ic)
 +		c.addRemoteCandidate(cand)
-@@ -350,15 +445,2 @@
+@@ -350,15 +448,2 @@
 -// addRemoteCandidate parses and adds an SDP candidate line. Caller holds c.mu.
 -func (c *Conn) addRemoteCandidate(ic candidateDescription) {
 -	// Telegram advertises relay candidates as "reflector-<id>-<tag>.reflector"
@@ -296,10 +300,10 @@
 -	}
 +// addRemoteCandidate receives validated relay endpoints only. Caller holds c.mu.
 +func (c *Conn) addRemoteCandidate(cand *webrtc.ICECandidate) {
-@@ -366 +448 @@
+@@ -366 +451 @@
 -		c.log.Debug(context.Background(), "Add remote candidate", log.Error(err))
 +		c.log.Debug(context.Background(), "Could not add remote relay")
-@@ -473,16 +555,54 @@
+@@ -473,16 +558,54 @@
  }
  
  func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
@@ -355,7 +359,7 @@
  func (c *Conn) emitJSON(v any) {
  	data, err := jsonMarshal(v)
  	if err != nil {
-@@ -644,41 +764,14 @@
+@@ -644,41 +767,14 @@
  	}
  }
  

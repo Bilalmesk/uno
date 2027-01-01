@@ -483,3 +483,29 @@ func TestATopicJumpAsksForTheTopicWindow(t *testing.T) {
 		t.Fatalf("jump = %+v anchor %d; want the topic's first unread", body.Messages, body.UnreadAnchor)
 	}
 }
+
+func TestHistoryAfterFailureRereadsCacheAfterDelete(t *testing.T) {
+	const peer = "channel:9"
+	var db *store.Store
+	st, handler := fixtureMessageHistoryHandler(t, []store.Message{
+		{PeerKey: peer, MsgID: 5, Text: "expired", AutoDelete: true},
+		{PeerKey: peer, MsgID: 6, Text: "current"},
+	}, messageHistoryFixture{after: func(_ context.Context, key string, after, limit int) ([]store.Message, error) {
+		if kept, err := db.MarkDeleted(peer, 5, 100); err != nil || kept {
+			t.Fatalf("delete %t %v", kept, err)
+		}
+		return nil, tg.ErrHistoryRefillStale
+	}})
+	db = st
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/messages?peer=channel%3A9&after=4", nil))
+	var body struct {
+		Messages      []store.Message
+		RefreshFailed bool   `json:"refresh_failed"`
+		Reason        string `json:"refresh_reason"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || !body.RefreshFailed ||
+		body.Reason != "retired" || len(body.Messages) != 1 || body.Messages[0].MsgID != 6 || strings.Contains(w.Body.String(), "expired") {
+		t.Fatalf("stale after response %d: %s", w.Code, w.Body.String())
+	}
+}

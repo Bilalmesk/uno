@@ -788,6 +788,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	var unreadAnchor int
+	// Both page directions must distinguish a fresh response from a fallback.
+	refreshFailed := false
+	refreshReason := ""
 	rawAround := r.URL.Query().Get("around")
 	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
 	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
@@ -898,9 +901,18 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			defer cancel()
 			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
 				msgs = fetched
-			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
-				fail(w, http.StatusBadGateway, ferr)
+			} else if r.Context().Err() != nil {
 				return
+			} else {
+				// A deletion can race the live request. Never return the
+				// pre-request snapshot or vouch for its continuity.
+				msgs, err = s.st.MessagesAfter(peer, id, limit)
+				refreshFailed = true
+				refreshReason = tg.HistoryFailureCategory(ctx, ferr)
+				if err == nil && len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+					fail(w, http.StatusBadGateway, ferr)
+					return
+				}
 			}
 		}
 	} else if topic <= 0 {
@@ -910,11 +922,6 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	refreshFailed := false
-	// refreshReason says why the live page was not the one served. The window
-	// shows a rate limit or a slow answer as a wait, and says nothing at all
-	// about a view the reader already left, so neither reads as a failure.
-	refreshReason := ""
 	var nextBefore *int
 	rawAfterPresent := r.URL.Query().Get("after") != ""
 	if topic > 0 && rawAround == "" && !rawAfterPresent && (history == nil || history.Status().State != tg.StateReady) {

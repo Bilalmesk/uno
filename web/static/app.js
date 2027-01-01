@@ -16104,7 +16104,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       readingPositions.delete(positionKey(key));
       return openPeer(key, 0, null, { latest: true });
     }
-    if (data.refresh_failed && !data.messages?.length && !aroundID && !channelPreview) {
+    if (data.refresh_failed && !data.messages?.length && !aroundID && !channelPreview &&
+        !['retired', 'cancelled'].includes(data.refresh_reason)) {
       await preview;
       if (!current()) return false;
       if (previewLength && state.messages.length) {
@@ -16588,7 +16589,15 @@ async function loadNewer() {
   state.loadingNewer = true;
   try {
     const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&after=${newest}&limit=50`);
-    if (!pending.current() || pending.overflow || data.refresh_failed) return;
+    if (!pending.current() || pending.overflow) return;
+    if (data.refresh_failed) {
+      if (!['cancelled', 'retired'].includes(data.refresh_reason)) {
+        toast(t(data.refresh_reason === 'flood_wait'
+          ? 'Telegram asked us to wait. Showing cached messages.'
+          : 'Showing cached messages. Use Reload history to try again.'));
+      }
+      return;
+    }
     const newer = pageRows(pending, Array.isArray(data.messages) ? data.messages : []);
     // A newer page brings quotes too, in the same shape as every other page.
     // This is where a fresh message lands, and the message it quotes is usually

@@ -91,6 +91,9 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     // not have waited for a 50-row page that around never returns.
     await page.evaluate(() => {
       const box = document.querySelector('#messages');
+      // A person scrolls with the wheel; the page fetches ahead of a reader, not
+      // of a position set by a script.
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -12, bubbles: true }));
       box.scrollTop = 0;
       box.dispatchEvent(new Event('scroll'));
     });
@@ -112,6 +115,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     await page.evaluate(() => {
       const box = document.querySelector('#messages');
       const target = box.querySelector('.msg[data-id="620"]');
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: 12, bubbles: true }));
       target.scrollIntoView({ block: 'center' });
       box.dispatchEvent(new Event('scroll'));
     });
@@ -147,6 +151,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     // the newest message is on screen the chat is read and the bar closes.
     await page.evaluate(() => {
       const box = document.querySelector('#messages');
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: 12, bubbles: true }));
       box.scrollTop = box.scrollHeight;
       box.dispatchEvent(new Event('scroll'));
     });
@@ -162,6 +167,7 @@ const { fixFixtureDates, atMidnight } = require('./unread-boundary');
     assert.equal(afterDown.newest, 640, `scrolling down loaded the newest messages, newest ${afterDown.newest}`);
     await page.evaluate(() => {
       const box = document.querySelector('#messages');
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: 12, bubbles: true }));
       box.scrollTop = box.scrollHeight;
       box.dispatchEvent(new Event('scroll'));
     });

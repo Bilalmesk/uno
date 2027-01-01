@@ -286,6 +286,7 @@ const AR = {
   'Could not load a sign-in code. Try again.': 'تعذّر تحميل رمز تسجيل الدخول. حاول مرة أخرى.',
   'Enter the code': 'أدخل الرمز', 'Telegram sent you a login code.': 'أرسل لك تيليجرام رمز الدخول.',
   'Code': 'الرمز', 'Sign in': 'تسجيل الدخول', 'Send the code again': 'أعد إرسال الرمز',
+  'Request another code in {time}': 'يمكنك طلب رمز آخر بعد {time}',
   'Call me with the code instead': 'اتصل بي لإعطائي الرمز',
   'Create your account': 'أنشئ حسابك', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
@@ -2706,7 +2707,61 @@ function maskLoginPassword() {
   $('#pw-toggle').setAttribute('aria-pressed', 'false');
 }
 
+let codeAttempt = null, codeTimer;
+function updateCodeDelivery() {
+  clearTimeout(codeTimer);
+  if (state.status?.state !== 'need_code') return;
+  const remaining = Math.max(0, Math.ceil(((state.status.resend_at || 0) - Date.now()) / 1000));
+  const wait = $('#code-wait');
+  wait.hidden = !remaining;
+  $('#resend-code').disabled = $('#call-code').disabled = !!codeAttempt || !!state.waitTimer || remaining > 0;
+  if (remaining) {
+    const clock = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
+    wait.textContent = t('Request another code in {time}').replace('{time}', clock);
+    codeTimer = setTimeout(updateCodeDelivery, 1000);
+  }
+}
+
+async function requestLoginCode(action) {
+  const form = $('#form-code');
+  if (codeAttempt || state.waitTimer || state.status?.state !== 'need_code' || form.hidden) return;
+  const signingIn = action === 'code';
+  if (!signingIn && (state.status.resend_at > Date.now() || (action === 'call' && !state.status.can_call))) return;
+  const attempt = codeAttempt = {};
+  $('#login-error').hidden = true;
+  form.code.disabled = true;
+  loginBusy(form, true);
+  updateCodeDelivery();
+  try {
+    const status = await api('/api/auth/' + action, {
+      method: 'POST', body: JSON.stringify(signingIn ? {code: form.code.value.trim()} : {}),
+    });
+    if (codeAttempt !== attempt) return;
+    form.code.value = '';
+    state.status = status;
+    renderLogin(status);
+    if (status.state === 'ready') enterApp();
+  } catch (err) {
+    if (codeAttempt === attempt) loginFail(err);
+  } finally {
+    if (codeAttempt === attempt) {
+      codeAttempt = null;
+      form.code.disabled = false;
+      loginBusy(form, !!state.waitTimer);
+      updateCodeDelivery();
+      form.code.focus();
+    }
+  }
+}
+
 function renderLogin(status) {
+  clearTimeout(codeTimer);
+  if (status.state !== 'need_code') {
+    codeAttempt = null;
+    $('#form-code input').value = '';
+    $('#form-code input').disabled = false;
+    loginBusy($('#form-code'), false);
+  }
   if (status.state !== 'need_password') {
     const returning = passwordAttempt?.back && status.state === 'need_phone';
     passwordAttempt = null;
@@ -2770,6 +2825,7 @@ function renderLogin(status) {
   if (pane === 'form-code') {
     $('#code-channel').textContent = codeChannelText(status);
     $('#call-code').hidden = !status.can_call;
+    updateCodeDelivery();
   }
   if (pane === 'form-password') {
     const hint = status.password_hint || '';
@@ -2823,6 +2879,7 @@ function startWait(seconds) {
     if (left <= 0) {
       clearInterval(state.waitTimer);
       state.waitTimer = null;
+      updateCodeDelivery();
       field.textContent = t('You can try again now.');
       $$('#login button.primary').forEach((b) => { b.disabled = false; });
       return;
@@ -2910,19 +2967,7 @@ function bindLogin() {
 
   $('#form-code').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const f = e.target;
-    $('#login-error').hidden = true;
-    loginBusy(f, true);
-    try {
-      const status = await api('/api/auth/code', {
-        method: 'POST',
-        body: JSON.stringify({ code: f.code.value.trim() }),
-      });
-      state.status = status;
-      renderLogin(status);
-      if (status.state === 'ready') enterApp();
-    } catch (err) { loginFail(err); }
-    finally { loginBusy(f, false); }
+    await requestLoginCode('code');
   });
 
   $('#alert-modal-ok').addEventListener('click', () => $('#alert-modal').close());
@@ -2938,23 +2983,8 @@ function bindLogin() {
 
   $('#list-retry').addEventListener('click', () => { loadChats(1); });
 
-  $('#resend-code').addEventListener('click', async () => {
-    $('#login-error').hidden = true;
-    try {
-      const status = await api('/api/auth/resend', { method: 'POST', body: '{}' });
-      state.status = status;
-      renderLogin(status);
-    } catch (err) { loginFail(err); }
-  });
-
-  $('#call-code').addEventListener('click', async () => {
-    $('#login-error').hidden = true;
-    try {
-      const status = await api('/api/auth/call', { method: 'POST', body: '{}' });
-      state.status = status;
-      renderLogin(status);
-    } catch (err) { loginFail(err); }
-  });
+  $('#resend-code').addEventListener('click', () => requestLoginCode('resend'));
+  $('#call-code').addEventListener('click', () => requestLoginCode('call'));
 
   $('#form-signup').addEventListener('submit', async (e) => {
     e.preventDefault();

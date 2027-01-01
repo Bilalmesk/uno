@@ -92,3 +92,10 @@ presets until lifting an exception is supported. Telegram can change roles
 or defaults between the final checks and the write. Acceptance does not
 verify enforcement or expiry. Both need controlled test accounts with an
 admin and a member in a test supergroup. No personal accounts used.
+
+## Login code delivery
+
+No controlled Telegram test number and credentials were available for live
+resend, voice delivery or expiration. Use anonymous HTTP fixtures for the
+browser and synthetic sent-code objects for the manager. The current
+challenge stays in memory. Restarting Uno requires a fresh sign-in.

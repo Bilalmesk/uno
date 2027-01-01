@@ -116,6 +116,16 @@ function serve() {
         allowed: ['ban_users', 'add_admins', 'invite_users'], revision: 'review-' + user,
       });
     }
+    if (p === '/api/member-restrictions' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', part => { raw += part; });
+      req.on('end', () => {
+        const data = JSON.parse(raw);
+        decisions.push(data);
+        json(res, { peer: data.peer, user: data.user, action: 'restrict', until: NOW + data.hours * 3600 });
+      });
+      return;
+    }
     if (p === '/api/member-bans') {
       if (req.method === 'POST') {
         let raw = '';
@@ -132,7 +142,8 @@ function serve() {
       const mode = url.searchParams.get('mode');
       if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
           state.mode === 'no-ban-rights') return json(res, {}, 403);
-      return json(res, { peer: CHANNEL.key, mode, members: [
+      return json(res, { peer: CHANNEL.key, mode, defaults: mode === 'restrict' ?
+        {allowed:{text:true,links:true,photos:true,videos:false,files:true,invite:true,reactions:true}} : undefined, members: [
         { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode,
           ...(mode === 'banned' ? { until: NOW + 720 * 3600 } : {}) },
       ] });
@@ -332,6 +343,27 @@ function serve() {
       check(`no authority leaves no selectable rows (${lang})`,
         !(await page.$('#ban-rows button')) && (await page.$eval('#ban-status', el => el.textContent)).includes(lang === 'ar' ? 'تعذّر التحقّق' : 'Could not verify'));
       state.mode = 'ok';
+      await page.select('#ban-mode','restrict');
+      await choose();
+      const opt = key => '#member-limit-options input[value="' + key + '"]';
+      check(`restrictions omit unavailable rights and permanent duration (${lang})`,
+        !(await page.$(opt('videos'))) && await page.$eval('#ban-hours option[value="0"]', o => o.hidden && o.disabled));
+      await page.click('#ban-confirm');
+      check(`empty restriction cannot become an unban (${lang})`, decisions.length === 2 &&
+        await page.$eval('#ban-choice', e => !e.hidden));
+      await page.click(opt('text'));
+      check(`blocking text blocks link previews (${lang})`, await page.$eval(opt('links'), e => e.checked && e.disabled));
+      await page.click('#ban-cancel');
+      await choose();
+      check(`restriction cancellation forgets choices (${lang})`, !(await page.$('#member-limit-options input:checked')));
+      await page.click(opt('photos'));
+      await page.select('#ban-hours','1');
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      check(`a temporary photo restriction never requests removal (${lang})`,
+        decisions.length === 3 && decisions[2].revision === 'test-restrict' && decisions[2].hours === 1 &&
+        JSON.stringify(decisions[2].deny) === '["photos"]' && !('action' in decisions[2]) &&
+        (await page.$eval('#ban-status', e => e.textContent)).includes(lang === 'ar' ? 'القيود' : 'restrictions'));
       await page.click('#ban-close');
       await page.waitForSelector('#members-list summary', { visible: true });
       await page.focus('#members-list summary');

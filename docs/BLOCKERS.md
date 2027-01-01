@@ -83,3 +83,12 @@
   and reset warnings with synthetic fixtures first. No account was created,
   reset or recovered. Live checks need isolated test credentials and a
   controlled recovery destination. Never substitute a personal session.
+
+## Temporary member restrictions
+
+Only eligible ordinary members in the first 200 recent results can receive
+new limits. Exclude paid memberships and existing exceptions. Offer finite
+presets until lifting an exception is supported. Telegram can change roles
+or defaults between the final checks and the write. Acceptance does not
+verify enforcement or expiry. Both need controlled test accounts with an
+admin and a member in a test supergroup. No personal accounts used.

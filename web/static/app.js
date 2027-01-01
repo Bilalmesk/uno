@@ -16228,7 +16228,10 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
         ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)
         : state.historyBefore > 0));
     paintOlderHistoryControl();
-    if (previewLength && !resume && state.memFrom > 0 && state.messages.length <= MESSAGE_PAGE &&
+    // A complete response can exceed the requested page size, for example
+    // when it includes the remainder of a media group. Restore every row
+    // that fits the DOM window even on an identical refresh.
+    if (previewLength && !resume && state.memFrom > 0 && state.messages.length <= MESSAGE_DOM_CAP &&
         state.memTo === state.messages.length && !selectionLiveInMessages()) {
       prependWindow(0, state.memFrom);
     }

@@ -243,6 +243,19 @@ following cases. This was not a full run of every UI script.
   static icon first (6.887 s), then the same assertions passed in English and
   Arabic. Cold silent-send is **unverified**. The committed test is unchanged.
 
+### Additional regressions caught by the interface suite
+
+* A direct pending send into an empty conversation bypassed incremental append.
+  The first message now uses the same append path as subsequent messages.
+* A page-state-only unread test exposed an unnecessary DOM lookup during live
+  history application. Only a cached-tail paint reads the viewport size.
+* A keyboard test timed out after Back because the response for a missing
+  resume anchor started a second visit. The fallback now checks both the
+  visit and pane visibility before requesting latest.
+* A fixture returned 52 animations on a 50-row request. The cached tail was
+  drawn but the rest of an identical page stayed unmounted. The refresh
+  now fills responses up to the 250-row display cap.
+
 ### Remaining conversation work
 
 1. Prove first-open and frame targets in a native release build with actual

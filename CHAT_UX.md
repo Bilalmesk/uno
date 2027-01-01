@@ -1,10 +1,10 @@
 # Conversation review
 
 Baseline [102c264](https://github.com/Bilalmesk/uno/tree/102c264). I treated
-the eleven entries in [Uno's inventory](docs/CLIENT-AUDIT.md) as the reference set.
+the eleven entries in [Uno's inventory](https://github.com/Bilalmesk/uno/blob/102c264/docs/CLIENT-AUDIT.md) as the reference set.
 It includes Desktop and AyuGram. I checked the Git blob IDs of 46 pinned source
-files and inspected the relevant paths. This is a source comparison, not a
-runtime comparison or a complete audit of every file.
+files and inspected the relevant paths. Runtime comparisons and paths outside
+this review remain unverified.
 
 ## Reference implementations
 
@@ -25,27 +25,27 @@ specific to each fork, under `Telegram/SourceFiles/`.
 
 | Client and revision | H | M | P | C |
 | --- | --- | --- | --- | --- |
-| Telegram Desktop 2955f0e9e3 | 5330/5401/5493/5713 | 6843 | 325/441/647 | 39/113 |
-| AyuGram faba7eebce | 5501/5572/5664/5884 | 6950 | 330/446/652 | 39/113 |
-| TDesktop-x64 a7dab9ad88 | 5265/5336/5428/5648 | 6765 | 326/443/650 | 39/113 |
-| Materialgram bb524b361d | 4990/5061/5153/5370 | 6612 | 329/443/646 | 38/112 |
-| Kotatogram 4561e1a33b | 4919/4990/5082/5299 | 6614 | 233/383/586 | 38/112 |
-| SereinGram 49acf83edf | 5160/5231/5323/5543 | 6707 | 330/444/647 | 39/113 |
-| exteragram 96f90f3586 | 5304/5375/5467/5687 | 6746 | 325/439/645 | 39/113 |
-| exDesktop e5f576cd1c | 5624/5695/5787/6007 | 7074 | 329/449/661 | 39/113 |
+| Telegram Desktop [2955f0e9e3](https://github.com/telegramdesktop/tdesktop/blob/2955f0e9e3a079d3a89d0793d8c99cfd9746e921/Telegram/SourceFiles/history/history_widget.cpp) | 5330/5401/5493/5713 | 6843 | 325/441/647 | 39/113 |
+| AyuGram [faba7eebce](https://github.com/AyuGram/AyuGramDesktop/blob/faba7eebce033a27b06187059898a612373ceb6d/Telegram/SourceFiles/history/history_widget.cpp) | 5501/5572/5664/5884 | 6950 | 330/446/652 | 39/113 |
+| TDesktop-x64 [a7dab9ad88](https://github.com/TDesktop-x64/tdesktop/blob/a7dab9ad88712f4a649b8b87d2273b0d18ff8a5a/Telegram/SourceFiles/history/history_widget.cpp) | 5265/5336/5428/5648 | 6765 | 326/443/650 | 39/113 |
+| Materialgram [bb524b361d](https://github.com/materialgram/materialgram/blob/bb524b361d206c9cb2e8b25c4770e003775363e4/Telegram/SourceFiles/history/history_widget.cpp) | 4990/5061/5153/5370 | 6612 | 329/443/646 | 38/112 |
+| Kotatogram [4561e1a33b](https://github.com/kotatogram/kotatogram-desktop/blob/4561e1a33bb55feb692282d8ae5ba1bf6f7a72f3/Telegram/SourceFiles/history/history_widget.cpp) | 4919/4990/5082/5299 | 6614 | 233/383/586 | 38/112 |
+| SereinGram [49acf83edf](https://github.com/eltavine/SereinGram/blob/49acf83edf06dba44c5d5cfe69813e9dbea957e3/Telegram/SourceFiles/history/history_widget.cpp) | 5160/5231/5323/5543 | 6707 | 330/444/647 | 39/113 |
+| exteragram [96f90f3586](https://github.com/CoCisochki/exteragram-desktop/blob/96f90f3586540c878d387e80b69810d2c9880628/Telegram/SourceFiles/history/history_widget.cpp) | 5304/5375/5467/5687 | 6746 | 325/439/645 | 39/113 |
+| exDesktop [e5f576cd1c](https://github.com/metawka/exDesktop/blob/e5f576cd1c4a2bf0b9468828fb765582506b1b0c/Telegram/SourceFiles/history/history_widget.cpp) | 5624/5695/5787/6007 | 7074 | 329/449/661 | 39/113 |
 
-* Web A (Ajaxy 5ccf8da819) varies API offsets by direction and overlaps an
+* Web A (Ajaxy [5ccf8da819](https://github.com/Ajaxy/telegram-tt/blob/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/global/actions/api/messages.ts#L2474)) varies API offsets by direction and overlaps an
   edge in `src/global/actions/api/messages.ts:2474–2522`.
   `src/components/middle/MessageList.tsx:962,1320` corrects scroll by an
   anchor's pixel delta. `src/components/middle/message/Photo.tsx:85–108`
   combines measured dimensions, load progress, blur and a full-image transition.
   `src/util/mediaLoader.ts:18–65` uses prepared media in memory and Cache API types.
-* Web K (morethanwords 1ae8c3d000) checks access and slices history storage
+* Web K (morethanwords [1ae8c3d000](https://github.com/morethanwords/tweb/blob/1ae8c3d000d58329e23e92a64edfe5a7ca48c83e/src/lib/appManagers/appMessagesManager.ts#L14202)) checks access and slices history storage
   in `src/lib/appManagers/appMessagesManager.ts:14202ff`.
   `src/components/chat/bubbles.ts:1801,3149,5183` trims after quiet time,
   creates a ScrollSaver and loads by edge. `src/components/wrappers/photo.ts:83–111,251–337`
   sizes the attachment, consults a thumbnail cache, blurs and queues lazy work.
-* Unigram (89e59151c2) requests directional slices and falls back from local
+* Unigram ([89e59151c2](https://github.com/UnigramDev/Unigram/blob/89e59151c249b160d495b2c07eabbf183c20960d/Telegram/ViewModels/DialogViewModel.cs#L901)) requests directional slices and falls back from local
   to remote on empty or misplaced results in `Telegram/ViewModels/DialogViewModel.cs:901–1003,1734–1750`.
   `Telegram/Controls/Chats/ChatHistoryView.cs:185,550–575` keeps items in view
   and accounts for deferred realization. Under `Telegram/Controls/Messages/`,
@@ -89,3 +89,164 @@ Line references below are for the baseline in `web/static/app.js` unless noted.
   during replacement, mixed Arabic captions, failed sends and reconnection.
   Message text and timestamp matching for local echoes (15897) can be ambiguous.
 
+## Implementation decisions
+
+* Uno still owns history in SQLite. For an ordinary open, `openPeer` in
+  `web/static/app.js` starts the local and live reads together. The first paint
+  mounts the tail of the local page based on viewport height. The rest is available
+  immediately to upward scrolling. The next frame shows a loading shape if
+  neither read has answered. An empty failed refresh keeps a usable preview.
+* A saved position is a message ID and pixel offset. The 128-entry session map
+  is keyed by account, scope and peer. First unread, explicit links and Back to
+  latest take precedence. Topic and access-checked views keep separate rules.
+  A missing anchor falls back to latest. Restart persistence is unverified.
+* `loadOlder`, `loadNewer`, `pageRows` and `contiguousLength` keep a page cursor
+  independent of live arrivals. Page merges order and deduplicate rows and
+  reconcile in-flight changes. The 256-entry change log discards an overflowing
+  request. A real scroll can trigger prefetch up to one viewport ahead, capped
+  at 1,200 px. Prepending and appending restore visible anchors. Reconnect still
+  uses the existing scoped journal. The after-page route in
+  `internal/server/server.go` refreshes its cached result after a failed fetch.
+* `sendMessage` and `settleTextSend` use distinct pending IDs, keep live edits
+  and reconcile server IDs even when two identical sends resolve in reverse.
+  Sending from a partial history starts a latest visit. Existing send, receipt,
+  retry and wait controls remain. ID-less responses still rely on heuristics.
+* `internal/tg/data.go` expands stripped JPEG scans on ingestion and decodes
+  sticker paths. The UI accepts a restricted SVG path and validates preview
+  bytes. Old stored previews may need a refresh. Photos, posters and stickers
+  use metadata where present. Full originals remain subject to user download
+  preferences. Inline quality is limited by the available image.
+* `hydrateImages` and the media queue prioritize visible work. Asynchronous
+  decode hints and a fade keep the placeholder through load. The retained image
+  cache targets 48 entries and 48 MiB of estimated decoded images. This excludes
+  mounted images and other browser allocations. `internal/mediacache/trim.go`
+  removes the oldest eligible generated files first. The per-profile 1 GiB
+  budget is soft. Trimming runs asynchronously on a new download and after
+  roughly 16 MiB of writes, with a five-minute grace period and a reader lock.
+* Inspection of the Arabic fixture showed a run of 30 combining marks crossing
+  into the preceding voice message. The CSS now clips extreme runs locally.
+  Normal shaping, the original text and UTF-16 entity offsets are preserved.
+* Upload tests use Seek to check the exact closed-file error across platforms.
+  On Windows Stat returned a raw invalid-handle error. The waiting-stage test
+  now also releases and checks the retained first file after ownership checks.
+
+## Measurements
+
+Windows x64, i3-6100U, headless Chrome, GPU disabled, 1,200 × 800. The paired
+run used the same `test/ui/conversation-bench.cjs` on the baseline and the
+updated web code at f4ea8b6. It creates 100,008 synthetic mixed records in
+JavaScript. A mock fetch serves 50 at a time, with 350 ms live latency and
+45 ms page latency. Each chat open starts after an animation frame and ends
+one frame after detecting message markup. Five opens reuse the same page.
+This measures a browser paint proxy. Real desktop presentation through IPC
+and SQLite is unverified. Some fixture types use fallback rendering, including
+the synthetic `webpage` label. Real media transfers are outside this benchmark.
+
+| Paired observation | Before 102c264 | After |
+| --- | ---: | ---: |
+| Opens in order, rounded ms | 192, 212, 34, 28, 33 | 135, 31, 18, 17, 23 |
+| Median open, ms | 33.9 | 22.6 |
+| Opens under 100 ms | 3 of 5 | 4 of 5 |
+| Frame interval median / p95 / max, ms | 16.7 / 16.8 / 33.4 | 16.7 / 16.8 / 33.4 |
+| Intervals under 16 ms | 0 of 240 | 0 of 240 |
+| JavaScript heap after scroll, MiB | 16.35 | 16.13 |
+| Loaded / unique / mounted | 300 / 300 / 250 | 300 / 300 / 250 |
+
+**Both latency targets remain open.** A 60 Hz animation-frame interval already
+takes about 16.7 ms. This measures delivery cadence, including missed frames.
+It cannot isolate CPU frame work. The heap includes fixture data and excludes
+native and GPU memory. The scroll exercise crosses several pages, not all 100,008
+messages. The peak was unchanged in this pair. Results varied under load.
+
+| Earlier runs, same harness | First / median open, ms | p95 / max interval, ms | Heap MiB |
+| --- | ---: | ---: | ---: |
+| Original baseline | 178 / 38.5 | 16.7 / 33.4 | 16.25 |
+| Before reducing initial DOM work | 121 / 50.4 | 16.7 / 16.8 | 16.40 |
+| Smaller initial window during Go tests | 249 / 32.2 | 16.8 / 66.6 | 16.22 |
+| Repeat baseline | 179 / 49.9 | 16.8 / 16.8 | 16.30 |
+| Before media-aware row estimates | 120 / 28.2 | 16.8 / 33.3 | 16.30 |
+| Row estimates during other tests | 106 / 27.3 | 16.8 / 83.4 | 15.92 |
+
+The separate `test/conversation_bench_test.go` benchmark persists 100,008
+rows to a temporary SQLite database. Over 100 reads each, the mean latest,
+around, older and newer reads were **0.623, 1.524, 0.864 and 1.312 ms**.
+Each read checks peer and ascending IDs. The database is already open.
+These post-change numbers should not be added to the browser observations.
+The store implementation did not change.
+
+### Reproduction
+
+Use the project's UI test dependencies, set CHROME_PATH to a local Chrome
+binary, then start the app fixture in one terminal and run the benchmarks
+from the repository root in a second terminal.
+
+```sh
+python test/ui/stub.py 8901 app
+```
+
+```sh
+node test/ui/conversation-bench.cjs http://127.0.0.1:8901/
+node test/ui/conversation-window.js http://127.0.0.1:8901/
+go test ./test -run '^$' -bench '^BenchmarkConversationCache$' -benchtime=100x
+```
+
+For screenshots run `test/ui/conversation-preview.js` against a separate
+`app-placeholder` fixture with UNO_SHOTS pointing at an existing directory.
+The test holds both history and media independently. Inspection covered the
+loading skeleton, embedded blur beside the no-preview fallback and decoded
+images. The two photo boxes and both parent rows moved **0 CSS px** across
+decode. This is a geometry assertion for these examples only.
+
+## Verification and open issues
+
+The Windows Go build passed. The first full suite exposed Windows handle
+cleanup failures, including an early send-ID fixture that left SQLite open.
+The corrected fixtures passed their targeted tests. The unrelated 20,000-row
+Vault scan also exceeded its 120 s budget on the hard drive on repeated runs.
+The same test measured 14.22 s of scan work on the SSD after setting GOTMPDIR.
+Changing the Windows TEMP and TMP variables alone left the Go fixtures on the
+hard drive. The hard-drive performance failure remains open.
+
+Browser evidence is from synthetic loopback
+fixtures. I ran targeted scripts across the implementation, including the
+following cases. This was not a full run of every UI script.
+
+* Cached open, stale responses, empty states, short pages, deleted rows, live
+  inserts, jumps in both directions, return to latest and interrupted requests.
+  The conversation-window fixture measured 0 px drift on resume and on forward
+  paging. A simulated FLOOD_WAIT kept all 50 cached rows without a read receipt.
+  Reconnect, replay and offline-state fixtures passed.
+* A reply test found a stale unread cursor suppressing the target of a later
+  jump. Scoping it to the active view fixed the test. The selection test
+  exposed a transient 40 px scroll oscillation when loading an older page.
+  The loader now floats outside the rows. Geometry, message selection,
+  menu, selection repaint, bubble shape, replies, quote jump, forward, draft
+  navigation, draft/send order, send scope, wait and reaction checks passed.
+* Photo fallback, media geometry, drawing, scroll gate, animation ownership,
+  round video, emoji entities, attachment progress, download progress, RTL and
+  entity offsets passed. The link-preview failure fallback missed once, then
+  all 33 checks passed on rerun. The intermittency remains unexplained.
+* Several browser startups timed out and passed on retry. Cold silent-send
+  navigation exceeded its 6 s deadline repeatedly. A diagnostic copy loaded a
+  static icon first (6.887 s), then the same assertions passed in English and
+  Arabic. Cold silent-send is **unverified**. The committed test is unchanged.
+
+### Remaining conversation work
+
+1. Prove first-open and frame targets in a native release build with actual
+   IPC, disk reads and presentation timing. Profile first layout, long tasks,
+   memory after a full traversal and media decoding on supported devices.
+   Browser asynchronous decoding does not establish thread placement.
+2. Extend session anchors to restart and topic history. Preserve verification
+   before displaying protected, linked or unread channel windows. Bound the
+   backing array as well as mounted rows. Verify sparse cache continuity,
+   reconnect after long gaps, expired rows, missing anchors and repeated
+   rate limits on a real Telegram session. Offline, delay and interruption
+   tests used simulated responses only.
+3. Verify zero shift for every media type, including incomplete metadata,
+   animated stickers, mixed albums, custom emoji, link previews and failed
+   loads. Check real client rendering quality, original-file transitions,
+   transfer progress, cancellation and retry across every transport.
+4. Compare the reference apps side by side on supported desktop hardware.
+   Exact parity for grouping, dividers, navigation, statuses, reactions,
+   menus and complex bidirectional text remains **unverified**.

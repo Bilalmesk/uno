@@ -74,6 +74,71 @@ const puppeteer = require('puppeteer-core');
 
     assert.equal(after.clears, 0, 'the retired press clears no range that is not its own');
     assert.equal(after.inert, true, 'the bubble goes back to inert with the mode, which is what collapses the selection');
+    // A move that changes nothing produces no selection change at all, so the
+    // press's arm must not survive it and wait for someone else's selection to
+    // spend it. The unrelated selection made afterwards is not this press's and
+    // cancelling the press must leave it alone.
+    // A same-URL goto is a same-document navigation and leaves the page's state
+    // where it was, so the first case's selection mode would still be on.
+    await page.goto('about:blank');
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
+    await page.waitForSelector(row + ' .body', { visible: true });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+    await (await page.$(row + ' .body')).click({ button: 'right' });
+    await page.waitForSelector('#message-menu [data-message-menu-action="select"]', { visible: true });
+    await page.click('#message-menu [data-message-menu-action="select"]');
+    await page.waitForFunction(() => state.selectMode === true);
+    await page.evaluate(() => {
+      window.__clears = 0;
+      // The harness's own call that replaces the selection must not count as the
+      // app clearing one: only the app's calls are what this case measures.
+      window.__scriptSelecting = false;
+      const selection = window.getSelection();
+      const real = selection.removeAllRanges.bind(selection);
+      selection.removeAllRanges = () => {
+        if (!window.__scriptSelecting) window.__clears += 1;
+        real();
+      };
+      window.__pressId = null;
+      window.addEventListener('pointerdown', (e) => { if (window.__pressId === null) window.__pressId = e.pointerId; }, true);
+    });
+    const box2 = await (await page.$(row + ' .body')).boundingBox();
+    const y2 = box2.y + box2.height / 2;
+    await page.mouse.move(box2.x + 6, y2);
+    await page.mouse.down();
+    // A drag, so the press owns a range; then a move to the same point, which
+    // the browser answers with no selection change at all (measured: a move to
+    // the same coordinates after a drag emits nothing). That is the move whose
+    // arm must not survive to be spent by the selection made below.
+    await page.mouse.move(box2.x + 70, y2, { steps: 1 });
+    await new Promise((r) => setTimeout(r, 120));
+    await page.mouse.move(box2.x + 70, y2);
+    await new Promise((r) => setTimeout(r, 120));
+    const unrelated2 = await page.evaluate(() => {
+      const body = document.querySelector('.msg[data-id="405"] .body');
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      const last = nodes[nodes.length - 1];
+      const range = document.createRange();
+      range.setStart(last, Math.max(0, last.length - 5));
+      range.setEnd(last, last.length);
+      const selection = window.getSelection();
+      window.__scriptSelecting = true;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      window.__scriptSelecting = false;
+      return selection.toString();
+    });
+    const afterNoChange = await page.evaluate(async () => {
+      window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.__pressId, isPrimary: true, bubbles: true }));
+      await new Promise((r) => requestAnimationFrame(r));
+      return { clears: window.__clears, text: window.getSelection()?.toString() || '' };
+    });
+    await page.mouse.up();
+    assert.ok(unrelated2.length > 0, 'the unrelated selection was made');
+    assert.equal(afterNoChange.clears, 0,
+      'a press whose move changed nothing clears no range at all: ' + JSON.stringify(afterNoChange));
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection owned range: a retired press clears only the range it painted.');
   } finally {

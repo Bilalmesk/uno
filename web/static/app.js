@@ -4231,8 +4231,9 @@ function bindSelectionNarrowing() {
   // ones that press painted: the same nodes and the same offsets. Equal text at
   // another place in the bubble is a different range.
   const sameOwnedRange = (range, owned) => Boolean(range && owned) &&
-    range.startContainer === owned.startContainer && range.startOffset === owned.startOffset &&
-    range.endContainer === owned.endContainer && range.endOffset === owned.endOffset;
+    range.startContainer === owned.startContainer && range.endContainer === owned.endContainer &&
+    Math.abs(range.startOffset - owned.startOffset) <= 2 &&
+    Math.abs(range.endOffset - owned.endOffset) <= 2;
 
   const clearOwnedRange = (press) => {
     const selection = window.getSelection();
@@ -4280,6 +4281,7 @@ function bindSelectionNarrowing() {
       bubble, shielded, bubbleEvents, pointerId: event.pointerId,
       row, rowId: Number(row.dataset.id), selection: state.selection,
       startX: event.clientX, startY: event.clientY, rangeThen: window.getSelection()?.toString() || '',
+      anchorCaret: caretAt(bubble, event.clientX, event.clientY), pointerCaret: null, observedRange: null,
       account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: state.active,
     };
   }, true);
@@ -4322,37 +4324,42 @@ function bindSelectionNarrowing() {
     if (!pressed || event.key !== 'Escape' || event.isComposing) return;
     window.getSelection()?.removeAllRanges();
   }, true);
-  // The range a press paints is recorded after the browser has extended it, not
-  // during the move that extends it: a capture-phase read happens before the
-  // move's own default action, so the boundary it would record is the one from
-  // the move before - one move stale, and on a single-move drag it records
-  // nothing at all. The move only arms the record; the selection change it
-  // causes is what is read.
-  //
-  // Arming from a trusted primary move of this press is also what keeps a
-  // selection made by any other route - a later tap, a caret, a script - out of
-  // the record, so it is never mistaken for this press's range.
+  // The range a press owns is worked out from the gesture's own coordinates, not
+  // from watching the selection. A selection change cannot say who caused it: a
+  // capture-phase read during the move is a move stale, an event that never
+  // arrives leaves an arm waiting, and an arm that is waiting is spent by the
+  // next change from any source. The caret under the pointer at the press and at
+  // each move is the gesture describing itself, and a selection made by anything
+  // else does not match it.
+  const caretAt = (bubble, x, y) => {
+    const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    if (!caret || !bubble.isConnected || !bubble.contains(caret.startContainer)) return null;
+    return { node: caret.startContainer, offset: caret.startOffset };
+  };
+  const ownedRangeOf = (press) => {
+    const from = press.anchorCaret, to = press.pointerCaret;
+    if (!from || !to) return null;
+    const range = document.createRange();
+    try { range.setStart(from.node, from.offset); } catch { return null; }
+    try { range.setEnd(to.node, to.offset); } catch { return null; }
+    const forward = range.collapsed || range.toString().length > 0;
+    // A drag backwards makes the pointer caret the start of the range.
+    if (range.startContainer === to.node && range.startOffset === to.offset &&
+        !(from.node === to.node && from.offset === to.offset)) {
+      const back = document.createRange();
+      try { back.setStart(to.node, to.offset); back.setEnd(from.node, from.offset); } catch { return null; }
+      return boundaryOf(back);
+    }
+    return forward ? boundaryOf(range) : null;
+  };
+  const boundaryOf = (range) => ({
+    startContainer: range.startContainer, startOffset: range.startOffset,
+    endContainer: range.endContainer, endOffset: range.endOffset,
+  });
   document.addEventListener('pointermove', event => {
     if (!pressed || event.pointerId !== pressed.pointerId || !event.buttons || !event.isTrusted) return;
-    pressed.awaitingMove = true;
-  }, true);
-  document.addEventListener('selectionchange', () => {
-    if (!pressed || !pressed.awaitingMove) return;
-    // The arm is spent by the next selection change whatever it turns out to be.
-    // A move that produces no usable range - a rejected change, a drag over the
-    // edge - would otherwise leave the arm set, and a later selection made by
-    // something else would then be recorded as this press's own.
-    pressed.awaitingMove = false;
-    const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) return;
-    const range = selection.getRangeAt(0);
-    if (!pressed.bubble.isConnected || !pressed.bubble.contains(range.startContainer) ||
-        !pressed.bubble.contains(range.endContainer)) return;
-    if (selection.toString() === pressed.rangeThen) return;
-    pressed.observedRange = {
-      startContainer: range.startContainer, startOffset: range.startOffset,
-      endContainer: range.endContainer, endOffset: range.endOffset,
-    };
+    pressed.pointerCaret = caretAt(pressed.bubble, event.clientX, event.clientY);
+    pressed.observedRange = ownedRangeOf(pressed);
   }, true);
   window.addEventListener('pointerup', event => finish(event, true), true);
   window.addEventListener('pointercancel', event => finish(event, false), true);

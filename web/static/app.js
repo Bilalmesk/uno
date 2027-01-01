@@ -7035,7 +7035,8 @@ function bindMemberBans() {
   box.addEventListener('close', () => { if (!box.open) closeMemberBans(); });
   $('#ban-close').addEventListener('click', closeMemberBans);
   $('#manage-bans').addEventListener('click', () => {
-    if (!membersCurrent(membersView) || !membersView.target.peer.startsWith('channel:') || box.open) return;
+    if (!membersCurrent(membersView) || !membersView.target.peer.startsWith('channel:') ||
+        !membersView.viewerKnown || box.open) return;
     $('#ban-mode').value = 'banned';
     $('#ban-peer').textContent = membersView.target.title;
     box.showModal();
@@ -7278,6 +7279,7 @@ function closeMembers() {
   const view = membersView;
   membersView = null;
   if (view?.request) view.request.abort();
+  paintMemberControls(null);
   $('#members-list').replaceChildren();
   $('#members-list').hidden = true;
   $('#members-status').textContent = '';
@@ -7566,6 +7568,33 @@ async function loadAdminEvents(view, request, before, list, status) {
   if (before && rows.length) list.focus();
 }
 
+// The controls that need a right are drawn from the viewer's own answer - what
+// this account may do here, read from its participant row - and never from
+// whether the roster page happened to name it. Two different rights: a ban
+// needs ban_users, the admin log has its own owner-or-administrator rule.
+//
+// An unknown viewer is not a permissive one. A read that has not answered, a
+// read that failed, and a panel that has closed all withdraw these, because the
+// previous answer's rights are not this answer's - and an empty page is not the
+// same thing as an unverified viewer: a valid empty roster can still come with
+// a viewer who may ban.
+function paintMemberControls(viewer) {
+  const known = Boolean(viewer) && typeof viewer === 'object';
+  const rights = Array.isArray(viewer?.rights) ? viewer.rights : [];
+  const owner = known && viewer.owner === true;
+  const admin = known && viewer.admin === true;
+  const channel = Boolean(membersView && membersView.target.peer.startsWith('channel:'));
+  const bans = $('#manage-bans');
+  bans.hidden = !(channel && (owner || rights.includes('ban_users')));
+  bans.disabled = bans.hidden;
+  $('#admin-log-controls').hidden = !(channel && (owner || admin));
+  for (const id of ['#admin-log-toggle', '#admin-log-filter', '#admin-log-older']) {
+    const el = $(id);
+    if (el) el.disabled = $('#admin-log-controls').hidden;
+  }
+  if (membersView) membersView.viewerKnown = known;
+}
+
 async function refreshMembers(view, before = '') {
   if (!membersCurrent(view) || view.request) return;
   const status = $('#members-status');
@@ -7579,6 +7608,9 @@ async function refreshMembers(view, before = '') {
   $('#admin-log-older').hidden = true;
   list.setAttribute('aria-labelledby', view.log ? 'admin-log-toggle' : 'members-title');
   setWaiting(status, view.log ? t('Loading admin log…') : t('Loading members…'));
+  // Withdraw before asking: while this read is out, the last answer's rights
+  // are stale, and a control that is still drawn is a claim nobody has made.
+  if (!view.log) paintMemberControls(null);
   const request = view.request = new AbortController();
   try {
     if (view.log) {
@@ -7596,10 +7628,6 @@ async function refreshMembers(view, before = '') {
           (member.editable !== undefined && typeof member.editable !== 'boolean') ||
           (member.edit_blocked !== undefined && !['rights', 'managed', 'ineligible'].includes(member.edit_blocked))) throw new Error();
     }
-    if (!data.members.length) {
-      status.textContent = t('Nobody is listed here.');
-      return;
-    }
     // What this account may do here comes from its own participant row, not
     // from whether it happens to be on this page of the roster: the owner of a
     // large channel can be outside the first 200 recent members, and a page
@@ -7607,11 +7635,13 @@ async function refreshMembers(view, before = '') {
     const viewer = data.viewer && typeof data.viewer === 'object' ? data.viewer : null;
     if (viewer && ((viewer.rights !== undefined && !Array.isArray(viewer.rights)) ||
         (viewer.ceiling !== undefined && !Array.isArray(viewer.ceiling)))) throw new Error();
-    const viewerRights = Array.isArray(viewer?.rights) ? viewer.rights : [];
-    // An entry whose only possible outcome is a refusal is worse than an entry
-    // that is not there, so neither is drawn without the right to use it.
-    $('#manage-bans').hidden = !(viewer && (viewer.owner === true || viewerRights.includes('ban_users')));
-    $('#admin-log-controls').hidden = !(viewer && (viewer.owner === true || viewer.admin === true));
+    // Painted before the empty return: a page with no rows in it still carries
+    // the viewer's answer, and that answer is the one that decides the controls.
+    paintMemberControls(viewer);
+    if (!data.members.length) {
+      status.textContent = t('Nobody is listed here.');
+      return;
+    }
     const rows = data.members.map((member) => {
       const row = document.createElement('li');
       row.className = 'member-row';
@@ -7671,6 +7701,9 @@ async function refreshMembers(view, before = '') {
       : t('{total} members').replace('{total}', String(data.total));
   } catch (err) {
     if (!membersCurrent(view)) return;
+    // A failed read proves nothing about a right: whatever the last answer
+    // allowed is withdrawn rather than left standing over a list nobody has.
+    if (!view.log) paintMemberControls(null);
     status.textContent = view.log ? t('Could not load the admin log. Check your admin access.') : t('Could not load the member list.');
   } finally {
     if (membersCurrent(view)) {

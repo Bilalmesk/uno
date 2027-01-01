@@ -86,11 +86,19 @@ function serve() {
     }
     if (p === '/api/members') {
       const peer = url.searchParams.get('peer');
+      state.membersReads = (state.membersReads || 0) + 1;
       if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
+      // An empty page is a fact about the page. The viewer's answer rides with
+      // it and is the only thing that decides the controls: verified, unknown,
+      // or a viewer who may ban but not read the log.
+      if (state.mode === 'empty-verified') return json(res, { peer: ROSTER.peer, total: 0, members: [], viewer: VIEWER });
+      if (state.mode === 'empty-unknown') return json(res, { peer: ROSTER.peer, total: 0, members: [], viewer: null });
+      if (state.mode === 'ban-only') return json(res, { ...ROSTER, viewer: { owner: false, admin: false, rights: ['ban_users'], ceiling: ['ban_users'] } });
+      if (state.mode === 'log-only') return json(res, { ...ROSTER, viewer: { owner: false, admin: true, rights: [], ceiling: [] } });
       if (peer !== ROSTER.peer) return json(res, { error: 'The member list is unavailable.' }, 404);
       const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : (PAYLOADS[state.mode] || ROSTER);
       // 'slow' holds the answer so a case can change the chat while it is out.
-      if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
+      if (state.mode === 'slow') { state.held = (fail) => (fail ? json(res, { error: 'The member list is unavailable.' }, 404) : json(res, payload)); return; }
       return json(res, payload);
     }
     if (p === '/api/admin-rights') {
@@ -591,6 +599,107 @@ function serve() {
         JSON.stringify(blocked));
       state.mode = 'ok';
       await page.click('#members-close');
+      await sleep(150);
+
+      // The controls that need a right come from the viewer's own answer, and
+      // an answer nobody has - in flight, failed, or closed - offers nothing.
+      // Six cases on one modal, in order, with the reads counted so a case can
+      // prove the request was admitted rather than assume it.
+      // The DOM is read in the page; the counters live here, in the fixture.
+      const controls = async () => {
+        const dom = await page.evaluate(() => ({
+          bans: { hidden: document.querySelector('#manage-bans').hidden, disabled: document.querySelector('#manage-bans').disabled },
+          log: { hidden: document.querySelector('#admin-log-controls').hidden },
+          banOpen: document.querySelector('#member-bans').open,
+        }));
+        return { ...dom, reads: state.membersReads || 0, decisions: decisions.length };
+      };
+      const reopen = async (mode) => {
+        state.mode = mode;
+        await page.keyboard.press('Escape').catch(() => {});
+        await page.evaluate(() => {
+          for (const sel of ['#member-bans', '#members', '#admin-edit']) { const d = document.querySelector(sel); if (d && d.open) d.close(); }
+        });
+        await sleep(200);
+        await page.evaluate(() => openPeer('channel:3'));
+        await sleep(400);
+        await openMenu();
+        await page.click('#chat-header-menu [data-chat-header-action="members"]');
+        await sleep(500);
+      };
+
+      // 1. Positive control: a viewer who owns the chat gets both controls.
+      state.membersReads = 0;
+      await reopen('ok');
+      const granted = await controls();
+      check(`a verified viewer who owns the chat gets both controls (${lang})`,
+        granted.bans.hidden === false && granted.bans.disabled === false && granted.log.hidden === false && granted.reads >= 1,
+        JSON.stringify(granted));
+
+      // 2. Held refresh: the request is admitted and counted, and while it is
+      //    out nothing that needs a right is offered.
+      state.mode = 'slow';
+      state.held = null;
+      const readsBefore = (await controls()).reads;
+      await page.click('#members-refresh');
+      for (let i = 0; i < 25 && !state.held; i++) await sleep(100);
+      const held = await controls();
+      check(`a refresh in flight withdraws both controls, and the read was admitted (${lang})`,
+        Boolean(state.held) && held.reads === readsBefore + 1 && held.bans.hidden === true && held.log.hidden === true,
+        JSON.stringify({ heldRequest: Boolean(state.held), readsBefore, ...held }));
+
+      // 3. That same held refresh resolves to an error.
+      if (state.held) state.held(true);
+      await page.waitForFunction(() => document.querySelector('#members-status').textContent.trim().length > 0, { timeout: 5000 }).catch(() => {});
+      const failed = await controls();
+      await page.evaluate(() => document.querySelector('#manage-bans').click());
+      await sleep(250);
+      const failedAfter = await controls();
+      check(`a refresh that fails leaves nothing that needs a right, and the handler does not run (${lang})`,
+        failed.bans.hidden === true && failed.log.hidden === true && failedAfter.banOpen === false &&
+        failedAfter.decisions === failed.decisions,
+        JSON.stringify({ ...failed, after: { banOpen: failedAfter.banOpen, decisions: failedAfter.decisions } }));
+
+      // 4. An empty page with a verified viewer keeps them: the page is empty,
+      //    the person is not unknown.
+      await reopen('empty-verified');
+      const emptyVerified = await controls();
+      check(`an empty roster with a verified viewer keeps both controls (${lang})`,
+        emptyVerified.bans.hidden === false && emptyVerified.log.hidden === false,
+        JSON.stringify(emptyVerified));
+
+      // 5. The same empty page with no viewer answer offers nothing.
+      await reopen('empty-unknown');
+      const emptyUnknown = await controls();
+      check(`an empty roster with no viewer answer offers nothing (${lang})`,
+        emptyUnknown.bans.hidden === true && emptyUnknown.log.hidden === true, JSON.stringify(emptyUnknown));
+
+      // 6. Two different rights are two different answers.
+      await reopen('ban-only');
+      const banOnly = await controls();
+      check(`a viewer who may ban but not administer sees bans and not the log (${lang})`,
+        banOnly.bans.hidden === false && banOnly.log.hidden === true, JSON.stringify(banOnly));
+      await reopen('log-only');
+      const logOnly = await controls();
+      check(`a viewer who administers but may not ban sees the log and not bans (${lang})`,
+        logOnly.bans.hidden === true && logOnly.log.hidden === false, JSON.stringify(logOnly));
+
+      // 7. The account retires while the read is out: the answer belongs to an
+      //    account that is no longer signed in, so it hands out nothing.
+      state.mode = 'slow';
+      state.held = null;
+      await page.click('#members-refresh');
+      for (let i = 0; i < 25 && !state.held; i++) await sleep(100);
+      const retiredHeld = Boolean(state.held);
+      await page.evaluate(() => { accountView.changing = true; });
+      if (state.held) state.held();
+      await sleep(400);
+      const retired = await controls();
+      await page.evaluate(() => { accountView.changing = false; });
+      check(`an answer that lands after the account retired offers nothing (${lang})`,
+        retiredHeld && retired.bans.hidden === true && retired.log.hidden === true, JSON.stringify({ retiredHeld, ...retired }));
+      state.mode = 'ok';
+      await page.evaluate(() => { for (const sel of ['#member-bans', '#members']) { const d = document.querySelector(sel); if (d && d.open) d.close(); } });
       await sleep(150);
 
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));

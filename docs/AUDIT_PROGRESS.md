@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-65 reference paths read through EOF. The 93,627 pinned blobs include
+68 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,551 paths remain unread. Directory entries and submodule pointers
+and 93,548 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -25,7 +25,7 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
 | Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 18 |
-| morethanwords/tweb | `1ae8c3d000` | 11,748 | 1 |
+| morethanwords/tweb | `1ae8c3d000` | 11,748 | 4 |
 | UnigramDev/Unigram | `89e59151c2` | 3,528 | 14 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
 | telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 4 |
@@ -78,6 +78,9 @@ Each row covers the four files below from line 1 through the listed last line.
 ### morethanwords files read through EOF
 
 * `src/pages/cards/SignQRCard.tsx` lines 1–275
+* `src/pages/cards/PasswordCard.tsx` lines 1–287
+* `src/components/passwordInputField.ts` lines 1–63
+* `src/lib/appManagers/utils/account/retryWithFreshSrp.ts` lines 1–23
 
 ### UnigramDev files read through EOF
 
@@ -98,8 +101,8 @@ Each row covers the four files below from line 1 through the listed last line.
 
 ### Next source files
 
-1. Read Web K `src/pages/cards/PasswordCard.tsx` and Desktop
-   `Telegram/SourceFiles/boxes/passcode_box.cpp` from line 1. Track
+1. Read Desktop `Telegram/SourceFiles/boxes/passcode_box.cpp` and Web K
+   `src/pages/cards/EmailRecoverCard.tsx` from line 1. Track
    recovery, cancellation, consent and account-loss warnings individually.
 2. Continue Web A at `src/api/gramjs/methods/phoneCallState.ts` line 1.
    Keep media and sharing off. The three call API files above do not

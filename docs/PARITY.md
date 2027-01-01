@@ -63,6 +63,12 @@ Rows below refer to the pinned files under `src/api/`.
 
 ### Desktop login and account creation
 
+| Feature | Client and pinned source lines | Uno status | Test or remaining check |
+| --- | --- | --- | --- |
+| Expired challenge and wrong password handling | Web K `src/pages/cards/PasswordCard.tsx:125-149,183-205`, `src/lib/appManagers/utils/account/retryWithFreshSrp.ts:3-23` | unverified | Reinvoke gotd once only on a spent challenge in the same active login. `internal/tg/password_challenge_test.go` covers direct success, expired twice, invalid password, changed password, throttling, transport failure, cancellation and retirement. Live Telegram challenge expiry requires a controlled test account. |
+| Show password, prevent blank submissions and respect flood waits | Web K `src/components/passwordInputField.ts:12-48`, `src/pages/cards/PasswordCard.tsx:151-166,183-216,259-276` | done | English and Arabic Chromium `test/ui/qr-login.js` exercised native validation, masking, preserving spaces, duplicate submission, a two-second wait, translated refusal and field cleanup on exit. |
+| Refresh hint, show recovery email and return to number | Web K `src/pages/cards/PasswordCard.tsx:63-123,218-245,277-284` | partial | Uno shows the initial hint. Hint polling, recovery navigation and password-step cancellation are still missing. Test stale responses after navigation and unavailable recovery separately. |
+
 All paths in this table are relative to `Telegram/SourceFiles/intro/`. The
 [ledger](AUDIT_PROGRESS.md) identifies the exact eight revisions. Ranges are
 inclusive and refer to the matching fork.
@@ -79,7 +85,7 @@ inclusive and refer to the matching fork.
 | --- | --- | --- |
 | Phone number login | done | `auth.sendCode` → `auth.signIn`, driven step by step from the UI |
 | Login code delivered in-app or by SMS | done | Whatever Telegram chooses; no fallback to a call yet |
-| Two-step password (SRP) | done | `auth.checkPassword` through gotd's SRP helper |
+| Two-step password (SRP) | unverified | `auth.checkPassword` through gotd's helper. See Web K challenge and form checks above. Live sign-in pending. |
 | Session persistence across restarts | done | `session.json`, 0600, reused instead of re-login |
 | QR-code login | unverified | Desktop `Telegram/SourceFiles/intro/intro_qr.cpp:449-568` and Web A `src/components/auth/AuthQrCode.tsx:74-108,148-180`. Uno exports and renders locally, refreshes on approval or expiry, imports after a DC switch and uses the existing password and account checks. See `internal/tg/qr_login.go`, `internal/tg/qr_login_test.go`, `internal/server/qr_login_test.go` and `test/ui/qr-login.js`. English and Arabic fixture tests cover expiry, cancellation, stale replies and two-step handoff. A live scan needs a second authorized test device. |
 | Multiple accounts side by side | done | Separate session, drafts, settings, cache and download queue per profile; only the selected account connects. `internal/accountset`, the switcher on the account portrait, and `test/ui/account-switcher.js` and `test/ui/send-scope.js` |

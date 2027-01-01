@@ -15,11 +15,18 @@ const puppeteer = require('puppeteer-core');
       await page.setViewport({ width: 390, height: 560 });
       await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
       let calls = 0, held;
+      const passwords = [];
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
       const code = seconds => ({ status: { state: 'need_phone' }, image: { png, expires: Date.now() / 1000 + seconds } });
       const reply = body => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       await page.setRequestInterception(true);
       page.on('request', req => {
+        if (req.url().endsWith('/api/auth/password')) {
+          assert.equal(req.method(), 'POST');
+          assert.deepEqual(JSON.parse(req.postData()), {password:'  fixture only  '});
+          passwords.push(req);
+          return;
+        }
         if (!req.url().endsWith('/api/auth/qr')) return req.continue();
         assert.equal(req.method(), 'POST');
         assert.equal(req.postData(), '{}');
@@ -58,9 +65,39 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('#form-password', { visible: true, timeout: 5000 });
       assert.equal(await page.$eval('#qr-image', el => el.hasAttribute('src')), false);
       assert.match(await page.$eval('#password-hint', el => el.textContent), /fixture/);
+      const field = '#two-step-password';
+      const submit = '#form-password .primary';
+      await page.click(submit);
+      assert.equal(await page.$eval(field, el => el.validity.valueMissing), true);
+      await page.type(field, '  fixture only  ');
+      await page.click('#pw-toggle');
+      assert.equal(await page.$eval(field, el=>el.type), 'text');
+      const send = async () => {
+        const sent = page.waitForRequest(r => r.url().endsWith('/api/auth/password'));
+        await page.click(submit);
+        await sent;
+        assert.deepEqual(await page.$eval(field, el=>[el.type,el.disabled]), ['password',true]);
+        await page.$eval('#form-password', f=>f.requestSubmit());
+      };
+      await send();
+      await passwords[0].respond({...reply({error:'wait',retry_after:2}),status:429});
+      await page.waitForFunction(()=>!document.querySelector('#two-step-password').disabled);
+      assert.equal(await page.$eval(submit, el=>el.disabled),true);
+      await page.$eval('#form-password', f=>f.requestSubmit());
+      await page.waitForFunction(()=>!document.querySelector('#form-password .primary').disabled);
+      assert.equal(passwords.length,1);
+      await send();
+      await passwords[1].respond({...reply({error:'that password is not correct'}),status:400});
+      await page.waitForFunction(()=>!document.querySelector('#two-step-password').disabled);
+      assert.match(await page.$eval('#login-error', el=>el.textContent), lang==='ar'?/غير صحيحة/:/not correct/);
+      await send();
+      await passwords[2].respond(reply({state:'need_phone'}));
+      await page.waitForSelector('#form-phone',{visible:true});
+      assert.deepEqual(await page.$eval(field, el=>[el.value,el.type]),['','password']);
+      assert.equal(passwords.length,3);
       assert.deepEqual(errors, []);
       await page.close();
-      console.log('PASS', lang, 'QR expiry, cancel during refresh, stale reply, and password challenge');
+      console.log('PASS', lang, 'QR expiry, cancellation, stale reply, password masking, flood wait, refusal and cleanup');
     }
   } finally {
     await browser.close();

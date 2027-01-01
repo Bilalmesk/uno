@@ -1,5 +1,12 @@
-"""Index control references without distributing upstream source or executing it."""
+"""Index control references without distributing upstream source or executing it.
+
+Every file's bytes are read once, hashed as a git blob and compared with the
+blob id the tree reports. A mismatch means the working tree is not the revision
+that was asked for - a stale sparse checkout, a dirty file, a symlink that was
+followed - and it fails rather than producing a listing of something else.
+"""
 import collections
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +60,11 @@ def index():
             if not source.resolve().is_relative_to(root.resolve()) or source.is_symlink():
                 raise ValueError(name)
             raw = source.read_bytes()
+            # The tree says which blob this file should be. Hashing what was
+            # actually read is what turns that claim into a checked one.
+            digest = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+            if digest != blob:
+                raise ValueError(f"{name}: read bytes are {digest}, the tree says {blob}")
             encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             text = raw.decode(encoding, errors="replace")
             replacements = text.count("\ufffd")

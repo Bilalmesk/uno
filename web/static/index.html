@@ -629,6 +629,7 @@
       <select id="ban-mode" aria-label="Manage bans">
         <option value="banned">Banned members</option>
         <option value="recent">Recent members</option>
+        <option value="restrict">Limit member permissions</option>
       </select>
       <button type="button" id="ban-refresh">Refresh</button>
       <input id="ban-search" type="search" autocomplete="off" aria-label="Search this page" placeholder="Search this page">
@@ -638,6 +639,10 @@
     <div id="ban-choice" hidden>
       <strong><bdi id="ban-person"></bdi></strong>
       <p id="ban-effect"></p>
+      <fieldset id="member-limits" hidden>
+        <legend>Temporarily prevent this member from</legend>
+        <div id="member-limit-options"></div>
+      </fieldset>
       <label id="ban-time"><span>Ban duration</span>
         <select id="ban-hours">
           <option value="1">One hour</option><option value="24" selected>One day</option>

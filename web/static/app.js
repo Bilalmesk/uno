@@ -1171,6 +1171,14 @@ Object.assign(AR, {
   'Manage bans': 'إدارة الحظر',
   'Banned members': 'الأعضاء المحظورون',
   'Recent members': 'الأعضاء الجدد',
+  'Limit member permissions': 'تقييد صلاحيات الأعضاء',
+  'Restrict member': 'تقييد العضو',
+  'The member stays in the group. Only selected actions will be restricted.': 'يبقى العضو في المجموعة. تُقيّد الإجراءات المحددة فقط.',
+  'Temporarily prevent this member from': 'منع هذا العضو مؤقتًا من',
+  'Restriction duration': 'مدة التقييد',
+  'Apply restrictions': 'تطبيق القيود',
+  'Choose an action and a temporary duration.': 'اختر إجراءً ومدة مؤقتة.',
+  'Telegram accepted restrictions until {when}.': 'وافق تيليجرام على القيود حتى {when}.',
   'Ban duration': 'مدة الحظر',
   '30 days': '٣٠ يومًا',
   'Until unbanned': 'حتى رفع الحظر',
@@ -7130,6 +7138,10 @@ function currentBanView(view) {
 }
 
 function clearBanChoice() {
+  $('#member-limit-options').replaceChildren();
+  $('#member-limits').hidden = true;
+  $('#ban-hours option[value="0"]').disabled = false;
+  $('#ban-hours option[value="0"]').hidden = false;
   $('#ban-choice').hidden = true;
   $('#ban-person').textContent = '';
   $('#ban-hours').value = '24';
@@ -7207,6 +7219,34 @@ function filterBanRows(view) {
     : query ? t('No matching members.') : t('No eligible members on this page.');
 }
 
+function showMemberLimits(allowed) {
+  const options = $('#member-limit-options');
+  const inputs = new Map();
+  for (const [key, label] of Object.entries(groupDefaultLabels)) {
+    if (allowed[key] !== true) continue;
+    const row = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = key;
+    inputs.set(key, input);
+    row.append(input, document.createTextNode(t(label)));
+    options.append(row);
+  }
+  const links = inputs.get('links');
+  const text = inputs.get('text');
+  if (links && text) {
+    let prior = false;
+    text.addEventListener('change', () => {
+      if (text.checked) prior = links.checked;
+      links.disabled = text.checked;
+      links.checked = text.checked || prior;
+    });
+  }
+  $('#member-limits').hidden = false;
+  const forever = $('#ban-hours option[value="0"]');
+  forever.disabled = forever.hidden = true;
+}
+
 async function loadBanMembers() {
   if (!membersCurrent(membersView) || !$('#member-bans').open || banView?.sending) return;
   banView?.request.abort();
@@ -7229,6 +7269,9 @@ async function loadBanMembers() {
     if (!currentBanView(view)) return;
     if (data?.peer !== peer || data.mode !== mode || !Array.isArray(data.members) || data.members.length > 200) throw new Error();
     const unban = mode === 'banned';
+    const restrict = mode === 'restrict';
+    const allowed = data.defaults?.allowed;
+    if (restrict && !Object.keys(groupDefaultLabels).some(k => allowed?.[k] === true)) throw new Error();
     const rows = data.members.map(row => {
       if (!/^user:[1-9]\d*$/.test(row?.key) || row.key === 'user:' + account ||
           typeof row.name !== 'string' || typeof row.revision !== 'string' || !row.revision) throw new Error();
@@ -7238,7 +7281,7 @@ async function loadBanMembers() {
       name.textContent = [row.name, row.username && '@' + row.username, row.key.slice(5)].filter(Boolean).join(' · ');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = unban ? t('Unban member') : t('Ban member');
+      button.textContent = restrict ? t('Restrict member') : unban ? t('Unban member') : t('Ban member');
       button.setAttribute('aria-label', button.textContent + ' · ' + name.textContent);
       button.addEventListener('click', () => {
         if (!currentBanView(view) || view.choice || view.sending) return;
@@ -7251,8 +7294,15 @@ async function loadBanMembers() {
           : t('This removes the member and prevents rejoining for the selected duration.');
         $('#ban-time').hidden = unban;
         $('#ban-confirm').textContent = unban ? t('Confirm unban') : t('Confirm ban');
+        $('#ban-time span').textContent = restrict ? t('Restriction duration') : t('Ban duration');
+        if (restrict) {
+          showMemberLimits(allowed);
+          $('#ban-effect').textContent = t('The member stays in the group. Only selected actions will be restricted.');
+          $('#ban-confirm').textContent = t('Apply restrictions');
+        }
         $('#ban-choice').hidden = false;
-        $('#ban-cancel').focus();
+        if (restrict) $('#member-limit-options input').focus();
+        else $('#ban-cancel').focus();
       });
       item.append(name);
       // A thirty-day ban and a ban with no end were drawn the same; the end is
@@ -7279,14 +7329,20 @@ async function submitMemberBan(view) {
   if (!currentBanView(view) || !view.choice || view.sending) return;
   const { row } = view.choice;
   const { account, peer } = view.parent.target;
-  const action = view.mode === 'banned' ? 'unban' : 'ban';
+  const restrict = view.mode === 'restrict';
+  const action = restrict ? 'restrict' : view.mode === 'banned' ? 'unban' : 'ban';
   const status = $('#ban-status');
   // Number('') is 0 and the core reads 0 as a ban with no end, so a missing
   // duration used to arrive as the most destructive reading of an empty value.
   // It is refused here, before anything is sent.
   let hours = 0;
-  if (action === 'ban') {
+  const deny = [...$$('#member-limit-options input:checked')].map(input => input.value);
+  if (action === 'ban' || restrict) {
     hours = banDuration($('#ban-hours').value);
+    if (restrict && (!hours || !deny.length)) {
+      status.textContent = t('Choose an action and a temporary duration.');
+      return;
+    }
     if (hours === null) {
       status.textContent = t('Choose a ban duration.');
       return;
@@ -7300,17 +7356,18 @@ async function submitMemberBan(view) {
   $('#ban-close').focus();
   setWaiting(status, t('Applying decision…'));
   try {
-    const data = await withTimeout(api('/api/member-bans', {
+    const data = await withTimeout(api(restrict ? '/api/member-restrictions' : '/api/member-bans', {
       method: 'POST', deadlineMs: 20000, signal: view.request.signal,
-      body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
+      body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, hours, ...(restrict ? {deny} : {action}) }),
     }), 20500);
     if (!currentBanView(view)) return;
     if (data?.peer !== peer || data.user !== row.key || data.action !== action ||
-        !Number.isInteger(data.until) || data.until < 0) throw new Error();
+        !Number.isInteger(data.until) || data.until < 0 || (restrict && !data.until)) throw new Error();
     // Telegram answers an edit with an update, not with the resulting
     // participant, so the line says what was accepted and carries the end that
     // was accepted with it.
-    status.textContent = action === 'unban' ? t('Telegram accepted the unban.')
+    status.textContent = restrict ? t('Telegram accepted restrictions until {when}.').replace('{when}', () => banExpiry(data.until))
+      : action === 'unban' ? t('Telegram accepted the unban.')
       : data.until > 0
         ? t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => banExpiry(data.until))
         : t('Telegram accepted a permanent ban.');

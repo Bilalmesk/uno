@@ -56,6 +56,50 @@ func (f *banFixture) ChannelsEditBanned(_ context.Context, r *tg.ChannelsEditBan
 	return &tg.Updates{}, nil
 }
 
+func TestRestrictionCannotRemoveMemberOrOverrideDefaults(t *testing.T) {
+	d := &GroupDefaults{Revision: "live", Allowed: map[string]bool{"text": true, "photos": true, "links": true, "videos": false}}
+	for _, deny := range [][]string{nil, {"text"}, {"videos"}, {"photos", "photos"}, {"view_messages"}, {"other"}} {
+		if _, ok := memberRestrictions(d, "live", deny); ok {
+			t.Fatal("accepted", deny)
+		}
+	}
+	if _, ok := memberRestrictions(d, "stale", []string{"photos"}); ok {
+		t.Fatal("stale defaults")
+	}
+	r, ok := memberRestrictions(d, "live", []string{"text", "links", "photos"})
+	if !ok || !r.SendPlain || !r.SendPhotos || !r.EmbedLinks || r.ViewMessages || r.SendVideos {
+		t.Fatal("wrong restriction set")
+	}
+	ctx := t.Context()
+	s := joinRequestSession{selfID: 7, current: func() bool { return true }}
+	ch := &tg.InputChannel{ChannelID: 5}
+	f := &banFixture{authorized: true, target: &tg.ChannelParticipant{UserID: 12, Date: 111}}
+	rows, err := readBanMembers(ctx, f, ch, s, false)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("missing ordinary member")
+	}
+	m := &Manager{banReview: &memberBanReview{defaultRevision: "live", session: s, peer: "channel:5", expires: time.Now().Add(time.Minute), rows: map[string]BanMember{"handle": rows[0]}}}
+	for i, action := range []string{"ban", "unban", "restrict", "restrict"} {
+		_, _, ok := m.takeBanMember(s, "channel:5", "user:12", "handle", action)
+		if ok != (i == 2) {
+			t.Fatal("cross-action or replay", action)
+		}
+	}
+	f.changed = true
+	if _, err := applyMemberPolicy(ctx, f, ch, s, rows[0], 1, s.current, r); err == nil || len(f.writes) != 0 {
+		t.Fatal("promoted member")
+	}
+	f.changed = false
+	until, err := applyMemberPolicy(ctx, f, ch, s, rows[0], 1, s.current, r)
+	if err != nil || len(f.writes) != 1 || int64(until) < time.Now().Unix()+3595 {
+		t.Fatal("temporary restriction")
+	}
+	r.UntilDate = until
+	if f.writes[0].BannedRights != r {
+		t.Fatal("unrelated permissions changed")
+	}
+}
+
 func TestMemberBansCheckListAndDecision(t *testing.T) {
 	ctx := t.Context()
 	ch := &tg.InputChannel{ChannelID: 5}

@@ -86,8 +86,9 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 	}
 
 	// Eight avatars fill the ordinary pool. Both overflow slots stay empty for
-	// the negative control below: with a slot free, a refusal would prove
-	// nothing, because even a request that wrongly qualified would be admitted.
+	// the negative control below: with both slots already full, a refusal would
+	// prove nothing, because even a request that wrongly qualified would be
+	// refused for want of a slot.
 	for i := 1; i <= 8; i++ {
 		send(i, fmt.Sprintf("/api/avatar-b64?peer=user:%d", i))
 	}
@@ -164,4 +165,105 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 	if len(counts) != len(admitted)+len(refused)+1 {
 		t.Fatalf("an answer arrived for a request that was never sent: %v", counts)
 	}
+	// Arrivals settle the same way: each expected request reached the handler
+	// once, and nothing else reached it at all.
+	for name, n := range arrivals {
+		if n != 1 {
+			t.Fatalf("handler saw %q %d times, want once: %v", name, n, arrivals)
+		}
+	}
+	if len(arrivals) != len(admitted) {
+		t.Fatalf("handler saw requests that were never admitted: %v", arrivals)
+	}
+	select {
+	case extra := <-started:
+		t.Fatalf("a request arrived at the handler after the settle: %s", extra)
+	default:
+	}
+}
+
+// A request only borrows an overflow slot when it is the visible thumbnail the
+// UI issues: a GET, on the preview route, with a scope, and in the canonical
+// shape. Everything else waits in the ordinary pool, which is full here.
+func TestPreviewOverflowRefusesAnythingButTheCanonicalThumbnail(t *testing.T) {
+	const scope = "current"
+	started := make(chan string, 16)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/avatar-b64", func(w http.ResponseWriter, r *http.Request) {
+		started <- "avatar"
+		<-release
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("GET /api/media-b64", func(w http.ResponseWriter, r *http.Request) {
+		started <- "media " + r.URL.RawQuery
+		<-release
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("POST /api/media-b64", func(w http.ResponseWriter, r *http.Request) {
+		started <- "posted"
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{}`) })
+	in, out := start(t, mux)
+	encoder := json.NewEncoder(in)
+	send := func(id int, method, path, scoped string) {
+		t.Helper()
+		if err := encoder.Encode(Request{ID: int64(id), Method: method, Path: path, Scope: scoped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 8; i++ {
+		send(i, http.MethodGet, fmt.Sprintf("/api/avatar-b64?peer=user:%d", i), scope)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for i := 0; i < 8; i++ {
+		select {
+		case <-started:
+		case <-time.After(time.Until(deadline)):
+			t.Fatal("the ordinary pool never filled")
+		}
+	}
+
+	// Both overflow slots are free. Each of these is refused, and none reaches
+	// the handler.
+	for _, tc := range []struct {
+		id     int
+		method string
+		path   string
+		scope  string
+	}{
+		{10, http.MethodGet, "/api/media-b64?peer=channel:10&id=602&thumb=1", ""},
+		{11, http.MethodPost, "/api/media-b64?peer=channel:10&id=602&thumb=1", scope},
+		{12, http.MethodGet, "/api/media-b64?peer=channel:10&id=0&thumb=1", scope},
+		{13, http.MethodGet, "/api/media-b64?peer=channel:10&id=602&thumb=1&rev=", scope},
+		{14, http.MethodGet, "/api/media-b64?peer=channel:&id=602&thumb=1", scope},
+		{15, http.MethodGet, "/api/media-b64?peer=channel:10&id=602&thumb=true", scope},
+	} {
+		send(tc.id, tc.method, tc.path, tc.scope)
+	}
+	answers := map[int64]Response{}
+	until := time.Now().Add(10 * time.Second)
+	for len(answers) < 6 {
+		if time.Now().After(until) {
+			t.Fatalf("only %d of six were answered: %v", len(answers), answers)
+		}
+		for _, r := range out.wait(t, 1) {
+			answers[r.ID] = r
+		}
+	}
+	for _, tc := range []int64{10, 11, 12, 13, 14, 15} {
+		if got := answers[tc]; got.Status != http.StatusServiceUnavailable {
+			t.Fatalf("request %d took a slot it does not own: %+v", tc, got)
+		}
+	}
+	select {
+	case extra := <-started:
+		t.Fatalf("a non-canonical request reached the handler: %s", extra)
+	default:
+	}
+	unblock()
 }

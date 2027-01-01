@@ -14514,11 +14514,11 @@ async function activateInlineButton(btn) {
    that id is what makes an album look like one post rather than a stack of
    unrelated photos, each with its own timestamp. Members are consecutive, so
    walking outwards from this message finds the run it belongs to. */
-function albumInfo(m) {
+function albumInfo(m, index) {
   const gid = Number(mediaInfoOf(m).grouped_id) || 0;
   if (!gid) return null;
   const list = state.messages;
-  const at = list.findIndex((x) => x.msg_id === m.msg_id && x.peer_key === m.peer_key);
+  const at = list[index] === m ? index : list.findIndex((x) => x.msg_id === m.msg_id && x.peer_key === m.peer_key);
   if (at < 0) return null;
   let start = at;
   while (start > 0 && (Number(mediaInfoOf(list[start - 1]).grouped_id) || 0) === gid) start--;
@@ -14570,7 +14570,7 @@ function msgActionButton(act, label, extra = '') {
     `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${msgActionIcons[act] || ''}</svg></button>`;
 }
 
-function messageMarkup(m, ctx) {
+function messageMarkup(m, ctx, index) {
   let html = '';
   if (unreadBoundary(m, ctx) && !ctx.unreadMarked) {
     html += `<div class="divider unread"><span>${t('Unread messages')}</span></div>`;
@@ -14595,7 +14595,7 @@ function messageMarkup(m, ctx) {
   // bubble, the actions and the keyboard the message arrived with.
   const media = Boolean(m.media_kind) && m.media_kind !== 'page';
   const keyboard = inlineKeyboardHTML(m);
-  const album = albumInfo(m);
+  const album = albumInfo(m, index);
   {
     const peer = peerOf(m.peer_key);
     const isGroup = peer && peer.kind !== 'user';
@@ -14861,7 +14861,7 @@ function renderMessages(forceFrom) {
   }
   const ctx = ctxBefore(from);
   let html = '';
-  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx, i);
   state.msgCtx = ctx;
   state.memFrom = from;
   state.memTo = to;
@@ -15011,7 +15011,7 @@ function appendWindow(from, to) {
   const ctx = state.msgCtx || ctxBefore(from);
   ctx.unreadEligible = hasUnreadBoundary();
   let html = '';
-  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx, i);
   state.msgCtx = ctx;
   state.memTo = to;
   box.appendChild(nodesFromHTML(html));
@@ -15026,16 +15026,15 @@ function prependWindow(from, to) {
   const box = messageBox();
   const ctx = ctxBefore(from);
   let html = '';
-  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx);
+  for (let i = from; i < to; i++) html += messageMarkup(state.messages[i], ctx, i);
   const oldHead = to < state.messages.length ? state.messages[to] : null;
-  if (oldHead) html += messageMarkup(oldHead, ctx);
+  if (oldHead) html += messageMarkup(oldHead, ctx, to);
   const head = box.querySelector('.msg');
   // The insertion point can be offscreen and regrouping changes its
   // bottom margin. Keep a visible bubble steady across the whole update.
   const anchors = visibleMessageAnchors(box);
   if (head) {
-    const above = head.previousElementSibling;
-    if (above && above.classList.contains('divider')) above.remove();
+    while (head.previousElementSibling?.classList.contains('divider')) head.previousElementSibling.remove();
   }
   const marker = $('#history-older', box) || $('#load-more', box);
   const at = head || (marker ? marker.nextSibling : box.firstChild);
@@ -15816,7 +15815,7 @@ function pruneReplyPreviews(key, messages) {
   }
 }
 
-function applyHistory(key, data, changes) {
+function applyHistory(key, data, changes, previewTail = false) {
   // A page that lands after the reader has left its chat is stale. The answers
   // and the messages are one page, so both are refused together: guarding the
   // answers alone left the messages of a page for another chat drawn into the
@@ -15891,7 +15890,16 @@ function applyHistory(key, data, changes) {
   rememberPeers(peers);
   // An identical refresh should not replace bubbles, cancel selections, or
   // reload an image the reader is already looking at.
-  if (changed || wasEmpty) renderMessages();
+  if (changed || wasEmpty) {
+    // Keep the whole cached page available to loadOlder, but only build the
+    // tail for first paint. Jumps and saved anchors need their exact window.
+    const box = messageBox();
+    const tail = previewTail && wasEmpty && messages.length > 16
+      ? Math.max(16, Math.ceil(box.clientHeight / 28) + 4) : messages.length;
+    const from = messages.length - tail;
+    renderMessages(from > 0 ? from : undefined);
+    if (from > 0 && box.scrollHeight <= box.clientHeight) prependWindow(0, from);
+  }
   if (!messages.length && !data.refresh_failed && !(state.historyBefore > 0)) loadBotIntro();
 }
 
@@ -16092,7 +16100,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       if (resume && !data.messages.some(m => m.peer_key === key && m.msg_id === resume.id)) return;
       if (resume) acceptHistoryEdge(data, key);
       previewLength = data.messages.length;
-      applyHistory(key, data, changes);
+      applyHistory(key, data, changes, !resume);
       landResume();
     }).catch(() => { /* The normal history request can still succeed. */ });
 
@@ -16197,6 +16205,10 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
         ? data.messages?.length >= 50 || (data.refresh_failed && state.messages.length > 0)
         : state.historyBefore > 0));
     paintOlderHistoryControl();
+    if (previewLength && !resume && state.memFrom > 0 && state.messages.length <= MESSAGE_PAGE &&
+        state.memTo === state.messages.length && !selectionLiveInMessages()) {
+      prependWindow(0, state.memFrom);
+    }
     if (resume) {
       if (!previewLength) landResume();
       return true;

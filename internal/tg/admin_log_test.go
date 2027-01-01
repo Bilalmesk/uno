@@ -197,12 +197,12 @@ func TestAdminLogCompositionKeepsItsAnswer(t *testing.T) {
 	page, err := fetchAdminLog(t.Context(), f, channel, "all", 0)
 	_, session, err := adminLogCompose(page, err, current)
 	if !errors.Is(err, ErrAdminLogRetryable) || session == nil || !session() {
-		t.Fatalf("a failure lost its session: %v, %v", err, session)
+		t.Fatalf("a failure lost its session: %v, has session: %v", err, session != nil)
 	}
 	page, err = fetchAdminLog(t.Context(), f, channel, "all", 0)
 	_, session, err = adminLogCompose(page, err, held)
 	if !errors.Is(err, ErrAdminLog) || session != nil {
-		t.Fatalf("a stale failure kept a session: %v, %v", err, session)
+		t.Fatalf("a stale failure kept a session: %v, has session: %v", err, session != nil)
 	}
 
 	// The positive control: a good page composes to a page, with the session it

@@ -22,30 +22,52 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-35 reference paths read through EOF. All other paths remain incomplete.
-The inventory covers 93,627 blobs including assets. The seven fork QR
-implementations were reviewed side by side with identical lines aligned
-and all differing lines shown. Each file was checked against its pinned blob.
-Client behavior is based on source review. Uno tests use synthetic data.
+60 reference paths read through EOF. The 93,627 pinned blobs include
+assets and separate copies in forks. 11 root licenses were checked separately
+and 93,556 paths remain unread. Directory entries and submodule pointers
+are outside the blob count. The prior text scan used a narrower inventory.
+
+Each full read was checked against its Git blob. Matching lines in the eight
+Desktop clients were aligned side by side with all variations shown. Equal
+lines were read once across the aligned paths. No client was run. Uno was
+exercised separately with synthetic fixtures. See [PARITY.md](PARITY.md)
+and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 
 | Client | Pin | Blobs | Read through EOF |
 | --- | --- | ---: | ---: |
-| TDesktop-x64/tdesktop | `a7dab9ad88` | 7,783 | 2 |
-| AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 2 |
-| materialgram/materialgram | `bb524b361d` | 6,619 | 2 |
-| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 10 |
+| TDesktop-x64/tdesktop | `a7dab9ad88` | 7,783 | 4 |
+| AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
+| materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
+| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 15 |
 | morethanwords/tweb | `1ae8c3d000` | 11,748 | 1 |
-| UnigramDev/Unigram | `89e59151c2` | 3,528 | 8 |
-| kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 2 |
-| telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 2 |
-| eltavine/SereinGram | `49acf83edf` | 8,531 | 2 |
-| CoCisochki/exteragram-desktop | `96f90f3586` | 8,322 | 2 |
-| metawka/exDesktop | `e5f576cd1c` | 9,173 | 2 |
+| UnigramDev/Unigram | `89e59151c2` | 3,528 | 12 |
+| kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
+| telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 4 |
+| eltavine/SereinGram | `49acf83edf` | 8,531 | 4 |
+| CoCisochki/exteragram-desktop | `96f90f3586` | 8,322 | 4 |
+| metawka/exDesktop | `e5f576cd1c` | 9,173 | 4 |
 
-Each of the eight Desktop repositories listed above has two full reads,
-`Telegram/SourceFiles/intro/intro_qr.h` and `Telegram/SourceFiles/intro/intro_qr.cpp`.
+### Desktop and seven forks
 
-Ajaxy files read through EOF
+Each row covers the four files below from line 1 through the listed last line.
+
+1. `Telegram/SourceFiles/intro/intro_qr.h`
+2. `Telegram/SourceFiles/intro/intro_qr.cpp`
+3. `Telegram/SourceFiles/intro/intro_password_check.cpp`
+4. `Telegram/SourceFiles/intro/intro_signup.cpp`
+
+| Owner | QR header | QR source | Password | Sign-up |
+| --- | ---: | ---: | ---: | ---: |
+| TDesktop-x64 | 74 | 582 | 419 | 215 |
+| AyuGram | 72 | 598 | 419 | 215 |
+| CoCisochki | 74 | 585 | 419 | 215 |
+| materialgram | 74 | 584 | 418 | 217 |
+| metawka | 85 | 636 | 421 | 217 |
+| kotatogram | 74 | 586 | 414 | 210 |
+| eltavine | 74 | 585 | 419 | 218 |
+| telegramdesktop | 74 | 590 | 419 | 215 |
+
+### Ajaxy files read through EOF
 
 * `src/lib/calls/p2p/peerConnectionHost.ts` lines 1–218
 * `src/components/auth/AuthQrCode.tsx` lines 1–210
@@ -57,12 +79,17 @@ Ajaxy files read through EOF
 * `src/lib/vibecalls/sdp/groupSdp.ts` lines 1–93
 * `src/lib/vibecalls/sdp/common.ts` lines 1–105
 * `src/lib/vibecalls/sdp/buildSdp.ts` lines 1–180
+* `src/lib/vibecalls/types.ts` lines 1–134
+* `src/lib/vibecalls/utils.ts` lines 1–51
+* `src/lib/vibecalls/group/dataChannelMessages.ts` lines 1–45
+* `src/lib/vibecalls/index.ts` lines 1–10
+* `src/lib/vibecalls/fallbackMedia.ts` lines 1–18
 
-morethanwords files read through EOF
+### morethanwords files read through EOF
 
 * `src/pages/cards/SignQRCard.tsx` lines 1–275
 
-UnigramDev files read through EOF
+### UnigramDev files read through EOF
 
 * `Telegram/ViewModels/Supergroups/SupergroupBannedViewModel.cs` lines 1–109
 * `Telegram/Views/Chats/Popups/ChatInviteLinkPopup.xaml.cs` lines 1–378
@@ -72,19 +99,24 @@ UnigramDev files read through EOF
 * `Telegram/ViewModels/Chats/ChatInviteLinksViewModel.cs` lines 1–406
 * `Telegram/ViewModels/Supergroups/SupergroupEditRestrictedViewModel.cs` lines 1–555
 * `Telegram/ViewModels/Supergroups/SupergroupEditAdministratorViewModel.cs` lines 1–810
+* `Telegram/Views/Supergroups/Popups/SupergroupEditRestrictedPopup.xaml.cs` lines 1–216
+* `Telegram/Views/Supergroups/Popups/SupergroupEventLogFiltersPopup.xaml.cs` lines 1–316
+* `Telegram/Views/Supergroups/Popups/SupergroupEditAdministratorPopup.xaml.cs` lines 1–214
+* `Telegram/ViewModels/Supergroups/SupergroupPermissionsViewModel.cs` lines 1–598
 
 ### Next source files
 
-1. Start with Ajaxy `src/lib/vibecalls/types.ts` at line 1. Check which
-   transport fields describe the remote server and where the local endpoint
-   gets authenticated TURN credentials. Do not activate media or sharing.
-2. Read Unigram `Telegram/Views/Supergroups/Popups/SupergroupEditRestrictedPopup.xaml.cs`
-   from line 1. Exercise per-member media restrictions against default rights
-   before implementing edits. Keep readmission separate from unbanning.
-3. For the admin log continue at line 1 of Unigram
-   `Telegram/Views/Supergroups/Popups/SupergroupEventLogFiltersPopup.xaml.cs`.
-   Test actor filters, permission differences and cursor handling.
-4. For QR follow Telegram Desktop into `Telegram/SourceFiles/intro/intro_password_check.cpp` from line 1.
+1. Start at line 1 of Web A `src/api/gramjs/methods/calls.ts`. Follow with
+   `src/api/gramjs/apiBuilders/calls.ts` and `src/api/types/calls.ts`.
+   Trace server credentials separately from peer ICE data. All nine
+   files under `src/lib/vibecalls/` are read. Keep media and sharing off.
+2. Read Unigram `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml.cs`
+   then `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml` from line 1.
+   Before writing defaults, test that an edit preserves unrelated restrictions
+   and rejects stale authority. Keep per-member changes separate.
+3. Read Web K `src/pages/cards/PasswordCard.tsx` and Desktop
+   `Telegram/SourceFiles/boxes/passcode_box.cpp` from line 1. Track
+   recovery, cancellation, consent and account-loss warnings individually.
 
 ## License notes
 

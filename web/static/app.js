@@ -1000,6 +1000,30 @@ Object.assign(AR, {
   'Group call': 'مكالمة جماعية',
   'Call participants': 'المشاركون في المكالمة',
   'Scheduled call': 'مكالمة مجدولة',
+  'Group permissions': 'أذونات المجموعة',
+  'Allow members to': 'السماح للأعضاء بما يلي',
+  'Send text': 'إرسال النصوص',
+  'Send photos': 'إرسال الصور',
+  'Send videos': 'إرسال الفيديوهات',
+  'Send files': 'إرسال الملفات',
+  'Send music': 'إرسال الموسيقى',
+  'Send voice messages': 'إرسال الرسائل الصوتية',
+  'Send video messages': 'إرسال رسائل الفيديو',
+  'Send stickers': 'إرسال الملصقات',
+  'Send GIFs': 'إرسال الصور المتحركة',
+  'Send games': 'إرسال الألعاب',
+  'Send polls': 'إرسال استطلاعات الرأي',
+  'Use inline bots': 'استخدام البوتات المضمنة',
+  'Embed links': 'تضمين معاينات الروابط',
+  'Edit own tag': 'تعديل الوسم الشخصي',
+  'Change group info': 'تغيير معلومات المجموعة',
+  'Review permissions': 'مراجعة الأذونات',
+  'Apply permissions': 'تطبيق الأذونات',
+  'Back to editing': 'العودة إلى التعديل',
+  'Allow for members': 'السماح للأعضاء',
+  'Restrict for members': 'منع الأعضاء',
+  'Group permissions updated.': 'تم تحديث أذونات المجموعة.',
+  'Could not confirm permissions. Reopen the profile to check.': 'تعذر تأكيد الأذونات. أعد فتح الملف الشخصي للتحقق.',
   'Notify me when the call starts': 'أبلغني عند بدء المكالمة',
   'Call reminder enabled.': 'تم تفعيل تذكير المكالمة.',
   'Call reminder disabled.': 'تم إيقاف تذكير المكالمة.',
@@ -9770,6 +9794,110 @@ function cachedPeerProfile(peer) {
   };
 }
 
+const groupDefaultLabels = {
+  text: 'Send text', photos: 'Send photos', videos: 'Send videos', music: 'Send music',
+  files: 'Send files', voice: 'Send voice messages', round: 'Send video messages',
+  stickers: 'Send stickers', gifs: 'Send GIFs', games: 'Send games', inline: 'Use inline bots',
+  polls: 'Send polls', links: 'Embed links', reactions: 'Reactions', invite: 'Invite users',
+  topics: 'Manage topics', tags: 'Edit own tag', pin: 'Pin messages', info: 'Change group info',
+};
+
+function appendGroupDefaults(rows, defaults, view) {
+  const allowed = defaults?.allowed;
+  if (!allowed || !/^[a-f0-9]{64}$/.test(defaults.revision) ||
+      typeof allowed.text !== 'boolean' || typeof allowed.links !== 'boolean') return;
+  const make = (tag, text) => {
+    const el = document.createElement(tag);
+    if (text) el.textContent = t(text);
+    return el;
+  };
+  const wrapper = make('div'), dd = make('dd'), box = make('details');
+  box.id = 'group-defaults';
+  const fields = make('fieldset'), inputs = new Map();
+  fields.append(make('legend', 'Allow members to'));
+  for (const [key, label] of Object.entries(groupDefaultLabels)) {
+    if (typeof allowed[key] !== 'boolean') continue;
+    const input = make('input'), row = make('label');
+    input.type = 'checkbox';
+    input.name = key;
+    input.checked = allowed[key];
+    inputs.set(key, input);
+    row.append(input, document.createTextNode(t(label)));
+    fields.append(row);
+  }
+  const review = make('button', 'Review permissions'), apply = make('button', 'Apply permissions');
+  const back = make('button', 'Back to editing'), changes = make('div'), note = make('p');
+  for (const button of [review, apply, back]) button.type = 'button';
+  note.setAttribute('role', 'status');
+  changes.hidden = true;
+  fields.append(review);
+  box.append(make('summary', 'Group permissions'), fields, changes, note);
+  dd.append(box);
+  wrapper.append(make('dt', 'Group permissions'), dd);
+  wrapper.firstChild.hidden = true;
+  rows.append(wrapper);
+  const current = () => peerProfileCurrent(view) && box.isConnected && $('#peer-profile').open;
+  const changed = () => [...inputs.keys()].filter(k => inputs.get(k).checked !== allowed[k]);
+  const update = () => {
+    const links = inputs.get('links');
+    links.disabled = !inputs.get('text').checked;
+    if (links.disabled) links.checked = false;
+    review.disabled = changed().length === 0;
+  };
+  fields.addEventListener('change', () => {
+    note.textContent = '';
+    update();
+  });
+  update();
+  let pending;
+  review.onclick = () => {
+    if (!current() || review.disabled) return;
+    pending = changed();
+    changes.replaceChildren();
+    for (const enabled of [true, false]) {
+      const list = make('ul');
+      for (const k of pending) {
+        if (inputs.get(k).checked === enabled) list.append(make('li', groupDefaultLabels[k]));
+      }
+      if (list.childElementCount) changes.append(make('strong', enabled ? 'Allow for members' : 'Restrict for members'), list);
+    }
+    changes.append(back, apply);
+    fields.hidden = true;
+    changes.hidden = false;
+    back.focus();
+  };
+  back.onclick = () => {
+    changes.hidden = true;
+    fields.hidden = false;
+    review.focus();
+  };
+  apply.onclick = async () => {
+    if (!current() || changes.hidden || apply.disabled || !pending?.length) return;
+    apply.disabled = back.disabled = true;
+    const fail = 'Could not confirm permissions. Reopen the profile to check.';
+    try {
+      const result = await withTimeout(api('/api/peer-profile/group-defaults', {
+        method: 'POST', scope: view.scope,
+        body: JSON.stringify({account_id: view.account, peer: view.peer, revision: defaults.revision, changes: pending}),
+      }), 17000, fail);
+      if (!current()) return;
+      const next = result?.group_defaults;
+      if (result?.peer !== view.peer || !/^[a-f0-9]{64}$/.test(next?.revision) ||
+          next.revision === defaults.revision || [...inputs].some(([k, input]) => next.allowed?.[k] !== input.checked)) throw new Error();
+      Object.assign(allowed, next.allowed);
+      defaults.revision = next.revision;
+      changes.hidden = true;
+      fields.hidden = false;
+      apply.disabled = back.disabled = false;
+      update();
+      note.textContent = t('Group permissions updated.');
+      box.querySelector('summary').focus();
+    } catch {
+      if (current()) note.textContent = t(fail);
+    }
+  };
+}
+
 function appendCallReminder(parent, call, view) {
   if (typeof call.reminder !== 'boolean' || !/^[a-f0-9]{64}$/.test(call.revision) ||
       call.scheduled * 1000 <= Date.now()) return;
@@ -9857,6 +9985,7 @@ function paintPeerProfile(profile, view, status = '') {
       }
       const fmt = new Intl.NumberFormat(dateLocale());
       const call = profile.group_call;
+      if (kind === 'supergroup' && view.peer.startsWith('channel:')) appendGroupDefaults(rows, profile.group_defaults, view);
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(call?.participants) && call.participants >= 0 &&
           (call.scheduled == null || (Number.isInteger(call.scheduled) && call.scheduled > 0 && call.scheduled <= 2147483647))) {

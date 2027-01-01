@@ -39,6 +39,7 @@ const puppeteer = require('puppeteer-core');
         window.profileRequests = [];
         window.profilePosts = [];
         window.reminders = [];
+        window.defaultsPosts = [];
         // This fixture never opens a real camera or microphone, even if a
         // regression tries to start capture before confirmation.
         window.profileCaptureAttempts = 0;
@@ -77,6 +78,11 @@ const puppeteer = require('puppeteer-core');
           if (url.pathname === '/api/peer-profile') {
             window.profileRequests.push({peer,method:req.method,scope:req.account_scope});
             window.profileAnswers.push(answer);
+            return;
+          }
+          if (url.pathname === '/api/peer-profile/group-defaults' && req.method === 'POST') {
+            window.defaultsPosts.push(typeof req.body === 'string' ? JSON.parse(req.body) : req.body);
+            window.resolveDefaults = answer;
             return;
           }
           if (url.pathname === '/api/peer-profile/call-reminder' && req.method === 'POST') {
@@ -465,10 +471,46 @@ const puppeteer = require('puppeteer-core');
         await reply({peer:key,kind:role,name:title,about:'Fixture about',live,member_count:members,
           group_call: role === 'channel' ? {participants:0,scheduled:Math.floor(Date.now()/1000)+3600,title:'Weekly briefing',revision:'e'.repeat(64),reminder:false} :
             {participants:8,title:'<b>Voice chat</b>',access_hash:'secret-call-hash'},
-          ...(role==='supergroup' ? {online_count:5} : {})});
+          ...(role==='supergroup' ? {online_count:5,group_defaults:{revision:'1'.repeat(64),
+            allowed:{text:true,links:true,photos:false,invite:true}}} : {})});
         await expectName(title);
         const labels = await text(rows);
         assert.equal(Boolean(await page.$('#call-reminder')), role === 'channel');
+        assert.equal(Boolean(await page.$('#group-defaults')), role === 'supergroup');
+        if (role==='supergroup') {
+          const box = '#group-defaults ';
+          await page.click(box+'summary');
+          assert.equal(await page.$(box+'[name=pin]'),null);
+          assert.equal(await page.$eval(box+'fieldset button', b=>b.disabled),true);
+          await page.click(box+'[name=text]');
+          assert.deepEqual(await page.$eval(box+'[name=links]', b=>[b.checked,b.disabled]),[false,true]);
+          await page.click(box+'[name=photos]');
+          await page.click(box+'fieldset button');
+          assert.equal(await page.$$eval(box+'li', els=>els.length),3);
+          await page.click(box+'div button:first-of-type');
+          assert.equal(await page.evaluate(()=>window.defaultsPosts.length),0);
+          await page.click(box+'fieldset button');
+          await page.click(box+'div button:last-of-type');
+          await page.waitForFunction(()=>window.defaultsPosts.length===1);
+          assert.deepEqual(await page.evaluate(()=>window.defaultsPosts[0]),{
+            peer:key,account_id:'90',revision:'1'.repeat(64),changes:['text','photos','links'],
+          });
+          await page.evaluate(()=>window.resolveDefaults({peer:'channel:5',group_defaults:{
+            revision:'2'.repeat(64),allowed:{text:false,photos:true,links:false,invite:true},
+          }}));
+          await page.waitForFunction(()=>!document.querySelector('#group-defaults fieldset').hidden);
+          assert.equal(await page.$eval(box+'fieldset button', b=>b.disabled),true);
+          await page.click(box+'[name=invite]');
+          await page.click(box+'fieldset button');
+          await page.click(box+'div button:last-of-type');
+          await page.waitForFunction(()=>window.defaultsPosts.length===2);
+          assert.equal(await page.evaluate(()=>window.defaultsPosts[1].revision),'2'.repeat(64));
+          await page.evaluate(()=>window.resolveDefaults({error:'secret server text'},409));
+          await page.waitForFunction(()=>/Reopen|أعد فتح/.test(document.querySelector('#group-defaults p').textContent));
+          assert.doesNotMatch(await text(rows),/secret server text/);
+          assert.equal(await page.$eval(box+'div button:last-of-type', b=>b.disabled),true);
+          await page.click(box+'summary');
+        }
         assert.doesNotMatch(labels,/secret-call-hash/);
         if (role === 'bot') assert.doesNotMatch(labels,/Voice chat/);
         else {

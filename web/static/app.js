@@ -287,6 +287,12 @@ const AR = {
   'Enter the code': 'أدخل الرمز', 'Telegram sent you a login code.': 'أرسل لك تيليجرام رمز الدخول.',
   'Code': 'الرمز', 'Sign in': 'تسجيل الدخول', 'Send the code again': 'أعد إرسال الرمز',
   'Request another code in {time}': 'يمكنك طلب رمز آخر بعد {time}',
+  'Secret word': 'الكلمة السرية',
+  'Secret phrase': 'العبارة السرية',
+  'Enter the secret word from the SMS.': 'أدخل الكلمة السرية من الرسالة النصية.',
+  'Enter the secret phrase from the SMS.': 'أدخل العبارة السرية من الرسالة النصية.',
+  'It starts with “{prefix}”.': 'تبدأ بـ «{prefix}».',
+  'Check the beginning of the word or phrase.': 'تحقّق من بداية الكلمة أو العبارة.',
   'Call me with the code instead': 'اتصل بي لإعطائي الرمز',
   'Create your account': 'أنشئ حسابك', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
@@ -2557,6 +2563,11 @@ const STEP_OF = {
 function codeChannelText(status) {
   const phone = status.phone || state.lastPhone || 'your phone';
   switch (status.code_channel) {
+    case 'word':
+    case 'phrase': {
+      const hint = status.code_channel === 'word' ? t('Enter the secret word from the SMS.') : t('Enter the secret phrase from the SMS.');
+      return status.code_beginning ? hint + ' ' + t('It starts with “{prefix}”.').replace('{prefix}', () => status.code_beginning) : hint;
+    }
     case 'app':
       return 'Telegram sent the code to your Telegram app on your other devices.';
     case 'sms':
@@ -2726,6 +2737,13 @@ async function requestLoginCode(action) {
   const form = $('#form-code');
   if (codeAttempt || state.waitTimer || state.status?.state !== 'need_code' || form.hidden) return;
   const signingIn = action === 'code';
+  const code = form.code.value.trim();
+  if (signingIn && (!code || codeComposing)) return;
+  if (signingIn && state.status.code_beginning && !code.toLowerCase().startsWith(state.status.code_beginning.toLowerCase())) {
+    form.code.setCustomValidity(t('Check the beginning of the word or phrase.'));
+    form.code.reportValidity();
+    return;
+  }
   if (!signingIn && (state.status.resend_at > Date.now() || (action === 'call' && !state.status.can_call))) return;
   const attempt = codeAttempt = {};
   $('#login-error').hidden = true;
@@ -2734,7 +2752,7 @@ async function requestLoginCode(action) {
   updateCodeDelivery();
   try {
     const status = await api('/api/auth/' + action, {
-      method: 'POST', body: JSON.stringify(signingIn ? {code: form.code.value.trim()} : {}),
+      method: 'POST', body: JSON.stringify(signingIn ? {code} : {}),
     });
     if (codeAttempt !== attempt) return;
     form.code.value = '';
@@ -2754,10 +2772,14 @@ async function requestLoginCode(action) {
   }
 }
 
+let codeComposing = false;
 function renderLogin(status) {
   clearTimeout(codeTimer);
   if (status.state !== 'need_code') {
     codeAttempt = null;
+    codeComposing = false;
+    $('#code-channel').textContent = '';
+    $('#form-code input').setCustomValidity('');
     $('#form-code input').value = '';
     $('#form-code input').disabled = false;
     loginBusy($('#form-code'), false);
@@ -2823,6 +2845,13 @@ function renderLogin(status) {
   $('#login-error').textContent = repair ? t('The saved proxy is unreadable. Enter a replacement or explicitly turn it off.') : status.error || '';
 
   if (pane === 'form-code') {
+    const field = $('#form-code input');
+    const text = status.code_channel === 'word' || status.code_channel === 'phrase';
+    field.inputMode = text ? 'text' : 'numeric';
+    field.dir = text ? 'auto' : 'ltr';
+    field.placeholder = text ? '' : '12345';
+    field.setCustomValidity('');
+    $('#code-label').textContent = text ? t(status.code_channel === 'word' ? 'Secret word' : 'Secret phrase') : t('Code');
     $('#code-channel').textContent = codeChannelText(status);
     $('#call-code').hidden = !status.can_call;
     updateCodeDelivery();
@@ -2965,6 +2994,10 @@ function bindLogin() {
     finally { loginBusy(f, false); }
   });
 
+  const codeField = $('#form-code input');
+  codeField.addEventListener('compositionstart', () => { codeComposing = true; });
+  codeField.addEventListener('compositionend', () => { codeComposing = false; });
+  codeField.addEventListener('input', () => codeField.setCustomValidity(''));
   $('#form-code').addEventListener('submit', async (e) => {
     e.preventDefault();
     await requestLoginCode('code');

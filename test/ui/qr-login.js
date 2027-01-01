@@ -18,12 +18,14 @@ const puppeteer = require('puppeteer-core');
       const passwords = [];
       let backs = 0;
       const deliveries = [];
+      let textCode = false;
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
       const code = seconds => ({ status: { state: 'need_phone' }, image: { png, expires: Date.now() / 1000 + seconds } });
       const reply = body => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       await page.setRequestInterception(true);
       page.on('request', req => {
         if (req.url().endsWith('/api/auth/phone')) {
+          if (textCode) return req.respond(reply({state:'need_code',code_channel:'word',code_beginning:'T'}));
           return req.respond(reply({state:'need_code',code_channel:'app',can_call:true,resend_at:Date.now()+2500}));
         }
         if (/\/api\/auth\/(call|resend|code)$/.test(req.url())) {
@@ -176,6 +178,41 @@ const puppeteer = require('puppeteer-core');
       await deliveries[3].respond(reply({state:'need_password'}));
       await page.waitForSelector('#form-password',{visible:true});
       assert.equal(await page.$eval('#form-code input', el=>el.value),'');
+      textCode = true;
+      await page.click('#password-back');
+      await page.waitForSelector('#form-phone',{visible:true});
+      await page.type('#form-phone input','+0000000');
+      await page.click('#form-phone .primary');
+      const entry = '#form-code input';
+      await page.waitForSelector(entry,{visible:true});
+      assert.deepEqual(await page.$eval(entry, el=>[el.inputMode,el.dir,el.autocomplete]),['text','auto','one-time-code']);
+      assert.match(await page.$eval('#code-label', el=>el.textContent),lang==='ar'?/الكلمة/:/Secret word/);
+      await page.type(entry,'wrong');
+      await page.click('#form-code .primary');
+      assert.equal(await page.$eval(entry, el=>el.validity.customError),true);
+      assert.equal(deliveries.length,4);
+      const change = page.waitForRequest(r=>r.url().endsWith('/api/auth/resend'));
+      await page.click('#resend-code');
+      await change;
+      await deliveries[4].respond(reply({state:'need_code',code_channel:'phrase',code_beginning:'Tree'}));
+      await page.waitForFunction(()=>document.querySelector('#code-channel').textContent.includes('Tree'));
+      assert.equal(await page.$eval(entry, el=>el.value),'');
+      assert.match(await page.$eval('#code-label', el=>el.textContent),lang==='ar'?/العبارة/:/Secret phrase/);
+      await page.type(entry,' tree  house ');
+      await page.$eval(entry, el=>{
+        el.dispatchEvent(new CompositionEvent('compositionstart'));
+        el.form.requestSubmit();
+        el.dispatchEvent(new CompositionEvent('compositionend'));
+      });
+      assert.equal(await page.$eval(entry, el=>el.disabled),false);
+      const phrase = page.waitForRequest(r=>r.url().endsWith('/api/auth/code'));
+      await page.click('#form-code .primary');
+      await phrase;
+      assert.deepEqual(JSON.parse(deliveries[5].postData()),{code:'tree  house'});
+      await deliveries[5].respond({...reply({error:'invalid code'}),status:400});
+      await page.waitForFunction(()=>!document.querySelector('#form-code input').disabled);
+      assert.equal(await page.$eval(entry, el=>el.value),' tree  house ');
+      assert.equal(deliveries.length,6);
       assert.deepEqual(errors, []);
       await page.close();
       console.log('PASS', lang, 'QR expiry, cancellation, stale reply, password masking, flood wait, refusal, cleanup and code resend deadlines');

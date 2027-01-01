@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-86 reference paths read through EOF. The 93,627 pinned blobs include
+87 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,530 paths remain unread. Directory entries and submodule pointers
+and 93,529 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -25,7 +25,7 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
 | Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 25 |
-| morethanwords/tweb | `1ae8c3d000` | 11,748 | 10 |
+| morethanwords/tweb | `1ae8c3d000` | 11,748 | 11 |
 | UnigramDev/Unigram | `89e59151c2` | 3,528 | 18 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
 | telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 5 |
@@ -99,6 +99,7 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `src/tests/passwordInputFieldAccessibility.test.ts` lines 1–62
 * `src/pages/cards/AuthCodeCard.tsx` lines 1–633
 * `src/pages/sentCode.ts` lines 1–118
+* `src/components/codeInputField.tsx` lines 1–298
 
 ### UnigramDev files read through EOF
 
@@ -123,12 +124,13 @@ Telegram Desktop only, read through EOF in addition to those four paths
 
 ### Next source files
 
-1. Read Web K `src/components/codeInputField.tsx` from line 1. Check
-   keyboard composition and paste before extending word and phrase login.
-2. Read Web A `src/lib/calls/p2p/negotiator.ts` from line 1. Compare
+1. Read Web A `src/lib/calls/p2p/negotiator.ts` from line 1. Compare
    transport restart behavior without enabling any direct fallback.
-3. Read Unigram `Telegram/Collections/SearchMembersAndUsersCollection.cs`
+2. Read Unigram `Telegram/Collections/SearchMembersAndUsersCollection.cs`
    from line 1 to trace search, paging and cancellation.
+
+3. Read Web K `src/pages/cards/EmailSetupCard.tsx` from line 1 and trace
+   transitions into login email verification with synthetic data.
 
 ## License notes
 

@@ -8,6 +8,37 @@ import (
 	"github.com/gotd/td/tg"
 )
 
+func TestSMSWordAndPhraseHints(t *testing.T) {
+	m := &Manager{state: StateNeedCode}
+	word := &tg.AuthSentCodeTypeSMSWord{}
+	word.SetBeginning("T")
+	phrase := &tg.AuthSentCodeTypeSMSPhrase{}
+	phrase.SetBeginning("Tree")
+	for _, tc := range []struct {
+		kind            tg.AuthSentCodeTypeClass
+		channel, prefix string
+	}{
+		{word, "word", "T"},
+		{phrase, "phrase", "Tree"},
+		{&tg.AuthSentCodeTypeSMSWord{}, "word", ""},
+		{&tg.AuthSentCodeTypeSMS{}, "sms", ""},
+	} {
+		m.rememberCode("+0000000", &tg.AuthSentCode{Type: tc.kind}, time.Now())
+		got := m.Status()
+		if got.CodeChannel != tc.channel || got.CodeBeginning != tc.prefix {
+			t.Fatal("wrong code delivery details")
+		}
+		if !matchesCodeBeginning(" tree House ", got.CodeBeginning) || matchesCodeBeginning("wrong", got.CodeBeginning) != (tc.prefix == "") {
+			t.Fatal("incorrect prefix validation")
+		}
+		m.state = StateNeedPassword
+		if m.Status().CodeBeginning != "" {
+			t.Fatal("prefix remained visible after code entry")
+		}
+		m.state = StateNeedCode
+	}
+}
+
 func TestResendDeadlineFollowsChallenge(t *testing.T) {
 	m := &Manager{state: StateNeedCode}
 	now := time.Now()

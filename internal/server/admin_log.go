@@ -39,8 +39,15 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 	page, current, err := load(ctx, account, peer, filter, before)
 	if err != nil {
 		// The body is the stable sentinel, never the error the loader returned:
-		// a wrapped one can carry raw detail from the core.
-		fail(w, adminLogStatus(err), adminLogSentinel(err))
+		// a wrapped one can carry raw detail from the core. The owner is asked
+		// once more here, because a denial or a retry that belongs to an owner
+		// which has since retired is a stale status rather than an answer for
+		// whoever is current now.
+		status := adminLogStatus(err)
+		if current != nil && !current() {
+			status = http.StatusForbidden
+		}
+		fail(w, status, adminLogSentinel(err))
 		return
 	}
 	// A page that belongs to a session which has since changed is not this

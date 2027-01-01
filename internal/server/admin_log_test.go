@@ -123,6 +123,33 @@ func TestAdminLogAnswersAreDistinct(t *testing.T) {
 			}
 		})
 	}
+	// A failure that belongs to an owner which retires before the status is
+	// written is a stale status, not a retry for whoever is current now. A
+	// callback that is still current leaves the classification alone.
+	for _, tc := range []struct {
+		name    string
+		err     error
+		current func() bool
+		code    int
+	}{
+		{"a retry whose owner retired is a withdrawal", tg.ErrAdminLogRetryable, func() bool { return false }, http.StatusForbidden},
+		{"a denial whose owner retired is a withdrawal", tg.ErrAdminLogDenied, func() bool { return false }, http.StatusForbidden},
+		{"an unknown whose owner retired is a withdrawal", tg.ErrAdminLog, func() bool { return false }, http.StatusForbidden},
+		{"a retry whose owner is still current stays a retry", tg.ErrAdminLogRetryable, func() bool { return true }, http.StatusServiceUnavailable},
+		{"an unknown whose owner is still current stays unverified", tg.ErrAdminLog, func() bool { return true }, http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
+				func(context.Context, string, string, string, int64) (tg.AdminPage, func() bool, error) {
+					return tg.AdminPage{}, tc.current, tc.err
+				})
+			if w.Code != tc.code {
+				t.Fatalf("%s: got %d, want %d", tc.name, w.Code, tc.code)
+			}
+		})
+	}
+
 	// The owner can retire between the pre-check and the write. The gate is
 	// checked again immediately before the response, so an answer from an
 	// account that is no longer current is never written.

@@ -63,11 +63,15 @@ func adminLogAnswer(err error, current func() bool) error {
 // the composition can be tested from a raw error through the fetch to the
 // answer, rather than each half on its own.
 func adminLogCompose(page AdminPage, err error, current func() bool) (AdminPage, func() bool, error) {
-	if err != nil {
-		return AdminPage{}, nil, adminLogAnswer(err, current)
-	}
 	if current == nil || !current() {
 		return AdminPage{}, nil, ErrAdminLog
+	}
+	if err != nil {
+		// The answer is kept with the session it came from, so the route can ask
+		// once more at the moment it writes: a denial or a retry that belongs to
+		// an owner which retires before the write is a stale status, not an
+		// answer for whoever is current now.
+		return AdminPage{}, current, adminLogAnswer(err, current)
 	}
 	return page, current, nil
 }

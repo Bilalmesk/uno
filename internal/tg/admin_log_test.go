@@ -191,14 +191,28 @@ func TestAdminLogCompositionKeepsItsAnswer(t *testing.T) {
 			}
 		})
 	}
+	// A failure is returned with the session it came from, so the route can ask
+	// once more before writing the status; a stale session returns neither.
+	f := &fakeAdminLog{err: tgerr.New(420, "FLOOD_WAIT")}
+	page, err := fetchAdminLog(t.Context(), f, channel, "all", 0)
+	_, session, err := adminLogCompose(page, err, current)
+	if !errors.Is(err, ErrAdminLogRetryable) || session == nil || !session() {
+		t.Fatalf("a failure lost its session: %v, %v", err, session)
+	}
+	page, err = fetchAdminLog(t.Context(), f, channel, "all", 0)
+	_, session, err = adminLogCompose(page, err, held)
+	if !errors.Is(err, ErrAdminLog) || session != nil {
+		t.Fatalf("a stale failure kept a session: %v, %v", err, session)
+	}
+
 	// The positive control: a good page composes to a page, with the session it
 	// came from, so the rows above are the sorting and not the only output.
-	f := &fakeAdminLog{log: &tg.ChannelsAdminLogResults{Events: []tg.ChannelAdminLogEvent{
+	f = &fakeAdminLog{log: &tg.ChannelsAdminLogResults{Events: []tg.ChannelAdminLogEvent{
 		{ID: 9, Date: 10, Action: &tg.ChannelAdminLogEventActionChangeTitle{NewValue: "x"}},
 	}}}
-	page, err := fetchAdminLog(t.Context(), f, channel, "all", 0)
-	composed, session, err := adminLogCompose(page, err, current)
-	if err != nil || len(composed.Events) != 1 || session == nil || !session() {
+	page, err = fetchAdminLog(t.Context(), f, channel, "all", 0)
+	composed, good, err := adminLogCompose(page, err, current)
+	if err != nil || len(composed.Events) != 1 || good == nil || !good() {
 		t.Fatalf("a good page failed to compose: %v", err)
 	}
 }

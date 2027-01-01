@@ -202,6 +202,34 @@ FROZEN_JOBS = {
 # second time. Every property below is still asserted on the candidate, so the
 # only change this lets through is an unrepaired publish job becoming a repaired
 # one.
+def without_marked_property(job, marker, prop):
+    """The job with the marker, the property it marks, and the comments between.
+
+    Everything else is kept, including every other comment, so an unrelated edit
+    to the same job still shows up in the comparison. A marker with no property
+    under it, or a property that is not a plain key line, is an error rather than
+    something to skip: the marker is meant to name one reviewed change.
+    """
+    lines = job.decode("utf-8").splitlines(keepends=True)
+    marker_at = next((i for i, line in enumerate(lines) if line.strip() == marker), None)
+    if marker_at is None:
+        raise AssertionError("the repair marker {m!r} is not a line of the job".format(m=marker))
+    prop_at = None
+    for i in range(marker_at + 1, len(lines)):
+        stripped = lines[i].strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith(prop):
+            prop_at = i
+        break
+    if prop_at is None:
+        raise AssertionError(
+            "the repair marker {m!r} does not sit directly above a {p!r} line; a marker that names a "
+            "property has to be the line before it, with only comments between".format(m=marker, p=prop))
+    kept = lines[:marker_at] + lines[prop_at + 1:]
+    return "".join(kept).encode()
+
+
 def repair_markers(entry):
     """The markers one job's entry names: one repair, or several.
 
@@ -214,6 +242,16 @@ def repair_markers(entry):
         return ()
     return (entry,) if isinstance(entry, str) else tuple(entry)
 
+
+# A fresh marker used to exempt the whole job: any other edit to the same job came
+# in under it, and the review that passed was a review of the marker. So a marker
+# that buys one property names that property here, and the job is then compared
+# with the marker and the property removed. What is left has to equal the
+# baseline byte for byte, which is the difference between "this tree installs the
+# reviewed bound" and "this tree may edit the job".
+REPAIR_PROPERTY = {
+    "harness": ("# freeze-repair: harness-timeout", "timeout-minutes:"),
+}
 
 FREEZE_REPAIR = {
     # The interface job's shard count. It is the critical path on every merge and
@@ -738,6 +776,21 @@ for key in sorted(FROZEN_JOBS):
             if marker.encode() not in base_jobs[key] and marker.encode() in draft_jobs[key]
         ]
         if fresh:
+            reviewed = REPAIR_PROPERTY.get(key)
+            if reviewed and reviewed[0] in fresh:
+                marker, prop = reviewed
+                assert normalised(without_marked_property(draft_jobs[key], marker, prop)) == normalised(base_jobs[key]), (
+                    "the release-path job {k} ({w}) carries the repair marker {m!r} and changes something "
+                    "else as well. A marker buys the property it names, not the job: with the marker and "
+                    "its {p!r} line removed the job has to equal the baseline byte for byte, so an "
+                    "unrelated edit cannot ride in under a reviewed bound".format(
+                        k=key, w=FROZEN_JOBS[key], m=marker, p=prop))
+                print(
+                    "The release-path job {k} ({w}) carries the repair marker {m!r}, and with that marker "
+                    "and its {p!r} line removed it is byte-identical to the baseline: the marker buys the "
+                    "bound it names and nothing else.".format(k=key, w=FROZEN_JOBS[key], m=marker, p=prop))
+                repair_allowed.add(key)
+                continue
             # The tree that installs the repair, and only that tree: the
             # baseline's copy of the job does not carry it yet and this one does.
             print(

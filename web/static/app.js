@@ -27361,11 +27361,16 @@ function bindApp() {
       historyGestureAt = performance.now();
     }
     // The next page is asked for three screens out, so a reader walking up the
-    // history meets it already there instead of waiting at the top. Both
-    // directions wait for the reader: a chat that opened on an unread landing
-    // keeps exactly the window the core bounded until someone moves it.
+    // history meets it already there instead of waiting at the top, and only
+    // once they have moved it themselves.
+    // At the edge there is nothing left to read, so the page is asked for
+    // whether or not a gesture was seen: a programmatic scroll, a scrollbar
+    // drag that fires no pointer event and a caller that sets scrollTop all
+    // still need it, and this is the behaviour the app had before the distance
+    // existed. The three-screen fetch is the one that waits for the reader,
+    // because that is the one that would widen a window the core bounded.
     const moving = performance.now() - historyGestureAt < 1500;
-    if (moving && box.scrollTop < historyPreloadDistance(box)) loadOlder();
+    if (box.scrollTop < HISTORY_EDGE || (moving && box.scrollTop < historyPreloadDistance(box))) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.

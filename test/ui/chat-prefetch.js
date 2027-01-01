@@ -77,7 +77,29 @@ const puppeteer = require('puppeteer-core');
     assert.ok(olderPages.length > requestsBefore, 'the page came from the core, not from memory');
     assert.equal(result.ordered, true, 'the prepended page keeps message order');
     assert.equal(result.unique, true, 'the prepended page brings no duplicate');
-    console.log(`prefetch: ${result.count} messages, fetched ${olderPages.length - requestsBefore} page(s) at ${result.top}px from the top`);
+    const fetched = olderPages.length - requestsBefore;
+    // The case that catches a trigger gated on a gesture it cannot see. A scroll
+    // with no wheel, key or pointer event in front of it - a programmatic jump,
+    // a scrollbar drag that fires none, a caller that sets scrollTop - still has
+    // to ask for the older page, because at the edge there is nothing left to
+    // read. The distance fetch above may wait for the reader; this one may not.
+    olderPages.length = 0;
+    const bare = await page.evaluate(async () => {
+      const box = document.querySelector('#messages');
+      const had = state.messages.length;
+      box.scrollTop = 0;
+      box.dispatchEvent(new Event('scroll'));
+      const deadline = performance.now() + 5000;
+      while (performance.now() < deadline && state.messages.length === had) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return state.messages.length > had;
+    });
+    assert.ok(bare, 'a scroll with no gesture in front of it fetched nothing');
+    assert.ok(olderPages.length > 0 && olderPages.every((b) => b > 0),
+      `a scroll with no gesture asked before=${olderPages.join(',') || 'nothing'}`);
+    console.log(`bare scroll: asked before=${olderPages.join(',')}`);
+    console.log(`prefetch: ${result.count} messages, fetched ${fetched} page(s) at ${result.top}px from the top`);
   } finally {
     await browser.close();
   }

@@ -52,6 +52,37 @@ const puppeteer = require('puppeteer-core');
     });
     const formats = () => page.evaluate(() => composerFormat().map((e) => ({ t: e.t, o: e.o, l: e.l })));
 
+    const formatKey = async (key, shift = false) => {
+      await page.keyboard.down('Control');
+      if (shift) await page.keyboard.down('Shift');
+      await page.keyboard.press(key);
+      if (shift) await page.keyboard.up('Shift');
+      await page.keyboard.up('Control');
+    };
+    for (const [key, shift, type] of [['u', false, 'underline'], ['x', true, 'strike'],
+      ['p', true, 'spoiler'], ['q', true, 'quote'], ['m', false, 'code'], ['b', true, 'pre']]) {
+      await put('😀 نص');
+      await select(3, 5);
+      await formatKey(key, shift);
+      assert.deepEqual(await formats(), [{ t: type, o: 3, l: 2 }]);
+      await formatKey(key, shift);
+      assert.deepEqual(await formats(), []);
+    }
+    await put('abcdef');
+    await select(0, 6);
+    await bold();
+    await select(2, 4);
+    await bold();
+    assert.deepEqual(await formats(), [{t:'bold',o:0,l:2}, {t:'bold',o:4,l:2}]);
+    await select(1, 5);
+    await bold();
+    assert.deepEqual(await formats(), [{t:'bold',o:0,l:6}], 'merge both unselected ends');
+    await formatKey('i');
+    await select(2, 4);
+    await formatKey('n', true);
+    assert.deepEqual(await formats(), [{t:'bold',o:0,l:2}, {t:'bold',o:4,l:2},
+      {t:'italic',o:1,l:1}, {t:'italic',o:4,l:1}], 'clear only the selected interval');
+
     // 1. An Arabic line with one word bolded by the shortcut. "سعر الطلب " is
     // ten UTF-16 units, so the number sits at 10..14 and must stay there.
     const arabic = 'سعر الطلب 1200 درهم';

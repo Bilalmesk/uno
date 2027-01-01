@@ -347,6 +347,9 @@ PROTECTED_MESSAGES = MESSAGES[:3] + [
   # Never answered: the core says unknown once and allowed afterwards, so a test
   # can show that the action waits for the answer rather than guessing.
   {**msg(505, now-20, "the app has not checked this one yet"), "noforwards": "unknown"},
+  # A photo whose answer never resolves: the save paths have to say what they
+  # could not check, in both languages, and save nothing either way.
+  {**msg(507, now-15, "", kind="photo", mj='{"w": 320, "h": 200}'), "noforwards": "unknown"},
 ]
 
 # Entity offsets are UTF-16 code units, and the page slices JS strings with
@@ -1396,6 +1399,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if p == '/api/sticker-set':
             query = parse_qs(urlparse(self.path).query)
             want = (query.get('set') or [''])[0]
+            collection = (query.get('collection') or [''])[0]
+            if collection in ('recent', 'favorites', 'gifs'):
+                doc = {'recent': '6361600000000000001', 'favorites': '6361600000000000002',
+                       'gifs': '7361600000000000002'}[collection]
+                return self._json({"stickers": [{"doc": doc, "alt": "" if collection == 'gifs' else "⭐"}]})
             STATS.setdefault("sticker_sets", []).append(want)
             if want == '5361600000000000001':
                 docs = [
@@ -1588,13 +1596,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(("event: status\ndata: " + st + "\n\n").encode())
             self.wfile.flush()
             _t.sleep(0.4)
-            # A typing event is what a live client sends when the other side is
-            # typing. It is not part of the dice fixture, and in that mode it
-            # used to overwrite the chat-list preview the dice harness reads, so
-            # the row could pass or fail on timing alone. The dice mode leaves it
-            # out; every other mode still gets it, and typing-header.js is the
-            # harness that measures the typing row itself.
-            if MODE != 'app-dice':
+            # The dice and calls fixtures assert the last message preview.
+            # A synthetic typing event temporarily replaces that exact row.
+            if MODE not in ('app-dice', 'app-calls'):
                 payload = json.dumps({"user_key": "user:1", "action": "typing"})
                 self.wfile.write(("event: typing\ndata: " + payload + "\n\n").encode())
                 self.wfile.flush()
@@ -1676,7 +1680,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # A full-size request for a message that has no photo is not a
                 # photo: answering it with the default picture would let a copy
                 # or a save of nothing pass by getting bytes anyway.
-                if not thumb and msg_id not in {'503', '504', '506'}:
+                if not thumb and msg_id not in {'503', '504', '506', '507'}:
                     self.send_error(404, 'no such photo')
                     return
                 mime = 'image/png'
@@ -1964,6 +1968,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                         return {"state": "unknown",
                                 "reason": "The app has not checked this message yet."}
                     return {"state": "allowed"}
+                if one == '507':
+                    return {"state": "unknown",
+                            "reason": "The app has not checked this message yet."}
                 if one in protected:
                     return {"state": "protected",
                             "reason": "This message is protected and cannot be copied."}
@@ -1984,6 +1991,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                     return self._json({"state": "unknown",
                                        "reason": "The app has not checked this message yet."})
                 return self._json({"state": "allowed"})
+            if msg_id == '507':
+                return self._json({"state": "unknown",
+                                   "reason": "The app has not checked this message yet."})
             if msg_id in protected:
                 return self._json({"state": "protected",
                                    "reason": "This message is protected and cannot be copied."})
@@ -2154,6 +2164,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 pass
             return self._json({"ok": True})
+        if route == '/api/sticker-search':
+            return self._json({'stickers': [{'doc': '6361600000000000003', 'alt': 'Match'}]})
+        if route == '/api/sticker-collection':
+            return self._json({'ok': True})
         if route == '/api/send-sticker':
             body = {}
             try:

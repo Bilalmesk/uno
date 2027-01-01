@@ -19,18 +19,36 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NOW = Math.floor(Date.UTC(2026, 11, 19, 11, 0) / 1000);
 const CHANNEL = { key: 'channel:3', kind: 'channel', id: 3, access_hash: 77, title: 'Build Room', username: '', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 };
 const PERSON = { key: 'user:1', kind: 'user', id: 1, access_hash: 5, title: 'Hamza Amrani', username: 'hamza_a', photo_id: 0, photo_dc: 0, bot: false, self: false, verified: false, updated_at: 0 };
+const VIEWER = {
+  owner: true, admin: true,
+  rights: ['ban_users', 'add_admins', 'manage_call'],
+  ceiling: ['ban_users', 'add_admins', 'invite_users', 'change_info', 'manage_call'],
+};
 const ROSTER = {
   peer: 'channel:3',
   total: 4,
   live: true,
+  viewer: VIEWER,
   members: [
     { key: 'user:5012345678', kind: 'user', name: 'Bilal Meskine', username: 'Bilalmesk', self: true, admin: true, owner: true },
-    { key: 'user:1', kind: 'user', name: 'Hamza Amrani', username: 'hamza_a', admin: true },
-    { key: 'user:2', kind: 'user', name: 'Sara Bennani' },
+    { key: 'user:1', kind: 'user', name: 'Hamza Amrani', username: 'hamza_a', admin: true, editable: true,
+      rank: '<b>Moderator</b>', promoted_by: 'Team Lead', rights: ['ban_users', 'manage_call', 'unknown_flag'] },
+    { key: 'user:2', kind: 'user', name: 'Sara Bennani', editable: true },
     { key: 'user:9', kind: 'bot', name: 'Uno Bot', username: 'unobot' },
   ],
 };
+// The three shapes this review found: an account with no rights here, an owner
+// who is not on the page of the roster, and an administrator holding a right
+// the caller may not grant.
+const PAYLOADS = {
+  member: { ...ROSTER, viewer: {}, members: ROSTER.members.map(({ editable, ...m }) => m) },
+  absent: { ...ROSTER, members: ROSTER.members.filter((m) => !m.self) },
+  blocked: { ...ROSTER, members: ROSTER.members.map((m) => m.key === 'user:1' ? { ...m, editable: undefined, edit_blocked: 'rights' }
+    : m.key === 'user:2' ? { ...m, editable: undefined, edit_blocked: 'ineligible' } : m) },
+};
 const state = { mode: 'ok', held: null };
+const decisions = [];
+const adminWrites = [];
 
 function serve() {
   const json = (res, obj, code = 200) => {
@@ -56,14 +74,79 @@ function serve() {
       const peer = key === PERSON.key ? PERSON : CHANNEL;
       return json(res, { messages: [last(peer)], peers: { [peer.key]: peer }, read_outbox: 40, read_inbox: 40 });
     }
+    if (p === '/api/admin-log') {
+      const params = url.searchParams;
+      if (params.get('peer') !== CHANNEL.key || params.get('account_id') !== '5012345678' ||
+          params.get('filter') === 'calls') return json(res, {}, 403);
+      const first = { actor: '<b>Moderator</b>', kind: 'admin', date: NOW };
+      const next = { actor: '', kind: 'restriction', date: NOW - 5 };
+      if (params.get('before') === '9007199254741950') return json(res, { peer: CHANNEL.key, events: [next] });
+      if (params.get('filter') === 'messages') return json(res, { peer: CHANNEL.key, events: [] });
+      return json(res, { peer: CHANNEL.key, events: [first], before: '9007199254741950' });
+    }
     if (p === '/api/members') {
       const peer = url.searchParams.get('peer');
       if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
       if (peer !== ROSTER.peer) return json(res, { error: 'The member list is unavailable.' }, 404);
-      const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : ROSTER;
+      const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : (PAYLOADS[state.mode] || ROSTER);
       // 'slow' holds the answer so a case can change the chat while it is out.
       if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
       return json(res, payload);
+    }
+    if (p === '/api/admin-rights') {
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', part => { body += part; });
+        req.on('end', () => {
+          const change = JSON.parse(body);
+          adminWrites.push(change);
+          if (change.action === 'dismiss') return json(res, {}, 409);
+          json(res, { peer: change.peer, user: change.user, action: change.action });
+        });
+        return;
+      }
+      const user = url.searchParams.get('user');
+      const member = ROSTER.members.find(m => m.key === user);
+      if (!member || url.searchParams.get('peer') !== CHANNEL.key || url.searchParams.get('account_id') !== '5012345678') {
+        return json(res, {}, 403);
+      }
+      return json(res, {
+        user, name: member.name, peer: CHANNEL.key, existing: !!member.admin,
+        rank: member.admin ? 'Mod' : '', rights: member.admin ? ['ban_users'] : [],
+        allowed: ['ban_users', 'add_admins', 'invite_users'], revision: 'review-' + user,
+      });
+    }
+    if (p === '/api/member-restrictions' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', part => { raw += part; });
+      req.on('end', () => {
+        const data = JSON.parse(raw);
+        decisions.push(data);
+        json(res, { peer: data.peer, user: data.user, action: 'restrict', until: NOW + data.hours * 3600 });
+      });
+      return;
+    }
+    if (p === '/api/member-bans') {
+      if (req.method === 'POST') {
+        let raw = '';
+        req.on('data', part => { raw += part; });
+        req.on('end', () => {
+          const data = JSON.parse(raw);
+          decisions.push(data);
+          if (state.mode === 'deny-ban') return json(res, {}, 403);
+          const until = data.action === 'unban' ? 0 : (data.hours > 0 ? NOW + data.hours * 3600 : 0);
+          json(res, { peer: data.peer, user: data.user, action: data.action, until });
+        });
+        return;
+      }
+      const mode = url.searchParams.get('mode');
+      if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
+          state.mode === 'no-ban-rights') return json(res, {}, 403);
+      return json(res, { peer: CHANNEL.key, mode, defaults: mode === 'restrict' ?
+        {allowed:{text:true,links:true,photos:true,videos:false,files:true,invite:true,reactions:true}} : undefined, members: [
+        { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode,
+          ...(mode === 'banned' ? { until: NOW + 720 * 3600 } : {}) },
+      ] });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -127,6 +210,13 @@ function serve() {
         window.__releaseMembers = null;
         window.fetch = (input, init) => {
           const url = typeof input === 'string' ? input : (input && input.url) || '';
+          if (url.includes('/api/admin-log?') && url.includes('filter=rights')) {
+            return new Promise(resolve => {
+              window.__releaseLog = () => resolve(new Response(JSON.stringify({
+                peer: 'channel:3', events: [{ actor: 'Stale', kind: 'admin', date: 1 }],
+              }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+            });
+          }
           if (url.includes('/api/members') && window.__holdMembers) {
             return new Promise((resolve) => {
               window.__releaseMembers = () => resolve(new Response(window.__membersPayload, { status: 200, headers: { 'Content-Type': 'application/json' } }));
@@ -185,6 +275,198 @@ function serve() {
         JSON.stringify(roster.rows.map((row) => row.handle)));
       check(`the footer says how many the chat holds (${lang})`, roster.count === words.total, roster.count);
       check(`the panel names the chat it belongs to (${lang})`, roster.peer === 'Build Room', roster.peer);
+      decisions.length = 0;
+      await page.click('#manage-bans');
+      const choose = async () => {
+        await page.waitForSelector('#ban-rows button', { visible: true, timeout: 5000 });
+        await page.click('#ban-rows button');
+      };
+      await choose();
+      check(`unban explains readmission and focuses cancel (${lang})`, await page.evaluate(language =>
+        document.activeElement.id === 'ban-cancel' && document.querySelector('#ban-time').hidden &&
+        document.querySelector('#ban-effect').textContent.includes(language === 'ar' ? 'لن تُرسل' : 'No invitation') &&
+        !document.querySelector('#ban-person b'), lang));
+      await page.click('#ban-cancel');
+      await page.type('#ban-search', 'not-here');
+      check(`cancel and search never change membership (${lang})`,
+        !decisions.length && await page.$eval('#ban-rows', list => list.hidden));
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      check(`a ban defaults to a day and needs confirmation (${lang})`,
+        !decisions.length && await page.$eval('#ban-hours', s => s.value === '24'));
+      await page.select('#ban-hours', '168');
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      const accepted = await page.$eval('#ban-status', el => el.textContent);
+      const acceptedWords = await page.evaluate((until) => {
+        const when = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(until * 1000));
+        return t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => when);
+      }, NOW + 168 * 3600);
+      check(`one scoped timed ban (${lang})`, decisions.length === 1 && decisions[0].account_id === '5012345678' &&
+        decisions[0].peer === CHANNEL.key && decisions[0].user === 'user:2' && decisions[0].revision === 'test-recent' &&
+        decisions[0].action === 'ban' && decisions[0].hours === 168, JSON.stringify(decisions[0]));
+      check(`the line says what was accepted and the end that was requested (${lang})`, accepted === acceptedWords, accepted + ' != ' + acceptedWords);
+
+      // A duration that is not one of the accepted values used to reach the core
+      // as Number('') = 0, a ban with no end. It is refused instead.
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      await page.evaluate(() => { document.querySelector('#ban-hours').value = ''; });
+      const sentBefore = decisions.length;
+      await page.click('#ban-confirm');
+      await sleep(200);
+      const refusedDuration = await page.evaluate(() => ({
+        status: document.querySelector('#ban-status').textContent,
+        choice: document.querySelector('#ban-choice').hidden,
+      }));
+      check(`an empty duration is refused, not sent as permanent (${lang})`,
+        decisions.length === sentBefore && refusedDuration.choice === false &&
+        refusedDuration.status === (lang === 'ar' ? 'اختر مدة الحظر.' : 'Choose a ban duration.'),
+        JSON.stringify({ sent: decisions.length - sentBefore, ...refusedDuration }));
+      await page.select('#ban-mode', 'banned');
+      await choose();
+      const listedEnd = await page.evaluate(() => document.querySelector('#ban-rows .member-when')?.textContent || '');
+      const wantedEnd = await page.evaluate((until) =>
+        new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(new Date(until * 1000)),
+        NOW + 720 * 3600);
+      check(`a thirty-day ban shows its end in the banned list (${lang})`, listedEnd === wantedEnd, listedEnd + ' != ' + wantedEnd);
+      state.mode = 'deny-ban';
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      check(`a refused unban is never retried (${lang})`,
+        decisions.length === 2 && decisions[1].action === 'unban' && decisions[1].hours === 0 &&
+        decisions[1].revision === 'test-banned' && !(await page.$('#ban-rows li')) &&
+        (await page.$eval('#ban-status', el => el.textContent)).includes(lang === 'ar' ? 'تعذّر تأكيد' : 'Could not confirm'));
+      state.mode = 'no-ban-rights';
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+      check(`no authority leaves no selectable rows (${lang})`,
+        !(await page.$('#ban-rows button')) && (await page.$eval('#ban-status', el => el.textContent)).includes(lang === 'ar' ? 'تعذّر التحقّق' : 'Could not verify'));
+      state.mode = 'ok';
+      await page.select('#ban-mode','restrict');
+      await choose();
+      const opt = key => '#member-limit-options input[value="' + key + '"]';
+      check(`restrictions omit unavailable rights and permanent duration (${lang})`,
+        !(await page.$(opt('videos'))) && await page.$eval('#ban-hours option[value="0"]', o => o.hidden && o.disabled));
+      await page.click('#ban-confirm');
+      check(`empty restriction cannot become an unban (${lang})`, decisions.length === 2 &&
+        await page.$eval('#ban-choice', e => !e.hidden));
+      await page.click(opt('text'));
+      check(`blocking text blocks link previews (${lang})`, await page.$eval(opt('links'), e => e.checked && e.disabled));
+      await page.click('#ban-cancel');
+      await choose();
+      check(`restriction cancellation forgets choices (${lang})`, !(await page.$('#member-limit-options input:checked')));
+      await page.click(opt('photos'));
+      await page.select('#ban-hours','1');
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      check(`a temporary photo restriction never requests removal (${lang})`,
+        decisions.length === 3 && decisions[2].revision === 'test-restrict' && decisions[2].hours === 1 &&
+        JSON.stringify(decisions[2].deny) === '["photos"]' && !('action' in decisions[2]) &&
+        (await page.$eval('#ban-status', e => e.textContent)).includes(lang === 'ar' ? 'القيود' : 'restrictions'));
+      await page.click('#ban-close');
+      await page.waitForSelector('#members-list summary', { visible: true });
+      await page.focus('#members-list summary');
+      await page.keyboard.press('Enter');
+      const admin = await page.evaluate(() => {
+        const panels = document.querySelectorAll('#members-list details');
+        const d = panels[0];
+        return { count: panels.length, open: d.open, text: d.innerText, markup: !!d.querySelector('b') };
+      });
+      check(`only reported admin rights are shown by keyboard (${lang})`,
+        admin.count === 1 && admin.open && admin.text.includes(lang === 'ar' ? 'حظر المستخدمين' : 'Ban users') &&
+        admin.text.includes(lang === 'ar' ? 'إدارة المكالمات' : 'Manage calls') &&
+        !admin.text.includes('unknown_flag') && !admin.text.includes(lang === 'ar' ? 'إضافة مشرفين' : 'Add admins'), admin.text);
+      check(`the title is plain text and the promoter is named (${lang})`,
+        admin.text.includes('<b>Moderator</b>') && !admin.markup && admin.text.includes('Team Lead'), admin.text);
+
+      adminWrites.length = 0;
+      const editUser = async id => {
+        const selector = '#members-list [data-member="user:' + id + '"] .edit-admin';
+        await page.waitForSelector(selector, { visible: true });
+        await page.click(selector);
+        await page.waitForSelector('#admin-choices input', { visible: true });
+      };
+      check(`no authoring button for owner, self or bot (${lang})`,
+        await page.$$eval('#members-list .edit-admin', buttons => buttons.length === 2 &&
+          buttons.every(b => ['user:1','user:2'].includes(b.closest('li').dataset.member))));
+      await editUser(2);
+      check(`promotion starts without grants and no dismissal (${lang})`,
+        !(await page.$('#admin-choices :checked')) && await page.$eval('#admin-dismiss', button => button.hidden));
+      await page.click('#admin-review');
+      check(`empty grants are refused (${lang})`, !adminWrites.length && await page.$eval('#admin-check', el => el.hidden));
+      await page.click('#admin-choices [value="add_admins"]');
+      await page.click('#admin-review');
+      check(`delegation is explicit and back is focused (${lang})`,
+        !adminWrites.length && await page.evaluate(language => document.activeElement.id === 'admin-back' &&
+          document.querySelector('#admin-diff').innerText.includes(language === 'ar' ? 'بتعيين مشرفين' : 'appoint other administrators'), lang));
+      await page.click('#admin-back');
+      await page.click('#admin-choices [value="add_admins"]');
+      await page.click('#admin-choices [value="invite_users"]');
+      await page.type('#admin-rank', '<b>Lead</b>');
+      await page.click('#admin-review');
+      check(`review uses text for the new title (${lang})`,
+        !(await page.$('#admin-diff b')) && (await page.$eval('#admin-diff', el => el.textContent)).includes('<b>Lead</b>'));
+      await page.click('#admin-commit');
+      await page.waitForFunction(text => document.querySelector('#admin-status').textContent === text, { timeout: 5000 },
+        lang === 'ar' ? 'تم تحديث المشرف.' : 'Administrator updated.');
+      const promotion = adminWrites[0];
+      check(`only confirmed grants were submitted (${lang})`,
+        adminWrites.length === 1 && promotion.rights.join() === 'invite_users' && promotion.action === 'save' &&
+        promotion.user === 'user:2' && promotion.rank === '<b>Lead</b>' && promotion.revision === 'review-user:2' &&
+        promotion.peer === CHANNEL.key && promotion.account_id === '5012345678');
+      await page.click('#admin-close');
+      await editUser(1);
+      check(`only server-provided rights are available (${lang})`,
+        await page.$$eval('#admin-choices input', all => all.length === 3 && all.filter(i => i.checked).map(i => i.value).join() === 'ban_users'));
+      await page.click('#admin-dismiss');
+      check(`dismissal waits for its own confirmation (${lang})`,
+        adminWrites.length === 1 && await page.$eval('#admin-commit', el => el.textContent) === (lang === 'ar' ? 'تأكيد الإعفاء' : 'Confirm dismissal'));
+      await page.click('#admin-commit');
+      await page.waitForFunction(text => document.querySelector('#admin-status').textContent.includes(text), { timeout: 5000 },
+        lang === 'ar' ? 'تعذّر تأكيد' : 'Could not confirm');
+      check(`dismissal refusal consumes the review once (${lang})`, adminWrites.length === 2 &&
+        adminWrites[1].action === 'dismiss' && !adminWrites[1].rights.length && adminWrites[1].user === 'user:1');
+      await page.click('#admin-close');
+      await page.waitForSelector('#members-list .member-row', { visible: true });
+
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .admin-event');
+      const log = await page.$eval('#members', panel => ({
+        title: panel.querySelector('#admin-log-toggle').textContent.trim(),
+        text: panel.querySelector('.admin-event').innerText,
+        markup: !!panel.querySelector('.admin-event b'),
+        date: panel.querySelector('.admin-event time').dateTime,
+      }));
+      check(`admin log is localized and text only (${lang})`,
+        log.title === (lang === 'ar' ? 'سجل المشرفين' : 'Admin log') &&
+        log.text.includes(lang === 'ar' ? 'غيّر صلاحيات المشرف' : 'Changed administrator rights') &&
+        log.text.includes('<b>Moderator</b>') && !log.markup && log.date === new Date(NOW * 1000).toISOString(), log.text);
+      await page.click('#admin-log-older');
+      await page.waitForFunction(date => document.querySelector('.admin-event time')?.dateTime === date, { timeout: 5000 }, new Date((NOW - 5) * 1000).toISOString());
+      check(`the cursor retains all its digits and the last page ends (${lang})`,
+        await page.$eval('#admin-log-older', b => b.hidden));
+      await page.select('#admin-log-filter', 'rights');
+      await page.waitForFunction(() => !!window.__releaseLog);
+      await page.select('#admin-log-filter', 'messages');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'));
+      await page.evaluate(async () => {
+        window.__releaseLog();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      check(`a retired log filter cannot repaint the dialog (${lang})`,
+        !(await page.$eval('#members', panel => panel.textContent.includes('Stale'))));
+      check(`empty filter results clear the previous page (${lang})`,
+        await page.$eval('#members-status', s => s.textContent) === (lang === 'ar' ? 'لم يتم العثور على أحداث.' : 'No events found.') &&
+        !(await page.$('.admin-event')));
+      await page.select('#admin-log-filter', 'calls');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'));
+      check(`admin log refusal is distinct from empty (${lang})`,
+        (await page.$eval('#members-status', s => s.textContent)).includes(lang === 'ar' ? 'تعذّر تحميل سجل المشرفين' : 'Could not load the admin log'));
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .member-row');
+      check(`returning to the roster clears event controls (${lang})`,
+        await page.$eval('#admin-log-filter', el => el.hidden));
 
       // Closing and reopening reads again: the roster is never a cache.
       await page.click('#members-close');
@@ -285,6 +567,63 @@ function serve() {
       const personActions = await openMenu();
       check(`a person's header menu offers no member list (${lang})`, !personActions.includes('members'), JSON.stringify(personActions));
       await page.keyboard.press('Escape');
+
+      // An account with no rights here is offered none of the three entries:
+      // before this, every one of them was a click that ended in a refusal.
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(400);
+      state.mode = 'member';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+      const asMember = await page.evaluate(() => ({
+        bans: document.querySelector('#manage-bans').hidden,
+        log: document.querySelector('#admin-log-controls').hidden,
+        edits: document.querySelectorAll('#members-list .edit-admin').length,
+      }));
+      check(`a plain member is offered no ban, log or edit entry (${lang})`,
+        asMember.bans === true && asMember.log === true && asMember.edits === 0, JSON.stringify(asMember));
+      await page.click('#members-close');
+      await sleep(150);
+
+      // The owner outside the page of the roster still gets every entry, which
+      // is what reading the caller's own row buys.
+      state.mode = 'absent';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 });
+      const absent = await page.evaluate(() => ({
+        rows: document.querySelectorAll('#members-list .member-row').length,
+        bans: document.querySelector('#manage-bans').hidden,
+        log: document.querySelector('#admin-log-controls').hidden,
+        edits: document.querySelectorAll('#members-list .edit-admin').length,
+      }));
+      check(`the caller outside the page still gets the entries (${lang})`,
+        absent.rows === 3 && absent.bans === false && absent.log === false && absent.edits === 2, JSON.stringify(absent));
+      await page.click('#members-close');
+      await sleep(150);
+
+      // An administrator holding a right beyond the ceiling keeps the entry,
+      // disabled, and says which reason it is.
+      state.mode = 'blocked';
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      await page.waitForSelector('#members-list [data-member="user:1"] .edit-admin', { timeout: 5000 });
+      const blocked = await page.evaluate(() => {
+        const held = document.querySelector('#members-list [data-member="user:1"] .edit-admin');
+        const paid = document.querySelector('#members-list [data-member="user:2"] .edit-admin');
+        return {
+          disabled: held.disabled, title: held.title, label: held.getAttribute('aria-label'),
+          paid: paid && paid.disabled, paidTitle: paid && paid.title,
+        };
+      });
+      check(`an administrator beyond the ceiling is disabled with its reason (${lang})`,
+        blocked.disabled === true && blocked.title.length > 0 && blocked.label.includes(blocked.title) &&
+        blocked.paid === true && blocked.paidTitle.length > 0 && blocked.paidTitle !== blocked.title,
+        JSON.stringify(blocked));
+      state.mode = 'ok';
+      await page.click('#members-close');
+      await sleep(150);
 
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));
       await context.close();

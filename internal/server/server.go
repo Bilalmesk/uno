@@ -122,8 +122,10 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/auth/phone", s.handlePhone)
+	s.mux.HandleFunc("POST /api/auth/qr", s.handleQRLogin)
 	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
+	s.mux.HandleFunc("POST /api/auth/password/back", s.handlePasswordBack)
 	s.mux.HandleFunc("POST /api/auth/resend", s.handleResend)
 	s.mux.HandleFunc("POST /api/auth/call", s.handleCall)
 	s.mux.HandleFunc("POST /api/auth/signup", s.handleSignup)
@@ -139,6 +141,12 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
 	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
+	s.mux.HandleFunc("POST /api/invites/create", s.handleCreateInvite)
+	s.mux.HandleFunc("GET /api/member-bans", s.handleBanMembers)
+	s.mux.HandleFunc("POST /api/member-bans", s.handleBanDecision)
+	s.mux.HandleFunc("POST /api/member-restrictions", s.handleRestrictMember)
+	s.mux.HandleFunc("GET /api/admin-rights", s.handleReviewAdmin)
+	s.mux.HandleFunc("POST /api/admin-rights", s.handleEditAdmin)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/history/reload", s.handleHistoryReload)
@@ -149,8 +157,11 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
+	s.mux.HandleFunc("GET /api/admin-log", s.handleAdminLog)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("POST /api/peer-profile/block", s.handlePeerBlock)
+	s.mux.HandleFunc("POST /api/peer-profile/call-reminder", s.handleCallReminder)
+	s.mux.HandleFunc("POST /api/peer-profile/group-defaults", s.handleGroupDefaults)
 	s.mux.HandleFunc("POST /api/peer-profile/report", s.handlePeerReport)
 	s.mux.HandleFunc("POST /api/peer-profile/contact", s.handlePeerContactAdd)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)
@@ -240,6 +251,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/media-b64", s.handleMediaBase64)
 	s.mux.HandleFunc("GET /api/emoji", s.handleEmoji)
 	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("POST /api/sticker-search", s.handleStickerSearch)
+	s.mux.HandleFunc("POST /api/sticker-collection", s.handleStickerCollection)
 	s.mux.HandleFunc("GET /api/sticker-set", s.handleStickerSet)
 	s.mux.HandleFunc("GET /api/sticker", s.handleSticker)
 	s.mux.HandleFunc("POST /api/send-sticker", s.handleSendSticker)
@@ -371,6 +384,17 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.mgr.Status())
 }
 
+func (s *Server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	image, err := s.mgr.QRLogin(ctx)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"image": image, "status": s.mgr.Status()})
+}
+
 func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Phone string `json:"phone"`
@@ -444,6 +468,20 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handlePasswordBack(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !readExactFields(http.MaxBytesReader(w, r.Body, 32), map[string]any{}) {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	status, ok := s.mgr.LeavePasswordStep()
+	if !ok {
+		http.Error(w, "sign-in step changed", http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
@@ -768,6 +806,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	var unreadAnchor int
+	// Both page directions must distinguish a fresh response from a fallback.
+	refreshFailed := false
+	refreshReason := ""
 	rawAround := r.URL.Query().Get("around")
 	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
 	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
@@ -878,9 +919,18 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			defer cancel()
 			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
 				msgs = fetched
-			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
-				fail(w, http.StatusBadGateway, ferr)
+			} else if r.Context().Err() != nil {
 				return
+			} else {
+				// A deletion can race the live request. Never return the
+				// pre-request snapshot or vouch for its continuity.
+				msgs, err = s.st.MessagesAfter(peer, id, limit)
+				refreshFailed = true
+				refreshReason = tg.HistoryFailureCategory(ctx, ferr)
+				if err == nil && len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+					fail(w, http.StatusBadGateway, ferr)
+					return
+				}
 			}
 		}
 	} else if topic <= 0 {
@@ -890,11 +940,6 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	refreshFailed := false
-	// refreshReason says why the live page was not the one served. The window
-	// shows a rate limit or a slow answer as a wait, and says nothing at all
-	// about a view the reader already left, so neither reads as a failure.
-	refreshReason := ""
 	var nextBefore *int
 	rawAfterPresent := r.URL.Query().Get("after") != ""
 	if topic > 0 && rawAround == "" && !rawAfterPresent && (history == nil || history.Status().State != tg.StateReady) {
@@ -1420,13 +1465,14 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		tg.ForwardOptions
 		From string `json:"from"`
 		To   string `json:"to"`
 		IDs  []int  `json:"ids"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || !req.Valid() || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
 		fail(w, http.StatusBadRequest, errors.New("Select up to 100 messages and another chat to forward them to."))
 		return
 	}
@@ -1460,9 +1506,13 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
+	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs, req.ForwardOptions)
 	if err != nil {
 		messageActionFailure(w, err)
+		return
+	}
+	if req.ScheduleDate != 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"scheduled": len(req.IDs), "to": req.To, "schedule_date": req.ScheduleDate})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
@@ -2143,15 +2193,80 @@ func stickerID(raw string) (int64, bool) {
 	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
 }
 
+func (s *Server) handleStickerCollection(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+		Doc    string `json:"doc"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	id, valid := stickerID(req.Doc)
+	switch req.Action {
+	case "clear-recent":
+		valid = req.Doc == ""
+	case "favorite", "unfavorite", "remove-gif":
+	default:
+		valid = false
+	}
+	if !valid {
+		fail(w, http.StatusBadRequest, errors.New("invalid collection action"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	if err := s.mgr.ChangePickerCollection(ctx, req.Action, id); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrStickerNotLoaded) {
+			status = http.StatusConflict
+		}
+		if errors.Is(err, tg.ErrUploadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
-	set, ok := stickerID(r.URL.Query().Get("set"))
-	if !ok {
+	q := r.URL.Query()
+	set, ok := stickerID(q.Get("set"))
+	collection, known := map[string]int64{"recent": tg.RecentStickers, "favorites": tg.FavoriteStickers, "gifs": tg.SavedGIFs}[q.Get("collection")]
+	if (q.Has("collection") && (!known || q.Has("set") || len(q["collection"]) != 1)) || (!known && (!ok || len(q["set"]) != 1)) {
 		fail(w, http.StatusBadRequest, errors.New("a sticker pack is required"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	stickers, err := s.mgr.Stickers(ctx, set)
+	var stickers []tg.MediaInfo
+	var err error
+	if known {
+		stickers, err = s.mgr.PickerCollection(ctx, collection)
+	} else {
+		stickers, err = s.mgr.Stickers(ctx, set)
+	}
+	writeStickerResults(w, stickers, err)
+}
+
+func (s *Server) handleStickerSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query string `json:"query"`
+		Emoji string `json:"emoji"`
+		Lang  string `json:"lang"`
+	}
+	if decode(r, &req) != nil || (strings.TrimSpace(req.Query) == "" && strings.TrimSpace(req.Emoji) == "") || len(req.Query)+len(req.Emoji) > 512 || (req.Lang != "en" && req.Lang != "ar") {
+		fail(w, http.StatusBadRequest, errors.New("invalid sticker search"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	stickers, err := s.mgr.SearchStickers(ctx, req.Query, req.Emoji, req.Lang)
+	writeStickerResults(w, stickers, err)
+}
+
+func writeStickerResults(w http.ResponseWriter, stickers []tg.MediaInfo, err error) {
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, tg.ErrUploadOffline) {

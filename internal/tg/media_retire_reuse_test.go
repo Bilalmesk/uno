@@ -27,7 +27,7 @@ func putStream(t *testing.T, m *Manager, peer string, id int, size int64, play s
 		m.streams = map[string]*MediaStream{}
 	}
 	m.streams[s.cacheID] = s
-	s.usePlay(play)
+	s.takePlay(play)
 	return s
 }
 
@@ -47,6 +47,20 @@ func liveOrRefused(t *testing.T, m *Manager, got *MediaStream, err error, cacheI
 	if got == nil {
 		t.Fatal("the reopen answered no stream and no error")
 	}
+	// A retired replacement can outlive its manager entry. Close the
+	// caller's handle and require run to release its media lease after
+	// saving the cache path, before the fixture closes SQLite.
+	t.Cleanup(func() {
+		got.Close()
+		deadline := time.Now().Add(5 * time.Second)
+		for !m.mediaUse.TryLock() {
+			if time.Now().After(deadline) {
+				t.Fatal("the stream retained its media lease after close")
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		m.mediaUse.Unlock()
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if live := m.streamFor(cacheID); got != live {

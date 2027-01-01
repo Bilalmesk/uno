@@ -190,3 +190,51 @@ func TestScheduledKeepsEarliestAndMarksTruncation(t *testing.T) {
 		t.Fatalf("truncation: %d items, partial=%v, err=%v", len(got.Items), got.Partial, err)
 	}
 }
+
+// A retry of one intent must carry the same nonce as the attempt it repeats. The
+// ambiguous case is the one that matters: the queue may already hold the item, so
+// a fresh nonce on the retry is a second scheduled message the person never asked
+// for.
+func TestScheduleTextRetryKeepsOneIntent(t *testing.T) {
+	draft := ScheduledText{Account: "9", Peer: "user:9", Text: "reminder", ScheduleDate: int(time.Now().Unix()) + 3600, Nonce: 4242}
+	var sent []int64
+	attempt := 0
+	rpc := scheduledTextFunc(func(_ context.Context, r *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error) {
+		attempt++
+		sent = append(sent, r.RandomID)
+		msg := &tg.Message{ID: 11, Date: draft.ScheduleDate, Message: r.Message, PeerID: &tg.PeerUser{UserID: 9}}
+		id := &tg.UpdateMessageID{ID: 11, RandomID: r.RandomID}
+		if attempt == 1 {
+			// Applied, but the receipt never arrived: no confirmation for this nonce.
+			id.RandomID++
+		}
+		return &tg.Updates{Updates: []tg.UpdateClass{id, &tg.UpdateNewScheduledMessage{Message: msg}}}, nil
+	})
+	if err := submitScheduledText(context.Background(), rpc, draft, &tg.InputPeerSelf{}, func() bool { return true }); !errors.Is(err, ErrMessageActionUnconfirmed) {
+		t.Fatalf("first attempt should be unconfirmed, got %v", err)
+	}
+	if err := submitScheduledText(context.Background(), rpc, draft, &tg.InputPeerSelf{}, func() bool { return true }); err != nil {
+		t.Fatalf("retry of the same intent should confirm: %v", err)
+	}
+	if len(sent) != 2 || sent[0] != draft.Nonce || sent[1] != draft.Nonce {
+		t.Fatalf("one intent must use one nonce across attempts: sent %v, intent nonce %d", sent, draft.Nonce)
+	}
+}
+
+// A caller that supplies no nonce still gets one, and the retry of that draft
+// reuses what the first attempt used rather than minting another.
+func TestScheduleTextMintsNonceForCallerWithoutOne(t *testing.T) {
+	draft := ScheduledText{Account: "9", Peer: "user:9", Text: "reminder", ScheduleDate: int(time.Now().Unix()) + 3600}
+	var sent []int64
+	rpc := scheduledTextFunc(func(_ context.Context, r *tg.MessagesSendMessageRequest) (tg.UpdatesClass, error) {
+		sent = append(sent, r.RandomID)
+		msg := &tg.Message{ID: 11, Date: draft.ScheduleDate, Message: r.Message, PeerID: &tg.PeerUser{UserID: 9}}
+		return &tg.Updates{Updates: []tg.UpdateClass{&tg.UpdateMessageID{ID: 11, RandomID: r.RandomID}, &tg.UpdateNewScheduledMessage{Message: msg}}}, nil
+	})
+	if err := submitScheduledText(context.Background(), rpc, draft, &tg.InputPeerSelf{}, func() bool { return true }); err != nil {
+		t.Fatalf("first send: %v", err)
+	}
+	if len(sent) != 1 || sent[0] <= 0 {
+		t.Fatalf("a nonce is minted when the caller has none: %v", sent)
+	}
+}

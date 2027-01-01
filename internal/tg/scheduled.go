@@ -44,6 +44,10 @@ type ScheduledText struct {
 	ScheduleDate int    `json:"schedule_date"`
 	RepeatPeriod int    `json:"repeat_period,omitempty"`
 	Silent       bool   `json:"silent"`
+	// Nonce identifies the intent, not the attempt: a retry of the same
+	// submission reuses it, so an ambiguous response cannot leave a second
+	// scheduled message behind. Zero means the caller did not supply one.
+	Nonce int64 `json:"nonce,omitempty"`
 }
 
 func (s ScheduledText) Valid() bool {
@@ -89,7 +93,10 @@ func submitScheduledText(ctx context.Context, api scheduledTextRPC, draft Schedu
 	if peer == nil || !current() || ctx.Err() != nil || !draft.Valid() {
 		return ErrMessageActionStale
 	}
-	nonce := rand.Int63()
+	nonce := draft.Nonce
+	if nonce <= 0 {
+		nonce = rand.Int63()
+	}
 	req := sendTextRequest(peer, draft.Text, 0, nonce, draft.Silent, nil, 0)
 	req.SetScheduleDate(draft.ScheduleDate)
 	if draft.RepeatPeriod != 0 {

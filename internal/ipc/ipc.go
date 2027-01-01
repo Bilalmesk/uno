@@ -497,7 +497,7 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			slots = uploadCancels
 		} else if req.Scope != "" && len(sem) == cap(sem) {
 			switch {
-			case route == "/api/media-b64" && methodOf(req) == http.MethodGet && visibleThumbnailPath(req.Path):
+			case route == "/api/media-b64" && methodOf(req) == http.MethodGet && strings.Contains(req.Path, "?"):
 				slots = previewOverflow
 			case req.Path == "/api/history/reload" && methodOf(req) == http.MethodPost:
 				slots = reloadOverflow

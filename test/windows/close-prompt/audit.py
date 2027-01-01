@@ -219,7 +219,11 @@ def without_marked_property(job, marker, prop):
         stripped = lines[i].strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if stripped.startswith(prop):
+        # The reviewed line exactly: its value and its indentation. A predicate
+        # that accepted any line starting with the key would let the value move
+        # to something nobody reviewed, and a line nested under a step is not
+        # the job's bound at all.
+        if lines[i].rstrip("\n") == "    " + prop:
             prop_at = i
         break
     if prop_at is None:
@@ -250,7 +254,7 @@ def repair_markers(entry):
 # baseline byte for byte, which is the difference between "this tree installs the
 # reviewed bound" and "this tree may edit the job".
 REPAIR_PROPERTY = {
-    "harness": ("# freeze-repair: harness-timeout", "timeout-minutes:"),
+    "harness": ("# freeze-repair: harness-timeout", "timeout-minutes: 45"),
 }
 
 FREEZE_REPAIR = {
@@ -268,10 +272,10 @@ FREEZE_REPAIR = {
     # only end a job that would otherwise hang. Without it a stalled shard holds
     # this required check until GitHub's six-hour default runs out, with nothing
     # to end it, and a shard that takes 26m16s - as one did on 31 Dec - is the
-    # shape that makes a stall indistinguishable from slow work. Keyed to the
-    # marker rather than to the number for the reason #546 gives: the bound is
-    # reviewed once, and moving 45 to 50 should not have to borrow a sentence to
-    # get through the guard.
+    # shape that makes a stall indistinguishable from slow work. The marker buys
+    # one exact line - the value and the indentation - so moving 45 to 50 is a
+    # new review rather than a change that rides in under a marker already
+    # reviewed for a different number.
     "harness": ("SHARD_COUNT: 3", "# freeze-repair: harness-timeout"),
 
     # The uninstall check's positive precondition. A run where the app never

@@ -1093,6 +1093,46 @@ Object.assign(AR, {
   'React': 'تفاعل', 'Remove your reaction': 'أزل تفاعلك', 'Paid reaction': 'تفاعل مدفوع',
   'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
   'Members': 'الأعضاء', 'Loading members…': 'جارٍ تحميل الأعضاء…',
+  'Admin log': 'سجل المشرفين',
+  'Filter admin log': 'تصفية سجل المشرفين',
+  'All events': 'كل الأحداث',
+  'Rights and restrictions': 'الصلاحيات والقيود',
+  'Members and invites': 'الأعضاء والدعوات',
+  'Message activity': 'نشاط الرسائل',
+  'Group call activity': 'نشاط المكالمات الجماعية',
+  'Older events': 'أحداث أقدم',
+  'Loading admin log…': 'جارٍ تحميل سجل المشرفين…',
+  'No events found.': 'لم يتم العثور على أحداث.',
+  'Actor unavailable': 'الفاعل غير متاح',
+  'Could not load the admin log. Check your admin access.': 'تعذّر تحميل سجل المشرفين. تحقّق من صلاحيات الإشراف.',
+  'Changed administrator rights': 'غيّر صلاحيات المشرف',
+  'Changed member restrictions': 'غيّر قيود أحد الأعضاء',
+  'Changed default permissions': 'غيّر الصلاحيات الافتراضية',
+  'Changed a member title': 'غيّر لقب أحد الأعضاء',
+  'Joined the chat': 'انضم إلى المحادثة',
+  'Left the chat': 'غادر المحادثة',
+  'Invited a member': 'دعا أحد الأعضاء',
+  'Joined via an invite link': 'انضم عبر رابط دعوة',
+  'Joined after approval': 'انضم بعد الموافقة',
+  'Revoked an invite link': 'ألغى رابط دعوة',
+  'Edited an invite link': 'عدّل رابط دعوة',
+  'Deleted an invite link': 'حذف رابط دعوة',
+  'Started a group call': 'بدأ مكالمة جماعية',
+  'Ended a group call': 'أنهى مكالمة جماعية',
+  'Muted a participant': 'كتم صوت أحد المشاركين',
+  'Unmuted a participant': 'ألغى كتم صوت أحد المشاركين',
+  'Changed call settings': 'غيّر إعدادات المكالمة',
+  'Edited a message': 'عدّل رسالة',
+  'Sent a message': 'أرسل رسالة',
+  'Deleted a message': 'حذف رسالة',
+  'Changed pinned messages': 'غيّر الرسائل المثبتة',
+  'Stopped a poll': 'أوقف استطلاعًا',
+  'Changed a topic': 'غيّر موضوعًا',
+  'Changed the chat title': 'غيّر اسم المحادثة',
+  'Changed the chat photo': 'غيّر صورة المحادثة',
+  'Changed the chat description': 'غيّر وصف المحادثة',
+  'Changed the public link': 'غيّر الرابط العام',
+  'Other chat activity': 'نشاط آخر في المحادثة',
   'Nobody is listed here.': 'لا أحد مُدرج هنا.',
   'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
   'Owner': 'المالك', 'Admin': 'مشرف', 'Bot': 'بوت',
@@ -6922,6 +6962,17 @@ function bindMembers() {
   $('#members-refresh').addEventListener('click', event => {
     if (event.isTrusted) void refreshMembers(membersView);
   });
+  $('#admin-log-toggle').addEventListener('click', () => {
+    if (membersCurrent(membersView)) switchAdminLog(!membersView.log);
+  });
+  $('#admin-log-filter').addEventListener('change', () => {
+    if (membersCurrent(membersView) && membersView.log) switchAdminLog(true);
+  });
+  $('#admin-log-older').addEventListener('click', () => {
+    if (membersCurrent(membersView) && membersView.log && membersView.before) {
+      void refreshMembers(membersView, membersView.before);
+    }
+  });
 }
 
 const chatHeaderMenuItems = {
@@ -6954,6 +7005,11 @@ function membersCurrent(view) {
 function openMembers(target) {
   if (!chatHeaderMenuCurrent(target) || membersView) return;
   membersView = { target, request: null };
+  $('#admin-log-controls').hidden = !target.peer.startsWith('channel:');
+  $('#admin-log-toggle').setAttribute('aria-pressed', 'false');
+  $('#admin-log-filter').value = 'all';
+  $('#admin-log-filter').hidden = true;
+  $('#admin-log-older').hidden = true;
   $('#members-peer').textContent = target.title;
   $('#members').showModal();
   void refreshMembers(membersView);
@@ -7019,7 +7075,87 @@ function appendAdminDetails(row, member) {
   row.append(details);
 }
 
-async function refreshMembers(view) {
+function switchAdminLog(log) {
+  const { target, request } = membersView;
+  if (!target.peer.startsWith('channel:')) return;
+  request?.abort();
+  // A request that already resolved can outlive abort. Give each filter
+  // its own view identity so the old page can never overwrite the new one.
+  membersView = { target, request: null, log };
+  $('#admin-log-toggle').setAttribute('aria-pressed', String(log));
+  $('#admin-log-filter').hidden = !log;
+  void refreshMembers(membersView);
+}
+
+async function loadAdminEvents(view, request, before, list, status) {
+  const query = new URLSearchParams({
+    peer: view.target.peer, account_id: view.target.account, filter: $('#admin-log-filter').value,
+  });
+  if (before) query.set('before', before);
+  const page = await withTimeout(api('/api/admin-log?' + query,
+    { cache: 'no-store', deadlineMs: 15000, signal: request.signal }), 15500);
+  if (!membersCurrent(view)) return;
+  if (page?.peer !== view.target.peer || !Array.isArray(page.events) || page.events.length > 50 ||
+      (page.before !== undefined && (typeof page.before !== 'string' || !/^[1-9]\d{0,18}$/.test(page.before) ||
+        (before && BigInt(page.before) >= BigInt(before))))) throw new Error();
+  const labels = {
+    admin: t('Changed administrator rights'),
+    restriction: t('Changed member restrictions'),
+    defaults: t('Changed default permissions'),
+    rank: t('Changed a member title'),
+    join: t('Joined the chat'),
+    leave: t('Left the chat'),
+    invite: t('Invited a member'),
+    via_link: t('Joined via an invite link'),
+    via_request: t('Joined after approval'),
+    revoke: t('Revoked an invite link'),
+    edit_link: t('Edited an invite link'),
+    delete_link: t('Deleted an invite link'),
+    start: t('Started a group call'),
+    end: t('Ended a group call'),
+    mute: t('Muted a participant'),
+    unmute: t('Unmuted a participant'),
+    call_setting: t('Changed call settings'),
+    edit: t('Edited a message'),
+    send: t('Sent a message'),
+    delete: t('Deleted a message'),
+    pin: t('Changed pinned messages'),
+    poll: t('Stopped a poll'),
+    topic: t('Changed a topic'),
+    title: t('Changed the chat title'),
+    photo: t('Changed the chat photo'),
+    about: t('Changed the chat description'),
+    username: t('Changed the public link'),
+    other: t('Other chat activity'),
+  };
+  const formatter = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'short', timeStyle: 'short' });
+  const rows = page.events.map(event => {
+    if (typeof event?.actor !== 'string' || typeof event.kind !== 'string' ||
+        !Number.isInteger(event.date) || event.date <= 0) throw new Error();
+    const row = document.createElement('li');
+    row.className = 'admin-event';
+    const actor = document.createElement('strong');
+    actor.dir = 'auto';
+    actor.textContent = event.actor || t('Actor unavailable');
+    const date = new Date(event.date * 1000);
+    const when = document.createElement('time');
+    when.dateTime = date.toISOString();
+    when.textContent = formatter.format(date);
+    const action = document.createElement('span');
+    action.textContent = Object.hasOwn(labels, event.kind) ? labels[event.kind] : labels.other;
+    row.append(actor, when, action);
+    return row;
+  });
+  status.textContent = rows.length ? '' : t('No events found.');
+  list.replaceChildren(...rows);
+  list.hidden = !rows.length;
+  list.scrollTop = 0;
+  view.before = page.before;
+  $('#admin-log-older').hidden = !view.before;
+  if (before && rows.length) list.focus();
+}
+
+async function refreshMembers(view, before = '') {
   if (!membersCurrent(view) || view.request) return;
   const status = $('#members-status');
   const list = $('#members-list');
@@ -7029,9 +7165,15 @@ async function refreshMembers(view) {
   list.hidden = true;
   count.textContent = '';
   button.setAttribute('aria-disabled', 'true');
-  setWaiting(status, t('Loading members…'));
+  $('#admin-log-older').hidden = true;
+  list.setAttribute('aria-labelledby', view.log ? 'admin-log-toggle' : 'members-title');
+  setWaiting(status, view.log ? t('Loading admin log…') : t('Loading members…'));
   const request = view.request = new AbortController();
   try {
+    if (view.log) {
+      await loadAdminEvents(view, request, before, list, status);
+      return;
+    }
     const data = await withTimeout(api('/api/members?peer=' + encodeURIComponent(view.target.peer),
       { cache: 'no-store', deadlineMs: 9000, signal: request.signal }), 9500);
     if (!membersCurrent(view)) return;
@@ -7080,7 +7222,7 @@ async function refreshMembers(view) {
       : t('{total} members').replace('{total}', String(data.total));
   } catch (err) {
     if (!membersCurrent(view)) return;
-    status.textContent = t('Could not load the member list.');
+    status.textContent = view.log ? t('Could not load the admin log. Check your admin access.') : t('Could not load the member list.');
   } finally {
     if (membersCurrent(view)) {
       view.request = null;

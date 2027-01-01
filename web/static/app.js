@@ -1929,6 +1929,7 @@ function drainMediaQueue() {
         // A media element refuses a data: URL here ("rejected by URL safety
         // check"), so video bytes go through a blob URL instead. Same bytes,
         // same origin, and the element will play it.
+        entry.cost = reply.data.length;
         const binary = atob(reply.data);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -1941,8 +1942,10 @@ function drainMediaQueue() {
       }
       const src = `data:${mime};base64,${reply.data}`;
       const probe = new Image();
+      probe.decoding = 'async';
       probe.src = src;
       await withTimeout(probe.decode(), MEDIA_DECODE_MS, 'decode did not finish');
+      entry.cost = probe.naturalWidth * probe.naturalHeight * 4 + src.length * 2;
       return src;
     })().catch((err) => {
       console.warn(`uno: ${describeRequest(path)} failed: ${err?.message || err}`);
@@ -1956,9 +1959,15 @@ function drainMediaQueue() {
         src = '';
       }
       resolve(src);
+      // Bound retained decoded image estimates as well as the entry count.
+      // Mounted media and in-flight requests own their lifetime separately.
+      let bytes = 0;
+      for (const item of mediaCache.values()) bytes += item.cost || 0;
       for (const [key, candidate] of mediaCache) {
-        if (mediaCache.size <= 48) break;
-        if (candidate.until) evictMediaEntry(key, candidate);
+        if (mediaCache.size <= 48 && bytes <= 48 * 1024 * 1024) break;
+        if (!candidate.until) continue;
+        bytes -= candidate.cost || 0;
+        evictMediaEntry(key, candidate);
       }
     }).finally(() => {
       mediaRequests--;
@@ -2015,7 +2024,7 @@ async function showInlineImage(card, retry = false, owner = null) {
   }
   const photo = card.classList.contains('shot');
   const video = $('video[data-media]', card);
-  const scope = photo || video ? chatMenuScope() : '';
+  const scope = chatMenuScope();
   const account = signedInAccount();
   const generation = inlineAnimationGeneration;
   const animationCurrent = () => card.isConnected && video?.isConnected &&
@@ -2032,7 +2041,7 @@ async function showInlineImage(card, retry = false, owner = null) {
   if (button) button.hidden = true;
   const media = video || image;
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
-  const src = await mediaSrc(media.dataset.media, retry, photo || video ? current : null, scope, animation);
+  const src = await mediaSrc(media.dataset.media, retry, current, scope, animation);
   if (!current() || !ownerStill()) return;
   if (inlinePreviewMenuHolds(card)) {
     // A menu is open on this row. Landing the picture now would replace the row
@@ -2242,10 +2251,10 @@ function drainInlinePreviews(generation) {
   // Read the list's own box every frame: a list that moved between frames makes
   // last frame's rectangle the wrong answer for what is on screen now.
   const bounds = list.getBoundingClientRect();
-  let started = 0;
+  const visible = [], nearby = [];
   let examined = 0;
   for (const [card, owner] of inlinePreviewQueue) {
-    if (started >= INLINE_PREVIEW_FLUSH_BATCH || examined >= INLINE_PREVIEW_SCAN_BUDGET) break;
+    if (examined >= INLINE_PREVIEW_SCAN_BUDGET) break;
     examined++;
     inlinePreviewQueue.delete(card);
     if (!card.isConnected) continue;
@@ -2259,8 +2268,14 @@ function drainInlinePreviews(generation) {
     const box = card.getBoundingClientRect();
     const near = box.bottom > bounds.top - INLINE_PREVIEW_MARGIN && box.top < bounds.bottom + INLINE_PREVIEW_MARGIN;
     if (!near) { inlinePreviewObserver.observe(card); continue; }
-    void showInlineImage(card, false, owner);
-    started++;
+    const queue = box.bottom > bounds.top && box.top < bounds.bottom ? visible : nearby;
+    queue.push([card, owner]);
+  }
+  // Finish geometry reads before a request changes the card's loading UI.
+  let started = 0;
+  for (const [card, owner] of visible.concat(nearby)) {
+    if (started++ < INLINE_PREVIEW_FLUSH_BATCH) void showInlineImage(card, false, owner);
+    else inlinePreviewQueue.set(card, owner);
   }
   if (inlinePreviewQueue.size && generation === inlinePreviewGeneration &&
       !inlinePreviewPressed && !inlinePreviewMenuOpen()) {
@@ -2307,7 +2322,11 @@ function noteInlinePreviewRelease() {
   }, INLINE_PREVIEW_QUIET_MS);
 }
 const inlinePreviewObserver = new IntersectionObserver((entries, observer) => {
-  for (const { target, isIntersecting } of entries) {
+  const bounds = document.getElementById('messages')?.getBoundingClientRect();
+  const visible = (entry) => bounds && entry.boundingClientRect?.bottom > bounds.top &&
+    entry.boundingClientRect.top < bounds.bottom;
+  const ordered = [...entries].sort((a, b) => Number(visible(b)) - Number(visible(a)));
+  for (const { target, isIntersecting } of ordered) {
     if (!target.isConnected || isIntersecting) observer.unobserve(target);
     if (!target.isConnected || !isIntersecting) continue;
     // One owner decides when a picture may start: while the list is moving or a
@@ -2363,10 +2382,12 @@ async function showPageMedia(box) {
   box.dataset.state = 'loading';
   const image = $('img[data-page-media]', box);
   if (!image) return;
-  const src = await mediaSrc(image.dataset.pageMedia);
-  if (!box.isConnected) return;
+  const scope = chatMenuScope();
+  const current = () => box.isConnected && scope === chatMenuScope() && !accountView.changing;
+  const src = await mediaSrc(image.dataset.pageMedia, false, current, scope);
+  if (!current()) return;
   if (!src) {
-    box.hidden = true;
+    box.hidden = !box.querySelector('.inline-preview-blur');
     box.dataset.state = 'failed';
     return;
   }
@@ -11924,6 +11945,18 @@ function mediaDuration(seconds) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${tail}` : `${minutes}:${tail}`;
 }
 
+// Legacy cached rows can still contain raw stripped bytes. Only a complete
+// JPEG is an image, and only path commands belong inside the sticker SVG.
+function previewLayer(info, sticker = false) {
+  if (sticker && typeof info.outline === 'string' && info.outline.length <= 16386 &&
+      /^M[0-9aAcChHlLmMqQsStTvVzZ., -]+z$/.test(info.outline)) {
+    return `<svg class="inline-outline" viewBox="0 0 512 512" aria-hidden="true"><path d="${esc(info.outline)}"/></svg>`;
+  }
+  const mini = info.minithumb;
+  if (typeof mini !== 'string' || mini.length > 8192 || !mini.startsWith('/9j/')) return '';
+  return `<img class="inline-preview-blur" src="data:image/jpeg;base64,${esc(mini)}" decoding="async" alt="" aria-hidden="true" draggable="false" />`;
+}
+
 function videoPoster(m, info, icon, length, size) {
   // Only request an advertised still image, never the movie itself.
   const thumbnail = typeof info.thumb_type === 'string' && info.thumb_type !== '';
@@ -11932,7 +11965,8 @@ function videoPoster(m, info, icon, length, size) {
     : '';
   const facts = [length, size].filter(Boolean).join(' · ');
   return `<span class="poster${thumbnail ? ' inline-preview' : ''}"${thumbnail ? ` data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"` : ''}>
-    ${thumbnail ? `<img data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
+    ${previewLayer(info)}
+    ${thumbnail ? `<img decoding="async" data-media="${esc(src)}" alt="" draggable="false" hidden />` : ''}
     <span class="play-ico">${icon}</span>
     ${facts ? `<span class="poster-dur" id="video-facts-${m.msg_id}"><bdi dir="ltr">${esc(facts)}</bdi></span>` : ''}
   </span>`;
@@ -11968,17 +12002,12 @@ function inlineImage(m, kind) {
   const classes = photo
     ? `inline-preview shot shaped${knownRatio ? '' : ' unknown-ratio'}`
     : `inline-preview inline-sticker${knownRatio ? ' shaped' : ''}`;
-  // Telegram ships a stripped preview inside the photo itself: a JPEG header
-  // and tail with the middle missing, which blurs up to the photo's own shape.
-  // It is the only thing that can be painted before any request is made, so it
-  // is what the placeholder shows instead of a grey block. Most photos carry
-  // one; the ones that do not keep the plain placeholder rather than pretending.
-  const mini = typeof info.minithumb === 'string' && info.minithumb ? `data:image/jpeg;base64,${info.minithumb}` : '';
+  const mini = !missing && (photo || knownRatio) ? previewLayer(info, !photo) : '';
   return `<div class="${classes}${missing ? ' missing' : ''}${mini && !missing ? ' has-blur' : ''}" data-state="${missing ? 'missing' : 'new'}" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${ratio}>
     <button type="button" class="inline-image-open" data-view-image aria-label="${esc(t(photo ? 'Open photo' : 'Open sticker'))}" aria-haspopup="dialog" hidden>
-      <img data-media="${esc(src)}" alt="" draggable="false" hidden />
+      <img decoding="async" data-media="${esc(src)}" alt="" draggable="false" hidden />
     </button>
-    ${mini && !missing ? `<img class="inline-preview-blur" src="${esc(mini)}" alt="" aria-hidden="true" draggable="false" />` : ''}
+    ${mini}
     <div class="inline-preview-fallback">
       <span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4.5-4.5L13 15l3-3 4 4"/></svg></span>
       <span class="inline-preview-status" role="status"${missing ? '' : ` aria-label="${esc(t('Loading preview…'))}"`}>${missing ? esc(t('This photo is not on this device.')) : WAITING_SHAPE}</span>
@@ -12011,7 +12040,9 @@ function animationHTML(m, label) {
   const h = Number(info.h);
   const shaped = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0;
   const glyph = `<span class="inline-preview-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>`;
-  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}" data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+  const mini = shaped ? previewLayer(info, m.media_kind === 'sticker') : '';
+  return `<div class="inline-preview inline-anim${shaped ? ' shaped' : ''}${mini ? ' has-blur' : ''}" data-state="new" data-preview-owner="${esc(inlinePreviewOwnerAttr())}"${shaped ? ` style="--shot-ratio: ${w} / ${h}"` : ''}>
+    ${mini}
     <video data-media="${esc(src)}" muted loop playsinline autoplay hidden></video>
     ${controls}
     <div class="inline-preview-fallback">
@@ -12538,7 +12569,11 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       const portrait = Number.isFinite(info.w) && Number.isFinite(info.h) && info.w > 0 && info.h > info.w;
       if (portrait) cls.push(' is-portrait');
       const save = videoSaveControl(m);
-      html += `<div class="video-surface${portrait ? ' is-portrait' : ''}">
+      const round = m.media_kind === 'round';
+      const measured = Number.isSafeInteger(info.w) && Number.isSafeInteger(info.h) && info.w > 0 && info.h > 0;
+      const frame = round ? '1 / 1' : measured ? `${info.w} / ${info.h}` : '';
+      if (round) cls.push(' round-message');
+      html += `<div class="video-surface${portrait ? ' is-portrait' : ''}"${frame ? ` style="--video-frame: ${frame}"` : ''}>
         <button type="button" class="play video" data-peer="${esc(m.peer_key)}" data-id="${m.msg_id}" data-kind="${esc(m.media_kind)}" aria-label="${esc(action)}"${length || size ? ` aria-describedby="video-facts-${m.msg_id}"` : ''}>
           ${videoPoster(m, info, ico, length, size)}
         </button>
@@ -12690,7 +12725,7 @@ function pagePreviewHTML(m) {
   const host = linkHost(url);
   const kicker = site || host || (heading || description || picture ? '' : t('Link preview'));
   const media = picture
-    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}"><img data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
+    ? `<span class="page-media" data-state="new" style="--page-ratio: ${pageRatio(info)}">${previewLayer(info)}<img decoding="async" data-page-media="${esc(viewerMediaPath(m.peer_key, m.msg_id, true))}" alt="" draggable="false" hidden /></span>`
     : '';
   const lines = (kicker ? `<span class="page-site">${esc(kicker)}</span>` : '') +
     (heading ? `<span class="page-title">${esc(heading)}</span>` : '') +
@@ -16015,7 +16050,11 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     if (current() && !box.childElementCount) {
       // A shape in the space the history will fill, not the word "loading"
       // where the messages belong.
-      box.innerHTML = `<div class="hit-empty" role="status">${waitingMarkup(t('Loading…'))}</div>`;
+      box.innerHTML = `<div class="hit-empty history-loading" role="status" aria-label="${esc(t('Loading…'))}">
+        <span class="waiting-shape" aria-hidden="true"></span>
+        <span class="waiting-shape" aria-hidden="true"></span>
+        <span class="waiting-shape" aria-hidden="true"></span>
+      </div>`;
       paintMessageListState();
     }
   });

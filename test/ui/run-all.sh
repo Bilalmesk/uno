@@ -757,6 +757,7 @@ stop_fixture
 # and an honest empty box for the photos Telegram ships no stripped preview for.
 start_fixture 8952 app-placeholder || exit 1
 run node test/ui/photo-placeholder.js http://127.0.0.1:8952/#peer=user:1
+run node test/ui/conversation-preview.js http://127.0.0.1:8952/
 stop_fixture
 
 # The page half of the build's protection probe: told by the core that this

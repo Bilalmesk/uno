@@ -5,8 +5,10 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,6 +122,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/auth/phone", s.handlePhone)
+	s.mux.HandleFunc("POST /api/auth/qr", s.handleQRLogin)
 	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
 	s.mux.HandleFunc("POST /api/auth/resend", s.handleResend)
@@ -137,6 +140,11 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
 	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
+	s.mux.HandleFunc("POST /api/invites/create", s.handleCreateInvite)
+	s.mux.HandleFunc("GET /api/member-bans", s.handleBanMembers)
+	s.mux.HandleFunc("POST /api/member-bans", s.handleBanDecision)
+	s.mux.HandleFunc("GET /api/admin-rights", s.handleReviewAdmin)
+	s.mux.HandleFunc("POST /api/admin-rights", s.handleEditAdmin)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/history/reload", s.handleHistoryReload)
@@ -147,6 +155,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
+	s.mux.HandleFunc("GET /api/admin-log", s.handleAdminLog)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("POST /api/peer-profile/block", s.handlePeerBlock)
 	s.mux.HandleFunc("POST /api/peer-profile/report", s.handlePeerReport)
@@ -207,6 +216,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/large-upload/send", s.handleLargeUploadSend)
 	s.mux.HandleFunc("GET /api/media", s.handleMedia)
 	s.mux.HandleFunc("GET /api/play", s.handlePlay)
+	s.mux.HandleFunc("POST /api/media-stop", s.handleMediaStop)
 	// Where a video was left, so closing the player or the app does not cost a place.
 	s.mux.HandleFunc("GET /api/playback", s.handlePlaybackPlace)
 	s.mux.HandleFunc("POST /api/playback", s.handlePlaybackPlace)
@@ -237,6 +247,8 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/media-b64", s.handleMediaBase64)
 	s.mux.HandleFunc("GET /api/emoji", s.handleEmoji)
 	s.mux.HandleFunc("GET /api/stickers", s.handleStickerPacks)
+	s.mux.HandleFunc("POST /api/sticker-search", s.handleStickerSearch)
+	s.mux.HandleFunc("POST /api/sticker-collection", s.handleStickerCollection)
 	s.mux.HandleFunc("GET /api/sticker-set", s.handleStickerSet)
 	s.mux.HandleFunc("GET /api/sticker", s.handleSticker)
 	s.mux.HandleFunc("POST /api/send-sticker", s.handleSendSticker)
@@ -366,6 +378,17 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	image, err := s.mgr.QRLogin(ctx)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"image": image, "status": s.mgr.Status()})
 }
 
 func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
@@ -1417,13 +1440,14 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		tg.ForwardOptions
 		From string `json:"from"`
 		To   string `json:"to"`
 		IDs  []int  `json:"ids"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validDialogActionPeer(req.From) || !validDialogActionPeer(req.To) || !req.Valid() || req.From == req.To || len(req.IDs) == 0 || len(req.IDs) > 100 {
 		fail(w, http.StatusBadRequest, errors.New("Select up to 100 messages and another chat to forward them to."))
 		return
 	}
@@ -1457,9 +1481,13 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs)
+	msgs, err := s.mgr.ForwardMessages(ctx, req.From, req.To, req.IDs, req.ForwardOptions)
 	if err != nil {
 		messageActionFailure(w, err)
+		return
+	}
+	if req.ScheduleDate != 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"scheduled": len(req.IDs), "to": req.To, "schedule_date": req.ScheduleDate})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
@@ -1793,12 +1821,20 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := MediaID(peer, msgID)
+	// Every play carries a token of its own. A close names the play it ends, so
+	// a close that arrives after the same video was reopened cannot stop the
+	// fetch the new play is reading from.
+	play, err := playToken()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
+		return
+	}
 	// A file that is watched is answered before it is whole: the address, the
 	// length and what is already here. The media server reads the rest out of
 	// the fetch as it lands, and waits for a byte that has not landed yet
 	// instead of reporting the end of the file.
 	if streams := s.streamManager(); streams != nil {
-		if live, serr := streams.OpenStream(peer, msgID); serr == nil {
+		if live, serr := streams.OpenStream(peer, msgID, play); serr == nil {
 			s.stream.RegisterGrowing(id, stream.Growing{
 				Size:   live.Size(),
 				Mime:   live.Mime(),
@@ -1811,7 +1847,7 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"url": url, "mime": live.Mime(), "size": live.Size(),
-				"present": live.Present(), "streaming": true,
+				"present": live.Present(), "streaming": true, "play": play,
 			})
 			return
 		}
@@ -1835,13 +1871,57 @@ func (s *Server) handlePlay(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, errors.New("could not prepare a link for that media"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size})
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "mime": mime, "size": size, "play": play})
+}
+
+// handleMediaStop stops the fetch behind a player that has closed.
+//
+// Playing a video pulls the whole file, so a person who closes the player at ten
+// seconds should not be paying for the rest of it. The bytes that already landed
+// stay in the cache, so opening the same video again carries on from there. A
+// page that dies without saying anything is bounded by the stream's own lifetime
+// instead, so a stop that depends on the page is never the only stop.
+func (s *Server) handleMediaStop(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Peer  string `json:"peer"`
+		MsgID int    `json:"msg_id"`
+		Play  string `json:"play"`
+	}
+	if err := decode(r, &body); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.Peer == "" || body.MsgID <= 0 {
+		fail(w, http.StatusBadRequest, errors.New("peer and msg_id are required"))
+		return
+	}
+	streams := s.streamManager()
+	if streams == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"stopped": false})
+		return
+	}
+	// The play token is what makes this a stop for one play rather than for
+	// whatever is under that key now.
+	present, stopped := streams.PauseStream(body.Peer, body.MsgID, body.Play)
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": stopped, "present": present})
+}
+
+// playToken is the identity of one play. Without randomness there is no token,
+// and a stop that cannot name its play is not a stop worth having, so the
+// caller fails rather than handing out an unnamed play.
+func playToken() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 // mediaStreamManager is the one call the playback route makes to start a fetch
-// that answers before the file is whole.
+// that answers before the file is whole, and the one it makes to stop it.
 type mediaStreamManager interface {
-	OpenStream(peerKey string, msgID int) (*tg.MediaStream, error)
+	OpenStream(peerKey string, msgID int, play string) (*tg.MediaStream, error)
+	PauseStream(peerKey string, msgID int, play string) (int64, bool)
 }
 
 // streamManager is the fetch this server starts media through.
@@ -2088,15 +2168,80 @@ func stickerID(raw string) (int64, bool) {
 	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
 }
 
+func (s *Server) handleStickerCollection(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+		Doc    string `json:"doc"`
+	}
+	if err := decode(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	id, valid := stickerID(req.Doc)
+	switch req.Action {
+	case "clear-recent":
+		valid = req.Doc == ""
+	case "favorite", "unfavorite", "remove-gif":
+	default:
+		valid = false
+	}
+	if !valid {
+		fail(w, http.StatusBadRequest, errors.New("invalid collection action"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	if err := s.mgr.ChangePickerCollection(ctx, req.Action, id); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, tg.ErrStickerNotLoaded) {
+			status = http.StatusConflict
+		}
+		if errors.Is(err, tg.ErrUploadOffline) {
+			status = http.StatusServiceUnavailable
+		}
+		fail(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleStickerSet(w http.ResponseWriter, r *http.Request) {
-	set, ok := stickerID(r.URL.Query().Get("set"))
-	if !ok {
+	q := r.URL.Query()
+	set, ok := stickerID(q.Get("set"))
+	collection, known := map[string]int64{"recent": tg.RecentStickers, "favorites": tg.FavoriteStickers, "gifs": tg.SavedGIFs}[q.Get("collection")]
+	if (q.Has("collection") && (!known || q.Has("set") || len(q["collection"]) != 1)) || (!known && (!ok || len(q["set"]) != 1)) {
 		fail(w, http.StatusBadRequest, errors.New("a sticker pack is required"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	stickers, err := s.mgr.Stickers(ctx, set)
+	var stickers []tg.MediaInfo
+	var err error
+	if known {
+		stickers, err = s.mgr.PickerCollection(ctx, collection)
+	} else {
+		stickers, err = s.mgr.Stickers(ctx, set)
+	}
+	writeStickerResults(w, stickers, err)
+}
+
+func (s *Server) handleStickerSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query string `json:"query"`
+		Emoji string `json:"emoji"`
+		Lang  string `json:"lang"`
+	}
+	if decode(r, &req) != nil || (strings.TrimSpace(req.Query) == "" && strings.TrimSpace(req.Emoji) == "") || len(req.Query)+len(req.Emoji) > 512 || (req.Lang != "en" && req.Lang != "ar") {
+		fail(w, http.StatusBadRequest, errors.New("invalid sticker search"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	stickers, err := s.mgr.SearchStickers(ctx, req.Query, req.Emoji, req.Lang)
+	writeStickerResults(w, stickers, err)
+}
+
+func writeStickerResults(w http.ResponseWriter, stickers []tg.MediaInfo, err error) {
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, tg.ErrUploadOffline) {

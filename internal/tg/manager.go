@@ -165,6 +165,9 @@ type Manager struct {
 	// starting a second one.
 	streamMu sync.Mutex
 	streams  map[string]*MediaStream
+	// paused holds what a closed player left of one media, so the next play of
+	// it does not start from zero. Same lock and key as streams.
+	paused map[string]pausedMedia
 
 	mu    sync.Mutex
 	cfg   config.Config
@@ -178,6 +181,8 @@ type Manager struct {
 	outgoing    *outgoingCall       // guarded by mu
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
+	banReview   *memberBanReview    // guarded by mu
+	adminReview *adminEditReview    // guarded by mu
 
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
@@ -342,6 +347,14 @@ type Manager struct {
 	// file reference, without a Telegram client. nil means the connected
 	// client's own downloader.
 	downloadMedia func(tg.InputFileLocationClass) (*downloader.Builder, error)
+
+	// testHookStream holds the windows a test needs to retire a fetch between
+	// the moment it is found and the moment it is used, which is where a
+	// check-then-act would hand a player a stream that is already gone. It is a
+	// field rather than a package variable so one manager's test cannot hold
+	// another manager's window. Nil in production, and every call site is one
+	// nil check.
+	testHookStream func(stage string, s *MediaStream)
 	// refreshVideoPreview renews an expired video still from its source. A test
 	// sets it for the same reason as downloadMedia.
 	refreshVideoPreview func(context.Context, store.Message, MediaInfo) (MediaInfo, error)
@@ -748,6 +761,16 @@ type updateApplier interface {
 // to the dispatcher: a live message must never be dropped because the catch-up
 // loop is between connections.
 func (m *Manager) handleRawUpdates(ctx context.Context, update tg.UpdatesClass) error {
+	// Login updates arrive before profile verification. Forward only a wakeup,
+	// never the update itself, and keep the cache guard below in force.
+	if containsLoginUpdate(update) {
+		m.mu.Lock()
+		awaiting := m.state == StateNeedPhone && m.self == nil
+		m.mu.Unlock()
+		if awaiting {
+			m.hub.Publish(Event{Type: "qr_refresh", Data: struct{}{}})
+		}
+	}
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return nil // An as-yet unverified connection must not write this cache.
 	}
@@ -1023,6 +1046,8 @@ func (m *Manager) setSelf(u *tg.User) error {
 	m.profileVerified.Store(true)
 	m.self = self
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
@@ -1054,6 +1079,8 @@ func (m *Manager) stop(wait bool) bool {
 	m.vaultScanEpoch++
 	m.pinLookups = nil
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()
@@ -1110,6 +1137,10 @@ func (m *Manager) waitConnected(ctx context.Context) error {
 
 // SendCode asks Telegram to send a login code to phone.
 func (m *Manager) SendCode(ctx context.Context, phone string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}

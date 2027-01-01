@@ -41,6 +41,13 @@ const puppeteer = require('puppeteer-core');
         // This fixture never opens a real camera or microphone, even if a
         // regression tries to start capture before confirmation.
         window.profileCaptureAttempts = 0;
+        window.profileICEAttempts = 0;
+        window.RTCPeerConnection = class {
+          constructor() {
+            window.profileICEAttempts++;
+            throw new Error('a profile must never gather ICE candidates');
+          }
+        };
         navigator.mediaDevices.getUserMedia = async () => {
           window.profileCaptureAttempts++;
           throw new DOMException('synthetic profile-call capture refused', 'NotAllowedError');
@@ -148,6 +155,10 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('#chat-avatar img');
       await page.focus('#composer');
       await page.type('#composer', 'Synthetic draft kept here');
+      // Typing schedules a server draft. Wait for that write before measuring
+      // whether opening a profile issues any additional requests.
+      await page.waitForFunction(() => !pendingDraftSave && !pendingServerDraft &&
+        window.profilePosts.includes('/api/draft'));
       const before = await posts();
       await page.$eval(trigger, el => el.click());
       assert.equal(await count(), 0, 'script activation may not fetch the profile');
@@ -446,9 +457,24 @@ const puppeteer = require('puppeteer-core');
         await openChat(key);
         await open(key);
         await reply({peer:key,kind:role,name:title,about:'Fixture about',live,member_count:members,
+          group_call: role === 'channel' ? {participants:0,scheduled:1900000000,title:'Weekly briefing'} :
+            {participants:8,title:'<b>Voice chat</b>',access_hash:'secret-call-hash'},
           ...(role==='supergroup' ? {online_count:5} : {})});
         await expectName(title);
         const labels = await text(rows);
+        assert.doesNotMatch(labels,/secret-call-hash/);
+        if (role === 'bot') assert.doesNotMatch(labels,/Voice chat/);
+        else {
+          assert.equal(await page.$eval('#peer-profile-calls', el => el.hidden),true,'no group media entry point');
+          assert.deepEqual(await page.evaluate(() => [window.profileICEAttempts, window.profileCaptureAttempts]), [0,0]);
+          if (role === 'channel') {
+            assert.ok(labels.includes(lang === 'ar' ? 'مكالمة مجدولة' : 'Scheduled call'));
+            assert.match(labels,/Weekly briefing/);
+          } else {
+            assert.ok(labels.includes(lang === 'ar' ? 'المشاركون في المكالمة' : 'Call participants'));
+            assert.ok(labels.includes('<b>Voice chat</b>'));
+          }
+        }
         if (role==='channel') {
           assert.ok(!labels.includes(lang==='ar'?ar:en),'omit unreturned counts');
           await showGifts(key);

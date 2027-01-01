@@ -90,8 +90,20 @@ escape_annotation_title() {
 # so a failure can name the case it died on.
 run_bounded() {
   local out=$1; shift
-  setsid timeout -k 10 180 "$@" 2>&1 | tee -a "$out"
+  TMPDIR="$fixture_dir" setsid timeout -k 10 180 "$@" 2>&1 | tee -a "$out"
   return "${PIPESTATUS[0]}"
+}
+# Puppeteer creates each temporary profile under TMPDIR. A machine can run
+# several shards, so never stop headless browsers belonging to another run.
+stop_harness_browsers() {
+  local profile="--user-data-dir=$fixture_dir/puppeteer_dev_" pid
+  compgen -G "$fixture_dir/puppeteer_dev_*" >/dev/null || return 0
+  while read -r pid; do
+    [[ -r /proc/$pid/cmdline ]] || continue
+    if grep -zFq -- "$profile" "/proc/$pid/cmdline" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done < <(pgrep -u "$UID" -x 'chrome|chromium|chrome-headless' || true)
 }
 run_harness() {
   # The arguments are printed as they are, and one of them is a harness mode
@@ -119,16 +131,14 @@ run_harness() {
   # answer to the same class of runner flake.
   run_bounded "$out" "$@"; code=$?
   if [ "$code" -ne 0 ]; then
-    pkill -f "chrome.*--headless" 2>/dev/null
-    pkill -f "chrome-headless-shell" 2>/dev/null
+    stop_harness_browsers
     echo "retrying once: $*"
     run_bounded "$retry_out" "$@"; code=$?
     if [ "$code" -ne 0 ]; then fail=1; verdict=failed; echo "FAILED: $*"; fi
     # The attempt that decided the verdict is the one whose output names it.
     out=$retry_out
   fi
-  pkill -f "chrome.*--headless" 2>/dev/null
-  pkill -f "chrome-headless-shell" 2>/dev/null
+  stop_harness_browsers
   # `timeout` answers 124 when its 180s bound expired, and 137 when the -k 10
   # follow-up SIGKILL is what ended the harness. A killed case is not a failed
   # case: it never reached its own assertion, so it prints no failure of its
@@ -505,6 +515,10 @@ start_fixture 8917 2fa || exit 1
 run node test/ui/login.js http://127.0.0.1:8917/
 stop_fixture
 
+start_fixture 8938 login || exit 1
+run node test/ui/qr-login.js http://127.0.0.1:8938/
+stop_fixture
+
 start_fixture 8907 || exit 1
 run node test/ui/media.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/appearance-preview.js http://127.0.0.1:8907/
@@ -517,6 +531,9 @@ run node test/ui/round-seek.js
 run node test/ui/video-save.js http://127.0.0.1:8907/
 run node test/ui/video-resume-bound.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-player.js http://127.0.0.1:8907/#peer=user:1
+# Closing the player stops the fetch behind it: the page names the video it
+# stopped watching, once, and says nothing while the player is open.
+run node test/ui/player-stop-fetch.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/boot-splash.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-resume.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-next-episode.js http://127.0.0.1:8907/#peer=user:1
@@ -1001,6 +1018,11 @@ fi
 active=0
 offset=0
 for i in "${!groups[@]}"; do
+  # Skip unassigned entries before binding ports for their fixture.
+  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
+    offset=$((offset + argc[i]))
+    continue
+  fi
   group=${groups[i]}
   if (( group != active )); then
     reap_fixture
@@ -1009,10 +1031,6 @@ for i in "${!groups[@]}"; do
         launch_fixture "$((ports[group] + port_base))" "${modes[group]}" || exit 1
     fi
     active=$group
-  fi
-  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
-    offset=$((offset + argc[i]))
-    continue
   fi
   started=$SECONDS
   # Rewrite this group's fixture port so a shard can run on its own base.

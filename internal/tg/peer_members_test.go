@@ -45,7 +45,8 @@ func TestChannelPeerMembersReadsOneRPCAndProjectsNamesOnly(t *testing.T) {
 					Participants: []tg.ChannelParticipantClass{
 						&tg.ChannelParticipant{UserID: 11},
 						&tg.ChannelParticipant{UserID: 13},
-						&tg.ChannelParticipantAdmin{UserID: 7},
+						&tg.ChannelParticipantAdmin{UserID: 7, Rank: " Mod\u202e\n", PromotedBy: 5,
+							AdminRights: tg.ChatAdminRights{BanUsers: true, ManageCall: true, ManageTopics: true}},
 						&tg.ChannelParticipantCreator{UserID: 5},
 						&tg.ChannelParticipantSelf{UserID: 9},
 						// A banned row is a ban, not a member, and Telegram sends
@@ -88,6 +89,13 @@ func TestChannelPeerMembersReadsOneRPCAndProjectsNamesOnly(t *testing.T) {
 	if !out.Members[1].Admin || out.Members[1].Owner {
 		t.Fatalf("the admin is not marked as an admin: %+v", out.Members[1])
 	}
+	if admin := out.Members[1]; admin.Rank != "Mod" || admin.PromotedBy != "The Owner" ||
+		strings.Join(admin.Rights, ",") != "ban_users,manage_call,manage_topics" {
+		t.Fatal("admin metadata did not match the live participant")
+	}
+	if len(out.Members[0].Rights) != 0 || len(out.Members[2].Rights) != 0 {
+		t.Fatal("permissions were inferred or copied to another row")
+	}
 	if !out.Members[3].Self || out.Members[3].Admin {
 		t.Fatalf("the account itself is not marked: %+v", out.Members[3])
 	}
@@ -95,7 +103,7 @@ func TestChannelPeerMembersReadsOneRPCAndProjectsNamesOnly(t *testing.T) {
 		t.Fatalf("wrong usernames: %+v", out.Members)
 	}
 	raw, _ := json.Marshal(out)
-	for _, secret := range []string{"4242", "access_hash"} {
+	for _, secret := range []string{"4242", "access_hash", "promoterID", "add_admins"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("unexpected information in the roster: %q", raw)
 		}

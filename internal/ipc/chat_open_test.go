@@ -136,9 +136,25 @@ func TestVisibleChatControlsUnderLoad(t *testing.T) {
 	started, release := make(chan struct{}, 8), make(chan struct{})
 	defer close(release)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/avatar-b64", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/avatar-b64", func(w http.ResponseWriter, r *http.Request) {
 		started <- struct{}{}
 		<-release
+		fmt.Fprint(w, `{"kind":"avatar"}`)
+	})
+	// Each control answers as itself, so a reply can only satisfy the request it
+	// belongs to: a generic 200 from one route would let any of them stand in for
+	// any other and the case would pass without proving the split.
+	mux.HandleFunc("GET /api/pins", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"kind":"pins"}`)
+	})
+	mux.HandleFunc("POST /api/history/reload", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"kind":"reload"}`)
+	})
+	mux.HandleFunc("GET /api/media-b64", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"kind":"media"}`)
+	})
+	mux.HandleFunc("GET /api/messages", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"kind":"messages","messages":[]}`)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "{}")
@@ -165,9 +181,32 @@ func TestVisibleChatControlsUnderLoad(t *testing.T) {
 	send(11, "POST", "/api/history/reload")
 	send(12, "GET", "/api/media-b64?peer=channel%3A10&id=600&thumb=1")
 	send(13, "GET", "/api/messages?peer=channel%3A10&around=500&refill=1&open=1")
-	for _, r := range out.wait(t, 4)[:4] {
-		if r.Status != 200 || r.Scope != "current" || r.ID < 10 || r.ID > 13 {
-			t.Fatal(r)
+	// Each of the four answers exactly once, with its own body: a request that
+	// borrowed another's slot would show up as a missing or doubled id here.
+	kind := map[int64]string{10: "pins", 11: "reload", 12: "media", 13: "messages"}
+	seen := map[int64]int{}
+	for _, r := range out.wait(t, 4) {
+		seen[r.ID]++
+		if r.Status != 200 || r.Scope != "current" {
+			t.Fatalf("answer for %d: %+v", r.ID, r)
+		}
+		want, ok := kind[r.ID]
+		if !ok {
+			t.Fatalf("an answer arrived for a request that was never sent: %+v", r)
+		}
+		var body struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(r.Body, &body); err != nil {
+			t.Fatalf("answer for %d is not its own: %v (%s)", r.ID, err, r.Body)
+		}
+		if body.Kind != want {
+			t.Fatalf("request %d answered as %q, want %q", r.ID, body.Kind, want)
+		}
+	}
+	for id := range kind {
+		if seen[id] != 1 {
+			t.Fatalf("request %d settled %d times: %v", id, seen[id], seen)
 		}
 	}
 }

@@ -26,6 +26,9 @@ if [ "$#" -eq 0 ]; then
     name=$(basename "$candidate")
     case "$name" in
       shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js|player-cost.js) continue ;;
+      # Shared fixture modules, not harnesses: the two-account seam and its ids
+      # are required by the cases that use them.
+      fixture-accounts.js|fixture-accounts-ids.js) continue ;;
     esac
     if ! grep -q "test/ui/$name" "$0"; then
       echo "test/ui/$name is a harness this script never runs" >&2

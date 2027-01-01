@@ -10,6 +10,9 @@ media and incoming-call logic are unchanged. Some standard-library-only
 upstream tests are retained; product-path tests live in internal/tg.
 
 Changes from that tag:
+- Bound ICE relay silence to approximately 20 seconds (5 seconds to
+  disconnected and another 15 to failed). Both endpoints must signal
+  transport loss without attempting a direct route.
 - Ignore absent updates and inbound signaling packets over 1 MiB before
   decoding in either direction. Uno also checks the size before retaining
   an independent copy in the 64-entry outgoing call queue.

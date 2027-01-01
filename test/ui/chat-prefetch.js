@@ -34,6 +34,7 @@ const puppeteer = require('puppeteer-core');
       const deadline = performance.now() + 15000;
       while (performance.now() < deadline && state.messages.length < 200) {
         const before = state.messages.length;
+        box.dispatchEvent(new WheelEvent('wheel', { deltaY: -12, bubbles: true }));
         box.scrollTop = 0;
         box.dispatchEvent(new Event('scroll'));
         while (performance.now() < deadline && state.messages.length === before) {
@@ -52,6 +53,7 @@ const puppeteer = require('puppeteer-core');
       // normally is here long before the history runs out, and it is nowhere
       // near the edge the old trigger used.
       const distance = Math.round(box.clientHeight * 1.5);
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -12, bubbles: true }));
       box.scrollTop = distance;
       box.dispatchEvent(new Event('scroll'));
       const deadline = performance.now() + 8000;

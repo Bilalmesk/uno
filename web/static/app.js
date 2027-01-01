@@ -15126,6 +15126,13 @@ const HISTORY_EDGE = 160;
 // round trip at the edge is a stall every page on a slow link, which is what
 // this distance exists to remove.
 const HISTORY_PRELOAD_SCREENS = 3;
+// When the reader last moved the list with their own hands. A chat that opened
+// on an unread landing must keep exactly the window the core bounded until
+// somebody moves it, so a page is fetched ahead of a reader and never ahead of
+// the app's own scroll position. Set by the gesture listeners on the message
+// pane, read by the paging trigger.
+let historyGestureAt = -Infinity;
+let historyGestureTop = -1;
 function historyPreloadDistance(box) {
   return Math.max(HISTORY_EDGE, box.clientHeight * HISTORY_PRELOAD_SCREENS);
 }
@@ -27316,6 +27323,10 @@ function bindApp() {
     view.scrollIntent = { top: box.scrollTop, until: Date.now() + 500 };
   };
   const historyBox = $('#messages');
+  const noteHistoryGesture = () => { historyGestureAt = performance.now(); };
+  for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+    historyBox.addEventListener(type, noteHistoryGesture, { passive: true });
+  }
   historyBox.addEventListener('wheel', noteUnreadScrollIntent, { passive: true });
   historyBox.addEventListener('touchmove', noteUnreadScrollIntent, { passive: true });
   historyBox.addEventListener('pointerdown', noteUnreadScrollIntent, { capture: true });
@@ -27328,9 +27339,18 @@ function bindApp() {
       $('#jump').hidden = true; paintJumpRow(); scanVisibleUnread(); return;
     }
     const box = $('#messages');
+    const top = box.scrollTop;
+    const moved = historyGestureTop >= 0 ? top - historyGestureTop : 0;
+    historyGestureTop = top;
+    // A scrollbar drag keeps moving the list after the press that started it, so
+    // a small movement while a gesture is fresh is the reader still scrolling.
+    if (moved !== 0 && Math.abs(moved) < 200 && performance.now() - historyGestureAt < 5000) {
+      historyGestureAt = performance.now();
+    }
     // The next page is asked for three screens out, so a reader walking up the
-    // history meets it already there instead of waiting at the top.
-    if (box.scrollTop < historyPreloadDistance(box)) loadOlder();
+    // history meets it already there instead of waiting at the top, and only
+    // once they have moved it themselves.
+    if (performance.now() - historyGestureAt < 1500 && box.scrollTop < historyPreloadDistance(box)) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.

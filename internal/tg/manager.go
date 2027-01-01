@@ -423,6 +423,10 @@ func (m *Manager) SetSharedCredentialRoot(root string) {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.statusLocked()
+}
+
+func (m *Manager) statusLocked() Status {
 	return Status{
 		State:       m.state,
 		Error:       m.err,
@@ -1181,6 +1185,10 @@ func (m *Manager) SendCode(ctx context.Context, phone string) error {
 
 // SignIn submits the login code.
 func (m *Manager) SignIn(ctx context.Context, code string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1237,6 +1245,14 @@ func describeSentCode(sent *tg.AuthSentCode) (channel string, length int, canCal
 // ResendCode asks Telegram to send the login code again. Which channel it uses
 // is Telegram's choice; the result updates what the screen says.
 func (m *Manager) ResendCode(ctx context.Context) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
+	return m.resendCode(ctx)
+}
+
+func (m *Manager) resendCode(ctx context.Context) error {
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1269,13 +1285,17 @@ func (m *Manager) ResendCode(ctx context.Context) error {
 // RequestCallCode asks for the code by phone call. Telegram only offers that
 // when it said a call was the next option, so the screen only shows it then.
 func (m *Manager) RequestCallCode(ctx context.Context) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	m.mu.Lock()
 	canCall := m.canCall
 	m.mu.Unlock()
 	if !canCall {
 		return errors.New("Telegram has not offered a phone call for this login")
 	}
-	if err := m.ResendCode(ctx); err != nil {
+	if err := m.resendCode(ctx); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1302,6 +1322,10 @@ func (m *Manager) loadPasswordHint(ctx context.Context) {
 
 // SignUp creates the account for a number Telegram said has none.
 func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1329,6 +1353,27 @@ func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error 
 		return humanError(err)
 	}
 	return m.finishLogin(ctx, authz)
+}
+
+// LeavePasswordStep forgets the pending login locally. Never log out, reset
+// the account, send another code or change the Telegram password here.
+func (m *Manager) LeavePasswordStep() (Status, bool) {
+	if !m.credentialsMu.TryLock() {
+		return Status{}, false
+	}
+	defer m.credentialsMu.Unlock()
+	m.mu.Lock()
+	if m.state != StateNeedPassword || m.self != nil || m.logoutCleanup != 0 || m.runContext == nil || m.runContext.Err() != nil {
+		m.mu.Unlock()
+		return Status{}, false
+	}
+	m.phone, m.codeHash, m.codeChannel, m.passwordHint = "", "", "", ""
+	m.codeLength, m.canCall = 0, false
+	m.state, m.err = StateNeedPhone, ""
+	status := m.statusLocked()
+	m.mu.Unlock()
+	m.hub.Publish(Event{Type: "state", Data: status})
+	return status, true
 }
 
 // SubmitPassword completes a two-factor login.

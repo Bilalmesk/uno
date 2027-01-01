@@ -125,6 +125,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/auth/qr", s.handleQRLogin)
 	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
+	s.mux.HandleFunc("POST /api/auth/password/back", s.handlePasswordBack)
 	s.mux.HandleFunc("POST /api/auth/resend", s.handleResend)
 	s.mux.HandleFunc("POST /api/auth/call", s.handleCall)
 	s.mux.HandleFunc("POST /api/auth/signup", s.handleSignup)
@@ -143,6 +144,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/invites/create", s.handleCreateInvite)
 	s.mux.HandleFunc("GET /api/member-bans", s.handleBanMembers)
 	s.mux.HandleFunc("POST /api/member-bans", s.handleBanDecision)
+	s.mux.HandleFunc("POST /api/member-restrictions", s.handleRestrictMember)
 	s.mux.HandleFunc("GET /api/admin-rights", s.handleReviewAdmin)
 	s.mux.HandleFunc("POST /api/admin-rights", s.handleEditAdmin)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
@@ -466,6 +468,20 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handlePasswordBack(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !readExactFields(http.MaxBytesReader(w, r.Body, 32), map[string]any{}) {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	status, ok := s.mgr.LeavePasswordStep()
+	if !ok {
+		http.Error(w, "sign-in step changed", http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {

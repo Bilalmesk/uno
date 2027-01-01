@@ -95,6 +95,9 @@ func (c *Client) Handle(ctx context.Context, u *tg.UpdatePhoneCall) error {
 // HandleSignalingData decrypts an incoming signaling packet and feeds it to the
 // active call's media connection, then acknowledges it.
 func (c *Client) HandleSignalingData(ctx context.Context, u *tg.UpdatePhoneCallSignalingData) error {
+	if u == nil || len(u.Data) > MaxInboundSignalBytes {
+		return nil
+	}
 	c.mu.Lock()
 	cl := c.call
 	c.mu.Unlock()

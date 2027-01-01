@@ -197,7 +197,7 @@ The demo chats in the screenshots are Karim El Yaagoubi, Hamza Amrani, Bilal Mes
 
 GPL-3.0. Copyright (C) 2026 Bilal.
 
-Uno implements the Telegram API Terms of Service: it uses its own api_id, it does not pretend to be another client, and it deliberately leaves out features those terms forbid (see `docs/PARITY.md` for which ones and why).
+Uno is an unofficial Telegram client and is subject to the [Telegram API Terms of Service](https://core.telegram.org/api/terms). By default it identifies itself as Uno. The optional **Settings → Client identity → Spoof client as Android** switch changes the device, system and app-version metadata reported on the next connection. It does not change the configured API ID or the account's entitlements. See `docs/PARITY.md` for features Uno deliberately leaves out.
 
 ### Privacy extras, and the risk you take with them
 
@@ -208,8 +208,10 @@ terms (core.telegram.org/api/terms) names exactly that as interfering with basic
 functionality: it forbids preventing last seen and online statuses from being
 displayed correctly, tampering with read statuses ("e.g. implementing a ghost
 mode") and preventing typing statuses from being sent. Telegram can limit or ban
-an account that does it. The switch is yours to flip and the risk is yours; Uno
-does not turn any of it on for you.
+an account that does it. Uno does not enable these switches for you. Sections
+4.1–4.2 also provide for discontinuing an app's API access and seeking its
+removal from app stores if violations are not corrected. The consequences are
+not guaranteed to be confined to an individual account.
 
 A fifth switch draws a premium badge beside your own name. It is a look and
 nothing else: nothing is sent to Telegram, and that switch does not change the account’s upload limits, download speeds, or access to Premium media and stickers. Section 1.4 of the Telegram API terms forbids presenting a

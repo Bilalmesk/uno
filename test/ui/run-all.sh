@@ -33,6 +33,7 @@ if [ "$#" -eq 0 ]; then
     fi
   done
   python3 test/ui/test_fixture_runner.py || exit 1
+  python3 test/ui/test_mixed_chat.py || exit 1
 elif [ "$#" -ne 1 ] || [ "$1" != "--fixture-runner-child" ] ||
      [ -e test/ui/test_fixture_runner.py ] || [ -L test/ui/test_fixture_runner.py ]; then
   echo "run-all.sh takes no arguments in a checkout" >&2

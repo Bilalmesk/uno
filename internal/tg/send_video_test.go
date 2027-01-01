@@ -164,6 +164,9 @@ func TestSendVideoWithoutReadableSizeStaysADocument(t *testing.T) {
 			t.Fatal("a video attribute without a size would draw a squashed picture")
 		}
 	}
+	if !doc.ForceFile {
+		t.Fatal("a video with no readable size must be sent with ForceFile, or Telegram classifies it by mime and it is an animation again")
+	}
 	if msg.MediaKind != "document" {
 		t.Fatalf("media kind = %q, want document", msg.MediaKind)
 	}

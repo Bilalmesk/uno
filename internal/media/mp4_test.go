@@ -1,6 +1,7 @@
 package media
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -66,5 +67,83 @@ func TestTkhdSizeVersionOne(t *testing.T) {
 	w, h, ok := tkhdSize(body)
 	if !ok || w != 1280 || h != 720 {
 		t.Fatalf("size = %dx%d ok=%v, want 1280x720", w, h, ok)
+	}
+}
+
+// box frames a payload as a container box.
+func mkbox(kind string, payload ...[]byte) []byte {
+	body := bytes.Join(payload, nil)
+	out := make([]byte, 8, 8+len(body))
+	binary.BigEndian.PutUint32(out[:4], uint32(8+len(body)))
+	copy(out[4:8], kind)
+	return append(out, body...)
+}
+
+// tkhd builds a track header with the given size at version 0.
+func tkhdOf(width, height int) []byte {
+	body := make([]byte, 84)
+	binary.BigEndian.PutUint32(body[76:80], uint32(width)<<16)
+	binary.BigEndian.PutUint32(body[80:84], uint32(height)<<16)
+	return mkbox("tkhd", body)
+}
+
+// hdlr names the track's handler: vide for a picture, soun for sound.
+func hdlr(handler string) []byte {
+	body := make([]byte, 24)
+	copy(body[8:12], handler)
+	return mkbox("hdlr", body)
+}
+
+func trak(handler string, width, height int) []byte {
+	return mkbox("trak", tkhdOf(width, height), mkbox("mdia", hdlr(handler)))
+}
+
+func movie(traks ...[]byte) []byte {
+	mvhdBody := make([]byte, 20)
+	binary.BigEndian.PutUint32(mvhdBody[12:16], 1000) // timescale
+	binary.BigEndian.PutUint32(mvhdBody[16:20], 4000) // duration
+	parts := append([][]byte{mkbox("mvhd", mvhdBody)}, traks...)
+	return append(mkbox("ftyp", []byte("isom")), mkbox("moov", parts...)...)
+}
+
+func writeBytes(t *testing.T, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "synthetic.mp4")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	return path
+}
+
+// The first track that states a size is not the video track: an audio track can
+// carry a non-zero display size, and measuring it would lay the picture out at
+// the wrong shape. The track whose handler says vide is the one that counts.
+func TestProbeMP4UsesTheVideoTrackNotTheFirstSizedOne(t *testing.T) {
+	got, err := ProbeMP4(writeBytes(t, movie(trak("soun", 640, 480), trak("vide", 1280, 720))))
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if got.Width != 1280 || got.Height != 720 {
+		t.Fatalf("size = %dx%d, want the video track's 1280x720", got.Width, got.Height)
+	}
+	if got.Duration != 4 {
+		t.Fatalf("duration = %d, want 4", got.Duration)
+	}
+}
+
+// A file with no video track has no picture to lay out, however sized its other
+// tracks look.
+func TestProbeMP4RefusesAFileWithNoVideoTrack(t *testing.T) {
+	if _, err := ProbeMP4(writeBytes(t, movie(trak("soun", 640, 480)))); !errors.Is(err, ErrNoMetadata) {
+		t.Fatalf("err = %v, want ErrNoMetadata", err)
+	}
+}
+
+// Half a moov is not a smaller moov: a box that runs past its parent ends the
+// parse instead of being read as if it fitted.
+func TestProbeMP4RefusesAMalformedChild(t *testing.T) {
+	bad := mkbox("moov", tkhdOf(32, 16), []byte{0, 0, 0, 200, 't', 'r', 'a', 'k'})
+	if _, err := ProbeMP4(writeBytes(t, append(mkbox("ftyp", []byte("isom")), bad...))); !errors.Is(err, ErrNoMetadata) {
+		t.Fatalf("err = %v, want ErrNoMetadata", err)
 	}
 }

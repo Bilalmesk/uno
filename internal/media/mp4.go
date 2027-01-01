@@ -91,7 +91,9 @@ func findBox(f *os.File, size, offset, depth int64, want string) ([]byte, error)
 			// The box runs to the end of the file.
 			boxLen = size - offset
 		}
-		if boxLen < body-offset || offset+boxLen > size {
+		// Written as a subtraction so a length near the top of the range cannot
+		// overflow into a box that looks like it fits.
+		if boxLen < body-offset || boxLen > size-offset {
 			return nil, ErrNoMetadata
 		}
 		payload := boxLen - (body - offset)
@@ -114,23 +116,28 @@ func findBox(f *os.File, size, offset, depth int64, want string) ([]byte, error)
 // the first track header that states a non-zero size, which is the video track
 // in a normal file.
 func readMoov(moov []byte) (Video, error) {
+	top, err := children(moov)
+	if err != nil {
+		return Video{}, err
+	}
 	var video Video
 	found := false
-	for _, box := range children(moov) {
+	for _, box := range top {
 		switch box.kind {
 		case "mvhd":
 			if seconds, ok := mvhdDuration(box.body); ok {
 				video.Duration = seconds
 			}
 		case "trak":
-			for _, inner := range children(box.body) {
-				if inner.kind != "tkhd" {
-					continue
-				}
-				w, h, ok := tkhdSize(inner.body)
-				if ok && !found {
-					video.Width, video.Height, found = w, h, true
-				}
+			if found {
+				continue
+			}
+			w, h, ok, err := videoTrackSize(box.body)
+			if err != nil {
+				return Video{}, err
+			}
+			if ok {
+				video.Width, video.Height, found = w, h, true
 			}
 		}
 	}
@@ -140,33 +147,77 @@ func readMoov(moov []byte) (Video, error) {
 	return video, nil
 }
 
+// videoTrackSize reads one track's size, but only when the track says it is
+// video. A track header alone is not evidence: a subtitle or timecode track can
+// carry a non-zero display size, and taking the first one that does would
+// measure something that is not the picture.
+func videoTrackSize(trak []byte) (int, int, bool, error) {
+	parts, err := children(trak)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	var tkhd []byte
+	handler := ""
+	for _, part := range parts {
+		switch part.kind {
+		case "tkhd":
+			tkhd = part.body
+		case "mdia":
+			mdia, err := children(part.body)
+			if err != nil {
+				return 0, 0, false, err
+			}
+			for _, inner := range mdia {
+				if inner.kind == "hdlr" && len(inner.body) >= 12 {
+					handler = string(inner.body[8:12])
+				}
+			}
+		}
+	}
+	if handler != "vide" || tkhd == nil {
+		return 0, 0, false, nil
+	}
+	w, h, ok := tkhdSize(tkhd)
+	if !ok {
+		return 0, 0, false, nil
+	}
+	return w, h, true, nil
+}
+
 type box struct {
 	kind string
 	body []byte
 }
 
-// children splits a payload into its boxes, skipping anything it cannot frame
-// rather than guessing at the rest.
-func children(payload []byte) []box {
+// children splits a payload into its boxes. A box that cannot be framed ends the
+// parse with an error rather than returning what happened to fit: half a moov
+// parsed as if it were whole is how a size gets read from the wrong place.
+func children(payload []byte) ([]box, error) {
 	var boxes []box
-	for len(payload) >= 8 {
+	for len(payload) > 0 {
+		if len(payload) < 8 {
+			return nil, ErrNoMetadata
+		}
 		boxLen := int64(binary.BigEndian.Uint32(payload[:4]))
 		kind := string(payload[4:8])
 		body := int64(8)
-		if boxLen == 1 {
+		switch boxLen {
+		case 1:
 			if len(payload) < 16 {
-				return boxes
+				return nil, ErrNoMetadata
 			}
 			boxLen = int64(binary.BigEndian.Uint64(payload[8:16]))
 			body = 16
+		case 0:
+			boxLen = int64(len(payload))
 		}
 		if boxLen < body || boxLen > int64(len(payload)) {
-			return boxes
+			return nil, ErrNoMetadata
 		}
 		boxes = append(boxes, box{kind: kind, body: payload[body:boxLen]})
 		payload = payload[boxLen:]
 	}
-	return boxes
+	return boxes, nil
 }
 
 // mvhdDuration returns the movie duration in whole seconds.

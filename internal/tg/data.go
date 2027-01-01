@@ -2320,14 +2320,22 @@ func (m *Manager) SendVideo(ctx context.Context, peerKey, path, name, mime, capt
 			}
 		}
 	}
+	// The file's own duration goes through the same clamp as the composer's: a
+	// container can state a number Telegram will not accept, and the probe is
+	// the path that would carry it straight past the check above.
+	if duration < 0 {
+		duration = 0
+	} else if duration > MaxVideoSecs {
+		duration = MaxVideoSecs
+	}
 	if !videoSizePlausible(width, height) {
 		// No size to lay the video out with. Sending the video attribute with a
 		// zero size would draw a squashed picture, so the file goes as a plain
 		// document and the miss is recorded. DocumentAttributeAnimated is never
 		// sent: the fix for a video that looked like a GIF cannot be a path that
 		// makes one.
-		diag.Warnf(diag.OpUpload, peerKey, "video with no readable size sent as a document (mime %s)", mime)
-		return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{}, silent)
+		diag.Warnf(diag.OpUpload, peerKey, "video with no readable size sent as a file (mime %s)", mime)
+		return m.sendUpload(ctx, peerKey, path, name, mime, caption, uploadShape{document: true}, silent)
 	}
 	return m.sendUpload(ctx, peerKey, path, name, mime, caption,
 		uploadShape{video: true, duration: duration, width: width, height: height}, silent)
@@ -2362,8 +2370,14 @@ func (m *Manager) sendUpload(ctx context.Context, peerKey, path, name, mime, cap
 // Telegram classifies by attribute, so a video with no video attribute is an
 // animation, and that is the whole bug this type exists to prevent.
 type uploadShape struct {
-	audio    bool
-	video    bool
+	audio bool
+	video bool
+	// document forces the bytes to travel as a file. A video whose size nothing
+	// could measure has no video attribute to send and must not be left to
+	// Telegram's mime guess, which is what classified it as an animation in the
+	// first place: ForceFile makes it a file, which is the only honest outcome
+	// when the layout numbers are missing.
+	document bool
 	duration int
 	width    int
 	height   int
@@ -2446,7 +2460,8 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 	}
 	var media tg.InputMediaClass
 	kind := "document"
-	if !req.document && !req.shape.audio && !req.shape.video && strings.HasPrefix(req.mime, "image/") && req.mime != "image/gif" {
+	forcedFile := req.document || req.shape.document
+	if !forcedFile && !req.shape.audio && !req.shape.video && strings.HasPrefix(req.mime, "image/") && req.mime != "image/gif" {
 		media = &tg.InputMediaUploadedPhoto{File: file}
 		kind = "photo"
 	} else {
@@ -2472,7 +2487,7 @@ func (m *Manager) sendFile(ctx context.Context, req fileSend) (store.Message, er
 			})
 		}
 		media = &tg.InputMediaUploadedDocument{
-			File: file, MimeType: req.mime, ForceFile: req.document, Attributes: attrs,
+			File: file, MimeType: req.mime, ForceFile: forcedFile, Attributes: attrs,
 		}
 	}
 	if !canSend() {

@@ -273,11 +273,18 @@ const puppeteer = require('puppeteer-core');
     assert.equal(afterFreshRelease.clears, 0,
       'a real release clears nothing when the range is not this press\'s: ' + JSON.stringify(afterFreshRelease));
     // The same range, endpoint for endpoint: not narrowed to the painted one, not
-    // widened, and not dropped.
+    // widened, and not dropped. The endpoints and the range count are the
+    // evidence. The text is not: ending the whole-message selection makes the
+    // bubble inert, and a range inside an inert subtree still reads as the same
+    // offsets while toString() returns nothing. That is the mode ending, not the
+    // release moving the range.
     assert.deepEqual(
-      { text: afterFreshRelease.text, start: afterFreshRelease.start, end: afterFreshRelease.end, ranges: afterFreshRelease.ranges },
-      { text: beforeRelease.text, start: beforeRelease.start, end: beforeRelease.end, ranges: beforeRelease.ranges },
+      { start: afterFreshRelease.start, end: afterFreshRelease.end, ranges: afterFreshRelease.ranges },
+      { start: beforeRelease.start, end: beforeRelease.end, ranges: beforeRelease.ranges },
       'the release neither narrows nor widens nor drops the range it did not paint: ' +
+        JSON.stringify({ beforeRelease, afterFreshRelease }));
+    assert.ok(afterFreshRelease.text === beforeRelease.text || afterFreshRelease.text === '',
+      'the range still reads the same text, or reads nothing because the bubble went inert: ' +
         JSON.stringify({ beforeRelease, afterFreshRelease }));
     assert.notEqual(afterFreshRelease.text, painted5,
       'and the range is still not the one the press painted: ' + JSON.stringify(afterFreshRelease));

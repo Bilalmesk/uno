@@ -15520,7 +15520,14 @@ function rememberReadingPosition() {
 }
 
 function hasNewerHistory() {
-  return state.historyAfter > 0 && state.resumeLoad === state.chatLoad;
+  return state.historyAfter > 0 && state.resumeLoad > 0 && state.resumeLoad === state.chatLoad;
+}
+
+// A cursor only bounds the visit that requested it. A later search or
+// linked-post window must still draw its target, including hidden rows.
+function activeHistoryEdge() {
+  return state.historyAfter && (hasNewerHistory() || unreadJumpCurrent(unreadJumpView))
+    ? state.historyAfter : 0;
 }
 
 // The suffix may contain live arrivals or a reconnect snapshot beyond a gap.
@@ -15528,11 +15535,12 @@ function hasNewerHistory() {
 // to the last page actually traversed.
 function contiguousLength() {
   let end = state.messages.length;
-  if (state.historyAfter && state.messages[end - 1]?.msg_id > state.historyAfter) {
+  const edge = activeHistoryEdge();
+  if (edge && state.messages[end - 1]?.msg_id > edge) {
     let start = 0;
     while (start < end) {
       const mid = (start + end) >>> 1;
-      if (state.messages[mid].msg_id <= state.historyAfter) start = mid + 1;
+      if (state.messages[mid].msg_id <= edge) start = mid + 1;
       else end = mid;
     }
   }
@@ -15543,7 +15551,7 @@ function acceptHistoryEdge(data, key) {
   const high = (data.messages || []).reduce((max, m) =>
     m?.peer_key === key ? Math.max(max, telegramCursor(m.msg_id)) : max, 0);
   const top = telegramCursor(state.dialogs.find(d => d.peer.key === key)?.dialog?.top_message);
-  if (high > state.historyAfter) state.historyAfter = high < top ? high : 0;
+  if (high > activeHistoryEdge()) state.historyAfter = high < top ? high : 0;
 }
 
 function closeCurrentChat() {
@@ -16598,7 +16606,7 @@ async function loadNewer() {
   if (topicForPeer(key) > 0) return;
   const row = state.dialogs.find((d) => d.peer.key === key);
   const top = telegramCursor(row?.dialog?.top_message);
-  const newest = state.historyAfter || state.messages.findLast(m => telegramCursor(m.msg_id))?.msg_id;
+  const newest = activeHistoryEdge() || state.messages.findLast(m => telegramCursor(m.msg_id))?.msg_id;
   if (!top || !newest || newest >= top) return;
   const load = state.chatLoad, scope = chatMenuScope();
   const pending = {
@@ -16665,7 +16673,8 @@ function appendMessage(msg, edited = false) {
   // does not come back because a copy of it was delivered.
   if (hiddenEffective(msg)) return;
   const known = state.messages.findIndex((m) => m.msg_id === msg.msg_id);
-  if (known < 0 && !edited && state.historyAfter && msg.msg_id > state.historyAfter) {
+  const edge = activeHistoryEdge();
+  if (known < 0 && !edited && edge && msg.msg_id > edge) {
     let at = state.messages.length;
     while (at && state.messages[at - 1].msg_id > msg.msg_id) at--;
     state.messages.splice(at, 0, msg);
@@ -17700,7 +17709,7 @@ async function sendMessage() {
     media_json: '',
   };
   pending.pending = true;
-  if (state.historyAfter) {
+  if (activeHistoryEdge()) {
     // A pending row at the end of a partial history must not make an unseen
     // live suffix look contiguous. Start a latest-page visit now. Its cache
     // and live responses both retain the synthetic row until the send settles.

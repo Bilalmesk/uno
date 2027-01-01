@@ -603,9 +603,39 @@
   </dialog>
 
   <!-- The people in a group, read from Telegram when it opens. -->
+  <dialog id="member-bans" class="modal" aria-labelledby="ban-title" aria-describedby="ban-peer">
+    <header>
+      <div><h2 id="ban-title">Manage bans</h2><bdi id="ban-peer"></bdi></div>
+      <button type="button" id="ban-close" autofocus>Close</button>
+    </header>
+    <div id="ban-tools">
+      <select id="ban-mode" aria-label="Manage bans">
+        <option value="banned">Banned members</option>
+        <option value="recent">Recent members</option>
+      </select>
+      <button type="button" id="ban-refresh">Refresh</button>
+      <input id="ban-search" type="search" autocomplete="off" aria-label="Search this page" placeholder="Search this page">
+    </div>
+    <p id="ban-status" role="status" aria-atomic="true"></p>
+    <ul id="ban-rows" hidden></ul>
+    <div id="ban-choice" hidden>
+      <strong><bdi id="ban-person"></bdi></strong>
+      <p id="ban-effect"></p>
+      <label id="ban-time"><span>Ban duration</span>
+        <select id="ban-hours">
+          <option value="1">One hour</option><option value="24" selected>One day</option>
+          <option value="168">One week</option><option value="720">30 days</option>
+          <option value="0">Until unbanned</option>
+        </select>
+      </label>
+      <footer><button id="ban-cancel" type="button">Cancel</button><button id="ban-confirm" type="button"></button></footer>
+    </div>
+  </dialog>
+
   <dialog id="members" class="modal" aria-labelledby="members-title" aria-describedby="members-peer">
     <header>
       <div><h2 id="members-title">Members</h2><bdi id="members-peer"></bdi></div>
+      <button type="button" id="manage-bans" hidden>Manage bans</button>
       <button type="button" id="members-close" class="icon-btn" aria-label="Close" autofocus>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>

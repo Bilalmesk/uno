@@ -22,7 +22,7 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-31 reference paths read through EOF. All other paths remain incomplete.
+32 reference paths read through EOF. All other paths remain incomplete.
 The inventory covers 93,627 blobs including assets. The seven fork QR
 implementations were reviewed side by side with identical lines aligned
 and all differing lines shown. Each file was checked against its pinned blob.
@@ -35,7 +35,7 @@ Client behavior is based on source review. Uno tests use synthetic data.
 | materialgram/materialgram | `bb524b361d` | 6,619 | 2 |
 | Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 8 |
 | morethanwords/tweb | `1ae8c3d000` | 11,748 | 1 |
-| UnigramDev/Unigram | `89e59151c2` | 3,528 | 6 |
+| UnigramDev/Unigram | `89e59151c2` | 3,528 | 7 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 2 |
 | telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 2 |
 | eltavine/SereinGram | `49acf83edf` | 8,531 | 2 |
@@ -68,15 +68,16 @@ UnigramDev files read through EOF
 * `Telegram/Views/Supergroups/Popups/SupergroupChooseMemberPopup.xaml.cs` lines 1–211
 * `Telegram/ViewModels/DialogEventLogViewModel.cs` lines 1–950
 * `Telegram/ViewModels/Chats/ChatInviteLinksViewModel.cs` lines 1–406
+* `Telegram/ViewModels/Supergroups/SupergroupEditRestrictedViewModel.cs` lines 1–555
 
 ### Next source files
 
 1. Start at line 1 of Ajaxy `src/lib/vibecalls/sdp/common.ts`, then
    `buildSdp.ts` in the same folder. Trace relay allocation separately
    from SDP parsing. Leave joining and sharing disabled until proven safe.
-2. Read Unigram `Telegram/ViewModels/Supergroups/SupergroupEditRestrictedViewModel.cs`
-   from line 1, then `SupergroupEditAdministratorViewModel.cs`. Model a ban,
-   a temporary restriction, unbanning and readmission as separate decisions.
+2. Read Unigram `Telegram/ViewModels/Supergroups/SupergroupEditAdministratorViewModel.cs`
+   from line 1. Compare each proposed right with the acting administrator’s
+   live grant. Readmission and temporary restrictions remain separate from bans.
 3. For the admin log continue at line 1 of Unigram
    `Telegram/Views/Supergroups/Popups/SupergroupEventLogFiltersPopup.xaml.cs`.
    Test actor filters, permission differences and cursor handling.

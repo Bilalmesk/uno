@@ -1,5 +1,11 @@
 # Parity blockers and verification limits
 
+* **Live ban and unban** — Needs a controlled test supergroup with an
+  administrator and disposable member accounts. Verify timed expiry,
+  unbanning without rejoining, loss of rights and confirmation after a
+  timeout. Telegram can change membership between the final read and the
+  write. Uno checks immediately before sending and never retries the edit.
+
 * **Live invite creation** — Requires a controlled test channel or supergroup
   and a verified account with invite rights. Test the returned constraints,
   approval behavior and cleanup there. No real invitation was generated.

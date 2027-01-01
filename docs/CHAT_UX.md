@@ -30,7 +30,7 @@ Chromium, and section 5 says how to rebuild them.
 | What is on screen when nothing is cached | Desktop shows the empty chat with a progress indicator until the first page arrives. | A loading shape after 150ms (`app.js:15855`), then the rows. | Met, and the same as the reference. A first open of a chat this device has never seen has nothing honest to paint. |
 | Page size and cursor | Desktop asks in slices and keeps a cursor per chat (`HistoryWidget::loadMessages`, `history_widget.cpp:5401`). Web K pages by `offsetId`/`offsetDate` (`appMessagesManager.ts:6215-6250`). | 50 messages by `before`, `historyPageURL` in `app.js:14541`. Newer pages by `after` (`app.js:16333`). | Met. |
 | **When the next page is asked for** | **Desktop and AyuGram load while the reader is still three screens from the edge**: `constexpr auto kPreloadHeightsCount = 3; // when 3 screens to scroll left make a preload request` (`history_widget.cpp:243`, used by `preloadHistoryByScroll` at `:5713-5729`; AyuGram the same at `:252` and `:5884-5899`). | **The next page was asked for 160px from the top** (`HISTORY_EDGE` at `app.js:15033`, used by the scroll handler at `:27233` before this change). | **Gap, fixed in the change beside this note.** On a link with a 1.2s round trip the reader waited 1219ms at the top for every page; three screens of history is what removes that wait. |
-| How many rows are in the document | Desktop keeps a bounded set of rendered items and paints only what is near the viewport. | A window of 250 rows, rebuilt on each paint (`MESSAGE_DOM_CAP`, `app.js:14018`; `renderMessages`, `:14684`). | Met for cost. Section 4 measures a 100,000-message chat at the same cost as a 10,000-message one, because the window is what the document holds, not the history. |
+| How many rows are in the document | Desktop keeps a bounded set of rendered items and paints only what is near the viewport. | A window of 250 rows, rebuilt on each paint (`MESSAGE_DOM_CAP`, `app.js:14018`; `renderMessages`, `:14684`). | **Met for the painted document only.** Section 4 measures a 100,000-message chat at the same paint cost as a 10,000-message one because the document holds 250 rows. That is a bound on the DOM, **not on the history in memory**: `state.messages` accumulates every page the reader walks through and `ctxBefore` replays the rows before them, so a long walk holds more than one page. Nothing here measures that retention. |
 | Where a chat opens | Desktop opens on the newest message unless there is an unread boundary, then on the boundary. | `openPeer` lands on the first unread (`app.js:15707-15742`), and "Back to latest" leaves the unread window instead of re-entering it. | Met. |
 | The reader's place when rows are inserted above | Desktop keeps the visible item steady across a prepend. | `visibleMessageAnchors` / `restoreMessageAnchor` (`app.js:14553`, `:14565`) move the scroll by the delta of a visible row, on prepends, edits and deletions. | Met. Section 4 measures a 32px drift when the live page replaced the cached one, which is the boundary rounding of that correction. |
 | Duplicates, order, and rows that vanish between pages | Desktop reconciles deletions and keeps the order it was given. | Older pages are filtered against the loaded ids and against deletions reported while the page was in flight (`noteOlderDeletion`, `app.js:16122`); `test/ui/older-history-deletion.js` and `test/ui/history-cursor.js` hold that. | Met, and covered by harnesses. |
@@ -40,7 +40,7 @@ Chromium, and section 5 says how to rebuild them.
 
 | What it decides | The reference behaviour | Uno | Where Uno stands |
 | --- | --- | --- | --- |
-| Cost of a scroll | Desktop paints a bounded set of items per frame and reuses them. | The window is rebuilt as HTML on a paint (`renderMessages`, `app.js:14684`), not reused node by node. Measured: 17ms median frame and 23ms worst at 250 rows in a 20,000-message chat. | Met in practice at this window size. The rebuild is the reason a larger window would cost more, which is why the window is capped rather than grown. |
+| Cost of a scroll | Desktop paints a bounded set of items per frame and reuses them. | The window is rebuilt as HTML on a paint (`renderMessages`, `app.js:14684`), not reused node by node. Measured: 17ms median frame and 23ms worst at 250 rows in a 20,000-message chat. | Measured, not proven inside a frame budget. A 17ms median with a 22ms maximum in the 100,000-message case is above a 16ms frame on the worst samples, so this is "close to a frame at this window size", not "fits in one". The rebuild is why a larger window would cost more, which is why the window is capped rather than grown. |
 | The window's head and tail | Desktop extends in the direction the reader moves. | `loadOlder` prepends (`app.js:16138`), the scroll handler extends the bottom window one page at a time (`appendWindow` at `app.js:27240`), and `trimBottom` keeps the document bounded. | Met. |
 | Row shape before the picture arrives | Desktop lays the photo out from the file's dimensions and blurs the stripped preview inside it. | The ratio comes from the message metadata before any bytes (`app.js:11862-11868`), and the stripped preview is painted under it when Telegram carried one (`:11886`). | Met. Measured layout shift on a cached open with a slow live page: 0.0009. |
 
@@ -74,16 +74,26 @@ installed before the page's own scripts run.
 
 What the numbers say:
 
-* **History size is not a cost.** Ten times the messages changes nothing that a
-  person feels, because the document holds a 250-row window and memory holds one
-  page at a time. A 100,000-message chat is not a problem to be solved; it is the
-  case that proves the window is doing its job.
+* **History size is not a paint cost, and this is the whole of what was measured.**
+  Ten times the messages changed nothing in the painted document, because the
+  document holds a 250-row window. That is a claim about painting, not about
+  memory: `state.messages` keeps every page the reader has walked through, and
+  `ctxBefore` replays preceding rows on a repaint, so a 100,000-message chat read
+  end to end holds far more than the 50 rows of one page. The table's heap column
+  reads 3MB in every case because it was taken on an open and a short scroll, not
+  after a walk; **the retained list is not bounded and this note does not show a
+  bound for it.**
 * **The network is the cost.** With a 1.2s round trip the reader waits 1.2s at
-  the edge for each page, and there are 400 such pages in a 100,000-message chat.
-  That is the whole of the paging problem, and it is why the next page is now
-  asked for three screens out.
-* **A cached open is already right.** 474ms to rows, position kept within 32px,
-  layout shift 0.0009 when the live page replaces the cached one. The blank pane
+  the edge for each page, and at 50 a page a 100,000-message chat is **2,000
+  pages**, not the 400 an earlier draft of this note said. That is the whole of
+  the paging problem, and it is why the next page is asked for three screens out
+  in the change that follows this note.
+* **A cached open is already right in what it shows, not in how fast it starts.**
+  474ms is navigation start to the first row, so it is not a click-to-correct-row
+  figure and does not show the under-100ms a cached click is often quoted at.
+  What it does show: rows appear before the live page lands, the position is kept
+  within 32px, and layout shift is 0.0009 when the live page replaces the cached
+  one. The blank pane
   in the 1.2s case is a chat this device has never opened, where there is nothing
   to paint and the reference clients show the same thing.
 
@@ -96,23 +106,30 @@ Windows shell's own frame timing.
 
     python3 test/ui/stub.py 8980 app-long            # LONG_CHAT defaults to 10000
     LONG_CHAT=100000 python3 test/ui/stub.py 8981 app-long
-    node test/ui/chat-prefetch.js http://127.0.0.1:8981/#peer=user:1
 
-The slow-link numbers come from `POST /test/messages-delay`, which holds the
-live `/api/messages` answer and never the cached read, in the fixture that
-already exists for size (`app-long`, `LONG_CHAT`). The measurements here are the
-three the existing fixtures separate: what is cached and visible
-(`css-recalc-cost`), what the network costs (the held live page), and what a
-frame costs (`LONG_CHAT` at 250 rows). Nothing here needs a fixture of its own.
+Two of the commands above need work that is **pending, not landed**, and this
+PR does not carry it:
+
+* `node test/ui/chat-prefetch.js` is in #944, which is open and not merged, so it
+  cannot be run from this branch.
+* `POST /test/messages-delay`, which holds the live `/api/messages` answer and
+  never the cached read, is in #945, also open and not merged. The slow-link rows
+  in section 4 were taken with it and cannot be reproduced from this branch alone.
+
+With those two, the measurements are the three the existing fixtures separate:
+what is cached and visible (`css-recalc-cost`), what the network costs (the held
+live page), and what a frame costs (`LONG_CHAT` at 250 rows). Neither adds a
+fixture of its own; both extend `app-long` / `LONG_CHAT`, which already exists.
 
 ## 6. What this leaves
 
 1. **Paging at the edge** (fixed in the change beside this note): the next page is
    asked for three screens out, the distance Telegram Desktop and AyuGram use.
-2. **No harness holds the slow-link behaviour.** `test/ui/chat-prefetch.js` holds
-   the distance; nothing yet holds the round trip. The fixture needs a delay knob
-   on `/api/messages` so a harness can assert that a slow core never leaves the
-   reader at the top with nothing.
+2. **The slow-link behaviour is held only by a pending change.** `#945` adds a
+   delay knob on `/api/messages` and a harness (`test/ui/chat-slow-page.js`) that
+   asserts a slow core never leaves the reader at the top with nothing; `#944`
+   adds the distance harness (`test/ui/chat-prefetch.js`). Both are open and
+   neither is landed, so today nothing in `main` holds either behaviour.
 3. **Newer pages when walking down** from an unread landing are fetched at the
    boundary, not ahead of it (`app.js:16333`). The same distance argument applies
    downwards, and nobody has measured it.

@@ -1000,6 +1000,9 @@ Object.assign(AR, {
   'Group call': 'مكالمة جماعية',
   'Call participants': 'المشاركون في المكالمة',
   'Scheduled call': 'مكالمة مجدولة',
+  'that password is not correct': 'كلمة المرور غير صحيحة',
+  'the password request expired, start sign-in again': 'انتهت صلاحية طلب كلمة المرور. ابدأ تسجيل الدخول مجددًا.',
+  'the two-step password changed, enter the current password': 'تغيرت كلمة مرور التحقق بخطوتين. أدخل كلمة المرور الحالية.',
   'Group permissions': 'أذونات المجموعة',
   'Allow members to': 'السماح للأعضاء بما يلي',
   'Send text': 'إرسال النصوص',
@@ -2687,7 +2690,22 @@ async function refreshQRLogin() {
   }
 }
 
+let passwordAttempt = null;
+
+function maskLoginPassword() {
+  $('#two-step-password').type = 'password';
+  $('#pw-toggle').textContent = t('Show');
+}
+
 function renderLogin(status) {
+  if (status.state !== 'need_password') {
+    passwordAttempt = null;
+    const field = $('#two-step-password');
+    field.value = '';
+    field.disabled = $('#pw-toggle').disabled = false;
+    maskLoginPassword();
+    loginBusy($('#form-password'), !!state.waitTimer);
+  }
   if (status.state !== 'need_phone' || status.logout_cleanup_pending) stopQRLogin();
   $('#qr-start').hidden = !!status.logout_cleanup_pending;
   // A sign-in that reuses the same numeric account id is still a new session, so
@@ -2944,6 +2962,10 @@ function bindLogin() {
   $('#form-password').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
+    if (passwordAttempt || state.waitTimer || state.status.state !== 'need_password' || !f.password.value) return;
+    const attempt = passwordAttempt = {};
+    maskLoginPassword();
+    f.password.disabled = $('#pw-toggle').disabled = true;
     $('#login-error').hidden = true;
     loginBusy(f, true);
     try {
@@ -2951,11 +2973,21 @@ function bindLogin() {
         method: 'POST',
         body: JSON.stringify({ password: f.password.value }),
       });
+      if (attempt !== passwordAttempt) return;
       state.status = status;
       renderLogin(status);
       if (status.state === 'ready') enterApp();
-    } catch (err) { loginFail(err); }
-    finally { loginBusy(f, false); }
+    } catch (err) {
+      if (attempt !== passwordAttempt) return;
+      loginFail(err.retryAfter ? err : new Error(t(err.message)));
+    } finally {
+      if (attempt === passwordAttempt) {
+        passwordAttempt = null;
+        f.password.disabled = $('#pw-toggle').disabled = false;
+        loginBusy(f, !!state.waitTimer);
+        f.password.select();
+      }
+    }
   });
 }
 

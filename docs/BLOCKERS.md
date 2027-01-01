@@ -1,5 +1,10 @@
 # Parity blockers and verification limits
 
+* **Two-step challenge refresh** — A real expired challenge and server
+  throttling have only been simulated. Confirm on Telegram's test network
+  with a disposable two-step account. Do not deliberately trigger rate
+  limits or use a personal account. No recovery or reset is attempted.
+
 * **Live group defaults** — Verify readback against a disposable supergroup,
   especially Telegram normalization of grouped media flags. The API replaces
   the entire default policy and offers no atomic comparison with the previous

@@ -1333,14 +1333,62 @@ func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error 
 
 // SubmitPassword completes a two-factor login.
 func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
+	if password == "" {
+		return errors.New("enter your two-step password")
+	}
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
+	m.mu.Lock()
+	client, run := m.client, m.runContext
+	m.mu.Unlock()
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return client != nil && run != nil && run.Err() == nil && m.client == client &&
+			m.runContext == run && m.state == StateNeedPassword && m.self == nil && m.logoutCleanup == 0
+	}
+	if !current() {
+		return errors.New("the password request expired, start sign-in again")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(run, cancel)
+	defer stop()
 	if err := m.waitConnected(ctx); err != nil {
 		return err
 	}
-	authz, err := m.client.Auth().Password(ctx, password)
+	authz, err := checkLoginPassword(ctx, current, func() (*tg.AuthAuthorization, error) {
+		return client.Auth().Password(ctx, password)
+	})
 	if err != nil {
-		return humanError(err)
+		return err
 	}
 	return m.finishLogin(ctx, authz)
+}
+
+// gotd obtains a new challenge on every Password invocation. Only an
+// explicitly spent challenge warrants another invocation for this submit.
+func checkLoginPassword(ctx context.Context, current func() bool, check func() (*tg.AuthAuthorization, error)) (*tg.AuthAuthorization, error) {
+	expired := errors.New("the password request expired, start sign-in again")
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	result, err := check()
+	if tgerr.Is(err, "SRP_ID_INVALID") && ctx.Err() == nil && current() {
+		result, err = check()
+	}
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	if err != nil {
+		return nil, humanError(err)
+	}
+	if result == nil {
+		return nil, expired
+	}
+	return result, nil
 }
 
 func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) error {
@@ -1416,8 +1464,12 @@ func humanError(err error) error {
 		return &WaitError{D: d}
 	}
 	switch {
-	case tgerr.Is(err, "PASSWORD_HASH_INVALID"):
+	case errors.Is(err, auth.ErrPasswordInvalid), tgerr.Is(err, "PASSWORD_HASH_INVALID"):
 		return errors.New("that password is not correct")
+	case tgerr.Is(err, "SRP_PASSWORD_CHANGED"):
+		return errors.New("the two-step password changed, enter the current password")
+	case tgerr.Is(err, "SRP_ID_INVALID"):
+		return errors.New("the password request expired, start sign-in again")
 	case tgerr.Is(err, "PHONE_CODE_INVALID"):
 		return errors.New("that login code is not correct")
 	case tgerr.Is(err, "PHONE_CODE_EXPIRED"):

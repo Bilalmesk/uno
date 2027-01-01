@@ -381,6 +381,13 @@ start_fixture 8923 app-entities-all || exit 1
 run node test/ui/entity-types.js http://127.0.0.1:8923/
 stop_fixture
 
+# A long chat, for the one thing only a long chat can show: the next page is
+# asked for while the reader is still three screens from the top of the history,
+# so paging up does not wait at the edge for a round trip.
+start_fixture 8934 app-long || exit 1
+run node test/ui/chat-prefetch.js http://127.0.0.1:8934/#peer=user:1
+stop_fixture
+
 start_fixture 8919 app-blanks || exit 1
 run node test/ui/message-blanks.js http://127.0.0.1:8919/
 stop_fixture

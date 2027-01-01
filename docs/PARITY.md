@@ -100,7 +100,7 @@ inclusive and refer to the matching fork.
 | --- | --- | --- |
 | Send text | done | Optimistic bubble, replaced by the server copy |
 | Receive in real time | done | `updateNewMessage` over SSE |
-| History paging | done | Scroll to the top loads 50 at a time |
+| History paging | done | 50 at a time, and the next page is asked for while the reader is still three screens from the top, the distance Telegram Desktop and AyuGram use (`test/ui/chat-prefetch.js`). Opening a chat paints its cached rows first and the live page replaces them without moving the reader. |
 | Edit a message | done | Pencil on your own text messages loads the text into the composer; Enter saves, Esc cancels. Incoming edits update in place |
 | Delete a message | done | Your own messages carry a delete action that revokes for everyone; incoming deletes drop from the cache |
 | Reply | done | Hover a message, press reply, the composer shows the target and the sent message carries it; quoted replies render in the bubble |

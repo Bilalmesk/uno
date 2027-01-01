@@ -15119,6 +15119,16 @@ function paintJumpCount() {
 // Use the same edge for paging and for the way back to the latest message.
 // The tighter 60px tolerance in renderMessages preserves the reader's anchor.
 const HISTORY_EDGE = 160;
+// How far above the top of the history the next page starts loading, counted in
+// screens. Three is Telegram Desktop's number, beside its own preload
+// (kPreloadHeightsCount in history_widget.cpp): the request is made while there
+// is still something to read, not when the reader has run out. One page per
+// round trip at the edge is a stall every page on a slow link, which is what
+// this distance exists to remove.
+const HISTORY_PRELOAD_SCREENS = 3;
+function historyPreloadDistance(box) {
+  return Math.max(HISTORY_EDGE, box.clientHeight * HISTORY_PRELOAD_SCREENS);
+}
 function nearHistoryEnd(box) {
   return box.scrollHeight - box.scrollTop - box.clientHeight < HISTORY_EDGE;
 }
@@ -27318,7 +27328,9 @@ function bindApp() {
       $('#jump').hidden = true; paintJumpRow(); scanVisibleUnread(); return;
     }
     const box = $('#messages');
-    if (box.scrollTop < HISTORY_EDGE) loadOlder();
+    // The next page is asked for three screens out, so a reader walking up the
+    // history meets it already there instead of waiting at the top.
+    if (box.scrollTop < historyPreloadDistance(box)) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.

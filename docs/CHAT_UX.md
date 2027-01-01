@@ -340,8 +340,12 @@ What the numbers say:
 * **The network is the cost.** With a 1.2s round trip the reader waits 1.2s at
   the edge for each page, and at 50 a page a 100,000-message chat is **2,000
   pages**, not the 400 an earlier draft of this note said. That is the whole of
-  the paging problem, and it is why the next page is asked for three screens out
-  in the change that follows this note.
+  the paging problem, and it is why the next page is asked for ahead of the edge
+  rather than at it. What `main` does today is one viewport, capped at 1,200 px
+  (`lead = Math.max(HISTORY_EDGE, Math.min(1200, box.clientHeight))`,
+  `app.js:27572`), and only when the scroll came from a trusted gesture. Three
+  screens is the distance Telegram Desktop and AyuGram use and what an earlier
+  draft of this note proposed; it is not what shipped.
 * **A cached open is already right in what it shows, not in how fast it starts.**
   474ms is navigation start to the first row, so it is not a click-to-correct-row
   figure and does not show the under-100ms a cached click is often quoted at.
@@ -364,11 +368,13 @@ Windows shell's own frame timing.
 Two of the commands above need work that is **pending, not landed**, and this
 PR does not carry it:
 
-* `node test/ui/chat-prefetch.js` is in #944, which is open and not merged, so it
-  cannot be run from this branch.
+* `node test/ui/chat-prefetch.js` was in #944, which is closed as superseded:
+  `main` already asks for the next page ahead of the edge on a trusted gesture, so
+  the harness was not kept. The distance it asserted is not a test in `main`.
 * `POST /test/messages-delay`, which holds the live `/api/messages` answer and
-  never the cached read, is in #945, also open and not merged. The slow-link rows
-  in section 4 were taken with it and cannot be reproduced from this branch alone.
+  never the cached read, is in #948 (open, not merged; it replaces #945, which is
+  closed). The slow-link rows in section 4 were taken with it and cannot be
+  reproduced from this branch alone.
 
 With those two, the measurements are the three the existing fixtures separate:
 what is cached and visible (`css-recalc-cost`), what the network costs (the held
@@ -377,16 +383,28 @@ fixture of its own; both extend `app-long` / `LONG_CHAT`, which already exists.
 
 ## What this leaves
 
-1. **Paging at the edge** (fixed in the change beside this note): the next page is
-   asked for three screens out, the distance Telegram Desktop and AyuGram use.
-2. **The slow-link behaviour is held only by a pending change.** `#945` adds a
-   delay knob on `/api/messages` and a harness (`test/ui/chat-slow-page.js`) that
-   asserts a slow core never leaves the reader at the top with nothing; `#944`
-   adds the distance harness (`test/ui/chat-prefetch.js`). Both are open and
-   neither is landed, so today nothing in `main` holds either behaviour.
+1. **Paging at the edge works in `main`, at a shorter distance than the reference
+   clients use.** `4925d82b` asks for the next page when the reader is within one
+   viewport of the edge, capped at 1,200 px, and only when the scroll came from a
+   trusted gesture (`app.js:27572`). Telegram Desktop and AyuGram use three
+   screens; that distance is not implemented here.
+2. **The slow-link behaviour is held only by an open change.** #948 adds the delay
+   knob on `/api/messages` and `test/ui/chat-slow-page.js`, driven by the browser's
+   own wheel, plus a case where a reader who stops for 1.2s must fetch nothing.
+   #945, #944 and #946 are closed: #945 is replaced by #948, and #944/#946 asserted
+   behaviour `main` already had. Until #948 lands, nothing in `main` fails if a
+   slow link parks the reader.
 3. **Newer pages when walking down** from an unread landing are fetched at the
    boundary, not ahead of it (`app.js:16333`). The same distance argument applies
    downwards, and nobody has measured it.
 4. **Download priority** is viewport order by accident rather than a stated queue
    (section 3). #894 gives an opened photo the next slot; a general priority is
    unstarted.
+5. **Newer pages across an offline gap are not shown to converge.** Fetching newer
+   pages after a reconnect, and whether the page cursor and the window that
+   follows it settle on the same rows, was exercised with simulated responses
+   only. That stays open.
+6. **Trim convergence is unproven.** `internal/mediacache/trim.go` removes the
+   oldest eligible generated files first, with a five-minute grace period and a
+   reader lock, and the per-profile 1 GiB budget is soft. Nothing here shows that a
+   profile already above budget comes back under it while downloads continue.

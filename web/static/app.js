@@ -12648,7 +12648,10 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (hasCaption) {
-    html += `<span class="body" dir="auto">${renderText(m)}</span>`;
+    // Bound ink from extreme combining runs without changing text, entity
+    // offsets or the user's optional stacked-mark filtering preference.
+    const stacked = /\p{M}{8,}/u.test(m.text);
+    html += `<span class="body${stacked ? ' stacked-marks' : ''}" dir="auto">${renderText(m)}</span>`;
     const versions = earlierVersions(m);
     // One previous version keeps the line it has always had. More than one
     // opens into the list, because a bubble that grows a paragraph for every

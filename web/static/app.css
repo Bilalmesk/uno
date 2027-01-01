@@ -2712,6 +2712,10 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.bubble .body.stacked-marks {
+  display: inline-block; max-inline-size: 100%; vertical-align: bottom;
+  overflow: clip; overflow-clip-margin: 2px;
+}
 .bubble .forward-origin {
   margin-block-end: 6px;
   padding-inline-start: 8px;

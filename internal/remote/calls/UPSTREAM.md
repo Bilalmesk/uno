@@ -23,7 +23,9 @@ Changes from that tag:
   gathering direct candidates. Conn.Gathered and Conn.RelayUnavailable report
   the no-relay case, and Conn.OnRelayUnavailable delivers it.
 - callProtocol advertises udp_p2p false and udp_reflector true.
-- Existing virtual test transport remains host-only.
+- Incoming ICE signaling is limited to 64 distinct UDP relay endpoints per
+  call, including those received before setup. The peer's related addresses
+  are discarded. The local gather policy remains relay-only for every peer.
 - LocalICEGatheringComplete exposes only gathering completion for
   isolated product-path validation; it does not expose any addresses.
 - relay.go, relay_call_test.go and relay_only_test.go are Uno's own files, not

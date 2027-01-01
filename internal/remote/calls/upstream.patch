@@ -80,15 +80,7 @@
  	}
 --- a/connection.go
 +++ b/connection.go
-@@ -6,7 +6,6 @@
- 	"crypto/elliptic"
- 	"crypto/rand"
- 	"net"
--	"strconv"
- 	"strings"
- 	"sync"
- 
-@@ -30,12 +29,16 @@
+@@ -30,12 +30,16 @@
  	log        log.Helper
  	isOutgoing bool
  
@@ -107,7 +99,11 @@
  	net transport.Net
  
  	api      *webrtc.API
-@@ -65,10 +68,61 @@
+@@ -57 +61,2 @@
+-	pendingRemote   []candidateDescription
++	pendingRemote   []*webrtc.ICECandidate
++	remoteRelays    map[string]struct{}
+@@ -65,10 +70,61 @@
  	onDisconnected func()
  	onStateChange  func(state string)
  	onTrack        func(*webrtc.TrackRemote, *webrtc.RTPReceiver)
@@ -170,7 +166,7 @@
  }
  
  // AudioTrack returns the local audio track; write Opus RTP packets to it.
-@@ -122,9 +176,20 @@
+@@ -122,9 +178,20 @@
  	return c.state
  }
  
@@ -192,7 +188,7 @@
  	me, err := buildMediaEngine()
  	if err != nil {
  		return err
-@@ -135,12 +200,9 @@
+@@ -135,12 +202,9 @@
  	}
  
  	se := buildSettingEngine()
@@ -206,7 +202,7 @@
  	}
  
  	c.api = webrtc.NewAPI(
-@@ -149,7 +211,7 @@
+@@ -149,7 +213,7 @@
  		webrtc.WithSettingEngine(se),
  	)
  
@@ -215,7 +211,7 @@
  	if err != nil {
  		return errors.Wrap(err, "new ice gatherer")
  	}
-@@ -170,12 +232,17 @@
+@@ -170,12 +234,17 @@
  
  	c.gatherer.OnLocalCandidate(func(cand *webrtc.ICECandidate) {
  		if cand == nil {
@@ -234,7 +230,7 @@
  		c.mu.Lock()
  		c.iceConnected = s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateCompleted
  		c.mu.Unlock()
-@@ -186,6 +253,10 @@
+@@ -186,6 +255,10 @@
  	})
  	c.dtls.OnStateChange(func(s webrtc.DTLSTransportState) {
  		c.log.Debug(context.Background(), "DTLS state", log.Stringer("state", s))
@@ -245,7 +241,59 @@
  		c.mu.Lock()
  		c.dtlsConnected = s == webrtc.DTLSTransportStateConnected
  		c.mu.Unlock()
-@@ -473,16 +544,54 @@
+@@ -332,0 +406,4 @@
++// A Conn accepts a single ICE generation. Limit both pre-setup storage
++// and the number of endpoints handed to the agent after setup.
++const maxRemoteRelays = 64
++
+@@ -333,0 +411,3 @@
++	if len(data) > 64*1024 {
++		return errors.New("oversized candidate message")
++	}
+@@ -340,0 +421,15 @@
++		if c.firedDisconnect || len(c.remoteRelays) >= maxRemoteRelays {
++			break
++		}
++		cand := remoteRelay(ic.SdpString)
++		if cand == nil {
++			continue
++		}
++		key := net.JoinHostPort(cand.Address, strconv.Itoa(int(cand.Port)))
++		if _, seen := c.remoteRelays[key]; seen {
++			continue
++		}
++		if c.remoteRelays == nil {
++			c.remoteRelays = make(map[string]struct{})
++		}
++		c.remoteRelays[key] = struct{}{}
+@@ -342 +437 @@
+-			c.pendingRemote = append(c.pendingRemote, ic)
++			c.pendingRemote = append(c.pendingRemote, cand)
+@@ -345 +440 @@
+-		c.addRemoteCandidate(ic)
++		c.addRemoteCandidate(cand)
+@@ -350,15 +445,2 @@
+-// addRemoteCandidate parses and adds an SDP candidate line. Caller holds c.mu.
+-func (c *Conn) addRemoteCandidate(ic candidateDescription) {
+-	// Telegram advertises relay candidates as "reflector-<id>-<tag>.reflector"
+-	// hostnames served by its custom reflector protocol (tgcalls ReflectorPort),
+-	// which is not RFC TURN and which pion cannot use. Skip any non-IP candidate
+-	// quietly; connectivity then relies on the direct host/srflx candidates.
+-	if addr := candidateAddress(ic.SdpString); addr != "" && net.ParseIP(addr) == nil {
+-		c.log.Debug(context.Background(), "Skipping non-IP relay (reflector) candidate", log.String("address", addr))
+-		return
+-	}
+-	cand, err := parseCandidate(ic.SdpString)
+-	if err != nil {
+-		c.log.Debug(context.Background(), "Skip remote candidate", log.Error(err))
+-		return
+-	}
++// addRemoteCandidate receives validated relay endpoints only. Caller holds c.mu.
++func (c *Conn) addRemoteCandidate(cand *webrtc.ICECandidate) {
+@@ -366 +448 @@
+-		c.log.Debug(context.Background(), "Add remote candidate", log.Error(err))
++		c.log.Debug(context.Background(), "Could not add remote relay")
+@@ -473,16 +555,54 @@
  }
  
  func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
@@ -301,7 +349,7 @@
  func (c *Conn) emitJSON(v any) {
  	data, err := jsonMarshal(v)
  	if err != nil {
-@@ -644,41 +753,14 @@
+@@ -644,41 +764,14 @@
  	}
  }
  

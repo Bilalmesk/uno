@@ -446,6 +446,29 @@ const sel = (id) => ({
         unmuted.muted === false && unmuted.pressed === 'false' && unmuted.name === (rtl ? '\u0643\u062a\u0645 \u0627\u0644\u0635\u0648\u062a' : 'Mute'),
         JSON.stringify({ muted: unmuted.muted, name: unmuted.name }));
 
+      // The two-second fixture can already be in the final 400ms, where
+      // resume is intentionally cleared. Leave it at a known midpoint.
+      await page.$eval(sel(601).player, p => p.pause());
+      await page.click(sel(601).strip);
+      await page.waitForFunction(s => !document.querySelector(s).seeking, {}, sel(601).player);
+      // Sample before autoplay can advance the fixture. The app restores
+      // its saved position on loadedmetadata, before the first canplay.
+      const replayStart = async id => {
+        await page.evaluate(s => {
+          function sample(event) {
+            if (!event.target.matches(s)) return;
+            document.removeEventListener('canplay', sample, true);
+            event.target.dataset.startTime = String(event.target.currentTime);
+          }
+          document.addEventListener('canplay', sample, true);
+        }, sel(id).player);
+        await open(id);
+        await page.waitForSelector(sel(id).player + '[data-start-time]');
+        return page.$eval(sel(id).player, p => {
+          p.pause();
+          return Number(p.dataset.startTime);
+        });
+      };
       const left = await state(601);
       await switchTo('user:5');
       await page.waitForSelector(row(701), { timeout: 15000 });
@@ -453,13 +476,10 @@ const sel = (id) => ({
       await page.waitForSelector(sel(601).play, { timeout: 15000 });
       const rebuilt = await state(601);
       check('the row really was rebuilt before the replay', !rebuilt.exists, `exists=${rebuilt.exists}`);
-      await open(601);
-      await page.evaluate((s) => document.querySelector(s).pause(), sel(601).player);
-      await sleep(150);
-      const replayed = await state(601);
+      const replayed = await replayStart(601);
       check('a replay resumes where the clip was left',
-        Math.abs(replayed.current - left.current) < 0.5 && left.current > 0.3,
-        `left ${left.current.toFixed(2)} -> replay ${replayed.current.toFixed(2)}`);
+        Math.abs(replayed - left.current) < 0.5 && left.current > 0.3,
+        `left ${left.current.toFixed(2)} -> replay ${replayed.toFixed(2)}`);
 
       await page.evaluate((s) => {
         const p = document.querySelector(s);
@@ -472,11 +492,8 @@ const sel = (id) => ({
       await page.waitForSelector(row(701), { timeout: 15000 });
       await switchTo('chat:9');
       await page.waitForSelector(sel(601).play, { timeout: 15000 });
-      await open(601);
-      await page.evaluate((s) => document.querySelector(s).pause(), sel(601).player);
-      await sleep(150);
-      const afterEnd = await state(601);
-      check('a clip that finished starts over on the next play', afterEnd.current < 0.4, `current=${afterEnd.current.toFixed(2)}`);
+      const afterEnd = await replayStart(601);
+      check('a clip that finished starts over on the next play', afterEnd < 0.4, `current=${afterEnd.toFixed(2)}`);
 
       // Waiting is a shape, not a sentence: while the bytes are still coming
       // the surface says it is working, and the ring and the stop stay on it

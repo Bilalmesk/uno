@@ -156,9 +156,12 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
-	mediaUse    sync.RWMutex
-	support     diag.ProfileSupport
-	callSupport diag.CallSupport
+	mediaUse         sync.RWMutex
+	mediaAdded       atomic.Int64
+	mediaTrimStarted atomic.Bool
+	mediaTrimming    atomic.Bool
+	support          diag.ProfileSupport
+	callSupport      diag.CallSupport
 
 	// streams holds the media being fetched while they are watched, so a second
 	// request for the same video joins the fetch already running instead of
@@ -181,6 +184,8 @@ type Manager struct {
 	outgoing    *outgoingCall       // guarded by mu
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
+	banReview   *memberBanReview    // guarded by mu
+	adminReview *adminEditReview    // guarded by mu
 
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
@@ -759,6 +764,16 @@ type updateApplier interface {
 // to the dispatcher: a live message must never be dropped because the catch-up
 // loop is between connections.
 func (m *Manager) handleRawUpdates(ctx context.Context, update tg.UpdatesClass) error {
+	// Login updates arrive before profile verification. Forward only a wakeup,
+	// never the update itself, and keep the cache guard below in force.
+	if containsLoginUpdate(update) {
+		m.mu.Lock()
+		awaiting := m.state == StateNeedPhone && m.self == nil
+		m.mu.Unlock()
+		if awaiting {
+			m.hub.Publish(Event{Type: "qr_refresh", Data: struct{}{}})
+		}
+	}
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return nil // An as-yet unverified connection must not write this cache.
 	}
@@ -1034,6 +1049,8 @@ func (m *Manager) setSelf(u *tg.User) error {
 	m.profileVerified.Store(true)
 	m.self = self
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
@@ -1065,6 +1082,8 @@ func (m *Manager) stop(wait bool) bool {
 	m.vaultScanEpoch++
 	m.pinLookups = nil
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()
@@ -1121,6 +1140,10 @@ func (m *Manager) waitConnected(ctx context.Context) error {
 
 // SendCode asks Telegram to send a login code to phone.
 func (m *Manager) SendCode(ctx context.Context, phone string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}
@@ -1310,14 +1333,62 @@ func (m *Manager) SignUp(ctx context.Context, firstName, lastName string) error 
 
 // SubmitPassword completes a two-factor login.
 func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
+	if password == "" {
+		return errors.New("enter your two-step password")
+	}
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
+	m.mu.Lock()
+	client, run := m.client, m.runContext
+	m.mu.Unlock()
+	current := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return client != nil && run != nil && run.Err() == nil && m.client == client &&
+			m.runContext == run && m.state == StateNeedPassword && m.self == nil && m.logoutCleanup == 0
+	}
+	if !current() {
+		return errors.New("the password request expired, start sign-in again")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(run, cancel)
+	defer stop()
 	if err := m.waitConnected(ctx); err != nil {
 		return err
 	}
-	authz, err := m.client.Auth().Password(ctx, password)
+	authz, err := checkLoginPassword(ctx, current, func() (*tg.AuthAuthorization, error) {
+		return client.Auth().Password(ctx, password)
+	})
 	if err != nil {
-		return humanError(err)
+		return err
 	}
 	return m.finishLogin(ctx, authz)
+}
+
+// gotd obtains a new challenge on every Password invocation. Only an
+// explicitly spent challenge warrants another invocation for this submit.
+func checkLoginPassword(ctx context.Context, current func() bool, check func() (*tg.AuthAuthorization, error)) (*tg.AuthAuthorization, error) {
+	expired := errors.New("the password request expired, start sign-in again")
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	result, err := check()
+	if tgerr.Is(err, "SRP_ID_INVALID") && ctx.Err() == nil && current() {
+		result, err = check()
+	}
+	if ctx.Err() != nil || !current() {
+		return nil, expired
+	}
+	if err != nil {
+		return nil, humanError(err)
+	}
+	if result == nil {
+		return nil, expired
+	}
+	return result, nil
 }
 
 func (m *Manager) finishLogin(ctx context.Context, authz *tg.AuthAuthorization) error {
@@ -1393,8 +1464,12 @@ func humanError(err error) error {
 		return &WaitError{D: d}
 	}
 	switch {
-	case tgerr.Is(err, "PASSWORD_HASH_INVALID"):
+	case errors.Is(err, auth.ErrPasswordInvalid), tgerr.Is(err, "PASSWORD_HASH_INVALID"):
 		return errors.New("that password is not correct")
+	case tgerr.Is(err, "SRP_PASSWORD_CHANGED"):
+		return errors.New("the two-step password changed, enter the current password")
+	case tgerr.Is(err, "SRP_ID_INVALID"):
+		return errors.New("the password request expired, start sign-in again")
 	case tgerr.Is(err, "PHONE_CODE_INVALID"):
 		return errors.New("that login code is not correct")
 	case tgerr.Is(err, "PHONE_CODE_EXPIRED"):

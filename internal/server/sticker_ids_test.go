@@ -26,6 +26,12 @@ func TestStickerID(t *testing.T) {
 			t.Errorf("%s %s: status %d", path, body, w.Code)
 		}
 	}
+	for _, query := range []string{"collection=unknown", "collection=gifs&set=1", "collection=gifs&collection=recent", "set=1&set=2"} {
+		reject(s.handleStickerSet, "/api/sticker-set?"+query, "")
+	}
+	for _, body := range []string{`{"action":"clear-recent","doc":"1"}`, `{"action":"unknown","doc":"1"}`, `{"action":"favorite","doc":42}`, `{"action":"remove-gif","doc":"01"}`} {
+		reject(s.handleStickerCollection, "/api/sticker-collection", body)
+	}
 	send := func(raw string) { reject(s.handleSendSticker, "/api/send-sticker", `{"peer":"user:1","doc":`+raw+`}`) }
 	for _, bad := range []string{"", "0", "-1", "+1", "01", " 1", "1 ", "1.0", "1e2", "9223372036854775808"} {
 		reject(s.handleStickerSet, "/api/sticker-set?set="+url.QueryEscape(bad), "")

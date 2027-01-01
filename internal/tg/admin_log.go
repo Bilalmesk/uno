@@ -26,6 +26,30 @@ var ErrAdminLogDenied = errors.New("admin log denied")
 // authority, so the interface keeps its controls and offers the retry.
 var ErrAdminLogRetryable = errors.New("admin log did not complete")
 
+// adminLogDenials are the typed answers that are evidence about this account
+// here. Everything else Telegram can say is either transient or proves nothing,
+// and the difference matters: a malformed cursor must not withdraw a control,
+// and a channel this account is not in must.
+var adminLogDenials = map[string]struct{}{
+	"CHAT_ADMIN_REQUIRED":  {},
+	"CHAT_WRITE_FORBIDDEN": {},
+	"CHANNEL_PRIVATE":      {}, // 406: this account is not a participant here
+}
+
+// adminLogAnswer is the whole of the rule, in one place: an answer from a
+// session that is no longer the one that asked cannot speak for this account,
+// whatever its error says. A held old session's transport failure must not
+// become a retry the interface acts on.
+func adminLogAnswer(err error, current func() bool) error {
+	if current == nil || !current() {
+		return ErrAdminLog
+	}
+	if err == nil {
+		return nil
+	}
+	return adminLogFailure(err)
+}
+
 // adminLogFailure sorts a failed call into the three answers above. Only a
 // typed refusal from Telegram is a denial; a request that never arrived, or an
 // answer that cannot be trusted, proves nothing about the right to read.
@@ -45,12 +69,16 @@ func adminLogFailure(err error) error {
 	}
 	if rpcErr, typed := tgerr.As(err); typed && rpcErr != nil {
 		switch rpcErr.Code {
-		case 400, 403:
-			// CHAT_ADMIN_REQUIRED, CHANNEL_INVALID, CHANNEL_PRIVATE and the
-			// rest of the refusals: Telegram has answered, and the answer is no.
-			return ErrAdminLogDenied
 		case 420, 500:
 			return ErrAdminLogRetryable
+		case 400, 403, 406:
+			if _, known := adminLogDenials[rpcErr.Type]; known {
+				return ErrAdminLogDenied
+			}
+			// MSG_ID_INVALID, CHANNEL_INVALID and any typed reply we do not
+			// know: the call was malformed or the answer is one we cannot read.
+			// It proves nothing about the right to read, so it is not a denial.
+			return ErrAdminLog
 		}
 	}
 	return ErrAdminLog
@@ -88,8 +116,10 @@ func (m *Manager) AdminLog(ctx context.Context, account, key, filter string, bef
 	if err != nil {
 		// The three answers stay distinct: the route turns them into 403 for a
 		// denial, 503 for a request that did not complete, and 502 for anything
-		// that proves nothing.
-		return AdminPage{}, nil, err
+		// that proves nothing. Stale identity outranks the error: a failure from
+		// a session that is no longer the one asked about cannot be a retry for
+		// this account.
+		return AdminPage{}, nil, adminLogAnswer(err, session.current)
 	}
 	if !session.current() {
 		return AdminPage{}, nil, ErrAdminLog

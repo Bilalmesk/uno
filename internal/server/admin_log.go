@@ -45,13 +45,21 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 	// session's answer. It is the one 403 here that is not about authority, and
 	// withdrawing on it is right either way: the answer came from an account
 	// that is no longer the one asking.
-	if page.Peer != peer || current == nil {
+	if page.Peer != peer || current == nil || !current() {
 		fail(w, http.StatusForbidden, tg.ErrAdminLog)
 		return
 	}
 	body, err := json.Marshal(page)
-	if err != nil || ctx.Err() != nil || !current() {
-		fail(w, http.StatusForbidden, tg.ErrAdminLog)
+	if err != nil {
+		// A page we could not serialise proves nothing about authority. It is
+		// not a refusal, and the interface must not withdraw a control on it.
+		fail(w, http.StatusBadGateway, tg.ErrAdminLog)
+		return
+	}
+	if ctx.Err() != nil {
+		// The owner is still the one asking, so this is a request that did not
+		// finish: the interface retries with its control still in hand.
+		fail(w, http.StatusServiceUnavailable, tg.ErrAdminLogRetryable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

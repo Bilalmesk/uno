@@ -61,6 +61,40 @@ func TestAdminLogAnswersAreDistinct(t *testing.T) {
 			}
 		})
 	}
+	// The handoff's own failures, which are not the loader's: a request that ran
+	// out of time is a retry while the owner is still current, a withdrawal when
+	// it is not, and a page for another peer is never this session's answer.
+	for _, tc := range []struct {
+		name    string
+		page    tg.AdminPage
+		current bool
+		cancel  bool
+		code    int
+	}{
+		{"a timeout with the owner still current is a retry", tg.AdminPage{}, true, true, http.StatusServiceUnavailable},
+		{"a timeout with the owner gone is a withdrawal", tg.AdminPage{}, false, true, http.StatusForbidden},
+		{"a page for another peer is a withdrawal", tg.AdminPage{Peer: "channel:3"}, true, false, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			if tc.cancel {
+				cancelled, cancel := context.WithCancel(req.Context())
+				cancel()
+				req = req.WithContext(cancelled)
+			}
+			serveAdminLog(w, req, func(_ context.Context, _, key, _ string, _ int64) (tg.AdminPage, func() bool, error) {
+				page := tc.page
+				if page.Peer == "" {
+					page.Peer = key
+				}
+				return page, func() bool { return tc.current }, nil
+			})
+			if w.Code != tc.code {
+				t.Fatalf("%s: got %d, want %d", tc.name, w.Code, tc.code)
+			}
+		})
+	}
 	// The positive control: the same route with a page answers 200, so the codes
 	// above are the route's decision rather than the only thing it can return.
 	w := httptest.NewRecorder()

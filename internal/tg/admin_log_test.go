@@ -96,7 +96,11 @@ func TestAdminLogFailureIsTyped(t *testing.T) {
 		want error
 	}{
 		{"a refusal is a denial", nil, tgerr.New(403, "CHAT_ADMIN_REQUIRED"), ErrAdminLogDenied},
-		{"a bad request is a denial", nil, tgerr.New(400, "CHANNEL_INVALID"), ErrAdminLogDenied},
+		{"a write refusal is a denial", nil, tgerr.New(403, "CHAT_WRITE_FORBIDDEN"), ErrAdminLogDenied},
+		{"a channel this account is not in is a denial", nil, tgerr.New(406, "CHANNEL_PRIVATE"), ErrAdminLogDenied},
+		{"a malformed channel proves nothing", nil, tgerr.New(400, "CHANNEL_INVALID"), ErrAdminLog},
+		{"a bad cursor proves nothing", nil, tgerr.New(400, "MSG_ID_INVALID"), ErrAdminLog},
+		{"an unknown typed refusal proves nothing", nil, tgerr.New(403, "SOMETHING_NEW"), ErrAdminLog},
 		{"a flood wait is retryable", nil, tgerr.New(420, "FLOOD_WAIT"), ErrAdminLogRetryable},
 		{"a transport failure is retryable", nil, &net.OpError{Op: "dial", Err: errors.New("no route")}, ErrAdminLogRetryable},
 		{"a server failure is retryable", nil, tgerr.New(500, "INTERNAL"), ErrAdminLogRetryable},
@@ -117,5 +121,39 @@ func TestAdminLogFailureIsTyped(t *testing.T) {
 	}}}
 	if page, err := fetchAdminLog(t.Context(), good, channel, "all", 0); err != nil || len(page.Events) != 1 {
 		t.Fatalf("a good page failed: %v", err)
+	}
+}
+
+// A session that is no longer the one asked about cannot speak for this
+// account, whatever its error says: a held old session's transport failure must
+// not become a retry the interface acts on, and its refusal is not this
+// account's refusal. The current owner's answers stay what they are.
+func TestAdminLogStaleIdentityOutranksError(t *testing.T) {
+	held := func() bool { return false }
+	current := func() bool { return true }
+	transport := &net.OpError{Op: "dial", Err: errors.New("no route")}
+	for _, tc := range []struct {
+		name    string
+		err     error
+		current func() bool
+		want    error
+	}{
+		{"a held session's transport failure is not a retry", transport, held, ErrAdminLog},
+		{"a held session's refusal is not this account's refusal", tgerr.New(403, "CHAT_ADMIN_REQUIRED"), held, ErrAdminLog},
+		{"a held session's flood wait is not a retry", tgerr.New(420, "FLOOD_WAIT"), held, ErrAdminLog},
+		{"the current owner's transport failure is a retry", transport, current, ErrAdminLogRetryable},
+		{"the current owner's refusal is a denial", tgerr.New(403, "CHAT_ADMIN_REQUIRED"), current, ErrAdminLogDenied},
+		{"a session that cannot be checked proves nothing", nil, nil, ErrAdminLog},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := adminLogAnswer(tc.err, tc.current); !errors.Is(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// The positive control: a current session with no error is not an error, so
+	// the rows above are the precedence rather than the only output.
+	if got := adminLogAnswer(nil, current); got != nil {
+		t.Fatalf("a good answer became %v", got)
 	}
 }

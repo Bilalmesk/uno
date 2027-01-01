@@ -35,6 +35,18 @@ review. Their test descriptions are inherited from the earlier comparison.
 
 ### Group calls and administration
 
+Web A at `5ccf8da819` has separate paths for notifications and media.
+Rows below refer to the pinned files under `src/api/`.
+
+| Feature | Client and pinned source lines | Uno status | Test or remaining check |
+| --- | --- | --- | --- |
+| Scheduled group call notifications | Web A `gramjs/methods/calls.ts:241-253`, `gramjs/apiBuilders/calls.ts:102-138`, `types/calls.ts:17-42` | unverified | Live profiles offer subscription and cancellation. English and compact Arabic `test/ui/peer-profile.js` passed keyboard, pending, wrong-peer and zero capture/ICE checks. `internal/tg/call_reminder_test.go` covers replacement, rescheduling, retirement, no-op and readback. `internal/server/call_reminder_test.go` checks explicit choices. Live delivery needs test accounts. |
+| Create, rename, discard and export speaker or listener invites | Web A `gramjs/methods/calls.ts:55-65,88-116,203-224` | missing | Test live management rights, a replaced call and private handling of links. Ordinary chat invites do not confer speaker rights. |
+| Group roster paging, mute, volume, hands and video endpoint validation | Web A `gramjs/methods/calls.ts:67-86,118-142`, `gramjs/apiBuilders/calls.ts:44-100` | missing | Test offsets, departed peers, zero volume, explicit false values and invalid endpoint tokens. Existing profile tests require a zero-row metadata request. |
+| Join as another peer, leave on unload, share and stop presenting | Web A `gramjs/methods/calls.ts:144-201,226-239,255-265` | blocked | No verified group TURN allocation. Join parameters and server updates cannot prove relay use. Keep both transports disabled. |
+| One-to-one request, accept, confirm and discard | Web A `gramjs/methods/calls.ts:267-333,348-407`, `gramjs/apiBuilders/calls.ts:145-186,198-280`, `types/calls.ts:44-92` | partial | Uno rejects P2P even when offered. See `internal/remote/calls/protocol_test.go` and relay tests above. Test unload and reconnect with disposable peers. |
+| Rating, debug prompts and SCTP configuration | Web A `gramjs/methods/calls.ts:334-346,409-416`, `gramjs/apiBuilders/calls.ts:17-42,187-196`, `types/calls.ts:8-15,65-69` | missing | Test explicit consent for feedback, refusal, malformed configuration and safe defaults. Do not send logs automatically. |
+
 | Feature | Client and pinned source lines | Uno status | Test or remaining check |
 | --- | --- | --- | --- |
 | Reject direct candidates and strip related addresses | Web A `src/lib/vibecalls/utils.ts:26-45` defines helpers. It does not establish that they are used on every path. | done | One-to-one only. [Isolated relay proof](https://github.com/Bilalmesk/uno/actions/runs/53061792325) and [tests](https://github.com/Bilalmesk/uno/actions/runs/53061792310) exercise the product with synthetic peers. A peer offering only direct addresses cannot connect. Live interoperability unverified. |

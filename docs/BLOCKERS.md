@@ -1,5 +1,13 @@
 # Parity blockers and verification limits
 
+* **Scheduled call reminders** — Web A sends a subscription RPC separately
+  from joining. Its call builder projects TURN passwords only on the phone
+  call connection path. Keep group media disabled. A disposable Telegram
+  test group and another test user must verify subscription persistence,
+  actual notification delivery, cancellation and a reschedule during a write.
+  Uno verifies the current schedule before sending and reads back the result.
+  Telegram may still change the schedule between those requests.
+
 * **Live ban and unban** — Needs a controlled test supergroup with an
   administrator and disposable member accounts. Verify timed expiry,
   unbanning without rejoining, loss of rights and confirmation after a

@@ -4075,6 +4075,18 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #join-requests::backdrop { background: rgb(5 7 11 / 62%); }
 #join-requests header, #join-requests footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
 #join-requests header { border-block-end: 1px solid var(--line); }
+#invite-panel { padding: 0 18px; flex: none; border-block-end: 1px solid var(--line); font-size: 14px; }
+#invite-panel[open] { overflow-y: auto; max-block-size: 46vh; padding-block-end: 12px; }
+#invite-panel summary { color: var(--accent); padding-block: 12px; font-weight: 600; cursor: pointer; }
+#invite-form { display: grid; gap: 7px; }
+#invite-panel :is(input:not([type="checkbox"]), select) { display: block; width: 100%; min-height: 40px; background: var(--bg-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
+#invite-panel input[type="checkbox"] { accent-color: var(--accent); }
+#invite-form label { color: var(--text-2); }
+#invite-limit input { margin-block-start: 7px; }
+#invite-status:empty { display: none; }
+#invite-result { display: flex; align-items: center; gap: 8px; }
+#invite-result input { min-inline-size: 0; }
+#invite-result button { width: auto; margin: 0; }
 #join-requests header div { min-inline-size: 0; }
 #join-requests h2 { font-size: 18px; margin: 0 0 3px; }
 #join-requests-peer { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

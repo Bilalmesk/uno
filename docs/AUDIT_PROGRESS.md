@@ -11,6 +11,12 @@ Each carries the GNU GPL version 3 text. Uno is GPL-3.0-or-later. No reference
 code or assets were imported. Check per-file notices and exceptions before
 any reuse. A license check alone does not count as a full read.
 
+**Additional full read for invite creation.** UnigramDev/Unigram
+`89e59151c2`, `Telegram/Views/Chats/Popups/ChatInviteLinkPopup.xaml.cs`,
+lines 1–378. Count this path in addition to the table below. The matching
+view model `Telegram/ViewModels/Chats/ChatInviteLinksViewModel.cs` is next
+from line 1 for listing, editing and revocation.
+
 | Client | Pin | Git blobs | Manually read through EOF |
 | --- | --- | ---: | --- |
 | TDesktop-x64/tdesktop | a7dab9ad88 | 7,783 | `Telegram/SourceFiles/intro/intro_qr.h` |

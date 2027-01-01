@@ -1,5 +1,9 @@
 # Parity blockers and verification limits
 
+* **Live invite creation** — Requires a controlled test channel or supergroup
+  and a verified account with invite rights. Test the returned constraints,
+  approval behavior and cleanup there. No real invitation was generated.
+
 * **Live sign-in** — No isolated Telegram test account with a second authorized
   device was supplied for approving QR codes. Do not substitute a personal
   session. Test the flow with synthetic responses and verify scan, migration

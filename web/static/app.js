@@ -7527,15 +7527,24 @@ async function scheduleText(view) {
   view.sending = true;
   for (const field of $('#schedule-form').elements) field.disabled = true;
   result.textContent = '';
+  // The nonce belongs to the intent, not the attempt. A submission that comes
+  // back unconfirmed has not told us whether the queue took it, so a retry of the
+  // same text for the same time must carry the same nonce - otherwise the retry
+  // is a second item. Editing any field makes it a different intent.
+  const intent = JSON.stringify([peer, account, text, when, silent, period]);
+  if (view.scheduleIntent?.key !== intent) {
+    view.scheduleIntent = { key: intent, nonce: Math.floor(Math.random() * Number.MAX_SAFE_INTEGER) + 1 };
+  }
   try {
     const data = await withTimeout(api('/api/schedule-text', {
       method: 'POST', deadlineMs: 22000,
-      body: JSON.stringify({ peer, account, text, schedule_date: when, silent, repeat_period: period }),
+      body: JSON.stringify({ peer, account, text, schedule_date: when, silent, repeat_period: period, nonce: view.scheduleIntent.nonce }),
     }), 22500);
     if (!scheduledCurrent(view)) return;
     if (data?.scheduled !== true || data.peer !== peer || data.account !== account ||
         data.schedule_date !== when || data.repeat_period !== period) throw new Error();
     resetScheduleForm();
+    view.scheduleIntent = null;
     $('#schedule-silent').checked = state.silent === true;
     result.textContent = t('Scheduled for {chat}').replace('{chat}', () => view.target.title);
     $('#schedule-new summary').focus();

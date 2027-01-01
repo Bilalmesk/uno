@@ -197,7 +197,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await page.waitForFunction(() => window.schedules.length === 1);
       const expected = { account: '5012345678', peer: 'user:5012345678', text: 'remember this',
         schedule_date: Date.parse('2035-01-04T08:30:00+09:00') / 1000, silent: true, repeat_period: 0 };
-      assert.deepEqual(await page.evaluate(() => window.schedules), [['POST', expected]]);
+      // The nonce is the intent's, not the attempt's: it is sent with the
+      // submission so a retry after an ambiguous receipt repeats the same one
+      // rather than asking the queue for a second item.
+      const payload = await page.evaluate(() => window.schedules[0][1]);
+      const { nonce: firstNonce, ...firstBody } = payload;
+      assert.ok(Number.isSafeInteger(firstNonce) && firstNonce > 0, `a positive intent nonce is sent: ${firstNonce}`);
+      assert.deepEqual(firstBody, expected);
       assert.equal(await page.$eval('#schedule-submit', el => el.disabled), true);
       await page.evaluate(d => window.ack({ ...d, scheduled: true, peer: 'user:4' }), expected);
       await page.waitForFunction(() => !document.querySelector('#schedule-submit').disabled);
@@ -205,6 +211,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.ok(await read('#schedule-result'));
       await page.click('#schedule-submit');
       await page.waitForFunction(() => window.schedules.length === 2);
+      // The first submission was never confirmed for this peer, so this is a
+      // retry of the same intent and carries the same nonce.
+      const retry = await page.evaluate(() => window.schedules[1][1]);
+      assert.equal(retry.nonce, firstNonce, 'a retry of the same intent reuses its nonce');
+      assert.deepEqual({ ...retry, nonce: undefined }, { ...expected, nonce: undefined });
       await page.evaluate(d => window.ack({ ...d, scheduled: true }), expected);
       await page.waitForFunction(() => !document.querySelector('#schedule-new').open);
       assert.equal(await page.$eval('#schedule-text', el => el.value), '');
@@ -228,7 +239,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await page.click('#schedule-submit');
       await page.waitForFunction(() => window.schedules.length === 3);
       const weekly = { ...expected, text: 'weekly', repeat_period: 604800, silent: false };
-      assert.deepEqual(await page.evaluate(() => window.schedules.at(-1)), ['POST', weekly]);
+      const weeklyPayload = await page.evaluate(() => window.schedules.at(-1)[1]);
+      assert.notEqual(weeklyPayload.nonce, firstNonce, 'different text is a different intent and a different nonce');
+      assert.deepEqual({ ...weeklyPayload, nonce: undefined }, { ...weekly, nonce: undefined });
       await page.evaluate(d => window.ack({ ...d, scheduled: true }), weekly);
       await page.waitForFunction(() => !document.querySelector('#schedule-new').open);
       assert.equal(await page.$eval('#schedule-repeat', el => el.value), '0');

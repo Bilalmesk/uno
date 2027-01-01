@@ -68,6 +68,19 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 		}
 	}
 
+	// wait returns every response seen so far, so answers are selected by id
+	// rather than by position: the order they arrive in is the scheduler's.
+	awaitID := func(id int64) Response {
+		t.Helper()
+		for {
+			for _, r := range out.wait(t, 1) {
+				if r.ID == id {
+					return r
+				}
+			}
+		}
+	}
+
 	// Eight avatars fill the ordinary pool. Both overflow slots stay EMPTY for
 	// the negative control below: with a slot free, a refusal would prove
 	// nothing, because even a request that wrongly qualified would be admitted.
@@ -94,16 +107,9 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 	for _, r := range refused {
 		send(r.id, r.path)
 	}
-	seen := map[int64]bool{}
-	for _, resp := range out.wait(t, len(refused)) {
-		if resp.Status != http.StatusServiceUnavailable {
-			t.Fatalf("request %d took a slot it does not own: %+v", resp.ID, resp)
-		}
-		seen[resp.ID] = true
-	}
 	for _, r := range refused {
-		if !seen[int64(r.id)] {
-			t.Fatalf("no refusal for request %d", r.id)
+		if resp := awaitID(int64(r.id)); resp.Status != http.StatusServiceUnavailable {
+			t.Fatalf("request %d took a slot it does not own: %+v", r.id, resp)
 		}
 	}
 	select {
@@ -120,27 +126,38 @@ func TestOnlyAVisibleThumbnailBorrowsAnOverflowSlot(t *testing.T) {
 	// With both of them held, a third visible thumbnail has nowhere to go: it is
 	// refused rather than queued behind a slot it cannot have.
 	send(18, "/api/media-b64?peer=channel:10&id=603&thumb=1")
-	for _, resp := range out.wait(t, 1) {
-		if resp.ID != 18 || resp.Status != http.StatusServiceUnavailable {
-			t.Fatalf("a third thumbnail was admitted past two slots: %+v", resp)
-		}
+	if resp := awaitID(18); resp.Status != http.StatusServiceUnavailable {
+		t.Fatalf("a third thumbnail was admitted past two slots: %+v", resp)
 	}
 
 	// The admitted requests each settle exactly once, with their own answer.
 	unblock()
-	settled := map[int64]int{}
-	for _, resp := range out.wait(t, 10) {
-		settled[resp.ID]++
-		if resp.Status != http.StatusOK || resp.Scope != scope {
-			t.Fatalf("admitted request %d answered %+v", resp.ID, resp)
+	admitted := []int64{1, 2, 3, 4, 5, 6, 7, 8, 10, 11}
+	for _, id := range admitted {
+		if resp := awaitID(id); resp.Status != http.StatusOK || resp.Scope != scope {
+			t.Fatalf("admitted request %d answered %+v", id, resp)
 		}
 	}
-	for id := int64(1); id <= 11; id++ {
-		if id == 9 {
-			continue
+	// And every request was answered exactly once - the admitted ones, the
+	// refusals and the third thumbnail - with nothing answered twice.
+	counts := map[int64]int{}
+	for _, resp := range out.wait(t, 1) {
+		counts[resp.ID]++
+	}
+	for _, id := range admitted {
+		if counts[id] != 1 {
+			t.Fatalf("admitted request %d settled %d times: %v", id, counts[id], counts)
 		}
-		if settled[id] != 1 {
-			t.Fatalf("request %d settled %d times, want once: %v", id, settled[id], settled)
+	}
+	for _, r := range refused {
+		if counts[int64(r.id)] != 1 {
+			t.Fatalf("refused request %d settled %d times: %v", r.id, counts[int64(r.id)], counts)
 		}
+	}
+	if counts[18] != 1 {
+		t.Fatalf("the third thumbnail settled %d times: %v", counts[18], counts)
+	}
+	if len(counts) != len(admitted)+len(refused)+1 {
+		t.Fatalf("an answer arrived for a request that was never sent: %v", counts)
 	}
 }

@@ -1094,6 +1094,28 @@ Object.assign(AR, {
   'Pinned message': 'رسالة مثبّتة', 'Pinned media': 'وسائط مثبّتة', 'Pinned attachment': 'مرفق مثبّت',
   'Members': 'الأعضاء', 'Loading members…': 'جارٍ تحميل الأعضاء…',
   'Nobody is listed here.': 'لا أحد مُدرج هنا.',
+  'Manage bans': 'إدارة الحظر',
+  'Banned members': 'الأعضاء المحظورون',
+  'Recent members': 'الأعضاء الجدد',
+  'Ban duration': 'مدة الحظر',
+  '30 days': '٣٠ يومًا',
+  'Until unbanned': 'حتى رفع الحظر',
+  'Ban member': 'حظر العضو',
+  'Unban member': 'رفع حظر العضو',
+  'Confirm ban': 'تأكيد الحظر',
+  'Confirm unban': 'تأكيد رفع الحظر',
+  'This removes the member and prevents rejoining for the selected duration.': 'سيُزال العضو ولن يتمكن من الانضمام مجددًا خلال المدة المحددة.',
+  'They can join again. No invitation will be sent.': 'يمكنه الانضمام مجددًا. لن تُرسل أي دعوة.',
+  'Checking ban permissions…': 'جارٍ التحقّق من صلاحيات الحظر…',
+  'Could not verify ban permissions or load members.': 'تعذّر التحقّق من صلاحيات الحظر أو تحميل الأعضاء.',
+  'No eligible members on this page.': 'لا يوجد أعضاء مؤهلون في هذه الصفحة.',
+  'Showing eligible users from the first 200 results.': 'تُعرض قائمة المؤهلين من أول ٢٠٠ نتيجة.',
+  'Applying decision…': 'جارٍ تطبيق القرار…',
+  'Could not confirm the change. Refresh before trying again.': 'تعذّر تأكيد التغيير. حدّث القائمة قبل المحاولة مجددًا.',
+  'Ban applied.': 'تم الحظر.',
+  'Ban lifted.': 'تم رفع الحظر.',
+  'Search this page': 'البحث في هذه الصفحة',
+  'No matching members.': 'لا يوجد أعضاء مطابقون.',
   'Could not load the member list.': 'تعذّر تحميل قائمة الأعضاء.',
   'Owner': 'المالك', 'Admin': 'مشرف', 'Bot': 'بوت',
   'Administrator rights': 'صلاحيات المشرف',
@@ -6915,7 +6937,167 @@ function bindScheduled() {
   });
 }
 
+let banView = null;
+
+function currentBanView(view) {
+  return Boolean(view && banView === view && membersCurrent(view.parent) && $('#member-bans').open);
+}
+
+function clearBanChoice() {
+  $('#ban-choice').hidden = true;
+  $('#ban-person').textContent = '';
+  $('#ban-hours').value = '24';
+  $('#ban-tools').hidden = false;
+}
+
+function closeMemberBans() {
+  const view = banView;
+  banView = null;
+  view?.request.abort();
+  clearBanChoice();
+  $('#ban-rows').replaceChildren();
+  $('#ban-status').textContent = '';
+  $('#ban-peer').textContent = '';
+  $('#ban-search').value = '';
+  if ($('#member-bans').open) $('#member-bans').close();
+}
+
+function bindMemberBans() {
+  const box = $('#member-bans');
+  box.addEventListener('close', () => { if (!box.open) closeMemberBans(); });
+  $('#ban-close').addEventListener('click', closeMemberBans);
+  $('#manage-bans').addEventListener('click', () => {
+    if (!membersCurrent(membersView) || !membersView.target.peer.startsWith('channel:') || box.open) return;
+    $('#ban-mode').value = 'banned';
+    $('#ban-peer').textContent = membersView.target.title;
+    box.showModal();
+    void loadBanMembers();
+  });
+  $('#ban-refresh').addEventListener('click', () => void loadBanMembers());
+  $('#ban-mode').addEventListener('change', () => void loadBanMembers());
+  $('#ban-search').addEventListener('input', () => filterBanRows(banView));
+  $('#ban-cancel').addEventListener('click', () => {
+    if (!currentBanView(banView) || banView.sending) return;
+    const button = banView.choice?.button;
+    banView.choice = null;
+    clearBanChoice();
+    filterBanRows(banView);
+    button?.focus();
+  });
+  $('#ban-confirm').addEventListener('click', event => {
+    if (event.isTrusted) void submitMemberBan(banView);
+  });
+}
+
+function filterBanRows(view) {
+  if (!currentBanView(view) || !view.loaded || view.choice || view.sending) return;
+  const list = $('#ban-rows');
+  const query = $('#ban-search').value.trim().toLowerCase();
+  let shown = 0;
+  for (const item of list.children) {
+    item.hidden = !item.querySelector('bdi').textContent.toLowerCase().includes(query);
+    if (!item.hidden) shown++;
+  }
+  list.hidden = !shown;
+  $('#ban-status').textContent = shown ? t('Showing eligible users from the first 200 results.')
+    : query ? t('No matching members.') : t('No eligible members on this page.');
+}
+
+async function loadBanMembers() {
+  if (!membersCurrent(membersView) || !$('#member-bans').open || banView?.sending) return;
+  banView?.request.abort();
+  const mode = $('#ban-mode').value;
+  const view = banView = { parent: membersView, mode, request: new AbortController() };
+  const { peer, account } = view.parent.target;
+  const list = $('#ban-rows');
+  const status = $('#ban-status');
+  clearBanChoice();
+  list.replaceChildren();
+  list.hidden = true;
+  $('#ban-search').value = '';
+  $('#ban-search').disabled = true;
+  setWaiting(status, t('Checking ban permissions…'));
+  try {
+    const query = new URLSearchParams({ peer, account_id: account, mode });
+    const data = await withTimeout(api('/api/member-bans?' + query, {
+      cache: 'no-store', signal: view.request.signal, deadlineMs: 20000,
+    }), 20500);
+    if (!currentBanView(view)) return;
+    if (data?.peer !== peer || data.mode !== mode || !Array.isArray(data.members) || data.members.length > 200) throw new Error();
+    const unban = mode === 'banned';
+    const rows = data.members.map(row => {
+      if (!/^user:[1-9]\d*$/.test(row?.key) || row.key === 'user:' + account ||
+          typeof row.name !== 'string' || typeof row.revision !== 'string' || !row.revision) throw new Error();
+      const item = document.createElement('li');
+      const name = document.createElement('bdi');
+      name.textContent = [row.name, row.username && '@' + row.username, row.key.slice(5)].filter(Boolean).join(' · ');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = unban ? t('Unban member') : t('Ban member');
+      button.setAttribute('aria-label', button.textContent + ' · ' + name.textContent);
+      button.addEventListener('click', () => {
+        if (!currentBanView(view) || view.choice || view.sending) return;
+        view.choice = { row, button };
+        list.hidden = true;
+        status.textContent = '';
+        $('#ban-tools').hidden = true;
+        $('#ban-person').textContent = name.textContent;
+        $('#ban-effect').textContent = unban ? t('They can join again. No invitation will be sent.')
+          : t('This removes the member and prevents rejoining for the selected duration.');
+        $('#ban-time').hidden = unban;
+        $('#ban-confirm').textContent = unban ? t('Confirm unban') : t('Confirm ban');
+        $('#ban-choice').hidden = false;
+        $('#ban-cancel').focus();
+      });
+      item.append(name, button);
+      return item;
+    });
+    list.replaceChildren(...rows);
+    view.loaded = true;
+    $('#ban-search').disabled = false;
+    filterBanRows(view);
+  } catch {
+    if (currentBanView(view)) status.textContent = t('Could not verify ban permissions or load members.');
+  }
+}
+
+async function submitMemberBan(view) {
+  if (!currentBanView(view) || !view.choice || view.sending) return;
+  const { row } = view.choice;
+  const { account, peer } = view.parent.target;
+  const action = view.mode === 'banned' ? 'unban' : 'ban';
+  const hours = action === 'unban' ? 0 : Number($('#ban-hours').value);
+  view.sending = true;
+  view.loaded = false;
+  view.choice = null;
+  $('#ban-choice').hidden = true;
+  $('#ban-rows').replaceChildren();
+  $('#ban-close').focus();
+  const status = $('#ban-status');
+  setWaiting(status, t('Applying decision…'));
+  try {
+    const data = await withTimeout(api('/api/member-bans', {
+      method: 'POST', deadlineMs: 20000, signal: view.request.signal,
+      body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
+    }), 20500);
+    if (!currentBanView(view)) return;
+    if (data?.peer !== peer || data.user !== row.key || data.action !== action) throw new Error();
+    status.textContent = action === 'ban' ? t('Ban applied.') : t('Ban lifted.');
+  } catch {
+    if (currentBanView(view)) status.textContent = t('Could not confirm the change. Refresh before trying again.');
+  } finally {
+    if (currentBanView(view)) {
+      view.sending = false;
+      clearBanChoice();
+      $('#ban-search').disabled = true;
+      $('#ban-refresh').focus();
+      void refreshMembers(view.parent);
+    }
+  }
+}
+
 function bindMembers() {
+  bindMemberBans();
   const box = $('#members');
   box.addEventListener('close', () => { if (!box.open) closeMembers(); });
   $('#members-close').addEventListener('click', closeMembers);
@@ -6955,11 +7137,13 @@ function openMembers(target) {
   if (!chatHeaderMenuCurrent(target) || membersView) return;
   membersView = { target, request: null };
   $('#members-peer').textContent = target.title;
+  $('#manage-bans').hidden = !target.peer.startsWith('channel:');
   $('#members').showModal();
   void refreshMembers(membersView);
 }
 
 function closeMembers() {
+  closeMemberBans();
   const view = membersView;
   membersView = null;
   if (view?.request) view.request.abort();

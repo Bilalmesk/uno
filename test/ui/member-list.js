@@ -32,6 +32,7 @@ const ROSTER = {
   ],
 };
 const state = { mode: 'ok', held: null };
+const decisions = [];
 
 function serve() {
   const json = (res, obj, code = 200) => {
@@ -65,6 +66,25 @@ function serve() {
       // 'slow' holds the answer so a case can change the chat while it is out.
       if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
       return json(res, payload);
+    }
+    if (p === '/api/member-bans') {
+      if (req.method === 'POST') {
+        let raw = '';
+        req.on('data', part => { raw += part; });
+        req.on('end', () => {
+          const data = JSON.parse(raw);
+          decisions.push(data);
+          if (state.mode === 'deny-ban') return json(res, {}, 403);
+          json(res, { peer: data.peer, user: data.user, action: data.action });
+        });
+        return;
+      }
+      const mode = url.searchParams.get('mode');
+      if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
+          state.mode === 'no-ban-rights') return json(res, {}, 403);
+      return json(res, { peer: CHANNEL.key, mode, members: [
+        { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode },
+      ] });
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
@@ -186,6 +206,49 @@ function serve() {
         JSON.stringify(roster.rows.map((row) => row.handle)));
       check(`the footer says how many the chat holds (${lang})`, roster.count === words.total, roster.count);
       check(`the panel names the chat it belongs to (${lang})`, roster.peer === 'Build Room', roster.peer);
+      decisions.length = 0;
+      await page.click('#manage-bans');
+      const choose = async () => {
+        await page.waitForSelector('#ban-rows button', { visible: true, timeout: 5000 });
+        await page.click('#ban-rows button');
+      };
+      await choose();
+      check(`unban explains readmission and focuses cancel (${lang})`, await page.evaluate(language =>
+        document.activeElement.id === 'ban-cancel' && document.querySelector('#ban-time').hidden &&
+        document.querySelector('#ban-effect').textContent.includes(language === 'ar' ? 'لن تُرسل' : 'No invitation') &&
+        !document.querySelector('#ban-person b'), lang));
+      await page.click('#ban-cancel');
+      await page.type('#ban-search', 'not-here');
+      check(`cancel and search never change membership (${lang})`,
+        !decisions.length && await page.$eval('#ban-rows', list => list.hidden));
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      check(`a ban defaults to a day and needs confirmation (${lang})`,
+        !decisions.length && await page.$eval('#ban-hours', s => s.value === '24'));
+      await page.select('#ban-hours', '168');
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      check(`one scoped timed ban (${lang})`, decisions.length === 1 && decisions[0].account_id === '5012345678' &&
+        decisions[0].peer === CHANNEL.key && decisions[0].user === 'user:2' && decisions[0].revision === 'test-recent' &&
+        decisions[0].action === 'ban' && decisions[0].hours === 168 &&
+        await page.$eval('#ban-status', el => el.textContent) === (lang === 'ar' ? 'تم الحظر.' : 'Ban applied.'));
+      await page.select('#ban-mode', 'banned');
+      await choose();
+      state.mode = 'deny-ban';
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      check(`a refused unban is never retried (${lang})`,
+        decisions.length === 2 && decisions[1].action === 'unban' && decisions[1].hours === 0 &&
+        decisions[1].revision === 'test-banned' && !(await page.$('#ban-rows li')) &&
+        (await page.$eval('#ban-status', el => el.textContent)).includes(lang === 'ar' ? 'تعذّر تأكيد' : 'Could not confirm'));
+      state.mode = 'no-ban-rights';
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+      check(`no authority leaves no selectable rows (${lang})`,
+        !(await page.$('#ban-rows button')) && (await page.$eval('#ban-status', el => el.textContent)).includes(lang === 'ar' ? 'تعذّر التحقّق' : 'Could not verify'));
+      state.mode = 'ok';
+      await page.click('#ban-close');
+      await page.waitForSelector('#members-list summary', { visible: true });
       await page.focus('#members-list summary');
       await page.keyboard.press('Enter');
       const admin = await page.evaluate(() => {

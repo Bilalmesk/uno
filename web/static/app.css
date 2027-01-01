@@ -4035,6 +4035,22 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    roster differs from a queue: a row is a person, so the name leads, the
    handle follows it, and the badges sit at the inline end where the eye
    finishes rather than where it starts. */
+#member-bans { color: var(--text); inline-size: min(440px, 94vw); max-block-size: 85vh; padding: 18px; overscroll-behavior: contain; overflow-wrap: anywhere; }
+#member-bans[open] { display: flex; flex-direction: column; gap: 12px; }
+#member-bans header, #member-bans footer, #member-bans li:not([hidden]), #ban-tools:not([hidden]) { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+#member-bans header div, #members header div { min-inline-size: 0; }
+#member-bans h2, #ban-status, #ban-rows { margin: 0; }
+#member-bans h2 { font-size: 18px; }
+#ban-tools { flex-wrap: wrap; }
+#ban-search { flex-basis: 100%; min-inline-size: 0; }
+#member-bans button, #member-bans input, #member-bans select, #manage-bans { color: var(--text); background: var(--panel-2); padding: 9px 12px; border-radius: 10px; font-size: 14px; }
+#member-bans button, #manage-bans { flex-shrink: 0; }
+#member-bans :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#member-bans #ban-confirm { color: var(--danger, #c03939); font-weight: 600; }
+#member-bans footer { margin-block-start: 16px; }
+#ban-rows { list-style: none; overflow-y: auto; padding: 0; }
+#ban-rows li { padding-block: 8px; border-block-start: 1px solid var(--line); }
+#ban-status, #ban-peer { color: var(--text-2); font-size: 13px; }
 #members { color: var(--text); padding: 0; max-block-size: 85vh; }
 #members[open] { display: flex; flex-direction: column; }
 #members::backdrop { background: rgb(5 7 11 / 62%); }

@@ -1,5 +1,13 @@
 # Manual client audit
 
+## Ban and restriction review
+
+UnigramDev/Unigram at `89e59151c2`, full read of
+`Telegram/ViewModels/Supergroups/SupergroupEditRestrictedViewModel.cs`
+lines 1–555. This is one further file beyond the earlier ledgers. Continue
+at line 1 of `Telegram/ViewModels/Supergroups/SupergroupEditAdministratorViewModel.cs`.
+Compare the live actor's grant ceiling with each proposed right.
+
 Baseline is [CLIENT-AUDIT.md](CLIENT-AUDIT.md) at Uno `7f3ac235`. It pins the
 eleven revisions and reports 55,442 text files. Its line counts, search
 results and selected excerpts do not establish a full read of any file.

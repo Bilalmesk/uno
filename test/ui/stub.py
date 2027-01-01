@@ -1176,6 +1176,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             # then asks Telegram). Set with POST /test/messages-delay.
             live_delay = STATS.get('messages_delay_ms', 0)
             if live_delay and 'cached=1' not in self.path:
+                # Counted, not only slept. A harness that measures a slow link has
+                # to be able to prove this branch ran; without the count it can
+                # only show that the reader kept reading, which a fixture that
+                # held nothing would also pass.
+                STATS['messages_delay_holds'] = STATS.get('messages_delay_holds', 0) + 1
                 _sleep(float(live_delay) / 1000.0)
             with WINDOW_HOLD_LOCK:
                 hold = WINDOW_HOLD_NEXT["armed"]
@@ -1799,6 +1804,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if p == '/test/messages-delay':
+            # The knob, and how many live pages it has actually held. A case
+            # asserts on the hold rather than on its own intention to hold.
+            return self._json({"ms": STATS.get('messages_delay_ms', 0),
+                               "holds": STATS.get('messages_delay_holds', 0)})
         if p == '/api/avatar':
             self.send_response(404); self.end_headers(); return
         if p == '/api/avatar-b64':
@@ -1827,10 +1837,25 @@ class H(http.server.SimpleHTTPRequestHandler):
             # How long the live history page is held. A harness that measures
             # paging on a slow link sets this and clears it afterwards; the
             # cached read is never held, so the page's own cache-first paint is
-            # unchanged and the delay models the network alone.
-            body = json.loads(raw or b'{}')
-            STATS['messages_delay_ms'] = int(body.get('ms') or 0)
-            return self._json({"ms": STATS['messages_delay_ms']})
+            # unchanged and the delay models the network alone. The answer says
+            # what was set and how many live pages the knob has held since it was
+            # last set, so a case can fail loudly rather than carry on.
+            try:
+                body = json.loads(raw or b'{}')
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                self.send_response(400); self.end_headers(); return
+            try:
+                ms = int(body.get('ms') or 0)
+            except (TypeError, ValueError):
+                self.send_response(400); self.end_headers(); return
+            if ms < 0 or ms > 60000:
+                self.send_response(400); self.end_headers(); return
+            STATS['messages_delay_ms'] = ms
+            if ms:
+                STATS['messages_delay_holds'] = 0
+            return self._json({"ms": ms, "holds": STATS.get('messages_delay_holds', 0)})
         if route == '/test/fail-window':
             body = json.loads(raw or b'{}')
             STATS['window_fail_until'] = time.time() + float(body.get('seconds') or 0)

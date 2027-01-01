@@ -382,6 +382,12 @@ start_fixture 8923 app-entities-all || exit 1
 run node test/ui/entity-types.js http://127.0.0.1:8923/
 stop_fixture
 
+# A long chat on a bad network: the live page is held for 800ms, and a reader
+# walking up must keep reading rather than park at the top of the history.
+start_fixture 8934 app-long || exit 1
+run node test/ui/chat-slow-page.js http://127.0.0.1:8934/#peer=user:1
+stop_fixture
+
 start_fixture 8919 app-blanks || exit 1
 run node test/ui/message-blanks.js http://127.0.0.1:8919/
 stop_fixture

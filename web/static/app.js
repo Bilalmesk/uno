@@ -4223,13 +4223,18 @@ function bindSelectionNarrowing() {
   // nothing about. Only a range this press painted is cleared - one that lies in
   // the bubble it started on and differs from the text that was there before -
   // so an ordinary selection made since is left alone.
+  // The range a press creates is identified by the exact boundaries this press
+  // watched the browser make, not by where the range happens to be now: a newer
+  // selection inside the same bubble is a different range with different
+  // boundaries, and clearing on "same bubble and different text" would erase it.
   const clearOwnedRange = (press) => {
     const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) return;
+    const owned = press.observedRange;
+    if (!selection || !selection.rangeCount || !owned) return;
     const range = selection.getRangeAt(0);
-    const owned = press.bubble.isConnected && press.bubble.contains(range.startContainer) &&
-      press.bubble.contains(range.endContainer) && selection.toString() !== press.rangeThen;
-    if (owned) selection.removeAllRanges();
+    if (range.startContainer !== owned.startContainer || range.startOffset !== owned.startOffset ||
+        range.endContainer !== owned.endContainer || range.endOffset !== owned.endOffset) return;
+    selection.removeAllRanges();
   };
 
   const restore = (clearRange = false) => {
@@ -4294,7 +4299,7 @@ function bindSelectionNarrowing() {
         selection.toString() !== pressed.rangeThen && range && !range.collapsed &&
         pressed.bubble.contains(range.startContainer) &&
         pressed.bubble.contains(range.endContainer));
-    restore(!commit);
+    restore(!narrowed);
     if (narrowed) stopSelect();
   };
 
@@ -4309,6 +4314,23 @@ function bindSelectionNarrowing() {
   window.addEventListener('keydown', event => {
     if (!pressed || event.key !== 'Escape' || event.isComposing) return;
     window.getSelection()?.removeAllRanges();
+  }, true);
+  // The range a press paints is recorded from the press's own movement, at the
+  // moment the browser has extended it. A selection that appears inside the same
+  // bubble by any other route - a later tap, a caret, another gesture - never
+  // passes through here, so it is never mistaken for this press's range.
+  document.addEventListener('pointermove', event => {
+    if (!pressed || event.pointerId !== pressed.pointerId || !event.buttons) return;
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!pressed.bubble.isConnected || !pressed.bubble.contains(range.startContainer) ||
+        !pressed.bubble.contains(range.endContainer)) return;
+    if (selection.toString() === pressed.rangeThen) return;
+    pressed.observedRange = {
+      startContainer: range.startContainer, startOffset: range.startOffset,
+      endContainer: range.endContainer, endOffset: range.endOffset,
+    };
   }, true);
   window.addEventListener('pointerup', event => finish(event, true), true);
   window.addEventListener('pointercancel', event => finish(event, false), true);

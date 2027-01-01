@@ -61,9 +61,13 @@ func (s *Server) handleBanDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.mgr.DecideMemberBan(ctx, d.account, d.peer, d.user, d.revision, d.action, d.hours); err != nil {
+	until, err := s.mgr.DecideMemberBan(ctx, d.account, d.peer, d.user, d.revision, d.action, d.hours)
+	if err != nil {
 		fail(w, http.StatusConflict, tg.ErrBanUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"peer": d.peer, "user": d.user, "action": d.action})
+	// until is the end the core asked Telegram for, in seconds, and 0 is a ban
+	// with no end. The page says "accepted" and shows this, because an edit that
+	// Telegram took is not the same claim as a state that was read back.
+	writeJSON(w, http.StatusOK, map[string]any{"peer": d.peer, "user": d.user, "action": d.action, "until": until})
 }

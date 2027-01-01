@@ -12,3 +12,11 @@
   transport must prove relay-only ICE, redacted signaling and refusal without
   a working relay, including on reconnect and screen sharing. Keep joining
   disabled until those checks pass. Group management can proceed separately.
+  The installed gotd/td v0.180.0 `telegram/calls/group_connection.go:61-77`
+  configures two public STUN servers and no relay-only policy. Web A
+  `src/lib/vibecalls/group/groupCall.ts:1127-1138,1290-1296,1349-1353`
+  creates a default peer connection for both media and presentation. Neither
+  is an acceptable transport for Uno. The profile uses a metadata RPC only.
+* **Local compiler capacity** — Compiling the generated gotd package on
+  the desktop stalled under memory pressure. Local compiler runs were stopped.
+  Use the Linux race suite and Windows build in GitHub Actions for Go results.

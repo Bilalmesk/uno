@@ -4315,18 +4315,29 @@ function bindSelectionNarrowing() {
     if (!pressed || event.key !== 'Escape' || event.isComposing) return;
     window.getSelection()?.removeAllRanges();
   }, true);
-  // The range a press paints is recorded from the press's own movement, at the
-  // moment the browser has extended it. A selection that appears inside the same
-  // bubble by any other route - a later tap, a caret, another gesture - never
-  // passes through here, so it is never mistaken for this press's range.
+  // The range a press paints is recorded after the browser has extended it, not
+  // during the move that extends it: a capture-phase read happens before the
+  // move's own default action, so the boundary it would record is the one from
+  // the move before - one move stale, and on a single-move drag it records
+  // nothing at all. The move only arms the record; the selection change it
+  // causes is what is read.
+  //
+  // Arming from a trusted primary move of this press is also what keeps a
+  // selection made by any other route - a later tap, a caret, a script - out of
+  // the record, so it is never mistaken for this press's range.
   document.addEventListener('pointermove', event => {
-    if (!pressed || event.pointerId !== pressed.pointerId || !event.buttons) return;
+    if (!pressed || event.pointerId !== pressed.pointerId || !event.buttons || !event.isTrusted) return;
+    pressed.awaitingMove = true;
+  }, true);
+  document.addEventListener('selectionchange', () => {
+    if (!pressed || !pressed.awaitingMove) return;
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount) return;
     const range = selection.getRangeAt(0);
     if (!pressed.bubble.isConnected || !pressed.bubble.contains(range.startContainer) ||
         !pressed.bubble.contains(range.endContainer)) return;
     if (selection.toString() === pressed.rangeThen) return;
+    pressed.awaitingMove = false;
     pressed.observedRange = {
       startContainer: range.startContainer, startOffset: range.startOffset,
       endContainer: range.endContainer, endOffset: range.endOffset,

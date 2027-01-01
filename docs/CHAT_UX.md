@@ -137,9 +137,11 @@ Line references below are for the baseline in `web/static/app.js` unless noted.
 ## Measurements
 
 Windows x64, i3-6100U, headless Chrome, GPU disabled, 1,200 × 800. The paired
-run used the same `test/ui/conversation-bench.cjs` on the baseline and the
-updated web code before the final rebase (the conversation changes
-through 101d900, before incorporating the upstream permissions merge). It creates 100,008
+run used the same `test/ui/conversation-bench.cjs` on the baseline `102c264` and
+on the updated web code through `101d900`, taken **before the final rebase and
+before the upstream permissions merge**. The numbers below are those two trees,
+not `4925d82b`: the harness is unchanged there, but the numbers were not re-taken
+on it. It creates 100,008
 synthetic mixed records in JavaScript. A mock fetch serves 50 at a time, with 350 ms live latency and
 45 ms page latency. Each chat open starts after an animation frame and ends
 one frame after detecting message markup. Five opens reuse the same page.
@@ -297,8 +299,8 @@ the paging path was rewritten between them.**
 | Part of this document | Read at | What that means |
 | --- | --- | --- |
 | The client revisions, the gap list and the implementation decisions | `4925d82b` | The paging path as it is today: page cursors independent of live arrivals, a lead of up to one viewport gated on a trusted gesture, a session position per chat. |
-| The paired benchmark below (`conversation-bench.cjs`, 100,008 records) | `4925d82b` | Same tree as the above. |
-| The paging table in this section | `6114c96` | **The old paging path**, before the rewrite. Its edge trigger is `HISTORY_EDGE = 160` with no lead, so its "page at the edge" column measures a path that no longer exists. The rows are kept rather than deleted because they are the reason the lead was written; they are not a description of today. |
+| The paired benchmark below (`conversation-bench.cjs`, 100,008 records) | baseline `102c264`, updated code through `101d900` | **Measured before the final rebase.** The harness is unchanged at `4925d82b`; these numbers were not re-taken there, so they describe the pre-rebase conversation code. |
+| The paging table in this section | `6114c96` | **The old paging path**, before the rewrite. Its edge trigger is `HISTORY_EDGE = 160` with no lead, so its "page at the edge" column measures a path that no longer exists as written; the 160px trigger itself survives only as today's untrusted-gesture fallback (see below). The rows are kept rather than deleted because they are the reason the lead was written; they are not a description of today. |
 | The slow-link row re-taken on the new path | `4925d82b` with the delay route from #948 | See the row marked "new path" below. The fixture that route adds is not merged yet, so this one cannot be reproduced from `main` alone. |
 
 **Re-taken on `4925d82b`:** the slow-link walk. With the live page held for
@@ -316,8 +318,12 @@ start to the first message row in the document, taken with a `MutationObserver`
 installed before the page's own scripts run.
 
 **Old paging path (`6114c96`), kept for the record.** The "page at the edge"
-column is the 160px trigger that no longer exists; the first-row and frame
-columns describe the open and the paint, which the rewrite did not change.
+column is the 160px trigger **with no lead**, which is what that path did. The
+160px itself did not go away: `main` keeps it as the fallback when the scroll did
+not come from a trusted gesture (`HISTORY_EDGE = 160`, `app.js:15169`), and uses
+the one-viewport lead only when `event.isTrusted` set `historyGestureLoad`
+(`app.js:27540`). The first-row and frame columns describe the open and the
+paint, which the rewrite did not change.
 
 | Case (old path) | First row | Page at the edge | Frames while scrolling | DOM rows | Heap |
 | --- | --- | --- | --- | --- | --- |
@@ -394,9 +400,13 @@ fixture of its own; both extend `app-long` / `LONG_CHAT`, which already exists.
    #945, #944 and #946 are closed: #945 is replaced by #948, and #944/#946 asserted
    behaviour `main` already had. Until #948 lands, nothing in `main` fails if a
    slow link parks the reader.
-3. **Newer pages when walking down** from an unread landing are fetched at the
-   boundary, not ahead of it (`app.js:16333`). The same distance argument applies
-   downwards, and nobody has measured it.
+3. **Newer pages when walking down are fetched ahead of the boundary in `main`,
+   and nothing measures it.** The downward load runs on the same split as the
+   upward one (`app.js:27597`): a trusted downward scroll gets the one-viewport
+   lead, any other scroll gets the 160px `HISTORY_EDGE` fallback. So the
+   implementation is there and the trusted-gesture coverage is not: no harness
+   drives a trusted downward gesture across a held newer page, and the downward
+   distance has never been measured.
 4. **Download priority** is viewport order by accident rather than a stated queue
    (section 3). #894 gives an opened photo the next slot; a general priority is
    unstarted.

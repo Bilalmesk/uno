@@ -98,11 +98,12 @@ Windows shell's own frame timing.
     LONG_CHAT=100000 python3 test/ui/stub.py 8981 app-long
     node test/ui/chat-prefetch.js http://127.0.0.1:8981/#peer=user:1
 
-The slow-link numbers come from holding the live request in the browser's
-request interception, which is a two-line change to any of the harnesses here and
-is not committed as a harness yet. It should be: a page that regresses to waiting
-at the edge is invisible to every test in `test/ui` today, and it is the case the
-brief asks for.
+The slow-link numbers come from `POST /test/messages-delay`, which holds the
+live `/api/messages` answer and never the cached read, in the fixture that
+already exists for size (`app-long`, `LONG_CHAT`). The measurements here are the
+three the existing fixtures separate: what is cached and visible
+(`css-recalc-cost`), what the network costs (the held live page), and what a
+frame costs (`LONG_CHAT` at 250 rows). Nothing here needs a fixture of its own.
 
 ## 6. What this leaves
 

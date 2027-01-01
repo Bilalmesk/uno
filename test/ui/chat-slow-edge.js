@@ -44,14 +44,26 @@ async function readDelay(page) {
   return JSON.parse(out.text);
 }
 
-function countLiveRequests(page) {
-  const counter = { n: 0 };
+// Every history request the page makes, kept in order, so a case can count the
+// live ones and also prove that nothing at all was asked for after the moment it
+// stopped sampling. The pathname and the peer are matched exactly: a substring
+// test would count a request for another chat.
+function recordRequests(page) {
+  const list = [];
   page.on('request', (req) => {
-    const url = req.url();
-    if (url.includes('/api/messages') && !url.includes('cached=1')) counter.n += 1;
+    let url;
+    try {
+      url = new URL(req.url());
+    } catch {
+      return;
+    }
+    if (url.pathname !== '/api/messages') return;
+    list.push({ cached: url.searchParams.get('cached') === '1', peer: url.searchParams.get('peer') });
   });
-  return counter;
+  return list;
 }
+
+const liveSince = (list, from) => list.slice(from).filter((r) => !r.cached).length;
 
 async function startSampling(page) {
   await page.evaluate(() => {
@@ -110,7 +122,7 @@ async function run(page) {
   await page.goto(process.argv[2] || 'http://127.0.0.1:8935/#peer=user:1', { waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg');
 
-  const live = countLiveRequests(page);
+  const requests = recordRequests(page);
   const set = await setDelay(page, SLOW_MS);
   assert.equal(set.holds, 0, 'the fixture had already held a live page before the walk began');
 
@@ -140,7 +152,7 @@ async function run(page) {
   // Walk up to the oldest row with the browser's own wheel, sampling the pane
   // the whole way. The budget is generous: this fixture is three pages.
   await startSampling(page);
-  const liveBeforeWalk = live.n;
+  const beforeWalk = requests.length;
   let steps = 0;
   for (; steps < 400; steps += 1) {
     await page.mouse.wheel({ deltaY: -40 });
@@ -154,7 +166,7 @@ async function run(page) {
     if (done) break;
   }
   const walk = await stopSampling(page);
-  const liveDuringWalk = live.n - liveBeforeWalk;
+  const liveDuringWalk = liveSince(requests, beforeWalk);
   await sleep(SLOW_MS * 2);
   const held = await readDelay(page);
 
@@ -173,36 +185,50 @@ async function run(page) {
     const box = document.querySelector('#messages');
     const rows = [...box.querySelectorAll('.msg')];
     const first = rows[0];
-    const oldest = state.messages.reduce((min, m) => Math.min(min, Number(m.msg_id)), Infinity);
     return {
       top: Math.round(box.scrollTop),
       firstId: first ? Number(first.dataset.id) : null,
-      oldestId: Number.isFinite(oldest) ? oldest : null,
+      ids: state.messages.map((m) => Number(m.msg_id)),
       hasMore: Boolean(state.hasMore),
     };
   });
+  // The oldest id comes from the fixture, not from the loaded state: a route that
+  // falsely marked a partial window complete would still have a smallest loaded
+  // id that matched the first row on screen. `long_chat` numbers 1..N, and the
+  // expected size is the fixture's own.
+  const EXPECTED = Number(process.env.SMALL_CHAT || 120);
   assert.equal(atOldest.hasMore, false, 'the oldest row still claims there is more history above it');
-  assert.equal(atOldest.firstId, atOldest.oldestId,
-    'the first row on screen is not the oldest message, so the edge is not the edge being measured');
+  assert.equal(atOldest.ids.length, EXPECTED,
+    `the fixture serves ${EXPECTED} messages and ${atOldest.ids.length} were loaded, so a partial window called itself complete`);
+  assert.deepEqual(atOldest.ids, Array.from({ length: EXPECTED }, (_, i) => i + 1),
+    'the loaded history is not the fixture\'s own 1..N in order');
+  assert.equal(atOldest.firstId, 1,
+    `the first row on screen is message ${atOldest.firstId}, and the fixture's oldest message is 1`);
   assert.ok(atOldest.top <= 4, `the pane is ${atOldest.top}px from the top, so the oldest row is not on screen`);
 
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const shot = path.join(SHOT_DIR, 'slow-edge.png');
   await page.screenshot({ path: shot });
 
-  const liveBeforeEdge = live.n;
+  // Every history request at the settled edge, cached ones included, and a
+  // settle afterwards so a late one cannot slip past the sampling window.
+  const beforeEdge = requests.length;
   await startSampling(page);
   for (let i = 0; i < 60; i += 1) {
     await page.mouse.wheel({ deltaY: -40 });
     await raf(page);
   }
   const edge = await stopSampling(page);
-  const liveAtEdge = live.n - liveBeforeEdge;
-  assert.equal(liveAtEdge, 0, `at the oldest row the reader asked for ${liveAtEdge} more live page(s)`);
+  await sleep(600);
+  const atEdgeRequests = requests.length - beforeEdge;
+  const liveAtEdge = liveSince(requests, beforeEdge);
+  assert.equal(atEdgeRequests, 0,
+    `at the oldest row the reader asked the core for ${atEdgeRequests} page(s), ${liveAtEdge} of them live`);
   assert.equal(edge.blankMs, 0, `the pane went blank for ${edge.blankMs}ms at the oldest row`);
 
   fs.writeFileSync(path.join(SHOT_DIR, 'slow-edge.json'), `${JSON.stringify({
     steps,
+    expected: EXPECTED,
     liveDuringWalk,
     held: held.holds,
     liveAtEdge,

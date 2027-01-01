@@ -53,6 +53,13 @@ const puppeteer = require('puppeteer-core');
       const drift = top(126) - y;
       const newest = state.messages.at(-1).msg_id;
       const marker = top(126);
+      const height = box.scrollHeight;
+      const markerNode = box.querySelector('#load-more');
+      markerNode.hidden = false;
+      if (box.scrollHeight !== height || Math.abs(top(126) - marker) > 1) {
+        throw Error('older loader moved history');
+      }
+      markerNode.hidden = true;
       const fetchPage = loadNewer();
       handleEvent('message',{peer_key:peer,message:msg(201)});
       handleEvent('delete',{peer_key:peer,ids:[newest+2]});

@@ -1271,7 +1271,14 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
    app rings its conversation because the pointer landed in it. Any key or a
    lost focus clears the mark, so tabbing in always draws the ring. */
 #messages[data-pointer-focus]:focus-visible { outline: none; }
-.load-more { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 14px; }
+/* The transient loader must not alter scrollHeight, trigger another page
+   request or move the target under an open message menu. */
+.messages { position: relative; }
+.load-more {
+  position: absolute; inset-block-start: 4px; align-self: center; z-index: 1;
+  pointer-events: none; padding: 4px 10px; border-radius: 12px;
+  font-size: 12px; color: var(--muted); background: var(--panel);
+}
 
 .msg { display: flex; gap: 9px; max-width: min(560px, 72%); padding: 0; }
 /* Two messages from the same person within five minutes read as one block:

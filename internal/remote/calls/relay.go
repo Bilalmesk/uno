@@ -13,6 +13,9 @@ import (
 	"github.com/gotd/td/tg"
 )
 
+// MaxInboundSignalBytes bounds the whole wire packet before queueing or decoding.
+const MaxInboundSignalBytes = 1 << 20
+
 // ErrNoRelay reports that Telegram did not issue this call a relay endpoint Uno
 // can use, so the media path it needs does not exist.
 //

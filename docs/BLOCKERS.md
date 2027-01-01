@@ -1,5 +1,10 @@
 # Parity blockers and verification limits
 
+* **Signaling interoperability** — Exercise the 1 MiB inbound limit with
+  controlled voice and video peers. The ceiling applies to the encoded wire
+  packet. The receive queue is bounded separately. Keep protocol V2 until
+  SCTP negotiation and teardown are verified. Neither path permits direct media.
+
 * **Returning from two-step sign-in** — Back discards the local pending
   sign-in without issuing an account operation. Test starting a different
   phone or QR sign-in on Telegram's test servers after this transition.

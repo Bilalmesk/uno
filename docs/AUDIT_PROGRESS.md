@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-70 reference paths read through EOF. The 93,627 pinned blobs include
+72 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,546 paths remain unread. Directory entries and submodule pointers
+and 93,544 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -24,7 +24,7 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | TDesktop-x64/tdesktop | `a7dab9ad88` | 7,783 | 4 |
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
-| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 18 |
+| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 20 |
 | morethanwords/tweb | `1ae8c3d000` | 11,748 | 5 |
 | UnigramDev/Unigram | `89e59151c2` | 3,528 | 14 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
@@ -58,6 +58,9 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `Telegram/SourceFiles/boxes/passcode_box.cpp` lines 1–1732
 
 ### Ajaxy files read through EOF
+
+* `src/api/gramjs/methods/phoneCallState.ts` lines 1–216
+* `src/lib/calls/signaling/signalingChannel.ts` lines 1–83
 
 * `src/api/gramjs/methods/calls.ts` lines 1–416
 * `src/api/gramjs/apiBuilders/calls.ts` lines 1–280
@@ -106,14 +109,14 @@ Telegram Desktop only, read through EOF in addition to those four paths
 
 ### Next source files
 
-1. Continue Web A at `src/api/gramjs/methods/phoneCallState.ts` line 1.
-   Keep media and sharing off. The three call API files above do not
-   supply group TURN credentials. All nine files in `src/lib/vibecalls/` are read.
-2. Read Unigram `Telegram/Views/Supergroups/Popups/SupergroupEditRestrictedPopup.xaml`
+1. Read Unigram `Telegram/Views/Supergroups/Popups/SupergroupEditRestrictedPopup.xaml`
    from line 1. Keep default changes separate from individual exceptions.
-3. Read Web K `src/pages/resetForgottenAccount.ts` and
+2. Read Web K `src/pages/resetForgottenAccount.ts` and
    `src/tests/emailRecoverCard.test.tsx` from line 1. Verify consent
    handling and distinguish account deletion from password recovery.
+3. Continue Web A with `src/lib/calls/signaling/messageCodec.ts` from line 1.
+   Check decoded size and unsupported message handling. Keep group media
+   off until authenticated relay allocation is proven for each transport.
 
 ## License notes
 

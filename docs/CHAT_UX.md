@@ -291,6 +291,23 @@ AyuGram start the preload while three screens of scroll remain
 Two cases the brief names and nobody had measured: a very large history, and a
 network that is slow rather than absent.
 
+**Read this before the table: two different trees are behind this document, and
+the paging path was rewritten between them.**
+
+| Part of this document | Read at | What that means |
+| --- | --- | --- |
+| The client revisions, the gap list and the implementation decisions | `4925d82b` | The paging path as it is today: page cursors independent of live arrivals, a lead of up to one viewport gated on a trusted gesture, a session position per chat. |
+| The paired benchmark below (`conversation-bench.cjs`, 100,008 records) | `4925d82b` | Same tree as the above. |
+| The paging table in this section | `6114c96` | **The old paging path**, before the rewrite. Its edge trigger is `HISTORY_EDGE = 160` with no lead, so its "page at the edge" column measures a path that no longer exists. The rows are kept rather than deleted because they are the reason the lead was written; they are not a description of today. |
+| The slow-link row re-taken on the new path | `4925d82b` with the delay route from #948 | See the row marked "new path" below. The fixture that route adds is not merged yet, so this one cannot be reproduced from `main` alone. |
+
+**Re-taken on `4925d82b`:** the slow-link walk. With the live page held for
+800ms and the reader walking up at reading pace through the browser's own wheel
+input, the pane kept a row on every one of 721 frames, fetched 50 messages, and
+parked at the top of the history for **0ms** - against **1219ms at the edge**
+on the old path. The 800ms figure is #948's harness; the 1.2s rows below were
+taken with a 1.2s hold on the old path and have not been re-taken.
+
 Method: `python3 test/ui/stub.py <port> app-long` with `LONG_CHAT` set, headless
 Chromium at 1280x800, the page opened at `#peer=user:1`. The slow link is the
 live `/api/messages` request held for 1200ms (the `cached=1` read is not held,
@@ -298,7 +315,11 @@ because in the real core that read is local SQLite). Timing is from navigation
 start to the first message row in the document, taken with a `MutationObserver`
 installed before the page's own scripts run.
 
-| Case | First row | Page at the edge | Frames while scrolling | DOM rows | Heap |
+**Old paging path (`6114c96`), kept for the record.** The "page at the edge"
+column is the 160px trigger that no longer exists; the first-row and frame
+columns describe the open and the paint, which the rewrite did not change.
+
+| Case (old path) | First row | Page at the edge | Frames while scrolling | DOM rows | Heap |
 | --- | --- | --- | --- | --- | --- |
 | 10,000 messages, fast link | 415ms | 26/16/18/18/18/17ms | p50 17ms, p95 17ms, max 18ms | 50 at open, 250 while paging | 3MB |
 | 100,000 messages, fast link | 421ms | 35/31/25/25/23/27ms | p50 17ms, p95 19ms, max 22ms | 50 at open, 250 while paging | 3MB |

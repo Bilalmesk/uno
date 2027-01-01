@@ -15894,11 +15894,20 @@ function applyHistory(key, data, changes, previewTail = false) {
     // Keep the whole cached page available to loadOlder, but only build the
     // tail for first paint. Jumps and saved anchors need their exact window.
     const box = messageBox();
-    const tail = previewTail && wasEmpty && messages.length > 16
-      ? Math.max(16, Math.ceil(box.clientHeight / 28) + 4) : messages.length;
-    const from = messages.length - tail;
+    let from = 0;
+    if (previewTail && wasEmpty && messages.length > 12) {
+      // Estimate work only. CSS still sizes each bubble from its own metadata.
+      // Leave a short scroll lead and measure the result below for compact
+      // themes, panorama photos and other rows shorter than the estimate.
+      let remaining = box.clientHeight + 160;
+      from = messages.length;
+      while (from && (remaining > 0 || messages.length - from < 8)) {
+        const kind = messages[--from].media_kind;
+        remaining -= ['photo', 'video', 'round', 'sticker', 'gif'].includes(kind) ? 144 : 40;
+      }
+    }
     renderMessages(from > 0 ? from : undefined);
-    if (from > 0 && box.scrollHeight <= box.clientHeight) prependWindow(0, from);
+    if (from > 0 && box.scrollHeight <= box.clientHeight + 64) prependWindow(0, from);
   }
   if (!messages.length && !data.refresh_failed && !(state.historyBefore > 0)) loadBotIntro();
 }

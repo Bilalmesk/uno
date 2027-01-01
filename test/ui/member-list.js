@@ -76,6 +76,7 @@ function serve() {
     }
     if (p === '/api/admin-log') {
       const params = url.searchParams;
+      state.logReads = (state.logReads || 0) + 1;
       if (params.get('peer') !== CHANNEL.key || params.get('account_id') !== '5012345678' ||
           params.get('filter') === 'calls') return json(res, {}, 403);
       const first = { actor: '<b>Moderator</b>', kind: 'admin', date: NOW };
@@ -86,11 +87,19 @@ function serve() {
     }
     if (p === '/api/members') {
       const peer = url.searchParams.get('peer');
+      state.membersReads = (state.membersReads || 0) + 1;
       if (state.mode === 'refuse') return json(res, { error: 'The member list is unavailable.' }, 404);
+      // An empty page is a fact about the page. The viewer's answer rides with
+      // it and is the only thing that decides the controls: verified, unknown,
+      // or a viewer who may ban but not read the log.
+      if (state.mode === 'empty-verified') return json(res, { peer: ROSTER.peer, total: 0, members: [], viewer: VIEWER });
+      if (state.mode === 'empty-unknown') return json(res, { peer: ROSTER.peer, total: 0, members: [], viewer: null });
+      if (state.mode === 'ban-only') return json(res, { ...ROSTER, viewer: { owner: false, admin: false, rights: ['ban_users'], ceiling: ['ban_users'] } });
+      if (state.mode === 'log-only') return json(res, { ...ROSTER, viewer: { owner: false, admin: true, rights: [], ceiling: [] } });
       if (peer !== ROSTER.peer) return json(res, { error: 'The member list is unavailable.' }, 404);
       const payload = state.mode === 'paged' ? { ...ROSTER, total: 40 } : (PAYLOADS[state.mode] || ROSTER);
       // 'slow' holds the answer so a case can change the chat while it is out.
-      if (state.mode === 'slow') { state.held = () => json(res, payload); return; }
+      if (state.mode === 'slow') { state.held = (fail) => (fail ? json(res, { error: 'The member list is unavailable.' }, 404) : json(res, payload)); return; }
       return json(res, payload);
     }
     if (p === '/api/admin-rights') {
@@ -117,31 +126,53 @@ function serve() {
       });
     }
     if (p === '/api/member-bans') {
+      if (req.method !== 'POST') state.bansReads = (state.bansReads || 0) + 1;
       if (req.method === 'POST') {
         let raw = '';
         req.on('data', part => { raw += part; });
         req.on('end', () => {
           const data = JSON.parse(raw);
           decisions.push(data);
-          if (state.mode === 'deny-ban') return json(res, {}, 403);
-          const until = data.action === 'unban' ? 0 : (data.hours > 0 ? NOW + data.hours * 3600 : 0);
-          json(res, { peer: data.peer, user: data.user, action: data.action, until });
+          const answer = () => {
+            if (state.mode === 'deny-ban') return json(res, {}, 403);
+            const until = data.action === 'unban' ? 0 : (data.hours > 0 ? NOW + data.hours * 3600 : 0);
+            json(res, { peer: data.peer, user: data.user, action: data.action, until });
+          };
+          // 'hold' keeps the answer so a case can move the session while the
+          // decision is out, which is the moment the interface cannot take back.
+          if (state.holdBan) {
+            state.heldBan = answer;
+            return;
+          }
+          answer();
         });
         return;
       }
       const mode = url.searchParams.get('mode');
-      if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
-          state.mode === 'no-ban-rights') return json(res, {}, 403);
-      return json(res, { peer: CHANNEL.key, mode, members: [
-        { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode,
-          ...(mode === 'banned' ? { until: NOW + 720 * 3600 } : {}) },
-      ] });
+      const answer = () => {
+        if (url.searchParams.get('account_id') !== '5012345678' || url.searchParams.get('peer') !== CHANNEL.key ||
+            state.mode === 'no-ban-rights') return json(res, {}, 403);
+        json(res, { peer: CHANNEL.key, mode, members: [
+          { key: 'user:2', name: '<b>Sara</b>', username: 'sara', revision: 'test-' + mode,
+            ...(mode === 'banned' ? { until: NOW + 720 * 3600 } : {}) },
+        ] });
+      };
+      // 'holdBanList' keeps the roster so a case can move the session while the
+      // list is genuinely in flight, which is when a late row would be stamped.
+      if (state.holdBanList) {
+        state.heldBanList = answer;
+        return;
+      }
+      return answer();
     }
     if (p === '/api/about') return json(res, { name: 'Uno', version: 'dev', commit: 'dev', author: 'Bilal', license: 'GPL-3.0', telegram: 'This app uses the Telegram API.' });
     if (p === '/api/avatar') { res.writeHead(404); return res.end(); }
     if (p === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(': open\n\n');
+      // Kept so a case can push the app's own events down the app's own stream,
+      // rather than calling the handler the stream would have called.
+      state.events = res;
       return;
     }
     if (req.method === 'POST') { req.on('data', () => {}); req.on('end', () => json(res, { ok: true })); return; }
@@ -176,8 +207,8 @@ function serve() {
     // assertion written in English would pass in one language and fail in the
     // other for the wrong reason.
     const WORDS = {
-      en: { owner: 'Owner', admin: 'Admin', bot: 'Bot', you: 'You', total: '4 members', paged: '4 of 40 shown', refused: 'Could not load the member list.' },
-      ar: { owner: 'المالك', admin: 'مشرف', bot: 'بوت', you: 'أنت', total: 'الأعضاء: 4', paged: 'المعروض 4 من 40', refused: 'تعذّر تحميل قائمة الأعضاء.' },
+      en: { owner: 'Owner', admin: 'Admin', bot: 'Bot', you: 'You', total: '4 members', paged: '4 of 40 shown', refused: 'Could not load the member list.', nobody: 'Nobody is listed here.', logRefused: 'Could not load the admin log. Check your admin access.' },
+      ar: { owner: 'المالك', admin: 'مشرف', bot: 'بوت', you: 'أنت', total: 'الأعضاء: 4', paged: 'المعروض 4 من 40', refused: 'تعذّر تحميل قائمة الأعضاء.', nobody: 'لا أحد مُدرج هنا.', logRefused: 'تعذّر تحميل سجل المشرفين. تحقّق من صلاحيات الإشراف.' },
     };
     for (const lang of ['en', 'ar']) {
       const words = WORDS[lang];
@@ -326,6 +357,130 @@ function serve() {
         decisions.length === 2 && decisions[1].action === 'unban' && decisions[1].hours === 0 &&
         decisions[1].revision === 'test-banned' && !(await page.$('#ban-rows li')) &&
         (await page.$eval('#ban-status', el => el.textContent)).includes(lang === 'ar' ? 'تعذّر تأكيد' : 'Could not confirm'));
+      // A review belongs to the session that made it. If the session moves
+      // before the call goes out, nothing is sent at all.
+      state.mode = 'ok';
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      const accountBefore = await page.evaluate(() => signedInAccount());
+      await page.evaluate(() => bumpSessionGeneration());
+      const accountAfter = await page.evaluate(() => signedInAccount());
+      const beforeMoved = decisions.length;
+      await page.click('#ban-confirm');
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('قديمة') || text.includes('out of date');
+      }, { timeout: 3000 }).catch(() => {});
+      const refusedMoved = await page.$eval('#ban-status', el => el.textContent);
+      check(`a review from a session that moved is never sent (${lang})`,
+        decisions.length === beforeMoved && /قديمة|out of date/.test(refusedMoved),
+        `${decisions.length - beforeMoved} sent, status ${refusedMoved}`);
+      check(`the same account after a restart is still a moved session (${lang})`,
+        Boolean(accountBefore) && accountBefore === accountAfter, `${accountBefore} -> ${accountAfter}`);
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
+      // A call that was already admitted cannot be taken back. If the session
+      // moves while it is out, the interface records an outcome it cannot claim
+      // and offers no further decision until the list is read again.
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      state.holdBan = true;
+      state.heldBan = null;
+      const beforeHeld = decisions.length;
+      await page.click('#ban-confirm');
+      const heldDeadline = Date.now() + 5000;
+      while (!state.heldBan && Date.now() < heldDeadline) await new Promise((r) => setTimeout(r, 20));
+      check(`the decision reached the core once before the session moved (${lang})`,
+        Boolean(state.heldBan) && decisions.length === beforeHeld + 1, `${decisions.length - beforeHeld} sent`);
+      await page.evaluate(() => bumpSessionGeneration());
+      state.holdBan = false;
+      state.heldBan();
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('طُبّق') || text.includes('may have been applied');
+      }, { timeout: 3000 }).catch(() => {});
+      const unknown = await page.evaluate(() => ({
+        text: document.querySelector('#ban-status').textContent,
+        // Language-independent: anything that is not the "may have been applied"
+        // sentence is the interface claiming an outcome it cannot stand behind.
+        claimed: !/may have been applied|طُبّق/.test(document.querySelector('#ban-status').textContent),
+        rows: Boolean(document.querySelector('#ban-rows button')),
+      }));
+      check(`an admitted decision whose session moved is not published as applied (${lang})`,
+        !unknown.claimed && !unknown.rows && decisions.length === beforeHeld + 1, JSON.stringify(unknown));
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
+      // A decision is settled once: a second confirm while the first is out is
+      // not a second call.
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      state.holdBan = true;
+      state.heldBan = null;
+      const beforeDouble = decisions.length;
+      await page.click('#ban-confirm');
+      const doubleDeadline = Date.now() + 5000;
+      while (!state.heldBan && Date.now() < doubleDeadline) await new Promise((r) => setTimeout(r, 20));
+      await page.click('#ban-confirm').catch(() => {});
+      await page.click('#ban-confirm').catch(() => {});
+      state.holdBan = false;
+      state.heldBan();
+      await page.waitForFunction(() => document.activeElement.id === 'ban-refresh');
+      check(`a decision is settled once (${lang})`,
+        decisions.length === beforeDouble + 1, `${decisions.length - beforeDouble} sent`);
+
+      // A list that lands after the session moved is refused before any of its
+      // rows are published: a late row must not be usable as a fresh review.
+      state.mode = 'ok';
+      state.holdBanList = true;
+      state.heldBanList = null;
+      await page.click('#ban-refresh');
+      const listDeadline = Date.now() + 5000;
+      while (!state.heldBanList && Date.now() < listDeadline) await new Promise((r) => setTimeout(r, 20));
+      check(`the ban list read is in flight before the session moves (${lang})`, Boolean(state.heldBanList));
+      await page.evaluate(() => bumpSessionGeneration());
+      state.holdBanList = false;
+      state.heldBanList();
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('القائمة قديمة') || text.includes('list is out of date');
+      }, { timeout: 3000 }).catch(() => {});
+      const lateList = await page.evaluate(() => ({
+        text: document.querySelector('#ban-status').textContent,
+        rows: Boolean(document.querySelector('#ban-rows button')),
+      }));
+      check(`a list that lands after the session moved publishes no rows (${lang})`,
+        !lateList.rows && /القائمة قديمة|list is out of date/.test(lateList.text), JSON.stringify(lateList));
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
+      // A rejection that belongs to a session that has moved is not this
+      // session's failure: it is an outcome nobody can claim.
+      state.mode = 'deny-ban';
+      await page.select('#ban-mode', 'recent');
+      await choose();
+      state.holdBan = true;
+      state.heldBan = null;
+      const beforeRejected = decisions.length;
+      await page.click('#ban-confirm');
+      const rejectDeadline = Date.now() + 5000;
+      while (!state.heldBan && Date.now() < rejectDeadline) await new Promise((r) => setTimeout(r, 20));
+      await page.evaluate(() => bumpSessionGeneration());
+      state.holdBan = false;
+      state.heldBan();
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#ban-status').textContent;
+        return text.includes('طُبّق') || text.includes('may have been applied');
+      }, { timeout: 3000 }).catch(() => {});
+      const rejected = await page.$eval('#ban-status', el => el.textContent);
+      check(`a held rejection from a moved session is not reported as this session's failure (${lang})`,
+        !/تعذّر تأكيد|Could not confirm/.test(rejected) && /طُبّق|may have been applied/.test(rejected) &&
+        decisions.length === beforeRejected + 1, rejected);
+      state.mode = 'ok';
+      await page.click('#ban-refresh');
+      await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
+
       state.mode = 'no-ban-rights';
       await page.click('#ban-refresh');
       await page.waitForFunction(() => !document.querySelector('#ban-status').children.length);
@@ -428,7 +583,11 @@ function serve() {
         await page.$eval('#members-status', s => s.textContent) === (lang === 'ar' ? 'لم يتم العثور على أحداث.' : 'No events found.') &&
         !(await page.$('.admin-event')));
       await page.select('#admin-log-filter', 'calls');
-      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'));
+      // The refusal settles into the unverified state: the sentence is on
+      // screen and Refresh is marked unavailable rather than left looking live.
+      await page.waitForFunction(
+        (words) => document.querySelector('#members-status').textContent.trim() === words.logRefused,
+        { timeout: 5000 }, words).catch(() => {});
       check(`admin log refusal is distinct from empty (${lang})`,
         (await page.$eval('#members-status', s => s.textContent)).includes(lang === 'ar' ? 'تعذّر تحميل سجل المشرفين' : 'Could not load the admin log'));
       await page.click('#admin-log-toggle');
@@ -591,6 +750,263 @@ function serve() {
         JSON.stringify(blocked));
       state.mode = 'ok';
       await page.click('#members-close');
+      await sleep(150);
+
+      // The controls that need a right come from the viewer's own answer, and
+      // an answer nobody has - in flight, failed, or closed - offers nothing.
+      // Six cases on one modal, in order, with the reads counted so a case can
+      // prove the request was admitted rather than assume it.
+      // The DOM is read in the page; the counters live here, in the fixture.
+      const controls = async () => {
+        const dom = await page.evaluate(() => ({
+          bans: { hidden: document.querySelector('#manage-bans').hidden, disabled: document.querySelector('#manage-bans').disabled },
+          log: { hidden: document.querySelector('#admin-log-controls').hidden },
+          banOpen: document.querySelector('#member-bans').open,
+          filter: document.querySelector('#admin-log-filter').value,
+          filterDisabled: document.querySelector('#admin-log-filter').disabled,
+          olderHidden: document.querySelector('#admin-log-older').hidden,
+          refreshDisabled: document.querySelector('#members-refresh').getAttribute('aria-disabled'),
+        }));
+        return { ...dom, reads: state.membersReads || 0, decisions: decisions.length,
+          bansReads: state.bansReads || 0, logReads: state.logReads || 0 };
+      };
+      const reopen = async (mode) => {
+        state.mode = mode;
+        await page.keyboard.press('Escape').catch(() => {});
+        await page.evaluate(() => {
+          for (const sel of ['#member-bans', '#members', '#admin-edit']) { const d = document.querySelector(sel); if (d && d.open) d.close(); }
+        });
+        await sleep(200);
+        await page.evaluate(() => openPeer('channel:3'));
+        await sleep(400);
+        await openMenu();
+        await page.click('#chat-header-menu [data-chat-header-action="members"]');
+        await sleep(500);
+      };
+
+      // 1. Positive control: a viewer who owns the chat gets both controls.
+      state.membersReads = 0;
+      await reopen('ok');
+      const granted = await controls();
+      check(`a verified viewer who owns the chat gets both controls (${lang})`,
+        granted.bans.hidden === false && granted.bans.disabled === false && granted.log.hidden === false && granted.reads >= 1,
+        JSON.stringify(granted));
+
+      // 2. Held refresh: the request is admitted and counted, and while it is
+      //    out nothing that needs a right is offered.
+      state.mode = 'slow';
+      state.held = null;
+      const readsBefore = (await controls()).reads;
+      await page.click('#members-refresh');
+      for (let i = 0; i < 25 && !state.held; i++) await sleep(100);
+      const held = await controls();
+      check(`a refresh in flight withdraws both controls, and the read was admitted (${lang})`,
+        Boolean(state.held) && held.reads === readsBefore + 1 && held.bans.hidden === true && held.log.hidden === true,
+        JSON.stringify({ heldRequest: Boolean(state.held), readsBefore, ...held }));
+
+      // 3. That same held refresh resolves to an error.
+      if (state.held) state.held(true);
+      await page.waitForFunction(() => document.querySelector('#members-status').textContent.trim().length > 0, { timeout: 5000 }).catch(() => {});
+      const failed = await controls();
+      // dispatchEvent, not click(): a click on a disabled control is discarded by
+      // the browser before any listener runs, so it would prove the attribute and
+      // not the guard. A dispatched event reaches the handler whatever the
+      // disabled state says, which is the thing being tested.
+      await page.evaluate(() => {
+        for (const sel of ['#manage-bans', '#admin-log-toggle']) {
+          document.querySelector(sel).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        }
+      });
+      await sleep(300);
+      const failedAfter = await controls();
+      check(`a refresh that fails leaves nothing that needs a right, and neither handler runs (${lang})`,
+        failed.bans.hidden === true && failed.log.hidden === true && failedAfter.banOpen === false &&
+        failedAfter.bansReads === failed.bansReads && failedAfter.logReads === failed.logReads,
+        JSON.stringify({ ...failed, after: { banOpen: failedAfter.banOpen, bansReads: failedAfter.bansReads, logReads: failedAfter.logReads } }));
+
+      // 4. An empty page with a verified viewer keeps them: the page is empty,
+      //    the person is not unknown.
+      await reopen('empty-verified');
+      const emptyVerified = await controls();
+      check(`an empty roster with a verified viewer keeps both controls (${lang})`,
+        emptyVerified.bans.hidden === false && emptyVerified.log.hidden === false,
+        JSON.stringify(emptyVerified));
+
+      // 5. The same empty page with no viewer answer offers nothing.
+      await reopen('empty-unknown');
+      const emptyUnknown = await controls();
+      check(`an empty roster with no viewer answer offers nothing (${lang})`,
+        emptyUnknown.bans.hidden === true && emptyUnknown.log.hidden === true, JSON.stringify(emptyUnknown));
+
+      // 6. Two different rights are two different answers.
+      await reopen('ban-only');
+      const banOnly = await controls();
+      await page.evaluate(() => document.querySelector('#admin-log-toggle').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      await sleep(300);
+      const banOnlyAfter = await controls();
+      check(`a viewer who may ban but not administer sees bans and not the log, and the log handler refuses (${lang})`,
+        banOnly.bans.hidden === false && banOnly.log.hidden === true && banOnlyAfter.logReads === banOnly.logReads,
+        JSON.stringify({ ...banOnly, logReadsAfter: banOnlyAfter.logReads }));
+      await reopen('log-only');
+      const logOnly = await controls();
+      await page.evaluate(() => document.querySelector('#manage-bans').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      await sleep(300);
+      const logOnlyAfter = await controls();
+      check(`a viewer who administers but may not ban sees the log and not bans, and the ban handler refuses (${lang})`,
+        logOnly.bans.hidden === true && logOnly.log.hidden === false && logOnlyAfter.banOpen === false &&
+        logOnlyAfter.bansReads === logOnly.bansReads,
+        JSON.stringify({ ...logOnly, banOpenAfter: logOnlyAfter.banOpen, bansReadsAfter: logOnlyAfter.bansReads }));
+
+      // 6b. Positive, with a real trusted click: entering the log reads it.
+      await reopen('ok');
+      const beforeLog = await controls();
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'), { timeout: 5000 }).catch(() => {});
+      await sleep(300);
+      const afterLog = await controls();
+      check(`a trusted click on the log toggle reads the log (${lang})`,
+        afterLog.logReads === beforeLog.logReads + 1, JSON.stringify({ before: beforeLog.logReads, after: afterLog.logReads }));
+      // The other counter needs a positive control too, or "no ban request"
+      // cannot be told apart from an endpoint that was never wired.
+      await page.evaluate(() => { for (const sel of ['#member-bans', '#admin-log-controls']) { const d = document.querySelector(sel); if (d && d.open) d.close(); } });
+      await reopen('ok');
+      const beforeBan = await controls();
+      await page.click('#manage-bans');
+      await page.waitForFunction(() => document.querySelector('#member-bans').open, { timeout: 5000 }).catch(() => {});
+      await sleep(400);
+      const afterBan = await controls();
+      check(`a trusted click on Manage bans reads the ban list (${lang})`,
+        afterBan.banOpen === true && afterBan.bansReads === beforeBan.bansReads + 1,
+        JSON.stringify({ before: beforeBan.bansReads, after: afterBan.bansReads, open: afterBan.banOpen }));
+      await page.evaluate(() => { const d = document.querySelector('#member-bans'); if (d.open) d.close(); });
+      await reopen('ok');
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => !document.querySelector('#members-refresh').hasAttribute('aria-disabled'), { timeout: 5000 }).catch(() => {});
+      await sleep(300);
+
+      // And the way back stays usable, which is the thing a withdrawn right
+      // must not take away.
+      await page.click('#admin-log-toggle');
+      await sleep(400);
+      const back = await controls();
+      check(`the way back to the roster stays usable (${lang})`,
+        back.log.hidden === false && (await page.$eval('#admin-log-toggle', el => el.disabled)) === false, JSON.stringify(back));
+
+      // 6c. The way back works in the states where the log is not usable:
+      //     a filter transition in flight, and a log read that failed.
+      await reopen('ok');
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .admin-event', { timeout: 5000 }).catch(() => {});
+      await page.select('#admin-log-filter', 'rights');
+      await page.waitForFunction(() => !!window.__releaseLog, { timeout: 5000 }).catch(() => {});
+      const heldLog = Boolean(await page.evaluate(() => !!window.__releaseLog));
+      await page.click('#admin-log-toggle');
+      await sleep(400);
+      const backHeld = await page.evaluate(() => ({
+        logHidden: document.querySelector('#admin-log-controls').hidden,
+        toggleDisabled: document.querySelector('#admin-log-toggle').disabled,
+        filterHidden: document.querySelector('#admin-log-filter').hidden,
+      }));
+      await page.evaluate(() => { if (window.__releaseLog) { window.__releaseLog(); window.__releaseLog = null; } });
+      check(`the way back works while a filter transition is in flight (${lang})`,
+        heldLog && backHeld.toggleDisabled === false && backHeld.filterHidden === true, JSON.stringify({ heldLog, ...backHeld }));
+
+      await page.click('#admin-log-toggle');
+      await sleep(300);
+      await page.select('#admin-log-filter', 'calls');
+      await page.waitForFunction(() => (document.querySelector('#members-status').textContent || '').trim().length > 0, { timeout: 5000 }).catch(() => {});
+      const failedLog = await page.evaluate(() => ({ status: document.querySelector('#members-status').textContent.trim(), toggleDisabled: document.querySelector('#admin-log-toggle').disabled }));
+      await page.click('#admin-log-toggle');
+      await sleep(400);
+      const backFailed = await page.evaluate(() => ({ logHidden: document.querySelector('#admin-log-controls').hidden, rows: document.querySelectorAll('#members-list .member-row').length }));
+      check(`the way back works after a log read that failed (${lang})`,
+        failedLog.toggleDisabled === false && backFailed.logHidden === false && backFailed.rows > 0,
+        JSON.stringify({ ...failedLog, ...backFailed }));
+
+      // 6d. A 403 is an unverified answer, not a verdict: the core's log route
+      //     returns it for a real denial and for transport and owner failures
+      //     alike, so the page withdraws the controls without claiming the
+      //     right is gone. After the 403 settles nothing can ask again - not
+      //     the filter, not the cursor, not a trusted Refresh - and the way
+      //     back still works, with a fresh roster read re-verifying the right
+      //     so the log can be entered and read again.
+      await reopen('ok');
+      await page.click('#admin-log-toggle');
+      await page.waitForSelector('#members-list .admin-event', { timeout: 5000 }).catch(() => {});
+      await page.select('#admin-log-filter', 'calls');
+      let refusedText = '';
+      let refusedShown = false;
+      for (let i = 0; i < 40; i++) {
+        refusedText = await page.evaluate(() => document.querySelector('#members-status').textContent.trim());
+        if (refusedText === words.logRefused) { refusedShown = true; break; }
+        await sleep(100);
+      }
+      const denied = await controls();
+      check(`an unverified log answer drops the refused filter and marks Refresh unavailable (${lang})`,
+        denied.filter === 'all' && denied.filterDisabled === true && denied.refreshDisabled === 'true',
+        JSON.stringify({ filter: denied.filter, filterDisabled: denied.filterDisabled, refreshDisabled: denied.refreshDisabled }));
+      await page.evaluate(() => {
+        document.querySelector('#admin-log-filter').dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('#admin-log-older').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+      await page.click('#members-refresh');
+      await sleep(500);
+      const deniedAfter = await controls();
+      check(`an unverified log answer withdraws the controls, so nothing asks again (${lang})`,
+        refusedShown && deniedAfter.logReads === denied.logReads,
+        JSON.stringify({ refusedShown, refusedText, before: denied.logReads, after: deniedAfter.logReads }));
+
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .member-row').length > 0, { timeout: 5000 }).catch(() => {});
+      const backFresh = await controls();
+      check(`the way back returns a fresh roster after an unverified answer (${lang})`,
+        backFresh.log.hidden === false, JSON.stringify(backFresh));
+
+      await page.click('#admin-log-toggle');
+      await page.waitForFunction(() => document.querySelectorAll('#members-list .admin-event').length > 0, { timeout: 5000 }).catch(() => {});
+      await sleep(300);
+      const grantedAgain = await controls();
+      const recovered = await page.evaluate(() => ({
+        events: document.querySelectorAll('#members-list .admin-event').length,
+        status: document.querySelector('#members-status').textContent.trim(),
+      }));
+      // A request that was merely admitted proves nothing about recovery: the
+      // filter that was refused would be asked again and refused again. So this
+      // asserts the page that came back - rows drawn, the ordinary status line
+      // rather than the refusal sentence, the unfiltered route selected, and
+      // the cursor and Refresh live again.
+      check(`a fresh roster read re-verifies the right and the log opens on the unfiltered route (${lang})`,
+        grantedAgain.logReads === backFresh.logReads + 1 && recovered.events > 0 &&
+        recovered.status === '' && grantedAgain.filter === 'all' &&
+        grantedAgain.olderHidden === false && grantedAgain.refreshDisabled === null,
+        JSON.stringify({ before: backFresh.logReads, after: grantedAgain.logReads, ...recovered,
+          filter: grantedAgain.filter, olderHidden: grantedAgain.olderHidden, refreshDisabled: grantedAgain.refreshDisabled }));
+
+      // 7. The account retires while the read is out: the answer belongs to an
+      //    account that is no longer signed in, so it hands out nothing. The
+      //    held read is the panel's own opening read, which is the path a
+      //    person takes when the account changes underneath them.
+      state.mode = 'slow';
+      state.held = null;
+      await page.evaluate(() => {
+        for (const sel of ['#member-bans', '#members', '#admin-edit']) { const d = document.querySelector(sel); if (d && d.open) d.close(); }
+      });
+      await sleep(200);
+      await page.evaluate(() => openPeer('channel:3'));
+      await sleep(400);
+      await openMenu();
+      await page.click('#chat-header-menu [data-chat-header-action="members"]');
+      for (let i = 0; i < 30 && !state.held; i++) await sleep(100);
+      const retiredHeld = Boolean(state.held);
+      await page.evaluate(() => { accountView.changing = true; });
+      if (state.held) state.held();
+      await sleep(400);
+      const retired = await controls();
+      await page.evaluate(() => { accountView.changing = false; });
+      check(`an answer that lands after the account retired offers nothing (${lang})`,
+        retiredHeld && retired.bans.hidden === true && retired.log.hidden === true, JSON.stringify({ retiredHeld, ...retired }));
+      state.mode = 'ok';
+      await page.evaluate(() => { for (const sel of ['#member-bans', '#members']) { const d = document.querySelector(sel); if (d && d.open) d.close(); } });
       await sleep(150);
 
       check(`no page errors (${lang})`, errors.length === 0, errors.join(' | '));

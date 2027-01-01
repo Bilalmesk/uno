@@ -1156,6 +1156,9 @@ Object.assign(AR, {
   'Could not confirm the change. Refresh before trying again.': 'تعذّر تأكيد التغيير. حدّث القائمة قبل المحاولة مجددًا.',
   'Ban applied.': 'تم الحظر.',
   'Ban lifted.': 'تم رفع الحظر.',
+  'This review is out of date. Reload the member list before deciding again.': 'هذه المراجعة قديمة. أعد تحميل قائمة الأعضاء قبل أن تقرّر مرة أخرى.',
+  'This list is out of date. Reload it before deciding.': 'هذه القائمة قديمة. أعد تحميلها قبل أن تقرّر.',
+  'The change may have been applied. Reload the member list to see the current state.': 'قد يكون التغيير قد طُبّق. أعد تحميل قائمة الأعضاء لترى الحالة الحالية.',
   'Choose a ban duration.': 'اختر مدة الحظر.',
   'Telegram accepted the unban.': 'قبل تيليجرام رفع الحظر.',
   'Telegram accepted the ban. Requested end: {when}.': 'قبل تيليجرام الحظر. النهاية المطلوبة: {when}.',
@@ -7058,14 +7061,17 @@ function bindMemberBans() {
   box.addEventListener('close', () => { if (!box.open) closeMemberBans(); });
   $('#ban-close').addEventListener('click', closeMemberBans);
   $('#manage-bans').addEventListener('click', () => {
-    if (!membersCurrent(membersView) || !membersView.target.peer.startsWith('channel:') || box.open) return;
+    if (!membersCurrent(membersView) || !membersView.canBan || box.open) return;
     $('#ban-mode').value = 'banned';
     $('#ban-peer').textContent = membersView.target.title;
     box.showModal();
     void loadBanMembers();
   });
-  $('#ban-refresh').addEventListener('click', () => void loadBanMembers());
-  $('#ban-mode').addEventListener('change', () => void loadBanMembers());
+  // The ban dialog outlives a withdrawn right if it was open when the answer
+  // changed, so its own entry points ask the parent view as well.
+  const banAllowed = () => Boolean(membersView && membersView.canBan && currentBanView(banView));
+  $('#ban-refresh').addEventListener('click', () => { if (banAllowed()) void loadBanMembers(); });
+  $('#ban-mode').addEventListener('change', () => { if (banAllowed()) void loadBanMembers(); });
   $('#ban-search').addEventListener('input', () => filterBanRows(banView));
   $('#ban-cancel').addEventListener('click', () => {
     if (!currentBanView(banView) || banView.sending) return;
@@ -7116,7 +7122,18 @@ async function loadBanMembers() {
   if (!membersCurrent(membersView) || !$('#member-bans').open || banView?.sending) return;
   banView?.request.abort();
   const mode = $('#ban-mode').value;
-  const view = banView = { parent: membersView, mode, request: new AbortController() };
+  // The session this list is being read under, captured before the fetch. Rows
+  // are stamped from this, not from the moment a row happens to be clicked: a
+  // late list from a session that is gone must not be able to hand out rows that
+  // are freshly stamped with the new session's generation.
+  const view = banView = { parent: membersView, mode, request: new AbortController(), stale: false, outcome: '',
+    owner: { account: signedInAccount(), generation: sessionGeneration,
+      peer: membersView.target.peer,
+      // The right this list is being read under, from the parent's own answer:
+      // `canBan` is set by the roster read and cleared when a later read
+      // withdraws it, so it is a snapshot of authority and not of the chat.
+      rights: membersView.canBan && membersView.viewerKnown ? 'ban' : '',
+      rightsGeneration: membersView.rightsGeneration ?? memberRightsGeneration } };
   const { peer, account } = view.parent.target;
   const list = $('#ban-rows');
   const status = $('#ban-status');
@@ -7146,8 +7163,13 @@ async function loadBanMembers() {
       button.textContent = unban ? t('Unban member') : t('Ban member');
       button.setAttribute('aria-label', button.textContent + ' · ' + name.textContent);
       button.addEventListener('click', () => {
-        if (!currentBanView(view) || view.choice || view.sending) return;
-        view.choice = { row, button };
+        if (!currentBanView(view) || view.choice || view.sending || view.stale) return;
+        view.choice = { row, button, reviewed: {
+          ...view.owner,
+          user: row.key,
+          action: unban ? 'unban' : 'ban',
+          revision: row.revision,
+        } };
         list.hidden = true;
         status.textContent = '';
         $('#ban-tools').hidden = true;
@@ -7171,6 +7193,16 @@ async function loadBanMembers() {
       item.append(button);
       return item;
     });
+    // A list read under a session that is gone, or under a right that has since
+    // been withdrawn, is not this session's answer, and its rows must not be
+    // published as if it were.
+    if (view.owner.generation !== sessionGeneration || view.owner.account !== signedInAccount() ||
+        view.owner.rightsGeneration !== (view.parent.rightsGeneration ?? memberRightsGeneration) ||
+        !view.parent.canBan || !view.parent.viewerKnown) {
+      view.stale = true;
+      status.textContent = t('This list is out of date. Reload it before deciding.');
+      return;
+    }
     list.replaceChildren(...rows);
     view.loaded = true;
     $('#ban-search').disabled = false;
@@ -7180,11 +7212,46 @@ async function loadBanMembers() {
   }
 }
 
+// A reviewed decision belongs to the session that reviewed it: the account, the
+// generation, the peer, the exact member and the permission that was proved when
+// the list was read. Anything else is a different decision and has to be taken
+// again, rather than being sent under a session that never reviewed it.
+function banReviewCurrent(view, reviewed) {
+  if (!reviewed || !view || !currentBanView(view) || !membersCurrent(view.parent)) return false;
+  return reviewed.account === signedInAccount()
+    && reviewed.generation === sessionGeneration
+    && reviewed.peer === view.parent.target.peer
+    && reviewed.rights === 'ban'
+    // The rights have not changed since the review, in either direction: a
+    // withdrawal followed by a regrant reads as true again, and only the
+    // generation can tell that the review is not the one that was taken.
+    && reviewed.rightsGeneration === (view.parent.rightsGeneration ?? memberRightsGeneration)
+    // The right has to still be there now, not only when the review was taken:
+    // a refresh that withdraws it retires the review rather than letting an
+    // already-open choice go out on authority nobody currently has.
+    && view.parent.canBan === true && view.parent.viewerKnown === true;
+}
+
 async function submitMemberBan(view) {
-  if (!currentBanView(view) || !view.choice || view.sending) return;
+  if (!currentBanView(view) || !view.choice || view.sending || view.stale) return;
+  const reviewed = view.choice.reviewed;
   const { row } = view.choice;
+  if (!banReviewCurrent(view, reviewed)) {
+    view.choice = null;
+    clearBanChoice();
+    view.stale = true;
+    $('#ban-status').textContent = t('This review is out of date. Reload the member list before deciding again.');
+    return;
+  }
   const { account, peer } = view.parent.target;
   const action = view.mode === 'banned' ? 'unban' : 'ban';
+  if (reviewed.user !== row.key || reviewed.action !== action || reviewed.revision !== row.revision) {
+    view.choice = null;
+    clearBanChoice();
+    view.stale = true;
+    $('#ban-status').textContent = t('This review is out of date. Reload the member list before deciding again.');
+    return;
+  }
   const status = $('#ban-status');
   // Number('') is 0 and the core reads 0 as a ban with no end, so a missing
   // duration used to arrive as the most destructive reading of an empty value.
@@ -7210,8 +7277,19 @@ async function submitMemberBan(view) {
       body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
     }), 20500);
     if (!currentBanView(view)) return;
+    // The call was admitted, so it may have applied whatever happened next. If
+    // the session it was reviewed under is gone, the interface does not publish
+    // the outcome as its own and does not offer another decision until the list
+    // is read again.
+    if (!banReviewCurrent(view, reviewed)) {
+      view.outcome = 'unknown';
+      view.stale = true;
+      status.textContent = t('The change may have been applied. Reload the member list to see the current state.');
+      return;
+    }
     if (data?.peer !== peer || data.user !== row.key || data.action !== action ||
         !Number.isInteger(data.until) || data.until < 0) throw new Error();
+    view.outcome = 'applied';
     // Telegram answers an edit with an update, not with the resulting
     // participant, so the line says what was accepted and carries the end that
     // was accepted with it.
@@ -7220,14 +7298,26 @@ async function submitMemberBan(view) {
         ? t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => banExpiry(data.until))
         : t('Telegram accepted a permanent ban.');
   } catch {
-    if (currentBanView(view)) status.textContent = t('Could not confirm the change. Refresh before trying again.');
+    // A rejection that belongs to a session that has moved is not this session's
+    // failure, and saying "could not confirm" would invite a retry under an
+    // account that never reviewed it.
+    if (currentBanView(view) && banReviewCurrent(view, reviewed)) {
+      status.textContent = t('Could not confirm the change. Refresh before trying again.');
+    } else if (currentBanView(view)) {
+      view.outcome = 'unknown';
+      view.stale = true;
+      status.textContent = t('The change may have been applied. Reload the member list to see the current state.');
+    }
   } finally {
     if (currentBanView(view)) {
+      // The dialog's own state is always cleaned up, so the person is never left
+      // with a dead box; the parent is only re-read by the session that reviewed
+      // the decision.
       view.sending = false;
       clearBanChoice();
       $('#ban-search').disabled = true;
       $('#ban-refresh').focus();
-      void refreshMembers(view.parent);
+      if (banReviewCurrent(view, reviewed)) void refreshMembers(view.parent);
     }
   }
 }
@@ -7241,14 +7331,17 @@ function bindMembers() {
   $('#members-refresh').addEventListener('click', event => {
     if (event.isTrusted) void refreshMembers(membersView);
   });
+  // Entering the log needs the right; leaving it never does.
   $('#admin-log-toggle').addEventListener('click', () => {
-    if (membersCurrent(membersView)) switchAdminLog(!membersView.log);
+    if (!membersCurrent(membersView)) return;
+    if (membersView.log) switchAdminLog(false);
+    else if (membersView.canReadLog) switchAdminLog(true);
   });
   $('#admin-log-filter').addEventListener('change', () => {
-    if (membersCurrent(membersView) && membersView.log) switchAdminLog(true);
+    if (membersCurrent(membersView) && membersView.log && membersView.canReadLog) switchAdminLog(true);
   });
   $('#admin-log-older').addEventListener('click', () => {
-    if (membersCurrent(membersView) && membersView.log && membersView.before) {
+    if (membersCurrent(membersView) && membersView.log && membersView.canReadLog && membersView.before) {
       void refreshMembers(membersView, membersView.before);
     }
   });
@@ -7301,6 +7394,7 @@ function closeMembers() {
   const view = membersView;
   membersView = null;
   if (view?.request) view.request.abort();
+  paintMemberControls(null);
   $('#members-list').replaceChildren();
   $('#members-list').hidden = true;
   $('#members-status').textContent = '';
@@ -7510,12 +7604,15 @@ function appendAdminDetails(row, member) {
 }
 
 function switchAdminLog(log) {
-  const { target, request } = membersView;
+  const { target, request, canBan, canReadLog, viewerKnown } = membersView;
   if (!target.peer.startsWith('channel:')) return;
   request?.abort();
   // A request that already resolved can outlive abort. Give each filter
   // its own view identity so the old page can never overwrite the new one.
-  membersView = { target, request: null, log };
+  // The rights belong to the viewer, not to the read, so they carry across the
+  // switch: a log read does not ask about them again, and dropping them here
+  // would make the cursor and the filter refuse a reader who may use them.
+  membersView = { target, request: null, log, canBan, canReadLog, viewerKnown };
   $('#admin-log-toggle').setAttribute('aria-pressed', String(log));
   $('#admin-log-filter').hidden = !log;
   void refreshMembers(membersView);
@@ -7589,8 +7686,91 @@ async function loadAdminEvents(view, request, before, list, status) {
   if (before && rows.length) list.focus();
 }
 
+// The controls that need a right are drawn from the viewer's own answer - what
+// this account may do here, read from its participant row - and never from
+// whether the roster page happened to name it. Two different rights: a ban
+// needs ban_users, the admin log has its own owner-or-administrator rule.
+//
+// An unknown viewer is not a permissive one. A read that has not answered, a
+// read that failed, and a panel that has closed all withdraw these, because the
+// previous answer's rights are not this answer's - and an empty page is not the
+// same thing as an unverified viewer: a valid empty roster can still come with
+// a viewer who may ban.
+// The rights this panel holds change over time, and a change in either direction
+// - a withdrawal and a later regrant - makes an earlier review stale. A Boolean
+// comparison cannot see that, because it reads the same before and after; a
+// counter that only ever moves can.
+let memberRightsGeneration = 0;
+
+function paintMemberControls(viewer) {
+  const known = Boolean(viewer) && typeof viewer === 'object';
+  const rights = Array.isArray(viewer?.rights) ? viewer.rights : [];
+  const owner = known && viewer.owner === true;
+  const admin = known && viewer.admin === true;
+  const channel = Boolean(membersView && membersView.target.peer.startsWith('channel:'));
+  if (membersView) {
+    // Two rights, not one: a viewer may be allowed to ban and not to read the
+    // log, or the other way round, and every entry point asks its own.
+    const before = `${membersView.viewerKnown}:${membersView.canBan}:${membersView.canReadLog}`;
+    membersView.viewerKnown = known;
+    membersView.canBan = channel && (owner || rights.includes('ban_users'));
+    membersView.canReadLog = channel && (owner || admin);
+    if (before !== `${membersView.viewerKnown}:${membersView.canBan}:${membersView.canReadLog}`) {
+      memberRightsGeneration += 1;
+      membersView.rightsGeneration = memberRightsGeneration;
+    }
+    // A refresh that withdraws the right retires any review already open on it.
+    // The account and the generation have not moved, so only this can stop a
+    // decision taken under authority that is no longer there.
+    if (banView && !membersView.canBan) {
+      banView.stale = true;
+      banView.choice = null;
+      clearBanChoice();
+    }
+  }
+  paintControlsFromView();
+}
+
+// paintControlsFromView draws the controls from the rights the view holds. It
+// is separate from the derivation because a right can also be withdrawn by an
+// answer rather than by a new viewer: an unverified answer to a log read is
+// exactly that, and it has to reach the controls without inventing a viewer.
+function paintControlsFromView() {
+  const canBan = Boolean(membersView?.canBan);
+  const canReadLog = Boolean(membersView?.canReadLog);
+  const inLog = Boolean(membersView?.log);
+  const bans = $('#manage-bans');
+  if (bans) {
+    bans.hidden = !canBan;
+    bans.disabled = !canBan;
+  }
+  const controls = $('#admin-log-controls');
+  if (controls) controls.hidden = !canReadLog && !inLog;
+  // The toggle is the way in AND the way back. Withdrawing the right must not
+  // strand a reader inside the log, so it stays usable to leave while entering
+  // is gated on the right itself.
+  const toggle = $('#admin-log-toggle');
+  if (toggle) toggle.disabled = !canReadLog && !inLog;
+  for (const id of ['#admin-log-filter', '#admin-log-older']) {
+    const el = $(id);
+    if (el) el.disabled = !canReadLog;
+  }
+  // Refresh asks through refreshMembers, which refuses while the log answer is
+  // unverified. A control that looks live and quietly does nothing is a worse
+  // answer than one that says it cannot: with the log open and no right, it is
+  // marked unavailable, and the way back stays the toggle, which never needed
+  // the right.
+  const refresh = $('#members-refresh');
+  if (refresh && inLog && !canReadLog) refresh.setAttribute('aria-disabled', 'true');
+}
+
 async function refreshMembers(view, before = '') {
   if (!membersCurrent(view) || view.request) return;
+  // Refresh, filter and cursor all land here, so the right is asked once, here,
+  // rather than at each caller: a reader whose log answer came back unverified
+  // cannot ask again by pressing refresh, and one whose right is confirmed asks
+  // here and nowhere else.
+  if (view.log && !view.canReadLog) return;
   const status = $('#members-status');
   const list = $('#members-list');
   const count = $('#members-count');
@@ -7602,6 +7782,9 @@ async function refreshMembers(view, before = '') {
   $('#admin-log-older').hidden = true;
   list.setAttribute('aria-labelledby', view.log ? 'admin-log-toggle' : 'members-title');
   setWaiting(status, view.log ? t('Loading admin log…') : t('Loading members…'));
+  // Withdraw before asking: while this read is out, the last answer's rights
+  // are stale, and a control that is still drawn is a claim nobody has made.
+  if (!view.log) paintMemberControls(null);
   const request = view.request = new AbortController();
   try {
     if (view.log) {
@@ -7619,10 +7802,6 @@ async function refreshMembers(view, before = '') {
           (member.editable !== undefined && typeof member.editable !== 'boolean') ||
           (member.edit_blocked !== undefined && !['rights', 'managed', 'ineligible'].includes(member.edit_blocked))) throw new Error();
     }
-    if (!data.members.length) {
-      status.textContent = t('Nobody is listed here.');
-      return;
-    }
     // What this account may do here comes from its own participant row, not
     // from whether it happens to be on this page of the roster: the owner of a
     // large channel can be outside the first 200 recent members, and a page
@@ -7630,11 +7809,13 @@ async function refreshMembers(view, before = '') {
     const viewer = data.viewer && typeof data.viewer === 'object' ? data.viewer : null;
     if (viewer && ((viewer.rights !== undefined && !Array.isArray(viewer.rights)) ||
         (viewer.ceiling !== undefined && !Array.isArray(viewer.ceiling)))) throw new Error();
-    const viewerRights = Array.isArray(viewer?.rights) ? viewer.rights : [];
-    // An entry whose only possible outcome is a refusal is worse than an entry
-    // that is not there, so neither is drawn without the right to use it.
-    $('#manage-bans').hidden = !(viewer && (viewer.owner === true || viewerRights.includes('ban_users')));
-    $('#admin-log-controls').hidden = !(viewer && (viewer.owner === true || viewer.admin === true));
+    // Painted before the empty return: a page with no rows in it still carries
+    // the viewer's answer, and that answer is the one that decides the controls.
+    paintMemberControls(viewer);
+    if (!data.members.length) {
+      status.textContent = t('Nobody is listed here.');
+      return;
+    }
     const rows = data.members.map((member) => {
       const row = document.createElement('li');
       row.className = 'member-row';
@@ -7694,11 +7875,44 @@ async function refreshMembers(view, before = '') {
       : t('{total} members').replace('{total}', String(data.total));
   } catch (err) {
     if (!membersCurrent(view)) return;
+    if (view.log) {
+      // A 403 here is an unverified answer, not a verdict on the right. The
+      // core's log route returns 403 for a real denial and equally for an
+      // upstream RPC, network or timeout failure, a cancelled context, a stale
+      // owner or a malformed result: internal/tg/admin_log.go:41-43,68-70
+      // collapses those into ErrAdminLog, and internal/server/admin_log.go:35-44
+      // maps them to 403. So the answer cannot tell us which one happened, and
+      // the page takes the reading that grants less rather than more - the
+      // controls are withdrawn and the cursor dropped, because a page nobody
+      // can re-verify is not worth keeping. Nothing claims the right is gone:
+      // the status line asks the reader to check their access, and the way to
+      // settle an unverified answer is Back, a fresh roster read, and asking
+      // again, which is what the recovery test drives.
+      if (err && err.status === 403) {
+        view.canReadLog = false;
+        view.before = '';
+        $('#admin-log-older').hidden = true;
+        // The filter that was refused is dropped with the cursor. Leaving it
+        // selected is what would make re-entry ask the same refused question:
+        // the reader would come back through a fresh roster only to be refused
+        // again, with the filter disabled and no way to pick another. The
+        // unfiltered log is the route that is always available to ask for.
+        $('#admin-log-filter').value = 'all';
+        paintControlsFromView();
+      }
+    } else {
+      // A failed read proves nothing about a right: whatever the last answer
+      // allowed is withdrawn rather than left standing over a list nobody has.
+      paintMemberControls(null);
+    }
     status.textContent = view.log ? t('Could not load the admin log. Check your admin access.') : t('Could not load the member list.');
   } finally {
     if (membersCurrent(view)) {
       view.request = null;
-      button.removeAttribute('aria-disabled');
+      // The button was disabled for the length of the read. It comes back
+      // unless the read left the log open with no right, where pressing it
+      // would only be refused again.
+      if (!(view.log && !view.canReadLog)) button.removeAttribute('aria-disabled');
     }
   }
 }
@@ -19889,6 +20103,16 @@ function signedInAccount() {
   return state.status?.state === 'ready' && id ? String(id) : '';
 }
 
+// The session a decision is taken under: the account, and a generation that
+// moves whenever the account is switched or the core is replaced. A review is
+// only about the session that made it, and this is how the interface can tell
+// the same peer and the same member id in one session from another.
+let sessionGeneration = 0;
+function bumpSessionGeneration() {
+  sessionGeneration += 1;
+  return sessionGeneration;
+}
+
 function savedMessagesKey() {
   const id = signedInAccount();
   return /^[1-9]\d*$/.test(id) ? 'user:' + id : '';
@@ -21657,6 +21881,8 @@ function handleEvent(name, payload) {
       break;
     }
     case 'core_exit': {
+      // The core is gone, so nothing reviewed under it can settle here.
+      bumpSessionGeneration();
       endOutgoingCall();
       cancelUnknownChatRefresh();
       ++linkNavigation;
@@ -28407,6 +28633,8 @@ async function chooseAccount(id) {
   if (!accountView.snapshot || accountView.changing || id === accountView.snapshot.active) return;
   const status = $('#account-switch-status');
   status.textContent = t(id ? 'Switching account…' : 'Preparing a new account…');
+  // A review taken under the old account is not this account's decision.
+  bumpSessionGeneration();
   setAccountSwitchBusy(true);
   saveDraft(); // The exact old profile still owns this document and draft.
   for (const media of $$('#chat audio, #chat video')) media.pause();

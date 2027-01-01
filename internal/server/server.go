@@ -123,6 +123,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/auth/phone", s.handlePhone)
+	s.mux.HandleFunc("POST /api/auth/qr", s.handleQRLogin)
 	s.mux.HandleFunc("POST /api/auth/code", s.handleCode)
 	s.mux.HandleFunc("POST /api/auth/password", s.handlePassword)
 	s.mux.HandleFunc("POST /api/auth/resend", s.handleResend)
@@ -140,6 +141,11 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/channel/join", s.handleChannelJoin)
 	s.mux.HandleFunc("GET /api/join-requests", s.handleJoinRequests)
 	s.mux.HandleFunc("POST /api/join-requests/decide", s.handleJoinRequestDecision)
+	s.mux.HandleFunc("POST /api/invites/create", s.handleCreateInvite)
+	s.mux.HandleFunc("GET /api/member-bans", s.handleBanMembers)
+	s.mux.HandleFunc("POST /api/member-bans", s.handleBanDecision)
+	s.mux.HandleFunc("GET /api/admin-rights", s.handleReviewAdmin)
+	s.mux.HandleFunc("POST /api/admin-rights", s.handleEditAdmin)
 	s.mux.HandleFunc("POST /api/folder/add", s.handleFolderAdd)
 	s.mux.HandleFunc("GET /api/messages", s.handleMessages)
 	s.mux.HandleFunc("POST /api/history/reload", s.handleHistoryReload)
@@ -151,6 +157,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/schedule-text", s.handleScheduleText)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
+	s.mux.HandleFunc("GET /api/admin-log", s.handleAdminLog)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("POST /api/peer-profile/block", s.handlePeerBlock)
 	s.mux.HandleFunc("POST /api/peer-profile/report", s.handlePeerReport)
@@ -373,6 +380,17 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.mgr.Status())
+}
+
+func (s *Server) handleQRLogin(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	image, err := s.mgr.QRLogin(ctx)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"image": image, "status": s.mgr.Status()})
 }
 
 func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
@@ -792,7 +810,10 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var msgs []store.Message
 	var err error
 	var unreadAnchor int
+	// Both page directions must distinguish a fresh response from a fallback.
 	var unreadCached bool
+	refreshFailed := false
+	refreshReason := ""
 	rawAround := r.URL.Query().Get("around")
 	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
 	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
@@ -918,9 +939,18 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 			defer cancel()
 			if fetched, ferr := history.HistoryAfter(ctx, peer, id, limit); ferr == nil {
 				msgs = fetched
-			} else if len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
-				fail(w, http.StatusBadGateway, ferr)
+			} else if r.Context().Err() != nil {
 				return
+			} else {
+				// A deletion can race the live request. Never return the
+				// pre-request snapshot or vouch for its continuity.
+				msgs, err = s.st.MessagesAfter(peer, id, limit)
+				refreshFailed = true
+				refreshReason = tg.HistoryFailureCategory(ctx, ferr)
+				if err == nil && len(msgs) == 0 && !errors.Is(ferr, tg.ErrHistoryRefillStale) {
+					fail(w, http.StatusBadGateway, ferr)
+					return
+				}
 			}
 		}
 	} else if topic <= 0 {
@@ -930,11 +960,6 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	refreshFailed := false
-	// refreshReason says why the live page was not the one served. The window
-	// shows a rate limit or a slow answer as a wait, and says nothing at all
-	// about a view the reader already left, so neither reads as a failure.
-	refreshReason := ""
 	var nextBefore *int
 	rawAfterPresent := r.URL.Query().Get("after") != ""
 	if topic > 0 && rawAround == "" && !rawAfterPresent && (history == nil || history.Status().State != tg.StateReady) {

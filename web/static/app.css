@@ -631,6 +631,10 @@ a { color: var(--accent); }
 @keyframes pulse { 0%, 100% { opacity: .45; transform: scale(.94); } 50% { opacity: 1; transform: scale(1); } }
 
 /* login */
+.login:has(#login-qr:not([hidden])) { overflow-y: auto; align-items: safe center; }
+#qr-display { display: grid; place-items: center; inline-size: min(100%, 232px); margin: 0 auto; aspect-ratio: 1; }
+#qr-image { width: 100%; image-rendering: pixelated; }
+#qr-wait { color: var(--text-2); font-size: 14px; }
 .login { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; background: radial-gradient(1200px 600px at 50% -10%, rgba(91, 140, 255, .18), transparent 60%), var(--bg); }
 .login-glow { position: absolute; inset: 0; background: radial-gradient(600px 300px at 85% 110%, rgba(139, 91, 255, .16), transparent 70%); pointer-events: none; }
 .login-card { position: relative; width: min(440px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 32px; box-shadow: var(--shadow); animation: rise .35s ease both; }
@@ -1311,7 +1315,14 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
    app rings its conversation because the pointer landed in it. Any key or a
    lost focus clears the mark, so tabbing in always draws the ring. */
 #messages[data-pointer-focus]:focus-visible { outline: none; }
-.load-more { text-align: center; font-size: 12px; color: var(--muted); padding: 8px 0 14px; }
+/* The transient loader must not alter scrollHeight, trigger another page
+   request or move the target under an open message menu. */
+.messages { position: relative; }
+.load-more {
+  position: absolute; inset-block-start: 4px; align-self: center; z-index: 1;
+  pointer-events: none; padding: 4px 10px; border-radius: 12px;
+  font-size: 12px; color: var(--muted); background: var(--panel);
+}
 
 .msg { display: flex; gap: 9px; max-width: min(560px, 72%); padding: 0; }
 /* Two messages from the same person within five minutes read as one block:
@@ -2761,6 +2772,10 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 
 .bubble { white-space: normal; }
 .bubble .body { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.bubble .body.stacked-marks {
+  display: inline-block; max-inline-size: 100%; vertical-align: bottom;
+  overflow: clip; overflow-clip-margin: 2px;
+}
 .bubble .forward-origin {
   margin-block-end: 6px;
   padding-inline-start: 8px;
@@ -3509,9 +3524,21 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
   pointer-events: none;
 }
 .inline-preview.has-blur .inline-preview-glyph { visibility: hidden; }
-/* The picture itself replaces it: a blurred copy over the real photo would be
-   a worse picture than no placeholder at all. */
-.inline-preview[data-state="ready"] .inline-preview-blur { display: none; }
+.inline-preview.shaped.has-blur:not([data-state="ready"]) .inline-preview-fallback {
+  background: transparent;
+}
+.inline-preview.shaped.has-blur, .inline-sticker.shaped { overflow: clip; }
+.inline-sticker.shaped .inline-image-open { inline-size: 100%; block-size: 100%; }
+.inline-outline {
+  position: absolute; inset: 0; inline-size: 100%; block-size: 100%;
+  fill: currentColor; opacity: .22; pointer-events: none;
+}
+:is(.inline-preview, .page-media)[data-state="ready"] > :is(.inline-preview-blur, .inline-outline) {
+  opacity: 0; visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inline-preview-blur, .inline-outline { transition: opacity 160ms ease-out, visibility 160ms; }
+}
 .inline-preview-glyph { display: grid; place-items: center; color: var(--muted); }
 .inline-preview-glyph svg { inline-size: 26px; block-size: 26px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 /* The state is said in words for a reader who cannot see the shape, and never
@@ -3689,6 +3716,9 @@ html[dir="rtl"] .bubble .shot-time { inset-inline: 8px auto; }
 html[dir="rtl"] .bubble.video-message .meta { float: none; margin-inline: 10px auto; }
 .video-surface { border-radius: inherit; --video-frame: 16 / 9; position: relative; }
 .video-surface.is-portrait { --video-frame: 4 / 5; }
+.bubble.video-message.round-message { inline-size: min(240px, 50vh); }
+.bubble.round-message .play.video .poster, .round-message video.player { border-radius: 50%; }
+.bubble.round-message .play.video .poster-dur { inset-inline: auto; inset-block-start: 12%; justify-self: center; }
 .bubble .play.video { display: block; padding: 0; inline-size: 100%; min-inline-size: 0; border-radius: inherit; }
 .bubble .play.video:focus-visible { outline: 2px solid var(--control-focus, var(--accent)); outline-offset: 2px; }
 .bubble .play.video .poster {
@@ -3976,6 +4006,19 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 /* has-cost: asks #messages, which holds every loaded row, for its direct
    children. Cheap because it looks no deeper than that, but it is still a
    container anchor: set a class where the empty state is rendered instead. */
+/* Keep the delayed history state recognizable even with motion disabled. */
+#messages .history-loading {
+  margin-block-start: auto; display: grid; gap: 12px; padding: 12px 0; inline-size: 100%;
+}
+.history-loading .waiting-shape {
+  display: block; block-size: 48px; inline-size: min(60%, 340px); border-radius: 16px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.history-loading .waiting-shape:nth-child(2) {
+  justify-self: end; inline-size: min(44%, 240px); block-size: 36px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.history-loading .waiting-shape:last-child { inline-size: min(50%, 270px); }
 #messages.hit-empty-state { display: flex; flex-direction: column; justify-content: center; }
 .hit-empty-empty, .hit-empty-failed { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .hit-empty .btn-ghost { align-self: center; }
@@ -4134,6 +4177,22 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    roster differs from a queue: a row is a person, so the name leads, the
    handle follows it, and the badges sit at the inline end where the eye
    finishes rather than where it starts. */
+#member-bans { color: var(--text); inline-size: min(440px, 94vw); max-block-size: 85vh; padding: 18px; overscroll-behavior: contain; overflow-wrap: anywhere; }
+#member-bans[open] { display: flex; flex-direction: column; gap: 12px; }
+#member-bans header, #member-bans footer, #member-bans li:not([hidden]), #ban-tools:not([hidden]) { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+#member-bans header div, #members header div { min-inline-size: 0; }
+#member-bans h2, #ban-status, #ban-rows { margin: 0; }
+#member-bans h2 { font-size: 18px; }
+#ban-tools { flex-wrap: wrap; }
+#ban-search { flex-basis: 100%; min-inline-size: 0; }
+#member-bans button, #member-bans input, #member-bans select, #manage-bans { color: var(--text); background: var(--panel-2); padding: 9px 12px; border-radius: 10px; font-size: 14px; }
+#member-bans button, #manage-bans { flex-shrink: 0; }
+#member-bans :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#member-bans #ban-confirm { color: var(--danger, #c03939); font-weight: 600; }
+#member-bans footer { margin-block-start: 16px; }
+#ban-rows { list-style: none; overflow-y: auto; padding: 0; }
+#ban-rows li { padding-block: 8px; border-block-start: 1px solid var(--line); }
+#ban-status, #ban-peer { color: var(--text-2); font-size: 13px; }
 #members { color: var(--text); padding: 0; max-block-size: 85vh; }
 #members[open] { display: flex; flex-direction: column; }
 #members::backdrop { background: rgb(5 7 11 / 62%); }
@@ -4149,6 +4208,13 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #members-refresh[aria-disabled] { color: var(--text-2); cursor: progress; }
 #members-status { text-align: center; padding: 24px 16px; margin: 0; }
 #members-status:empty { display: none; }
+#admin-log-controls:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 18px 0; }
+#admin-log-controls button, #admin-log-filter, #admin-log-older { padding: 8px 10px; border-radius: 10px; background: var(--panel-2); color: var(--text); font: inherit; }
+#admin-log-controls button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+#admin-log-filter { max-inline-size: 100%; min-inline-size: 0; }
+#members-list li.admin-event { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+#members-list .admin-event time { color: var(--text-2); font-size: 12px; }
+#members-list .admin-event span { grid-column: 1 / -1; font-size: 14px; }
 #members-list { list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px; margin: 0; }
 #members-list li { display: flex; align-items: baseline; gap: 8px; padding-block: 11px; min-inline-size: 0; }
 #members-list li + li { border-block-start: 1px solid var(--line-soft); }
@@ -4158,6 +4224,24 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
    ellipsised, a badge is not, because "Owner" is the fact being looked for. */
 #members-list .member-badge { flex: none; margin-inline-start: auto; padding: 2px 8px; border-radius: 99px; background: var(--panel-2); color: var(--text-2); font-size: 11.5px; }
 #members-list .member-badge + .member-badge { margin-inline-start: 0; }
+#admin-edit { inline-size: min(460px, 94vw); max-block-size: 85vh; overflow: auto; overscroll-behavior: contain; padding: 18px; color: var(--text); overflow-wrap: anywhere; }
+#admin-edit header, #admin-edit footer { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px; }
+#admin-edit h2 { font-size: 18px; margin: 0; }
+#admin-edit #admin-where { display: block; margin-block: 6px; color: var(--text-2); }
+#admin-edit fieldset { min-inline-size: 0; margin: 12px 0; border: 1px solid var(--line); border-radius: 12px; }
+#admin-edit label { display: flex; align-items: center; gap: 9px; padding-block: 6px; }
+#admin-edit input[type="checkbox"] { inline-size: 18px; block-size: 18px; accent-color: var(--accent); }
+#admin-edit button, #admin-rank, #members-list .edit-admin { padding: 9px 12px; background: var(--panel-2); color: var(--text); font-size: 14px; border-radius: 10px; }
+#admin-rank { flex: 1; min-inline-size: 0; }
+#admin-edit #admin-review { margin-inline-start: auto; }
+#admin-edit :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#members-list .member-row:has(.edit-admin) { flex-wrap: wrap; }
+#members-list .edit-admin { font-size: 12px; padding: 6px 9px; }
+#members-list .member-row:has(details) { flex-wrap: wrap; }
+#members-list details { flex: 1 0 100%; min-width: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#members-list summary { cursor: pointer; color: var(--accent); width: fit-content; max-width: 100%; padding-block: 3px; }
+#members-list details p { margin: 4px 0; color: var(--text-2); }
+#members-list details bdi { font-weight: 600; }
 #members :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Join requests borrow the same frame as the roster, and differ where the
@@ -4169,6 +4253,18 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #join-requests::backdrop { background: rgb(5 7 11 / 62%); }
 #join-requests header, #join-requests footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
 #join-requests header { border-block-end: 1px solid var(--line); }
+#invite-panel { padding: 0 18px; flex: none; border-block-end: 1px solid var(--line); font-size: 14px; }
+#invite-panel[open] { overflow-y: auto; max-block-size: 46vh; padding-block-end: 12px; }
+#invite-panel summary { color: var(--accent); padding-block: 12px; font-weight: 600; cursor: pointer; }
+#invite-form { display: grid; gap: 7px; }
+#invite-panel :is(input:not([type="checkbox"]), select) { display: block; width: 100%; min-height: 40px; background: var(--bg-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
+#invite-panel input[type="checkbox"] { accent-color: var(--accent); }
+#invite-form label { color: var(--text-2); }
+#invite-limit input { margin-block-start: 7px; }
+#invite-status:empty { display: none; }
+#invite-result { display: flex; align-items: center; gap: 8px; }
+#invite-result input { min-inline-size: 0; }
+#invite-result button { width: auto; margin: 0; }
 #join-requests header div { min-inline-size: 0; }
 #join-requests h2 { font-size: 18px; margin: 0 0 3px; }
 #join-requests-peer { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

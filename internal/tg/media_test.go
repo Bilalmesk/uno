@@ -1,7 +1,9 @@
 package tg
 
 import (
+	"bytes"
 	"errors"
+	"image/jpeg"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -306,5 +308,35 @@ func TestUnsupportedMediaNamesKnownConstructors(t *testing.T) {
 	}
 	if name := unsupportedMediaName(nil); name != "" {
 		t.Fatalf("nil media named %q", name)
+	}
+}
+
+func TestEmbeddedConversationPreviews(t *testing.T) {
+	// A single 16x10 synthetic JPEG scan, without the JFIF tables or EOI.
+	mini := &tg.PhotoStrippedSize{Type: "i", Bytes: []byte{1, 10, 16, 0xa8, 0x90, 0xfb, 0x54, 0xc9, 0x0f, 0xb5, 0x48, 0x95, 0x32, 0x56, 0x89, 0x91, 0x4e, 0x6c}}
+	ph := testPhoto()
+	ph.Sizes = append(ph.Sizes, mini)
+	_, photo := mediaFromTG(&tg.MessageMediaPhoto{Photo: ph})
+	raw := testDocument("image/webp", &tg.DocumentAttributeSticker{})
+	raw.Document.(*tg.Document).Thumbs = []tg.PhotoSizeClass{
+		&tg.PhotoSize{Type: "m", W: 128, H: 128, Size: 100}, mini,
+		&tg.PhotoPathSize{Type: "j", Bytes: []byte{0, 128, 203, 24, 128, 203, 0, 152}},
+	}
+	_, sticker := mediaFromTG(raw)
+	if sticker.Outline != "M0,0L24,0L0,24z" || sticker.ThumbType != "m" {
+		t.Fatalf("lost document thumbnail or path: %q, %q", sticker.ThumbType, sticker.Outline)
+	}
+	for _, info := range []MediaInfo{photo, sticker, withPhotoFields(MediaInfo{}, ph)} {
+		im, err := jpeg.Decode(bytes.NewReader(info.MiniThumb))
+		if err != nil || im.Bounds().Dx() != 16 || im.Bounds().Dy() != 10 {
+			t.Fatalf("invalid preview: %v", err)
+		}
+	}
+	var empty MediaInfo
+	for _, raw := range [][]byte{nil, {1, 2}, {2, 3, 4, 5}, make([]byte, 4097)} {
+		empty.embeddedPreview(&tg.PhotoStrippedSize{Bytes: raw})
+		if len(empty.MiniThumb) != 0 {
+			t.Fatal("accepted invalid stripped preview")
+		}
 	}
 }

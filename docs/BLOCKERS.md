@@ -1,5 +1,14 @@
 # Parity blockers and verification limits
 
+* **Live group defaults** — Verify readback against a disposable supergroup,
+  especially Telegram normalization of grouped media flags. The API replaces
+  the entire default policy and offers no atomic comparison with the previous
+  policy. Uno checks a fresh revision before writing and verifies the result
+  afterwards. Do not retry an uncertain result. Legacy blanket restrictions,
+  timed policies, unavailable defaults and inconsistent text/preview states
+  stay outside this editor. Basic groups and individual exceptions need
+  separate flows.
+
 * **Scheduled call reminders** — Web A sends a subscription RPC separately
   from joining. Its call builder projects TURN passwords only on the phone
   call connection path. Keep group media disabled. A disposable Telegram

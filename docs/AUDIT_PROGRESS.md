@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-63 reference paths read through EOF. The 93,627 pinned blobs include
+65 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,553 paths remain unread. Directory entries and submodule pointers
+and 93,551 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -26,7 +26,7 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
 | Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 18 |
 | morethanwords/tweb | `1ae8c3d000` | 11,748 | 1 |
-| UnigramDev/Unigram | `89e59151c2` | 3,528 | 12 |
+| UnigramDev/Unigram | `89e59151c2` | 3,528 | 14 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
 | telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 4 |
 | eltavine/SereinGram | `49acf83edf` | 8,531 | 4 |
@@ -93,19 +93,19 @@ Each row covers the four files below from line 1 through the listed last line.
 * `Telegram/Views/Supergroups/Popups/SupergroupEventLogFiltersPopup.xaml.cs` lines 1–316
 * `Telegram/Views/Supergroups/Popups/SupergroupEditAdministratorPopup.xaml.cs` lines 1–214
 * `Telegram/ViewModels/Supergroups/SupergroupPermissionsViewModel.cs` lines 1–598
+* `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml.cs` lines 1–329
+* `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml` lines 1–289
 
 ### Next source files
 
-1. Read Unigram `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml.cs`
-   then `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml` from line 1.
-   Before writing defaults, test that an edit preserves unrelated restrictions
-   and rejects stale authority. Keep per-member changes separate.
-2. Read Web K `src/pages/cards/PasswordCard.tsx` and Desktop
+1. Read Web K `src/pages/cards/PasswordCard.tsx` and Desktop
    `Telegram/SourceFiles/boxes/passcode_box.cpp` from line 1. Track
    recovery, cancellation, consent and account-loss warnings individually.
-3. Continue Web A at `src/api/gramjs/methods/phoneCallState.ts` line 1.
+2. Continue Web A at `src/api/gramjs/methods/phoneCallState.ts` line 1.
    Keep media and sharing off. The three call API files above do not
    supply group TURN credentials. All nine files in `src/lib/vibecalls/` are read.
+3. Read Unigram `Telegram/Views/Supergroups/Popups/SupergroupEditRestrictedPopup.xaml`
+   from line 1. Keep default changes separate from individual exceptions.
 
 ## License notes
 

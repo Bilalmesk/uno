@@ -4005,6 +4005,13 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
 .peer-profile-status:empty { display: none; }
 .peer-profile-rows[hidden] { display: none; }
+#group-defaults summary { cursor: pointer; font-weight: 600; padding-block: 8px; }
+#group-defaults fieldset { border: 0; padding: 0; margin: 8px 0; min-inline-size: 0; }
+#group-defaults legend { color: var(--profile-secondary); font-size: .9em; }
+#group-defaults label { display: flex; align-items: center; gap: 10px; min-block-size: 44px; cursor: pointer; }
+#group-defaults input { inline-size: 1.1em; block-size: 1.1em; flex: none; }
+#group-defaults button { margin-block: 4px; margin-inline-end: 8px; }
+#group-defaults p:empty { margin: 0; }
 /* Profile relationship actions: block/unblock, add to contacts, report. */
 .peer-profile-blocked { margin: 0; padding: 7px 10px; border-radius: 9px; background: var(--error-bg, rgba(255,107,107,.12)); color: var(--danger, #e5484d); font-size: 12.5px; }
 .peer-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }

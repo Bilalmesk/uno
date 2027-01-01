@@ -212,6 +212,34 @@ const puppeteer = require('puppeteer-core');
     assert.equal(cancelled.inert, true, 'and the bubble is put back');
     assert.equal(cancelled.pe, '', 'with the pointer events it set cleared');
 
+    // The same gesture in the shape that would break a coordinate-derived
+    // comparison if it were fragile: a reverse drag, across more than one line,
+    // in a message that mixes Arabic and English. It must narrow like any other.
+    await page.goto('about:blank');
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8907/#peer=user:1', { waitUntil: 'networkidle2' });
+    await page.waitForSelector('.msg[data-id="405"] .body', { visible: true });
+    await page.waitForFunction(() => state.status?.state === 'ready');
+    await page.evaluate(() => {
+      const body = document.querySelector('.msg[data-id="405"] .body');
+      body.textContent = 'مرحبا بالعالم hello world\nسطر ثانٍ second line';
+    });
+    await (await page.$('.msg[data-id="405"] .body')).click({ button: 'right' });
+    await page.waitForSelector('#message-menu [data-message-menu-action="select"]', { visible: true });
+    await page.click('#message-menu [data-message-menu-action="select"]');
+    await page.waitForFunction(() => state.selectMode === true);
+    const mixed = await (await page.$('.msg[data-id="405"] .body')).boundingBox();
+    const midY = mixed.y + mixed.height * 0.75;
+    // Right to left, and up from the second line into the first.
+    await page.mouse.move(mixed.x + mixed.width - 12, midY);
+    await page.mouse.down();
+    await page.mouse.move(mixed.x + mixed.width * 0.5, midY, { steps: 6 });
+    await page.mouse.move(mixed.x + 20, mixed.y + mixed.height * 0.25, { steps: 6 });
+    await page.mouse.up();
+    const mixedAfter = await page.evaluate(() => ({
+      mode: state.selectMode, text: window.getSelection()?.toString() || '',
+    }));
+    assert.equal(mixedAfter.mode, false, 'a reverse drag across mixed lines narrows');
+    assert.ok(mixedAfter.text.trim().length > 0, 'and keeps the text it took: ' + JSON.stringify(mixedAfter.text));
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection narrowing: one drag takes a whole message to a partial text selection.');
   } finally {

@@ -52,6 +52,9 @@ const puppeteer = require('puppeteer-core');
     assert.equal(after.selected, 0, 'and nothing stays selected');
     assert.deepEqual(after.said, [], 'and nothing is said about it');
     assert.equal(after.inert, 0, 'no bubble is left inert after the navigation');
+    // The highlight the old press painted is not carried into the new chat: no
+    // range survives, so there is nothing left highlighted anywhere.
+    assert.equal(after.text, '', 'and no retired highlight survives the navigation');
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection navigation: a press that outlived its chat commits nothing and leaves nothing inert.');
   } finally {

@@ -183,10 +183,24 @@ const puppeteer = require('puppeteer-core');
       await new Promise((r) => requestAnimationFrame(r));
       return { clears: window.__clears };
     });
-    await page.mouse.up();
     assert.ok(nearBoundary.length > 0, 'the near-boundary selection was made');
     assert.equal(afterNear.clears, 0,
       'a range one character in is not the press\'s range: ' + JSON.stringify(afterNear));
+
+    // The same range, met by the real release rather than a cancel: it is still
+    // not this press's range, so the release neither narrows to it nor clears it.
+    await page.mouse.up();
+    const afterNearRelease = await page.evaluate(() => ({
+      clears: window.__clears, text: window.getSelection()?.toString() || '',
+      selectMode: state.selectMode,
+    }));
+    assert.equal(afterNearRelease.clears, 0,
+      'a real release does not clear a range this press did not paint: ' + JSON.stringify(afterNearRelease));
+    // What happens to that range afterwards is the mode's business: ending the
+    // whole-message selection puts the bubble back to inert, and an inert subtree
+    // cannot hold a selection. The press's own hand in it is the zero clears.
+    assert.equal(afterNearRelease.selectMode, true,
+      'and the whole-message selection stays on, because the release did not narrow to anything this press made');
 
     // A synthesised release carrying the right pointer id is not the person
     // letting go: it must not commit, clear or end the gesture.
@@ -222,7 +236,18 @@ const puppeteer = require('puppeteer-core');
     assert.equal(forged.selectMode, true, 'a synthesised release does not end the gesture');
     assert.equal(forged.clears, 0, 'and clears nothing');
     assert.ok(forged.text.length > 0, 'and the press keeps its range');
+    // The person's own release then narrows, once, to the range the press
+    // admitted - not to whatever the synthesised one left behind.
     await page.mouse.up();
+    const afterRealRelease = await page.evaluate(() => ({
+      clears: window.__clears, text: window.getSelection()?.toString() || '',
+      selectMode: state.selectMode,
+    }));
+    assert.equal(afterRealRelease.selectMode, false, 'the real release ends the whole-message mode');
+    assert.equal(afterRealRelease.clears, 0, 'and clears nothing on its way out');
+    assert.ok(afterRealRelease.text.length > 0, 'and the narrowing it commits keeps the range');
+    assert.equal(afterRealRelease.text, forged.text,
+      'to the same range the press admitted, not a different one');
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Selection owned range: a retired press clears only the range it painted.');
   } finally {

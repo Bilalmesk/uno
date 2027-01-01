@@ -1,5 +1,19 @@
 # Manual client audit
 
+## Group signaling follow-up
+
+Two further full reads at Ajaxy/telegram-tt `5ccf8da819` bring the total
+to **33 paths**, including ten in Web A. These replace the pending SDP
+step in the earlier checkpoint. No other coverage credit is implied.
+
+* `src/lib/vibecalls/sdp/common.ts` lines 1–105
+* `src/lib/vibecalls/sdp/buildSdp.ts` lines 1–180
+
+Next read Unigram `Telegram/ViewModels/Supergroups/SupergroupEditRestrictedViewModel.cs`
+from line 1. For group transport continue with Web A
+`src/lib/vibecalls/types.ts` from line 1. Distinguish remote server candidates
+from local TURN allocations and keep both join and presentation disabled.
+
 Baseline is [CLIENT-AUDIT.md](CLIENT-AUDIT.md) at Uno `7f3ac235`. It pins the
 eleven revisions and reports 55,442 text files. Its line counts, search
 results and selected excerpts do not establish a full read of any file.

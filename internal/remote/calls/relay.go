@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 
 	"github.com/go-faster/errors"
 	"github.com/pion/webrtc/v4"
@@ -138,4 +139,38 @@ func noRelayError(conns []tg.PhoneConnectionClass) error {
 // half stops holding.
 func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
 	return cand != nil && cand.Typ == webrtc.ICECandidateTypeRelay
+}
+
+// A peer's type claim alone can't prove the route. Local TURN-only
+// gathering remains mandatory even when the remote claims a relay.
+func remoteRelay(line string) *webrtc.ICECandidate {
+	if len(line) > 2048 || strings.ContainsAny(line, "\x00\r\n") {
+		return nil
+	}
+	addr, err := netip.ParseAddr(candidateAddress(line))
+	if err != nil || addr.Zone() != "" {
+		return nil
+	}
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() && !addr.IsLoopback() {
+		return nil
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 8 || fields[6] != "typ" || fields[7] != "relay" {
+		return nil
+	}
+	port, err := strconv.ParseUint(fields[5], 10, 16)
+	if err != nil || port == 0 {
+		return nil
+	}
+	cand, err := parseCandidate(line)
+	if err != nil || !relayCandidateOnly(cand) || cand.Component != 1 ||
+		cand.Protocol != webrtc.ICEProtocolUDP || cand.Port != uint16(port) ||
+		!net.ParseIP(cand.Address).Equal(net.IP(addr.AsSlice())) {
+		return nil
+	}
+	cand.Address = addr.String()
+	// Diagnostic metadata is never needed to route a connectivity check.
+	cand.RelatedAddress, cand.RelatedPort = "", 0
+	return cand
 }

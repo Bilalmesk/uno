@@ -2,6 +2,8 @@ package calls
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,6 +130,76 @@ func TestRelayOnlyGatherOptionsAreRelay(t *testing.T) {
 	}
 	if len(opts.ICEServers) != 1 {
 		t.Fatalf("ice servers = %#v; want the turn entry", opts.ICEServers)
+	}
+}
+
+func TestRemoteRelayAdmissionBeforeAndAfterSetup(t *testing.T) {
+	const valid = "candidate:1 1 udp 123 192.0.2.1 4000 typ relay raddr 10.1.1.1 rport 5555"
+	invalid := []string{
+		"candidate:1 1 udp 123 192.0.2.1 4000 typ host",
+		"candidate:1 1 udp 123 192.0.2.1 4000 typ srflx",
+		"candidate:1 1 udp 123 192.0.2.1 4000 typ prflx",
+		"candidate:1 1 udp 123 example.invalid 4000 typ relay",
+		"candidate:1 1 udp 123 192.0.2.1 65537 typ relay",
+		"candidate:1 1 udp 123 192.0.2.1 0 typ relay",
+		"candidate:1 1 udp 123 0.0.0.0 4000 typ relay",
+		"candidate:1 1 udp 123 :: 4000 typ relay",
+		valid + "\r\na=candidate:1 1 udp 123 10.1.1.1 5555 typ host",
+		valid + strings.Repeat(" ", 2048),
+	}
+	for _, outgoing := range []bool{false, true} {
+		c := NewClient(nil, Options{}).newCallConn(outgoing)
+		send := func(line string) {
+			t.Helper()
+			data, err := jsonMarshal(candidatesMessage{Type: typeCandidates, Candidates: []candidateDescription{{SdpString: line}}})
+			if err != nil || c.onSignal(data) != nil {
+				t.Fatal("candidate signaling failed")
+			}
+		}
+		for _, line := range invalid {
+			send(line)
+		}
+		if len(c.pendingRemote) != 0 || len(c.remoteRelays) != 0 {
+			t.Fatal("non-relay or malformed endpoint reached queue")
+		}
+		send(valid)
+		send("a=" + valid)
+		send("candidate:1 1 udp 123 2001:db8::1 4000 typ relay")
+		if len(c.pendingRemote) != 2 || len(c.remoteRelays) != 2 {
+			t.Fatal("wrong deduplicated relay count")
+		}
+		for _, candidate := range c.pendingRemote {
+			if !relayCandidateOnly(candidate) || candidate.RelatedAddress != "" || candidate.RelatedPort != 0 {
+				t.Fatal("queued related endpoint")
+			}
+		}
+		if c.handleCandidates(make([]byte, 65537)) == nil {
+			t.Fatal("accepted oversized batch")
+		}
+		// No ICE agent is installed. A direct candidate handed to the transport
+		// after setup would fail this test immediately.
+		c.remoteReady = true
+		for _, line := range invalid {
+			send(line)
+		}
+		send(valid)
+		if len(c.remoteRelays) != 2 {
+			t.Fatal("setup reset the admission filter")
+		}
+	}
+}
+
+func TestRemoteRelayQueueBoundAcrossMessages(t *testing.T) {
+	c := NewClient(nil, Options{}).newCallConn(true)
+	for i := 0; i < maxRemoteRelays+10; i++ {
+		line := "candidate:1 1 udp 123 192.0.2.1 " + strconv.Itoa(4000+i) + " typ relay"
+		data, err := jsonMarshal(candidatesMessage{Type: typeCandidates, Candidates: []candidateDescription{{SdpString: line}}})
+		if err != nil || c.handleCandidates(data) != nil {
+			t.Fatal("candidate signaling failed")
+		}
+	}
+	if len(c.pendingRemote) != maxRemoteRelays || len(c.remoteRelays) != maxRemoteRelays {
+		t.Fatal("relay queue bound not enforced")
 	}
 }
 

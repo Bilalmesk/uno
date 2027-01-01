@@ -82,6 +82,33 @@ const puppeteer = require('puppeteer-core');
     assert.equal(result.cached,50);
     assert.equal(result.sent,0);
     assert.deepEqual(result.order,[200,202,204]);
+    const sends = await page.evaluate(async () => {
+      const queue = [];
+      const original = window.fetch;
+      window.fetch = (url, init) => new URL(url, location.href).pathname === '/api/send'
+        ? new Promise(resolve => queue.push(message => resolve(Response.json({message}))))
+        : original(url, init);
+      const send = () => {
+        document.querySelector('#composer').value = 'same';
+        return sendMessage();
+      };
+      const first = send(), second = send();
+      const pending = state.messages.filter(m => m.pending);
+      const reply = id => ({msg_id:id, text:'same', ts:1700000000 + id, out:true, peer_key:state.active});
+      handleEvent('message', {peer_key:state.active,message:reply(206)});
+      handleEvent('message', {peer_key:state.active,message:{...reply(206),text:'edited echo',edit_ts:8},edited:true});
+      queue[1](reply(206));
+      await second;
+      queue[0](reply(205));
+      await first;
+      return {
+        localIDs:new Set(pending.map(m => m.msg_id)).size,
+        ids:state.messages.filter(m=>m.msg_id>=205 || m.msg_id<0).map(m=>m.msg_id),
+        text:state.messages.at(-1).text,
+        copies:document.querySelectorAll('.msg[data-id="206"]').length,
+      };
+    });
+    assert.deepEqual(sends,{localIDs:2,ids:[205,206],text:'edited echo',copies:1});
     assert.deepEqual(errors,[]);
     console.log('PASS resume, page races, flood fallback and out-of-order arrivals',result);
   } finally { await browser.close(); }

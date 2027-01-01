@@ -17592,6 +17592,42 @@ function updateComposerCount() {
   paintComposerControls();
 }
 
+let lastLocalMessageID = 0;
+
+// A live echo can beat the send response. Reconcile by server ID and keep
+// newer edits, even for two simultaneous sends with identical text.
+function settleTextSend(pending, message) {
+  const index = state.messages.findIndex(m => m.msg_id === pending.msg_id);
+  if (index < 0) return;
+  pending.pending = false;
+  pending.local = !message;
+  if (!message) {
+    replaceRow(pending);
+    return;
+  }
+  const wasLast = index === state.messages.length - 1;
+  state.messages.splice(index, 1);
+  const known = state.messages.find(m => m.msg_id === message.msg_id);
+  const tail = state.messages.at(-1);
+  if (!known && wasLast && (!tail || (tail.msg_id > 0 && tail.msg_id < message.msg_id)) &&
+      dropLastRow(pending.msg_id)) {
+    state.messages.push(message);
+    state.msgCtx = ctxBefore(state.messages.length - 1);
+    state.memTo = state.messages.length - 1;
+    appendDOM([message]);
+    scrollToLatest();
+  } else {
+    if (!known) {
+      const at = state.messages.findIndex(m => m.msg_id < 0 || m.msg_id > message.msg_id);
+      state.messages.splice(at < 0 ? state.messages.length : at, 0, message);
+    }
+    renderMessages();
+  }
+  if (!known) state.pendingHistory?.push({message, edited: false});
+  const top = telegramCursor(state.dialogs.find(d => d.peer.key === message.peer_key)?.dialog?.top_message);
+  if (!top || message.msg_id >= top) touchDialog(message.peer_key, known || message);
+}
+
 async function sendMessage() {
   const box = $('#composer');
   const raw = box.value;
@@ -17628,10 +17664,11 @@ async function sendMessage() {
   // send has actually gone: a refused send keeps the draft for the retry.
   refreshRowPreview(peer);
   box.style.height = 'auto';
+  lastLocalMessageID = Math.min(-Date.now(), lastLocalMessageID - 1);
   const pending = {
     peer_key: peer,
     reply_to: replyTo,
-    msg_id: -Date.now(),
+    msg_id: lastLocalMessageID,
     sender_key: state.status?.self ? `user:${state.status.self.id}` : '',
     ts: Math.floor(Date.now() / 1000),
     text,
@@ -17663,33 +17700,11 @@ async function sendMessage() {
     clearServerDraft(peer, sendDraft);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
-    const dropped = dropLastRow(pending.msg_id);
-    state.messages = state.messages.filter((m) => m.msg_id !== pending.msg_id);
-    let tail;
-    if (message) {
-      tail = message;
-    } else {
-      // The core says the message went but had no copy to hand back. Keep the
-      // bubble where it is and stop calling it pending; the copy that arrives
-      // later takes its place.
-      pending.pending = false;
-      pending.local = true;
-      tail = pending;
-    }
-    state.messages.push(tail);
-    if (dropped) {
-      state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([tail]);
-      scrollToLatest();
-    } else {
-      state.pinBottom = true;
-      renderMessages();
-    }
+    settleTextSend(pending, message);
     if ((state.replyTo || 0) === replyTo) {
       state.replyTo = null;
       $('#reply-bar').hidden = true;
     }
-    touchDialog(peer, message);
   } catch (err) {
     // The account's refusal remains relevant after switching chats, but not
     // after switching or retiring the account/session that made the request.
@@ -17726,20 +17741,7 @@ async function retrySend(id) {
     clearServerDraft(peer, sendDraft);
     if (!current()) return;
     const message = data?.message?.peer_key === peer ? data.message : null;
-    const dropped = dropLastRow(row.msg_id);
-    state.messages = state.messages.filter((m) => m.msg_id !== row.msg_id);
-    row.pending = false;
-    row.local = !message;
-    const tail = message || row;
-    state.messages.push(tail);
-    if (dropped) {
-      state.msgCtx = ctxBefore(state.messages.length - 1);
-      appendDOM([tail]);
-      scrollToLatest();
-    } else {
-      renderMessages();
-    }
-    touchDialog(peer, message);
+    settleTextSend(row, message);
   } catch (err) {
     startSendWait(peer, err, waitOwner);
     if (!current()) return;

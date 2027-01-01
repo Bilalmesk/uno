@@ -2510,6 +2510,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .pw-field input { padding-inline-end: 62px; }
 .pw-toggle { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); padding: 4px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--text-2); background: var(--panel); border: 1px solid var(--line); }
 .pw-toggle:hover { color: var(--text); }
+.pw-toggle[aria-pressed="true"] { color: var(--text); border-color: currentColor; text-decoration: underline; }
 /* the error is a sentence under the form, never a button */
 .error { display: block; }
 /* The sign-out cleanup block sits outside .pane, so it needs its own button

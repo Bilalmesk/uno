@@ -77,12 +77,26 @@ const puppeteer = require('puppeteer-core');
       await page.click(submit);
       assert.equal(await page.$eval(field, el => el.validity.valueMissing), true);
       await page.type(field, '  fixture only  ');
+      const toggle = () => page.$eval('#pw-toggle', el =>
+        [el.tagName, el.type, el.getAttribute('aria-label'), el.getAttribute('aria-pressed')]);
+      const name = lang === 'ar' ? 'إظهار كلمة المرور' : 'Show password';
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'pw-toggle');
+      assert.deepEqual(await toggle(), ['BUTTON', 'button', name, 'false']);
+      await page.keyboard.press('Space');
+      assert.deepEqual(await toggle(), ['BUTTON', 'button', name, 'true']);
+      assert.equal(await page.$eval(field, el=>el.type), 'text');
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await toggle(), ['BUTTON', 'button', name, 'false']);
+      assert.equal(await page.$eval(field, el=>el.type), 'password');
       await page.click('#pw-toggle');
       assert.equal(await page.$eval(field, el=>el.type), 'text');
       const send = async () => {
         const sent = page.waitForRequest(r => r.url().endsWith('/api/auth/password'));
         await page.click(submit);
         await sent;
+        assert.deepEqual(await toggle(), ['BUTTON', 'button', name, 'false']);
         assert.deepEqual(await page.$eval(field, el=>[el.type,el.disabled]), ['password',true]);
         assert.equal(await page.$eval('#password-back', el=>el.disabled),true);
         await page.$eval('#form-password', f=>f.requestSubmit());

@@ -290,7 +290,7 @@ const AR = {
   'Create your account': 'أنشئ حسابك', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
-  'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
+  'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Show password': 'إظهار كلمة المرور', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
   'Archived chats': 'المحادثات المؤرشفة',
   'Voice call': 'مكالمة صوتية', 'Video call': 'مكالمة فيديو', 'Start call': 'بدء المكالمة',
   'End call': 'إنهاء المكالمة',
@@ -2703,7 +2703,7 @@ let passwordAttempt = null;
 
 function maskLoginPassword() {
   $('#two-step-password').type = 'password';
-  $('#pw-toggle').textContent = t('Show');
+  $('#pw-toggle').setAttribute('aria-pressed', 'false');
 }
 
 function renderLogin(status) {
@@ -2932,7 +2932,7 @@ function bindLogin() {
     const input = $('#two-step-password');
     const shown = input.type === 'text';
     input.type = shown ? 'password' : 'text';
-    $('#pw-toggle').textContent = shown ? t('Show') : t('Hide');
+    $('#pw-toggle').setAttribute('aria-pressed', String(!shown));
     input.focus();
   });
 

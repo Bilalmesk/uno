@@ -1597,6 +1597,43 @@ func voiceWaveform(field string) ([]byte, error) {
 	return raw, nil
 }
 
+// uploadPlan is which manager call an upload makes, and with which measured
+// numbers. It is a plain value so the choice can be tested without a Telegram
+// client: the part of this route that changed for the video fix is exactly this
+// choice, and a video routed to the plain-file call is the bug it fixes.
+type uploadPlan struct {
+	kind     string
+	duration int
+	width    int
+	height   int
+}
+
+// planUpload decides which call an upload makes. Audio stays audio, a container
+// Telegram plays inline becomes a video with the numbers the composer measured,
+// and everything else stays a plain file - including a video mime whose numbers
+// did not survive, which the uploader then sends as a file rather than as
+// whatever Telegram guesses from the mime type.
+func planUpload(mime string, audio bool, duration, width, height int) uploadPlan {
+	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
+		return uploadPlan{kind: "audio", duration: duration}
+	}
+	if tg.VideoMime(mime) {
+		return uploadPlan{kind: "video", duration: duration, width: width, height: height}
+	}
+	return uploadPlan{kind: "file"}
+}
+
+// measuredSide keeps one side of a video only when it is a number the uploader
+// can lay a picture out with. Anything else is absent rather than passed on: a
+// negative or absurd size is not a measurement, and sending it would draw a
+// picture nobody measured.
+func measuredSide(value int) int {
+	if value <= 0 || value > tg.MaxVideoSide {
+		return 0
+	}
+	return value
+}
+
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
@@ -1650,12 +1687,14 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	mime := mimeOf(header)
+	plan := planUpload(mime, audio, duration, measuredSide(width), measuredSide(height))
 	var msg store.Message
-	if audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, silent, waveform)
-	} else if tg.VideoMime(mime) {
-		msg, err = s.mgr.SendVideo(ctx, peer, tmp.Name(), header.Filename, mime, caption, duration, width, height, silent)
-	} else {
+	switch plan.kind {
+	case "audio":
+		msg, err = s.mgr.SendAudio(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, silent, waveform)
+	case "video":
+		msg, err = s.mgr.SendVideo(ctx, peer, tmp.Name(), header.Filename, mime, caption, plan.duration, plan.width, plan.height, silent)
+	default:
 		msg, err = s.mgr.SendFile(ctx, peer, tmp.Name(), header.Filename, mime, caption, silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, peer, header.Size, time.Since(started), err)
@@ -1730,11 +1769,13 @@ func (s *Server) handleUploadBase64(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	started, generation := time.Now(), s.mgr.SupportGeneration()
 	var msg store.Message
-	if req.Audio && strings.HasPrefix(strings.ToLower(mime), "audio/") {
-		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Silent, req.Waveform)
-	} else if tg.VideoMime(mime) {
-		msg, err = s.mgr.SendVideo(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Duration, req.Width, req.Height, req.Silent)
-	} else {
+	plan := planUpload(mime, req.Audio, req.Duration, measuredSide(req.Width), measuredSide(req.Height))
+	switch plan.kind {
+	case "audio":
+		msg, err = s.mgr.SendAudio(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, req.Silent, req.Waveform)
+	case "video":
+		msg, err = s.mgr.SendVideo(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, plan.duration, plan.width, plan.height, req.Silent)
+	default:
 		msg, err = s.mgr.SendFile(ctx, req.Peer, tmp.Name(), name, mime, req.Caption, req.Silent)
 	}
 	s.mgr.RecordSupport(generation, diag.SupportUpload, req.Peer, int64(len(raw)), time.Since(started), err)

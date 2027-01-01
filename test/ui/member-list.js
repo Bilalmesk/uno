@@ -170,6 +170,9 @@ function serve() {
     if (p === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(': open\n\n');
+      // Kept so a case can push the app's own events down the app's own stream,
+      // rather than calling the handler the stream would have called.
+      state.events = res;
       return;
     }
     if (req.method === 'POST') { req.on('data', () => {}); req.on('end', () => json(res, { ok: true })); return; }

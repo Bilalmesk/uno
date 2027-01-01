@@ -16,11 +16,18 @@ const puppeteer = require('puppeteer-core');
       await page.evaluateOnNewDocument(language => localStorage.setItem('uno-lang', language), lang);
       let calls = 0, held;
       const passwords = [];
+      let backs = 0;
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
       const code = seconds => ({ status: { state: 'need_phone' }, image: { png, expires: Date.now() / 1000 + seconds } });
       const reply = body => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       await page.setRequestInterception(true);
       page.on('request', req => {
+        if (req.url().endsWith('/api/auth/password/back')) {
+          assert.equal(req.method(), 'POST');
+          assert.equal(req.postData(), '{}');
+          backs++;
+          return req.respond(reply({state:'need_phone'}));
+        }
         if (req.url().endsWith('/api/auth/password')) {
           assert.equal(req.method(), 'POST');
           assert.deepEqual(JSON.parse(req.postData()), {password:'  fixture only  '});
@@ -32,7 +39,7 @@ const puppeteer = require('puppeteer-core');
         assert.equal(req.postData(), '{}');
         calls++;
         if (calls === 3) { held = req; return; }
-        if (calls === 5) return req.respond(reply({ status: { state: 'need_password', password_hint: 'fixture' } }));
+        if (calls === 5 || calls === 6) return req.respond(reply({ status: { state: 'need_password', password_hint: 'fixture' } }));
         return req.respond(reply(code(calls === 1 ? 1 : 60)));
       });
       await page.goto(process.argv[2], { waitUntil: 'domcontentloaded' });
@@ -77,6 +84,7 @@ const puppeteer = require('puppeteer-core');
         await page.click(submit);
         await sent;
         assert.deepEqual(await page.$eval(field, el=>[el.type,el.disabled]), ['password',true]);
+        assert.equal(await page.$eval('#password-back', el=>el.disabled),true);
         await page.$eval('#form-password', f=>f.requestSubmit());
       };
       await send();
@@ -95,6 +103,17 @@ const puppeteer = require('puppeteer-core');
       await page.waitForSelector('#form-phone',{visible:true});
       assert.deepEqual(await page.$eval(field, el=>[el.value,el.type]),['','password']);
       assert.equal(passwords.length,3);
+      await page.click('#qr-start');
+      await page.waitForSelector('#form-password', {visible:true,timeout:5000});
+      await page.type(field,'discard this');
+      await page.click('#pw-toggle');
+      await page.click('#password-back');
+      await page.waitForSelector('#form-phone',{visible:true});
+      assert.equal(backs,1);
+      assert.equal(passwords.length,3);
+      assert.deepEqual(await page.$eval(field, el=>[el.value,el.type]),['','password']);
+      assert.equal(await page.$eval('#password-hint', el=>el.textContent),'');
+      assert.equal(await page.$eval('#form-phone input', el=>el===document.activeElement),true);
       assert.deepEqual(errors, []);
       await page.close();
       console.log('PASS', lang, 'QR expiry, cancellation, stale reply, password masking, flood wait, refusal and cleanup');

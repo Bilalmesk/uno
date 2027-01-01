@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-68 reference paths read through EOF. The 93,627 pinned blobs include
+70 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,548 paths remain unread. Directory entries and submodule pointers
+and 93,546 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -25,10 +25,10 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
 | Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 18 |
-| morethanwords/tweb | `1ae8c3d000` | 11,748 | 4 |
+| morethanwords/tweb | `1ae8c3d000` | 11,748 | 5 |
 | UnigramDev/Unigram | `89e59151c2` | 3,528 | 14 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
-| telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 4 |
+| telegramdesktop/tdesktop | `2955f0e9e3` | 7,936 | 5 |
 | eltavine/SereinGram | `49acf83edf` | 8,531 | 4 |
 | CoCisochki/exteragram-desktop | `96f90f3586` | 8,322 | 4 |
 | metawka/exDesktop | `e5f576cd1c` | 9,173 | 4 |
@@ -52,6 +52,10 @@ Each row covers the four files below from line 1 through the listed last line.
 | kotatogram | 74 | 586 | 414 | 210 |
 | eltavine | 74 | 585 | 419 | 218 |
 | telegramdesktop | 74 | 590 | 419 | 215 |
+
+Telegram Desktop only, read through EOF in addition to those four paths
+
+* `Telegram/SourceFiles/boxes/passcode_box.cpp` lines 1–1732
 
 ### Ajaxy files read through EOF
 
@@ -81,6 +85,7 @@ Each row covers the four files below from line 1 through the listed last line.
 * `src/pages/cards/PasswordCard.tsx` lines 1–287
 * `src/components/passwordInputField.ts` lines 1–63
 * `src/lib/appManagers/utils/account/retryWithFreshSrp.ts` lines 1–23
+* `src/pages/cards/EmailRecoverCard.tsx` lines 1–95
 
 ### UnigramDev files read through EOF
 
@@ -101,14 +106,14 @@ Each row covers the four files below from line 1 through the listed last line.
 
 ### Next source files
 
-1. Read Desktop `Telegram/SourceFiles/boxes/passcode_box.cpp` and Web K
-   `src/pages/cards/EmailRecoverCard.tsx` from line 1. Track
-   recovery, cancellation, consent and account-loss warnings individually.
-2. Continue Web A at `src/api/gramjs/methods/phoneCallState.ts` line 1.
+1. Continue Web A at `src/api/gramjs/methods/phoneCallState.ts` line 1.
    Keep media and sharing off. The three call API files above do not
    supply group TURN credentials. All nine files in `src/lib/vibecalls/` are read.
-3. Read Unigram `Telegram/Views/Supergroups/Popups/SupergroupEditRestrictedPopup.xaml`
+2. Read Unigram `Telegram/Views/Supergroups/Popups/SupergroupEditRestrictedPopup.xaml`
    from line 1. Keep default changes separate from individual exceptions.
+3. Read Web K `src/pages/resetForgottenAccount.ts` and
+   `src/tests/emailRecoverCard.test.tsx` from line 1. Verify consent
+   handling and distinguish account deletion from password recovery.
 
 ## License notes
 

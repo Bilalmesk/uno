@@ -1,5 +1,11 @@
 # Parity blockers and verification limits
 
+* **Returning from two-step sign-in** — Back discards the local pending
+  sign-in without issuing an account operation. Test starting a different
+  phone or QR sign-in on Telegram's test servers after this transition.
+  Changing or removing a password can affect Telegram Passport data.
+  Keep destructive reset and removal separate from ordinary navigation.
+
 * **Two-step challenge refresh** — A real expired challenge and server
   throttling have only been simulated. Confirm on Telegram's test network
   with a disposable two-step account. Do not deliberately trigger rate

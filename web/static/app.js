@@ -1000,6 +1000,7 @@ Object.assign(AR, {
   'Group call': 'مكالمة جماعية',
   'Call participants': 'المشاركون في المكالمة',
   'Scheduled call': 'مكالمة مجدولة',
+  'Could not return to phone sign-in. Try again.': 'تعذرت العودة إلى تسجيل الدخول بالهاتف. حاول مرة أخرى.',
   'that password is not correct': 'كلمة المرور غير صحيحة',
   'the password request expired, start sign-in again': 'انتهت صلاحية طلب كلمة المرور. ابدأ تسجيل الدخول مجددًا.',
   'the two-step password changed, enter the current password': 'تغيرت كلمة مرور التحقق بخطوتين. أدخل كلمة المرور الحالية.',
@@ -2699,7 +2700,15 @@ function maskLoginPassword() {
 
 function renderLogin(status) {
   if (status.state !== 'need_password') {
+    const returning = passwordAttempt?.back && status.state === 'need_phone';
     passwordAttempt = null;
+    $('#password-back').disabled = false;
+    $('#password-hint').textContent = '';
+    if (returning) {
+      $('#form-code input').value = '';
+      $('#form-phone input').value = '';
+      queueMicrotask(() => $('#form-phone input').focus());
+    }
     const field = $('#two-step-password');
     field.value = '';
     field.disabled = $('#pw-toggle').disabled = false;
@@ -2959,13 +2968,39 @@ function bindLogin() {
     finally { loginBusy(f, false); }
   });
 
+  $('#password-back').addEventListener('click', async () => {
+    if (passwordAttempt || state.status.state !== 'need_password') return;
+    const attempt = passwordAttempt = {back:true};
+    const f = $('#form-password');
+    maskLoginPassword();
+    f.password.value = '';
+    f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/auth/password/back', {method:'POST', body:'{}'});
+      if (attempt !== passwordAttempt) return;
+      if (status?.state !== 'need_phone') throw new Error();
+      state.status = status;
+      renderLogin(status);
+    } catch {
+      if (attempt !== passwordAttempt) return;
+      passwordAttempt = null;
+      f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = false;
+      loginBusy(f, !!state.waitTimer);
+      if (!state.waitTimer) {
+        $('#login-error').hidden = false;
+        $('#login-error').textContent = t('Could not return to phone sign-in. Try again.');
+      }
+      f.password.focus();
+    }
+  });
   $('#form-password').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
     if (passwordAttempt || state.waitTimer || state.status.state !== 'need_password' || !f.password.value) return;
     const attempt = passwordAttempt = {};
     maskLoginPassword();
-    f.password.disabled = $('#pw-toggle').disabled = true;
+    f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = true;
     $('#login-error').hidden = true;
     loginBusy(f, true);
     try {
@@ -2983,7 +3018,7 @@ function bindLogin() {
     } finally {
       if (attempt === passwordAttempt) {
         passwordAttempt = null;
-        f.password.disabled = $('#pw-toggle').disabled = false;
+        f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = false;
         loginBusy(f, !!state.waitTimer);
         f.password.select();
       }

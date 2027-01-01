@@ -38,7 +38,9 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 	defer cancel()
 	page, current, err := load(ctx, account, peer, filter, before)
 	if err != nil {
-		fail(w, adminLogStatus(err), err)
+		// The body is the stable sentinel, never the error the loader returned:
+		// a wrapped one can carry raw detail from the core.
+		fail(w, adminLogStatus(err), adminLogSentinel(err))
 		return
 	}
 	// A page that belongs to a session which has since changed is not this
@@ -56,6 +58,13 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 		fail(w, http.StatusBadGateway, tg.ErrAdminLog)
 		return
 	}
+	// The owner can retire while the page is being serialised, so the gate is
+	// checked again immediately before the write. An answer from an account that
+	// is no longer current is not written, whatever the timeout says.
+	if !current() {
+		fail(w, http.StatusForbidden, tg.ErrAdminLog)
+		return
+	}
 	if ctx.Err() != nil {
 		// The owner is still the one asking, so this is a request that did not
 		// finish: the interface retries with its control still in hand.
@@ -64,6 +73,19 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = w.Write(body)
+}
+
+// adminLogSentinel is the stable answer for a failure. The loader's error can be
+// wrapped around core detail, so only one of the three sentinels is ever written
+// to the page.
+func adminLogSentinel(err error) error {
+	switch {
+	case errors.Is(err, tg.ErrAdminLogDenied):
+		return tg.ErrAdminLogDenied
+	case errors.Is(err, tg.ErrAdminLogRetryable):
+		return tg.ErrAdminLogRetryable
+	}
+	return tg.ErrAdminLog
 }
 
 // adminLogStatus is the whole of what the interface needs to tell the three

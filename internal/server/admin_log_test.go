@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,6 +39,33 @@ func TestAdminLogBoundAtHandoff(t *testing.T) {
 // The route is where the three answers become something the page can act on: a
 // denial it may retire a control on, a request that did not complete which it
 // should retry with the control in hand, and an answer that proves nothing.
+// A loader's error can be wrapped around core detail. Only the stable sentinel
+// reaches the page, so a refusal never carries what the core said about itself.
+func TestAdminLogFailureBodyIsStable(t *testing.T) {
+	const path = "/api/admin-log?peer=channel:72&account_id=9&filter=all"
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"a wrapped denial", fmt.Errorf("core detail: hash 987: %w", tg.ErrAdminLogDenied), http.StatusForbidden},
+		{"a wrapped retry", fmt.Errorf("core detail: hash 987: %w", tg.ErrAdminLogRetryable), http.StatusServiceUnavailable},
+		{"a wrapped unknown", fmt.Errorf("core detail: hash 987: %w", tg.ErrAdminLog), http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
+				func(context.Context, string, string, string, int64) (tg.AdminPage, func() bool, error) {
+					return tg.AdminPage{}, nil, tc.err
+				})
+			body := w.Body.String()
+			if w.Code != tc.code || strings.Contains(body, "hash") || strings.Contains(body, "987") || strings.Contains(body, "core detail") {
+				t.Fatalf("%s: got %d %q", tc.name, w.Code, body)
+			}
+		})
+	}
+}
+
 func TestAdminLogAnswersAreDistinct(t *testing.T) {
 	const path = "/api/admin-log?peer=channel:72&account_id=9&filter=all"
 	for _, tc := range []struct {
@@ -95,9 +123,32 @@ func TestAdminLogAnswersAreDistinct(t *testing.T) {
 			}
 		})
 	}
+	// The owner can retire between the pre-check and the write. The gate is
+	// checked again immediately before the response, so an answer from an
+	// account that is no longer current is never written.
+	calls := 0
+	w := httptest.NewRecorder()
+	serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
+		func(_ context.Context, _, key, _ string, _ int64) (tg.AdminPage, func() bool, error) {
+			return tg.AdminPage{Peer: key, Events: []tg.AdminEvent{{Actor: "Private"}}},
+				func() bool { calls++; return calls == 1 }, nil
+		})
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "Private") {
+		t.Fatalf("an owner that retired during the write got %d with body %q", w.Code, w.Body.String())
+	}
+	// The same call with an owner that stays current writes the page.
+	w = httptest.NewRecorder()
+	serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
+		func(_ context.Context, _, key, _ string, _ int64) (tg.AdminPage, func() bool, error) {
+			return tg.AdminPage{Peer: key, Events: []tg.AdminEvent{{Actor: "Private"}}}, func() bool { return true }, nil
+		})
+	if w.Code != http.StatusOK {
+		t.Fatalf("a current owner got %d, want 200", w.Code)
+	}
+
 	// The positive control: the same route with a page answers 200, so the codes
 	// above are the route's decision rather than the only thing it can return.
-	w := httptest.NewRecorder()
+	w = httptest.NewRecorder()
 	serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
 		func(_ context.Context, _, key, _ string, _ int64) (tg.AdminPage, func() bool, error) {
 			return tg.AdminPage{Peer: key, Events: []tg.AdminEvent{}}, func() bool { return true }, nil

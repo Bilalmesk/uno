@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-60 reference paths read through EOF. The 93,627 pinned blobs include
+63 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,556 paths remain unread. Directory entries and submodule pointers
+and 93,553 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -24,7 +24,7 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | TDesktop-x64/tdesktop | `a7dab9ad88` | 7,783 | 4 |
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
-| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 15 |
+| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 18 |
 | morethanwords/tweb | `1ae8c3d000` | 11,748 | 1 |
 | UnigramDev/Unigram | `89e59151c2` | 3,528 | 12 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
@@ -54,6 +54,10 @@ Each row covers the four files below from line 1 through the listed last line.
 | telegramdesktop | 74 | 590 | 419 | 215 |
 
 ### Ajaxy files read through EOF
+
+* `src/api/gramjs/methods/calls.ts` lines 1–416
+* `src/api/gramjs/apiBuilders/calls.ts` lines 1–280
+* `src/api/types/calls.ts` lines 1–92
 
 * `src/lib/calls/p2p/peerConnectionHost.ts` lines 1–218
 * `src/components/auth/AuthQrCode.tsx` lines 1–210
@@ -92,17 +96,16 @@ Each row covers the four files below from line 1 through the listed last line.
 
 ### Next source files
 
-1. Start at line 1 of Web A `src/api/gramjs/methods/calls.ts`. Follow with
-   `src/api/gramjs/apiBuilders/calls.ts` and `src/api/types/calls.ts`.
-   Trace server credentials separately from peer ICE data. All nine
-   files under `src/lib/vibecalls/` are read. Keep media and sharing off.
-2. Read Unigram `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml.cs`
+1. Read Unigram `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml.cs`
    then `Telegram/Views/Supergroups/SupergroupPermissionsPage.xaml` from line 1.
    Before writing defaults, test that an edit preserves unrelated restrictions
    and rejects stale authority. Keep per-member changes separate.
-3. Read Web K `src/pages/cards/PasswordCard.tsx` and Desktop
+2. Read Web K `src/pages/cards/PasswordCard.tsx` and Desktop
    `Telegram/SourceFiles/boxes/passcode_box.cpp` from line 1. Track
    recovery, cancellation, consent and account-loss warnings individually.
+3. Continue Web A at `src/api/gramjs/methods/phoneCallState.ts` line 1.
+   Keep media and sharing off. The three call API files above do not
+   supply group TURN credentials. All nine files in `src/lib/vibecalls/` are read.
 
 ## License notes
 

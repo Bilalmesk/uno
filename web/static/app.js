@@ -1000,6 +1000,10 @@ Object.assign(AR, {
   'Group call': 'مكالمة جماعية',
   'Call participants': 'المشاركون في المكالمة',
   'Scheduled call': 'مكالمة مجدولة',
+  'Notify me when the call starts': 'أبلغني عند بدء المكالمة',
+  'Call reminder enabled.': 'تم تفعيل تذكير المكالمة.',
+  'Call reminder disabled.': 'تم إيقاف تذكير المكالمة.',
+  'Could not confirm the reminder. Reopen the profile to check.': 'تعذر تأكيد التذكير. أعد فتح الملف الشخصي للتحقق.',
   'In progress': 'جارية الآن',
   'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
   'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
@@ -9766,6 +9770,42 @@ function cachedPeerProfile(peer) {
   };
 }
 
+function appendCallReminder(parent, call, view) {
+  if (typeof call.reminder !== 'boolean' || !/^[a-f0-9]{64}$/.test(call.revision) ||
+      call.scheduled * 1000 <= Date.now()) return;
+  const row = document.createElement('label');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.id = 'call-reminder';
+  input.checked = call.reminder;
+  row.append(input, document.createTextNode(' ' + t('Notify me when the call starts')));
+  parent.append(document.createElement('br'), row);
+  const current = () => peerProfileCurrent(view) && input.isConnected && $('#peer-profile').open;
+  input.addEventListener('change', async () => {
+    const subscribed = input.checked;
+    input.checked = call.reminder;
+    if (!current() || input.disabled) return;
+    input.disabled = true;
+    const status = $('#peer-profile-status');
+    status.textContent = '';
+    try {
+      if (call.scheduled * 1000 <= Date.now()) throw new Error();
+      const result = await withTimeout(api('/api/peer-profile/call-reminder', {
+        method: 'POST', scope: view.scope,
+        body: JSON.stringify({ peer: view.peer, account_id: view.account, revision: call.revision, subscribed }),
+      }), 17000, 'Could not confirm the reminder. Reopen the profile to check.');
+      if (!current()) return;
+      if (result?.peer !== view.peer || result.revision !== call.revision || result.subscribed !== subscribed) throw new Error();
+      input.checked = call.reminder = subscribed;
+      input.disabled = false;
+      status.textContent = t(subscribed ? 'Call reminder enabled.' : 'Call reminder disabled.');
+      if (document.activeElement === document.body) input.focus();
+    } catch {
+      if (current()) status.textContent = t('Could not confirm the reminder. Reopen the profile to check.');
+    }
+  });
+}
+
 function paintPeerProfile(profile, view, status = '') {
   const kind = Object.hasOwn(peerProfileTypes, profile.kind) ? profile.kind : 'user';
   const deleted = kind === 'deleted';
@@ -9823,6 +9863,7 @@ function paintPeerProfile(profile, view, status = '') {
         if (call.scheduled) {
           const when = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
           add('Scheduled call', when.format(call.scheduled * 1000));
+          appendCallReminder(rows.lastElementChild.lastElementChild, call, view);
           add('Group call', call.title);
         } else {
           add('Group call', call.title || t('In progress'));

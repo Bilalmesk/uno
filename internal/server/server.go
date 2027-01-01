@@ -158,6 +158,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("GET /api/admin-log", s.handleAdminLog)
 	s.mux.HandleFunc("GET /api/peer-profile/gifts", s.handleProfileGifts)
 	s.mux.HandleFunc("POST /api/peer-profile/block", s.handlePeerBlock)
+	s.mux.HandleFunc("POST /api/peer-profile/call-reminder", s.handleCallReminder)
 	s.mux.HandleFunc("POST /api/peer-profile/report", s.handlePeerReport)
 	s.mux.HandleFunc("POST /api/peer-profile/contact", s.handlePeerContactAdd)
 	s.mux.HandleFunc("GET /api/bot/intro", s.handleBotIntro)

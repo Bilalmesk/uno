@@ -636,6 +636,12 @@ run node test/ui/media-shape.js http://127.0.0.1:8965/#peer=user:1
 run node test/ui/cinema-card.js http://127.0.0.1:8965/#peer=user:1
 stop_fixture
 
+# Downwards from an unread landing: the window is bounded by the core, so the
+# newer page has to be asked for before the reader reaches the end of it.
+start_fixture 8936 app-unread || exit 1
+run node test/ui/chat-newer-prefetch.js http://127.0.0.1:8936/#peer=user:2
+stop_fixture
+
 start_fixture 8945 app-unread || exit 1
 run node test/ui/unread-jump.js http://127.0.0.1:8945/#peer=user:2
 # The same landing is a scroll position in the reader's own chat, so it keeps

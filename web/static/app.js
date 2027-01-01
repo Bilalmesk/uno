@@ -15130,11 +15130,21 @@ const HISTORY_PRELOAD_SCREENS = 3;
 // on an unread landing must keep exactly the window the core bounded until
 // somebody moves it, so a page is fetched ahead of a reader and never ahead of
 // the app's own scroll position. Set by the gesture listeners on the message
-// pane, read by the paging trigger.
+// pane and by a small scroll while one is fresh, read by both paging triggers.
 let historyGestureAt = -Infinity;
 let historyGestureTop = -1;
+let historyGestureDown = false;
 function historyPreloadDistance(box) {
   return Math.max(HISTORY_EDGE, box.clientHeight * HISTORY_PRELOAD_SCREENS);
+}
+// The same distance downwards. A reader walking down from an unread landing is
+// inside a window the core bounded, and the page of newer messages has to be
+// there before they reach the end of what is loaded, not after. The page is
+// appended without moving them unless they were at the very bottom (160px), so
+// a prefetch cannot chain into pulling every message between the landing and
+// the newest one.
+function historyPreloadEnd(box) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight < historyPreloadDistance(box);
 }
 function nearHistoryEnd(box) {
   return box.scrollHeight - box.scrollTop - box.clientHeight < HISTORY_EDGE;
@@ -27342,15 +27352,20 @@ function bindApp() {
     const top = box.scrollTop;
     const moved = historyGestureTop >= 0 ? top - historyGestureTop : 0;
     historyGestureTop = top;
+    // Downward, and by less than a page: that is a reader scrolling, not the
+    // app pinning itself to the bottom after an append.
+    historyGestureDown = moved > 0 && moved < 200;
     // A scrollbar drag keeps moving the list after the press that started it, so
     // a small movement while a gesture is fresh is the reader still scrolling.
     if (moved !== 0 && Math.abs(moved) < 200 && performance.now() - historyGestureAt < 5000) {
       historyGestureAt = performance.now();
     }
     // The next page is asked for three screens out, so a reader walking up the
-    // history meets it already there instead of waiting at the top, and only
-    // once they have moved it themselves.
-    if (performance.now() - historyGestureAt < 1500 && box.scrollTop < historyPreloadDistance(box)) loadOlder();
+    // history meets it already there instead of waiting at the top. Both
+    // directions wait for the reader: a chat that opened on an unread landing
+    // keeps exactly the window the core bounded until someone moves it.
+    const moving = performance.now() - historyGestureAt < 1500;
+    if (moving && box.scrollTop < historyPreloadDistance(box)) loadOlder();
     // The bottom of the current DOM window is not the end of history.
     // Extend one contiguous page, not the entire remaining memory cache.
     // Trimming the head must not move the reader past unread intermediate rows.
@@ -27369,7 +27384,9 @@ function bindApp() {
     // paintJumpVisibility, which asks jumpShouldShow() rather than the scroll
     // position alone.
     const memoryEnd = state.memTo >= state.messages.length;
-    if (memoryEnd && nearHistoryEnd(box)) void loadNewer();
+    // A page is fetched ahead of a reader who is scrolling down, never ahead of
+    // the app's own scroll position and never on a keypress alone.
+    if (memoryEnd && historyPreloadEnd(box) && historyGestureDown && moving) void loadNewer();
     paintJumpVisibility();
     scanVisibleUnread();
   });

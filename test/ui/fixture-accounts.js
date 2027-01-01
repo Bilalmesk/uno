@@ -53,6 +53,7 @@ async function install(page) {
         const token = holds.find((h) => !h.released && path.startsWith(h.prefix) &&
           (!h.scopeOnly || h.scopeOnly === scopeForReply));
         const send = () => queueMicrotask(() => {
+          if (token) token.delivered = (token.delivered || 0) + 1;
           // Whatever the reply changes about the fixture's own state happens
           // when the answer is delivered, not when the request is made: a case
           // has to be able to hold the switch and see the old account still

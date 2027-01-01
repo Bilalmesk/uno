@@ -55,16 +55,32 @@ const { A, B } = require('./fixture-accounts-ids');
     const selectCalls = await page.evaluate(() =>
       window.fixtureCalls.filter((call) => call.path === '/api/accounts/select').map((call) => call.body));
     assert.equal(selectCalls.length, 1, 'the switch was requested once');
+    assert.equal(await page.evaluate(() => window.fixtureHolds[2]?.pending || 0), 1,
+      'the switch answer was held, not delivered, while the first account\'s reply settled');
     assert.deepEqual(selectCalls[0], { id: B.profile }, 'the switch named the second account');
 
     // Releasing the first account's reply while the switch is pending must not
     // publish into the document that is on its way out.
     const releasedWhileChanging = await page.evaluate(() => window.fixtureRelease(1));
     assert.equal(releasedWhileChanging, true, 'the held chat reply was released during the switch');
-    await page.waitForFunction(() => accountView.changing === true);
-    const drawn = await page.$$eval('.msg .body', (rows) => rows.map((row) => row.textContent).join('|'));
-    assert.ok(!drawn.includes('Channel in First Account'),
-      'a reply released during the switch is not drawn: ' + (drawn || '(nothing drawn)'));
+    // The reply has to have settled in the page before the switch is released,
+    // or the case proves nothing about ordering.
+    // Opening a chat can ask for its messages more than once, so what matters
+    // is that every held reply settled - not that there was exactly one.
+    await page.waitForFunction(() => {
+      const held = window.fixtureHolds[1];
+      return held && held.delivered > 0 && held.delivered === held.pending;
+    }, { timeout: 5000 });
+    const settled = await page.evaluate(() => ({ delivered: window.fixtureHolds[1].delivered, pending: window.fixtureHolds[1].pending }));
+    assert.ok(settled.delivered > 0 && settled.delivered === settled.pending,
+      'every held reply for the first account settled before the switch was released: ' + JSON.stringify(settled));
+    assert.equal(await page.evaluate(() => accountView.changing), true,
+      'the switch was still pending when that reply settled');
+    // The stale rows are the first account's own bodies for this peer, which is
+    // the text a row would carry if the reply were published here.
+    const drawn = await page.$$eval('.msg .body', (rows) => rows.map((row) => row.textContent));
+    assert.equal(drawn.filter((text) => text.startsWith('First Account channel:9')).length, 0,
+      'no stale row from the first account is drawn during the switch: ' + JSON.stringify(drawn));
 
     await Promise.all([
       page.waitForNavigation({ waitUntil: 'networkidle2' }),

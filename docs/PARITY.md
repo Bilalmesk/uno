@@ -11,6 +11,11 @@ client, not a live account.
 
 ## Manual evidence across eleven clients
 
+| Feature | Client and pinned source lines | Uno status | Test or remaining check |
+| --- | --- | --- | --- |
+| Inbound signaling packet size and call identity | Web A `src/api/gramjs/methods/phoneCallState.ts:132-157` and `src/lib/calls/signaling/signalingChannel.ts:7,65-82` | unverified | Uno caps the entire wire packet at 1 MiB before retention and decoding. `TestCallSignalQueueAdmission` checks boundary, buffer reuse and overflow. `TestOversizedSignalNeverReachesDecoder` covers both directions. Pinned module reconstruction matched locally. Live interoperability remains unverified. |
+| Activation, teardown and bounded SCTP requests | Web A `src/api/gramjs/methods/phoneCallState.ts:13-14,63-72,90-130,159-188`, `src/lib/calls/signaling/signalingChannel.ts:22-63` | partial | Uno uses V2 direct signaling messages over Telegram with a 64-entry receive queue. Its relay-only media policy is independent of this framing. `internal/remote/calls/protocol_test.go` checks the advertised protocol. SCTP signaling, ordering through teardown and timeout configuration need separate fixtures. |
+
 Use the [file ledger](AUDIT_PROGRESS.md) for pins and read coverage. The
 clients named here are those inspected so far. Omission means unknown.
 The older Desktop rows without pinned source lines are leads for manual

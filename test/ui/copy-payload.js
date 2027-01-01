@@ -362,6 +362,129 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       !!w && w.html === '<blockquote>quoted line\nsecond line</blockquote>' && w.plain === 'quoted line\nsecond line',
       w ? JSON.stringify(w.html) : 'nothing was written');
 
+    // 11. The two image corrections, which had no cases of their own.
+    //
+    //     Both exports ask the caller's guard again after the point where the
+    //     bytes arrive, because a row can leave the screen while a write is in
+    //     flight: a reload, a delete, a switch. Copy image returned 'copied'
+    //     straight after the clipboard write without asking, and the notice
+    //     that follows it depended on the intent alone - so a copy whose row
+    //     was reloaded under it still said "Copied" about a picture that is no
+    //     longer the one on screen. Save image's two failure toasts were
+    //     unguarded for the same reason: a fetch that fails after the row went
+    //     away told the reader to try again on a message that is not there.
+    //
+    //     Each pair is a control and a retirement: the control proves the
+    //     harness can hear the announcement at all, so silence in the retired
+    //     case is the guard and not a toast nobody could have seen.
+    const photoRow = (id) => ({
+      peer_key: 'user:1', msg_id: id, text: '', sender_key: 'user:1', ts: now - 30, edit_ts: 0,
+      media_kind: 'photo', media_json: '{"kind":"photo","photo_id":123,"w":2,"h":2,"size":77}',
+      photo_revision: 'f'.repeat(32), out: false, reply_to: 0, reactions: '',
+      entities: JSON.stringify([]),
+    });
+    // A clipboard write the case releases by hand, because the stub's held write
+    // can only reject: the property here is about a write that SUCCEEDS after the
+    // row has gone, which is the path that used to claim it copied.
+    const holdImageWrite = () => page.evaluate(() => {
+      // The pristine write, kept once: a second hold that captured the first
+      // wrapper would nest two promises and the copy would never settle, which
+      // looks exactly like a guard.
+      window.__realClipWrite = window.__realClipWrite || navigator.clipboard.write.bind(navigator.clipboard);
+      const real = window.__realClipWrite;
+      window.__releaseImageWrite = null;
+      window.__imageWriteEntered = false;
+      navigator.clipboard.write = (items) => new Promise((resolve, reject) => {
+        window.__imageWriteEntered = true;
+        window.__releaseImageWrite = () => { try { resolve(real(items)); } catch (err) { reject(err); } };
+      });
+    });
+    const releaseImageWrite = async () => {
+      await page.evaluate(() => { if (window.__releaseImageWrite) window.__releaseImageWrite(); });
+      await sleep(600);
+    };
+
+    // 11a. Copy image, control: the row stays, so the copy says it copied.
+    await putAndShow(photoRow(7201));
+    let imgBefore = (await toastCalls()).length;
+    await holdImageWrite();
+    await useAction(7201, 'copy_image');
+    await releaseImageWrite();
+    let imgCalls = (await toastCalls()).slice(imgBefore);
+    check('an image copy whose row is still there says it copied',
+      imgCalls.some((t) => /^copied$/i.test(t.trim())), JSON.stringify(imgCalls));
+
+    // 11b. Copy image, retired: the history reloads while the write is held, and
+    //      the write then succeeds. Nothing may be announced.
+    await putAndShow(photoRow(7202));
+    imgBefore = (await toastCalls()).length;
+    await holdImageWrite();
+    await useAction(7202, 'copy_image');
+    // The write has to be the thing that is in flight, not the fetch: a reload
+    // that lands before the pre-write check makes every version silent, and the
+    // case would pass on code that has no guard at all.
+    const entered = await page.waitForFunction(() => window.__imageWriteEntered === true, { timeout: 5000 })
+      .then(() => true).catch(() => false);
+    check('the image write was in flight before the row was retired', entered, entered ? '' : 'the copy never reached the clipboard write');
+    // Retired the way another device retires a row: the message is deleted
+    // under the copy while its bytes are on their way to the clipboard. A
+    // reload is not used here because it also takes the export intent with it,
+    // and the defect is precisely the retirement that leaves the intent alone.
+    await page.evaluate((id) => {
+      const one = state.messages.find((m) => m.msg_id === id);
+      if (one) one.deleted = true;
+    }, 7202);
+    await sleep(200);
+    await releaseImageWrite();
+    imgCalls = (await toastCalls()).slice(imgBefore);
+    check('an image copy whose row was deleted under it says nothing',
+      imgCalls.length === 0, JSON.stringify(imgCalls));
+
+    // 11c. Save image, control: the fetch fails with the row still on screen, so
+    //      the reader is told the save did not happen.
+    await putAndShow(photoRow(7203));
+    const failMediaFetch = (id) => page.evaluate((msg) => {
+      const real = window.fetch.bind(window);
+      window.__releaseMedia = null;
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.includes('/api/media-b64') && url.includes('id=' + msg)) {
+          return new Promise((resolve, reject) => {
+            window.__releaseMedia = () => { window.fetch = real; reject(new Error('the bytes never arrived')); };
+          });
+        }
+        return real(input, init);
+      };
+    }, id);
+    const failHeldMedia = async () => {
+      await page.evaluate(() => { if (window.__releaseMedia) window.__releaseMedia(); });
+      await sleep(600);
+    };
+    let saveBefore = (await toastCalls()).length;
+    await failMediaFetch(7203);
+    await useAction(7203, 'save_media');
+    await failHeldMedia();
+    let saveCalls = (await toastCalls()).slice(saveBefore);
+    check('a save that fails with the row still there says it could not save',
+      saveCalls.some((t) => /could not save the image/i.test(t)), JSON.stringify(saveCalls));
+
+    // 11d. Save image, retired: the same failure, but the row reloads first. The
+    //      toast is about a message that is no longer on screen, so it must not
+    //      be said at all.
+    await putAndShow(photoRow(7204));
+    saveBefore = (await toastCalls()).length;
+    await failMediaFetch(7204);
+    await useAction(7204, 'save_media');
+    await page.evaluate((id) => {
+      const one = state.messages.find((m) => m.msg_id === id);
+      if (one) one.deleted = true;
+    }, 7204);
+    await sleep(200);
+    await failHeldMedia();
+    saveCalls = (await toastCalls()).slice(saveBefore);
+    check('a save that fails after its row was deleted says nothing',
+      saveCalls.length === 0, JSON.stringify(saveCalls));
+
     check('no uncaught page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   } catch (err) {
     check('the harness itself completed', false, String((err && err.message) || err).slice(0, 300));

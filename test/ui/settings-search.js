@@ -537,11 +537,39 @@ const puppeteer = require('puppeteer-core');
       assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
         name + ' in a query still finds the label');
     }
-    // And the other direction: the label without the marks is found by a query
-    // without them, and a query with a mark that changes the letter is not.
+    // The other direction: a label that carries the marks is still found by a
+    // plain query. The real labels are not changed for a test, so this is asked
+    // of the normalisation itself: the plain query has to be contained in the
+    // marked label, not only the other way round.
+    for (const [mark, name] of [['\u0653', 'maddah above'], ['\u0654', 'hamza above'], ['\u0655', 'hamza below']]) {
+      const contained = await page.evaluate(([plain, m]) => {
+        const marked = plain.replace('ه', 'ه' + m);
+        return settingsSearchText(marked).includes(settingsSearchText(plain));
+      }, [plainPeerLabel, mark]);
+      assert.equal(contained, true, 'a label carrying ' + name + ' is still found by the plain query');
+    }
     await search(plainPeerLabel);
     assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
       'the plain label still finds itself after the marks were added to the strip list');
+
+    // NFKC composes a decomposed alef plus hamza into a single letter, so the
+    // hamza letters stay distinct from the bare letter they are built from: a
+    // search for the bare alef must not find the hamza one, and the composed and
+    // decomposed spellings of the same letter must match each other.
+    for (const [base, composed, name] of [
+      ['ا', 'أ', 'alef with hamza above'],
+      ['ا', 'إ', 'alef with hamza below'],
+      ['و', 'ؤ', 'waw with hamza'],
+      ['ي', 'ئ', 'yeh with hamza'],
+    ]) {
+      const decomposed = composed.normalize('NFD');
+      assert.equal(await page.evaluate(c => settingsSearchText(c), decomposed),
+        await page.evaluate(c => settingsSearchText(c), composed),
+        'a decomposed ' + name + ' matches its composed spelling');
+      assert.notEqual(await page.evaluate(c => settingsSearchText(c), composed),
+        await page.evaluate(c => settingsSearchText(c), base),
+        name + ' is not the bare letter: the hamza rule is unchanged');
+    }
     await search('إظهار محرك المحادثة في الملف الشخصي');
     assert.deepEqual(await results(), [], 'different Arabic letters are not equivalent');
 

@@ -41,3 +41,12 @@
   on a disposable Telegram test group. The RPC replaces a complete grant set
   without a server-side comparison. Re-read the actor and target first.
   Keep unsupported rights and ownership transfer outside this editor.
+* **Group ICE credentials** — Web A `src/lib/vibecalls/types.ts:50-73,94-126`
+  distinguishes group ICE descriptions from individual call TURN credentials.
+  A server candidate or ICE password alone cannot authorize a local relay
+  allocation. Prove both media and presentation paths with direct egress
+  denied and with TURN lost during use. Never retry via a direct route.
+* **Registration and recovery** — Verify terms prompts, expired challenges
+  and reset warnings with synthetic fixtures first. No account was created,
+  reset or recovered. Live checks need isolated test credentials and a
+  controlled recovery destination. Never substitute a personal session.

@@ -156,9 +156,12 @@ func (h *Hub) Publish(ev Event) {
 
 // Manager owns the MTProto client and the login state machine.
 type Manager struct {
-	mediaUse    sync.RWMutex
-	support     diag.ProfileSupport
-	callSupport diag.CallSupport
+	mediaUse         sync.RWMutex
+	mediaAdded       atomic.Int64
+	mediaTrimStarted atomic.Bool
+	mediaTrimming    atomic.Bool
+	support          diag.ProfileSupport
+	callSupport      diag.CallSupport
 
 	// streams holds the media being fetched while they are watched, so a second
 	// request for the same video joins the fetch already running instead of
@@ -181,6 +184,8 @@ type Manager struct {
 	outgoing    *outgoingCall       // guarded by mu
 	channelJoin *channelJoinSession // guarded by mu
 	joinReview  *joinRequestReview  // guarded by mu
+	banReview   *memberBanReview    // guarded by mu
+	adminReview *adminEditReview    // guarded by mu
 
 	// pinSource answers "which message does this chat pin now" for the tests
 	// that drive a pin update without a signed-in session. Nil in a real run,
@@ -759,6 +764,16 @@ type updateApplier interface {
 // to the dispatcher: a live message must never be dropped because the catch-up
 // loop is between connections.
 func (m *Manager) handleRawUpdates(ctx context.Context, update tg.UpdatesClass) error {
+	// Login updates arrive before profile verification. Forward only a wakeup,
+	// never the update itself, and keep the cache guard below in force.
+	if containsLoginUpdate(update) {
+		m.mu.Lock()
+		awaiting := m.state == StateNeedPhone && m.self == nil
+		m.mu.Unlock()
+		if awaiting {
+			m.hub.Publish(Event{Type: "qr_refresh", Data: struct{}{}})
+		}
+	}
 	if m.verifyAccount != nil && !m.profileVerified.Load() {
 		return nil // An as-yet unverified connection must not write this cache.
 	}
@@ -1034,6 +1049,8 @@ func (m *Manager) setSelf(u *tg.User) error {
 	m.profileVerified.Store(true)
 	m.self = self
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	m.mu.Unlock()
 	if peer, ok := peerFromUser(u); ok {
 		_ = m.st.UpsertPeer(peer)
@@ -1065,6 +1082,8 @@ func (m *Manager) stop(wait bool) bool {
 	m.vaultScanEpoch++
 	m.pinLookups = nil
 	m.joinReview = nil
+	m.banReview = nil
+	m.adminReview = nil
 	cancel := m.cancel
 	done := m.runDone
 	m.mu.Unlock()
@@ -1121,6 +1140,10 @@ func (m *Manager) waitConnected(ctx context.Context) error {
 
 // SendCode asks Telegram to send a login code to phone.
 func (m *Manager) SendCode(ctx context.Context, phone string) error {
+	if !m.credentialsMu.TryLock() {
+		return errors.New("another sign-in request is in progress")
+	}
+	defer m.credentialsMu.Unlock()
 	if m.client == nil {
 		return errors.New("not connected to Telegram yet, try again in a moment")
 	}

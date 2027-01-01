@@ -163,7 +163,9 @@ func TestNativeLargeUploadCancelWorksWithEverySharedSlotBusy(t *testing.T) {
 	if reply := read(24); reply.Status != http.StatusOK || count.Load() != 3 {
 		t.Fatalf("duplicate cancel was not acknowledged: %+v calls=%d", reply, count.Load())
 	}
-	if _, err := handle.Stat(); !errors.Is(err, os.ErrClosed) {
+	// Stat can return a raw invalid-handle error on Windows. Seek goes
+	// through the file descriptor's closed check on all platforms.
+	if _, err := handle.Seek(0, io.SeekCurrent); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("local cancel did not close the correct file: %v", err)
 	}
 }

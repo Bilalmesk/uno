@@ -3,6 +3,7 @@ package calls
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -47,17 +48,23 @@ var ErrNoRelay = errors.New("no usable relay endpoint for this call")
 // refusal and would surface as a broken call instead of an honest one. An entry
 // with no host at all produces no URL, so it is just as unusable.
 func usableRelay(w *tg.PhoneConnectionWebrtc) bool {
-	return w.Turn && w.Port > 0 && w.Username != "" && w.Password != "" && (w.IP != "" || w.Ipv6 != "")
+	return w != nil && w.Turn && w.Port > 0 && w.Port <= 65535 &&
+		w.Username != "" && w.Password != "" && len(relayHosts(w)) > 0
 }
 
-// relayHosts expands the addresses a TURN entry offers.
+// Telegram supplies literal IPs. Never resolve a hostname or interpret URL
+// syntax from either field. A malformed address need not spoil its sibling.
 func relayHosts(w *tg.PhoneConnectionWebrtc) []string {
 	var hosts []string
-	if w.IP != "" {
-		hosts = append(hosts, w.IP)
-	}
-	if w.Ipv6 != "" {
-		hosts = append(hosts, "["+w.Ipv6+"]")
+	for _, raw := range []string{w.IP, w.Ipv6} {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || addr.Zone() != "" {
+			continue
+		}
+		addr = addr.Unmap()
+		if addr.IsGlobalUnicast() || addr.IsLoopback() {
+			hosts = append(hosts, addr.String())
+		}
 	}
 	return hosts
 }
@@ -70,7 +77,7 @@ func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
 			continue
 		}
 		for _, host := range relayHosts(w) {
-			addr := net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(w.Port))
+			addr := net.JoinHostPort(host, strconv.Itoa(w.Port))
 			servers = append(servers, webrtc.ICEServer{
 				URLs:       []string{"turn:" + addr + "?transport=udp"},
 				Username:   w.Username,
@@ -90,7 +97,7 @@ func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	for _, conn := range conns {
 		switch c := conn.(type) {
 		case *tg.PhoneConnectionWebrtc:
-			if c.Turn && c.Port > 0 {
+			if c != nil && c.Turn && c.Port > 0 {
 				turn++
 			}
 		case *tg.PhoneConnection:
@@ -132,4 +139,38 @@ func noRelayError(conns []tg.PhoneConnectionClass) error {
 // half stops holding.
 func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
 	return cand != nil && cand.Typ == webrtc.ICECandidateTypeRelay
+}
+
+// A peer's type claim alone can't prove the route. Local TURN-only
+// gathering remains mandatory even when the remote claims a relay.
+func remoteRelay(line string) *webrtc.ICECandidate {
+	if len(line) > 2048 || strings.ContainsAny(line, "\x00\r\n") {
+		return nil
+	}
+	addr, err := netip.ParseAddr(candidateAddress(line))
+	if err != nil || addr.Zone() != "" {
+		return nil
+	}
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() && !addr.IsLoopback() {
+		return nil
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 8 || fields[6] != "typ" || fields[7] != "relay" {
+		return nil
+	}
+	port, err := strconv.ParseUint(fields[5], 10, 16)
+	if err != nil || port == 0 {
+		return nil
+	}
+	cand, err := parseCandidate(line)
+	if err != nil || !relayCandidateOnly(cand) || cand.Component != 1 ||
+		cand.Protocol != webrtc.ICEProtocolUDP || cand.Port != uint16(port) ||
+		!net.ParseIP(cand.Address).Equal(net.IP(addr.AsSlice())) {
+		return nil
+	}
+	cand.Address = addr.String()
+	// Diagnostic metadata is never needed to route a connectivity check.
+	cand.RelatedAddress, cand.RelatedPort = "", 0
+	return cand
 }

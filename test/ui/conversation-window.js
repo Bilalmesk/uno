@@ -109,6 +109,24 @@ const puppeteer = require('puppeteer-core');
       };
     });
     assert.deepEqual(sends,{localIDs:2,ids:[205,206],text:'edited echo',copies:1});
+    const fromGap = await page.evaluate(async () => {
+      const peer = state.active;
+      state.historyAfter = 200;
+      state.resumeLoad = state.chatLoad;
+      renderMessages();
+      let reply;
+      const original = window.fetch;
+      window.fetch = (url, init) => new URL(url, location.href).pathname === '/api/send'
+        ? new Promise(resolve => { reply = resolve; }) : original(url, init);
+      document.querySelector('#composer').value = 'at the tail';
+      const sending = sendMessage();
+      const immediate = document.querySelector('#messages').textContent.includes('at the tail');
+      reply(Response.json({message:{msg_id:207, text:'at the tail', ts:1700000207, out:true, peer_key:peer}}));
+      await sending;
+      return {immediate, edge:state.historyAfter, last:state.messages.at(-1)?.msg_id,
+        copies:document.querySelectorAll('.msg[data-id="207"]').length};
+    });
+    assert.deepEqual(fromGap,{immediate:true,edge:0,last:207,copies:1});
     assert.deepEqual(errors,[]);
     console.log('PASS resume, page races, flood fallback and out-of-order arrivals',result);
   } finally { await browser.close(); }

@@ -16036,7 +16036,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const eb = $('#edit-bar'); if (eb) eb.hidden = true;
   // Don't let back-scrolling compete with the first page while it is in flight.
   state.hasMore = false;
-  restoreDraft();
+  if (!opts.sending) restoreDraft();
   $('#reply-bar').hidden = true;
   const peer = peerOf(key);
   if (peer) renderChatHead(peer);
@@ -17645,7 +17645,7 @@ async function sendMessage() {
   const raw = box.value;
   const text = raw.trim();
   const peer = state.active;
-  const current = textSendView(peer);
+  let current = textSendView(peer);
   // Editing is not sending. An empty composer during an edit means the caption
   // is being cleared, and saveEdit decides whether this message can be emptied;
   // checking the text here first would leave that clear with no way to ask.
@@ -17691,10 +17691,20 @@ async function sendMessage() {
     media_json: '',
   };
   pending.pending = true;
+  if (state.historyAfter) {
+    // A pending row at the end of a partial history must not make an unseen
+    // live suffix look contiguous. Start a latest-page visit now. Its cache
+    // and live responses both retain the synthetic row until the send settles.
+    const unsent = state.messages.filter(m => m.msg_id < 0);
+    void openPeer(peer, 0, null, { latest: true, sending: true });
+    current = textSendView(peer);
+    if (!current) return;
+    state.messages.push(...unsent);
+  }
   state.messages.push(pending);
   // Sending puts the reader back on the newest message, so the window follows
   // them there and the bubble is drawn where they will look for it.
-  if (state.memTo < state.messages.length - 1) {
+  if (!state.memTo || state.memTo < state.messages.length - 1) {
     state.pinBottom = true;
     forceMessagesPaint();
   } else {

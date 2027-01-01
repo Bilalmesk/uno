@@ -17,11 +17,19 @@ const puppeteer = require('puppeteer-core');
       let calls = 0, held;
       const passwords = [];
       let backs = 0;
+      const deliveries = [];
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
       const code = seconds => ({ status: { state: 'need_phone' }, image: { png, expires: Date.now() / 1000 + seconds } });
       const reply = body => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
       await page.setRequestInterception(true);
       page.on('request', req => {
+        if (req.url().endsWith('/api/auth/phone')) {
+          return req.respond(reply({state:'need_code',code_channel:'app',can_call:true,resend_at:Date.now()+2500}));
+        }
+        if (/\/api\/auth\/(call|resend|code)$/.test(req.url())) {
+          deliveries.push(req);
+          return;
+        }
         if (req.url().endsWith('/api/auth/password/back')) {
           assert.equal(req.method(), 'POST');
           assert.equal(req.postData(), '{}');
@@ -128,9 +136,49 @@ const puppeteer = require('puppeteer-core');
       assert.deepEqual(await page.$eval(field, el=>[el.value,el.type]),['','password']);
       assert.equal(await page.$eval('#password-hint', el=>el.textContent),'');
       assert.equal(await page.$eval('#form-phone input', el=>el===document.activeElement),true);
+      await page.type('#form-phone input', '+0000000');
+      await page.click('#form-phone .primary');
+      await page.waitForSelector('#code-wait', {visible:true,timeout:5000});
+      assert.match(await page.$eval('#code-wait', el=>el.textContent),lang==='ar'?/رمز/:/another code/);
+      assert.equal(await page.$eval('#resend-code', el=>el.disabled),true);
+      assert.equal(await page.$eval('#call-code', el=>el.disabled),true);
+      await page.type('#form-code input','123');
+      await page.waitForFunction(()=>!document.querySelector('#call-code').disabled,{timeout:6000});
+      assert.equal(deliveries.length,0);
+      const call = page.waitForRequest(r=>r.url().endsWith('/api/auth/call'));
+      await page.click('#call-code');
+      await call;
+      assert.equal(await page.$eval('#resend-code', el=>el.disabled),true);
+      await page.$eval('#form-code', form=>form.requestSubmit());
+      await deliveries[0].respond(reply({state:'need_code',code_channel:'sms'}));
+      await page.waitForFunction(()=>document.querySelector('#call-code').hidden && !document.querySelector('#resend-code').disabled);
+      assert.equal(await page.$eval('#form-code input', el=>el.value),'');
+      assert.equal(deliveries.length,1);
+      const resend = page.waitForRequest(r=>r.url().endsWith('/api/auth/resend'));
+      await page.click('#resend-code');
+      await resend;
+      await deliveries[1].respond({...reply({error:'wait',retry_after:2}),status:429});
+      await page.waitForFunction(()=>!document.querySelector('#form-code input').disabled);
+      assert.equal(await page.$eval('#resend-code', el=>el.disabled),true);
+      assert.equal(await page.$eval('#form-code .primary', el=>el.disabled),true);
+      await page.waitForFunction(()=>!document.querySelector('#resend-code').disabled);
+      const retry = page.waitForRequest(r=>r.url().endsWith('/api/auth/resend'));
+      await page.click('#resend-code');
+      await retry;
+      await deliveries[2].respond(reply({state:'need_code',resend_at:Date.now()+60000}));
+      await page.waitForSelector('#code-wait',{visible:true});
+      await page.waitForFunction(()=>!document.querySelector('#form-code input').disabled);
+      await page.type('#form-code input','12345');
+      const signIn = page.waitForRequest(r=>r.url().endsWith('/api/auth/code'));
+      await page.click('#form-code .primary');
+      await signIn;
+      assert.deepEqual(JSON.parse(deliveries[3].postData()),{code:'12345'});
+      await deliveries[3].respond(reply({state:'need_password'}));
+      await page.waitForSelector('#form-password',{visible:true});
+      assert.equal(await page.$eval('#form-code input', el=>el.value),'');
       assert.deepEqual(errors, []);
       await page.close();
-      console.log('PASS', lang, 'QR expiry, cancellation, stale reply, password masking, flood wait, refusal and cleanup');
+      console.log('PASS', lang, 'QR expiry, cancellation, stale reply, password masking, flood wait, refusal, cleanup and code resend deadlines');
     }
   } finally {
     await browser.close();

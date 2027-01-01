@@ -32,7 +32,8 @@ type Conn struct {
 
 	// note records a milestone into the call's summary. Nil on a Conn built
 	// without a Client, such as the loopback harness.
-	note func(func(*Summary))
+	note         func(func(*Summary))
+	initialVideo bool
 
 	// emit sends an encoded JSON signaling message to the peer.
 	emit func(payload []byte)
@@ -553,9 +554,13 @@ func (c *Conn) recvTrack(kind webrtc.RTPCodecType, ssrc uint32) {
 }
 
 func (c *Conn) sendMediaState() {
+	video := "inactive"
+	if c.initialVideo {
+		video = "active"
+	}
 	c.emitJSON(mediaStateMessage{
 		Type:            typeMediaState,
-		VideoState:      "active",
+		VideoState:      video,
 		ScreencastState: "inactive",
 	})
 }

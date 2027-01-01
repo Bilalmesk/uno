@@ -10,6 +10,9 @@ media and incoming-call logic are unchanged. Some standard-library-only
 upstream tests are retained; product-path tests live in internal/tg.
 
 Changes from that tag:
+- Announce camera activity according to the outgoing call mode. Voice
+  calls and incoming connections default to inactive video. This only
+  describes the initial mode, not subsequent browser control changes.
 - Check the full channel list before storing stream identifiers. Reject
   duplicate streams, malformed codecs and invalid retransmission links.
 - Validate peer ICE credentials, DTLS roles and SHA-2 fingerprint formatting

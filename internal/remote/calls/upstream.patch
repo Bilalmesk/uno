@@ -573,3 +573,10 @@
  }
  
  func TestIntersect(t *testing.T) {
+--- a/webrtc_setup.go
++++ b/webrtc_setup.go
+@@ -74 +74,3 @@
+-	se.SetICETimeouts(30*time.Second, 60*time.Second, 2*time.Second)
++	// Pion adds the disconnected and failed intervals. Give a silent
++	// relay about 20 seconds to recover without changing ICE policy.
++	se.SetICETimeouts(5*time.Second, 15*time.Second, 2*time.Second)

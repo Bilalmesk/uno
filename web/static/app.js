@@ -1155,6 +1155,7 @@ Object.assign(AR, {
   'Ban applied.': 'تم الحظر.',
   'Ban lifted.': 'تم رفع الحظر.',
   'This review is out of date. Reload the member list before deciding again.': 'هذه المراجعة قديمة. أعد تحميل قائمة الأعضاء قبل أن تقرّر مرة أخرى.',
+  'This list is out of date. Reload it before deciding.': 'هذه القائمة قديمة. أعد تحميلها قبل أن تقرّر.',
   'The change may have been applied. Reload the member list to see the current state.': 'قد يكون التغيير قد طُبّق. أعد تحميل قائمة الأعضاء لترى الحالة الحالية.',
   'Choose a ban duration.': 'اختر مدة الحظر.',
   'Telegram accepted the unban.': 'قبل تيليجرام رفع الحظر.',
@@ -7098,7 +7099,13 @@ async function loadBanMembers() {
   if (!membersCurrent(membersView) || !$('#member-bans').open || banView?.sending) return;
   banView?.request.abort();
   const mode = $('#ban-mode').value;
-  const view = banView = { parent: membersView, mode, request: new AbortController(), stale: false, outcome: '' };
+  // The session this list is being read under, captured before the fetch. Rows
+  // are stamped from this, not from the moment a row happens to be clicked: a
+  // late list from a session that is gone must not be able to hand out rows that
+  // are freshly stamped with the new session's generation.
+  const view = banView = { parent: membersView, mode, request: new AbortController(), stale: false, outcome: '',
+    owner: { account: signedInAccount(), generation: sessionGeneration,
+      peer: membersView.target.peer, capability: membersView.capability || '' } };
   const { peer, account } = view.parent.target;
   const list = $('#ban-rows');
   const status = $('#ban-status');
@@ -7130,13 +7137,10 @@ async function loadBanMembers() {
       button.addEventListener('click', () => {
         if (!currentBanView(view) || view.choice || view.sending || view.stale) return;
         view.choice = { row, button, reviewed: {
-          account: signedInAccount(),
-          generation: sessionGeneration,
-          peer: view.parent.target.peer,
+          ...view.owner,
           user: row.key,
           action: unban ? 'unban' : 'ban',
           revision: row.revision,
-          capability: view.parent.capability || '',
         } };
         list.hidden = true;
         status.textContent = '';
@@ -7161,6 +7165,13 @@ async function loadBanMembers() {
       item.append(button);
       return item;
     });
+    // A list read under a session that is gone is not this session's answer, and
+    // its rows must not be published as if it were.
+    if (view.owner.generation !== sessionGeneration || view.owner.account !== signedInAccount()) {
+      view.stale = true;
+      status.textContent = t('This list is out of date. Reload it before deciding.');
+      return;
+    }
     list.replaceChildren(...rows);
     view.loaded = true;
     $('#ban-search').disabled = false;
@@ -7195,6 +7206,13 @@ async function submitMemberBan(view) {
   }
   const { account, peer } = view.parent.target;
   const action = view.mode === 'banned' ? 'unban' : 'ban';
+  if (reviewed.user !== row.key || reviewed.action !== action || reviewed.revision !== row.revision) {
+    view.choice = null;
+    clearBanChoice();
+    view.stale = true;
+    $('#ban-status').textContent = t('This review is out of date. Reload the member list before deciding again.');
+    return;
+  }
   const status = $('#ban-status');
   // Number('') is 0 and the core reads 0 as a ban with no end, so a missing
   // duration used to arrive as the most destructive reading of an empty value.
@@ -7241,14 +7259,26 @@ async function submitMemberBan(view) {
         ? t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => banExpiry(data.until))
         : t('Telegram accepted a permanent ban.');
   } catch {
-    if (currentBanView(view)) status.textContent = t('Could not confirm the change. Refresh before trying again.');
+    // A rejection that belongs to a session that has moved is not this session's
+    // failure, and saying "could not confirm" would invite a retry under an
+    // account that never reviewed it.
+    if (currentBanView(view) && banReviewCurrent(view, reviewed)) {
+      status.textContent = t('Could not confirm the change. Refresh before trying again.');
+    } else if (currentBanView(view)) {
+      view.outcome = 'unknown';
+      view.stale = true;
+      status.textContent = t('The change may have been applied. Reload the member list to see the current state.');
+    }
   } finally {
     if (currentBanView(view)) {
+      // The dialog's own state is always cleaned up, so the person is never left
+      // with a dead box; the parent is only re-read by the session that reviewed
+      // the decision.
       view.sending = false;
       clearBanChoice();
       $('#ban-search').disabled = true;
       $('#ban-refresh').focus();
-      void refreshMembers(view.parent);
+      if (banReviewCurrent(view, reviewed)) void refreshMembers(view.parent);
     }
   }
 }

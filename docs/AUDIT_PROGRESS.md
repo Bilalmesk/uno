@@ -8,9 +8,9 @@ full commit IDs. Paths below are relative to each pinned repository.
 
 ## Current checkpoint
 
-79 reference paths read through EOF. The 93,627 pinned blobs include
+80 reference paths read through EOF. The 93,627 pinned blobs include
 assets and separate copies in forks. 11 root licenses were checked separately
-and 93,537 paths remain unread. Directory entries and submodule pointers
+and 93,536 paths remain unread. Directory entries and submodule pointers
 are outside the blob count. The prior text scan used a narrower inventory.
 
 Each full read was checked against its Git blob. Matching lines in the eight
@@ -24,7 +24,7 @@ and [BLOCKERS.md](BLOCKERS.md) for results and verification limits.
 | TDesktop-x64/tdesktop | `a7dab9ad88` | 7,783 | 4 |
 | AyuGram/AyuGramDesktop | `faba7eebce` | 8,069 | 4 |
 | materialgram/materialgram | `bb524b361d` | 6,619 | 4 |
-| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 22 |
+| Ajaxy/telegram-tt | `5ccf8da819` | 15,461 | 23 |
 | morethanwords/tweb | `1ae8c3d000` | 11,748 | 8 |
 | UnigramDev/Unigram | `89e59151c2` | 3,528 | 16 |
 | kotatogram/kotatogram-desktop | `4561e1a33b` | 6,457 | 4 |
@@ -63,6 +63,7 @@ Telegram Desktop only, read through EOF in addition to those four paths
 * `src/lib/calls/signaling/signalingChannel.ts` lines 1–83
 * `src/lib/calls/signaling/messageCodec.ts` lines 1–39
 * `src/lib/calls/signaling/sctpAssociation.ts` lines 1–729
+* `src/lib/calls/sdp/sdpValidation.ts` lines 1–149
 
 * `src/api/gramjs/methods/calls.ts` lines 1–416
 * `src/api/gramjs/apiBuilders/calls.ts` lines 1–280
@@ -116,13 +117,13 @@ Telegram Desktop only, read through EOF in addition to those four paths
 
 ### Next source files
 
-1. Read Web A `src/lib/calls/sdp/sdpValidation.ts` from line 1. Compare
-   accepted descriptions with relay-only filtering in Uno. Keep group media
-   off until authenticated relay allocation is proven for every transport.
-2. Read Unigram `Telegram/Views/Supergroups/SupergroupBannedPage.xaml`
+1. Read Unigram `Telegram/Views/Supergroups/SupergroupBannedPage.xaml`
    from line 1. Compare group and channel search and empty states.
-3. Read Web K `src/pages/cards/AuthCodeCard.tsx` from line 1. Compare
+2. Read Web K `src/pages/cards/AuthCodeCard.tsx` from line 1. Compare
    code expiry, resend and cancellation with the anonymous fixture.
+
+3. Read Web A `src/lib/calls/sdp/sdpModel.ts` from line 1. Trace ICE and
+   DTLS field validation. Group media still requires authenticated relay allocation.
 
 ## License notes
 

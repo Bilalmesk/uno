@@ -152,6 +152,28 @@ func TestRelayOnlyGatherOptionsAreRelay(t *testing.T) {
 	}
 }
 
+func TestRemoteRelayGrammar(t *testing.T) {
+	const base = "candidate:1 1 udp 123 192.0.2.1 4000 typ relay"
+	exact := base + " x " + strings.Repeat("z", 512-len(base)-3)
+	for _, line := range []string{base, "a=" + base, exact, base + strings.Repeat(" x y", 16),
+		strings.Replace(base, ":1 ", ":"+strings.Repeat("f", 32)+" ", 1)} {
+		if remoteRelay(line) == nil {
+			t.Errorf("rejected valid candidate %q", line)
+		}
+	}
+	for _, line := range []string{exact + "x", base + strings.Repeat(" x y", 17), base + " x",
+		base + " x y\t", base + " x \u00a0", base + "  x y", strings.TrimPrefix(base, "candidate:"),
+		strings.Replace(base, ":1 ", ":"+strings.Repeat("f", 33)+" ", 1),
+		strings.Replace(base, ":1 ", ":! ", 1), strings.Replace(base, ":1 ", ": ", 1),
+		strings.Replace(base, " 1 ", " 01 ", 1), strings.Replace(base, "udp", "tcp", 1),
+		strings.Replace(base, "123", "0", 1), strings.Replace(base, "123", "0123", 1),
+		strings.Replace(base, "123", "4294967296", 1), strings.Replace(base, "4000", "004000", 1)} {
+		if remoteRelay(line) != nil {
+			t.Errorf("accepted invalid candidate %q", line)
+		}
+	}
+}
+
 func TestRemoteRelayAdmissionBeforeAndAfterSetup(t *testing.T) {
 	const valid = "candidate:1 1 udp 123 192.0.2.1 4000 typ relay raddr 10.1.1.1 rport 5555"
 	invalid := []string{
@@ -287,6 +309,9 @@ func TestRelayRelatedAddressPrivacy(t *testing.T) {
 				t.Fatalf("invalid candidates message: %s (%v)", messages[0], err)
 			}
 			line := msg.Candidates[0].SdpString
+			if remoteRelay(line) == nil {
+				t.Fatal("emitted relay cannot be received")
+			}
 			parsed, err := pion.UnmarshalCandidate(line)
 			if err != nil {
 				t.Fatalf("parse emitted candidate %q: %v", line, err)

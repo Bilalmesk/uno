@@ -65,7 +65,7 @@ func TestAdminLogAnswersAreDistinct(t *testing.T) {
 	// above are the route's decision rather than the only thing it can return.
 	w := httptest.NewRecorder()
 	serveAdminLog(w, httptest.NewRequest(http.MethodGet, path, nil),
-		func(_ context.Context, _, key, _, _ string) (tg.AdminPage, func() bool, error) {
+		func(_ context.Context, _, key, _, _ string, _ int64) (tg.AdminPage, func() bool, error) {
 			return tg.AdminPage{Peer: key, Events: []tg.AdminEvent{}}, func() bool { return true }, nil
 		})
 	if w.Code != http.StatusOK {

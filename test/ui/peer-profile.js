@@ -38,6 +38,7 @@ const puppeteer = require('puppeteer-core');
         };
         window.profileRequests = [];
         window.profilePosts = [];
+        window.reminders = [];
         // This fixture never opens a real camera or microphone, even if a
         // regression tries to start capture before confirmation.
         window.profileCaptureAttempts = 0;
@@ -76,6 +77,11 @@ const puppeteer = require('puppeteer-core');
           if (url.pathname === '/api/peer-profile') {
             window.profileRequests.push({peer,method:req.method,scope:req.account_scope});
             window.profileAnswers.push(answer);
+            return;
+          }
+          if (url.pathname === '/api/peer-profile/call-reminder' && req.method === 'POST') {
+            window.reminders.push({scope:req.account_scope, body:typeof req.body === 'string' ? JSON.parse(req.body) : req.body});
+            window.resolveReminder = answer;
             return;
           }
           if (url.pathname === '/api/peer-profile/block' && req.method === 'POST') {
@@ -457,11 +463,12 @@ const puppeteer = require('puppeteer-core');
         await openChat(key);
         await open(key);
         await reply({peer:key,kind:role,name:title,about:'Fixture about',live,member_count:members,
-          group_call: role === 'channel' ? {participants:0,scheduled:1900000000,title:'Weekly briefing'} :
+          group_call: role === 'channel' ? {participants:0,scheduled:Math.floor(Date.now()/1000)+3600,title:'Weekly briefing',revision:'e'.repeat(64),reminder:false} :
             {participants:8,title:'<b>Voice chat</b>',access_hash:'secret-call-hash'},
           ...(role==='supergroup' ? {online_count:5} : {})});
         await expectName(title);
         const labels = await text(rows);
+        assert.equal(Boolean(await page.$('#call-reminder')), role === 'channel');
         assert.doesNotMatch(labels,/secret-call-hash/);
         if (role === 'bot') assert.doesNotMatch(labels,/Voice chat/);
         else {
@@ -470,6 +477,20 @@ const puppeteer = require('puppeteer-core');
           if (role === 'channel') {
             assert.ok(labels.includes(lang === 'ar' ? 'مكالمة مجدولة' : 'Scheduled call'));
             assert.match(labels,/Weekly briefing/);
+            assert.match(labels,lang==='ar'?/أبلغني/:/Notify me/);
+            for (const [i,subscribed] of [true,false,true].entries()) {
+              await page.focus('#call-reminder');
+              await page.keyboard.press('Space');
+              await page.waitForFunction(n => window.reminders.length === n, {}, i+1);
+              const body = {peer:key,account_id:'90',revision:'e'.repeat(64),subscribed};
+              assert.deepEqual(await page.evaluate(() => window.reminders.at(-1)), {scope:'a'.repeat(32),body});
+              assert.deepEqual(await page.$eval('#call-reminder', el => [el.checked,el.disabled]),[!subscribed,true]);
+              await page.evaluate(data => window.resolveReminder(data), i===2 ? {...body,peer:'channel:7'} : body);
+              if (i<2) await page.waitForFunction(() => !document.querySelector('#call-reminder').disabled);
+              else await page.waitForFunction(() => /Reopen|أعد فتح/.test(document.querySelector('#peer-profile-status').textContent));
+              assert.deepEqual(await page.$eval('#call-reminder', el => [el.checked,el.disabled]),[i===0,i===2]);
+            }
+            assert.deepEqual(await page.evaluate(() => [window.profileICEAttempts,window.profileCaptureAttempts]),[0,0]);
           } else {
             assert.ok(labels.includes(lang === 'ar' ? 'المشاركون في المكالمة' : 'Call participants'));
             assert.ok(labels.includes('<b>Voice chat</b>'));

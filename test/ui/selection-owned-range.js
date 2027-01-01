@@ -244,17 +244,43 @@ const puppeteer = require('puppeteer-core');
     });
     assert.ok(painted5.length > near5.length,
       'the press painted more than the one-character-in range it was given: ' + JSON.stringify({ painted5, near5 }));
+    // What the browser is holding before the release, so the comparison after it
+    // is about this range rather than about "not the painted text".
+    const beforeRelease = await page.evaluate(() => {
+      const selection = window.getSelection();
+      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+      return {
+        text: selection.toString(),
+        start: range ? range.startOffset : null,
+        end: range ? range.endOffset : null,
+        ranges: selection.rangeCount,
+      };
+    });
     // The person's own release, with no cancel before it in this press.
     await page.mouse.up();
-    const afterFreshRelease = await page.evaluate(() => ({
-      clears: window.__clears,
-      text: window.getSelection()?.toString() || '',
-      selectMode: state.selectMode,
-    }));
+    const afterFreshRelease = await page.evaluate(() => {
+      const selection = window.getSelection();
+      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+      return {
+        clears: window.__clears,
+        text: selection.toString(),
+        start: range ? range.startOffset : null,
+        end: range ? range.endOffset : null,
+        ranges: selection.rangeCount,
+        selectMode: state.selectMode,
+      };
+    });
     assert.equal(afterFreshRelease.clears, 0,
       'a real release clears nothing when the range is not this press\'s: ' + JSON.stringify(afterFreshRelease));
+    // The same range, endpoint for endpoint: not narrowed to the painted one, not
+    // widened, and not dropped.
+    assert.deepEqual(
+      { text: afterFreshRelease.text, start: afterFreshRelease.start, end: afterFreshRelease.end, ranges: afterFreshRelease.ranges },
+      { text: beforeRelease.text, start: beforeRelease.start, end: beforeRelease.end, ranges: beforeRelease.ranges },
+      'the release neither narrows nor widens nor drops the range it did not paint: ' +
+        JSON.stringify({ beforeRelease, afterFreshRelease }));
     assert.notEqual(afterFreshRelease.text, painted5,
-      'and it does not narrow to the range the press painted: ' + JSON.stringify(afterFreshRelease));
+      'and the range is still not the one the press painted: ' + JSON.stringify(afterFreshRelease));
     assert.equal(afterFreshRelease.selectMode, true,
       'and the whole-message selection stays on, because the release narrowed to nothing this press made');
 

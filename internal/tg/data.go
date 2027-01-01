@@ -20,6 +20,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/downloader"
 	dialogquery "github.com/gotd/td/telegram/query/dialogs"
+	"github.com/gotd/td/telegram/thumbnail"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
@@ -61,13 +62,10 @@ type MediaInfo struct {
 	Description string `json:"description,omitempty"`
 	ThumbType   string `json:"thumb_type,omitempty"`
 	PreviewType string `json:"preview_type,omitempty"`
-	// MiniThumb is Telegram's stripped preview: the few hundred bytes the photo
-	// carries inside the message itself, a JPEG header and tail with the middle
-	// missing. It is not a picture to show, it is a picture to blur - and it is
-	// the only thing that can be painted before any request is made, which is
-	// what a photo placeholder needs. Most photos carry one; the ones that do
-	// not keep the plain placeholder.
+	// MiniThumb is a complete JPEG for the browser, expanded once on ingestion.
 	MiniThumb []byte `json:"minithumb,omitempty"`
+	// Outline is the path data of Telegram's compact vector thumbnail.
+	Outline string `json:"outline,omitempty"`
 	// Missing marks a media Telegram named but did not send: an empty photo, an
 	// empty document, an empty webpage. The page draws a card that says what it
 	// was instead of a blank line, and the log says which shape arrived.
@@ -1292,9 +1290,7 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		// pulled the whole picture. A tall size is exactly what a tall row wants.
 		underKind, underArea := "", 0
 		for _, size := range ph.Sizes {
-			if stripped, ok := size.(*tg.PhotoStrippedSize); ok && stripped != nil && len(stripped.Bytes) > 0 {
-				info.MiniThumb = stripped.Bytes
-			}
+			info.embeddedPreview(size)
 			kind, w, h, _ := downloadedPhotoSize(size)
 			if kind == "" {
 				continue
@@ -1357,9 +1353,9 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 			Mime:       doc.MimeType,
 		}
 		for _, t := range doc.Thumbs {
-			if kind, _, _, _ := downloadedPhotoSize(t); kind != "" {
+			info.embeddedPreview(t)
+			if kind, _, _, _ := downloadedPhotoSize(t); info.ThumbType == "" && kind != "" {
 				info.ThumbType = kind
-				break
 			}
 		}
 		kind := "file"
@@ -3483,6 +3479,23 @@ func (m *Manager) onAnyDeleteMessages(ctx context.Context, e tg.Entities, channe
 // Now is used by the UI for relative timestamps.
 func Now() time.Time { return time.Now() }
 
+// Only inline, bounded Telegram data belongs here. A downloadable thumbnail
+// may precede or follow these constructors in the same list.
+func (info *MediaInfo) embeddedPreview(size tg.PhotoSizeClass) {
+	switch t := size.(type) {
+	case *tg.PhotoStrippedSize:
+		if t != nil && len(t.Bytes) > 3 && len(t.Bytes) <= 4096 && t.Bytes[1] != 0 && t.Bytes[2] != 0 {
+			if jpeg, err := thumbnail.Expand(t.Bytes); err == nil {
+				info.MiniThumb = jpeg
+			}
+		}
+	case *tg.PhotoPathSize:
+		if t != nil && len(t.Bytes) > 0 && len(t.Bytes) <= 4096 {
+			info.Outline = string(thumbnail.DecodePath(t.Bytes))
+		}
+	}
+}
+
 // withPhotoFields fills what a thumbnail fetch needs from a Telegram photo. A
 // link preview's picture travels exactly the way a photo message's does, so
 // /api/media-b64 and fileLocation already know what to do with these fields
@@ -3497,6 +3510,7 @@ func withPhotoFields(info MediaInfo, ph *tg.Photo) MediaInfo {
 	info.DC = ph.DCID
 	previewArea := 0
 	for _, size := range ph.Sizes {
+		info.embeddedPreview(size)
 		kind, w, h, bytes := downloadedPhotoSize(size)
 		if kind == "" {
 			continue

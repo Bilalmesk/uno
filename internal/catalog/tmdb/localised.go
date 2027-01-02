@@ -268,6 +268,7 @@ func (c *Client) Details(ctx context.Context, credential, kind string, id int64,
 	if err != nil {
 		return Names{}, err
 	}
+	defer body.Close()
 	var payload detailsPayload
 	if json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&payload) != nil {
 		return Names{}, ErrUnavailable

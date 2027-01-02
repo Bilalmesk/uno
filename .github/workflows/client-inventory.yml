@@ -1,0 +1,136 @@
+name: Client source inventory
+# The pins live in this file's matrix, so this runs when they change or when the
+# inventory code changes - not on every push to main, which re-downloaded
+# unchanged pins thirteen times per commit.
+on:
+  workflow_dispatch:
+  # A push on a branch that is also open as a pull request matched both
+  # triggers, so one edit to these files ran the whole matrix twice - 26 jobs
+  # for a 13-client matrix. The pull request run is the one that reviews the
+  # change; the push run is for the integrated result after it lands, which is
+  # only ever main.
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/client-inventory.yml'
+      - 'test/client-audit/**'
+  pull_request:
+    paths:
+      - '.github/workflows/client-inventory.yml'
+      - 'test/client-audit/**'
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - client: tdesktop
+            repository: telegramdesktop/tdesktop
+            revision: '2955f0e9e3a079d3a89d0793d8c99cfd9746e921'
+          - client: ayugram
+            repository: AyuGram/AyuGramDesktop
+            revision: 'faba7eebce033a27b06187059898a612373ceb6d'
+          - client: materialgram
+            repository: kukuruzka165/materialgram
+            revision: '3ef122528812833765a3edd35d1d5f590fafa902'
+          - client: 64gram
+            repository: TDesktop-x64/tdesktop
+            revision: 'a7dab9ad88712f4a649b8b87d2273b0d18ff8a5a'
+          - client: unigram
+            repository: UnigramDev/Unigram
+            revision: '89e59151c249b160d495b2c07eabbf183c20960d'
+          - client: exdesktop
+            repository: metawka/exDesktop
+            revision: 'e5f576cd1c4a2bf0b9468828fb765582506b1b0c'
+          - client: sereingram
+            repository: eltavine/SereinGram
+            revision: '49acf83edf06dba44c5d5cfe69813e9dbea957e3'
+          - client: kotatogram
+            repository: kotatogram/kotatogram-desktop
+            revision: '4561e1a33bb55feb692282d8ae5ba1bf6f7a72f3'
+          - client: web-a
+            repository: Ajaxy/telegram-tt
+            revision: '5ccf8da8192c3013ef64609d4624dc94b33a3c6a'
+          - client: web-k
+            repository: morethanwords/tweb
+            revision: '1ae8c3d000d58329e23e92a64edfe5a7ca48c83e'
+          - client: exteragram
+            repository: CoCisochki/exteragram-desktop
+            revision: '96f90f3586540c878d387e80b69810d2c9880628'
+          - client: materialgram-org
+            repository: materialgram/materialgram
+            revision: 'bb524b361d206c9cb2e8b25c4770e003775363e4'
+          - client: uno
+            repository: Bilalmesk/uno
+            revision: '45a9084252a9910429e4d754e63c04372bb4ac53'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: test/client-audit
+      # Read source as data only. Never load dependencies or run code from a client.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+          path: reference
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            *.cpp
+            *.h
+            *.hpp
+            *.cc
+            *.c
+            *.cs
+            *.xaml
+            *.mm
+            *.m
+            *.qml
+            *.swift
+            *.kt
+            *.java
+            *.js
+            *.ts
+            *.css
+            *.html
+            *.rs
+            *.go
+            *.tsx
+            *.jsx
+            *.mjs
+            *.cjs
+            *.scss
+            *.less
+            *.sass
+            *.py
+            *.sh
+            *.ps1
+            *.cmake
+            *.glsl
+            *.wgsl
+            *.jinja
+            *.vbs
+            *.rc
+            *.vb
+            *.iss
+      - name: Check the inventory's own edge cases
+        run: python3 test/client-audit/test_inventory.py
+      - name: Index source paths, control references and line numbers
+        env:
+          REVISION: ${{ matrix.revision }}
+          PROJECT: ${{ matrix.repository }}
+        run: |
+          test "$(git -C reference rev-parse HEAD)" = "$REVISION"
+          python3 -I test/client-audit/inventory.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-index-${{ matrix.client }}
+          path: inventory/
+          if-no-files-found: error
+          retention-days: 30

@@ -12,6 +12,7 @@ const puppeteer = require('puppeteer-core');
     const actions = [];
     const errors = [];
     page.on('pageerror', err => errors.push(String(err)));
+    await page.emulateTimezone('Africa/Casablanca');
     await page.setRequestInterception(true);
     page.on('request', req => {
       const path = new URL(req.url()).pathname;
@@ -23,6 +24,18 @@ const puppeteer = require('puppeteer-core');
     });
     await page.goto(process.argv[2], {waitUntil:'networkidle2'});
     await page.waitForSelector('.msg[data-id="405"]');
+    const clocks = await page.evaluate(() => {
+      const ts = Date.parse('2025-06-01T19:09:48Z') / 1000;
+      const before = new Date(ts*1000).getHours();
+      localClockRules = [[0,0]];
+      for (const k of Object.keys(messageDates)) delete messageDates[k];
+      const wall = timeOf(ts);
+      const midnight = calendarDay(messageDate(ts + 5*3600)) - calendarDay(messageDate(ts));
+      return {before,wall,midnight};
+    });
+    assert.equal(clocks.before,20);
+    assert.match(clocks.wall,/07:09 PM|19:09/);
+    assert.equal(clocks.midnight,1);
     await page.evaluate(() => {
       const m = state.messages.find(m => m.msg_id === 405);
       Object.assign(m,{media_kind:'file',media_json:JSON.stringify({doc_id:22,name:'example.apk',size:100})});
@@ -48,4 +61,5 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })();
+
 

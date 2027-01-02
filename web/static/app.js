@@ -1627,18 +1627,38 @@ function avatarStyle(key) {
 }
 
 const messageDates = {};
+let localClockRules;
+function messageDate(ts) {
+  if (!localClockRules) return new Date(ts * 1000);
+  let lo = 0, hi = localClockRules.length;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (localClockRules[mid][0] <= ts) lo = mid;
+    else hi = mid;
+  }
+  // UTC formatters render these Windows wall-clock fields exactly once.
+  return new Date((ts + localClockRules[lo][1]) * 1000);
+}
+function messageFormat(options) {
+  if (localClockRules) options.timeZone = 'UTC';
+  return new Intl.DateTimeFormat(dateLocale(), options);
+}
+function calendarDay(d) {
+  return localClockRules ? Math.floor(d.getTime() / 86400000)
+    : Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+}
 
 function timeOf(ts) {
   if (!ts) return '';
-  const date = new Date(ts * 1000);
+  const date = messageDate(ts);
   if (!Number.isFinite(date.getTime())) return '';
   // Seconds on every message is a local reading choice. The chat row and the
   // bubble both ask here, so the two cannot disagree about the format.
   if (document.documentElement.hasAttribute('data-message-seconds')) {
-    messageDates.clockSeconds ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    messageDates.clockSeconds ??= messageFormat({ hour: '2-digit', minute: '2-digit', second: '2-digit' });
     return messageDates.clockSeconds.format(date);
   }
-  messageDates.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+  messageDates.clock ??= messageFormat({ hour: '2-digit', minute: '2-digit' });
   return messageDates.clock.format(date);
 }
 
@@ -1647,33 +1667,32 @@ function timeOf(ts) {
    clock is only used for today and the label carries the distance from there. */
 function rowTime(ts, formats = {}) {
   if (!ts) return '';
-  const d = new Date(ts * 1000);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) {
-    formats.clock ??= new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit' });
+  const d = messageDate(ts);
+  const today = messageDate(Date.now() / 1000);
+  if (calendarDay(d) === calendarDay(today)) {
+    formats.clock ??= messageFormat({ hour: '2-digit', minute: '2-digit' });
     return formats.clock.format(d);
   }
-  const days = Math.floor((today.setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0)) / 86400000);
+  const days = calendarDay(today) - calendarDay(d);
   if (days >= 2 && days <= 6) {
-    formats.weekday ??= new Intl.DateTimeFormat(dateLocale(), { weekday: 'long' });
+    formats.weekday ??= messageFormat({ weekday: 'long' });
     return formats.weekday.format(d);
   }
   return dayOf(ts, formats);
 }
 
 function dayOf(ts, formats = messageDates) {
-  const d = new Date(ts * 1000);
-  const today = new Date();
-  const y = new Date();
-  y.setDate(today.getDate() - 1);
-  const same = (a, b) => a.toDateString() === b.toDateString();
-  if (same(d, today)) return t('Today');
-  if (same(d, y)) return t('Yesterday');
-  const year = d.getFullYear() === today.getFullYear() ? undefined : 'numeric';
+  const d = messageDate(ts);
+  const today = messageDate(Date.now() / 1000);
+  const days = calendarDay(today) - calendarDay(d);
+  if (days === 0) return t('Today');
+  if (days === 1) return t('Yesterday');
+  const field = localClockRules ? 'getUTCFullYear' : 'getFullYear';
+  const year = d[field]() === today[field]() ? undefined : 'numeric';
   const options = { day: 'numeric', month: 'short', year };
   if (!formats || !Number.isFinite(d.getTime())) return d.toLocaleDateString(dateLocale(), options);
   const key = year ? 'longDate' : 'shortDate';
-  formats[key] ??= new Intl.DateTimeFormat(dateLocale(), options);
+  formats[key] ??= messageFormat(options);
   return formats[key].format(d);
 }
 
@@ -6704,10 +6723,10 @@ function messageDetailLines(message) {
   // Detail timestamps carry seconds in the reader's local timezone, independent
   // of the compact clock preference used for conversation rows. Malformed
   // dates are omitted; one invalid field must not hide the remaining facts.
-  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'medium' });
+  const format = messageFormat({ dateStyle: 'medium', timeStyle: 'medium' });
   const stamp = ts => {
     if (!Number.isSafeInteger(ts) || ts <= 0) return '';
-    const date = new Date(ts * 1000);
+    const date = messageDate(ts);
     return Number.isFinite(date.getTime()) ? format.format(date) : '';
   };
   const count = n => Number(n).toLocaleString(dateLocale());
@@ -29266,6 +29285,12 @@ async function boot() {
         accountView.negotiated = true;
       }
       if (!bound) {
+        if (useBridge()) {
+          try {
+            const rules = await withTimeout(api('/api/local-clock'), 1500, 'Clock unavailable');
+            if (Array.isArray(rules) && rules.length) localClockRules = rules;
+          } catch { /* Older cores use the system WebView clock. */ }
+        }
         LANG = pickLang();
         applyLocale();
         bindLogin();

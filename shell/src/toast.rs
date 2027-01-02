@@ -78,7 +78,9 @@ pub fn show(
     toast.SetGroup(&HSTRING::from(GROUP)).map_err(|e| e.to_string())?;
 
     let handler = TypedEventHandler::<ToastNotification, IInspectable>::new(move |_sender, args| {
-        if let Some(args) = args {
+        // windows 0.62 hands delegate arguments over as `Ref`, which may be
+        // null, instead of `Option<&T>`: same meaning, different spelling.
+        if let Some(args) = args.as_ref() {
             if let Ok(args) = args.cast::<ToastActivatedEventArgs>() {
                 if let Ok(arguments) = args.Arguments() {
                     activate(arguments.to_string());

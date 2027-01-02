@@ -291,7 +291,7 @@ mod activation_tests {
         let (deliver, seen) = sink();
         let activator: INotificationActivationCallback = Activator { deliver }.into();
         let args = HSTRING::from(LAUNCH);
-        unsafe { activator.Activate(PCWSTR::null(), &PCWSTR(args.as_ptr()), &[]) }
+        unsafe { activator.Activate(PCWSTR::null(), PCWSTR(args.as_ptr()), &[]) }
             .expect("Activate returns Ok");
         let delivered = seen.lock().expect("sink");
         assert_eq!(delivered.len(), 1);
@@ -305,7 +305,7 @@ mod activation_tests {
         let (deliver, seen) = sink();
         let activator: INotificationActivationCallback = Activator { deliver }.into();
         let args = HSTRING::from("");
-        unsafe { activator.Activate(PCWSTR::null(), &PCWSTR(args.as_ptr()), &[]) }
+        unsafe { activator.Activate(PCWSTR::null(), PCWSTR(args.as_ptr()), &[]) }
             .expect("Activate returns Ok");
         assert!(seen.lock().expect("sink").is_empty());
     }
@@ -319,7 +319,7 @@ mod activation_tests {
         let activator: INotificationActivationCallback =
             unsafe { factory.CreateInstance(None::<&IUnknown>) }.expect("CreateInstance");
         let args = HSTRING::from(LAUNCH);
-        unsafe { activator.Activate(PCWSTR::null(), &PCWSTR(args.as_ptr()), &[]) }
+        unsafe { activator.Activate(PCWSTR::null(), PCWSTR(args.as_ptr()), &[]) }
             .expect("Activate returns Ok");
         let delivered = seen.lock().expect("sink");
         assert_eq!(delivered.len(), 1);

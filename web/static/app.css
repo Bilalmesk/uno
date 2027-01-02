@@ -4841,7 +4841,7 @@ button.file .transfer { font-variant-numeric: tabular-nums; }
 #messages .msg.grouped:not(.out) .bubble { border-start-start-radius: 6px; }
 #messages .msg.grouped.out .bubble { border-start-end-radius: 6px; }
 #messages .bubble.has-document { padding: 5px 9px; }
-#messages .file[data-document] { padding: 3px 0; gap:10px; min-inline-size:min(230px,100%); }
+#messages .file[data-document] { padding: 3px 0; gap:10px; min-inline-size:min(244px,100%); }
 #messages .file[data-document] .file-ico {
   inline-size: 38px; block-size: 38px; border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 23%, transparent);
@@ -4854,7 +4854,11 @@ button.file .transfer { font-variant-numeric: tabular-nums; }
 #messages .bubble.compact-document > .meta {
   position:absolute; inset-inline-end:10px; inset-block-end:7px; margin:0; pointer-events:none;
 }
-#messages .bubble.compact-document .file-sub { padding-inline-end:80px; }
+/* The isolated clock itself is LTR, even in an Arabic card. */
+[dir="rtl"] #messages .bubble.compact-document > .meta { left:10px; right:auto; }
+#messages .bubble.compact-document .file-sub { padding-inline-end:82px; }
+#messages .transfer:not(:empty)::before { content:' · '; }
+#messages .file-name { unicode-bidi:isolate; }
 #messages .date-pill { position:sticky; inset-block-start:0; z-index:3; margin:8px 0; pointer-events:none; }
 #messages .date-pill::before, #messages .date-pill::after { display:none; }
 #messages .date-pill span { background:var(--panel-2); border:1px solid var(--line-soft); color:var(--text-2);

@@ -64,8 +64,19 @@ const puppeteer = require('puppeteer-core');
     for (const a of ['save_file','filename','folder','copy_text']) assert.ok(await page.$('#message-menu [data-message-menu-action="'+a+'"] svg'));
     await page.keyboard.press('Escape');
     assert.ok(await page.$eval('#message-menu',el => el.hidden));
+    for (const dir of ['rtl','ltr']) {
+      const overlap = await page.evaluate(dir => {
+        document.documentElement.dir = dir;
+        const m = state.messages.find(m => m.msg_id === 405);
+        m.text = '';
+        renderMessages(0);
+        const row = document.querySelector('.msg[data-id="405"]');
+        const time = row.querySelector('.meta').getBoundingClientRect();
+        const icon = row.querySelector('.file-ico').getBoundingClientRect();
+        return Math.min(time.right,icon.right) > Math.max(time.left,icon.left);
+      },dir);
+      assert.equal(overlap,false,'document clock must clear the file icon in '+dir);
+    }
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 })();
-
-

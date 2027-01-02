@@ -12781,6 +12781,7 @@ function paintDocument(m, job) {
   if (!el) return;
   const face = documentFace(job);
   el.title = face.label;
+  el.setAttribute('aria-label', face.label + ' · ' + $('.file-name', el).textContent);
   $('.file-ico', el).innerHTML = face.icon;
   $('.transfer', el).textContent = face.status;
 }
@@ -13362,7 +13363,7 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
       : esc(facts.map(([value]) => value).join(' · '));
     const face = isDocument && !m.deleted && !m.ttl && m.noforwards !== 'protected' && documentFace(documents.get(documentKey(m)));
     if (face) {
-      html += `<button type="button" class="file" data-document title="${esc(face.label)}"><span class="file-ico" aria-hidden="true">${face.icon}</span>
+      html += `<button type="button" class="file" data-document title="${esc(face.label)}" aria-label="${esc(face.label)} · ${esc(name)}"><span class="file-ico" aria-hidden="true">${face.icon}</span>
         <span class="file-details"><span class="file-name" dir="auto">${esc(name)}</span><span class="file-sub">${sub} <span class="transfer">${face.status}</span></span></span></button>`;
     } else html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;

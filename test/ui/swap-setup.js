@@ -10,35 +10,36 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..', '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uno-swap-'));
-const swapfile = path.join(dir, 'swapfile');
+const swapfile = path.join(dir, 'swap file.test').replaceAll('\\', '/');
 const calls = path.join(dir, 'calls.log');
-const fakeSudo = path.join(dir, 'sudo');
+const fakeCommand = path.join(dir, 'fake-swap').replaceAll('\\', '/');
 
-// A sudo that does nothing to the machine and records what it was asked to do.
+// A command that does nothing to the machine and records what it was asked to do.
 // The mode decides how the setup behaves, so each outcome is produced by the
 // fixture rather than by the runner's disk. `rm` really removes the disposable
 // file and the failing fallocate really leaves bytes behind, so the cleanup is
 // proved by the file being gone rather than by a call being logged.
-fs.writeFileSync(fakeSudo, `#!/usr/bin/env bash
-echo "$*" >> ${JSON.stringify(calls)}
+fs.writeFileSync(fakeCommand, `#!/usr/bin/env bash
+echo "$*" >> "$FAKE_CALLS"
 case "$1" in
   fallocate)
-    if [ "\${FAKE_MODE}" = timeout ]; then head -c 4096 /dev/zero > "${swapfile}"; sleep 30; fi
-    if [ "\${FAKE_MODE}" = fail ]; then head -c 4096 /dev/zero > "${swapfile}"; echo "fallocate: cannot open ${swapfile}: No space left on device" >&2; exit 3; fi
-    head -c 4096 /dev/zero > "${swapfile}" ;;
+    if [ "\${FAKE_MODE}" = timeout ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; sleep 30; fi
+    if [ "\${FAKE_MODE}" != success ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; echo "fallocate: cannot open $FAKE_FILE: No space left on device" >&2; exit 3; fi
+    head -c 4096 /dev/zero > "$FAKE_FILE" ;;
   swapon)
     if [ "$2" = "--show=NAME" ]; then
       if [ "\${FAKE_MODE}" = unreadable ]; then echo "swapon: cannot read /proc/swaps" >&2; exit 1; fi
-      if [ "\${FAKE_MODE}" = success ]; then echo "${swapfile}"; fi
+      if [ "\${FAKE_MODE}" = swapoff-fails ]; then echo "$FAKE_FILE"; fi
+      if [ "$FAKE_MODE" = similar ]; then echo "\${FAKE_FILE%.test}Xtest"; fi
       exit 0
     fi ;;
-  rm) /bin/rm -f "\${@: -1}" ;;
-  swapoff) if [ "\${FAKE_MODE}" = swapoff-fails ]; then echo "swapoff: Device or resource busy" >&2; exit 1; fi ;;
+  rm) [[ "\${@: -1}" == "$FAKE_FILE" ]] || exit 2; /bin/rm -f -- "$FAKE_FILE" ;;
+  swapoff) if [ "\${FAKE_MODE}" = swapoff-fails ]; then echo "swapoff: Device or resource busy" >&2; exit 1; fi; echo 'Invalid argument' >&2; exit 1 ;;
   chmod|mkswap) : ;;
 esac
 exit 0
 `);
-fs.chmodSync(fakeSudo, 0o755);
+fs.chmodSync(fakeCommand, 0o755);
 
 const runner = fs.readFileSync(path.join(root, 'test/ui/run-all.sh'), 'utf8');
 const from = runner.indexOf('# >>> swap-setup');
@@ -50,10 +51,11 @@ function setup(mode, { bound = 20, preexisting = false } = {}) {
   fs.writeFileSync(calls, '');
   fs.rmSync(swapfile, { force: true });
   if (preexisting) fs.writeFileSync(swapfile, 'not ours');
-  const out = spawnSync('bash', ['-c',
-    `${block}\n` +
-    `FAKE_MODE=${mode} SUDO=${JSON.stringify(fakeSudo)} SWAPFILE=${JSON.stringify(swapfile)} ` +
-    `SWAP_BOUND=${bound} setup_swap`], { encoding: 'utf8', cwd: root });
+  const out = spawnSync('bash', ['-c', block + '\nsetup_swap "$1" "$2" "$3"', 'fixture',
+    swapfile, fakeCommand, String(bound)], {
+    encoding: 'utf8', cwd: root, timeout: 20000, env: { ...process.env, FAKE_MODE: mode, FAKE_FILE: swapfile, FAKE_CALLS: calls },
+  });
+  assert.ifError(out.error);
   return { stdout: out.stdout || '', stderr: out.stderr || '', status: out.status,
     calls: fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean),
     exists: fs.existsSync(swapfile) };
@@ -111,4 +113,22 @@ assert.ok(!taken.calls.some((c) => c.startsWith('fallocate')), 'an existing file
 assert.ok(!taken.calls.some((c) => c.startsWith('rm ')), 'an existing file must not be removed');
 assert.ok(taken.exists, 'the file that was already there stays');
 
-console.log('Swap setup: success, timeout, plain failure, an unreadable swap list, a failed swapoff and an existing file are six different outcomes; the space comes back only when the swap state is known and the file is not in use.');
+assert.equal(fs.readFileSync(swapfile, 'utf8'), 'not ours');
+assert.ok(!bad.calls.some(c => c.startsWith('swapoff')), 'an inactive file needs no swapoff');
+const similar = setup('similar');
+assert.ok(!similar.calls.some(c => c.startsWith('swapoff')), 'only an exact path may be deactivated');
+assert.ok(!similar.exists);
+fs.writeFileSync(calls, '');
+const race = spawnSync('bash', ['-c', block + '\nsetup_swap "$1" "$2" 20 & setup_swap "$1" "$2" 20 & wait', 'race',
+  swapfile, fakeCommand], { encoding: 'utf8', cwd: root, timeout: 20000,
+  env: { ...process.env, FAKE_MODE: 'success', FAKE_FILE: swapfile, FAKE_CALLS: calls } });
+assert.ifError(race.error);
+assert.equal(race.status, 0);
+assert.match(race.stderr, /leaving it alone/);
+assert.equal(fs.readFileSync(calls, 'utf8').split('\n').filter(line => line.startsWith('fallocate ')).length, 1,
+  'a single winner among the competing creators');
+fs.rmSync(swapfile);
+fs.unlinkSync(calls);
+fs.unlinkSync(fakeCommand);
+fs.rmdirSync(dir);
+console.log('Swap setup passed all eight allocation, timeout and cleanup cases.');

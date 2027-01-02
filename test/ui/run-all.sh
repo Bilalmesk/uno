@@ -57,85 +57,55 @@ fi
 
 # Chrome's video decoder can spike past the runner's memory during playback,
 # and the OOM killer takes the whole job mid-harness with nothing printed.
-# Swap absorbs the spike; the runner user has passwordless sudo. Say what the
-# setup achieved: a silently failed swapoff looks exactly like a silent kill.
-#
-# The setup is bounded the way a harness is. `fallocate` and `swapon` can block
-# on a full or slow disk, and an unbounded step before the first harness looks
-# exactly like a shard still working: nothing printed, nothing ended.
-#
-# A bound that reports every failure as a timeout says nothing useful, so the
-# three outcomes are separated by the status the bound returns: 124 is timeout's
-# own, 137 is its SIGKILL after the grace period, and anything else is the setup
-# itself failing with its own code. Each prints its own line and the run
-# continues without swap - a runner without swap still runs the harnesses, it
-# only loses the memory cushion.
-# The setup is bounded the way a harness is, and its three outcomes are marked out
-# so test/ui/swap-setup.js can run this exact code against disposable fixtures -
-# the fixture extracts the marked block rather than restating it, so there is one
-# copy of the logic and the proof cannot drift from what runs.
-#
-# A bound that reports every failure as a timeout says nothing useful, so the
-# outcomes are separated by the status the bound returns: 124 is timeout's own,
-# 137 is its SIGKILL after the grace period, and anything else is the setup
-# failing with its own code and its own last line.
+# Only the disposable hosted runner gets swap. The fixture invokes this same
+# function as an ordinary user with a fake command and a scratch path.
 # >>> swap-setup
 setup_swap() {
-  local sudo_cmd=${SUDO:-sudo}
-  local file=${SWAPFILE:-/swapfile}
-  local bound=${SWAP_BOUND:-120}
-  local log status listing listed=0 removed=0
-  # A file that is already there is not ours: it may be a previous run's or someone
-  # else's data, and mkswap on it would destroy what is in it. Say so, leave it, and
-  # run without swap.
-  if [ -e "$file" ]; then
-    echo "a file already exists at $file; leaving it alone and running without swap" >&2
+  local file=$1 cmd=$2 bound=$3 output status listing
+  # The production path has a root-owned parent. Refuse existing entries
+  # including dangling symlinks and use noclobber for competing creators.
+  if [ -e "$file" ] || [ -L "$file" ] || ! (umask 077; set -C; : > "$file"); then
+    echo "a file already exists or creation failed at $file; leaving it alone" >&2
     return 0
   fi
-  log=$(mktemp)
-  listing=$(mktemp)
-  setsid timeout -k 10 "$bound" bash -c "
-    $sudo_cmd fallocate -l 4G $file && $sudo_cmd chmod 600 $file &&
-      $sudo_cmd mkswap $file && $sudo_cmd swapon $file
-  " >"$log" 2>&1
+  output=$(timeout -k 10 "$bound" bash -c '
+    "$1" fallocate -l 4G "$2" && "$1" chmod 600 "$2" &&
+      "$1" mkswap "$2" && "$1" swapon "$2"
+  ' swap "$cmd" "$file" 2>&1)
   status=$?
   if [ "$status" -eq 0 ]; then
-    cat "$log"
+    echo "$output"
+    return 0
   elif [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
     echo "the swap setup did not finish within its ${bound}s bound (exit $status); running without it" >&2
+    # A killed supervisor cannot confirm that its writers retired.
+    if [ "$status" -eq 137 ]; then return 0; fi
   else
     echo "the swap setup failed (exit $status); running without it" >&2
-    echo "its last line was: $(tail -n 1 "$log")" >&2
+    echo "its last line was: $(tail -n 1 <<< "$output")" >&2
   fi
-  # Is the swap on? Three answers, not two: listed, not listed, and the list could
-  # not be read. The listing is bounded like everything else, and a listing that
-  # did not finish or did not succeed is not evidence that the file is unused.
-  if setsid timeout -k 5 15 "$sudo_cmd" swapon --show=NAME --noheadings >"$listing" 2>/dev/null; then
-    if grep -qx "$file" "$listing"; then listed=1; fi
-    # Only a file this call created, and only once the list says it is not in use,
-    # is removed - and only after swapoff has confirmed the deactivation.
-    if [ "$listed" -eq 0 ]; then
-      if setsid timeout -k 5 30 "$sudo_cmd" swapoff "$file" >/dev/null 2>&1; then
-        if setsid timeout -k 5 30 "$sudo_cmd" rm -f "$file" >/dev/null 2>&1; then
-          removed=1
-        else
-          echo "swapoff of $file finished but the file could not be removed" >&2
-        fi
-      else
-        echo "swapoff of $file did not finish or failed; leaving the file in place" >&2
-      fi
+  if ! listing=$(timeout -k 5 15 "$cmd" swapon --show=NAME --noheadings --raw); then
+    echo "the swap list could not be read or did not finish; leaving $file in place" >&2
+    return 0
+  fi
+  # swapoff returns EINVAL for an inactive file. Only deactivate a listed
+  # file created here. Leave the file alone on any uncertain answer.
+  if grep -Fxq -- "$file" <<< "$listing"; then
+    if ! timeout -k 5 30 "$cmd" swapoff "$file"; then
+      echo "swapoff of $file did not finish or failed; leaving the file in place" >&2
+      return 0
     fi
-  else
-    echo "the swap list could not be read or did not finish; leaving $file in place rather than removing a swap that may be in use" >&2
+  elif [ "$?" -ne 1 ]; then
+    return 0
   fi
-  if [ "$removed" -eq 1 ]; then
-    echo "the swap setup left nothing behind" >&2
-  fi
-  rm -f "$log" "$listing"
+  timeout -k 5 30 "$cmd" rm -f -- "$file" || echo "could not remove $file" >&2
   return 0
 }
 # <<< swap-setup
-setup_swap
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux && $# == 0 ]]; then
+  timeout -k 5 245 sudo -n timeout -k 5 225 bash -c "$(declare -f setup_swap)
+    setup_swap /swapfile env 120" || echo "could not complete runner swap setup" >&2
+fi
 free -h
 fail=0
 

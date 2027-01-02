@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/tg"
 	"uno/internal/store"
@@ -16,11 +17,12 @@ type actionReplyFake struct {
 	after    func()
 	fail     bool
 	unlinked bool
+	options  ForwardOptions
 }
 
 func (f *actionReplyFake) MessagesForwardMessages(_ context.Context, r *tg.MessagesForwardMessagesRequest) (tg.UpdatesClass, error) {
 	f.calls++
-	if folderPeerKey(r.FromPeer, 0) != "user:4" || folderPeerKey(r.ToPeer, 0) != "channel:7" || !slices.Equal(r.ID, []int{11, 12}) || len(r.RandomID) != 2 || r.RandomID[0] == r.RandomID[1] || r.DropAuthor {
+	if folderPeerKey(r.FromPeer, 0) != "user:4" || folderPeerKey(r.ToPeer, 0) != "channel:7" || !slices.Equal(r.ID, []int{11, 12}) || len(r.RandomID) != 2 || r.RandomID[0] == r.RandomID[1] || r.DropAuthor != f.options.DropAuthor || r.DropMediaCaptions != f.options.DropMediaCaptions || r.Silent != f.options.Silent {
 		f.t.Fatalf("wrong forward request: %+v", r)
 	}
 	if f.fail {
@@ -82,7 +84,7 @@ func replyFixture(t *testing.T) (*Manager, *actionReplyFake) {
 
 func TestForwardResponseIdentity(t *testing.T) {
 	m, f := replyFixture(t)
-	rows, err := m.forwardMessages(t.Context(), f, func() bool { return true }, "user:4", "channel:7", []int{11, 12})
+	rows, err := m.forwardMessages(t.Context(), f, func() bool { return true }, "user:4", "channel:7", []int{11, 12}, ForwardOptions{})
 	if err != nil || len(rows) != 2 || rows[0].MsgID != 43 || rows[1].MsgID != 44 || f.calls != 1 {
 		t.Fatalf("forwarded: %+v %v", rows, err)
 	}
@@ -126,7 +128,7 @@ func TestForwardResponseScope(t *testing.T) {
 			case "synthetic":
 				ids[1] = synthBase + 4
 			}
-			if _, err := m.forwardMessages(t.Context(), f, func() bool { return active }, "user:4", "channel:7", ids); err == nil || f.calls != wantCalls {
+			if _, err := m.forwardMessages(t.Context(), f, func() bool { return active }, "user:4", "channel:7", ids, ForwardOptions{}); err == nil || f.calls != wantCalls {
 				t.Fatalf("err=%v calls=%d", err, f.calls)
 			}
 			if _, err := m.st.GetMessage("channel:7", 43); err == nil {
@@ -196,7 +198,7 @@ func TestForwardNeedsActionMapping(t *testing.T) {
 	updates := []tg.UpdateClass{&tg.UpdateNewMessage{Message: msg}}
 	check := func(want int) {
 		t.Helper()
-		if got := forwardedMessages(updates, "user:7", []int64{44}); len(got) != want {
+		if got := forwardedMessages(updates, "user:7", []int64{44}, 0); len(got) != want {
 			t.Fatalf("got %d mapped messages, want %d", len(got), want)
 		}
 	}
@@ -232,10 +234,84 @@ func TestDeletedUserIsReadableButNotADestination(t *testing.T) {
 	if _, err := m.editMessage(t.Context(), f, current, user.Key, 11, "new", nil); err == nil || f.calls != 0 {
 		t.Fatalf("edit: %v, calls %d", err, f.calls)
 	}
-	if _, err := m.forwardMessages(t.Context(), f, current, "channel:7", user.Key, []int{11, 12}); err == nil || f.calls != 0 {
+	if _, err := m.forwardMessages(t.Context(), f, current, "channel:7", user.Key, []int{11, 12}, ForwardOptions{}); err == nil || f.calls != 0 {
 		t.Fatalf("forward in: %v, calls %d", err, f.calls)
 	}
-	if _, err := m.forwardMessages(t.Context(), f, current, user.Key, "channel:7", []int{11, 12}); err != nil || f.calls != 1 {
+	if _, err := m.forwardMessages(t.Context(), f, current, user.Key, "channel:7", []int{11, 12}, ForwardOptions{}); err != nil || f.calls != 1 {
 		t.Fatalf("forward out: %v, calls %d", err, f.calls)
+	}
+}
+
+func TestForwardOptions(t *testing.T) {
+	for _, opt := range []ForwardOptions{{Silent: true}, {DropAuthor: true}, {Silent: true, DropAuthor: true, DropMediaCaptions: true}, {DropMediaCaptions: true}} {
+		m, f := replyFixture(t)
+		f.options = opt
+		_, err := m.forwardMessages(t.Context(), f, func() bool { return true }, "user:4", "channel:7", []int{11, 12}, opt)
+		if opt.Valid() && (err != nil || f.calls != 1) || !opt.Valid() && (err == nil || f.calls != 0) {
+			t.Fatalf("options %+v calls %d err %v", opt, f.calls, err)
+		}
+	}
+}
+
+type savedForwardFake struct {
+	*actionReplyFake
+}
+
+func (f *savedForwardFake) MessagesForwardMessages(_ context.Context, r *tg.MessagesForwardMessagesRequest) (tg.UpdatesClass, error) {
+	f.calls++
+	if _, ok := r.ToPeer.(*tg.InputPeerSelf); !ok || len(r.RandomID) != 1 {
+		f.t.Fatalf("expected Saved Messages, got %+v", r)
+	}
+	return &tg.Updates{Updates: []tg.UpdateClass{
+		&tg.UpdateMessageID{RandomID: r.RandomID[0], ID: 300},
+		&tg.UpdateNewMessage{Message: &tg.Message{ID: 300, Date: 800, Out: true, PeerID: &tg.PeerUser{UserID: 90}, Message: "saved"}},
+	}}, nil
+}
+
+func TestForwardToSavedWithoutDialog(t *testing.T) {
+	m, f := replyFixture(t)
+	m.self = &Self{ID: 90}
+	rows, err := m.forwardMessages(t.Context(), &savedForwardFake{f}, func() bool { return true }, "user:4", "user:90", []int{11}, ForwardOptions{})
+	if err != nil || len(rows) != 1 || rows[0].PeerKey != "user:90" || f.calls != 1 {
+		t.Fatalf("saved: %+v err=%v calls=%d", rows, err, f.calls)
+	}
+}
+
+type scheduledForwardFake struct {
+	*actionReplyFake
+	date int
+}
+
+func (f *scheduledForwardFake) MessagesForwardMessages(_ context.Context, r *tg.MessagesForwardMessagesRequest) (tg.UpdatesClass, error) {
+	f.calls++
+	if at, ok := r.GetScheduleDate(); !ok || at != f.date || !r.Silent {
+		f.t.Fatalf("wrong schedule %v", r)
+	}
+	return &tg.Updates{Updates: []tg.UpdateClass{
+		&tg.UpdateNewScheduledMessage{Message: &tg.Message{ID: 300, Date: f.date, PeerID: &tg.PeerChannel{ChannelID: 7}}},
+		&tg.UpdateMessageID{ID: 300, RandomID: r.RandomID[0]},
+	}}, nil
+}
+func TestScheduledForwardStaysOutOfHistory(t *testing.T) {
+	m, f := replyFixture(t)
+	now := int(time.Now().Unix())
+	rpc := &scheduledForwardFake{f, now + 3600}
+	for _, at := range []int{-1, now - 10, now + 3, now + 3600} {
+		rows, err := m.forwardMessages(t.Context(), rpc, func() bool { return true }, "user:4", "channel:7", []int{11}, ForwardOptions{ScheduleDate: at, Silent: true})
+		if (err == nil) != (at == rpc.date) || len(rows) != 0 {
+			t.Fatalf("date %d: %v %v", at, err, rows)
+		}
+	}
+	if f.calls != 1 {
+		t.Fatalf("sent %d times", f.calls)
+	}
+	if _, err := m.st.GetMessage("channel:7", 300); err == nil {
+		t.Fatal("scheduled ID written into ordinary chat")
+	}
+	updates := []tg.UpdateClass{&tg.UpdateMessageID{ID: 300, RandomID: 42}, &tg.UpdateNewScheduledMessage{Message: &tg.Message{ID: 300, Date: rpc.date, PeerID: &tg.PeerChannel{ChannelID: 7}}}}
+	for _, date := range []int{0, rpc.date + 1} {
+		if len(forwardedMessages(updates, "channel:7", []int64{42}, date)) != 0 {
+			t.Fatal("accepted an unrelated scheduled result")
+		}
 	}
 }

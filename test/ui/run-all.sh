@@ -163,8 +163,20 @@ escape_annotation_title() {
 # so a failure can name the case it died on.
 run_bounded() {
   local out=$1; shift
-  setsid timeout -k 10 180 "$@" 2>&1 | tee -a "$out"
+  TMPDIR="$fixture_dir" setsid timeout -k 10 180 "$@" 2>&1 | tee -a "$out"
   return "${PIPESTATUS[0]}"
+}
+# Puppeteer creates each temporary profile under TMPDIR. A machine can run
+# several shards, so never stop headless browsers belonging to another run.
+stop_harness_browsers() {
+  local profile="--user-data-dir=$fixture_dir/puppeteer_dev_" pid
+  compgen -G "$fixture_dir/puppeteer_dev_*" >/dev/null || return 0
+  while read -r pid; do
+    [[ -r /proc/$pid/cmdline ]] || continue
+    if grep -zFq -- "$profile" "/proc/$pid/cmdline" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done < <(pgrep -u "$UID" -x 'chrome|chromium|chrome-headless' || true)
 }
 run_harness() {
   # The arguments are printed as they are, and one of them is a harness mode
@@ -192,16 +204,14 @@ run_harness() {
   # answer to the same class of runner flake.
   run_bounded "$out" "$@"; code=$?
   if [ "$code" -ne 0 ]; then
-    pkill -f "chrome.*--headless" 2>/dev/null
-    pkill -f "chrome-headless-shell" 2>/dev/null
+    stop_harness_browsers
     echo "retrying once: $*"
     run_bounded "$retry_out" "$@"; code=$?
     if [ "$code" -ne 0 ]; then fail=1; verdict=failed; echo "FAILED: $*"; fi
     # The attempt that decided the verdict is the one whose output names it.
     out=$retry_out
   fi
-  pkill -f "chrome.*--headless" 2>/dev/null
-  pkill -f "chrome-headless-shell" 2>/dev/null
+  stop_harness_browsers
   # `timeout` answers 124 when its 180s bound expired, and 137 when the -k 10
   # follow-up SIGKILL is what ended the harness. A killed case is not a failed
   # case: it never reached its own assertion, so it prints no failure of its
@@ -387,6 +397,7 @@ run node test/ui/sidebar.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/outgoing-call.js http://127.0.0.1:8901/#peer=user:1
 run node test/ui/older-history-deletion.js http://127.0.0.1:8901/
 run node test/ui/history-cursor.js http://127.0.0.1:8901/
+run node test/ui/conversation-window.js http://127.0.0.1:8901/
 run node test/ui/draft-navigation.js http://127.0.0.1:8901/
 # Draft sync: composer text is stored as the Telegram draft on a slower
 # debounce, send and an emptied composer clear it, a refusal is silent.
@@ -543,6 +554,9 @@ run node test/ui/markup-entities.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/large-attachment.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
+# A video must arrive as a video: Telegram classifies by document attribute, so
+# the page has to send the size it measured, from the picker and from a drop.
+run node test/ui/attachment-video.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/edit-caption-limit.js http://127.0.0.1:8902/#peer=user:1
@@ -581,6 +595,10 @@ stop_fixture
 
 start_fixture 8917 2fa || exit 1
 run node test/ui/login.js http://127.0.0.1:8917/
+stop_fixture
+
+start_fixture 8938 login || exit 1
+run node test/ui/qr-login.js http://127.0.0.1:8938/
 stop_fixture
 
 start_fixture 8907 || exit 1
@@ -820,6 +838,7 @@ stop_fixture
 # and an honest empty box for the photos Telegram ships no stripped preview for.
 start_fixture 8952 app-placeholder || exit 1
 run node test/ui/photo-placeholder.js http://127.0.0.1:8952/#peer=user:1
+run node test/ui/conversation-preview.js http://127.0.0.1:8952/
 stop_fixture
 
 # The page half of the build's protection probe: told by the core that this
@@ -1082,6 +1101,11 @@ fi
 active=0
 offset=0
 for i in "${!groups[@]}"; do
+  # Skip unassigned entries before binding ports for their fixture.
+  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
+    offset=$((offset + argc[i]))
+    continue
+  fi
   group=${groups[i]}
   if (( group != active )); then
     reap_fixture
@@ -1090,10 +1114,6 @@ for i in "${!groups[@]}"; do
         launch_fixture "$((ports[group] + port_base))" "${modes[group]}" || exit 1
     fi
     active=$group
-  fi
-  if (( shard_count > 1 )) && (( i % shard_count != shard_index )); then
-    offset=$((offset + argc[i]))
-    continue
   fi
   started=$SECONDS
   # Rewrite this group's fixture port so a shard can run on its own base.

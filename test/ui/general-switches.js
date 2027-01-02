@@ -48,9 +48,31 @@ function check(name, ok, detail) { results.push({ name, ok, detail: detail || ''
   });
   check('the filter collapses the run to three marks', zalgoAfter === 3, String(zalgoAfter));
 
+  await page.$eval('#avatar-radius', el => {
+    el.value = '18';
+    el.dispatchEvent(new Event('change', { bubbles:true }));
+  });
+  for (const id of ['hide-user-reactions','rounded-stickers']) await page.click('#' + id);
+  const appearance = () => page.evaluate(() => {
+    const row = document.createElement('div');
+    row.innerHTML = reactionsHTML({peer_key:'user:1', reactions:'[{"emoji":"👍","count":1}]'}) +
+      '<div class="inline-sticker"><img></div>';
+    document.body.append(row);
+    const chips = row.querySelector('.reactions');
+    const privateHidden = getComputedStyle(chips).display === 'none';
+    chips.dataset.chatKind = 'group';
+    const groupVisible = getComputedStyle(chips).display !== 'none';
+    const sticker = getComputedStyle(row.querySelector('img')).borderRadius;
+    row.remove();
+    return privateHidden && groupVisible && sticker === '18%' &&
+      getComputedStyle(document.querySelector('#chat-avatar')).borderRadius === '18%';
+  });
+  check('avatar, sticker corners and private-only reaction choice apply immediately', await appearance());
+
   // Both survive a reload, and so does the drawing.
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForSelector('.msg');
+  check('profile appearance survives reload', await appearance());
   const safe = await page.evaluate(() => {
     const marks = '\u0301'.repeat(8);
     const text = 'A' + marks + 'link';

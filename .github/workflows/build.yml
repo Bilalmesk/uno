@@ -1707,6 +1707,32 @@ jobs:
             foreach ($k in $counts.Keys) { if ($counts[$k] -gt $bestN) { $bestN = $counts[$k]; $best = $k } }
             return $best
           }
+          # How much of the measured band a single column stands apart from the
+          # window background for. A divider runs all of it; a glyph does not.
+          function Cover($bmp, $col, $y0, $y1, $bgv) {
+            $hit = 0; $n = 0
+            for ($row = $y0; $row -lt $y1; $row += 2) {
+              $p = $bmp.GetPixel($col, $row)
+              if ([math]::Abs(($p.R + $p.G + $p.B) - $bgv) -gt 15) { $hit++ }
+              $n++
+            }
+            return $hit / [math]::Max(1, $n)
+          }
+          # A copy of the plain capture with the seam column painted out, for the
+          # control below: the same measurement has to find nothing in it.
+          function Clear-Seam($path, $x, $y, $w, $h, $col) {
+            $full = [System.Drawing.Bitmap]::FromFile($path)
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $w, $h), (New-Object System.Drawing.Rectangle $x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
+            $g.Dispose(); $full.Dispose()
+            $bgp = $bmp.GetPixel([math]::Max(0, $col - 2), [int]($h / 2))
+            for ($row = 0; $row -lt $h; $row++) { $bmp.SetPixel([math]::Min($col, $w - 1), $row, $bgp) }
+            $out = Join-Path ([System.IO.Path]::GetTempPath()) ("seam-cleared-" + [System.IO.Path]::GetFileName($path))
+            $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            return $out
+          }
           function Measure-Mirror($path, $x, $y, $w, $h) {
             $full = [System.Drawing.Bitmap]::FromFile($path)
             $bmp = New-Object System.Drawing.Bitmap $w, $h
@@ -1728,8 +1754,23 @@ jobs:
               }
               $prof[$col] = $sum / [math]::Max(1, $n)
             }
+            # The crop can hold a strip of the desktop at its edge, and the window
+            # is not always where the capture asked for it: on one build it landed
+            # eight pixels in and seven columns of wallpaper sat at the crop's
+            # left. So the walk starts where the window starts - the first column
+            # that sits with the window's own background, which is the most common
+            # brightness in the middle of the crop.
+            $bgCounts = @{}
+            for ($c = 10; $c -lt $w - 10; $c++) {
+              $k = [int]$prof[$c]
+              if ($bgCounts.ContainsKey($k)) { $bgCounts[$k] = $bgCounts[$k] + 1 } else { $bgCounts[$k] = 1 }
+            }
+            $bg = 0; $bgN = 0
+            foreach ($k in $bgCounts.Keys) { if ($bgCounts[$k] -gt $bgN) { $bgN = $bgCounts[$k]; $bg = $k } }
+            $start = 0
+            for ($c = 0; $c -lt $w; $c++) { if ([math]::Abs($prof[$c] - $bg) -le 15) { $start = $c; break } }
             $runs = @()
-            $col = 2
+            $col = [math]::Max(2, $start + 1)
             while ($col -lt $w - 2) {
               $base = $prof[$col - 1]
               if ([math]::Abs($prof[$col] - $base) -gt 15) {
@@ -1738,13 +1779,23 @@ jobs:
                 $width = $j - $col
                 if ($width -ge 1 -and $width -le 4 -and [math]::Abs($prof[$j] - $base) -lt 15) {
                   $runs += ($col + [int]($width / 2))
+                  $col = $j
+                } else {
+                  # A region wider than a line is not the seam, and the walk must
+                  # not skip to the end of it: the brightness it never returns to
+                  # is the baseline, not the window. Step inside it and re-baseline,
+                  # so a picture in the conversation cannot hide the seam behind it.
+                  $col = $col + 1
                 }
-                $col = $j
               } else { $col++ }
             }
+            # A seam is a line that runs the whole height of the band. The panel's
+            # own glyphs make one- to four-column runs too, and none of them covers
+            # more than a third of the height, so what separates a line from a
+            # glyph is its length rather than its colour.
             $divider = 0
             foreach ($r in $runs) {
-              if ($r -ge [int]($w * 0.30) -and $r -le [int]($w * 0.70)) { $divider = $r; break }
+              if ($r -ge [int]($w * 0.30) -and $r -le [int]($w * 0.70) -and (Cover $bmp $r $ya $yb $bg) -ge 0.90) { $divider = $r; break }
             }
             $pane = $w
             if ($divider -gt 0) { $pane = $divider }
@@ -1806,6 +1857,18 @@ jobs:
           Assert-Mirror "attach is the rightmost control in the composer at 480 px" `
             ($narrow.Attach -gt [int]($narrow.Pane * 0.80)) `
             "attach ends at $($narrow.Attach) of pane $($narrow.Pane)"
+
+          # The control that has to be able to fail. The probe is only worth
+          # something if it loses the seam when there is no seam to find, so the
+          # divider column of the plain capture is painted out with the window's
+          # own background and the same measurement is run on the result. A probe
+          # that still reports a line there is measuring something else, and the
+          # assertions above it mean nothing.
+          $cleared = Clear-Seam "shots/pipe-ar.png" 0 0 1000 700 $plain.Seam
+          $noSeam = Measure-Mirror $cleared 0 0 1000 700
+          Assert-Mirror "the probe loses the seam when the seam is painted out" `
+            ($noSeam.Seam -eq 0) `
+            "seam at $($noSeam.Seam) after column $($plain.Seam) was painted out"
 
           # The seam says where the two halves meet. It does not say that the
           # avatars are on the right of their rows or that the folder sidebar is

@@ -476,6 +476,9 @@ run node test/ui/markup-entities.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/large-attachment.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
+# A video must arrive as a video: Telegram classifies by document attribute, so
+# the page has to send the size it measured, from the picker and from a drop.
+run node test/ui/attachment-video.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/edit-caption-limit.js http://127.0.0.1:8902/#peer=user:1

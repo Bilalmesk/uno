@@ -1,9 +1,11 @@
 package calls
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -12,6 +14,9 @@ import (
 
 	"github.com/gotd/td/tg"
 )
+
+// MaxInboundSignalBytes bounds the whole wire packet before queueing or decoding.
+const MaxInboundSignalBytes = 1 << 20
 
 // ErrNoRelay reports that Telegram did not issue this call a relay endpoint Uno
 // can use, so the media path it needs does not exist.
@@ -141,22 +146,177 @@ func relayCandidateOnly(cand *webrtc.ICECandidate) bool {
 	return cand != nil && cand.Typ == webrtc.ICECandidateTypeRelay
 }
 
+var (
+	codecName    = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,32}$`)
+	feedbackName = regexp.MustCompile(`^[a-zA-Z0-9-]{1,32}$`)
+)
+
+func visibleToken(s string) bool {
+	if len(s) > 256 {
+		return false
+	}
+	for _, ch := range s {
+		if ch < '!' || ch > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+func validRemotePayloads(payloads []sigPayloadType) bool {
+	if len(payloads) > 64 {
+		return false
+	}
+	var seen [128]bool
+	for _, p := range payloads {
+		if p.ID < 0 || p.ID >= len(seen) || seen[p.ID] || !codecName.MatchString(p.Name) ||
+			p.Clockrate < 1 || p.Clockrate > 384000 || p.Channels < 0 || p.Channels > 8 ||
+			len(p.FeedbackTypes) > 16 || len(p.Parameters) > 32 {
+			return false
+		}
+		seen[p.ID] = true
+		for _, f := range p.FeedbackTypes {
+			if !feedbackName.MatchString(f.Type) || (f.Subtype != "" && !feedbackName.MatchString(f.Subtype)) {
+				return false
+			}
+		}
+		for key, value := range p.Parameters {
+			if !visibleToken(key) || !visibleToken(value) || strings.ContainsAny(key, ";=") ||
+				strings.Contains(value, ";") || (key == "" && strings.Contains(value, "=")) {
+				return false
+			}
+		}
+	}
+	// An RTX payload may refer to a codec later in the same media section.
+	for _, p := range payloads {
+		if apt, ok := p.Parameters["apt"]; ok {
+			target, err := strconv.ParseUint(apt, 10, 7)
+			if err != nil || int(target) == p.ID || !seen[target] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validStreamID(s string) bool {
+	return len(s) > 0 && len(s) <= 10 && s[0] != '0' && parseSSRC(s) != 0
+}
+
+// A bad later section must not commit earlier SSRCs or consume the sole
+// negotiation slot. Check the entire offer or answer first.
+func validRemoteChannels(msg *negotiateChannelsMessage) bool {
+	if !validStreamID(msg.ExchangeID) || len(msg.Contents) == 0 || len(msg.Contents) > 16 {
+		return false
+	}
+	streams := make(map[string]bool)
+	for _, c := range msg.Contents {
+		if (c.Type != "audio" && c.Type != "video") || !validStreamID(c.Ssrc) || streams[c.Ssrc] ||
+			len(c.RtpExtensions) > 32 || len(c.SsrcGroups) > 8 || !validRemotePayloads(c.PayloadTypes) {
+			return false
+		}
+		streams[c.Ssrc] = true
+		var extensions [256]bool
+		for _, ext := range c.RtpExtensions {
+			if ext.ID < 1 || ext.ID >= len(extensions) || extensions[ext.ID] || ext.URI == "" || !visibleToken(ext.URI) {
+				return false
+			}
+			extensions[ext.ID] = true
+		}
+		for _, g := range c.SsrcGroups {
+			if len(g.Ssrcs) < 2 || len(g.Ssrcs) > 4 || (g.Semantics != "FID" && g.Semantics != "SIM" && g.Semantics != "FEC-FR") {
+				return false
+			}
+			for _, id := range g.Ssrcs {
+				if !validStreamID(id) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func iceToken(token string, minLength, maxLength int) bool {
+	if len(token) < minLength || len(token) > maxLength {
+		return false
+	}
+	for _, c := range token {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate all advertised fingerprints before advancing the single ICE
+// generation. Pion still authenticates the certificate during DTLS.
+func validRemoteSetup(msg *initialSetupMessage) bool {
+	if !iceToken(msg.Ufrag, 4, 256) || !iceToken(msg.Pwd, 22, 256) ||
+		len(msg.Fingerprints) == 0 || len(msg.Fingerprints) > 4 {
+		return false
+	}
+	for _, fp := range msg.Fingerprints {
+		switch fp.Setup {
+		case "active", "passive", "actpass":
+		default:
+			return false
+		}
+		size := map[string]int{"sha-256": 32, "sha-384": 48, "sha-512": 64}[strings.ToLower(fp.Hash)]
+		if size == 0 || len(fp.Fingerprint) != 3*size-1 {
+			return false
+		}
+		for i := 0; i < len(fp.Fingerprint); i += 3 {
+			if i > 0 && fp.Fingerprint[i-1] != ':' {
+				return false
+			}
+			var octet [1]byte
+			if _, err := hex.Decode(octet[:], []byte(fp.Fingerprint[i:i+2])); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // A peer's type claim alone can't prove the route. Local TURN-only
 // gathering remains mandatory even when the remote claims a relay.
 func remoteRelay(line string) *webrtc.ICECandidate {
-	if len(line) > 2048 || strings.ContainsAny(line, "\x00\r\n") {
+	line = strings.TrimPrefix(line, "a=")
+	if len(line) > 512 || !strings.HasPrefix(line, "candidate:") {
 		return nil
 	}
-	addr, err := netip.ParseAddr(candidateAddress(line))
+	// Require unambiguous ASCII tokens before passing anything to ICE.
+	fields := strings.Split(line, " ")
+	if len(fields) < 8 || len(fields) > 8+2*16 || len(fields)%2 != 0 ||
+		fields[1] != "1" || !strings.EqualFold(fields[2], "udp") ||
+		fields[6] != "typ" || fields[7] != "relay" {
+		return nil
+	}
+	for _, token := range fields {
+		if token == "" {
+			return nil
+		}
+		for i := range len(token) {
+			if token[i] < '!' || token[i] > '~' {
+				return nil
+			}
+		}
+	}
+	foundation := strings.TrimPrefix(fields[0], "candidate:")
+	if !iceToken(foundation, 1, 32) {
+		return nil
+	}
+	priority, err := strconv.ParseUint(fields[3], 10, 32)
+	if err != nil || fields[3][0] == '0' || len(fields[5]) > 5 {
+		return nil
+	}
+	addr, err := netip.ParseAddr(fields[4])
 	if err != nil || addr.Zone() != "" {
 		return nil
 	}
 	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() && !addr.IsLoopback() {
-		return nil
-	}
-	fields := strings.Fields(line)
-	if len(fields) < 8 || fields[6] != "typ" || fields[7] != "relay" {
 		return nil
 	}
 	port, err := strconv.ParseUint(fields[5], 10, 16)
@@ -166,6 +326,7 @@ func remoteRelay(line string) *webrtc.ICECandidate {
 	cand, err := parseCandidate(line)
 	if err != nil || !relayCandidateOnly(cand) || cand.Component != 1 ||
 		cand.Protocol != webrtc.ICEProtocolUDP || cand.Port != uint16(port) ||
+		cand.Priority != uint32(priority) || cand.Foundation != foundation ||
 		!net.ParseIP(cand.Address).Equal(net.IP(addr.AsSlice())) {
 		return nil
 	}

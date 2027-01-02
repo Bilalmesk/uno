@@ -2,6 +2,7 @@ package tg
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -20,14 +21,15 @@ var ErrPeerProfileUnavailable = errors.New("Chat profile is unavailable.")
 // PeerProfile is a display-only projection, never a raw Telegram envelope or
 // store.Peer. Only a confirmed positive member-count hint is persisted.
 type PeerProfile struct {
-	Peer     string `json:"peer"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	Username string `json:"username,omitempty"`
-	About    string `json:"about,omitempty"`
-	Phone    string `json:"phone,omitempty"`
-	Contact  bool   `json:"contact,omitempty"`
-	Mutual   bool   `json:"mutual,omitempty"`
+	GroupDefaults *GroupDefaults `json:"group_defaults,omitempty"`
+	Peer          string         `json:"peer"`
+	Kind          string         `json:"kind"`
+	Name          string         `json:"name"`
+	Username      string         `json:"username,omitempty"`
+	About         string         `json:"about,omitempty"`
+	Phone         string         `json:"phone,omitempty"`
+	Contact       bool           `json:"contact,omitempty"`
+	Mutual        bool           `json:"mutual,omitempty"`
 	// Blocked is whether this account has blocked the user, as Telegram's own
 	// UserFull reported it. Only live reads know it; a cached profile is false.
 	Blocked     bool              `json:"blocked,omitempty"`
@@ -55,6 +57,9 @@ type ProfileGroupCall struct {
 	Title        string `json:"title,omitempty"`
 	Participants int    `json:"participants"`
 	Scheduled    int    `json:"scheduled,omitempty"`
+	Reminder     *bool  `json:"reminder,omitempty"`
+	Revision     string `json:"revision,omitempty"`
+	ref          *tg.InputGroupCall
 }
 
 type groupCallReader interface {
@@ -91,7 +96,14 @@ func profileGroupCall(ctx context.Context, api peerProfileRPC, info interface {
 	if scheduled < 0 {
 		return nil
 	}
-	return &ProfileGroupCall{Title: profileText(title, 120, false), Participants: call.ParticipantsCount, Scheduled: scheduled}
+	out := &ProfileGroupCall{Title: profileText(title, 120, false), Participants: call.ParticipantsCount, Scheduled: scheduled}
+	if int64(scheduled) > time.Now().Unix() && call.AccessHash == ref.AccessHash {
+		// A comparison key only. Never accept a Telegram call reference from the UI.
+		out.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d", ref.ID, scheduled))))
+		subscribed := call.ScheduleStartSubscribed
+		out.Reminder, out.ref = &subscribed, ref
+	}
+	return out
 }
 
 var (
@@ -319,8 +331,9 @@ func fetchPeerProfile(ctx context.Context, api peerProfileRPC, peer store.Peer, 
 			photo, hasPhoto := ch.Photo.(*tg.ChatPhoto)
 			avatar := hasPhoto && photo != nil && photo.PhotoID != 0 && photo.PhotoID == peer.PhotoID
 			return PeerProfile{Peer: peer.Key, Kind: kind, Name: profileText(ch.Title, 120, false),
-				GroupCall: profileGroupCall(ctx, api, info),
-				Username:  profileUsername(ch.Username), Verified: ch.Verified,
+				GroupDefaults: groupDefaults(ch),
+				GroupCall:     profileGroupCall(ctx, api, info),
+				Username:      profileUsername(ch.Username), Verified: ch.Verified,
 				About: profileText(info.About, 1500, true), MemberCount: profileCount(count, hasCount),
 				OnlineCount: profileCount(online, hasOnline && kind == "supergroup"),
 				Avatar:      avatar, Live: true, PeerID: strconv.FormatInt(peer.ID, 10)}, true

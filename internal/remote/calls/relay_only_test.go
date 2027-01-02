@@ -13,6 +13,25 @@ import (
 	"github.com/gotd/td/tg"
 )
 
+func TestOversizedSignalNeverReachesDecoder(t *testing.T) {
+	for _, outgoing := range []bool{true, false} {
+		key := testKey(t)
+		sender := newSignalingEncryption(key, !outgoing)
+		receiver := newSignalingEncryption(key, outgoing)
+		packet, err := sender.encryptMessage(make([]byte, 1<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &Client{call: &call{input: tg.InputPhoneCall{ID: 9}, sig: receiver, conn: &Conn{}}}
+		if err := client.HandleSignalingData(t.Context(), &tg.UpdatePhoneCallSignalingData{PhoneCallID: 9, Data: packet}); err != nil {
+			t.Fatal(err)
+		}
+		if len(receiver.seen) != 0 || len(receiver.toAck) != 0 {
+			t.Fatal("oversized wire packet affected signaling state")
+		}
+	}
+}
+
 // The refusal is the whole point: with no turn endpoint there is no path that
 // keeps the local address private, so the call must not reach ICE at all.
 func TestRelayOnlyRefusesWithoutTurnEndpoint(t *testing.T) {
@@ -130,6 +149,152 @@ func TestRelayOnlyGatherOptionsAreRelay(t *testing.T) {
 	}
 	if len(opts.ICEServers) != 1 {
 		t.Fatalf("ice servers = %#v; want the turn entry", opts.ICEServers)
+	}
+}
+
+func TestInitialMediaStateMatchesCallMode(t *testing.T) {
+	for _, tc := range []struct {
+		outgoing, video bool
+		want            string
+	}{
+		{true, false, "inactive"},
+		{true, true, "active"},
+		{false, true, "inactive"},
+	} {
+		conn := NewClient(nil, Options{Video: tc.video}).newCallConn(tc.outgoing)
+		var messages [][]byte
+		conn.emit = func(data []byte) { messages = append(messages, data) }
+		conn.sendMediaState()
+		var state mediaStateMessage
+		if len(messages) != 1 || jsonUnmarshal(messages[0], &state) != nil ||
+			state.Type != typeMediaState || state.VideoState != tc.want || state.ScreencastState != "inactive" {
+			t.Fatalf("wrong initial media state for %+v: %+v", tc, state)
+		}
+	}
+}
+
+func TestChannelAdmissionIsAtomic(t *testing.T) {
+	c := NewClient(nil, Options{}).newCallConn(false)
+	c.neg = newContentNegotiation()
+	c.audioSSRC, c.videoSSRC = 20, 21
+	replies := 0
+	c.emit = func([]byte) { replies++ }
+	makeOffer := func() negotiateChannelsMessage {
+		return negotiateChannelsMessage{Type: typeNegotiateChannels, ExchangeID: "4294967295", Contents: []mediaContent{audioContent(10), videoContent(11)}}
+	}
+	for name, change := range map[string]func(*negotiateChannelsMessage){
+		"zero":     func(m *negotiateChannelsMessage) { m.ExchangeID = "0" },
+		"overflow": func(m *negotiateChannelsMessage) { m.ExchangeID = "4294967296" },
+		"empty":    func(m *negotiateChannelsMessage) { m.Contents = nil },
+		"count": func(m *negotiateChannelsMessage) {
+			for i := range 15 {
+				m.Contents = append(m.Contents, videoContent(uint32(100+i)))
+			}
+		},
+		"duplicate":     func(m *negotiateChannelsMessage) { m.Contents[1].Ssrc = "10" },
+		"bad group":     func(m *negotiateChannelsMessage) { m.Contents[1].SsrcGroups[0].Ssrcs[1] = "01" },
+		"bad transport": func(m *negotiateChannelsMessage) { m.Contents[1].Type = "data" },
+		"extension":     func(m *negotiateChannelsMessage) { m.Contents[1].RtpExtensions[0].ID = 3 },
+		"line break":    func(m *negotiateChannelsMessage) { m.Contents[1].RtpExtensions[0].URI = "urn:x\r\n" },
+		"duplicate codec": func(m *negotiateChannelsMessage) {
+			m.Contents[1].PayloadTypes = append(m.Contents[1].PayloadTypes, videoContent(11).PayloadTypes[0])
+		},
+		"rate":         func(m *negotiateChannelsMessage) { m.Contents[1].PayloadTypes[0].Clockrate = 384001 },
+		"parameter":    func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].Parameters["a"] = "b;c" },
+		"feedback":     func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].FeedbackTypes[0].Type = "a b" },
+		"self":         func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].Parameters["apt"] = "111" },
+		"other stream": func(m *negotiateChannelsMessage) { m.Contents[0].PayloadTypes[0].Parameters["apt"] = "100" },
+	} {
+		msg := makeOffer()
+		change(&msg)
+		data, err := jsonMarshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.onSignal(data) == nil || c.negotiated || replies != 0 || c.neg.peerAudio != 0 || c.neg.peerVideo != 0 {
+			t.Fatal(name)
+		}
+	}
+	msg := makeOffer()
+	rtx := sigPayloadType{ID: 127, Name: "rtx", Clockrate: 90000, Parameters: map[string]string{"apt": "100"}}
+	msg.Contents[1].PayloadTypes = append([]sigPayloadType{rtx}, msg.Contents[1].PayloadTypes...)
+	data, err := jsonMarshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.onSignal(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !c.negotiated || replies != 1 || c.neg.peerAudio != 10 || c.neg.peerVideo != 11 {
+		t.Fatal("valid retransmitted offer was not applied once")
+	}
+}
+
+func TestRemoteSetupAdmission(t *testing.T) {
+	fp := sigFingerprint{Hash: "sha-256", Setup: "actpass", Fingerprint: strings.Repeat("Ab:", 31) + "00"}
+	valid := initialSetupMessage{Type: typeInitialSetup, Ufrag: "a+/1", Pwd: strings.Repeat("j", 22), Fingerprints: []sigFingerprint{fp}}
+	for hash, size := range map[string]int{"SHA-256": 32, "sha-384": 48, "sha-512": 64} {
+		msg := valid
+		msg.Ufrag, msg.Pwd = strings.Repeat("x", 256), strings.Repeat("y", 256)
+		msg.Fingerprints = []sigFingerprint{fp, fp, fp, {Hash: hash, Setup: "passive", Fingerprint: strings.Repeat("A0:", size-1) + "88"}}
+		if !validRemoteSetup(&msg) || !validRemoteSetup(&valid) {
+			t.Fatal("valid remote setup rejected", hash)
+		}
+	}
+	for i, change := range []func(*initialSetupMessage){
+		func(m *initialSetupMessage) { m.Ufrag = "abc" },
+		func(m *initialSetupMessage) { m.Ufrag = "bad\n" },
+		func(m *initialSetupMessage) { m.Pwd = strings.Repeat("a", 21) },
+		func(m *initialSetupMessage) { m.Pwd = strings.Repeat("a", 257) },
+		func(m *initialSetupMessage) { m.Fingerprints = nil },
+		func(m *initialSetupMessage) { m.Fingerprints = []sigFingerprint{fp, fp, fp, fp, fp} },
+		func(m *initialSetupMessage) { m.Fingerprints = append(m.Fingerprints, sigFingerprint{}) },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Setup = "holdconn" },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Hash = "sha-1" },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Fingerprint = fp.Fingerprint[3:] },
+		func(m *initialSetupMessage) { m.Fingerprints[0].Fingerprint = "GG" + fp.Fingerprint[2:] },
+		func(m *initialSetupMessage) {
+			m.Fingerprints[0].Fingerprint = strings.Replace(fp.Fingerprint, ":", "-", 1)
+		},
+	} {
+		msg := valid
+		msg.Fingerprints = []sigFingerprint{fp}
+		change(&msg)
+		data, err := jsonMarshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, outgoing := range []bool{true, false} {
+			c := NewClient(nil, Options{}).newCallConn(outgoing)
+			c.pendingRemote = []*webrtc.ICECandidate{{}}
+			if c.onSignal(data) == nil || c.remoteReady || len(c.pendingRemote) != 1 {
+				t.Fatalf("invalid setup %d advanced transport", i)
+			}
+		}
+	}
+}
+
+func TestRemoteRelayGrammar(t *testing.T) {
+	const base = "candidate:1 1 udp 123 192.0.2.1 4000 typ relay"
+	exact := base + " x " + strings.Repeat("z", 512-len(base)-3)
+	for _, line := range []string{base, "a=" + base, exact, base + strings.Repeat(" x y", 16),
+		strings.Replace(base, ":1 ", ":"+strings.Repeat("f", 32)+" ", 1)} {
+		if remoteRelay(line) == nil {
+			t.Errorf("rejected valid candidate %q", line)
+		}
+	}
+	for _, line := range []string{exact + "x", base + strings.Repeat(" x y", 17), base + " x",
+		base + " x y\t", base + " x \u00a0", base + "  x y", strings.TrimPrefix(base, "candidate:"),
+		strings.Replace(base, ":1 ", ":"+strings.Repeat("f", 33)+" ", 1),
+		strings.Replace(base, ":1 ", ":! ", 1), strings.Replace(base, ":1 ", ": ", 1),
+		strings.Replace(base, " 1 ", " 01 ", 1), strings.Replace(base, "udp", "tcp", 1),
+		strings.Replace(base, "123", "0", 1), strings.Replace(base, "123", "0123", 1),
+		strings.Replace(base, "123", "4294967296", 1), strings.Replace(base, "4000", "004000", 1)} {
+		if remoteRelay(line) != nil {
+			t.Errorf("accepted invalid candidate %q", line)
+		}
 	}
 }
 
@@ -268,6 +433,9 @@ func TestRelayRelatedAddressPrivacy(t *testing.T) {
 				t.Fatalf("invalid candidates message: %s (%v)", messages[0], err)
 			}
 			line := msg.Candidates[0].SdpString
+			if remoteRelay(line) == nil {
+				t.Fatal("emitted relay cannot be received")
+			}
 			parsed, err := pion.UnmarshalCandidate(line)
 			if err != nil {
 				t.Fatalf("parse emitted candidate %q: %v", line, err)

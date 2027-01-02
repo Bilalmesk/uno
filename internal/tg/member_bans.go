@@ -26,11 +26,12 @@ type BanMember struct {
 }
 
 type memberBanReview struct {
-	session joinRequestSession
-	peer    string
-	access  int64
-	expires time.Time
-	rows    map[string]BanMember
+	defaultRevision string
+	session         joinRequestSession
+	peer            string
+	access          int64
+	expires         time.Time
+	rows            map[string]BanMember
 }
 
 type banRPC interface {
@@ -126,7 +127,7 @@ func readBanMembers(ctx context.Context, api banRPC, ch tg.InputChannelClass, s 
 	return rows, nil
 }
 
-func (m *Manager) BanMembers(ctx context.Context, account, key string, banned bool) ([]BanMember, func() bool, error) {
+func (m *Manager) BanMembers(ctx context.Context, account, key string, banned bool, defaults *GroupDefaults) ([]BanMember, func() bool, error) {
 	s, err := m.joinRequestSession()
 	if err != nil || strconv.FormatInt(s.selfID, 10) != account {
 		return nil, nil, ErrBanUnavailable
@@ -140,6 +141,14 @@ func (m *Manager) BanMembers(ctx context.Context, account, key string, banned bo
 		return nil, nil, err
 	}
 	review := &memberBanReview{session: s, peer: key, access: peer.(*tg.InputPeerChannel).AccessHash, expires: time.Now().Add(2 * time.Minute), rows: make(map[string]BanMember)}
+	if defaults != nil {
+		p, err := m.ChatPeerProfile(ctx, key)
+		if err != nil || banned || !p.Live || p.Peer != key || p.GroupDefaults == nil || !s.current() {
+			return nil, nil, ErrBanUnavailable
+		}
+		*defaults = *p.GroupDefaults
+		review.defaultRevision = defaults.Revision
+	}
 	for i, row := range rows {
 		token := rand.Text()
 		review.rows[token] = row
@@ -184,7 +193,7 @@ func (m *Manager) takeBanMember(s joinRequestSession, key, user, revision, actio
 		return nil, BanMember{}, false
 	}
 	row, ok := r.rows[revision]
-	if !ok || row.Key != user || row.banned != (action == "unban") {
+	if !ok || row.Key != user || row.banned != (action == "unban") || (action == "restrict") != (r.defaultRevision != "") {
 		return nil, BanMember{}, false
 	}
 	delete(r.rows, revision)
@@ -192,8 +201,22 @@ func (m *Manager) takeBanMember(s joinRequestSession, key, user, revision, actio
 }
 
 func (m *Manager) DecideMemberBan(ctx context.Context, account, key, user, revision, action string, hours int) (int, error) {
+	if !ValidBanDecision(action, hours) {
+		return 0, ErrBanUnavailable
+	}
+	return m.decideMemberPolicy(ctx, account, key, user, revision, action, hours, nil)
+}
+
+func (m *Manager) RestrictMember(ctx context.Context, account, key, user, revision string, hours int, deny []string) (int, error) {
+	if hours <= 0 || !ValidBanDecision("ban", hours) || len(deny) == 0 {
+		return 0, ErrBanUnavailable
+	}
+	return m.decideMemberPolicy(ctx, account, key, user, revision, "restrict", hours, deny)
+}
+
+func (m *Manager) decideMemberPolicy(ctx context.Context, account, key, user, revision, action string, hours int, deny []string) (int, error) {
 	s, err := m.joinRequestSession()
-	if err != nil || strconv.FormatInt(s.selfID, 10) != account || !ValidBanDecision(action, hours) {
+	if err != nil || strconv.FormatInt(s.selfID, 10) != account {
 		return 0, ErrBanUnavailable
 	}
 	review, row, ok := m.takeBanMember(s, key, user, revision, action)
@@ -204,10 +227,43 @@ func (m *Manager) DecideMemberBan(ctx context.Context, account, key, user, revis
 	if err != nil || !validJoinChannel(peer, key) || peer.(*tg.InputPeerChannel).AccessHash != review.access {
 		return 0, ErrBanUnavailable
 	}
-	return applyMemberBan(ctx, s.client.API(), ch, s, row, hours, func() bool {
+	current := func() bool {
 		_, latest, err := m.channelInputs(key)
 		return err == nil && validJoinChannel(latest, key) && latest.(*tg.InputPeerChannel).AccessHash == review.access && m.banReviewCurrent(review)
-	})
+	}
+	if action != "restrict" {
+		return applyMemberBan(ctx, s.client.API(), ch, s, row, hours, current)
+	}
+	p, err := m.ChatPeerProfile(ctx, key)
+	if err != nil || !p.Live || p.Peer != key || !s.current() {
+		return 0, ErrBanUnavailable
+	}
+	rights, ok := memberRestrictions(p.GroupDefaults, review.defaultRevision, deny)
+	if !ok {
+		return 0, ErrBanUnavailable
+	}
+	return applyMemberPolicy(ctx, s.client.API(), ch, s, row, hours, current, rights)
+}
+
+// Intersect the explicit denials with the group's current editable defaults.
+// Never transmit a read ban, a default-policy replacement or an empty unban.
+func memberRestrictions(defaults *GroupDefaults, revision string, deny []string) (tg.ChatBannedRights, bool) {
+	if defaults == nil || revision == "" || defaults.Revision != revision || len(deny) == 0 {
+		return tg.ChatBannedRights{}, false
+	}
+	var r tg.ChatBannedRights
+	fields := defaultFields(&tg.Channel{Forum: true}, &r)
+	for _, k := range deny {
+		if fields[k] == nil || !defaults.Allowed[k] {
+			return tg.ChatBannedRights{}, false
+		}
+		*fields[k] = true
+		delete(fields, k)
+	}
+	if r.SendPlain && defaults.Allowed["links"] && !r.EmbedLinks {
+		return tg.ChatBannedRights{}, false
+	}
+	return r, true
 }
 
 // applyMemberBan sends one restriction and returns the end it asked for, in
@@ -215,6 +271,10 @@ func (m *Manager) DecideMemberBan(ctx context.Context, account, key, user, revis
 // update and not with the resulting participant, so what this reports is what
 // was accepted, not what was verified afterwards.
 func applyMemberBan(ctx context.Context, api banRPC, ch tg.InputChannelClass, s joinRequestSession, row BanMember, hours int, current func() bool) (int, error) {
+	return applyMemberPolicy(ctx, api, ch, s, row, hours, current, tg.ChatBannedRights{ViewMessages: !row.banned})
+}
+
+func applyMemberPolicy(ctx context.Context, api banRPC, ch tg.InputChannelClass, s joinRequestSession, row BanMember, hours int, current func() bool, rights tg.ChatBannedRights) (int, error) {
 	if row.userID == s.selfID || row.userID <= 0 || row.access == 0 || !current() || !canBan(ctx, api, ch, s) {
 		return 0, ErrBanUnavailable
 	}
@@ -227,9 +287,7 @@ func applyMemberBan(ctx context.Context, api banRPC, ch tg.InputChannelClass, s 
 	if !ok || fresh != row || !canBan(ctx, api, ch, s) {
 		return 0, ErrBanUnavailable
 	}
-	rights := tg.ChatBannedRights{}
 	if !row.banned {
-		rights.ViewMessages = true
 		if hours > 0 {
 			until := time.Now().Unix() + int64(hours)*3600
 			if until > 1<<31-1 {

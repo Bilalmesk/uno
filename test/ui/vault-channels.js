@@ -17,9 +17,13 @@ const channel = (over) => ({
   unknown_size_variants: 2, scan_completed: true, scanned_at: 1798460000, ...over,
 });
 const SCANNED = channel({});
+// A scan that started and stopped: it has a watermark and no completion, which
+// is a different state from a channel nobody ever scanned (NEVER, below). The
+// totals line counts both as "without a finished scan" and must never call the
+// mid-scan one never scanned.
 const PARTIAL = channel({
   peer_key: 'channel:2', title: 'Half scanned', username: '', indexed_posts: 3,
-  indexed_variants: 3, known_bytes: 2048, unknown_size_variants: 0, scan_completed: false, scanned_at: 0,
+  indexed_variants: 3, known_bytes: 2048, unknown_size_variants: 0, scan_completed: false, scanned_at: 1798300000,
 });
 const NEVER = channel({
   peer_key: 'chat:3', title: 'Quiet group', username: '', indexed_posts: 0,
@@ -104,6 +108,26 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.match(list[0].counts, /18/, 'the variant count is on the row');
       assert.match(list[0].counts, /GB/, 'the known size is on the row');
 
+      // The list in one line: the same rows added up, in the same units. 12 + 3
+      // + 0 posts, 18 + 3 + 0 variants, 4 GB + 2 kB of known size, and two of the
+      // three channels never scanned. It is arithmetic over the rows on screen,
+      // so it cannot say anything they do not.
+      // Three scan states in the fixture: one finished (SCANNED), one started
+      // and stopped (PARTIAL), one never scanned (NEVER). The total counts the
+      // two without a finished scan and says exactly that; the rows below tell
+      // the two apart in their own words. Asserting the aggregate alone would
+      // let the label drift from the predicate, so the two unfinished states are
+      // asserted separately as well.
+      assert.equal(await text(page, '#vault-channels-total'),
+        'Total: 15 indexed posts, 21 variants, 4 GB of known size. 2 of 3 without a finished scan.',
+        'the totals add up the rows and say what they count');
+      assert.equal(list[1].scan, 'Showing indexed posts before a scan has finished.',
+        'a scan that started and stopped is not called never scanned');
+      assert.equal(list[2].scan, 'No scan has finished for this channel yet.',
+        'and the channel nobody scanned says its own thing');
+      assert.equal(list[2].counts, 'Indexed: 0 posts, 0 variants, 0 bytes.',
+        'a channel holding nothing is counted in bytes, not "0 byte"');
+
       assert.equal(list[1].scan, 'Showing indexed posts before a scan has finished.');
       assert.equal(list[2].scan, 'No scan has finished for this channel yet.',
         'a channel that was never scanned says so in words');
@@ -113,6 +137,30 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await page.click('.vault-channel[data-peer="chat:3"]');
       await page.waitForFunction(() => document.querySelector('#vault-channels').hidden);
       await page.waitForFunction(() => window.vaultPeers.includes('chat:3'));
+    });
+
+    // ---- English: a partial answer says what its total covers
+    // One row in the answer is not the shape the route promises. It is dropped
+    // rather than drawn, and the total must then say that it covers the rows on
+    // screen instead of claiming to total the account. A total computed over a
+    // wider set than the rows beside it is the one thing this screen cannot do:
+    // the reader has no way to tell which of the two is lying.
+    await usePage(browser, 'en', async (page) => {
+      await openList(page);
+      await waitRequest(page, 1);
+      const malformed = { peer_key: 'channel:9', title: 'Broken', indexed_posts: 'many' };
+      await finish(page, 0, { channels: [SCANNED, malformed, PARTIAL] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 2);
+      const list = await rows(page);
+      assert.deepEqual(list.map((row) => row.peer), ['channel:1', 'channel:2'],
+        'the unreadable row is not drawn');
+      const total = await text(page, '#vault-channels-total');
+      assert.match(total, /^Total: 15 indexed posts, 21 variants, 4 GB of known size\./,
+        'the total is the sum of the rows that were drawn, not of the answer');
+      assert.match(total, /This total covers the rows shown; 1 could not be read\./,
+        'and it says which rows it covers');
+      assert.doesNotMatch(total, /Every channel has been scanned/,
+        'a partial list cannot claim every channel was scanned');
     });
 
     // ---- English: a failed read is a failure, not an empty account
@@ -128,6 +176,8 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.doesNotMatch(body, /No channels are in your chat list or the Vault index yet\./,
         'a failed read must never be shown as an account with no channels');
       assert.deepEqual(await rows(page), []);
+      assert.equal(await page.$eval('#vault-channels-total', (node) => node.hidden), true,
+        'and a list that was never read has no totals to show');
 
       // Retry is the way back, and it asks again rather than reusing the failure.
       await page.click('#vault-channels-retry');
@@ -159,6 +209,8 @@ const waitText = (page, selector, expected) => page.waitForFunction(
         'opening another chat retires the channel list with the series view');
       assert.deepEqual(await rows(page), [],
         'and the previous account\'s rows are gone from the document, not merely hidden');
+      assert.equal(await text(page, '#vault-channels-total'), '',
+        'and the totals leave with them, for the same reason');
 
       // A reply held across a close belongs to no screen: it paints nothing, and
       // the read that replaced it is the only one that draws.
@@ -192,8 +244,10 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await waitRequest(page, 4);
       // One unreadable row among readable ones is a shape the page and the core
       // disagree about, which is ours and not something he did: the row is not
-      // drawn, the rest of the list stays usable, and no message reaches him. A
-      // row drawn from it would say "Invalid Date" or print 1970.
+      // drawn and the rest of the list stays usable. What the reader is told is
+      // that the total covers the rows he can see, because a total computed over
+      // the answer and drawn beside the rows is a disagreement he cannot
+      // resolve. A row drawn from it would say "Invalid Date" or print 1970.
       const logs = [];
       page.on('console', (message) => logs.push(message.text()));
       await finish(page, 3, { channels: [SCANNED, { ...SCANNED, peer_key: 'channel:9', scanned_at: 'yesterday' }] });
@@ -206,11 +260,16 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.doesNotMatch(broken, /NaN|1970|Invalid Date/, 'a malformed row is not formatted');
       assert.deepEqual((await rows(page)).map((row) => row.peer), ['channel:1'],
         'the readable row is drawn and the unreadable one is not');
-      // The decision, asserted in the positive direction: no completeness
-      // message reaches him, and the drop is logged so it stays diagnosable.
+      // The decision, asserted in the positive direction: the totals line says
+      // which rows it covers, so it cannot read as a total of the account, and
+      // the drop is logged so it stays diagnosable.
       const panel = await page.$eval('#vault-channels', (node) => node.textContent);
-      assert.doesNotMatch(panel, /could not|not read|partial|some rows|unreadable/i,
-        'a dropped row never becomes a message in the panel');
+      assert.match(panel, /This total covers the rows shown; 1 could not be read\./,
+        'the total says it covers the rows on screen');
+      assert.doesNotMatch(panel, /\d+ channels shown/,
+        'the sentence never puts a plural next to a count, which is how "1 channels" gets written');
+      assert.doesNotMatch(panel, /Every channel has been scanned/,
+        'a partial list never claims every channel was scanned');
       assert.ok(logs.some((line) => /dropped unreadable rows/.test(line)),
         'and the drop is logged rather than silent');
 
@@ -349,9 +408,48 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       }
       assert.doesNotMatch(list.map((row) => row.scan).join(' '), /No scan has finished|Last scan finished|Showing indexed posts/,
         'no English scan sentence survives in an Arabic window');
+      assert.match(await text(page, '#vault-channels-total'), arabic,
+        'the totals line is translated');
       const body = await page.$eval('#vault-channels-body', (node) => node.textContent);
       assert.doesNotMatch(body, /\b(channels|posts|variants|finished)\b/i,
         'no English word from the new strings survives in an Arabic window');
+    });
+    // ---- Arabic: the partial coverage sentence is translated, and it carries
+    // the dropped count and nothing else
+    // The English partial case proves the sentence exists; it cannot prove the
+    // new string is in the table. Two rows shown and one dropped means the line
+    // interpolates exactly one number, so this asserts that number is the
+    // dropped one and that the count of shown rows never appears - which is the
+    // directional check, and the reason the sentence was written with one count
+    // instead of two.
+    await usePage(browser, 'ar', async (page) => {
+      await openList(page);
+      await waitRequest(page, 1);
+      const malformed = { peer_key: 'channel:9', title: 'Broken', indexed_posts: 'many' };
+      await finish(page, 0, { channels: [SCANNED, malformed, PARTIAL] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 2);
+      const total = await text(page, '#vault-channels-total');
+      const arabic = /[\u0600-\u06FF]/;
+      assert.match(total, arabic, 'the partial coverage sentence is translated');
+      assert.match(total, /تعذّرت قراءة/, 'and it is the new sentence, not the complete-list one');
+      const digits = await page.evaluate(() => ({
+        dropped: new Intl.NumberFormat(document.documentElement.lang || 'ar').format(1),
+        shown: new Intl.NumberFormat(document.documentElement.lang || 'ar').format(2),
+      }));
+      // The scan sentence on the same line legitimately carries both counts, so
+      // the coverage sentence is cut out of it before the direction is checked:
+      // what must be there is the dropped count, and what must not is the count
+      // of rows shown.
+      const coverage = total.slice(total.indexOf('تعذّرت قراءة'));
+      assert.ok(coverage.includes(digits.dropped), `the coverage sentence carries the dropped count: ${total}`);
+      // The count is isolated the way the neighbouring totals strings isolate
+      // theirs, and that is asserted rather than assumed: a numeral that is
+      // present but unisolated renders in the wrong order for an Arabic reader,
+      // which is the failure the isolate exists to prevent.
+      assert.ok(coverage.includes('\u2066' + digits.dropped + '\u2069'),
+        `the dropped count is bidi-isolated: ${JSON.stringify(coverage)}`);
+      assert.ok(!coverage.includes(digits.shown),
+        `and never the count of rows shown, which would be the other direction: ${total}`);
     });
   } finally {
     await browser.close();

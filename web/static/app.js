@@ -22206,6 +22206,12 @@ function handleEvent(name, payload) {
       clientIdentity = { as_android: !!payload?.as_android, in_use_as_android: !!clientIdentity.in_use_as_android };
       paintClientIdentity();
       break;
+    case 'link':
+      // A tg:// link Windows handed to the shell. The shell has already checked
+      // it is a tg: link; what it means is decided here, by the same handler a
+      // link in a message goes through.
+      if (payload && typeof payload.url === 'string') void openLink(payload.url);
+      break;
     case 'proxy':
       // Events are status-only. Never turn a partial event into saved
       // credentials or overwrite a draft the user is editing.

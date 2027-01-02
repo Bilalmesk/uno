@@ -7019,7 +7019,7 @@ function bindMessageMenu() {
     const target = event.target;
     if (event.button !== 2 && target.closest('.play, audio, video')) return;
     // Selected text, links and media viewers already have dedicated Uno actions.
-    if (event.defaultPrevented || target.closest('a[href], video, input, textarea, select, [contenteditable], img[data-media]')) return;
+    if (event.defaultPrevented || target.closest('a[href], video, .play.video, input, textarea, select, [contenteditable], img[data-media]')) return;
     const row = target.closest('.msg');
     if (showMessageMenu(row, { x: event.clientX, y: event.clientY }, null, false, event.ctrlKey || event.metaKey)) event.preventDefault();
   });

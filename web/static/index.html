@@ -108,8 +108,9 @@
       <form id="form-code" class="pane" hidden>
         <h2>Enter the code</h2>
         <p class="hint" id="code-channel">Telegram sent you a login code.</p>
-        <label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" /></label>
+        <label><span id="code-label">Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" required spellcheck="false" autocapitalize="off" autocorrect="off" aria-describedby="code-channel" /></label>
         <button class="primary" type="submit">Sign in</button>
+        <p id="code-wait" class="hint" hidden></p>
         <button class="link-btn" type="button" id="resend-code">Send the code again</button>
         <button class="link-btn" type="button" id="call-code" hidden>Call me with the code instead</button>
       </form>
@@ -130,10 +131,11 @@
         <label for="two-step-password">Telegram two-step password
           <span class="pw-field">
             <input id="two-step-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required aria-describedby="password-hint login-error" />
-            <button type="button" class="pw-toggle" id="pw-toggle">Show</button>
+            <button type="button" class="pw-toggle" id="pw-toggle" aria-label="Show password" aria-pressed="false" aria-controls="two-step-password">Show</button>
           </span>
         </label>
         <button class="primary" type="submit">Sign in</button>
+        <button class="link-btn" type="button" id="password-back">Use a phone number</button>
       </form>
 
       <div id="login-busy" class="pane busy" hidden>
@@ -628,6 +630,7 @@
       <select id="ban-mode" aria-label="Manage bans">
         <option value="banned">Banned members</option>
         <option value="recent">Recent members</option>
+        <option value="restrict">Limit member permissions</option>
       </select>
       <button type="button" id="ban-refresh">Refresh</button>
       <input id="ban-search" type="search" autocomplete="off" aria-label="Search this page" placeholder="Search this page">
@@ -637,6 +640,10 @@
     <div id="ban-choice" hidden>
       <strong><bdi id="ban-person"></bdi></strong>
       <p id="ban-effect"></p>
+      <fieldset id="member-limits" hidden>
+        <legend>Temporarily prevent this member from</legend>
+        <div id="member-limit-options"></div>
+      </fieldset>
       <label id="ban-time"><span>Ban duration</span>
         <select id="ban-hours">
           <option value="1">One hour</option><option value="24" selected>One day</option>
@@ -1510,6 +1517,7 @@
       </div>
     </div>
     <p class="vault-channels-sub" id="vault-channels-sub"></p>
+    <p class="vault-channels-total" id="vault-channels-total" hidden></p>
     <div class="vault-body" id="vault-channels-body"></div>
   </div>
   <dialog id="my-profile" class="modal my-profile" aria-labelledby="my-profile-title">

@@ -45,6 +45,9 @@ func TestOfferedLineSeparatesOfferedFromUsableRelay(t *testing.T) {
 	}
 	c = &Client{}
 	c.noteOffered(usable)
+	if offered, configured, reflectors := c.RelayCounts(); offered != c.summary.TurnOffered || configured != 1 || reflectors != c.summary.Reflectors {
+		t.Fatalf("wrong refusal counts %d %d %d", offered, configured, reflectors)
+	}
 	if c.summary.TurnUsable != 1 || !c.summary.RelayAvailable {
 		t.Fatalf("summary = %+v, want a credentialed TURN entry to read as usable", c.summary)
 	}

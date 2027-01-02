@@ -32,7 +32,8 @@ type Conn struct {
 
 	// note records a milestone into the call's summary. Nil on a Conn built
 	// without a Client, such as the loopback harness.
-	note func(func(*Summary))
+	note         func(func(*Summary))
+	initialVideo bool
 
 	// emit sends an encoded JSON signaling message to the peer.
 	emit func(payload []byte)
@@ -345,6 +346,9 @@ func (c *Conn) handleInitialSetup(data []byte) error {
 	if err := jsonUnmarshal(data, &msg); err != nil {
 		return errors.Wrap(err, "decode InitialSetup")
 	}
+	if !validRemoteSetup(&msg) {
+		return errors.New("invalid remote transport setup")
+	}
 
 	c.mu.Lock()
 	if c.remoteReady {
@@ -466,6 +470,9 @@ func (c *Conn) handleNegotiate(data []byte) error {
 	if err := jsonUnmarshal(data, &msg); err != nil {
 		return errors.Wrap(err, "decode NegotiateChannels")
 	}
+	if !validRemoteChannels(&msg) {
+		return errors.New("invalid remote channels")
+	}
 	c.mu.Lock()
 	if c.negotiated {
 		c.mu.Unlock()
@@ -547,9 +554,13 @@ func (c *Conn) recvTrack(kind webrtc.RTPCodecType, ssrc uint32) {
 }
 
 func (c *Conn) sendMediaState() {
+	video := "inactive"
+	if c.initialVideo {
+		video = "active"
+	}
 	c.emitJSON(mediaStateMessage{
 		Type:            typeMediaState,
-		VideoState:      "active",
+		VideoState:      video,
 		ScreencastState: "inactive",
 	})
 }

@@ -188,8 +188,8 @@ func TestRelayOnlyCallCompletesThroughTURN(t *testing.T) {
 // When the relay goes away, the call must not find a direct path to keep
 // itself alive. This asserts the privacy half of that: after the TURN server is
 // gone, neither side produces a non-relay candidate while the connection dies.
-// The other half, that the call ends with a reason rather than hanging, depends
-// on the ICE consent timeout and is a separate bounded test.
+// Both ends must report disconnection within the consent timeout plus
+// scheduling slack, even if neither participant explicitly hangs up.
 func TestLosingTheRelayNeverProducesADirectCandidate(t *testing.T) {
 	server, address, user, password := startTURNServer(t)
 	endpoints := turnEndpoints(t, address, user, password)
@@ -200,10 +200,25 @@ func TestLosingTheRelayNeverProducesADirectCandidate(t *testing.T) {
 		_ = callee.Close()
 	}()
 
+	disconnected := make(chan string, 2)
+	caller.OnDisconnected(func() { disconnected <- "caller" })
+	callee.OnDisconnected(func() { disconnected <- "callee" })
 	if err := server.Close(); err != nil {
 		t.Fatalf("close turn: %v", err)
 	}
+	deadline := time.After(30 * time.Second)
 	time.Sleep(3 * time.Second)
+	seen := map[string]bool{}
+waitForDisconnect:
+	for len(seen) < 2 {
+		select {
+		case who := <-disconnected:
+			seen[who] = true
+		case <-deadline:
+			t.Errorf("relay loss did not disconnect both ends, disconnected: %v", seen)
+			break waitForDisconnect
+		}
+	}
 
 	for side, log := range map[string]*candidateLog{"caller": callerSent, "callee": calleeSent} {
 		for _, line := range log.snapshot() {

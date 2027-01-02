@@ -26,7 +26,15 @@ func (m *Manager) indexedVaultSource(ctx context.Context, dl store.Download, api
 	if dl.PeerKey == "" || dl.MsgID <= 0 || selfID <= 0 || folderPeerKey(peer, selfID) != dl.PeerKey {
 		return MediaInfo{}, errVaultSourceUnavailable
 	}
-	documentID, size, err := m.st.VaultDocument(dl.PeerKey, dl.MsgID, dl.Variant)
+	var documentID, size int64
+	var err error
+	if dl.Variant == ChatDocument {
+		var info MediaInfo
+		info, err = ChatFile(m.st, dl.PeerKey, dl.MsgID)
+		documentID, size = info.DocID, info.Size
+	} else {
+		documentID, size, err = m.st.VaultDocument(dl.PeerKey, dl.MsgID, dl.Variant)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return MediaInfo{}, errVaultSourceUnavailable
 	}

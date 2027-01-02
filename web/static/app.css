@@ -252,12 +252,12 @@ img, a { -webkit-user-drag: none; }
   --ok: #3ecf8e;
   --bubble-in: #161b25;
   --chat-bg: #0a0c11;
-  --bubble-out: linear-gradient(135deg, #3b69e4, #554fe2);
+  --bubble-out: #263e63;
   --bubble-out-text: #ffffff;
   --bubble-out-meta: rgba(255, 255, 255, 0.75);
   --bubble-in-time: #aab3c4;
-  --bubble-out-time: #ffffff;
-  --bubble-out-time-bg: rgba(0, 0, 0, 0.06);
+  --bubble-out-time: #b6ccec;
+  --bubble-out-time-bg: transparent;
   --radius: 14px;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   --font: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -2234,7 +2234,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .msg-actions { /* Two actions make a taller pill, so it starts one step higher: its
    bottom edge still sits inside the bubble, and stops short of the first line of
    text rather than over it. */
-  --action-overlap: 26px; --action-end: 10px; position: absolute; inset-block-start: var(--action-top, calc(-1 * var(--action-overlap))); inset-inline-end: var(--action-inline-end, var(--action-end)); z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
+  --action-overlap: 26px; --action-end: 10px; position: absolute; inset-block-start: var(--action-top, calc(-1 * var(--action-overlap))); inset-inline-end: var(--action-inline-end, var(--action-end)); z-index: 4; display: none; align-items: center; gap: 1px; padding: 0 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
 /* A `display: none` subtree leaves the tab order, so a rule keyed to
    :hover alone made these buttons unreachable to anyone who never
    touches the mouse. .msg-more already used the focus-within pattern for
@@ -2510,6 +2510,7 @@ html[dir="rtl"] .msg-actions [data-act="reply"], html[dir="rtl"] .msg-actions [d
 .pw-field input { padding-inline-end: 62px; }
 .pw-toggle { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); padding: 4px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--text-2); background: var(--panel); border: 1px solid var(--line); }
 .pw-toggle:hover { color: var(--text); }
+.pw-toggle[aria-pressed="true"] { color: var(--text); border-color: currentColor; text-decoration: underline; }
 /* the error is a sentence under the form, never a button */
 .error { display: block; }
 /* The sign-out cleanup block sits outside .pane, so it needs its own button
@@ -3020,6 +3021,9 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
    here wrapped a paragraph in an outline that reads as a focus ring on
    something nobody can click. */
 .vault-channels-sub { margin: 0; padding: 0 18px 10px; color: var(--muted); font-size: 12.5px; }
+/* The whole list in one line, so it sits a step above the subtitle that
+   describes the list rather than level with it. */
+.vault-channels-total { margin: 0; padding: 0 18px 12px; color: var(--text-2); font-size: 12.5px; font-weight: 600; }
 .vault-series { border-top: 1px solid var(--line-soft); padding: 12px 0; }
 .vault-series-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-block-end: 8px; }
 .vault-series h4 { flex: 1 1 180px; min-inline-size: 0; font-size: 15px; line-height: 1.4; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
@@ -4094,6 +4098,11 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 #member-bans :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #member-bans #ban-confirm { color: var(--danger, #c03939); font-weight: 600; }
 #member-bans footer { margin-block-start: 16px; }
+#ban-choice { overflow-y: auto; min-block-size: 0; }
+#member-limits { border: 0; padding: 0; margin: 12px 0; min-inline-size: 0; }
+#member-limits legend { font-weight: 600; }
+#member-limits label { display: flex; align-items: center; gap: 10px; min-block-size: 44px; cursor: pointer; }
+#member-limits input { flex: none; inline-size: 1.1em; block-size: 1.1em; }
 #ban-rows { list-style: none; overflow-y: auto; padding: 0; }
 #ban-rows li { padding-block: 8px; border-block-start: 1px solid var(--line); }
 #ban-status, #ban-peer { color: var(--text-2); font-size: 13px; }
@@ -4803,3 +4812,85 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .bot-commands-list button:hover, .bot-commands-list button:focus-visible { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; }
 .bot-commands-list strong { justify-self: start; }
 .bot-commands-trigger { width: auto; min-width: 0; flex: 0 0 auto; color: var(--accent); background: transparent; border: 0; padding-inline: 6px; font-size: 12px; }
+
+.bubble button.file[data-document] { width: 100%; max-width: 100%; text-align: start; color: inherit; cursor: pointer; font: inherit; }
+button.file .file-details > span { display: block; }
+button.file .file-ico svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+button.file .transfer { font-variant-numeric: tabular-nums; }
+
+#message-menu { min-inline-size: min(254px, 100vw - 16px); padding: 6px; border-radius: 16px; overscroll-behavior: contain; }
+#message-menu svg, .msg-more svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+#message-menu [role=menuitem] { min-block-size: 32px; padding: 5px 10px; }
+.quick-reactions { display:flex; align-items:center; justify-content: space-between; padding-block: 2px 7px; margin-block-end: 4px; border-block-end: 1px solid var(--line); }
+.quick-reactions button { font-size: 20px; inline-size: 34px; block-size: 34px; display:grid; place-items:center; border-radius:50%; color:var(--text-2); }
+.quick-reactions svg { width:17px; }
+.quick-reactions button:is(:hover,:focus-visible) { background:var(--fill-2); }
+@media (prefers-reduced-motion:no-preference) {
+  #message-menu:not([hidden]) { animation: menuEnter 120ms ease-out; }
+  .quick-reactions button { transition: transform 120ms ease-out; }
+  .quick-reactions button:hover { transform: scale(1.12); }
+}
+@keyframes menuEnter { from { opacity: .35; translate: 0 3px; } }
+
+/* Reserve the same edge at every scroll position so the jump control
+   never rewraps a message as it appears. */
+#messages { padding-inline-end: 60px; }
+#messages :is(.msg-actions,button.file,.avatar,.date-pill), #message-menu, #jump { user-select:none; }
+#messages img { -webkit-user-drag:none; }
+#messages button:focus:not(:focus-visible), #message-menu button:focus:not(:focus-visible) { outline:none; }
+#messages .msg:not(.service) { gap:8px; }
+#messages .msg + .msg:not(.grouped) { margin-block-start: 7px; }
+#messages .bubble:not(.media,.has-wide) { padding: 6px 11px; }
+#messages .bubble.has-document { padding: 5px 9px; }
+#messages .file[data-document] { padding: 3px 0; gap:10px; min-inline-size:min(244px,100%); }
+#messages .file[data-document] .file-ico {
+  inline-size: 38px; block-size: 38px; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 23%, transparent);
+  color: color-mix(in srgb, var(--accent) 66%, var(--text));
+}
+#messages .out .file[data-document] .file-ico { color:inherit; background:color-mix(in srgb,currentColor 15%,transparent); }
+#messages button.file:hover .file-ico { box-shadow:inset 0 0 0 2px currentColor; }
+#messages .file-name { font-size:13.5px; line-height:19px; }
+#messages .file-sub { font-size:12px; line-height:18px; }
+#messages .bubble.compact-document > .meta {
+  position:absolute; inset-inline-end:10px; inset-block-end:7px; margin:0; pointer-events:none;
+}
+/* The isolated clock itself is LTR, even in an Arabic card. */
+[dir="rtl"] #messages .bubble.compact-document > .meta { left:10px; right:auto; }
+#messages .bubble.compact-document .file-sub { padding-inline-end:82px; }
+#messages .transfer:not(:empty)::before { content:' · '; }
+#messages .file-name { unicode-bidi:isolate; }
+#messages .date-pill { position:sticky; inset-block-start:0; z-index:3; margin:8px 0; pointer-events:none; }
+#messages .date-pill::before, #messages .date-pill::after { display:none; }
+#messages .date-pill span { background:var(--panel-2); border:1px solid var(--line-soft); color:var(--text-2);
+  font-weight:600; font-size:12px; line-height:22px; padding:0 12px; }
+.jump-row { justify-content:flex-end; padding-inline-end:12px; padding-block-end:12px; }
+#jump { position:relative; width:40px; height:40px; padding:0; justify-content:center; }
+#jump svg { inline-size:21px; block-size:21px; }
+#jump-label { display:none; }
+#jump-count { position:absolute; inset-block-start:-9px; inset-inline-end:-3px; }
+#messages .msg-more { border:0; background:none; color:var(--text-2); }
+#messages .msg { position:relative; }
+#messages .msg-more:focus-visible { opacity:1; z-index:5; }
+
+
+@media (prefers-reduced-motion:no-preference) {
+  #messages .arriving { animation:messageArrive 150ms ease-out; }
+  #messages button .file-ico, #jump { transition:transform 130ms ease-out, box-shadow 130ms ease-out; }
+  #jump:active, #messages button.file:active .file-ico { transform:scale(.94); }
+}
+@keyframes messageArrive { from { transform:translateY(4px); opacity:.55; } }
+
+/* The outgoing row reverses its flex order and the keyboard shortcut
+   comes first. Both shortcuts occupy the reserved end gutter. */
+#messages .msg .msg-more { margin-inline-end:-34px; }
+#messages .date-pill { flex-shrink:0; }
+#messages .file[data-document] .file-sub { color:var(--bubble-in-time,var(--text-2)); }
+#messages .out .file[data-document] .file-sub { color:var(--bubble-out-time,var(--bubble-out-text)); }
+#messages .date-pill span { min-block-size:24px; }
+@media (max-width: 700px) {
+  #messages { padding-inline-end: 46px; padding-inline-start:8px; }
+  .jump-row { padding-inline-end:5px; }
+  #jump { width:34px; height:34px; }
+  #messages .file[data-document] .file-ico { inline-size:30px; block-size:30px; }
+}

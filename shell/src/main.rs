@@ -701,7 +701,6 @@ fn install_permission_policy(webview: &wry::WebView) {
     };
     use webview2_com::{take_pwstr, PermissionRequestedEventHandler};
     use windows::core::{Interface, PWSTR};
-    use windows::Win32::System::WinRT::EventRegistrationToken;
     use wry::WebViewExtWindows;
 
     let core = match unsafe { webview.controller().CoreWebView2() } {
@@ -747,7 +746,11 @@ fn install_permission_policy(webview: &wry::WebView) {
             Ok(())
         },
     ));
-    let mut token = EventRegistrationToken::default();
+    // WebView2's event registration hands back a bare token, not a WinRT
+    // `EventRegistrationToken`: webview2-com 0.39 declares the out-parameter as
+    // `*mut i64`, and `EventRegistrationToken` no longer exists in windows 0.62.
+    // This one line is the whole of the mismatch that failed #467.
+    let mut token: i64 = 0;
     if let Err(err) = unsafe { core.add_PermissionRequested(&handler, &mut token) } {
         // Nothing in the shell can deny a request without a handler, so this is
         // written down as a fault rather than worked around.

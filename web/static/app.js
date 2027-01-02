@@ -213,6 +213,7 @@ const AR = {
   'Total: {posts} indexed posts, {variants} variants, {size} of known size.': 'المجموع: عدد المنشورات المفهرسة \u2066{posts}\u2069، عدد النسخ \u2066{variants}\u2069، الحجم المعروف \u2066{size}\u2069.',
   '{never} of {channels} without a finished scan.': 'لم يكتمل الفحص في \u2066{never}\u2069 من أصل \u2066{channels}\u2069.',
   'Every channel has been scanned.': 'فُحصت كل القنوات.',
+  'This total covers the {shown} channels shown; {dropped} could not be read.': 'هذا المجموع يغطي القنوات المعروضة وعددها {shown}؛ تعذّرت قراءة {dropped}.',
   // The byte is the one size unit spelled out rather than drawn as a symbol,
   // and Arabic counts bytes with one word for every number.
   'byte': 'بايت',
@@ -24036,7 +24037,7 @@ function closeVault() {
 // open and every close, so a reply or a click that was prepared for one owner
 // cannot land on another. `pending` only tells two requests apart inside one
 // generation, which is a different question.
-const vaultChannelsState = { open: false, data: null, pending: null, failed: false, owner: '', epoch: 0 };
+const vaultChannelsState = { open: false, data: null, dropped: 0, pending: null, failed: false, owner: '', epoch: 0 };
 
 function vaultChannelsCurrent(owner, epoch) {
   const box = $('#vault-channels');
@@ -24097,7 +24098,10 @@ function vaultChannelRows(data) {
     console.warn('vault channels: dropped unreadable rows', rows.length - readable.length);
   }
   if (data.channels.length && !readable.length) throw new Error();
-  return readable;
+  // The count of rows that could not be read travels with the rows, because the
+  // totals line has to say what it covers: a total drawn beside three rows and
+  // computed over four is the one thing this screen must never do.
+  return { rows: readable, dropped: rows.length - readable.length };
 }
 
 function vaultChannelDate(seconds) {
@@ -24134,7 +24138,7 @@ function vaultChannelScanLine(channel) {
 // already drawn, so it cannot disagree with them, and it totals what those rows
 // total - indexed posts, variants and known size - rather than claiming to know
 // what a channel holds on Telegram.
-function vaultChannelsTotal(channels) {
+function vaultChannelsTotal(channels, dropped = 0) {
   const number = new Intl.NumberFormat(dateLocale());
   let posts = 0, variants = 0, bytes = 0, unfinished = 0;
   for (const channel of channels) {
@@ -24152,10 +24156,20 @@ function vaultChannelsTotal(channels) {
   // one nobody ever scanned, and calling both "never scanned" would tell a
   // reader something untrue about a channel they can see mid-scan in the rows
   // below. The label says exactly what the predicate counts.
-  if (!unfinished) return line + ' ' + t('Every channel has been scanned.');
+  // A partial list cannot say every channel has been scanned, because it has
+  // not looked at every channel. The coverage sentence takes that place and
+  // says which rows the total was computed over.
+  const coverage = dropped > 0
+    ? ' ' + t('This total covers the {shown} channels shown; {dropped} could not be read.')
+      .replace('{shown}', number.format(channels.length))
+      .replace('{dropped}', number.format(dropped))
+    : '';
+  if (!unfinished) {
+    return line + (dropped > 0 ? coverage : ' ' + t('Every channel has been scanned.'));
+  }
   return line + ' ' + t('{never} of {channels} without a finished scan.')
     .replace('{never}', number.format(unfinished))
-    .replace('{channels}', number.format(channels.length));
+    .replace('{channels}', number.format(channels.length)) + coverage;
 }
 
 function renderVaultChannels() {
@@ -24223,7 +24237,7 @@ function paintVaultChannels(box) {
     body.innerHTML = `<p class="vault-empty">${esc(t('No channels are in your chat list or the Vault index yet.'))}</p>`;
     return;
   }
-  showTotal(vaultChannelsTotal(state.data));
+  showTotal(vaultChannelsTotal(state.data, state.dropped || 0));
   const rows = state.data.map((channel) => `<button type="button" class="vault-channel" data-peer="${esc(channel.peer_key)}">
       <span class="vault-channel-title"><bdi>${esc(channel.title || channel.username || channel.peer_key)}</bdi></span>
       <span class="vault-channel-counts">${esc(vaultChannelCounts(channel))}</span>
@@ -24252,11 +24266,14 @@ async function requestVaultChannels() {
   vaultChannelsState.pending = receipt;
   vaultChannelsState.failed = false;
   vaultChannelsState.data = null;
+  vaultChannelsState.dropped = 0;
   renderVaultChannels();
   try {
     const data = await api('/api/vault/channels');
     if (vaultChannelsState.pending !== receipt || !vaultChannelsCurrent(owner, epoch)) return;
-    vaultChannelsState.data = vaultChannelRows(data);
+    const read = vaultChannelRows(data);
+    vaultChannelsState.data = read.rows;
+    vaultChannelsState.dropped = read.dropped;
   } catch (_) {
     if (vaultChannelsState.pending === receipt && vaultChannelsCurrent(owner, epoch)) vaultChannelsState.failed = true;
   } finally {

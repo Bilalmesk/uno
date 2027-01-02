@@ -139,6 +139,30 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await page.waitForFunction(() => window.vaultPeers.includes('chat:3'));
     });
 
+    // ---- English: a partial answer says what its total covers
+    // One row in the answer is not the shape the route promises. It is dropped
+    // rather than drawn, and the total must then say that it covers the rows on
+    // screen instead of claiming to total the account. A total computed over a
+    // wider set than the rows beside it is the one thing this screen cannot do:
+    // the reader has no way to tell which of the two is lying.
+    await usePage(browser, 'en', async (page) => {
+      await openList(page);
+      await waitRequest(page, 1);
+      const malformed = { peer_key: 'channel:9', title: 'Broken', indexed_posts: 'many' };
+      await finish(page, 0, { channels: [SCANNED, malformed, PARTIAL] });
+      await page.waitForFunction(() => document.querySelectorAll('.vault-channel').length === 2);
+      const list = await rows(page);
+      assert.deepEqual(list.map((row) => row.peer), ['channel:1', 'channel:2'],
+        'the unreadable row is not drawn');
+      const total = await text(page, '#vault-channels-total');
+      assert.match(total, /^Total: 15 indexed posts, 21 variants, 4 GB of known size\./,
+        'the total is the sum of the rows that were drawn, not of the answer');
+      assert.match(total, /This total covers the 2 channels shown; 1 could not be read\./,
+        'and it says which rows it covers');
+      assert.doesNotMatch(total, /Every channel has been scanned/,
+        'a partial list cannot claim every channel was scanned');
+    });
+
     // ---- English: a failed read is a failure, not an empty account
     await usePage(browser, 'en', async (page) => {
       await openList(page);
@@ -220,8 +244,10 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       await waitRequest(page, 4);
       // One unreadable row among readable ones is a shape the page and the core
       // disagree about, which is ours and not something he did: the row is not
-      // drawn, the rest of the list stays usable, and no message reaches him. A
-      // row drawn from it would say "Invalid Date" or print 1970.
+      // drawn and the rest of the list stays usable. What the reader is told is
+      // that the total covers the rows he can see, because a total computed over
+      // the answer and drawn beside the rows is a disagreement he cannot
+      // resolve. A row drawn from it would say "Invalid Date" or print 1970.
       const logs = [];
       page.on('console', (message) => logs.push(message.text()));
       await finish(page, 3, { channels: [SCANNED, { ...SCANNED, peer_key: 'channel:9', scanned_at: 'yesterday' }] });
@@ -234,11 +260,14 @@ const waitText = (page, selector, expected) => page.waitForFunction(
       assert.doesNotMatch(broken, /NaN|1970|Invalid Date/, 'a malformed row is not formatted');
       assert.deepEqual((await rows(page)).map((row) => row.peer), ['channel:1'],
         'the readable row is drawn and the unreadable one is not');
-      // The decision, asserted in the positive direction: no completeness
-      // message reaches him, and the drop is logged so it stays diagnosable.
+      // The decision, asserted in the positive direction: the totals line says
+      // which rows it covers, so it cannot read as a total of the account, and
+      // the drop is logged so it stays diagnosable.
       const panel = await page.$eval('#vault-channels', (node) => node.textContent);
-      assert.doesNotMatch(panel, /could not|not read|partial|some rows|unreadable/i,
-        'a dropped row never becomes a message in the panel');
+      assert.match(panel, /This total covers the 1 channels shown; 1 could not be read\./,
+        'the total says it covers the rows on screen');
+      assert.doesNotMatch(panel, /Every channel has been scanned/,
+        'a partial list never claims every channel was scanned');
       assert.ok(logs.some((line) => /dropped unreadable rows/.test(line)),
         'and the drop is logged rather than silent');
 

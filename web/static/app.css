@@ -2234,7 +2234,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .msg-actions { /* Two actions make a taller pill, so it starts one step higher: its
    bottom edge still sits inside the bubble, and stops short of the first line of
    text rather than over it. */
-  --action-overlap: 26px; --action-end: 10px; position: absolute; inset-block-start: var(--action-top, calc(-1 * var(--action-overlap))); inset-inline-end: var(--action-inline-end, var(--action-end)); z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
+  --action-overlap: 29px; --action-end: 10px; position: absolute; inset-block-start: var(--action-top, calc(-1 * var(--action-overlap))); inset-inline-end: var(--action-inline-end, var(--action-end)); z-index: 4; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 12px; border-end-end-radius: 4px; background: var(--popup-bg); border: 1px solid var(--popup-border); box-shadow: var(--popup-shadow); }
 /* A `display: none` subtree leaves the tab order, so a rule keyed to
    :hover alone made these buttons unreachable to anyone who never
    touches the mouse. .msg-more already used the focus-within pattern for
@@ -4831,15 +4831,15 @@ button.file .transfer { font-variant-numeric: tabular-nums; }
 
 /* Reserve the same edge at every scroll position so the jump control
    never rewraps a message as it appears. */
-#messages { padding-inline-end: 60px; user-select:none; }
-#messages .bubble :is(.body,.quote-text,pre,code), #messages :is(input,textarea) { user-select:text; }
+#messages { padding-inline-end: 60px; }
+#messages :is(.msg-actions,button.file,.avatar,.date-pill), #message-menu, #jump { user-select:none; }
 #messages img { -webkit-user-drag:none; }
 #messages button:focus:not(:focus-visible), #message-menu button:focus:not(:focus-visible) { outline:none; }
 #messages .msg:not(.service) { gap:8px; }
 #messages .msg + .msg:not(.grouped) { margin-block-start: 7px; }
 #messages .bubble:not(.media,.has-wide) { padding: 6px 11px; }
-#messages .msg.grouped:not(.out) .bubble { border-start-start-radius: 6px; }
-#messages .msg.grouped.out .bubble { border-start-end-radius: 6px; }
+
+
 #messages .bubble.has-document { padding: 5px 9px; }
 #messages .file[data-document] { padding: 3px 0; gap:10px; min-inline-size:min(244px,100%); }
 #messages .file[data-document] .file-ico {

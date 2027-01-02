@@ -7004,8 +7004,8 @@ function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
   bindMessageActionPlacement(history);
-  history.addEventListener('dragstart', e => { if (e.target.closest('img, a, button')) e.preventDefault(); });
-  window.addEventListener('contextmenu', e => { if (e.target.closest('#chat-pane, #message-menu')) e.preventDefault(); });
+  history.addEventListener('dragstart', e => { if (e.target instanceof Element && e.target.closest('img, a, button')) e.preventDefault(); });
+  window.addEventListener('contextmenu', e => { if (e.isTrusted && e.target instanceof Element && e.target.closest('#chat-pane, #message-menu')) e.preventDefault(); });
   window.addEventListener('resize', () => { if (messageMenuTarget) closeMessageMenu(true); });
   const visibleTarget = () => {
     const bounds = history.getBoundingClientRect();
@@ -15020,7 +15020,6 @@ function stepCtx(ctx, m) {
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
-  ctx.lastOut = Boolean(m.out);
   ctx.lastSender = m.media_kind === 'service' ? '' : m.sender_key;
   ctx.lastTs = m.ts;
 }
@@ -15311,7 +15310,7 @@ function messageMarkup(m, ctx, index) {
     ctx.lastTs = m.ts;
     return html;
   }
-  const grouped = m.sender_key === ctx.lastSender && Boolean(m.out) === ctx.lastOut &&
+  const grouped = m.sender_key && m.sender_key === ctx.lastSender &&
     m.ts >= ctx.lastTs && m.ts - ctx.lastTs < 900;
   const video = m.media_kind === 'video' || m.media_kind === 'round';
   // A link preview is part of a text message, not a media message: it keeps the
@@ -15348,7 +15347,6 @@ function messageMarkup(m, ctx, index) {
       </div>
       ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>` : ''}
     </div>`;
-    ctx.lastOut = Boolean(m.out);
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
   }

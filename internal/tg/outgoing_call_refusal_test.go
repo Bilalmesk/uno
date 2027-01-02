@@ -89,18 +89,33 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 				}
 			})
 
-			var event Event
-			select {
-			case event = <-events:
-			case <-time.After(tc.wait):
-				t.Fatal(tc.waitMsg)
-			}
-			if event.Type != "outgoing_call" {
-				t.Fatalf("terminal event type = %q", event.Type)
-			}
-			data, ok := event.Data.(map[string]string)
-			if !ok {
-				t.Fatalf("terminal event payload = %T", event.Data)
+			// The window hears progress before the refusal: the waiting call
+			// publishes "ringing" on the way in, so the test reads to the first
+			// terminal phase instead of assuming the first event is the refusal.
+			var data map[string]string
+			var seen []string
+			deadline := time.After(tc.wait)
+		read:
+			for {
+				select {
+				case event := <-events:
+					if event.Type != "outgoing_call" {
+						t.Fatalf("unexpected event type %q", event.Type)
+					}
+					payload, ok := event.Data.(map[string]string)
+					if !ok {
+						t.Fatalf("event payload = %T", event.Data)
+					}
+					seen = append(seen, payload["phase"])
+					switch payload["phase"] {
+					case "ringing", "connecting":
+						continue
+					}
+					data = payload
+					break read
+				case <-deadline:
+					t.Fatalf("%s (phases seen: %v)", tc.waitMsg, seen)
+				}
 			}
 			want := map[string]string{
 				"id": "fixture", "phase": "relay", "turn": tc.turn, "usable": tc.usable, "reflectors": "0",

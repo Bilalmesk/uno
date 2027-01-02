@@ -956,20 +956,36 @@ const maxPausedMedia = 64
 func (m *Manager) rememberPaused(cacheID string, state pausedMedia) {
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
-	if m.paused == nil {
-		m.paused = make(map[string]pausedMedia)
-	}
+	// The old stream retires before publishing its hint. A replacement
+	// may already be reading the file or have paused with newer progress.
 	now := time.Now()
-	var oldest string
+	previous, replacing := m.paused[cacheID]
+	if m.streams[cacheID] != nil || now.Sub(state.at) > streamLifetime ||
+		(replacing && state.at.Before(previous.at)) {
+		return
+	}
+
+	// Include the incoming hint in the eviction decision. Equal timestamps
+	// evict the lexically smallest key regardless of map iteration order.
+	full := !replacing && len(m.paused) >= maxPausedMedia
+	oldest, oldestAt := cacheID, state.at
 	for id, entry := range m.paused {
 		if now.Sub(entry.at) > streamLifetime {
 			delete(m.paused, id)
-		} else if oldest == "" || entry.at.Before(m.paused[oldest].at) {
-			oldest = id
+		} else if full {
+			if order := entry.at.Compare(oldestAt); order < 0 || (order == 0 && id < oldest) {
+				oldest, oldestAt = id, entry.at
+			}
 		}
 	}
-	if _, replacing := m.paused[cacheID]; !replacing && len(m.paused) >= maxPausedMedia {
+	if full && len(m.paused) >= maxPausedMedia {
+		if oldest == cacheID {
+			return
+		}
 		delete(m.paused, oldest)
+	}
+	if m.paused == nil {
+		m.paused = make(map[string]pausedMedia)
 	}
 	m.paused[cacheID] = state
 }

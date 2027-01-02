@@ -31,6 +31,16 @@ const state = {
   pendingHistory: null,
   pendingOlderHistory: null,
   pendingNewerHistory: null,
+  // Ids deleted in the window that is open. A page is a snapshot taken before
+  // some of the events already on screen, and the per-request memory in
+  // notePageChange only covers a deletion that arrives while that request is in
+  // flight; a page fetched after the deletion would otherwise bring the row
+  // back. Cleared when the window is rebuilt, so it never outlives the rows it
+  // is about.
+  windowDeleted: new Set(),
+  // Set when a window has seen more deletions than it can remember, so no page
+  // it cannot check is merged until the window is rebuilt.
+  windowDeletionsOverflow: false,
   resumeLoad: 0,
   historyAfter: 0,
   searchPeer: null,
@@ -16367,6 +16377,8 @@ function resetConversation() {
   closeStickers();
   state.active = null;
   state.messages = [];
+  state.windowDeleted.clear();
+  state.windowDeletionsOverflow = false;
   renderPinnedBar();
   state.loadingOlder = false;
   state.readOutbox = 0;
@@ -16757,6 +16769,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   const showUnresolvedUnread = () => {
     jumpView.unresolved = true;
     state.messages = [];
+  state.windowDeleted.clear();
+  state.windowDeletionsOverflow = false;
     state.hasMore = false;
     state.historyBefore = null;
     state.chatEmpty = 'failed';
@@ -16783,6 +16797,8 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   state.readInbox = 0;
   state.readInboxKnown = false;
   state.messages = [];
+  state.windowDeleted.clear();
+  state.windowDeletionsOverflow = false;
   renderPinnedBar();
   state.memFrom = state.memTo = 0;
   state.msgCtx = null;
@@ -17137,6 +17153,34 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   }
 }
 
+// How many ids one window remembers as deleted. Past this the oldest are kept
+// and a new deletion is not remembered, because forgetting an id that is still
+// protected is the bug coming back, while a deletion the window could not record
+// only matters if a page is served across it. A window that sees more than this
+// many deletions is a chat being cleared, which rebuilds the window anyway.
+const WINDOW_DELETIONS_MAX = 2048;
+function rememberWindowDeletion(id) {
+  if (!telegramCursor(id) || state.windowDeleted.has(id)) return;
+  if (state.windowDeleted.size >= WINDOW_DELETIONS_MAX) {
+    // Fail closed. Forgetting an id that is still protected is this same bug
+    // coming back later, looking new, so past the cap the window stops vouching
+    // for the pages it is served instead of quietly serving one it cannot check.
+    state.windowDeletionsOverflow = true;
+    return;
+  }
+  state.windowDeleted.add(id);
+}
+
+// A page this window cannot check is not merged: with the deletion memory full
+// it cannot tell a row it deleted from a row the page legitimately carries, and
+// the reader is told which way out exists rather than being handed rows the
+// window cannot vouch for.
+function refuseUnvouchedPage() {
+  if (!state.windowDeletionsOverflow) return false;
+  toast(t('Showing cached messages. Use Reload history to try again.'), true);
+  return true;
+}
+
 // A page is a snapshot taken before some of the events already on screen.
 // Keep only changes that can intersect it, and fail closed on overflow.
 function notePageChange(id, edit, kept) {
@@ -17166,6 +17210,9 @@ function pageRows(page, snapshot) {
   for (const row of snapshot) {
     const id = telegramCursor(row?.msg_id);
     if (!id || !onPageSide(page, id) || !inOpenWindow(row)) continue;
+    // A row this window deleted stays deleted, however old the page is.
+    if (state.windowDeleted.has(id)) continue;
+    if (state.windowDeletionsOverflow) continue;
     const change = page.changes.get(id);
     if (change?.removed) continue;
     const edit = change?.edit;
@@ -17204,6 +17251,7 @@ async function loadOlder() {
   try {
     const data = await api(historyPageURL(key, before));
     if (!pending.current() || pending.overflow) return;
+    if (refuseUnvouchedPage()) return;
     const next = wireHistoryCursor(data, before);
     if (state.historyBefore !== null && next === null) {
       // Cache fallback cannot tell us that a live page ended or advanced.
@@ -17368,6 +17416,7 @@ async function loadNewer() {
   try {
     const data = await api(`/api/messages?peer=${encodeURIComponent(key)}&after=${newest}&limit=50`);
     if (!pending.current() || pending.overflow) return;
+    if (refuseUnvouchedPage()) return;
     if (data.refresh_failed) {
       if (!['cancelled', 'retired'].includes(data.refresh_reason)) {
         toast(t(data.refresh_reason === 'flood_wait'
@@ -22268,6 +22317,8 @@ function handleEvent(name, payload) {
         else discardAttachment();
         state.dialogs = [];
         state.messages = [];
+  state.windowDeleted.clear();
+  state.windowDeletionsOverflow = false;
       } else if (switchedAccount && wasReady) {
         // A switch that arrives while this page is already showing an account
         // leaves the old account's rows, photos and conversation titles in front
@@ -22281,6 +22332,8 @@ function handleEvent(name, payload) {
         adoptReadyAccount();
         state.dialogs = [];
         state.messages = [];
+  state.windowDeleted.clear();
+  state.windowDeletionsOverflow = false;
         $('#messages').replaceChildren();
         $('#chat-pane').hidden = true;
         $('#empty-chat').hidden = false;
@@ -22557,6 +22610,7 @@ function handleEvent(name, payload) {
       for (const id of ids) retireQuoteSource(state.active, id, !payload.kept);
       state.pendingHistory?.push({ ids, kept: payload.kept });
       for (const id of ids) notePageChange(id, null, payload.kept);
+      if (!payload.kept) for (const id of ids) rememberWindowDeletion(id);
       if (payload.kept) {
         // Keeping deleted messages is on: the message stays and says it was
         // deleted. Nothing else about it changes.

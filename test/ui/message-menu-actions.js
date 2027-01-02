@@ -279,6 +279,87 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(stale, { afterSwitch: 1, afterAccount: 1, afterReload: 1 },
       'a delayed delete answer never filters a view it did not start in');
 
+    // 10. A copy link that retires while its write is still in flight says
+    //     nothing. The clipboard is held open here so the chat switch lands
+    //     between the click and the write, which is the window a slow clipboard
+    //     opens on a real machine. This is the case the generic helper tests
+    //     cannot see: it presses the entry and retires the surface under it.
+    await page.evaluate(() => {
+      window.__lateToasts = [];
+      window.__heldWrites = [];
+      window.__realToast = window.toast;
+      window.toast = (text, isError) => { window.__lateToasts.push({ text, isError: !!isError }); };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: (t) => new Promise((resolve) => { window.__heldWrites.push({ text: t, resolve }); }) },
+      });
+    });
+    let opened = await menuActions(channel, { ...base, peer_key: 'channel:700', msg_id: 77, sender_key: 'channel:700', text: 'channel post' }, true);
+    assert.ok(opened.opened, 'the menu opened on the copy-link row');
+    await page.click('#message-menu [data-message-menu-action="copy_link"]');
+    await page.waitForFunction(() => window.__heldWrites.length === 1, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.__lateToasts.length), 0,
+      'nothing is said while the write is still open');
+    const lateLink = await page.evaluate(async () => {
+      state.active = 'channel:701';
+      state.chatLoad = 77;
+      state.messages = [];
+      renderMessages();
+      window.__heldWrites[0].resolve();
+      await new Promise((r) => setTimeout(r, 200));
+      const toasts = window.__lateToasts.slice();
+      window.toast = window.__realToast;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: (t) => { window.__copied.push(t); return Promise.resolve(); } },
+      });
+      return toasts;
+    });
+    assert.deepEqual(lateLink, [], 'a copy link that retired says nothing at all, not "Copied" and not a refusal');
+    // The guard is a function the copy calls, so a name it cannot see throws
+    // inside a promise and lands here rather than at the assertion above. The
+    // entry has now been pressed with a guard that has to evaluate.
+    assert.deepEqual(errors, [], 'the retired copy link raised nothing in the page: ' + errors.join(' | '));
+
+    // 11. The same window on the permission ask. A row that is absent because
+    //     the chat moved is not a message that is gone: the context is checked
+    //     before the row, so nothing at all is said.
+    await page.evaluate(() => {
+      window.__askToasts = [];
+      window.__asked = 0;
+      window.__releaseAsk = null;
+      window.__realProtection = window.messageProtection;
+      window.__realToast2 = window.toast;
+      window.toast = (text, isError) => { window.__askToasts.push({ text, isError: !!isError }); };
+      window.messageProtection = () => {
+        window.__asked++;
+        return new Promise((resolve) => { window.__releaseAsk = () => resolve({ state: 'allowed' }); });
+      };
+      const late = { peer_key: 'user:1', msg_id: 9002, sender_key: 'user:1', ts: 1700000000, out: false,
+        text: 'switch away while the ask is out', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
+      state.active = 'user:1';
+      state.chatLoad = 91;
+      state.messages = [late];
+      renderMessages();
+      showMessageMenu(document.querySelector('.msg[data-id="9002"]'), null, null);
+    });
+    await page.click('#message-menu [data-message-menu-action="copy_text"]');
+    await page.waitForFunction(() => window.__asked === 1, { timeout: 5000 });
+    const afterSwitch = await page.evaluate(async () => {
+      state.active = 'channel:701';
+      state.chatLoad = 92;
+      state.messages = [];
+      renderMessages();
+      window.__releaseAsk();
+      await new Promise((r) => setTimeout(r, 200));
+      const toasts = window.__askToasts.slice();
+      window.toast = window.__realToast2;
+      window.messageProtection = window.__realProtection;
+      return toasts;
+    });
+    assert.deepEqual(afterSwitch, [],
+      'an ask that lands after the chat moved says nothing, and never claims the message is gone');
+
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     if (menuReopens) console.log('the menu had to be re-opened ' + menuReopens + ' time(s) between opening and activating');
     console.log('Message menu: copy link and delete entries passed.');

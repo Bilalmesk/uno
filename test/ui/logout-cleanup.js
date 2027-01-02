@@ -32,7 +32,7 @@ const puppeteer = require('puppeteer-core');
             if (req.account_scope !== scope) return reply(409, { error: 'fixture stale view' });
             if (req.path === '/api/auth/logout') {
               log.push({ path: req.path, scope: req.account_scope, method: req.method });
-              if (log.length === 1) return reply(502, { error: 'Could not confirm Telegram sign-out. The local cache was not cleared.' });
+              if (log.length === 1) return reply(502, { error: 'The sign-out did not finish, so this device is still signed in.' });
               return reply(200, partial);
             }
             if (req.path === '/api/auth/logout-cleanup') {
@@ -53,7 +53,7 @@ const puppeteer = require('puppeteer-core');
         await page.click('#btn-settings');
         await page.click('#settings-tab-account');
         await page.click('#btn-logout');
-        const failure = lang === 'en' ? 'Could not confirm Telegram sign-out.' : 'تعذّر تأكيد تسجيل الخروج';
+        const failure = lang === 'en' ? 'The sign-out did not finish' : 'لم يكتمل تسجيل الخروج';
         await page.waitForFunction(text => document.querySelector('#toasts').textContent.includes(text), {}, failure);
         assert.equal(await page.$eval('#app', el => el.hidden), false, 'unconfirmed sign-out left the ready account');
         assert.equal(await page.$eval('#logout-cleanup', el => el.hidden), true);

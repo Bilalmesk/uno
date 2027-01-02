@@ -117,7 +117,9 @@ const docs = [
         // The menu carries the chat's pin state for every message, so a chat
         // with nothing pinned offers Pin between react and select.
         // Copy text is offered on a document with a caption, the same as on any
-        // other message that carries text and is not protected. A document card
+        // other message that carries text and is not protected, and Save sits
+        // beside it: saving the words is its own choice, not something a refused
+        // copy does by itself. A document card
         // is a message like any other, so it offers a shot of itself beside
         // Forward, and Translate comes after the pin, because that is the order
         // the menu builds. Details are offered on every message, and hiding it

@@ -134,7 +134,7 @@ const scope = '73'.repeat(16);
       await page.waitForFunction(() => !$('#attachment-review').open || $('#attachment-error').textContent);
       if (failure === 'timeout') await page.evaluate(() => flow.finish()); // late receipt
       assert.equal(await page.$eval('#attachment-review', e => e.open), true, failure);
-      assert.match(await page.$eval('#attachment-error', e => e.textContent), /Check the chat/);
+      assert.match(await page.$eval('#attachment-error', e => e.textContent), /The upload ended without a receipt/);
       assert.equal(await page.$eval('#attachment-cancel', e => e.disabled), false);
       assert.equal(await page.$eval('#composer', e => e.value), 'draft kept');
       assert.equal(await page.evaluate(() => flow.traffic.filter(v => v === 'send').length), 1);

@@ -54,7 +54,7 @@ const puppeteer = require('puppeteer-core');
     assert.deepEqual(await result(), ['Confirming send…', '', null, false]);
     assert.equal(await page.$eval('#attachment-send', el => el.disabled), true);
     await page.evaluate(() => { rejectSend(); update(10); });
-    await page.waitForFunction(() => $('#attachment-error').textContent.includes('Check the chat'));
+    await page.waitForFunction(() => $('#attachment-error').textContent.includes('The upload ended without a receipt'));
     assert.deepEqual(await result(), ['', '', null, true]);
     assert.deepEqual(await page.evaluate(() => [attempts.length, $('#attachment-caption').value, $('#composer').value]),
       [1, 'keep my caption', 'keep my draft']);

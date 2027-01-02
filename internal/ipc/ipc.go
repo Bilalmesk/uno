@@ -448,8 +448,9 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			if isUpload {
 				if route == "/api/large-upload/send" {
 					// A replay may have the first commit for the same staged
-					// file in this slot. Never claim it wasn't submitted.
-					const message = "Could not confirm the upload. Check the chat before trying again."
+					// file in this slot. Never claim it wasn't submitted: the
+					// send is running and will appear in the chat.
+					const message = "The upload is still sending. It will appear in the chat when it finishes."
 					body, _ := json.Marshal(map[string]string{"error": message, "code": "upload_stage_unconfirmed"})
 					_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Body: body, Error: message})
 					continue

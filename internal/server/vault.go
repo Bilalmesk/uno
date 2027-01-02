@@ -218,8 +218,23 @@ func (s *Server) handleVaultDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dl, found, err := s.st.GetDownload(id)
-	if err != nil || !found {
-		fail(w, http.StatusInternalServerError, errors.New("Uno could not confirm this download. Try again."))
+	if err != nil {
+		// This read follows a write in the same request, and SQLite hands a
+		// reader a busy error while another writer holds the database. One retry
+		// turns that into an answer; past it the store really cannot be read, and
+		// the reason belongs in the response rather than a sentence asking the
+		// person to confirm Uno's own bookkeeping.
+		dl, found, err = s.st.GetDownload(id)
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !found {
+		// The row was written above and is gone now, so it was removed while this
+		// request was in flight. That is an answer, not a failure: the download is
+		// no longer in the queue and starting it again is the next step.
+		fail(w, http.StatusConflict, errors.New("This download is no longer in the queue."))
 		return
 	}
 	if dl.FileID != fileID || dl.Size != size {

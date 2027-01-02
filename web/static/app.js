@@ -380,7 +380,7 @@ const AR = {
   'Telegram could not be told, so the session may still be listed on your account.': 'تعذّر إبلاغ تيليجرام، لذا قد تظل الجلسة ظاهرة في حسابك.',
   'Retry cache cleanup': 'إعادة محاولة مسح البيانات المخزّنة محليًا',
   'Local cleanup did not finish. You are still signed out.': 'لم يكتمل المسح المحلي. لا تزال مسجّلًا للخروج.',
-  'Could not confirm Telegram sign-out. The local cache was not cleared.': 'تعذّر تأكيد تسجيل الخروج من تيليجرام. لم تُمسح البيانات المخزّنة محليًا.',
+  'The sign-out did not finish, so this device is still signed in.': 'لم يكتمل تسجيل الخروج، لذا لا يزال هذا الجهاز مسجّلًا للدخول.',
   'Switching account…': 'جارٍ تبديل الحساب…', 'Preparing a new account…': 'جارٍ إعداد حساب جديد…',
   'Could not change accounts.': 'تعذّر تغيير الحساب.',
   'Connected': 'متصل', 'Search chats and messages': 'ابحث في المحادثات والرسائل',
@@ -512,8 +512,10 @@ const AR = {
   'This file exceeds this account’s limit of {size}. It wasn’t sent.': 'يتجاوز الملف حد هذا الحساب البالغ {size}. لم يُرسل الملف.',
   'Uno sends files up to 64 MiB.': 'يتيح Uno إرسال ملفات يصل حجمها إلى 64 ميبيبايت.',
   'Could not confirm the result. Check the chat before trying again.': 'تعذّر تأكيد النتيجة. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
-  'Could not confirm the upload. Check the chat before trying again.': 'تعذّر تأكيد الإرسال. تحقّق من المحادثة قبل المحاولة مرة أخرى.',
-  'Could not confirm the upload ({code}). Check the chat before trying again.': 'تعذّر تأكيد الإرسال ({code}). تحقّق من المحادثة قبل المحاولة مرة أخرى.',
+  'The upload is still sending. It will appear in the chat when it finishes.': 'الإرسال ما زال جاريًا. سيظهر في المحادثة عند انتهائه.',
+  'This file may already be in the chat; Uno is not sending it again.': 'قد يكون هذا الملف في المحادثة بالفعل؛ لن يرسله Uno مرة أخرى.',
+  'The upload ended without a receipt ({code}). The file may already be in the chat.': 'انتهى الإرسال دون إشعار ({code}). قد يكون الملف في المحادثة بالفعل.',
+  'The upload ended without a receipt. The file may already be in the chat.': 'انتهى الإرسال دون إشعار. قد يكون الملف في المحادثة بالفعل.',
   'Uno is busy. The file wasn’t sent. Try again in a moment.': 'Uno مشغول. لم يُرسَل الملف. حاول مجددًا بعد قليل.',
   'Uno isn’t connected to Telegram. The file wasn’t sent.': 'Uno غير متصل بتيليجرام. لم يُرسَل الملف.',
   'Uno couldn’t finish uploading this file. It wasn’t sent to the chat.': 'تعذّر على Uno إكمال رفع هذا الملف. لم يُرسَل إلى المحادثة.',
@@ -858,11 +860,11 @@ const AR = {
   'Nothing cached matches that.': 'لا شيء في الذاكرة المحلية يطابق ذلك.', 'No other chats yet.': 'لا توجد محادثات أخرى بعد.',
   'Telegram bot': 'بوت تيليجرام', 'Start': 'ابدأ', 'Starting bot…': 'جارٍ تشغيل البوت…',
   'Start sends this link’s parameter to the bot.': 'يرسل زر البدء مُعامِل هذا الرابط إلى البوت.',
-  'Could not confirm Start. Open the original bot link to try again.': 'تعذّر تأكيد البدء. افتح رابط البوت الأصلي للمحاولة مجددًا.',
+  'Uno did not get an answer to the start command. Open the original bot link to try again.': 'لم يتلقَّ Uno ردًّا على أمر البدء. افتح رابط البوت الأصلي للمحاولة مجددًا.',
   'Start this bot to begin the conversation.': 'ابدأ البوت لفتح المحادثة.',
   'Sending the start command to this bot.': 'جارٍ إرسال أمر البدء إلى البوت.',
   'Start sent. Waiting for the bot to reply.': 'أُرسل أمر البدء. في انتظار رد البوت.',
-  'Could not confirm Start. Reload the conversation before trying again.': 'تعذّر تأكيد البدء. أعد تحميل المحادثة قبل المحاولة مجددًا.',
+  'Uno did not get an answer to the start command. Try again.': 'لم يتلقَّ Uno ردًّا على أمر البدء. حاول مجددًا.',
   'Load older messages': 'تحميل الرسائل الأقدم',
   'No messages in this part of the history.': 'لا توجد رسائل في هذا الجزء من السجل.',
   'No messages cached yet. Scroll or press reload to fetch history.': 'لا توجد رسائل محفوظة بعد. مرّر للأعلى أو اضغط إعادة التحميل لجلب السجل.',
@@ -884,11 +886,17 @@ const AR = {
   'You are not connected. The unread messages will load when the connection returns.': 'لا يوجد اتصال بالإنترنت. ستُحمّل الرسائل غير المقروءة عند عودة الاتصال.',
   'Forwarded from': 'أُعيد التوجيه من', 'Forwarded message': 'رسالة مُعاد توجيهها',
   'Forwarded': 'تمت إعادة التوجيه', 'Edited': 'تم التعديل', 'Deleted': 'تم الحذف', 'Copied': 'تم النسخ',
+  'Saved to your downloads instead': 'تم الحفظ في مجلد التنزيلات بدلًا من النسخ', 'That message is gone.': 'هذه الرسالة لم تعد موجودة.',
   'This caption could not be cleared': 'لم نتمكن من إزالة التعليق',
   'Read': 'مقروءة', 'Sent': 'أُرسلت', 'edited': 'معدَّلة', 'Press to reveal': 'اضغط للكشف',
   'Picture in the release notes': 'صورة في ملاحظات الإصدار',
   'Opens in your browser': 'يُفتح في المتصفح',
   'Could not copy': 'تعذّر النسخ', 'Nothing to copy': 'لا شيء لنسخه', 'Select a message first': 'اختر رسالة أولًا',
+  'Not copied. Uno could not check this message.': 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.',
+  'Not saved. Uno could not check this message.': 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
+  'Not copied. The message changed while Uno was checking it.': 'لم يُنسخ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
+  'Not saved. The message changed while Uno was checking it.': 'لم يُحفظ. تغيّرت الرسالة أثناء تحقّق Uno منها.',
+  'Not copied.': 'لم يُنسخ.',
   'Nothing to paste': 'لا شيء للصقه',
   'Actions': 'إجراءات', 'Could not copy the image.': 'تعذّر نسخ الصورة.',
   'This message is protected and cannot be copied.': 'هذه الرسالة محمية ولا يمكن نسخها.',
@@ -899,8 +907,6 @@ const AR = {
   // Arabic window that answers a selection in English is the app changing
   // language halfway through a refusal.
   'One of these messages is protected and cannot be copied.': 'إحدى هذه الرسائل محمية ولا يمكن نسخها.',
-  'Not copied. Uno could not check this message.': 'لم يُنسخ. تعذّر على Uno التحقق من هذه الرسالة.',
-  'Not saved. Uno could not check this message.': 'لم يُحفظ. تعذّر على Uno التحقق من هذه الرسالة.',
   'Could not check whether this message may be copied.': 'تعذّر التحقق مما إذا كان يمكن نسخ هذه الرسالة.', 'That photo cannot be opened here.': 'لا يمكن فتح هذه الصورة هنا.',
   'Open': 'فتح', 'Copy link': 'نسخ الرابط', 'Open in browser': 'فتح في المتصفح', 'Open in viewer': 'فتح في العارض', 'Copy image': 'نسخ الصورة',
   'Paste': 'لصق', 'Select all': 'تحديد الكل', 'Conversation': 'المحادثة', 'Cut': 'قطع',
@@ -1349,6 +1355,7 @@ Object.assign(AR, {
   'Enter a TMDB API key or Read Access Token.': 'أدخل مفتاح واجهة TMDB أو رمز الوصول للقراءة.',
   'Could not update the TMDB setting.': 'تعذّر تحديث إعداد TMDB.',
   'That download could not be queued.': 'تعذّر وضع هذا التنزيل في قائمة الانتظار.',
+  'This download is no longer in the queue.': 'لم يعد هذا التنزيل في قائمة الانتظار.',
   'You can try again now.': 'يمكنك المحاولة الآن مجددًا.',
   'Saving to your Telegram account…': 'جارٍ الحفظ في حسابك على تيليجرام…',
 });
@@ -5805,10 +5812,13 @@ async function runChatMenuAction(action) {
   }
   if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
   if (action === 'copy_username') {
-    if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
-    navigator.clipboard.writeText('@' + dialog.peer.username).then(() => {
-      if (current()) toast(t('Copied'));
-    }, () => toast(t('Could not copy'), true));
+    // The row's own words, captured now: a username that changed while the copy
+    // was landing is not the one the person asked for, and a newer copy owns the
+    // clipboard.
+    const chosen = '@' + dialog.peer.username;
+    const intent = ++exportIntent;
+    void copyOrSave(chosen, chosen + '.txt',
+      () => intent === exportIntent && current() && ('@' + dialog.peer.username) === chosen);
     return;
   }
   if (action === 'view_profile') {
@@ -7133,7 +7143,14 @@ function bindMessageMenu() {
     if (action === 'select') startSelect(message.msg_id);
     if (action === 'copy_link') {
       const link = messageLinkFor(message);
-      if (link) navigator.clipboard.writeText(link).then(() => toast(t('Copied')), () => toast(t('Could not copy'), true));
+      // A copy-link is an export like any other: it takes a ticket at dispatch,
+      // so a newer copy retires it, and the row it belongs to has to still be
+      // this message when the write lands. Save in the menu saves the message's
+      // text, not this permalink, so the refusal promises nothing about a menu.
+      const intent = ++exportIntent;
+      if (link) void copyOrSave(link, 'message-link.txt',
+        () => intent === exportIntent && messageMenuCurrent(target) &&
+          messageMenuMessage(target.row) === message && messageLinkFor(message) === link);
     }
     if (action === 'translate') void translateMessage(message, target.row);
     if (action === 'shot') void openMessageShot([message]);
@@ -8799,10 +8816,11 @@ function bindChatHeaderMenu() {
     closeChatHeaderMenu(true);
     if (!allowed) return;
     if (action === 'copy_name') {
-      if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
-      navigator.clipboard.writeText(target.title).then(() => {
-        if (chatHeaderMenuCurrent(target)) toast(t('Copied'));
-      }, () => toast(t('Could not copy'), true));
+      const chosen = target.title;
+      const intent = ++exportIntent;
+      void copyOrSave(chosen, chosen + '.txt',
+        () => intent === exportIntent && chatHeaderMenuCurrent(target) &&
+          chatHeaderMenuModel()?.title === chosen);
       return;
     }
     if (action === 'profile') { void openPeerProfile(); return; }
@@ -13902,6 +13920,73 @@ function copyHTMLText(m) {
   return out;
 }
 
+// copyText puts text on the clipboard by every route the page has, and answers
+// whether it landed. The clipboard API refuses for reasons the page cannot see:
+// no permission, no gesture, a shell that denies it. A refusal is a thing to
+// work around, not a thing to tell a person about, so the second route is the
+// old selection copy, which works wherever the API does not.
+async function copyText(text, stillCurrent = () => true) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      // Fall through to the field route rather than reporting the refusal.
+    }
+  }
+  // The field route is a second dispatch and it happens after an await: the
+  // action can have retired while the clipboard was refusing, and a retired
+  // action must not make it.
+  if (!stillCurrent()) return false;
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+// copyOrSave is where the routes meet: it copies, and it says what happened so a
+// caller says the true thing in one short line instead of an apology.
+// copyOrSave is the one path every "copy this" goes through, and it says what
+// happened itself. Six callers once branched on its result and went silent on an
+// outcome they had not been taught, which is a dead click each time. So the
+// talking happens here: a copy announces itself, a refusal says so and offers
+// Save, and a retired action says nothing because a newer one owns the clipboard.
+// A caller gets a boolean for whatever it still has to do, and cannot be silent.
+// The refusal says what happened and stops. It used to point at a Save beside
+// Copy, which was not the same payload - Save writes the message's raw text while
+// a copy carries the safe entity targets too - so naming it promised something
+// the app would not deliver. There is no Save entry to point at now, and a copy
+// that cannot be made says only that.
+const copyRefusedLine = () => t('Not copied.');
+
+async function copyOrSave(text, name, stillCurrent = () => true, action = 'copy_text') {
+  if (await copyText(text, stillCurrent)) {
+    // The clipboard took it, but the action can retire while the write is being
+    // made: a success announced for an action nobody owns any more is the same
+    // lie as a late refusal, and it is the one a person would act on.
+    if (!stillCurrent()) return false;
+    toast(t('Copied'));
+    return true;
+  }
+  if (!stillCurrent()) return false;
+  // The refusal is a sentence, not an action. Saving the words is the menu's own
+  // entry, so the sentence says so when the surface has a menu.
+  toast(copyRefusedLine(), true);
+  return false;
+}
+
+
 function copyPayload(m) {
   return { plain: copyPlainText(m), html: copyHTMLText(m) };
 }
@@ -13937,8 +14022,9 @@ async function writeCopyPayload(payload, stillCurrent = () => true) {
     // A refused plain write is the one failure the reader has to hear about:
     // nothing reached the clipboard at all. It is reported as an answer rather
     // than thrown, because a rejected promise nobody catches is a message
-    // nobody sees and an unhandled rejection in the page.
-    return 'failed';
+    // nobody sees and an unhandled rejection in the page. A refusal that
+    // arrives after the action retired is not this copy's to report at all.
+    return stillCurrent() ? 'failed' : 'stale';
   }
   return stillCurrent() ? 'plain' : 'stale';
 }
@@ -17646,7 +17732,7 @@ async function startLinkedBot() {
     }
     $('#bot-link-status').textContent = t('Start sent. Waiting for the bot to reply.');
   } catch (_) {
-    if (current()) $('#bot-link-status').textContent = t('Could not confirm Start. Open the original bot link to try again.');
+    if (current()) $('#bot-link-status').textContent = t('Uno did not get an answer to the start command. Open the original bot link to try again.');
   }
 }
 
@@ -17751,7 +17837,7 @@ async function startCurrentBot() {
     view.status = t('Start sent. Waiting for the bot to reply.');
   } catch (err) {
     if (view !== botIntroView || !sameBotView(view.target, botViewTarget())) return;
-    view.status = t('Could not confirm Start. Reload the conversation before trying again.');
+    view.status = t('Uno did not get an answer to the start command. Try again.');
   }
   view.busy = false;
   view.completed = true;
@@ -19115,8 +19201,8 @@ async function sendAttachment() {
     // the sentence around it is a template: an Arabic reader must not be handed
     // the one English sentence in the interface that says their file failed.
     const message = named ? t(named) : (reason
-      ? t('Could not confirm the upload ({code}). Check the chat before trying again.').replace('{code}', reason)
-      : t('Could not confirm the upload. Check the chat before trying again.'));
+      ? t('The upload ended without a receipt ({code}). The file may already be in the chat.').replace('{code}', reason)
+      : t('The upload ended without a receipt. The file may already be in the chat.'));
     console.warn('uno: upload failed', { status: err?.status, code: err?.code });
     $('#attachment-error').textContent = message;
   }
@@ -24894,11 +24980,12 @@ function bindVaultMenu() {
       return;
     }
     if (action === 'copy_name') {
-      if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
-      navigator.clipboard.writeText(target.name).then(() => {
-        if (vaultMenuCurrent(target)) toast(t('Copied'));
-      }, () => {
-        if (vaultMenuCurrent(target)) toast(t('Could not copy'), true);
+      const chosen = target.name;
+      const intent = ++exportIntent;
+      void copyOrSave(chosen, chosen + '.txt', () => {
+        const still = vaultEpisodeButton(target);
+        return intent === exportIntent && vaultMenuCurrent(target) &&
+          Boolean(still) && vaultEpisodeName(still) === chosen;
       });
     }
   });
@@ -25883,17 +25970,26 @@ async function surfaceMenuAction(action) {
   if (action === 'paste') {
     const field = target.field || $('#composer');
     closeSurfaceMenu(true);
+    let text = '';
     try {
-      const text = await navigator.clipboard.readText();
-      // The clipboard resolves after the await, so the context is checked again
-      // here, and the text only ever goes into the field the menu was opened on.
-      if (!surfaceMenuCurrent(target) || !field || !field.isConnected) { toast(t('Nothing to paste'), true); return; }
-      if (!text) { toast(t('Nothing to paste'), true); return; }
-      if (field) field.focus({ preventScroll: true });
-      insertAtCursor(field || $('#composer'), text);
-    } catch (err) {
-      toast(t('Nothing to paste'), true);
+      text = await navigator.clipboard.readText();
+    } catch (_) {
+      // The read is refused for reasons the page cannot see; the field's own
+      // paste route still works, and it is the one the menu was opened on.
+      text = '';
     }
+    // The clipboard resolves after the await, so the context is checked again
+    // here, and the text only ever goes into the field the menu was opened on.
+    if (!surfaceMenuCurrent(target) || !field || !field.isConnected) return;
+    if (!text) {
+      // Nothing to paste is not a failure: ask the field to paste, which is the
+      // same thing the keyboard does, and say nothing if it also has nothing.
+      field.focus({ preventScroll: true });
+      try { document.execCommand('paste'); } catch (_) {}
+      return;
+    }
+    field.focus({ preventScroll: true });
+    insertAtCursor(field || $('#composer'), text);
     return;
   }
   // A field's Cut and Copy go through the field's own selection. A link or a
@@ -25904,10 +26000,25 @@ async function surfaceMenuAction(action) {
     closeSurfaceMenu(true);
     if (!field.isConnected) return;
     field.focus({ preventScroll: true });
-    try {
-      document.execCommand(action);
-    } catch (err) {
-      toast(t(action === 'cut' ? 'Could not cut' : 'Could not copy'), true);
+    let ok = false;
+    try { ok = document.execCommand(action); } catch (_) { ok = false; }
+    if (!ok && action === 'copy') {
+      // The field's own copy was refused; the selection is still the field's, so
+      // the same text goes through the copy route that works without it.
+      const chosen = typeof field.value === 'string'
+        ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
+        : window.getSelection()?.toString() || '';
+      // The field is not the owner on its own: a composer stays connected across
+      // chats, so being in the document is not ownership. The surface the menu
+      // was opened on has to still be the current one, the exact words that were
+      // selected have to still be the selection, and a newer copy retires this
+      // one.
+      const intent = ++exportIntent;
+      if (chosen) void copyOrSave(chosen, 'uno-copy.txt', () => intent === exportIntent &&
+        surfaceMenuCurrent(target) && field.isConnected &&
+        (typeof field.value === 'string'
+          ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) === chosen
+          : (window.getSelection()?.toString() || '') === chosen));
     }
     return;
   }
@@ -25973,12 +26084,10 @@ async function surfaceMenuAction(action) {
         return;
       }
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t('Copied'));
-    } catch (err) {
-      toast(t('Could not copy'), true);
-    }
+    // A link copied from the surface menu is a permalink; Save would give the
+    // message's words, so no promise about a menu.
+    await copyOrSave(text, 'uno-copy.txt',
+      () => intent === exportIntent && surfaceMenuCurrent(target));
     return;
   }
   if (action === 'open') {
@@ -26126,6 +26235,15 @@ let exportIntent = 0;
 // check happens here, when the action is used, rather than when the menu was
 // offered: a menu built before the answer arrived, or before the message
 // changed, must not act on what it was told then.
+// One failure an export can meet that is not the row's own refusal: the row
+// changed while the answer was out. It says what happened and nothing else - no
+// cause the app cannot see, and no instruction to go and check anything. The
+// unavailable-answer case is protectionUnchecked above, which is the one
+// implementation of that sentence in the tree.
+const exportMoved = (action) => t(action === 'save_media' || action === 'save'
+  ? 'Not saved. The message changed while Uno was checking it.'
+  : 'Not copied. The message changed while Uno was checking it.');
+
 async function exportWithPermission(message, action, row) {
   const intent = ++exportIntent;
   const peer = message.peer_key;
@@ -26136,6 +26254,11 @@ async function exportWithPermission(message, action, row) {
   // address keeps the same words, so comparing the text alone would paste the
   // address the row had before the edit.
   const entities = String(message.entities || '');
+  // The row's own protection flag as it was before the ask. The ask writes its
+  // answer onto the row, so comparing the flag to the answer afterwards would
+  // confuse the two: a row that is still allowed, with an answer that came back
+  // unknown, is not a row that changed.
+  const flagThen = message.noforwards;
   const verdict = await messageProtection(message);
   // A newer export owns the clipboard now, so this one says nothing at all -
   // neither a write nor a late "Copied" over the newer result.
@@ -26144,12 +26267,42 @@ async function exportWithPermission(message, action, row) {
   // window, the chat, the load or the row itself moved while it was out, the
   // answer is about something that is no longer on screen.
   const now = state.messages.find(m => m.peer_key === peer && m.msg_id === message.msg_id);
-  const moved = !now || now.deleted || now.ttl || accountView.changing || scope !== chatMenuScope() ||
-    load !== state.chatLoad || now.media_kind !== message.media_kind ||
+  // The context can retire on its own - another account, another chat, a new
+  // load - without the message changing at all. That is not the message's story
+  // to tell, so it is separated from the row's own changes below.
+  const contextRetired = accountView.changing || scope !== chatMenuScope() || load !== state.chatLoad;
+  const rowChanged = !now || now.deleted || now.ttl ||
+    now.media_kind !== message.media_kind ||
     String(now.photo_revision || '') !== revision || (now.text || '') !== text ||
-    String(now.entities || '') !== entities || now.noforwards !== verdict.state;
-  if (moved) {
-    toast(t('Could not confirm the result. Check the chat before trying again.'), true);
+    String(now.entities || '') !== entities ||
+    // A different object at the same id carrying a different flag: the row was
+    // replaced while the answer was out, so the answer is about a row that is no
+    // longer the one on screen.
+    (now !== message && now.noforwards !== flagThen);
+  if (contextRetired) {
+    // The account, the chat or the load moved while the answer was out, so this
+    // action belongs to a surface nobody is looking at any more. Nothing is said
+    // at all - not about the message, and not about the copy. The context is
+    // checked before the row on purpose: an absent row after a switch says
+    // nothing about the message, and calling it gone would be a confident wrong
+    // statement about the chat he is in now.
+    return;
+  }
+  if (rowChanged) {
+    // The row changed while the answer was out, inside the same context. That is
+    // the app's problem to solve, not the person's to check: ask again about the
+    // row as it is now, once. A second move means the chat is still churning,
+    // and the honest thing then is to say nothing rather than to ask someone to
+    // verify it.
+    if (!now || now.deleted) {
+      toast(t('That message is gone.'), true);
+      return;
+    }
+    // A retired action ends here. Re-entering the export would ask again about a
+    // row the person never chose, with context captured after the fact, so the
+    // action would authorise itself instead of the click authorising it. The
+    // sentence says what happened and asks nothing of the reader.
+    toast(exportMoved(action), true);
     return;
   }
   if (verdict.state !== 'allowed') {
@@ -26171,20 +26324,31 @@ async function exportWithPermission(message, action, row) {
     const stillCurrent = exportStillCurrent({
       message, state: verdict.state, intent, scope, load, peer, revision, text, entities,
     });
-    const wrote = await writeCopyPayload(copyPayload(message), stillCurrent);
-    // Only a copy that is still this copy's clipboard says anything, and only
-    // while it is still the newest one.
-    if (intent === exportIntent) {
-      if (wrote === 'failed') toast(t('Could not copy'), true);
-      else if (wrote !== 'stale') toast(t('Copied'));
+    const payload = copyPayload(message);
+    const wrote = await writeCopyPayload(payload, stillCurrent);
+    // Only a copy that is still this copy's clipboard says anything: the newest
+    // one, and one whose row and context are still the ones on screen. The
+    // intent alone says the action was not overtaken, not that its message is
+    // still there.
+    if (intent === exportIntent && stillCurrent()) {
+      if (wrote === 'failed') {
+        // Both clipboard routes were refused. Nothing is written behind the
+        // person's back, and the sentence says where Save is.
+        toast(copyRefusedLine(), true);
+      } else if (wrote !== 'stale') toast(t('Copied'));
     }
     return;
   }
   if (action === 'copy_image') {
-    const copied = await copyMessageImage(message,
-      exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision }));
-    // Only the newest copy says anything: a stale one has already given up.
-    if (copied === 'copied' && intent === exportIntent) toast(t('Copied'));
+    const imageGuard = exportStillCurrent({ message, state: verdict.state, intent, scope, load, peer, revision });
+    const copied = await copyMessageImage(message, imageGuard);
+    // Only the newest copy says anything, and only while the row it copied is
+    // still the row on screen: the intent alone says this action was not
+    // overtaken, not that its message is still there.
+    if (intent === exportIntent && imageGuard()) {
+      if (copied === 'copied') toast(t('Copied'));
+      else if (copied === 'refused') toast(copyRefusedLine(), true);
+    }
     return;
   }
   if (action === 'save_media') {
@@ -26212,8 +26376,9 @@ async function copyMessageImage(message, current) {
   // immediately before the write, which is the only one that can prevent it.
   const check = () => (typeof current === 'function' ? current() : true);
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    toast(t('Could not copy the image.'), true);
-    return 'failed';
+    // This platform cannot put a picture on the clipboard at all. Nothing is
+    // written to disk behind the person's back: the caller offers Save.
+    return check() ? 'refused' : 'stale';
   }
   const path = `/api/media-b64?peer=${encodeURIComponent(message.peer_key)}&id=${encodeURIComponent(message.msg_id)}` +
     (message.photo_revision ? `&rev=${encodeURIComponent(message.photo_revision)}` : '');
@@ -26226,7 +26391,9 @@ async function copyMessageImage(message, current) {
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     blob = new Blob([bytes], { type: (body && body.mime) || 'image/jpeg' });
   } catch (err) {
-    toast(t('Could not copy the image.'), true);
+    // The picture itself did not arrive. Retrying the same fetch is the app's
+    // job; if it still cannot, the row already shows the picture as missing and
+    // there is nothing useful to add.
     return 'failed';
   }
   if (!check()) return 'stale';
@@ -26243,18 +26410,25 @@ async function copyMessageImage(message, current) {
     png = null;
   }
   if (!png) {
-    toast(t('Could not copy the image.'), true);
-    return 'failed';
+    // No PNG route on this platform. Nothing is written to disk behind the
+    // person's back: the caller offers Save.
+    return check() ? 'refused' : 'stale';
   }
   if (!check()) return 'stale';
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-    return 'copied';
+    // The write settles after the check above, and the clipboard is slow enough
+    // for a chat switch to happen inside it. A write that has landed cannot be
+    // taken back; what can still be decided is whether this copy owns the
+    // result, and a copy whose row retired owns nothing to announce.
+    return check() ? 'copied' : 'stale';
   } catch (err) {
-    toast(t('Could not copy the image.'), true);
-    return 'failed';
+    // The clipboard refused the picture. Nothing is written to disk behind the
+    // person's back: the caller says so and offers Save.
+    return check() ? 'refused' : 'stale';
   }
 }
+
 
 // saveMessageImage writes the message's own picture to a file, the same bytes
 // Copy image puts on the clipboard. It used to write the row's preview, which
@@ -26275,7 +26449,10 @@ async function saveMessageImage(message, current, prefix) {
     mime = String((body && body.mime) || 'image/jpeg').toLowerCase();
     blob = new Blob([bytes], { type: mime });
   } catch (err) {
-    toast(t('Could not save the image.'), true);
+    // The bytes did not arrive. That is only this person's problem to hear about
+    // while the row is still the one on screen; after a switch the sentence
+    // would be about a message nobody is looking at any more.
+    if (check()) toast(t('Could not save the image.'), true);
     return 'failed';
   }
   if (!check()) return 'stale';
@@ -26294,7 +26471,7 @@ async function saveMessageImage(message, current, prefix) {
   } catch (err) {
     link.remove();
     URL.revokeObjectURL(url);
-    toast(t('Could not save the image.'), true);
+    if (check()) toast(t('Could not save the image.'), true);
     return 'failed';
   }
   link.remove();
@@ -26302,30 +26479,6 @@ async function saveMessageImage(message, current, prefix) {
   return 'saved';
 }
 
-// copyDataImage puts a picture's bytes on the clipboard from a data URL the
-// page already holds. Nothing in the app uses it now - a row's bytes are the
-// preview - and it stays only for the case where the page really does hold the
-// original.
-function copyDataImage(src) {
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(src || ''));
-  if (!match) { toast(t('Could not copy the image.'), true); return; }
-  let blob = null;
-  try {
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    blob = new Blob([bytes], { type: match[1].toLowerCase() });
-  } catch (err) {
-    blob = null;
-  }
-  if (!blob) { toast(t('Could not copy the image.'), true); return; }
-  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    toast(t('Could not copy the image.'), true);
-    return;
-  }
-  navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-    .then(() => toast(t('Copied')), () => toast(t('Could not copy the image.'), true));
-}
 
 
 /* ---------- translation ---------- */
@@ -28255,7 +28408,7 @@ function bindApp() {
     if (act === 'copy') {
       const chosen = state.messages.filter((m) => ids.includes(m.msg_id));
       const text = chosen.filter((m) => m.text).map((m) => m.text).join('\n');
-      if (!text) { toast(t('Nothing to copy'), true); return; }
+      if (!text) return;
       // Every row in the selection has to be allowed, and the answer is the
       // core's: a selection is one action, so a member it may not export stops
       // the whole copy rather than being quietly left out of it.

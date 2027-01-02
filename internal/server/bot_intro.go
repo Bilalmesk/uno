@@ -47,7 +47,7 @@ func (s *Server) handleBotStart(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, tg.ErrBotIntroStale) || errors.Is(err, tg.ErrBotStarting) {
 			fail(w, http.StatusConflict, err)
 		} else {
-			fail(w, http.StatusBadGateway, errors.New("Could not confirm Start. Reload the conversation before trying again."))
+			fail(w, http.StatusBadGateway, errors.New("The start command went unanswered."))
 		}
 		return
 	}

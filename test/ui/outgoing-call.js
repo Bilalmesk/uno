@@ -67,6 +67,19 @@ const puppeteer = require('puppeteer-core');
       await page.evaluate(() => handleEvent('state', {
         ...state.status, caps: { ...state.status.caps, outgoing_calls: true },
       }));
+      // Exercise a terminal event without opening a microphone or contacting a peer.
+      const refusal = await page.evaluate(() => {
+        showOutgoingCall(false);
+        outgoingCall.sent = true;
+        handleEvent('outgoing_call', { id: outgoingCall.id, phase: 'relay', turn: '3', usable: '1', reflectors: '2' });
+        return document.querySelector('.toast.bad:last-child')?.textContent || '';
+      });
+      for (const label of lang === 'ar'
+        ? ['تعذّر الاتصال', 'عروض TURN: 3', 'صالحة للإعداد: 1', 'خوادم الانعكاس: 2']
+        : ['Could not connect', 'TURN offered: 3', 'Configurable: 1', 'Reflectors: 2']) {
+        assert.ok(refusal.includes(label), label + ' missing from ' + refusal);
+      }
+      assert.equal(await page.evaluate(() => dials.length), 0);
       for (const narrow of [320, 390, 540, 901, width]) {
         await page.setViewport({ width: narrow, height: 720 });
         const clipped = await page.evaluate(() => {

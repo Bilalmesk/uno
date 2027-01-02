@@ -60,19 +60,9 @@ func usableRelay(w *tg.PhoneConnectionWebrtc) bool {
 // Telegram supplies literal IPs. Never resolve a hostname or interpret URL
 // syntax from either field. A malformed address need not spoil its sibling.
 //
-// Loopback is admitted here, and remoteRelay admits it for a peer's candidate
-// line too. That is one decision in two places, and the reason is the gather
-// policy rather than trust: every local candidate on a call is a TURN allocation
-// (ICETransportPolicyRelay, the only gather policy in the tree), so a
-// connectivity check to a 127.0.0.1 candidate does not leave this machine - it
-// goes out through the allocation and the relay server resolves the address.
-// Nothing on this host is probed. Refusing loopback here or there was considered
-// and removed: it breaks relay_call_test.go, which runs both ends of a call on
-// this machine with a TURN server at 127.0.0.1 as the endpoint Telegram would
-// have issued, and TestRelayOnlyEncryptedCallCarriesActualRTP is the only
-// end-to-end proof that the relay-only transport carries media. If a path is ever
-// added that gathers host or server-reflexive candidates, this reasoning stops
-// holding on that path and the loopback question comes back at full weight.
+// The client contacts the configured TURN server directly for allocation.
+// A loopback server therefore contacts this host, as in relay_call_test.go.
+// This is separate from peer candidates, which use the relay-only transport.
 func relayHosts(w *tg.PhoneConnectionWebrtc) []string {
 	var hosts []string
 	for _, raw := range []string{w.IP, w.Ipv6} {
@@ -107,21 +97,8 @@ func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
 	return servers
 }
 
-// relayEndpoints counts what Telegram actually issued for a call: every
-// turn-flagged entry, whether or not this client can use it, and every reflector
-// entry, which this package does not implement.
-//
-// It counts entries, not the server URLs a usable entry expands into. A turn
-// entry with no port, or with no credentials, was still issued, and reporting it
-// as not offered would understate what arrived; the other direction is covered by
-// usableTurn, which counts the entries this client can use. The two are always
-// reported side by side so the difference is visible, and neither is derived from
-// the other: relayServers expands a dual-address entry into two URLs, which is a
-// fact about that entry and not a second endpoint.
-//
-// The counts are the whole answer to "do we need the reflector protocol at all",
-// so every refusal carries them and the first real call says which world we are
-// in.
+// Count each offered TURN entry once, even if it has no usable address or
+// credentials. A dual-address entry can produce two URLs but counts once.
 func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	for _, conn := range conns {
 		switch c := conn.(type) {
@@ -136,15 +113,8 @@ func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	return turn, reflectors
 }
 
-// NoRelayError is the refusal, with the endpoint counts that explain it. It is
-// still ErrNoRelay for errors.Is, so callers do not have to type-assert to know
-// a call was refused rather than broken.
-//
-// Turn is what Telegram offered and Usable is how many of those this client could
-// configure; the message states both, because the sentence it used to print was
-// true and could not tell "Telegram sent nothing" from "Telegram sent something
-// this client cannot use". The second is the case a person actually needs when
-// they paste a refusal into a support thread.
+// NoRelayError separates the number of offered entries from the number
+// the client can configure. It carries no addresses or credentials.
 type NoRelayError struct {
 	Turn       int
 	Usable     int
@@ -156,12 +126,6 @@ func (e *NoRelayError) Error() string {
 		entryCount(e.Turn, "turn"), e.Usable, entryCount(e.Reflectors, "reflector"))
 }
 
-// entryCount renders a count with the unit it counts, which is entries and not
-// endpoints: one entry carrying both an IPv4 and an IPv6 address is one endpoint
-// that relayServers turns into two URLs, so calling the number an endpoint count
-// would be wrong by however many dual-address entries arrived. The window's own
-// label for the offered number stays "turn endpoints", which is the label it has
-// always had and is not the sentence this builds.
 func entryCount(n int, kind string) string {
 	if n == 1 {
 		return "1 " + kind + " entry"

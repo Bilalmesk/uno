@@ -65,6 +65,14 @@ func (c *Client) noteOffered(conns []tg.PhoneConnectionClass) {
 	})
 }
 
+// RelayCounts returns the confirmed offer even when ICE gathering later fails.
+// Configurable entries need not produce working relay candidates.
+func (c *Client) RelayCounts() (offered, usable, reflectors int) {
+	c.sumMu.Lock()
+	defer c.sumMu.Unlock()
+	return c.summary.TurnOffered, c.summary.TurnUsable, c.summary.Reflectors
+}
+
 // offeredLine renders the same counts for a log line, so the Debug output and
 // the support paste cannot drift apart.
 func offeredLine(conns []tg.PhoneConnectionClass) string {

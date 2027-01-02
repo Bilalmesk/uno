@@ -87,7 +87,12 @@ func TestRelayOnlyRejectsMalformedTURNBeforeICE(t *testing.T) {
 		}
 		for _, outgoing := range []bool{true, false} {
 			conn := NewClient(nil, Options{}).newCallConn(outgoing)
-			if err := conn.open(conns); !errors.Is(err, ErrNoRelay) || conn.gatherer != nil {
+			err := conn.open(conns)
+			var refusal *NoRelayError
+			if !errors.As(err, &refusal) || refusal.Turn != 1 || refusal.Usable != 0 {
+				t.Fatalf("expected one offered and zero configurable entries, got %v", err)
+			}
+			if !errors.Is(err, ErrNoRelay) || conn.gatherer != nil {
 				t.Fatalf("endpoint %+v, outgoing=%v: want refusal before gathering, got %v", tc, outgoing, err)
 			}
 		}

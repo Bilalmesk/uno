@@ -252,12 +252,12 @@ img, a { -webkit-user-drag: none; }
   --ok: #3ecf8e;
   --bubble-in: #161b25;
   --chat-bg: #0a0c11;
-  --bubble-out: linear-gradient(135deg, #3b69e4, #554fe2);
+  --bubble-out: #263e63;
   --bubble-out-text: #ffffff;
   --bubble-out-meta: rgba(255, 255, 255, 0.75);
   --bubble-in-time: #aab3c4;
-  --bubble-out-time: #ffffff;
-  --bubble-out-time-bg: rgba(0, 0, 0, 0.06);
+  --bubble-out-time: #b6ccec;
+  --bubble-out-time-bg: transparent;
   --radius: 14px;
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   --font: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -4828,3 +4828,62 @@ button.file .transfer { font-variant-numeric: tabular-nums; }
   .quick-reactions button:hover { transform: scale(1.12); }
 }
 @keyframes menuEnter { from { opacity: .35; translate: 0 3px; } }
+
+/* Reserve the same edge at every scroll position so the jump control
+   never rewraps a message as it appears. */
+#messages { padding-inline-end: 60px; user-select:none; }
+#messages .bubble :is(.body,.quote-text,pre,code), #messages :is(input,textarea) { user-select:text; }
+#messages img { -webkit-user-drag:none; }
+#messages button:focus:not(:focus-visible), #message-menu button:focus:not(:focus-visible) { outline:none; }
+#messages .msg:not(.service) { gap:8px; }
+#messages .msg + .msg:not(.grouped) { margin-block-start: 7px; }
+#messages .bubble:not(.media,.has-wide) { padding: 6px 11px; }
+#messages .msg.grouped:not(.out) .bubble { border-start-start-radius: 6px; }
+#messages .msg.grouped.out .bubble { border-start-end-radius: 6px; }
+#messages .bubble.has-document { padding: 5px 9px; }
+#messages .file[data-document] { padding: 3px 0; gap:10px; min-inline-size:min(230px,100%); }
+#messages .file[data-document] .file-ico {
+  inline-size: 38px; block-size: 38px; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 23%, transparent);
+  color: color-mix(in srgb, var(--accent) 66%, var(--text));
+}
+#messages .out .file[data-document] .file-ico { color:inherit; background:color-mix(in srgb,currentColor 15%,transparent); }
+#messages button.file:hover .file-ico { box-shadow:inset 0 0 0 2px currentColor; }
+#messages .file-name { font-size:13.5px; line-height:19px; }
+#messages .file-sub { font-size:12px; line-height:18px; }
+#messages .bubble.has-document:not(:has(.body,.reactions,.inline-keyboard,.quote,.sender,.forward-origin,.deleted-mark)) > .meta {
+  position:absolute; inset-inline-end:10px; inset-block-end:7px; margin:0; pointer-events:none;
+}
+#messages .bubble.has-document:not(:has(.body,.reactions,.inline-keyboard,.quote,.sender,.forward-origin,.deleted-mark)) .file-sub { padding-inline-end:80px; }
+#messages .date-pill { position:sticky; inset-block-start:0; z-index:3; margin:8px 0; pointer-events:none; }
+#messages .date-pill::before, #messages .date-pill::after { display:none; }
+#messages .date-pill span { background:var(--panel-2); border:1px solid var(--line-soft); color:var(--text-2);
+  font-weight:600; font-size:12px; line-height:22px; padding:0 12px; }
+.jump-row { justify-content:flex-end; padding-inline-end:12px; padding-block-end:12px; }
+#jump { position:relative; width:40px; height:40px; padding:0; justify-content:center; }
+#jump svg { inline-size:21px; block-size:21px; }
+#jump-label { display:none; }
+#jump-count { position:absolute; inset-block-start:-9px; inset-inline-end:-3px; }
+#messages .msg-more { opacity:0; }
+#messages .msg { position:relative; }
+#messages .msg-more:focus-visible { opacity:1; z-index:5; }
+#messages .msg:not(:focus-within) .msg-actions { opacity:0; }
+@media (prefers-reduced-motion:no-preference) {
+  #messages .arriving { animation:messageArrive 150ms ease-out; }
+  #messages button .file-ico, #jump { transition:transform 130ms ease-out, box-shadow 130ms ease-out; }
+  #jump:active, #messages button.file:active .file-ico { transform:scale(.94); }
+}
+@keyframes messageArrive { from { transform:translateY(4px); opacity:.55; } }
+
+#messages .msg.out .msg-more { margin-inline-start:-34px; }
+#messages .msg:not(.out) .msg-more { margin-inline-end:-34px; }
+#messages .date-pill { flex-shrink:0; }
+#messages .file[data-document] .file-sub { color:var(--bubble-in-time,var(--text-2)); }
+#messages .out .file[data-document] .file-sub { color:var(--bubble-out-time,var(--bubble-out-text)); }
+#messages .date-pill span { min-block-size:24px; }
+@media (max-width: 700px) {
+  #messages { padding-inline-end: 46px; padding-inline-start:8px; }
+  .jump-row { padding-inline-end:5px; }
+  #jump { width:34px; height:34px; }
+  #messages .file[data-document] .file-ico { inline-size:30px; block-size:30px; }
+}

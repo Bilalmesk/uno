@@ -15015,6 +15015,7 @@ function stepCtx(ctx, m) {
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
+  ctx.lastOut = Boolean(m.out);
   ctx.lastSender = m.media_kind === 'service' ? '' : m.sender_key;
   ctx.lastTs = m.ts;
 }
@@ -15294,7 +15295,7 @@ function messageMarkup(m, ctx, index) {
   }
   const day = dayOf(m.ts);
   if (day !== ctx.lastDay) {
-    html += `<div class="divider"><span>${esc(day)}</span></div>`;
+    html += `<div class="divider date-pill"><span>${esc(day)}</span></div>`;
     ctx.lastDay = day;
     ctx.lastSender = '';
   }
@@ -15305,7 +15306,8 @@ function messageMarkup(m, ctx, index) {
     ctx.lastTs = m.ts;
     return html;
   }
-  const grouped = m.sender_key === ctx.lastSender && (m.ts - ctx.lastTs) < 300;
+  const grouped = m.sender_key === ctx.lastSender && Boolean(m.out) === ctx.lastOut &&
+    m.ts >= ctx.lastTs && m.ts - ctx.lastTs < 900;
   const video = m.media_kind === 'video' || m.media_kind === 'round';
   // A link preview is part of a text message, not a media message: it keeps the
   // bubble, the actions and the keyboard the message arrived with.
@@ -15341,6 +15343,7 @@ function messageMarkup(m, ctx, index) {
       </div>
       ${media ? `<button type="button" class="msg-more" data-act="menu" title="${esc(t('Message actions'))}" aria-label="${esc(t('Message actions'))}" aria-haspopup="menu" aria-controls="message-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></button>` : ''}
     </div>`;
+    ctx.lastOut = Boolean(m.out);
     ctx.lastSender = m.sender_key;
     ctx.lastTs = m.ts;
   }
@@ -15660,7 +15663,9 @@ function appendDOM(msgs) {
   let html = '';
   for (const m of msgs) html += messageMarkup(m, ctx);
   state.msgCtx = ctx;
-  box.appendChild(nodesFromHTML(html));
+  const added = nodesFromHTML(html);
+  if (atBottom && msgs.length === 1) added.querySelector('.msg')?.classList.add('arriving');
+  box.appendChild(added);
   // An append changes what the list holds, so the state the list-level rules
   // read has to be re-derived here too: a message arriving while the bot intro
   // or the empty state is up otherwise leaves the old marker set, and the

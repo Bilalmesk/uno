@@ -286,6 +286,13 @@ const AR = {
   'Could not load a sign-in code. Try again.': 'تعذّر تحميل رمز تسجيل الدخول. حاول مرة أخرى.',
   'Enter the code': 'أدخل الرمز', 'Telegram sent you a login code.': 'أرسل لك تيليجرام رمز الدخول.',
   'Code': 'الرمز', 'Sign in': 'تسجيل الدخول', 'Send the code again': 'أعد إرسال الرمز',
+  'Request another code in {time}': 'يمكنك طلب رمز آخر بعد {time}',
+  'Secret word': 'الكلمة السرية',
+  'Secret phrase': 'العبارة السرية',
+  'Enter the secret word from the SMS.': 'أدخل الكلمة السرية من الرسالة النصية.',
+  'Enter the secret phrase from the SMS.': 'أدخل العبارة السرية من الرسالة النصية.',
+  'It starts with “{prefix}”.': 'تبدأ بـ «{prefix}».',
+  'Check the beginning of the word or phrase.': 'تحقّق من بداية الكلمة أو العبارة.',
   'Call me with the code instead': 'اتصل بي لإعطائي الرمز',
   'Create your account': 'أنشئ حسابك', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
@@ -909,6 +916,8 @@ const AR = {
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
+  'The call ended because the microphone could not be disconnected.': 'انتهت المكالمة لتعذّر فصل الميكروفون.',
+  'The microphone is still muted. Try unmuting again.': 'لا يزال الميكروفون مكتومًا. حاول إلغاء الكتم مجددًا.',
   'Seek in the video': 'التقدّم داخل الفيديو',
   '{elapsed} of {duration}': '{elapsed} من {duration}',
   'Video duration unknown': 'مدة الفيديو غير معروفة',
@@ -2556,6 +2565,11 @@ const STEP_OF = {
 function codeChannelText(status) {
   const phone = status.phone || state.lastPhone || 'your phone';
   switch (status.code_channel) {
+    case 'word':
+    case 'phrase': {
+      const hint = status.code_channel === 'word' ? t('Enter the secret word from the SMS.') : t('Enter the secret phrase from the SMS.');
+      return status.code_beginning ? hint + ' ' + t('It starts with “{prefix}”.').replace('{prefix}', () => status.code_beginning) : hint;
+    }
     case 'app':
       return 'Telegram sent the code to your Telegram app on your other devices.';
     case 'sms':
@@ -2706,7 +2720,72 @@ function maskLoginPassword() {
   $('#pw-toggle').setAttribute('aria-pressed', 'false');
 }
 
+let codeAttempt = null, codeTimer;
+function updateCodeDelivery() {
+  clearTimeout(codeTimer);
+  if (state.status?.state !== 'need_code') return;
+  const remaining = Math.max(0, Math.ceil(((state.status.resend_at || 0) - Date.now()) / 1000));
+  const wait = $('#code-wait');
+  wait.hidden = !remaining;
+  $('#resend-code').disabled = $('#call-code').disabled = !!codeAttempt || !!state.waitTimer || remaining > 0;
+  if (remaining) {
+    const clock = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
+    wait.textContent = t('Request another code in {time}').replace('{time}', clock);
+    codeTimer = setTimeout(updateCodeDelivery, 1000);
+  }
+}
+
+async function requestLoginCode(action) {
+  const form = $('#form-code');
+  if (codeAttempt || state.waitTimer || state.status?.state !== 'need_code' || form.hidden) return;
+  const signingIn = action === 'code';
+  const code = form.code.value.trim();
+  if (signingIn && (!code || codeComposing)) return;
+  if (signingIn && state.status.code_beginning && !code.toLowerCase().startsWith(state.status.code_beginning.toLowerCase())) {
+    form.code.setCustomValidity(t('Check the beginning of the word or phrase.'));
+    form.code.reportValidity();
+    return;
+  }
+  if (!signingIn && (state.status.resend_at > Date.now() || (action === 'call' && !state.status.can_call))) return;
+  const attempt = codeAttempt = {};
+  $('#login-error').hidden = true;
+  form.code.disabled = true;
+  loginBusy(form, true);
+  updateCodeDelivery();
+  try {
+    const status = await api('/api/auth/' + action, {
+      method: 'POST', body: JSON.stringify(signingIn ? {code} : {}),
+    });
+    if (codeAttempt !== attempt) return;
+    form.code.value = '';
+    state.status = status;
+    renderLogin(status);
+    if (status.state === 'ready') enterApp();
+  } catch (err) {
+    if (codeAttempt === attempt) loginFail(err);
+  } finally {
+    if (codeAttempt === attempt) {
+      codeAttempt = null;
+      form.code.disabled = false;
+      loginBusy(form, !!state.waitTimer);
+      updateCodeDelivery();
+      form.code.focus();
+    }
+  }
+}
+
+let codeComposing = false;
 function renderLogin(status) {
+  clearTimeout(codeTimer);
+  if (status.state !== 'need_code') {
+    codeAttempt = null;
+    codeComposing = false;
+    $('#code-channel').textContent = '';
+    $('#form-code input').setCustomValidity('');
+    $('#form-code input').value = '';
+    $('#form-code input').disabled = false;
+    loginBusy($('#form-code'), false);
+  }
   if (status.state !== 'need_password') {
     const returning = passwordAttempt?.back && status.state === 'need_phone';
     passwordAttempt = null;
@@ -2768,8 +2847,16 @@ function renderLogin(status) {
   $('#login-error').textContent = repair ? t('The saved proxy is unreadable. Enter a replacement or explicitly turn it off.') : status.error || '';
 
   if (pane === 'form-code') {
+    const field = $('#form-code input');
+    const text = status.code_channel === 'word' || status.code_channel === 'phrase';
+    field.inputMode = text ? 'text' : 'numeric';
+    field.dir = text ? 'auto' : 'ltr';
+    field.placeholder = text ? '' : '12345';
+    field.setCustomValidity('');
+    $('#code-label').textContent = text ? t(status.code_channel === 'word' ? 'Secret word' : 'Secret phrase') : t('Code');
     $('#code-channel').textContent = codeChannelText(status);
     $('#call-code').hidden = !status.can_call;
+    updateCodeDelivery();
   }
   if (pane === 'form-password') {
     const hint = status.password_hint || '';
@@ -2823,6 +2910,7 @@ function startWait(seconds) {
     if (left <= 0) {
       clearInterval(state.waitTimer);
       state.waitTimer = null;
+      updateCodeDelivery();
       field.textContent = t('You can try again now.');
       $$('#login button.primary').forEach((b) => { b.disabled = false; });
       return;
@@ -2908,21 +2996,13 @@ function bindLogin() {
     finally { loginBusy(f, false); }
   });
 
+  const codeField = $('#form-code input');
+  codeField.addEventListener('compositionstart', () => { codeComposing = true; });
+  codeField.addEventListener('compositionend', () => { codeComposing = false; });
+  codeField.addEventListener('input', () => codeField.setCustomValidity(''));
   $('#form-code').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const f = e.target;
-    $('#login-error').hidden = true;
-    loginBusy(f, true);
-    try {
-      const status = await api('/api/auth/code', {
-        method: 'POST',
-        body: JSON.stringify({ code: f.code.value.trim() }),
-      });
-      state.status = status;
-      renderLogin(status);
-      if (status.state === 'ready') enterApp();
-    } catch (err) { loginFail(err); }
-    finally { loginBusy(f, false); }
+    await requestLoginCode('code');
   });
 
   $('#alert-modal-ok').addEventListener('click', () => $('#alert-modal').close());
@@ -2938,23 +3018,8 @@ function bindLogin() {
 
   $('#list-retry').addEventListener('click', () => { loadChats(1); });
 
-  $('#resend-code').addEventListener('click', async () => {
-    $('#login-error').hidden = true;
-    try {
-      const status = await api('/api/auth/resend', { method: 'POST', body: '{}' });
-      state.status = status;
-      renderLogin(status);
-    } catch (err) { loginFail(err); }
-  });
-
-  $('#call-code').addEventListener('click', async () => {
-    $('#login-error').hidden = true;
-    try {
-      const status = await api('/api/auth/call', { method: 'POST', body: '{}' });
-      state.status = status;
-      renderLogin(status);
-    } catch (err) { loginFail(err); }
-  });
+  $('#resend-code').addEventListener('click', () => requestLoginCode('resend'));
+  $('#call-code').addEventListener('click', () => requestLoginCode('call'));
 
   $('#form-signup').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -8333,6 +8398,7 @@ async function startOutgoingCall(view) {
     $('#call-stage').hidden = $('#call-camera').hidden = !view.video;
     if (view.video) $('#call-local').srcObject = stream;
     $('#call-mute').hidden = false;
+    $('#call-mute').disabled = false;
     $('#call-mute').textContent = t('Mute');
     $('#call-camera').textContent = t('Turn off camera');
     pc.ontrack = event => {
@@ -8349,7 +8415,8 @@ async function startOutgoingCall(view) {
     };
     for (const track of stream.getTracks()) {
       track.onended = () => endOutgoingCall(view);
-      pc.addTrack(track, stream);
+      const sender = pc.addTrack(track, stream);
+      if (track.kind === 'audio') view.microphoneSender = sender;
     }
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -8368,6 +8435,31 @@ async function startOutgoingCall(view) {
   } catch {
     if (callCurrent(view)) toast(t(view.stream ? 'The call could not connect.' : 'Check microphone and camera permissions.'), true);
     endOutgoingCall(view);
+  }
+}
+
+// Stop capture output immediately. Do not re-enable it until the same
+// call has successfully attached the original microphone again.
+async function toggleCallMicrophone(view) {
+  const button = $('#call-mute');
+  const track = view.stream?.getAudioTracks()[0];
+  const sender = view.microphoneSender;
+  if (!track || !sender || button.disabled) return;
+  const muting = track.enabled;
+  button.disabled = true;
+  track.enabled = false;
+  try {
+    await sender.replaceTrack(muting ? null : track);
+    if (!callCurrent(view)) return;
+    track.enabled = !muting;
+    button.textContent = t(muting ? 'Unmute' : 'Mute');
+  } catch {
+    if (!callCurrent(view)) return;
+    if (muting) endOutgoingCall(view);
+    toast(t(muting ? 'The call ended because the microphone could not be disconnected.' :
+      'The microphone is still muted. Try unmuting again.'), true);
+  } finally {
+    if (callCurrent(view)) button.disabled = false;
   }
 }
 
@@ -8398,16 +8490,16 @@ function bindOutgoingCalls() {
     });
   }
   $('#call-start').addEventListener('click', e => { if (e.isTrusted) void startOutgoingCall(outgoingCall); });
-  for (const camera of [false, true]) {
-    const button = $(camera ? '#call-camera' : '#call-mute');
-    button.addEventListener('click', e => {
-      if (!e.isTrusted || !callCurrent(outgoingCall)) return;
-      const track = outgoingCall.stream?.getTracks().find(t => t.kind === (camera ? 'video' : 'audio'));
-      if (!track) return;
-      track.enabled = !track.enabled;
-      button.textContent = camera ? t(track.enabled ? 'Turn off camera' : 'Turn on camera') : t(track.enabled ? 'Mute' : 'Unmute');
-    });
-  }
+  $('#call-mute').addEventListener('click', e => {
+    if (e.isTrusted && callCurrent(outgoingCall)) void toggleCallMicrophone(outgoingCall);
+  });
+  $('#call-camera').addEventListener('click', e => {
+    if (!e.isTrusted || !callCurrent(outgoingCall)) return;
+    const track = outgoingCall.stream?.getVideoTracks()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    e.currentTarget.textContent = t(track.enabled ? 'Turn off camera' : 'Turn on camera');
+  });
 }
 
 function bindChatHeaderMenu() {
@@ -18121,8 +18213,17 @@ let pendingAttachment = null;
 let attachmentReplacement = null;
 let attachmentPreviewURL = '';
 
+const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+
 function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
+}
+
+// The containers Telegram plays inline. A video outside this set is sent as a
+// file on purpose: telling Telegram a container it cannot play is a video that
+// fails to open.
+function isVideoFile(file) {
+  return file?.size <= SINGLE_UPLOAD && VIDEO_MIMES.has((file?.type || '').toLowerCase());
 }
 
 // A locally picked file is previewed through a browser-generated blob: URL.
@@ -18208,7 +18309,7 @@ function renderAttachmentFile(file) {
     preview.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 13h6m-6 4h6"/></svg>';
   };
   const raster = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp']);
-  const video = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+  const video = VIDEO_MIMES;
   const mime = file.type.toLowerCase();
   if (file.size > SINGLE_UPLOAD) {
     $('#attachment-details').textContent += ' · ' + t('Large attachments are sent as files.');
@@ -18236,6 +18337,22 @@ function renderAttachmentFile(file) {
   }, { once: true });
   media.src = url;
   preview.append(media);
+  if (media.tagName === 'VIDEO') {
+    // Telegram lays a video out from the size and duration on its document
+    // attribute, and a video without that attribute is stored as an animation,
+    // which is why a video used to arrive looking like a GIF. The size is read
+    // from the file itself, here, from the same element that shows the preview.
+    media.addEventListener('loadedmetadata', () => {
+      if (attachmentPreviewURL !== url || pendingAttachment?.file !== file) return;
+      if (media.videoWidth > 0 && media.videoHeight > 0) {
+        pendingAttachment.width = Math.round(media.videoWidth);
+        pendingAttachment.height = Math.round(media.videoHeight);
+      }
+      if (Number.isFinite(media.duration) && media.duration > 0) {
+        pendingAttachment.duration = Math.min(86400, Math.round(media.duration));
+      }
+    }, { once: true });
+  }
 }
 
 // Clipboard screenshots use the same review and account binding as picked files.
@@ -18543,6 +18660,7 @@ async function sendAttachment() {
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
   form.append('silent', draft.silent === true ? '1' : '0');
+  const video = isVideoFile(draft.file);
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
@@ -18550,6 +18668,13 @@ async function sendAttachment() {
     // the other side draws the shape that was actually recorded.
     const envelope = voiceWaveformField(draft.wave);
     if (envelope) form.append('waveform', envelope);
+  }
+  if (video) {
+    // Only numbers the file reported. A field left out is a size the uploader
+    // reads from the file itself; a zero would be a picture nobody measured.
+    if (draft.width > 0) form.append('width', String(draft.width));
+    if (draft.height > 0) form.append('height', String(draft.height));
+    if (draft.duration > 0) form.append('duration', String(draft.duration));
   }
   const large = draft.file.size > SINGLE_UPLOAD;
   draft.preparingLarge = large;

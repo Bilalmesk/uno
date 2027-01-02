@@ -1,17 +1,18 @@
 --- a/call.go
 +++ b/call.go
-@@ -24,6 +24,10 @@
+@@ -24,6 +24,11 @@
  
  	onIncoming func(*IncomingCall)
  
 +	summarize func(Summary)
++	video     bool
 +	sumMu     sync.Mutex
 +	summary   Summary
 +
  	mu   sync.Mutex
  	call *call // current call, if any
  }
-@@ -47,9 +51,10 @@
+@@ -47,9 +52,11 @@
  func NewClient(api *tg.Client, opts Options) *Client {
  	opts.setDefaults()
  	return &Client{
@@ -22,16 +23,17 @@
 +		log:       log.For(opts.Logger),
 +		rand:      opts.Random,
 +		summarize: opts.Summarize,
++		video:     opts.Video,
  	}
  }
  
-@@ -92 +97,4 @@
+@@ -92 +99,4 @@
 -func (c *Client) HandleSignalingData(ctx context.Context, u *tg.UpdatePhoneCallSignalingData) error {
 +func (c *Client) HandleSignalingData(ctx context.Context, u *tg.UpdatePhoneCallSignalingData) error {
 +	if u == nil || len(u.Data) > MaxInboundSignalBytes {
 +		return nil
 +	}
-@@ -186,6 +194,7 @@
+@@ -186,6 +196,7 @@
  		Protocol: callProtocol(),
  	})
  	if err != nil {
@@ -39,7 +41,7 @@
  		c.clearActive(cl)
  		return nil, errors.Wrap(err, "request call")
  	}
-@@ -200,6 +209,7 @@
+@@ -200,6 +211,7 @@
  	select {
  	case accepted = <-cl.accepted:
  	case d := <-cl.discarded:
@@ -47,7 +49,7 @@
  		c.clearActive(cl)
  		return nil, discardedError(d)
  	case <-ctx.Done():
-@@ -230,14 +240,22 @@
+@@ -230,14 +242,23 @@
  		return nil, errors.Errorf("unexpected confirm-call response %T", confirm.PhoneCall)
  	}
  
@@ -59,6 +61,7 @@
 +func (c *Client) newCallConn(isCaller bool) *Conn {
 +	conn := newConn(isCaller, c.log)
 +	conn.note = c.note
++	conn.initialVideo = isCaller && c.video
 +	return conn
 +}
 +
@@ -71,7 +74,7 @@
  	sig := newSignalingEncryption(key, cl.isCaller)
  
  	conn.emit = func(payload []byte) {
-@@ -263,10 +281,12 @@
+@@ -263,10 +284,12 @@
  	c.mu.Unlock()
  
  	if err := conn.open(conns); err != nil {
@@ -86,13 +89,14 @@
  	}
 --- a/connection.go
 +++ b/connection.go
-@@ -30,12 +30,16 @@
+@@ -30,12 +30,17 @@
  	log        log.Helper
  	isOutgoing bool
  
 +	// note records a milestone into the call's summary. Nil on a Conn built
 +	// without a Client, such as the loopback harness.
-+	note func(func(*Summary))
++	note         func(func(*Summary))
++	initialVideo bool
 +
  	// emit sends an encoded JSON signaling message to the peer.
  	emit func(payload []byte)
@@ -105,11 +109,11 @@
  	net transport.Net
  
  	api      *webrtc.API
-@@ -57 +61,2 @@
+@@ -57 +62,2 @@
 -	pendingRemote   []candidateDescription
 +	pendingRemote   []*webrtc.ICECandidate
 +	remoteRelays    map[string]struct{}
-@@ -65,10 +70,61 @@
+@@ -65,10 +71,61 @@
  	onDisconnected func()
  	onStateChange  func(state string)
  	onTrack        func(*webrtc.TrackRemote, *webrtc.RTPReceiver)
@@ -172,7 +176,7 @@
  }
  
  // AudioTrack returns the local audio track; write Opus RTP packets to it.
-@@ -122,9 +178,20 @@
+@@ -122,9 +179,20 @@
  	return c.state
  }
  
@@ -194,7 +198,7 @@
  	me, err := buildMediaEngine()
  	if err != nil {
  		return err
-@@ -135,12 +202,9 @@
+@@ -135,12 +203,9 @@
  	}
  
  	se := buildSettingEngine()
@@ -208,7 +212,7 @@
  	}
  
  	c.api = webrtc.NewAPI(
-@@ -149,7 +213,7 @@
+@@ -149,7 +214,7 @@
  		webrtc.WithSettingEngine(se),
  	)
  
@@ -217,7 +221,7 @@
  	if err != nil {
  		return errors.Wrap(err, "new ice gatherer")
  	}
-@@ -170,12 +234,17 @@
+@@ -170,12 +235,17 @@
  
  	c.gatherer.OnLocalCandidate(func(cand *webrtc.ICECandidate) {
  		if cand == nil {
@@ -236,7 +240,7 @@
  		c.mu.Lock()
  		c.iceConnected = s == webrtc.ICETransportStateConnected || s == webrtc.ICETransportStateCompleted
  		c.mu.Unlock()
-@@ -186,6 +255,10 @@
+@@ -186,6 +256,10 @@
  	})
  	c.dtls.OnStateChange(func(s webrtc.DTLSTransportState) {
  		c.log.Debug(context.Background(), "DTLS state", log.Stringer("state", s))
@@ -247,16 +251,20 @@
  		c.mu.Lock()
  		c.dtlsConnected = s == webrtc.DTLSTransportStateConnected
  		c.mu.Unlock()
-@@ -332,0 +406,4 @@
+@@ -273,0 +348,3 @@
++	}
++	if !validRemoteSetup(&msg) {
++		return errors.New("invalid remote transport setup")
+@@ -332,0 +410,4 @@
 +// A Conn accepts a single ICE generation. Limit both pre-setup storage
 +// and the number of endpoints handed to the agent after setup.
 +const maxRemoteRelays = 64
 +
-@@ -333,0 +411,3 @@
+@@ -333,0 +415,3 @@
 +	if len(data) > 64*1024 {
 +		return errors.New("oversized candidate message")
 +	}
-@@ -340,0 +421,15 @@
+@@ -340,0 +425,15 @@
 +		if c.firedDisconnect || len(c.remoteRelays) >= maxRemoteRelays {
 +			break
 +		}
@@ -272,13 +280,13 @@
 +			c.remoteRelays = make(map[string]struct{})
 +		}
 +		c.remoteRelays[key] = struct{}{}
-@@ -342 +437 @@
+@@ -342 +441,1 @@
 -			c.pendingRemote = append(c.pendingRemote, ic)
 +			c.pendingRemote = append(c.pendingRemote, cand)
-@@ -345 +440 @@
+@@ -345 +444,1 @@
 -		c.addRemoteCandidate(ic)
 +		c.addRemoteCandidate(cand)
-@@ -350,15 +445,2 @@
+@@ -350,15 +449,2 @@
 -// addRemoteCandidate parses and adds an SDP candidate line. Caller holds c.mu.
 -func (c *Conn) addRemoteCandidate(ic candidateDescription) {
 -	// Telegram advertises relay candidates as "reflector-<id>-<tag>.reflector"
@@ -296,10 +304,22 @@
 -	}
 +// addRemoteCandidate receives validated relay endpoints only. Caller holds c.mu.
 +func (c *Conn) addRemoteCandidate(cand *webrtc.ICECandidate) {
-@@ -366 +448 @@
+@@ -366 +452,1 @@
 -		c.log.Debug(context.Background(), "Add remote candidate", log.Error(err))
 +		c.log.Debug(context.Background(), "Could not add remote relay")
-@@ -473,16 +555,54 @@
+@@ -386,0 +473,3 @@
++	if !validRemoteChannels(&msg) {
++		return errors.New("invalid remote channels")
++	}
+@@ -467,0 +557,4 @@
++	video := "inactive"
++	if c.initialVideo {
++		video = "active"
++	}
+@@ -470 +563,1 @@
+-		VideoState:      "active",
++		VideoState:      video,
+@@ -473,16 +566,54 @@
  }
  
  func (c *Conn) sendCandidate(cand *webrtc.ICECandidate) {
@@ -355,7 +375,7 @@
  func (c *Conn) emitJSON(v any) {
  	data, err := jsonMarshal(v)
  	if err != nil {
-@@ -644,41 +764,14 @@
+@@ -644,41 +775,14 @@
  	}
  }
  
@@ -505,7 +525,7 @@
  
 --- a/options.go
 +++ b/options.go
-@@ -8,11 +8,20 @@
+@@ -8,11 +8,22 @@
  )
  
  // Options configures a Client.
@@ -523,6 +543,8 @@
 +	// caller decides where it lands, so this package keeps no global state and
 +	// a summary can be bound to the authorization that started the call.
 +	Summarize func(Summary)
++	// Video is the confirmed outgoing call mode, independent of codec support.
++	Video bool
  }
  
  func (o *Options) setDefaults() {
@@ -573,3 +595,10 @@
  }
  
  func TestIntersect(t *testing.T) {
+--- a/webrtc_setup.go
++++ b/webrtc_setup.go
+@@ -74 +74,3 @@
+-	se.SetICETimeouts(30*time.Second, 60*time.Second, 2*time.Second)
++	// Pion adds the disconnected and failed intervals. Give a silent
++	// relay about 20 seconds to recover without changing ICE policy.
++	se.SetICETimeouts(5*time.Second, 15*time.Second, 2*time.Second)

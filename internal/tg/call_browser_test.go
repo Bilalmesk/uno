@@ -2,13 +2,16 @@ package tg
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -19,13 +22,35 @@ import (
 func TestCallBrowserMedia(t *testing.T) {
 	chrome, err := exec.LookPath("google-chrome")
 	if err != nil {
-		if runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true" {
+		// On the hosted Linux runner this test is the gate that proves the call
+		// path negotiates real codecs with a real browser. The browser comes from
+		// the image and nothing in the workflow installs it, so its absence there
+		// is a lost gate: it has to fail rather than pass quietly. Everywhere else
+		// the browser is optional and the test skips with the reason.
+		if hostedLinux() {
 			t.Fatalf("cannot exercise the browser media connection on the hosted runner: %v", err)
 		}
-		t.Skip("google-chrome is not installed")
+		t.Skipf("the browser media connection was not exercised: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	// A null PCM stops Chrome's audio service retrying a sound card that is not
+	// there. Whether that retry is what made one run slow is not known: the
+	// 30.09s red proves the deadline expired, not what filled it, and Chrome's
+	// stderr is only printed when the test fails, so no green run could say.
+	alsa := filepath.Join(t.TempDir(), "asound.conf")
+	if err := os.WriteFile(alsa, []byte("pcm.!default {\n\ttype null\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The page does two round trips in sequence and each may poll 100 times at
+	// 100ms for inbound media, so the page alone can spend 20s of this budget
+	// before Chrome's start is counted. The same test has finished in 1.85s,
+	// 15.61s and 30.09s on this job definition, so the bound sits well clear of
+	// that range: a red here should mean the machine stalled, not that the media
+	// path broke, and the message says which bound it hit.
+	const bound = 2 * time.Minute
+	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	defer cancel()
+	start := time.Now()
+	var offers atomic.Int32
 	result := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +58,7 @@ func TestCallBrowserMedia(t *testing.T) {
 		io.WriteString(w, callBrowserPage)
 	})
 	mux.HandleFunc("POST /answer", func(w http.ResponseWriter, r *http.Request) {
+		offers.Add(1)
 		offer, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 65536))
 		if err != nil {
 			http.Error(w, "invalid offer", 400)
@@ -63,6 +89,11 @@ func TestCallBrowserMedia(t *testing.T) {
 	cmd := exec.CommandContext(ctx, chrome, "--headless", "--no-first-run", "--disable-background-networking",
 		"--user-data-dir="+t.TempDir(), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
 		"--disable-dev-shm-usage", "--no-sandbox", server.URL)
+	// Chromium's own way of saying there is no session bus, so it stops trying to
+	// autolaunch one. Deliberately no wrapper process: CommandContext stops only
+	// its direct child, and a wrapper would leave the browser running behind it on
+	// every kill.
+	cmd.Env = append(os.Environ(), "ALSA_CONFIG_PATH="+alsa, "DBUS_SESSION_BUS_ADDRESS=disabled:")
 	var output strings.Builder
 	cmd.Stderr = &output
 	cmd.WaitDelay = 2 * time.Second
@@ -75,11 +106,62 @@ func TestCallBrowserMedia(t *testing.T) {
 	case message := <-result:
 		cancel()
 		<-done
+		// Logged on success as well, so the next green run says whether the dbus
+		// and ALSA lines are ambient on this image or only appear when a run is
+		// slow. Without this the question cannot be answered from a green log.
+		t.Logf("the browser said %q after %s with %d offers; its stderr was %s",
+			message, time.Since(start).Round(time.Millisecond), offers.Load(), output.String())
 		if message != "ok" {
 			t.Fatal(message)
 		}
 	case err := <-done:
-		t.Fatalf("Chrome stopped before media was received (%v) %s", err, output.String())
+		// CommandContext stops the browser when the bound expires, so this branch
+		// sees a killed process then too. Three outcomes are told apart rather
+		// than reported as one: the bound expired, the test cancelled the browser
+		// itself, or Chrome exited on its own.
+		elapsed := time.Since(start).Round(time.Millisecond)
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			t.Fatalf("media did not arrive within %s (waited %s, %d offers) and the browser was stopped at the bound (%v) %s",
+				bound, elapsed, offers.Load(), err, output.String())
+		case ctx.Err() != nil:
+			t.Fatalf("the browser was stopped by the test before media was received (waited %s, %d offers) (%v) %s",
+				elapsed, offers.Load(), err, output.String())
+		default:
+			t.Fatalf("Chrome exited before media was received (waited %s, %d offers) (%v) %s",
+				elapsed, offers.Load(), err, output.String())
+		}
+	}
+}
+
+// hostedLinux reports whether this is the hosted Linux runner, where the browser
+// media coverage is a precondition of the call path rather than an optional
+// extra. It is a function so the gate can be tested without a runner.
+func hostedLinux() bool {
+	return runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true"
+}
+
+// TestTheHostedMediaGateFailsClosed proves the gate instead of assuming it. The
+// media test is run again in a child process with no browser on PATH and
+// GITHUB_ACTIONS set, which is the hosted runner's shape, and the child has to
+// fail with the gate's own message. A gate that quietly skipped would look
+// identical to a passing run in every log we keep.
+func TestTheHostedMediaGateFailsClosed(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the fail-closed gate is the hosted Linux gate")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, "-test.run=^TestCallBrowserMedia$", "-test.v")
+	cmd.Env = append(os.Environ(), "GITHUB_ACTIONS=true", "PATH="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("TestCallBrowserMedia passed with no browser on PATH on a hosted runner, so the gate does not fail closed: %s", out)
+	}
+	if !strings.Contains(string(out), "cannot exercise the browser media connection on the hosted runner") {
+		t.Fatalf("the child failed for a reason other than the gate (%v): %s", err, out)
 	}
 }
 

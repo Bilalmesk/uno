@@ -3,6 +3,7 @@ package tg
 import (
 	"context"
 	"math/big"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 		t.Fatal("bad fixture prime")
 	}
 	gb := new(big.Int).Exp(big.NewInt(2), new(big.Int).Lsh(big.NewInt(1), 2040), prime).FillBytes(make([]byte, 256))
+	// An owned negative endpoint: a port this test bound and released, so the
+	// allocation cannot succeed. Nothing here assumes a port on the machine is
+	// unoccupied, and nothing outside the test can be listening on it.
+	negative := closedUDPPort(t)
 	for _, tc := range []struct {
 		name      string
 		endpoints []tg.PhoneConnectionClass
@@ -55,7 +60,7 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 			// succeeds, gathering completes with no relay candidate, and the
 			// counts have to survive from the confirmed offer to the window.
 			name:      "configurable but gathering finds no candidate",
-			endpoints: []tg.PhoneConnectionClass{&tg.PhoneConnectionWebrtc{Turn: true, IP: "127.0.0.1", Port: 9, Username: "u", Password: "p"}},
+			endpoints: []tg.PhoneConnectionClass{&tg.PhoneConnectionWebrtc{Turn: true, IP: "127.0.0.1", Port: negative, Username: "u", Password: "p"}},
 			turn:      "1",
 			usable:    "1",
 			wait:      8 * time.Second,
@@ -106,6 +111,9 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 					if !ok {
 						t.Fatalf("event payload = %T", event.Data)
 					}
+					if payload["id"] != "fixture" {
+						t.Fatalf("event for another call reached the window: %v", payload)
+					}
 					seen = append(seen, payload["phase"])
 					switch payload["phase"] {
 					case "ringing", "connecting":
@@ -137,10 +145,29 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 					}
 				}
 			}
+			// The window hears the call go out before it hears the refusal, and
+			// every event on the way belongs to this call.
+			if len(seen) < 2 || seen[0] != "ringing" || seen[len(seen)-1] != "relay" {
+				t.Fatalf("event chronology = %v, want ringing ... relay", seen)
+			}
 			// The real route ran: one request, one confirm, and no RPC the
 			// fixture did not expect.
 			if f.request.Load() != 1 || f.confirm.Load() != 1 || f.invalid.Load() != 0 {
 				t.Fatalf("request=%d confirm=%d invalid=%d", f.request.Load(), f.confirm.Load(), f.invalid.Load())
+			}
+			// The worker retires on its own once the refusal is published: the
+			// window's event is not the last thing to happen, the call is
+			// discarded exactly once and the goroutine ends.
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the outgoing worker did not retire after the refusal")
+			}
+			if f.discard.Load() != 1 {
+				t.Fatalf("discard attempts = %d, want exactly one", f.discard.Load())
+			}
+			if f.invalid.Load() != 0 {
+				t.Fatalf("unexpected RPCs = %d", f.invalid.Load())
 			}
 			// A retired call must not publish again: drain and require silence.
 			select {
@@ -150,4 +177,20 @@ func TestRelayRefusalFromRealOutgoingPath(t *testing.T) {
 			}
 		})
 	}
+}
+
+// closedUDPPort binds a loopback port and releases it, so a fixture can point at
+// an address that is certainly not a TURN server without assuming anything about
+// the machine it runs on.
+func closedUDPPort(t *testing.T) int {
+	t.Helper()
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
 }

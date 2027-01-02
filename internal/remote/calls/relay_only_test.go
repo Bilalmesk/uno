@@ -511,6 +511,35 @@ func TestRelayUnavailableAfterEmptyGathering(t *testing.T) {
 	}
 }
 
+// The counts a refusal shows are taken from the offer confirmed before
+// gathering, so they have to outlive a gathering that finds nothing. This is the
+// deterministic half of that property: no network and no timing, just the
+// summary recorded at confirm time and the empty gather that follows it.
+func TestRelayCountsSurviveEmptyGathering(t *testing.T) {
+	conns := []tg.PhoneConnectionClass{
+		&tg.PhoneConnectionWebrtc{Turn: true, IP: "192.0.2.10", Port: 3478, Username: "u", Password: "p"},
+		&tg.PhoneConnectionWebrtc{Stun: true, IP: "192.0.2.11", Port: 3478},
+		&tg.PhoneConnection{IP: "192.0.2.12", Port: 443, PeerTag: []byte{1, 2, 3, 4}},
+	}
+	client := NewClient(nil, Options{})
+	client.noteOffered(conns)
+	conn := client.newCallConn(true)
+	conn.gatheringComplete()
+	if !conn.RelayUnavailable() {
+		t.Fatal("empty gathering did not report a missing relay")
+	}
+	if offered, usable, reflectors := client.RelayCounts(); offered != 1 || usable != 1 || reflectors != 1 {
+		t.Fatalf("counts after empty gathering = %d offered, %d usable, %d reflectors", offered, usable, reflectors)
+	}
+	// The refusal carries the same numbers, so the window, the log line and the
+	// summary cannot disagree about what Telegram offered.
+	var refusal *NoRelayError
+	if err := noRelayError(conns); !errors.As(err, &refusal) ||
+		refusal.Turn != 1 || refusal.Usable != 1 || refusal.Reflectors != 1 {
+		t.Fatalf("refusal counts disagree with the offer: %v", err)
+	}
+}
+
 // The refusal states both numbers, because the sentence it used to print was true
 // and unhelpful: it could not tell "Telegram sent nothing" from "Telegram sent
 // something this client cannot use".

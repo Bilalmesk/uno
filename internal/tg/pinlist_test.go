@@ -40,6 +40,38 @@ func pinnedMsg(id int, channel int64) *wire.Message {
 	return &wire.Message{ID: id, PeerID: &wire.PeerChannel{ChannelID: channel}, Pinned: true}
 }
 
+func TestPinPreviewsStayInScope(t *testing.T) {
+	m := pinManager(t)
+	rows := []wire.MessageClass{}
+	for i := 1; i <= 16; i++ {
+		msg := pinnedMsg(i, 10)
+		msg.Message = "  announcement  "
+		switch i {
+		case 1:
+			msg.Noforwards = true
+		case 2:
+			msg.TTLPeriod = 20
+		case 3:
+			msg.Entities = []wire.MessageEntityClass{&wire.MessageEntitySpoiler{Length: 5}}
+		case 4:
+			msg.Pinned = false
+		case 5:
+			msg.PeerID = &wire.PeerChannel{ChannelID: 77}
+		}
+		rows = append(rows, msg)
+	}
+	api := &fakePinSearch{pages: []wire.MessagesMessagesClass{&wire.MessagesChannelMessages{Count: 14, Messages: rows}}}
+	list, err := m.pins(t.Context(), api, live(), "channel:10")
+	if err != nil || len(list.IDs) != 14 || len(list.Previews) != 9 || list.Previews[6] != "announcement" {
+		t.Fatalf("pin previews %+v, error %v", list, err)
+	}
+	for id := range list.Previews {
+		if id < 6 || id > 14 {
+			t.Fatalf("unexpected preview %d", id)
+		}
+	}
+}
+
 // The list is the chat's pins, newest answer first, and it asks Telegram for
 // pins and nothing else: a plain search would answer with the chat's messages.
 func TestPinsAsksForPinsAndKeepsTelegramsOrder(t *testing.T) {

@@ -4,6 +4,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -748,10 +749,30 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 // handleLog returns the tail of the core's own log, so a screenshot is not the
 // only evidence of what happened.
 func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
-	raw, err := os.ReadFile(filepath.Join(s.dir, "uno.log"))
+	file, err := os.Open(filepath.Join(s.dir, "uno.log"))
 	if err != nil && !os.IsNotExist(err) {
 		fail(w, http.StatusInternalServerError, err)
 		return
+	}
+	var raw []byte
+	if file != nil {
+		defer file.Close()
+		// The log can grow for months. Read a bounded snapshot, omitting a
+		// partial first record and ignoring anything appended during this read.
+		info, err := file.Stat()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		start := max(int64(0), info.Size()-(256<<10))
+		raw, err = io.ReadAll(io.NewSectionReader(file, start, info.Size()-start))
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		if start > 0 {
+			_, raw, _ = bytes.Cut(raw, []byte{'\n'})
+		}
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 	if len(lines) > 200 {
@@ -813,6 +834,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	// Both page directions must distinguish a fresh response from a fallback.
 	refreshFailed := false
 	refreshReason := ""
+	// A cached unread answer is not a fresh one, and the caller has to be told
+	// which it got so a stale count is never presented as the current one.
+	var unreadCached bool
 	rawAround := r.URL.Query().Get("around")
 	oldestRefill := r.URL.Query().Get("oldest_refill") == "1"
 	if oldestRefill && (rawAround == "" || !validDialogActionPeer(peer) || r.URL.Query().Get("cached") == "1" || r.URL.Query().Get("linked") == "1" || r.URL.Query().Get("verify_access") == "1" || r.URL.Query().Get("after") != "") {
@@ -878,6 +902,21 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 						"code": "history_refill_stale", "error": tg.ErrHistoryRefillStale.Error(),
 					})
 					return
+				}
+				// Only a transport timeout can fall back to a cached unread
+				// anchor. Re-read after the wait in case a deletion arrived.
+				// Never infer a gap from the nearest row or relax link checks.
+				if jump && !linked && topic == 0 && !oldestRefill && r.Context().Err() == nil &&
+					r.URL.Query().Get("verify_access") != "1" && (errors.Is(err, context.DeadlineExceeded) ||
+					(err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded))) {
+					if cached, readErr := s.st.MessagesAround(peer, id, 20); readErr == nil {
+						for _, row := range cached {
+							if row.PeerKey == peer && row.MsgID == id && !row.Hidden && !row.Deleted && row.TTL == 0 {
+								msgs, unreadAnchor, unreadCached, err = cached, 0, true, nil
+								break
+							}
+						}
+					}
 				}
 				if err != nil {
 					// A jump that could not be fetched is not "the message is gone":
@@ -1066,6 +1105,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	}
 	if unreadAnchor > 0 {
 		body["unread_anchor"] = unreadAnchor
+	}
+	if unreadCached {
+		body["unread_cached"] = true
 	}
 	if oldestRefill {
 		body["oldest_anchor_verified"] = true

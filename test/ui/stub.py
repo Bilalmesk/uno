@@ -179,6 +179,11 @@ SEND_HELD.set()   # set means "the server answers": a send is only held on reque
 # assertion does not depend on counting requests, which an unrelated read of the
 # same endpoint would satisfy.
 GAP_WORLD = {"armed": False, "added": [], "deleted": []}
+# The cached unread answer as the core can produce it on a timeout: the exact
+# first-unread anchor and the newest rows, with the rows between them missing.
+CACHED_SPARSE = {"armed": False, "anchor": 601, "suffix": 632}
+RELOAD_HOLD_LOCK = _threading.Lock()
+RELOAD_HOLD = {"armed": False, "peer": "", "entered": 0, "pending": []}
 
 
 def publish(name, payload):
@@ -1305,6 +1310,16 @@ class H(http.server.SimpleHTTPRequestHandler):
                         # Missing anchor: the core answers 404 for a jump whose
                         # boundary is gone.
                         return self._json_error(404, "that message is no longer in the cache")
+                    if CACHED_SPARSE["armed"] and around == CACHED_SPARSE["anchor"]:
+                        # The cached fallback the core sends when the live refill
+                        # times out: the anchor row, the newest rows, and nothing
+                        # between them. `unread_cached` says the window is not a
+                        # verified cursor, and no anchor is claimed.
+                        sparse = [m for m in UNREAD_MESSAGES
+                                  if m["msg_id"] == around or m["msg_id"] >= CACHED_SPARSE["suffix"]]
+                        return self._json({"messages": list(reversed(sparse)), "peers": P,
+                                           "read_outbox": 404, "read_inbox": 600,
+                                           "unread_cached": True})
                     return self._json({"messages": list(reversed(window)), "peers": P,
                                        "read_outbox": 404, "read_inbox": 600})
                 if after:
@@ -1907,6 +1922,16 @@ class H(http.server.SimpleHTTPRequestHandler):
         if route == '/test/resync-list-clear':
             DIALOGS[:] = [d for d in DIALOGS if d["dialog"]["peer_key"] != "channel:904"]
             return self._json({"ok": True})
+        if route == '/test/cached-sparse':
+            body = json.loads(raw or b'{}')
+            CACHED_SPARSE.update({"armed": bool(body.get('armed')),
+                                  "anchor": int(body.get('anchor') or 601),
+                                  "suffix": int(body.get('suffix') or 632)})
+            return self._json({"ok": True, "armed": CACHED_SPARSE["armed"]})
+        if route == '/test/cached-sparse-calls':
+            return self._json({"full_reads": STATS.get("full_reads", []),
+                               "partial_reads": STATS.get("partial_reads", []),
+                               "message_requests": STATS.get("message_requests", [])})
         if route == '/test/resync-world-clear':
             GAP_WORLD.update({"armed": False, "added": [], "deleted": [], "deleted_rows": []})
             return self._json({"ok": True})
@@ -1998,6 +2023,49 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._json({"state": "protected",
                                    "reason": "This message is protected and cannot be copied."})
             return self._json({"state": "allowed"})
+        if route == '/test/reload-hold':
+            # Hold every reload for this peer until the harness releases that one
+            # request, so a superseded request and a live one overlap on purpose.
+            body = json.loads(raw or b'{}')
+            with RELOAD_HOLD_LOCK:
+                RELOAD_HOLD["peer"] = body.get('peer') or ''
+                RELOAD_HOLD["armed"] = bool(body.get('armed'))
+                if not body.get('armed'):
+                    for gate in RELOAD_HOLD["pending"]:
+                        gate.set()
+                    RELOAD_HOLD["pending"] = []
+            return self._json({"ok": True})
+        if route == '/test/reload-release':
+            # Release the oldest held request, one at a time: the order is the
+            # point, since the first one settling is what must not settle the
+            # second one's button.
+            with RELOAD_HOLD_LOCK:
+                gate = RELOAD_HOLD["pending"].pop(0) if RELOAD_HOLD["pending"] else None
+            if gate is not None:
+                gate.set()
+            return self._json({"ok": True, "released": gate is not None})
+        if route == '/test/reload-pending':
+            with RELOAD_HOLD_LOCK:
+                return self._json({"pending": len(RELOAD_HOLD["pending"]), "entered": RELOAD_HOLD["entered"]})
+        if route == '/test/reload-state':
+            with RELOAD_HOLD_LOCK:
+                return self._json({"armed": RELOAD_HOLD["armed"], "entered": RELOAD_HOLD["entered"],
+                                   "peer": RELOAD_HOLD["peer"]})
+        if route == '/api/history/reload' and MODE == 'app-unread':
+            body = json.loads(raw or b'{}')
+            gate = None
+            with RELOAD_HOLD_LOCK:
+                if RELOAD_HOLD["armed"] and RELOAD_HOLD["peer"] in ('', body.get('peer')):
+                    gate = _threading.Event()
+                    RELOAD_HOLD["pending"].append(gate)
+                    RELOAD_HOLD["entered"] += 1
+            if gate is not None:
+                gate.wait(timeout=30)
+            # The walk that re-establishes what the chat is missing. The page
+            # opens its window afterwards, which is where a live answer comes
+            # from; this only has to answer as the core does.
+            STATS.setdefault("history_reloads", []).append(json.loads(raw or b'{}'))
+            return self._json({"ran": True, "recovered": 0, "reached": True})
         if route == '/api/read-partial' and MODE == 'app-unread':
             body = json.loads(raw or b'{}')
             STATS.setdefault("partial_reads", []).append(body)

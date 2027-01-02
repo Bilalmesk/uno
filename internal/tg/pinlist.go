@@ -36,6 +36,9 @@ type PinList struct {
 	// bar names a position in one answer, so the order only has to be stable
 	// within it.
 	IDs []int `json:"ids"`
+	// Short, plain text already returned by the pin search. Never fetch a
+	// history page, mark a pin read or persist a second copy for the banner.
+	Previews map[int]string `json:"previews,omitempty"`
 	// Total is how many pins Telegram said the chat has, when it said. A list
 	// shorter than Total was cut off by the page guard.
 	Total int `json:"total"`
@@ -52,11 +55,8 @@ type pinListRPC interface {
 
 // Pins answers the messages a chat pins, in the order Telegram answers with.
 //
-// The ids come back rather than whole messages: the bar draws the message it
-// already has in the history, and the ones it does not have are fetched by the
-// same around-history jump the banner already uses. That keeps this a list of
-// ids and nothing else, and it means a pin whose message was deleted simply
-// fails to land rather than disappearing from the list on a guess.
+// The bar prefers the loaded message and uses a short preview when available.
+// Only a jump asks for the history around an older pin.
 //
 // Every row is checked against the chat that was asked and against Telegram's
 // own pinned flag. The filter should only return pinned rows, so the flag is a
@@ -108,7 +108,26 @@ func (m *Manager) pins(ctx context.Context, api pinListRPC, current func() bool,
 		if total, ok := pinTotal(result); ok {
 			list.Total = total
 		}
-		ids, last, rows := pinIDs(result, key, seen)
+		ids, last, rows := pinIDs(result, key, seen, func(msg *tg.Message) {
+			// Bound local visibility checks independently of the paging limit.
+			if len(seen) > 12 || m.st == nil {
+				return
+			}
+			preview := scheduledPreview(msg)
+			if preview == "" {
+				return
+			}
+			if hidden, err := m.st.ReplyPreviewHidden(ctx, key, msg.ID); err != nil || hidden {
+				return
+			}
+			if list.Previews == nil {
+				list.Previews = make(map[int]string)
+			}
+			list.Previews[msg.ID] = preview
+		})
+		if ctx.Err() != nil || !current() {
+			return PinList{}, ErrPinsOffline
+		}
 		list.IDs = append(list.IDs, ids...)
 		// A short page is the end of the list, and a page that does not move the
 		// cursor is the end of what can be read: either way, stop rather than ask
@@ -132,7 +151,7 @@ func (m *Manager) pins(ctx context.Context, api pinListRPC, current func() bool,
 // how many rows the answer carried. A row is admitted only when it belongs to
 // the chat that was asked, carries Telegram's pinned flag, has a usable id, and
 // has not been seen on an earlier page.
-func pinIDs(result tg.MessagesMessagesClass, key string, seen map[int]bool) (ids []int, last int, rows int) {
+func pinIDs(result tg.MessagesMessagesClass, key string, seen map[int]bool, preview func(*tg.Message)) (ids []int, last int, rows int) {
 	var classes []tg.MessageClass
 	switch page := result.(type) {
 	case *tg.MessagesMessages:
@@ -171,6 +190,7 @@ func pinIDs(result tg.MessagesMessagesClass, key string, seen map[int]bool) (ids
 			continue
 		}
 		seen[msg.ID] = true
+		preview(msg)
 		ids = append(ids, msg.ID)
 	}
 	return ids, last, rows

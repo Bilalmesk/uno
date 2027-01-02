@@ -50,8 +50,41 @@ const puppeteer = require('puppeteer-core');
     assert.equal(bar.label, 'Pinned');
     // The pinned message is older than the loaded page, so the banner can only
     // say what it is until the jump loads it. That is the honest first state.
-    assert.equal(bar.preview, 'Pinned message', `the banner claimed a preview it cannot have yet: ${JSON.stringify(bar.preview)}`);
+    assert.equal(bar.preview, 'Go to message', `the banner claimed a preview it cannot have yet: ${JSON.stringify(bar.preview)}`);
     assert.equal(await page.$('#messages .msg[data-id="305"]'), null, 'the pinned message was already loaded, so this case does not prove paging');
+    await page.evaluate(async () => {
+      const original = api;
+      try {
+        api = async path => path.startsWith('/api/pins?') ?
+          { ids: [305], total: 1, complete: true, previews: {305: 'An older <pin>'} } : original(path);
+        invalidatePins();
+        await askForPins();
+      } finally { api = original; }
+    });
+    assert.equal(await page.$eval('#pinned-preview', el => el.textContent), 'An older <pin>');
+    assert.equal(await page.$('#pinned-preview pin'), null);
+    // A deletion can arrive before or after a slow pin list, including when
+    // the message itself has never been in the loaded window.
+    const afterDelete = await page.evaluate(async () => {
+      const original = api;
+      const read = () => document.querySelector('#pinned-preview').textContent;
+      try {
+        handleEvent('delete', {peer_key: 'user:1', ids: [305]});
+        const first = read();
+        api = async (path, options) => {
+          if (!path.startsWith('/api/pins?')) return original(path, options);
+          handleEvent('delete', {peer_key: 'user:1', ids: [305]});
+          return {ids: [305], total: 1, complete: true, previews: {305: 'Stale text'}};
+        };
+        invalidatePins();
+        await askForPins();
+        return [first, read()];
+      } finally { api = original; }
+    });
+    assert.deepEqual(afterDelete, ['Go to message', 'Go to message']);
+    // Reopen with the original fixture before testing a real history jump.
+    await page.reload({waitUntil: 'networkidle2'});
+    await page.waitForSelector('.msg');
 
     // The jump pages back until the message is in view.
     await page.click('#pinned-jump');

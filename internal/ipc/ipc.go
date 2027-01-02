@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -149,6 +150,66 @@ func humanSize(n int) string {
 }
 
 // methodOf is the request's method with GET as the default.
+// visibleThumbnailPath answers whether this is the read-only thumbnail a visible
+// row asks for, which is the only media request allowed to borrow an overflow
+// slot. Any scoped GET with a query used to qualify, so a full-media read, a
+// malformed request or a repeated parameter could take both slots and starve the
+// previews the slots exist for. Everything outside this exact shape waits its
+// turn in the ordinary pool.
+func visibleThumbnailPath(path string) bool {
+	query, ok := strings.CutPrefix(path, "/api/media-b64?")
+	if !ok {
+		return false
+	}
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return false
+	}
+	for key, all := range values {
+		// A repeated parameter is not the request any row makes.
+		if len(all) != 1 {
+			return false
+		}
+		switch key {
+		case "peer", "id", "thumb", "rev":
+		default:
+			return false
+		}
+	}
+	if values.Get("thumb") != "1" {
+		return false
+	}
+	if !validPeerKey(values.Get("peer")) {
+		return false
+	}
+	id, err := strconv.Atoi(values.Get("id"))
+	if err != nil || id <= 0 || id > 1<<31-1 {
+		return false
+	}
+	if rev, ok := values["rev"]; ok {
+		if _, err := strconv.Atoi(rev[0]); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// validPeerKey is the shape a dialog key has: a kind, a colon and a positive
+// number. It is not a permission check; the handler still resolves the peer.
+func validPeerKey(key string) bool {
+	kind, number, ok := strings.Cut(key, ":")
+	if !ok {
+		return false
+	}
+	switch kind {
+	case "user", "chat", "channel":
+	default:
+		return false
+	}
+	id, err := strconv.Atoi(number)
+	return err == nil && id > 0
+}
+
 func methodOf(req Request) string {
 	if req.Method == "" {
 		return http.MethodGet
@@ -235,6 +296,10 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 	// filled every regular slot. It does not reserve a Telegram send slot.
 	uploadCancels := make(chan struct{}, 1)
 	videoSaves := make(chan struct{}, 1)
+	// A full pool of avatar requests or paging reads must not reject the
+	// visible preview or the user's explicit reload. Keep overflow bounded.
+	previewOverflow := make(chan struct{}, 2)
+	reloadOverflow := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer func() {
 		// EOF or a broken input pipe means the native owner is gone. Cancel
@@ -370,6 +435,8 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 	// The cache should stay available while a network refresh is pending.
 	cached := newChatReader(&wg, handle, superseded)
 	refresh := newChatReader(&wg, handle, superseded)
+	pins := newChatReader(&wg, handle, superseded)
+	defer close(pins.next)
 	defer close(cached.next)
 	defer close(refresh.next)
 	reader := bufio.NewReaderSize(in, 1<<20)
@@ -405,6 +472,9 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			}()
 			continue
 		}
+		if chatPins(req) && pins.offer(req) {
+			continue
+		}
 		if local, ok := chatOpen(req); ok {
 			queue := refresh
 			if local {
@@ -425,6 +495,13 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			slots = uploads
 		} else if isUploadCancel {
 			slots = uploadCancels
+		} else if req.Scope != "" && len(sem) == cap(sem) {
+			switch {
+			case route == "/api/media-b64" && methodOf(req) == http.MethodGet && visibleThumbnailPath(req.Path):
+				slots = previewOverflow
+			case req.Path == "/api/history/reload" && methodOf(req) == http.MethodPost:
+				slots = reloadOverflow
+			}
 		}
 		select {
 		case slots <- struct{}{}:
@@ -463,7 +540,9 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 				continue
 			}
 			log.Printf("ipc: refused id=%d %s: eight requests already running", req.ID, route)
-			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Error: "Uno is busy with something else; try again in a moment."})
+			const message = "Uno is busy with something else; try again in a moment."
+			body, _ := json.Marshal(map[string]string{"code": "ipc_busy", "error": message})
+			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Body: body, Error: message})
 		}
 	}
 }

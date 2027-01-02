@@ -68,7 +68,7 @@ const puppeteer = require('puppeteer-core');
 
     assert.equal(result.inFlight, 1, 'only one history walk runs at a time');
     assert.equal(result.banner, '305', 'the newest press owns the landing');
-    assert.equal(result.label, 'Pinned message #3', 'the bar is on the third pin');
+    assert.equal(result.label, 'Pinned message #3 of 3', 'the bar is on the third pin');
     assert.equal(result.rows.length, result.unique, `the window has no duplicate rows: ${JSON.stringify(result.rows)}`);
     assert.equal(result.stateIDs.length, result.stateUnique, `the loaded messages have no duplicates: ${JSON.stringify(result.stateIDs)}`);
     // Both landings are still inside their highlight window here; what matters

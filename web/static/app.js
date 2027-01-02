@@ -304,6 +304,10 @@ const AR = {
   'Turn off camera': 'إيقاف الكاميرا', 'Turn on camera': 'تشغيل الكاميرا',
   'Connecting…': 'جارٍ الاتصال…', 'Calling…': 'جارٍ الاتصال…', 'Preparing devices…': 'جارٍ تجهيز الأجهزة…',
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
+  'The local audio or video connection failed. Check your devices and try again.': 'تعذّر ربط الصوت أو الفيديو على هذا الجهاز. تحقّق من الأجهزة وحاول مجددًا.',
+  'The call timed out before it was answered.': 'انتهت مهلة المكالمة قبل الردّ عليها.',
+  'The call relay timed out. Check your connection and try again.': 'انتهت مهلة الاتصال بخادم ترحيل المكالمات. تحقّق من اتصالك وحاول مجددًا.',
+  'Call setup was interrupted. Try again.': 'توقّف إعداد المكالمة. حاول مجددًا.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
   'Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. ويمكن لتيليجرام أن ترى بمن تتصل ومتى.',
@@ -901,6 +905,9 @@ const AR = {
   'Pinned message': 'رسالة مثبّتة', 'Pinned message #{n}': 'رسالة مثبّتة رقم {n}',
   'Pinned message #{n} of {total}': 'رسالة مثبّتة رقم {n} من {total}',
   'Previous pinned message': 'الرسالة المثبّتة السابقة', 'Next pinned message': 'الرسالة المثبّتة التالية',
+  'Jump to the pinned message': 'انتقل إلى الرسالة المثبّتة',
+  'Unpin the pinned message': 'إلغاء تثبيت الرسالة',
+  'Go to message': 'انتقل إلى الرسالة',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
@@ -1965,7 +1972,21 @@ function drainMediaQueue() {
     entry.startAllowed = null;
     mediaRequests++;
     (async () => {
-      const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
+      let reply;
+      const owner = chatMenuScope(), load = state.chatLoad;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
+          break;
+        } catch (err) {
+          // Only reads explicitly refused before reaching Telegram are safe
+          // to resubmit. A missing thumbnail or a flood wait is final here.
+          if (err.code !== 'ipc_busy' || attempt >= 2 || !path.startsWith('/api/media-b64?')) throw err;
+          await new Promise(resolve => setTimeout(resolve, attempt ? 650 : 200));
+          if (!owner || accountView.changing || owner !== chatMenuScope() || load !== state.chatLoad ||
+              mediaCache.get(key) !== entry || (entry.animationOwners && !animationHasOwner(entry))) return '';
+        }
+      }
       if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';
       if (entry.animationOwners && !animationHasOwner(entry)) return '';
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
@@ -6162,12 +6183,26 @@ function activePinnedMessage() {
 // otherwise what kind of thing is pinned, so a photo or a voice note is still
 // recognisable without opening it.
 function pinnedPreview(message) {
-  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (!message) return t('Go to message');
+  if (message.deleted || message.ttl || hiddenIdentity(message)) return t('Preview unavailable');
+  if (message.entities) {
+    try {
+      const entities = typeof message.entities === 'string' ? JSON.parse(message.entities) : message.entities;
+      if (!Array.isArray(entities) || entities.some(e => e?.t === 'spoiler')) return t('Preview unavailable');
+    } catch { return t('Preview unavailable'); }
+  }
+  const text = typeof message.text === 'string' ? message.text.trim().replace(/\s+/gu, ' ') : '';
   if (text) return clipText(text, 120);
-  const kind = message?.media_kind || '';
-  if (kind === 'photo' || kind === 'video' || kind === 'sticker') return t('Pinned media');
+  const kind = message.media_kind || '';
+  if (kind === 'photo') return t('Photo');
+  if (kind === 'video') return t('Video');
+  if (kind === 'sticker') return t('Sticker');
+  if (kind === 'voice') return t('Voice message');
+  if (kind === 'audio') return t('Audio');
+  if (kind === 'file') return t('File');
+  if (kind === 'poll') return t('Poll');
   if (kind) return t('Pinned attachment');
-  return t('Pinned message');
+  return t('Go to message');
 }
 
 // pinList is the chat's pins as the core answered them, with the position the
@@ -6189,7 +6224,7 @@ function resetPinList() {
 // read before that.
 function invalidatePins() {
   if (pinList.peer !== (state.active || '') || pinList.load !== state.chatLoad) return;
-  pinList = { ...pinList, ids: [], total: 0, complete: true, index: 0, asked: false, gen: (pinList.gen || 0) + 1 };
+  pinList = { ...pinList, ids: [], previews: null, total: 0, complete: true, index: 0, asked: false, gen: (pinList.gen || 0) + 1 };
 }
 
 function pinsForThisChat() {
@@ -6206,18 +6241,27 @@ async function askForPins() {
   if (!list || list.asked) return;
   const gen = list.gen;
   list.asked = true;
+  // Changes received while the search is in flight supersede its snippets.
+  const changed = list.pendingChanges = new Set();
   try {
-    const answer = await api(`/api/pins?peer=${encodeURIComponent(key)}`);
+    const answer = await api(`/api/pins?peer=${encodeURIComponent(key)}`, { deadlineMs: 35000 });
     // The reply is only good for the list it was asked for: a chat switch, a
     // changed window or a pin that changed while it was in flight all make it
     // describe a list nobody is showing.
     if (state.active !== key || state.chatLoad !== load || chatMenuScope() !== scope ||
         accountView.changing || pinList.gen !== gen) return;
-    const ids = Array.isArray(answer?.ids) ? answer.ids.filter((id) => Number.isSafeInteger(id) && id > 0) : [];
+    const ids = Array.isArray(answer?.ids) ? [...new Set(answer.ids.filter(id => telegramCursor(id) === id && id > 0))] : [];
+    const previews = new Map();
+    for (const id of ids.slice(0, 12)) {
+      const text = answer?.previews?.[id];
+      if (!changed.has(id) && typeof text === 'string' && text.length <= 360) previews.set(id, text);
+    }
     const total = Number(answer?.total) || ids.length;
-    pinList = { peer: key, load, ids, total: Math.max(total, ids.length), complete: answer?.complete !== false && total <= ids.length, index: 0, asked: true, gen };
+    pinList = { peer: key, load, ids, previews, total: Math.max(total, ids.length), complete: answer?.complete !== false && total <= ids.length, index: 0, asked: true, gen };
   } catch (_) {
     // Keep what the banner already knew.
+  } finally {
+    list.pendingChanges = null;
   }
   renderPinnedBar();
 }
@@ -6531,15 +6575,19 @@ function renderPinnedBar() {
   // them.
   const short = list && list.ids.length > 0 && !list.complete;
   bar.dataset.complete = short ? 'false' : 'true';
-  if (position === 0 && !short) {
+  if (count === 1 && !short) {
     $('#pinned-label').textContent = t('Pinned');
-  } else if (short) {
+  } else {
     $('#pinned-label').textContent = t('Pinned message #{n} of {total}')
       .replace('{n}', String(position + 1)).replace('{total}', String(Math.max(list.total, count)));
-  } else {
-    $('#pinned-label').textContent = t('Pinned message #{n}').replace('{n}', String(position + 1));
   }
-  $('#pinned-preview').textContent = pinnedPreview(message);
+  const preview = list?.previews?.get(shown);
+  $('#pinned-preview').textContent = pinnedPreview(message || (preview && {
+    peer_key: state.active, msg_id: shown, text: preview,
+  }));
+  bar.style.setProperty('--pin-offset', (count > 1 ? 100 * position / (count - 1) : 0) + '%');
+  $('#pinned-prev').title = t('Previous pinned message');
+  $('#pinned-next').title = t('Next pinned message');
   const step = count > 1;
   $('#pinned-prev').hidden = !step;
   $('#pinned-next').hidden = !step;
@@ -8509,6 +8557,10 @@ function callPhase(payload) {
     const detail = counts.length ? ' (' + counts.join(' · ') + ')' : '';
     toast(t('Could not connect through a relay. Uno avoids direct calls to protect your IP address.') + detail, true);
   }
+  else if (payload.phase === 'media_timeout') toast(t('The local audio or video connection failed. Check your devices and try again.'), true);
+  else if (payload.phase === 'answer_timeout') toast(t('The call timed out before it was answered.'), true);
+  else if (payload.phase === 'relay_timeout') toast(t('The call relay timed out. Check your connection and try again.'), true);
+  else if (payload.phase === 'signaling_failed') toast(t('Call setup was interrupted. Try again.'), true);
   else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
   else toast(t('Call ended'));
@@ -8590,7 +8642,10 @@ async function startOutgoingCall(view) {
       });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' && callCurrent(view)) endOutgoingCall(view);
+      if (pc.connectionState === 'failed' && callCurrent(view)) {
+        toast(t('The local audio or video connection failed. Check your devices and try again.'), true);
+        endOutgoingCall(view);
+      }
     };
     for (const track of stream.getTracks()) {
       track.onended = () => endOutgoingCall(view);
@@ -14237,6 +14292,11 @@ function quoteSourceBlocked(peer, id) {
 // The accepted source changes independently of its quote. Retire an ask at
 // that moment, before merging a new page or removing an old source row.
 function retireQuoteSource(peer, id, deleted = false, clear = true, hidden = null) {
+  if (peer === state.active && clear) {
+    const list = pinsForThisChat();
+    list?.pendingChanges?.add(id);
+    list?.previews?.delete(id);
+  }
   const view = quoteSourceVisit(peer);
   if (!view || !telegramCursor(id)) return;
   if (deleted) view.deleted.add(id);
@@ -15995,12 +16055,27 @@ function scanVisibleUnread() {
     .finally(() => { partialReadBusy = false; });
 }
 
+let historyRetry = null;
 function reloadCurrentHistory() {
   const view = linkedPostView;
   const peer = view ? view.peer : state.active;
   if (!peer) return;
   if (view && !linkedPostCurrent(view)) return;
-  void reloadHistoryThen(peer, view);
+  const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
+  if (accountView.changing || (historyRetry?.load === load && historyRetry.scope === scope &&
+      historyRetry.peer === peer && historyRetry.account === account)) return;
+  const owner = historyRetry = { peer, load, scope, account };
+  const retry = $('#chat-retry');
+  if (retry) { retry.disabled = true; retry.textContent = t('Loading…'); }
+  void reloadHistoryThen(peer, view, owner).finally(() => {
+    // The node captured at the start belongs to the request that captured it.
+    // A later retry on the same peer - or the same node reused after a switch -
+    // is someone else's request now, and re-enabling it here would settle a
+    // button that is still loading their answer.
+    if (historyRetry !== owner) return;
+    historyRetry = null;
+    if (retry?.isConnected) { retry.disabled = false; retry.textContent = t('Try again'); }
+  });
 }
 
 // A reload has to re-establish what the chat is missing before it opens the
@@ -16009,17 +16084,20 @@ function reloadCurrentHistory() {
 // back, and when the walk could not reach known ground, how far behind the chat
 // still is. That is information, not an apology, and it is the difference
 // between the app saying what happened and saying it is sorry.
-async function reloadHistoryThen(peer, view) {
+async function reloadHistoryThen(peer, view, owner) {
   let result = null;
   try {
     result = await api('/api/history/reload', {
       method: 'POST',
+      deadlineMs: 35000,
       body: JSON.stringify({ peer }),
     });
   } catch (_) {
     // The page still opens below, and its own state says why if it cannot.
     result = null;
   }
+  if (historyRetry !== owner || state.active !== peer || state.chatLoad !== owner.load || accountView.changing ||
+      chatMenuScope() !== owner.scope || signedInAccount() !== owner.account) return;
   if (result?.ran && result.recovered > 0) {
     if (result.reached) {
       toast(tn('Recovered {n} messages.', result.recovered));
@@ -16684,7 +16762,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   }
   if (channelPreview && !around) params.set('verify_access', '1');
   const preview = topic > 0 || aroundID || channelPreview ? Promise.resolve() :
-    api('/api/messages?' + params + '&cached=1').then((data) => {
+    api('/api/messages?' + params + '&cached=1', { deadlineMs: 10000 }).then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       if (resume && !data.messages.some(m => m.peer_key === key && m.msg_id === resume.id)) return;
       if (resume) acceptHistoryEdge(data, key);
@@ -16695,7 +16773,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
 
   try {
     if (resume) params.set('refill', '1');
-    let data = await api('/api/messages?' + params);
+    let data = await api('/api/messages?' + params, { deadlineMs: 35000 });
     if (!current()) return false;
     if (resume && !data.messages?.some(m => m.peer_key === key && m.msg_id === resume.id)) {
       return resumeUnavailable();
@@ -16713,6 +16791,22 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       }
     }
     allowPreview = false;
+    if (jumpView && data?.unread_cached === true) {
+      // A cached window is not a verified cursor. It can hold the first unread
+      // anchor and the newest rows with a hole between them, so it is painted
+      // as an unresolved preview: no history edge is accepted and no read is
+      // advanced from it (scanVisibleUnread skips an unresolved view). The
+      // rows stay on screen, because they are real messages; what is missing is
+      // the proof that the window is continuous.
+      jumpView.unresolved = true;
+      state.historyAfter = 0;
+      state.historyBefore = null;
+      state.historyFor = load;
+      applyHistory(key, data, changes);
+      renderMessages();
+      toast(t('Telegram is slow to answer. Showing cached messages.'));
+      return true;
+    }
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());
@@ -16917,7 +17011,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       void openPeer(key);
       return true;
     }
-    if (err.code === 'jump_unavailable' && jumpView) {
+    if ((err.code === 'jump_unavailable' || (useBridge() && err.status === 504)) && jumpView && !linkView) {
       // Telegram did not answer with the window. That is not the unread being
       // lost, and it is not something "Try again" alone can describe: the chat
       // opens at the newest messages and says what happened.
@@ -16926,7 +17020,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       state.hasMore = true;
       toast(t(offlineNow()
         ? 'You are not connected. The unread messages will load when the connection returns.'
-        : 'Telegram did not answer with the unread messages. Opened the newest ones instead.'), true);
+        : 'Telegram did not answer with the unread messages. Opened the newest ones instead.'));
       void openPeer(key, 0, null, { latest: true });
       return true;
     }

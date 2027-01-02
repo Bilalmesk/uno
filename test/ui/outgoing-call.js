@@ -162,6 +162,9 @@ const puppeteer = require('puppeteer-core');
         if (video) {
           await page.evaluate(() => handleEvent('outgoing_call', {id: dials[0].id, phase: 'ended'}));
           assert.equal(await page.$eval('#outgoing-call', el => el.open), true);
+          await page.evaluate(() => handleEvent('outgoing_call', {id: dials[1].id, phase: 'relay_timeout'}));
+          await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes(
+            t('The call relay timed out. Check your connection and try again.')));
           await page.evaluate(() => window.refuse());
           await page.waitForSelector('#outgoing-call', { hidden: true });
         } else {

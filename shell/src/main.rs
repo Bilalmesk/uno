@@ -812,7 +812,6 @@ fn install_permission_policy_for_calls(
     };
     use webview2_com::{take_pwstr, PermissionRequestedEventHandler};
     use windows::core::{Interface, PWSTR};
-    use windows::Win32::System::WinRT::EventRegistrationToken;
     use wry::WebViewExtWindows;
 
     let core = match unsafe { webview.controller().CoreWebView2() } {
@@ -869,7 +868,10 @@ fn install_permission_policy_for_calls(
             Ok(())
         },
     ));
-    let mut token = EventRegistrationToken::default();
+    // WebView2's event registration hands back a bare token, not a WinRT
+    // `EventRegistrationToken`: webview2-com 0.39 declares the out-parameter as
+    // `*mut i64`, and `EventRegistrationToken` no longer exists in windows 0.62.
+    let mut token: i64 = 0;
     if let Err(err) = unsafe { core.add_PermissionRequested(&handler, &mut token) } {
         // Nothing in the shell can deny a request without a handler, so this is
         // written down as a fault rather than worked around.
@@ -1103,7 +1105,6 @@ fn icon_at(px: u32) -> Option<tao::window::Icon> {
 /// the launch gate established.
 #[cfg(windows)]
 fn set_window_icons(window: &tao::window::Window, scale: f64) {
-    use tao::platform::windows::WindowExtWindows;
     let small = ((16.0 * scale).round() as u32).max(16);
     if let Some(icon) = icon_at(small) {
         window.set_window_icon(Some(icon));
@@ -1322,7 +1323,6 @@ fn main() {
         .with_min_inner_size(tao::dpi::LogicalSize::new(960.0, 600.0));
     #[cfg(windows)]
     {
-        use tao::platform::windows::WindowBuilderExtWindows;
         // The 256px bitmap in the caption slot is the one combination that put
         // the mark on the taskbar button: every attempt to set the taskbar slot
         // itself, from the resource or from a bitmap, drew the generic glyph.

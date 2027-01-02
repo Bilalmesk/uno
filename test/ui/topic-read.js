@@ -7,8 +7,8 @@ const puppeteer = require('puppeteer-core');
 // line come from Telegram's topic list, so the list is re-read after a read
 // rather than counted down in the page.
 //
-//   node test/ui/topic-read.js http://127.0.0.1:8975/#peer=channel:901
-const TARGET = process.argv[2] || 'http://127.0.0.1:8975/#peer=channel:901';
+//   node test/ui/topic-read.js http://127.0.0.1:8972/#peer=channel:901
+const TARGET = process.argv[2] || 'http://127.0.0.1:8972/#peer=channel:901';
 
 (async () => {
   const browser = await puppeteer.launch({
@@ -43,6 +43,7 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8975/#peer=channel:901';
     assert.equal(before.name, 'Forum messages', 'the forum opens without a topic');
     assert.ok(reads.every((r) => !r.topic), `a topic read was sent before one was chosen: ${JSON.stringify(reads)}`);
     reads.length = 0;
+    await page.addStyleTag({ content: '#messages .msg[data-id="472"] { display:none !important; }' });
 
     // Choosing the topic is what makes this window that conversation.
     await page.evaluate(() => {
@@ -55,10 +56,12 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8975/#peer=channel:901';
     await page.waitForFunction(() => document.querySelector('#topic-bar-name').textContent.trim() === 'Off topic');
     // Opening a topic lands on its newest message, which is the read: it goes
     // out for the topic and the chat's own read is never sent from a topic view.
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 800)));
+    await page.waitForFunction(() => topicFromList('channel:901', 7)?.read_inbox === 471);
     const topicRead = reads.filter((r) => r.topic === 7);
     assert.ok(topicRead.length >= 1, `no topic read was sent: ${JSON.stringify(reads)}`);
     assert.ok(topicRead[0].max_id > 0, 'the read carries the position reached');
+    assert.ok(topicRead.every(r => r.max_id === 471 && r.peer === 'channel:901'),
+      'only visible topic rows advance its marker: ' + JSON.stringify(topicRead));
     assert.ok(reads.every((r) => r.topic === 7), `a chat-level read escaped from a topic: ${JSON.stringify(reads)}`);
 
     // The badge comes from Telegram's list, so the list is re-read and the
@@ -73,8 +76,20 @@ const TARGET = process.argv[2] || 'http://127.0.0.1:8975/#peer=channel:901';
     // The same event from another device: the page is told which topic moved
     // and re-reads the list, which is what makes the update apply rather than
     // merely be acknowledged.
-    await page.evaluate(() => handleEvent('topic_read', { peer_key: 'channel:901', topic: 7, read_inbox: 471, unread: 0 }));
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+    const count = reads.length;
+    await page.evaluate(async () => {
+      const peer = 'channel:901';
+      topicFromList(peer, 7).read_inbox = 460;
+      await sendTopicRead(peer, 7, state.chatLoad - 1, () => true);
+      await sendTopicRead(peer, 7, state.chatLoad, () => false);
+      await sendTopicRead(peer, 1, state.chatLoad, () => true);
+    });
+    await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/topics' && r.ok()),
+      page.evaluate(() => handleEvent('topic_read', { peer_key: 'channel:901', topic: 7, read_inbox: 471, unread: 0 })),
+    ]);
+    await page.waitForFunction(() => topicFromList('channel:901', 7)?.read_inbox === 471);
+    assert.equal(reads.length, count, 'stale loads and sessions cannot send receipts');
     assert.equal((await bar()).note, '', 'a topic read from another device leaves the badge cleared');
 
     assert.deepEqual(errors, [], 'no page errors');

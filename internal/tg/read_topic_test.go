@@ -45,7 +45,7 @@ func TestReadTopicHistorySendsTheThreadsOwnRead(t *testing.T) {
 func TestReadTopicHistoryRefusesAMissingID(t *testing.T) {
 	peer := &tg.InputPeerChannel{ChannelID: 20, AccessHash: 120}
 	for _, tc := range []struct{ root, maxID int }{
-		{0, 470}, {-1, 470}, {1 << 31, 470}, {77, 0}, {77, -5}, {77, 1 << 31},
+		{0, 470}, {1, 470}, {-1, 470}, {1 << 31, 470}, {77, 0}, {77, -5}, {77, 1 << 31},
 	} {
 		api := &fakeTopicReadRPC{ok: true}
 		if err := readTopicHistory(t.Context(), api, peer, tc.root, tc.maxID); err == nil {
@@ -107,6 +107,23 @@ func TestATopicReadFromAnotherDeviceIsApplied(t *testing.T) {
 	if data["peer_key"] != "channel:20" || data["topic"] != 77 || data["read_inbox"] != 470 || data["unread"] != 0 {
 		t.Fatalf("event = %+v", data)
 	}
+	d := tg.NewUpdateDispatcher()
+	m.dispatcher = &d
+	m.folderUpdateHandlers()
+	if err := d.Handle(t.Context(), &tg.UpdateShort{Update: &tg.UpdateReadChannelDiscussionInbox{
+		ChannelID: 20, TopMsgID: 77, ReadMaxID: 480,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-events:
+		data, ok := ev.Data.(map[string]any)
+		if !ok || ev.Type != "topic_read" || data["peer_key"] != "channel:20" || data["topic"] != 77 || data["read_inbox"] != 480 {
+			t.Fatalf("discussion event = %+v", ev)
+		}
+	default:
+		t.Fatal("missing channel discussion read event")
+	}
 	// The chat's own read marker is not what changed, so it must be where it was.
 	if read, _, top, found, err := m.st.DialogReadCursors(t.Context(), "channel:20"); err != nil || !found || read != 400 || top == 0 {
 		t.Fatalf("chat read marker moved: read=%d top=%d found=%v err=%v", read, top, found, err)
@@ -128,5 +145,15 @@ func TestATopicReadWithoutAThreadIsNotApplied(t *testing.T) {
 	case ev := <-events:
 		t.Fatalf("published %+v for an update with no topic", ev)
 	default:
+	}
+}
+
+func TestTopicHiddenReadStaysLocal(t *testing.T) {
+	m := forumManager(t)
+	if err := m.SetGhost(t.Context(), GhostSettings{HideRead: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MarkReadTopic(t.Context(), "channel:20", 77, 470); err != nil {
+		t.Fatalf("hidden topic read required a connection: %v", err)
 	}
 }

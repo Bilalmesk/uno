@@ -10,6 +10,10 @@
 
 *The interface preview uses fictional sample conversations and demo contacts: Bilal Meskine, Karim El Yaagoubi, Hamza Amrani, and Youssef Bouziani. The [website walkthrough](https://bilalmesk.github.io/uno/#walkthrough) also shows the Vault and Arabic layout. The illustrated profile pictures are only part of the demo.*
 
+![A chat profile in Uno for a Telegram user, with Voice call and Video call buttons](docs/assets/demo-profile.webp)
+
+*Profiles carry the two call buttons for a person, and the chat header carries the same two beside search. Both are drawn only when the account can place calls, so a picture of an account that cannot would show neither.*
+
 ## Start here
 
 The [latest release](https://github.com/Bilalmesk/uno/releases/latest) is the installable build. This README follows the source on `main`, so some features described below may arrive in a later installer.
@@ -58,6 +62,8 @@ What a channel posts is a guess and stays a guess: the parse is stored as a row 
 
 Pressing an episode queues it at that quality; the download list at the bottom of the panel shows the queue, with pause and resume.
 
+**On the development branch (not in v0.1.82):** The Vault's **All channels** overview lists channels and groups in the current account's chat list, or with retained Vault index or scan records. It shows indexed post and variant counts, known total sizes, unknown-size variant counts and scan status. Selecting a row opens its Vault; opening the overview does not start a scan. See the [account-local route test](internal/server/vault_channels_test.go), [store tests](internal/store/vault_channels_test.go) and [interface tests](test/ui/vault-channels.js).
+
 ### Optional TMDB metadata for the Vault
 
 The Vault can group channels and queue downloads without a TMDB credential.
@@ -95,7 +101,7 @@ To repair or remove Uno, rerun Setup or find Uno in Windows **Settings → Apps 
 
 ## Keyboard and accessibility
 
-The chat list takes the keyboard: arrows to move, Home and End to the ends, Enter or Space to open. Ctrl+K searches, Esc closes what is open. Message timestamps and read ticks were raised to a contrast ratio above 4.5:1 on every theme, and a test fails if a theme change drops below it.
+The chat list takes the keyboard: arrows to move, Home and End to the ends, Enter or Space to open. Ctrl+K searches, Esc closes what is open. The [message contrast test](test/ui/chat-contrast.js) checks timestamps and read ticks against a 4.5:1 minimum in nine themes. The [interface contrast test](test/ui/theme-state-contrast.js) checks selected other states in all eleven.
 
 ## Exact read time
 
@@ -111,7 +117,7 @@ Uno checks the official GitHub release repository after sign-in, at most once a 
 
 ## Themes
 
-Four, picked in Settings and remembered: Telegram Dark, Telegram Light, Uno's own blue-purple, and Graphite.
+Choose from eleven themes in Settings: Telegram Dark, Telegram Light, Uno, Graphite, Parchment, Tideline, Fern, OLED, Warm Light, Uno Mint and Cinema. Uno remembers the choice for each profile on this device.
 
 ## How it is built and released
 

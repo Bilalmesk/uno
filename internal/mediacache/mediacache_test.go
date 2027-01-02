@@ -1,9 +1,12 @@
 package mediacache
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, path string, size int) {
@@ -97,5 +100,53 @@ func TestClearRefusesLinkedRootAndSkipsLinkedChildren(t *testing.T) {
 	}
 	if info, err := os.Stat(file); err != nil || info.Size() != 42 {
 		t.Fatal("saved file was changed")
+	}
+}
+
+func TestTrimOnlyIdleManagedFiles(t *testing.T) {
+	dir := t.TempDir()
+	const base = "1234567890abcdef1234567890abcdef_"
+	old := filepath.Join(dir, base+"1_t.jpg")
+	recent := filepath.Join(dir, base+"2_f.mp4")
+	kept := filepath.Join(dir, base+"3_t_1234567890abcdef1234567890abcdef.jpg")
+	other := filepath.Join(dir, "export.jpg")
+	for i, name := range []string{old, kept, other, recent} {
+		write(t, name, 12)
+		if name != recent {
+			past := time.Now().Add(time.Duration(i-6) * time.Hour)
+			if err := os.Chtimes(name, past, past); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var use sync.RWMutex
+	use.RLock()
+	err := Trim(dir, 24, &use)
+	use.RUnlock()
+	if !errors.Is(err, ErrInUse) {
+		t.Fatalf("lease ignored: %v", err)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := Trim(dir, 24, &use); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("oldest retained")
+	}
+	for _, name := range []string{kept, other, recent} {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Trim(dir, 0, &use); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(recent); err != nil {
+		t.Fatal("new file evicted during handoff")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("unmanaged file evicted")
 	}
 }

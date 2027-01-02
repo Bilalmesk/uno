@@ -1,0 +1,181 @@
+Area,Search term,Bilalmesk,TDesktop-x64,AyuGram,materialgram,Ajaxy,morethanwords,UnigramDev,kotatogram,telegramdesktop,eltavine,CoCisochki,metawka
+Sign-in and privacy,qrlogin,0,13,13,13,8,6,2,13,13,18,14,9
+Sign-in and privacy,logintoken,0,20,21,20,58,75,0,16,21,38,30,27
+Sign-in and privacy,signin,121,726,767,408,148,543,188,107,755,719,699,753
+Sign-in and privacy,signup,23,88,87,87,50,99,7,87,87,88,88,91
+Sign-in and privacy,passcode,0,1920,1952,1870,1348,1759,361,799,1951,1934,2087,2016
+Sign-in and privacy,resetpassword,0,18,18,18,18,65,15,18,18,18,20,20
+Sign-in and privacy,changepassword,0,10,10,10,83,7,2,10,10,10,10,10
+Sign-in and privacy,passwordrecovery,0,26,26,26,10,20,12,26,26,26,27,28
+Sign-in and privacy,twofactor,1,2,2,1,6,27,7,1,2,2,1,2
+Sign-in and privacy,authorizations,26,166,163,146,163,302,143,144,161,168,184,178
+Sign-in and privacy,logout,306,181,183,152,103,230,55,126,183,181,192,194
+Sign-in and privacy,deleteaccount,0,6,6,6,41,32,13,6,6,6,6,10
+Sign-in and privacy,changephone,0,42,39,43,7,7,22,38,42,42,52,47
+Sign-in and privacy,privacykey,0,87,87,87,229,197,0,87,87,87,112,87
+Sign-in and privacy,blockedusers,0,29,4,4,58,47,18,8,4,4,4,5
+Sign-in and privacy,passkeys,0,149,149,150,136,124,44,150,149,150,178,171
+Profiles and people,updateprofile,7,10,10,10,26,35,16,10,10,10,23,14
+Profiles and people,updateusername,0,6,10,6,29,43,18,6,10,6,13,12
+Profiles and people,username,518,2225,2685,2047,1565,1786,979,1942,2631,2269,2319,2400
+Profiles and people,profilephoto,32,187,189,179,404,308,153,178,189,188,211,192
+Profiles and people,birthday,1,480,482,473,424,432,143,469,480,500,519,485
+Profiles and people,personalchannel,0,86,86,86,163,79,24,86,86,86,128,92
+Profiles and people,addcontact,20,86,88,90,77,52,15,90,87,86,99,92
+Profiles and people,deletecontact,0,26,26,23,36,49,14,23,26,26,26,27
+Profiles and people,importcontacts,0,1,1,1,6,14,3,1,1,1,3,2
+Profiles and people,getcontacts,0,7,7,7,11,72,1,7,7,8,7,15
+Profiles and people,nearby,6,3,27,0,2,34,9,0,3,2,2,3
+Profiles and people,savedmessages,130,480,466,409,330,168,629,414,450,469,454,458
+Conversation list,archive,417,1587,1489,1148,708,995,527,1130,1606,1384,1544,1593
+Conversation list,unarchive,72,120,104,117,28,47,17,117,120,120,117,108
+Conversation list,dialogfilter,13,133,180,134,167,588,0,134,156,130,147,180
+Conversation list,chatfolder,119,12,15,11,476,100,545,11,12,12,11,11
+Conversation list,unreadmark,87,66,67,55,56,97,0,55,67,66,70,73
+Conversation list,markasread,10,162,172,161,14,11,19,161,164,162,161,167
+Conversation list,unreadmentions,101,62,67,61,84,231,45,60,62,62,66,67
+Conversation list,pinnedchat,7,90,98,79,61,25,43,79,98,84,98,95
+Conversation list,dialogpin,38,22,22,22,48,99,10,22,22,22,28,33
+Conversation list,reorderpinned,0,41,41,37,4,25,0,37,41,37,41,44
+Conversation list,muted,308,1197,1263,1143,660,1759,505,1077,1209,1167,1225,1231
+Conversation list,muteuntil,55,39,41,39,21,153,0,21,40,39,28,40
+Conversation list,snooze,0,0,0,0,0,0,8,0,0,0,0,6
+Conversation list,chatpreview,1,146,147,142,1,42,1,142,146,153,144,153
+Conversation list,multiselect,1,221,275,223,15,170,51,220,224,225,221,234
+Composer,savedraft,38,178,180,165,47,118,12,165,180,172,190,182
+Composer,draftmessage,0,19,19,16,57,286,98,16,19,16,19,19
+Composer,entitybold,15,11,11,9,10,225,5,9,11,12,11,14
+Composer,entityitalic,10,10,10,9,10,75,5,9,10,10,10,13
+Composer,underline,37,117,113,106,147,205,238,105,114,126,120,151
+Composer,strikethrough,2,9,9,9,27,41,113,11,9,9,9,26
+Composer,blockquote,12,280,328,265,300,792,193,265,277,291,283,319
+Composer,monospace,16,186,131,112,89,263,133,128,130,175,132,136
+Composer,spoiler,162,1506,1558,1420,647,1701,502,1421,1503,1550,1533,1614
+Composer,clearformatting,3,1,1,1,17,0,8,1,1,1,1,1
+Composer,autocomplete,23,419,419,394,41,165,331,395,420,419,413,432
+Composer,emoji,560,8929,9125,7683,4207,5337,3123,7653,9021,8711,9276,9408
+Composer,shortcode,75,0,0,0,4,3,0,0,0,0,0,0
+Composer,typing,312,176,180,166,514,576,207,145,177,210,222,247
+Composer,sendas,7,499,501,434,439,336,1166,436,492,522,520,498
+Composer,schedulemessage,0,10,18,10,32,5,29,9,10,10,12,10
+Composer,silent,233,761,810,661,360,800,146,526,767,808,773,775
+Composer,sendwhenonline,0,5,5,5,23,82,18,5,5,5,5,5
+Composer,messageeffect,22,22,22,22,34,29,123,22,22,42,23,22
+Composer,sendmedia,26,411,435,394,75,63,54,395,413,417,433,473
+Messages,forwardmessages,19,66,55,37,99,86,24,52,40,45,51,57
+Messages,dropauthor,10,4,3,2,6,25,0,2,3,3,3,3
+Messages,dropmediacaptions,9,2,2,2,6,10,0,2,2,2,2,2
+Messages,sendmessage,53,322,335,285,493,624,473,271,324,328,351,464
+Messages,editmessage,36,185,183,177,72,375,54,177,183,182,200,208
+Messages,deletemessages,72,174,178,168,128,349,135,168,173,175,194,188
+Messages,deletehistory,20,28,28,28,40,54,0,28,28,28,33,30
+Messages,undo,79,524,965,425,187,706,418,377,820,528,426,537
+Messages,react,475,6169,6434,5696,4544,5510,2059,5675,6261,6346,6397,6362
+Messages,sendreaction,6,23,23,23,41,115,7,23,23,23,26,36
+Messages,pinmessage,18,97,100,92,119,105,106,102,100,96,114,103
+Messages,pinnedmessage,134,152,133,129,225,293,227,130,133,131,148,138
+Messages,translate,369,2551,2834,1914,1498,2057,772,1853,2633,2557,2445,2672
+Messages,messageviews,24,51,59,52,56,47,0,52,53,66,52,60
+Messages,reportspam,0,55,56,50,79,94,61,50,56,71,55,57
+Messages,readhistory,37,25,42,22,28,156,4,22,31,25,25,32
+Messages,copylink,19,93,94,88,70,112,85,87,90,97,91,101
+Messages,messagehistory,48,13,42,12,9,11,1,12,13,13,13,13
+Media,mediaviewer,2,45,45,46,522,499,0,45,45,46,47,46
+Media,gallery,14,85,86,28,49,50,424,28,86,83,89,97
+Media,rotate,28,458,458,410,349,502,208,357,459,451,460,498
+Media,zoom,137,975,973,874,395,821,546,821,972,974,948,1017
+Media,playbackrate,13,16,16,6,167,197,18,6,16,16,16,16
+Media,playbackposition,37,69,69,69,1,8,61,69,69,89,69,69
+Media,pictureinpicture,0,15,15,12,296,149,6,12,15,12,15,16
+Media,fullscreen,33,488,485,433,410,560,120,427,485,476,476,507
+Media,volume,34,1264,1277,1141,351,314,215,1016,1265,1239,1311,1354
+Media,speed,64,1352,1360,1084,283,481,321,1074,1318,1272,1348,1414
+Media,voicechat,0,54,43,33,65,274,34,33,43,42,51,43
+Media,voicerecord,15,273,292,211,99,168,3,209,292,254,299,291
+Media,recordvoice,0,43,44,40,2,4,1,40,44,42,45,43
+Media,roundvideo,33,193,292,140,271,72,0,142,288,211,255,285
+Media,audioplayer,15,48,46,49,246,0,19,49,46,65,49,70
+Media,albums,4,235,238,191,116,480,126,194,237,239,236,239
+Media,groupedid,26,32,36,26,140,294,5,26,32,30,45,33
+Media,autodownload,269,178,185,154,81,340,257,154,178,189,215,183
+Media,streaming,4,857,1060,786,96,337,100,756,884,855,887,870
+Media,downloadmanager,0,149,148,152,5,182,1,152,148,154,161,151
+Media,exportfile,1,11,11,7,0,0,0,7,11,11,16,14
+Media,saveas,3,26,32,26,1,24,31,26,30,26,25,27
+Media,clipboard,139,975,1017,934,250,851,123,558,979,990,640,1052
+Media,gifs,35,406,462,394,274,354,38,401,469,412,464,422
+Media,stickers,396,5874,6006,4927,2788,2672,1911,4926,5954,5460,6215,6062
+Media,stickerpack,100,221,240,39,60,23,8,38,233,61,222,224
+Media,customemoji,138,2179,2244,2014,1409,1454,935,1984,2227,2168,2328,2263
+Search,searchglobal,7,17,17,13,12,24,1,13,17,17,19,18
+Search,searchmessages,0,42,43,39,70,8,170,42,41,40,40,43
+Search,searchhistory,0,0,0,0,1,59,5,0,0,0,0,0
+Search,searchfilter,23,38,38,38,8,10,13,38,38,38,42,38
+Search,searchbydate,0,0,0,0,0,0,0,0,0,0,0,0
+Search,searchfrom,3,85,91,86,14,37,3,84,89,86,81,85
+Search,recentsearch,0,43,36,43,20,76,0,42,44,43,35,35
+Search,searchresults,11,320,369,300,143,109,22,300,325,317,325,327
+Search,hashtag,9,430,432,417,105,171,80,417,425,432,425,441
+Search,searchpublic,14,0,0,0,10,0,36,0,0,0,0,0
+Groups and channels,createchannel,4,43,44,38,33,36,3,38,43,39,53,47
+Groups and channels,createchat,0,3,8,3,12,218,27,3,8,7,5,5
+Groups and channels,editadmin,0,78,78,78,141,112,126,78,78,78,82,79
+Groups and channels,editbanned,0,7,7,7,6,27,1,7,7,7,13,8
+Groups and channels,banuser,0,31,32,29,53,55,59,29,32,32,45,32
+Groups and channels,kickuser,0,9,9,9,8,4,6,9,9,9,9,9
+Groups and channels,inviteuser,5,41,41,40,62,81,122,40,41,41,41,44
+Groups and channels,exportchatinvite,0,2,2,2,16,29,0,2,2,2,3,3
+Groups and channels,chatinvite,245,128,134,128,379,704,163,128,129,128,154,137
+Groups and channels,joinrequest,412,64,64,60,269,246,190,60,64,64,94,67
+Groups and channels,joinchannel,35,176,170,147,39,29,18,154,170,164,172,171
+Groups and channels,leavechannel,18,17,17,15,29,42,5,15,17,18,18,18
+Groups and channels,participants,56,1340,1402,1307,468,1772,326,1308,1395,1340,1390,1358
+Groups and channels,forumtopic,198,774,804,736,287,708,878,736,790,785,892,799
+Groups and channels,getforumtopics,5,7,7,7,11,68,9,7,7,7,7,9
+Groups and channels,discussion,193,234,227,194,224,273,59,220,197,199,227,211
+Groups and channels,replies,273,1032,1116,982,311,515,225,996,1056,1130,1096,1094
+Groups and channels,adminlog,0,595,607,515,292,595,0,515,586,593,628,609
+Groups and channels,slowmode,13,304,308,292,72,181,99,292,306,308,313,308
+Groups and channels,linkedchat,1,7,7,7,97,172,94,10,7,8,10,7
+Interactive,pollresults,43,59,61,59,117,78,10,59,59,59,59,69
+Interactive,sendvote,6,20,20,20,9,42,0,20,20,20,21,21
+Interactive,pollanswer,73,177,177,173,106,237,12,173,177,177,178,182
+Interactive,quiz,33,134,134,134,78,157,98,90,134,134,139,134
+Interactive,callbackquery,0,2,2,2,28,20,6,2,2,2,2,2
+Interactive,botcommand,209,350,355,342,274,359,87,340,350,399,359,373
+Interactive,inlinebot,0,563,582,555,308,143,129,558,570,684,619,578
+Interactive,webapp,10,94,94,74,691,766,345,74,94,121,261,113
+Interactive,game,58,577,583,594,341,441,249,582,576,575,580,588
+Interactive,invoice,9,673,690,667,696,472,267,667,684,672,775,679
+Interactive,payments,16,822,891,740,721,1075,109,724,891,815,967,988
+Interactive,stars,13,2824,2928,2652,3609,3717,1152,2644,2917,2752,3115,2918
+Interactive,giveaways,1,75,77,76,55,44,8,76,75,75,82,76
+Interactive,stories,521,3671,3880,3234,1332,3329,1259,3215,3805,3770,3760,3787
+Interactive,storyviewer,221,3,3,3,320,41,14,3,3,4,99,6
+Interactive,groupcall,7,2958,2983,2923,1275,4210,1133,2906,2982,2952,3106,2992
+Interactive,videocall,43,9,6,6,16,45,40,6,6,6,6,6
+Interactive,phonecall,151,177,178,170,911,616,26,170,177,177,177,179
+Interactive,screenshare,0,35,35,34,25,12,1,29,35,34,46,35
+Settings and desktop,theme,1234,5051,5906,3548,2310,3821,10910,3354,5200,5086,3844,5466
+Settings and desktop,wallpaper,0,900,915,866,1025,1172,297,864,911,901,880,922
+Settings and desktop,fontsize,385,228,224,214,1379,1732,1391,227,229,228,237,224
+Settings and desktop,language,271,1920,2170,1059,1793,3188,1910,1029,1982,1944,1882,2028
+Settings and desktop,translations,28,78,101,74,239,274,87,78,94,181,89,81
+Settings and desktop,keyboardshortcut,13,1,1,1,403,203,1,1,1,1,1,1
+Settings and desktop,autostart,0,456,488,362,4,7,36,327,486,470,433,499
+Settings and desktop,trayicon,22,101,101,89,15,0,10,104,101,103,101,101
+Settings and desktop,traymenu,56,10,10,10,0,0,0,12,10,13,10,10
+Settings and desktop,badge,364,3140,3503,2939,883,1180,1027,2852,3213,3237,3115,3678
+Settings and desktop,notification,255,2384,2544,2241,1762,1567,928,2213,2473,2492,2389,2678
+Settings and desktop,sound,59,824,909,787,263,422,431,707,829,811,791,893
+Settings and desktop,proxy,535,2029,2604,1934,55,1409,652,1908,2139,2325,2100,2420
+Settings and desktop,cachelimit,7,1,0,0,10,12,0,0,0,0,0,0
+Settings and desktop,clearcache,12,14,21,11,8,119,17,11,14,31,14,18
+Settings and desktop,exportdata,0,10,10,10,0,0,0,10,10,10,10,10
+Settings and desktop,powersaving,0,329,370,285,10,53,190,273,367,318,351,354
+Settings and desktop,animations,9,2273,2344,2007,704,1270,1535,1890,2309,2233,2230,2403
+Settings and desktop,nightmode,0,242,262,176,13,7,139,172,242,247,179,249
+Settings and desktop,streamermode,47,0,71,0,0,0,0,0,0,1,13,29
+Settings and desktop,messagefilter,5,0,0,0,0,0,2,0,0,2,0,4
+Settings and desktop,avatarshape,0,0,0,0,17,0,0,0,0,29,0,0
+Settings and desktop,confirmsticker,6,0,0,0,0,0,0,0,0,17,0,0

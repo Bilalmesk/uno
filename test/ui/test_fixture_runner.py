@@ -17,7 +17,7 @@ import urllib.request
 
 HERE = Path(__file__).resolve().parent
 SYSTEM_PYTHON = sys.executable
-PORTS = re.compile(r"\b(?:8666|89[0-9]{2})\b")
+PORTS = re.compile(r"\b(?:8665|8666|89[0-9]{2})\b")
 
 
 class ForeignHandler(http.server.BaseHTTPRequestHandler):
@@ -31,6 +31,10 @@ class ForeignHandler(http.server.BaseHTTPRequestHandler):
 
 
 class FixtureRunnerTest(unittest.TestCase):
+    # Every full run starts dozens of real servers and 250+ mock commands.
+    # Give passing runs the same budget as failure-path runs under CI load.
+    suite_timeout = 90
+
     def setUp(self):
         self.work = tempfile.TemporaryDirectory(prefix="uno-ui-runner-test.")
         self.addCleanup(self.work.cleanup)
@@ -64,6 +68,16 @@ class FixtureRunnerTest(unittest.TestCase):
             PORTS.sub(lambda m: ports[m[0]], line.removeprefix("run "))
             for line in original.splitlines() if line.startswith("run node ")
         ]
+        # run-all.sh asks the screenshot comparison the question that has an
+        # answer where it runs: --check in CI, --report everywhere else. The
+        # `run node` line is the CI one, so the expectation carries the mode this
+        # environment would choose - otherwise the test only passes on a runner
+        # and reds on the machine of anyone debugging it.
+        if not os.environ.get("CI"):
+            self.expected = [
+                line.replace("site-screenshots.js --check", "site-screenshots.js --report")
+                for line in self.expected
+            ]
         self.expected_modes = []
         for line in original.splitlines():
             if "start_fixture " not in line or not line.endswith("|| exit 1"):
@@ -82,7 +96,7 @@ class FixtureRunnerTest(unittest.TestCase):
         # Mock runs spawn no browser. Never touch host swap or unrelated
         # Chrome processes during these launcher regressions.
         self.shim("sudo", "exit 0")
-        self.shim("pkill", "exit 1")
+        self.shim("pgrep", "exit 1")
         self.shim("npm", 'touch "$UNO_TEST_NPM"')
         self.shim("node", '''
 printf '%s\n' "$1" >> "$UNO_TEST_NODES"
@@ -95,7 +109,7 @@ fi
 # A harness that fails has to fail the run. One in the middle of the list, and the
 # last one, because `exit $fail` sits at the end and that is what a rewrite loses.
 if [ "$UNO_TEST_SCENARIO" = fail_middle ] && [ "$1" = test/ui/chat-load.js ]; then exit 7; fi
-if [ "$UNO_TEST_SCENARIO" = fail_last ] && [ "$1" = test/ui/dice-values.js ]; then exit 7; fi
+if [ "$UNO_TEST_SCENARIO" = fail_last ] && [ "$1" = "$UNO_TEST_LAST" ]; then exit 7; fi
 ''')
         self.shim("python3", f'''
 if [ "$1" = test/ui/test_fixture_runner.py ]; then
@@ -130,11 +144,11 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         executable.write_text("#!/bin/sh\n" + body + "\n")
         executable.chmod(0o755)
 
-    def launch(self, scenario, *, child=True, bash_startup=None):
+    def launch(self, scenario, *, child=True, bash_startup=None, shard=None):
         env = {
             **os.environ, "LC_ALL": "C", "PATH": f"{self.bin}:{os.environ['PATH']}",
             "UNO_TEST_FIRST": str(self.first), "UNO_TEST_TRACE": str(self.trace),
-            "UNO_TEST_NODES": str(self.nodes), "UNO_TEST_SCENARIO": scenario,
+            "UNO_TEST_NODES": str(self.nodes), "UNO_TEST_SCENARIO": scenario, "UNO_TEST_LAST": shlex.split(self.expected[-1])[1],
             "UNO_TEST_RELEASE": str(self.release), "TMPDIR": str(self.path),
             "UNO_TEST_NPM": str(self.npm),
         }
@@ -148,6 +162,8 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
         # that executed nothing, which is the hole it exists to catch.
         for key in ("SHARD_INDEX", "SHARD_COUNT", "PORT_BASE"):
             env.pop(key, None)
+        if shard:
+            env["SHARD_INDEX"], env["SHARD_COUNT"] = map(str, shard)
         if bash_startup is not None:
             startup = self.path / "bash-startup"
             startup.write_text(bash_startup)
@@ -236,10 +252,10 @@ exec {shlex.quote(SYSTEM_PYTHON)} "$@"
 
     def test_other_bash_job_does_not_block_or_get_stopped(self):
         other = self.path / "other-pid"
-        process = self.launch("success", bash_startup=f'''sleep 60 </dev/null >/dev/null 2>&1 &
+        process = self.launch("success", bash_startup=f'''sleep {self.suite_timeout + 30} </dev/null >/dev/null 2>&1 &
 printf '%s\n' "$!" > {shlex.quote(str(other))}
 ''')
-        output, _ = process.communicate(timeout=24)
+        output, _ = process.communicate(timeout=self.suite_timeout)
         self.assertEqual(process.returncode, 0, output)
         self.assertIn("test/ui/test.js", self.nodes.read_text())
         self.assertIn("test/ui/site.js", self.nodes.read_text())
@@ -291,12 +307,19 @@ kill() {{
         self.assertFalse(self.nodes.exists(), output)
         self.assertFalse(self.trace.exists(), output)
 
+    def test_single_harness_shard_skips_unassigned_fixtures(self):
+        process = self.launch("success", shard=(0, len(self.expected)))
+        output, _ = process.communicate(timeout=15)
+        self.assertEqual(process.returncode, 0, output)
+        self.assertEqual(self.nodes.read_text().splitlines(), [shlex.split(self.expected[0])[1]])
+        self.assertEqual(self.modes.read_text().splitlines(), self.expected_modes[:1])
+
     def test_a_harness_that_fails_fails_the_run(self):
         # The failure-becomes-a-pass hole: with run() swallowing its status the
         # script exits 0 with every harness red, and the interface job is green
         # while the interface was never exercised.
         process = self.launch("fail_middle")
-        output, _ = process.communicate(timeout=90)
+        output, _ = process.communicate(timeout=self.suite_timeout)
         self.assertNotEqual(process.returncode, 0, output)
         self.assertIn("FAILED: node test/ui/chat-load.js", output)
 
@@ -304,9 +327,9 @@ kill() {{
         # `exit $fail` is the last line: a rewrite that returns the last command's
         # status instead loses every earlier failure and this one with it.
         process = self.launch("fail_last")
-        output, _ = process.communicate(timeout=90)
+        output, _ = process.communicate(timeout=self.suite_timeout)
         self.assertNotEqual(process.returncode, 0, output)
-        self.assertIn("FAILED: node test/ui/dice-values.js", output)
+        self.assertIn("FAILED: " + self.expected[-1], output)
 
     def test_starts_ordinary_fixtures_and_the_static_site_then_reaps_them(self):
         # Exercise the public command with a lightweight stand-in regression.
@@ -314,7 +337,7 @@ kill() {{
             "from pathlib import Path\nPath('regression-ran').touch()\n"
         )
         process = self.launch("success", child=False)
-        output, _ = process.communicate(timeout=24)
+        output, _ = process.communicate(timeout=self.suite_timeout)
         self.assertEqual(process.returncode, 0, output)
         self.assertTrue((self.path / "regression-ran").exists(), output)
         self.assertIn("test/ui/test.js", self.nodes.read_text())

@@ -231,6 +231,15 @@ func (m *Manager) folderUpdateHandlers() {
 		}
 		return read(update.Peer, update.MaxID, update.StillUnreadCount)
 	})
+	m.dispatcher.OnReadChannelDiscussionInbox(func(_ context.Context, _ tg.Entities, update *tg.UpdateReadChannelDiscussionInbox) error {
+		if m.hub != nil && update.ChannelID > 0 && update.TopMsgID > 1 {
+			key, _ := PeerKey(&tg.PeerChannel{ChannelID: update.ChannelID})
+			m.hub.Publish(Event{Type: "topic_read", Data: map[string]any{
+				"peer_key": key, "topic": update.TopMsgID, "read_inbox": update.ReadMaxID,
+			}})
+		}
+		return nil
+	})
 	m.dispatcher.OnReadChannelInbox(func(_ context.Context, _ tg.Entities, update *tg.UpdateReadChannelInbox) error {
 		return read(&tg.PeerChannel{ChannelID: update.ChannelID}, update.MaxID, update.StillUnreadCount)
 	})

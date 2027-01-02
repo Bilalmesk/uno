@@ -24,6 +24,7 @@ func TestAnEarlyMessageIDIsAttachedToTheStandIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer st.Close()
 	m := &Manager{st: st, hub: NewHub()}
 
 	const randomID, realID = int64(4242), 907

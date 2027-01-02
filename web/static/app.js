@@ -6391,6 +6391,68 @@ function topicReadBlocked(peer) {
   return state.topicPeer === peer && state.topic > 0;
 }
 
+// readDiscussion advances a cumulative cursor. A visible later message
+// cannot stand in for earlier unread rows that were skipped or never loaded.
+let topicReader = null;
+
+function queueTopicRead() {
+  const view = topicReader;
+  if (!view || view.pending || view.frame || view.load !== state.chatLoad) return;
+  view.frame = requestAnimationFrame(() => {
+    view.frame = 0;
+    if (view === topicReader) void sendTopicRead(view);
+  });
+}
+
+async function sendTopicRead(view) {
+  const { peer, topic, load, sameSession } = view;
+  const current = () => view === topicReader && sameSession() && state.chatLoad === load &&
+    state.active === peer && state.topicPeer === peer && state.topic === topic;
+  if (document.hidden || !document.hasFocus() || $('dialog[open]') ||
+      !$('#app').classList.contains('reading')) return;
+  if (view.pending || !current() || !state.peers?.[peer]?.forum || telegramCursor(topic) <= 1) return;
+  const read = topicReadState();
+  if (!read || !read.top || !(read.unread > 0) || !historyWindow().accepted ||
+      read.floor < view.sent || read.top <= read.floor) return;
+
+  // A forum's ids interleave topics. Require every incoming row counted
+  // in this snapshot, then walk them in order and stop at the first gap.
+  const ids = new Set();
+  for (const msg of state.messages) {
+    const id = telegramCursor(msg.msg_id);
+    if (id > read.floor && id <= read.top && !msg.out && !msg.deleted &&
+        msg.peer_key === peer && messageInTopic(msg, topic)) ids.add(id);
+  }
+  if (ids.size !== read.unread) return;
+  const visible = new Set(visibleUnreadIDs($('#messages')));
+  let maxID = 0;
+  for (const id of [...ids].sort((a, b) => a - b)) {
+    if (!visible.has(id)) break;
+    maxID = id;
+  }
+  if (!maxID || maxID <= view.sent) return;
+  view.pending = true;
+  try {
+    await api('/api/read', { method: 'POST', body: JSON.stringify({ peer, max_id: maxID, topic }) });
+    view.sent = maxID;
+    if (current()) refreshTopicList(peer);
+  } catch {
+    // A later scroll may retry. Never fall back to the forum marker.
+  } finally {
+    view.pending = false;
+  }
+}
+
+// Telegram's topic list is the only place a topic's unread count and read floor
+// come from, so anything that moves them asks for it again.
+function refreshTopicList(peer) {
+  if (!peer) return;
+  if (state.topicList.peer === peer) state.topicList = { ...state.topicList, asked: false };
+  if (state.active !== peer) return;
+  void askForTopics();
+  renderTopicBar();
+}
+
 // A selected topic is read-only in this slice, and that rule is asked here by
 // every entry that would write - not only by the composer, which a reaction, a
 // pin or an edit would otherwise step around.
@@ -6445,7 +6507,10 @@ async function askForTopics() {
     // A floor that arrives after the window was drawn is the answer the line was
     // waiting for: the bar alone would leave a line that is wrong, or a missing
     // one, until something else happened to redraw.
-    if (topicReadOnly()) renderMessages();
+    if (topicReadOnly()) {
+      renderMessages();
+      queueTopicRead();
+    }
   } catch (err) {
     if (state.topicGen !== gen || state.active !== key || state.chatLoad !== load) return;
     // A list that could not be read leaves the bar with what it had: the window
@@ -16567,6 +16632,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   endOutgoingCall();
   translator?.retire?.(); retireMessageShot();
   const load = ++state.chatLoad;
+  topicReader = null;
   state.resumeLoad = resume ? load : 0;
   state.historyAfter = 0;
   const linkView = openingPost ? {
@@ -16885,7 +16951,13 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
     // An unread jump leaves the chat unread: only the messages actually seen
     // on screen are consumed, by the visibility scanner, once they arrive.
     const preserveUnread = channelHistory && (opts.latest || unreadAtOpen || row?.dialog?.unread > 0 || row?.dialog?.unread_mark);
-    if (maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() &&
+    // A topic view reads that topic and nothing else: the chat's own read is
+    // what would clear the forum's other topics on the server, so it is never
+    // sent from here, and the topic's read is.
+    if (topic > 1 && !channelPreview && !jumpView && !around && !linked && row && sameSession()) {
+      topicReader = { peer: key, topic, load, sameSession, sent: 0, pending: false, frame: 0 };
+      queueTopicRead();
+    } else if (!topic && maxID && !channelPreview && !jumpView && !preserveUnread && sameSession() &&
         !topicReadBlocked(key) && (row || !channelHistory)) {
       api('/api/read', { method: 'POST', body: JSON.stringify({ peer: key, max_id: maxID }) }).catch(() => {});
       // A successful request is not proof the badge can be cleared: a
@@ -22408,6 +22480,12 @@ function handleEvent(name, payload) {
       }
       break;
     }
+    case 'topic_read':
+      // Another device read a topic. Its read state lives on the server and is
+      // answered in the topic list, so the list is re-read rather than patched
+      // with the count this update happens to carry.
+      if (payload?.peer_key) refreshTopicList(payload.peer_key);
+      break;
     case 'typing':
       noteTypingPeer(payload?.peer_key, payload?.user_key, payload?.action);
       break;
@@ -22566,7 +22644,7 @@ function connectEvents() {
   if (useBridge()) return;
   const src = new EventSource('/api/events');
   eventStream = src;
-  for (const name of ['state', 'qr_refresh', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories']) {
+  for (const name of ['state', 'qr_refresh', 'sessions_connection', 'outgoing_call', 'dialogs', 'folders', 'dialog_meta', 'dialog_cleared', 'dialog_removed', 'message', 'message_views', 'service_added', 'service_updated', 'message_gone', 'notice', 'peer_deleted', 'reset', 'delete', 'read', 'typing', 'status', 'download', 'stories', 'topic_read']) {
     src.addEventListener(name, (e) => {
       let payload = null;
       try { payload = JSON.parse(e.data); } catch (err) { payload = null; }
@@ -28154,6 +28232,11 @@ function bindApp() {
         event.target.closest('button, a, input, textarea'))) return;
     view.scrollIntent = { top: box.scrollTop, until: Date.now() + 500 };
   };
+  // A modal may have covered the conversation when the history arrived.
+  // Recheck after it closes, using the current view and its current floor.
+  document.addEventListener('close', queueTopicRead, true);
+  window.addEventListener('focus', queueTopicRead);
+  document.addEventListener('visibilitychange', queueTopicRead);
   const historyBox = $('#messages');
   historyBox.addEventListener('wheel', noteUnreadScrollIntent, { passive: true });
   historyBox.addEventListener('touchmove', noteUnreadScrollIntent, { passive: true });
@@ -28162,6 +28245,7 @@ function bindApp() {
   let lastHistoryLoad = -1;
   let lastHistoryTop = 0;
   historyBox.addEventListener('scroll', () => {
+    if (state.topic > 1) queueTopicRead();
     // An unread jump sits in real contiguous history, not a search result:
     // walking up asks for older messages like any other chat, and the bar
     // stays until the bottom is reached or Back to latest is chosen.

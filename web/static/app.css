@@ -4838,8 +4838,6 @@ button.file .transfer { font-variant-numeric: tabular-nums; }
 #messages .msg:not(.service) { gap:8px; }
 #messages .msg + .msg:not(.grouped) { margin-block-start: 7px; }
 #messages .bubble:not(.media,.has-wide) { padding: 6px 11px; }
-
-
 #messages .bubble.has-document { padding: 5px 9px; }
 #messages .file[data-document] { padding: 3px 0; gap:10px; min-inline-size:min(244px,100%); }
 #messages .file[data-document] .file-ico {
@@ -4880,8 +4878,9 @@ button.file .transfer { font-variant-numeric: tabular-nums; }
 }
 @keyframes messageArrive { from { transform:translateY(4px); opacity:.55; } }
 
-#messages .msg.out .msg-more { margin-inline-start:-34px; }
-#messages .msg:not(.out) .msg-more { margin-inline-end:-34px; }
+/* The outgoing row reverses its flex order and the keyboard shortcut
+   comes first. Both shortcuts occupy the reserved end gutter. */
+#messages .msg .msg-more { margin-inline-end:-34px; }
 #messages .date-pill { flex-shrink:0; }
 #messages .file[data-document] .file-sub { color:var(--bubble-in-time,var(--text-2)); }
 #messages .out .file[data-document] .file-sub { color:var(--bubble-out-time,var(--bubble-out-text)); }

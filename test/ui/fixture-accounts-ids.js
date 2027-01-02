@@ -5,5 +5,5 @@ module.exports = {
   // A profile id the switcher will render: it keeps only 'primary' and 32 hex
   // characters, so a readable id like 'second' is filtered out and the row the
   // case needs never exists.
-  B: { profile: 'b'.repeat(32), self: 31, scope: 'b'.repeat(32) },
+  B: { profile: 'b'.repeat(32), self: 31, scope: 'c'.repeat(32) },
 };

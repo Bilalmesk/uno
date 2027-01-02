@@ -99,6 +99,14 @@ const { A, B } = require('./fixture-accounts-ids');
     assert.equal(await page.$eval('.msg .body', (el) => el.textContent),
       'Second Account user:7 #1',
       'the second account shows its own message for the same peer and message id');
+    // Using a profile ID in place of the live scope must be detectable.
+    assert.notEqual(B.profile, B.scope, 'the fixture needs independent profile and session IDs');
+    const messageScopes = await page.evaluate(() => window.fixtureCalls
+      .filter(call => call.path.startsWith('/api/messages?'))
+      .map(call => call.scope));
+    assert.ok(messageScopes.length > 0, 'the new document requested messages');
+    assert.deepEqual([...new Set(messageScopes)], [B.scope],
+      'each message request used the scope returned by the second bootstrap');
 
     assert.deepEqual(errors, [], 'no page errors: ' + errors.join(' | '));
     console.log('Two accounts: a reply held across the switch is not published, the document is replaced, and each account keeps its own rows for the same ids.');

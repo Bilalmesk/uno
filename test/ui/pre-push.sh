@@ -30,6 +30,9 @@ while IFS= read -r candidate; do
   name=$(basename "$candidate")
   case "$name" in
     shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js|player-cost.js|pre-push.sh) continue ;;
+    # Shared fixture modules: required by the cases that use them, and not
+    # harnesses themselves. The same two names are skipped in run-all.sh.
+    fixture-accounts.js|fixture-accounts-ids.js) continue ;;
   esac
   if ! grep -q "test/ui/$name" test/ui/run-all.sh; then
     note "test/ui/$name has no line in test/ui/run-all.sh, so nothing runs it"

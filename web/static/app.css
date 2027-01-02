@@ -3415,7 +3415,7 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .shot.shaped { aspect-ratio: var(--shot-ratio, 4 / 3); inline-size: 100%; }
 .shot.shaped img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 /* A fallback ratio is not evidence that any part of the photo can be cropped. */
-.shot.shaped.unknown-ratio img { object-fit: contain; background: var(--fill-2); }
+.shot.shaped.unknown-ratio img { object-fit: contain; background: var(--chat-bg, var(--bg)); }
 /* The opener is the box the picture is drawn in, so it has to fill it: a button
    shrink-fits its content by default, which left the photo at its own width
    inside a bubble that was already the column's - edge to edge is what the

@@ -916,6 +916,8 @@ const AR = {
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
+  'The call ended because the microphone could not be disconnected.': 'انتهت المكالمة لتعذّر فصل الميكروفون.',
+  'The microphone is still muted. Try unmuting again.': 'لا يزال الميكروفون مكتومًا. حاول إلغاء الكتم مجددًا.',
   'Seek in the video': 'التقدّم داخل الفيديو',
   '{elapsed} of {duration}': '{elapsed} من {duration}',
   'Video duration unknown': 'مدة الفيديو غير معروفة',
@@ -8396,6 +8398,7 @@ async function startOutgoingCall(view) {
     $('#call-stage').hidden = $('#call-camera').hidden = !view.video;
     if (view.video) $('#call-local').srcObject = stream;
     $('#call-mute').hidden = false;
+    $('#call-mute').disabled = false;
     $('#call-mute').textContent = t('Mute');
     $('#call-camera').textContent = t('Turn off camera');
     pc.ontrack = event => {
@@ -8412,7 +8415,8 @@ async function startOutgoingCall(view) {
     };
     for (const track of stream.getTracks()) {
       track.onended = () => endOutgoingCall(view);
-      pc.addTrack(track, stream);
+      const sender = pc.addTrack(track, stream);
+      if (track.kind === 'audio') view.microphoneSender = sender;
     }
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -8431,6 +8435,31 @@ async function startOutgoingCall(view) {
   } catch {
     if (callCurrent(view)) toast(t(view.stream ? 'The call could not connect.' : 'Check microphone and camera permissions.'), true);
     endOutgoingCall(view);
+  }
+}
+
+// Stop capture output immediately. Do not re-enable it until the same
+// call has successfully attached the original microphone again.
+async function toggleCallMicrophone(view) {
+  const button = $('#call-mute');
+  const track = view.stream?.getAudioTracks()[0];
+  const sender = view.microphoneSender;
+  if (!track || !sender || button.disabled) return;
+  const muting = track.enabled;
+  button.disabled = true;
+  track.enabled = false;
+  try {
+    await sender.replaceTrack(muting ? null : track);
+    if (!callCurrent(view)) return;
+    track.enabled = !muting;
+    button.textContent = t(muting ? 'Unmute' : 'Mute');
+  } catch {
+    if (!callCurrent(view)) return;
+    if (muting) endOutgoingCall(view);
+    toast(t(muting ? 'The call ended because the microphone could not be disconnected.' :
+      'The microphone is still muted. Try unmuting again.'), true);
+  } finally {
+    if (callCurrent(view)) button.disabled = false;
   }
 }
 
@@ -8461,16 +8490,16 @@ function bindOutgoingCalls() {
     });
   }
   $('#call-start').addEventListener('click', e => { if (e.isTrusted) void startOutgoingCall(outgoingCall); });
-  for (const camera of [false, true]) {
-    const button = $(camera ? '#call-camera' : '#call-mute');
-    button.addEventListener('click', e => {
-      if (!e.isTrusted || !callCurrent(outgoingCall)) return;
-      const track = outgoingCall.stream?.getTracks().find(t => t.kind === (camera ? 'video' : 'audio'));
-      if (!track) return;
-      track.enabled = !track.enabled;
-      button.textContent = camera ? t(track.enabled ? 'Turn off camera' : 'Turn on camera') : t(track.enabled ? 'Mute' : 'Unmute');
-    });
-  }
+  $('#call-mute').addEventListener('click', e => {
+    if (e.isTrusted && callCurrent(outgoingCall)) void toggleCallMicrophone(outgoingCall);
+  });
+  $('#call-camera').addEventListener('click', e => {
+    if (!e.isTrusted || !callCurrent(outgoingCall)) return;
+    const track = outgoingCall.stream?.getVideoTracks()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    e.currentTarget.textContent = t(track.enabled ? 'Turn off camera' : 'Turn on camera');
+  });
 }
 
 function bindChatHeaderMenu() {

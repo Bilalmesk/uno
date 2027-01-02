@@ -40,6 +40,8 @@ Two programs ship together. `uno-shell.exe` is what you launch: a Rust program (
 
 Select a file to see its filename, size, destination, and editable caption before sending. Selecting a file does not upload it. If Uno cannot confirm an upload, it leaves the file and caption in the review window and asks you to check the chat before retrying. Small attachments keep the original upload path. For larger files, Uno reads the active account’s limit from Telegram before preparing the file and checks again before uploading. Telegram’s current example limits are 2,097,152,000 bytes (regular) and 4,194,304,000 bytes (Premium); Uno follows Telegram’s live configuration up to its hard ceiling of 4,194,304,000 bytes. If Uno cannot verify the account and its limit, the 64 MiB small-upload path remains available. Large files are sent as documents. While Uno says it’s preparing a large file on this device, it uses temporary disk space and hasn’t started uploading to Telegram. Close the review window during this stage to cancel without sending. Prepared files are not kept for resuming after a restart. Telegram removes its regular-account download speed limit for Premium accounts; actual speed still depends on your connection and the file’s server. [Telegram’s transfer documentation](https://core.telegram.org/api/files) · [Premium capabilities](https://core.telegram.org/api/premium)
 
+**On the development branch (not in v0.1.82):** Supported small video attachments (MP4, WebM and Ogg video) use the video upload route when dimensions are available from the composer or can be safely read from the file. If dimensions remain unavailable, Uno sends a normal document instead. Large staged attachments remain documents. See [#961](https://github.com/Bilalmesk/uno/pull/961) and its [hosted tests](https://github.com/Bilalmesk/uno/actions/runs/53224605603/job/164823094410); real recipient playback remains unverified.
+
 ## Downloading
 
 A download is a job in a durable queue, not a progress bar in a function. Each job is keyed by the file itself rather than by the message, so two episodes that a channel captioned identically cannot write one file, and a re-post of the same document resolves to the download that already exists instead of a second copy.
@@ -85,7 +87,7 @@ What this does not do yet: incoming calls are not supported, group calls are not
 
 ## Playback
 
-Video and voice messages play in the window, with seeking and volume. A video or a voice note is a card with a play button until you press it: nothing is downloaded until then, so a chat full of videos does not pull all of them at once.
+Video and voice messages play in the window, with seeking and volume. Playback starts when you press Play. Uno may load thumbnails or fetch a voice or audio note for its waveform beforehand. New automatic full-media downloads follow **Settings → Download on its own**: the media type must be enabled and its size known and within the chosen limit. Thumbnails and already-cached media are not subject to that download gate.
 
 The player needs a real HTTP origin, because the window refuses to load media over Uno's own `uno://` scheme at all. So the core runs a small media server on loopback, and it is built to be a boring door: it binds `127.0.0.1` on a port the system picks, every request needs a random token minted for exactly one item in this session, a wrong token or a foreign host name is refused, signing out invalidates every token minted before it, and the server never logs a path, a URL or a media id.
 
@@ -197,7 +199,7 @@ The demo chats in the screenshots are Karim El Yaagoubi, Hamza Amrani, Bilal Mes
 
 GPL-3.0. Copyright (C) 2026 Bilal.
 
-Uno implements the Telegram API Terms of Service: it uses its own api_id, it does not pretend to be another client, and it deliberately leaves out features those terms forbid (see `docs/PARITY.md` for which ones and why).
+Uno is an unofficial Telegram client and is subject to the [Telegram API Terms of Service](https://core.telegram.org/api/terms). By default it identifies itself as Uno. The optional **Settings → Client identity → Spoof client as Android** switch changes the device, system and app-version metadata reported on the next connection. It does not change the configured API ID or the account's entitlements. See `docs/PARITY.md` for features Uno deliberately leaves out.
 
 ### Privacy extras, and the risk you take with them
 
@@ -208,8 +210,10 @@ terms (core.telegram.org/api/terms) names exactly that as interfering with basic
 functionality: it forbids preventing last seen and online statuses from being
 displayed correctly, tampering with read statuses ("e.g. implementing a ghost
 mode") and preventing typing statuses from being sent. Telegram can limit or ban
-an account that does it. The switch is yours to flip and the risk is yours; Uno
-does not turn any of it on for you.
+an account that does it. Uno does not enable these switches for you. Sections
+4.1–4.2 also provide for discontinuing an app's API access and seeking its
+removal from app stores if violations are not corrected. The consequences are
+not guaranteed to be confined to an individual account.
 
 A fifth switch draws a premium badge beside your own name. It is a look and
 nothing else: nothing is sent to Telegram, and that switch does not change the account’s upload limits, download speeds, or access to Premium media and stickers. Section 1.4 of the Telegram API terms forbids presenting a

@@ -483,6 +483,9 @@ run node test/ui/markup-entities.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/large-attachment.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-preview.js http://127.0.0.1:8902/#peer=user:1
+# A video must arrive as a video: Telegram classifies by document attribute, so
+# the page has to send the size it measured, from the picker and from a drop.
+run node test/ui/attachment-video.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/audio-send.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/paste-image.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/edit-caption-limit.js http://127.0.0.1:8902/#peer=user:1
@@ -566,6 +569,28 @@ run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/
 run node test/ui/site-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-selection.js http://127.0.0.1:8907/#peer=user:1
+# A whole message selected, then narrowed by dragging across its text: one
+# gesture, the whole-message selection gives way to the text selection, and the
+# pane leaves selection mode exactly once.
+run node test/ui/selection-narrowing.js http://127.0.0.1:8907/#peer=user:1
+# A cancelled press, arriving after the drag already made a range: it restores
+# and commits nothing, because the person never finished the gesture.
+run node test/ui/selection-cancel.js http://127.0.0.1:8907/#peer=user:1
+# One move then a cancel in the same turn: the press's record is read after the
+# move is applied, so it has a boundary to clear rather than the previous one.
+run node test/ui/selection-cancel-boundary.js http://127.0.0.1:8907/#peer=user:1
+# A retired press clears the range it painted and nothing else: a selection in
+# the same bubble that this press did not make survives it.
+run node test/ui/selection-owned-range.js http://127.0.0.1:8907/#peer=user:1
+# A held press keeps the keyboard and focus out of the bubble, not only the
+# pointer.
+run node test/ui/selection-shield.js http://127.0.0.1:8907/#peer=user:1
+# Escape during a held press ends the selection, and the range goes with it in
+# the same turn.
+run node test/ui/selection-escape.js http://127.0.0.1:8907/#peer=user:1
+# A press that outlives its chat: the app's own navigation while it is held, then
+# the release, which commits nothing and leaves nothing inert.
+run node test/ui/selection-navigation.js http://127.0.0.1:8907/#peer=user:1
 # Self-contained and sourceless: every factory the page builds through
 # window.createX(deps) must be given every dependency its module reads, or
 # the module is unsatisfiable at the only place it is built and its own

@@ -307,8 +307,8 @@ const AR = {
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
   'Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. ويمكن لتيليجرام أن ترى بمن تتصل ومتى.',
-  'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
-  'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
+  'Could not connect through a relay. Uno avoids direct calls to protect your IP address.': 'تعذّر الاتصال عبر خادم ترحيل. يتجنب Uno الاتصال المباشر لحماية عنوان IP الخاص بك.',
+  'TURN offered': 'عروض TURN', 'Configurable': 'صالحة للإعداد', 'Reflectors': 'خوادم الانعكاس',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -4361,6 +4361,185 @@ function toggleSelected(id, extend = false) {
   renderSelection();
 }
 
+// A press inside a selected message is two gestures that start the same way: a
+// click keeps the whole message selected, and a drag across its text narrows the
+// selection to what the drag covers. The bubble is inert in selection mode, so a
+// drag would select nothing at all; the press is therefore handed to the text
+// before the browser decides what the drag is, and selection mode is left only if
+// the drag actually produced a selection inside that bubble.
+//
+// The press is owned while it lasts: one primary pointer, in one account and one
+// chat, on one row. Anything inside the bubble that would act on a click is
+// shielded for the length of the press, so a drag that starts on a link or a
+// picture cannot open it. The press ends on a release anywhere in the window -
+// not only over the list - and on cancellation, blur and retirement, so a
+// bubble can never be left interactive in selection mode.
+function bindSelectionNarrowing() {
+  const history = $('#messages');
+  if (!history) return;
+  const actionInside = 'a[href], button, [role="button"], img, video, audio, [data-media], [data-video-save]';
+  let pressed = null;
+
+  const bubbleUnder = (row, x, y) => $$('.bubble', row).find(bubble => {
+    const box = bubble.getBoundingClientRect();
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  }) || null;
+
+  // A press that ends without committing leaves nothing of its own behind: the
+  // partial highlight the drag painted is not a selection the person finished,
+  // and keeping it would leave a range that the whole-message selection knows
+  // nothing about. Only a range this press painted is cleared - one that lies in
+  // the bubble it started on and differs from the text that was there before -
+  // so an ordinary selection made since is left alone.
+  // The range a press creates is identified by the exact boundaries this press
+  // watched the browser make, not by where the range happens to be now: a newer
+  // selection inside the same bubble is a different range with different
+  // boundaries, and clearing on "same bubble and different text" would erase it.
+  // A range is the one a press owns only when both of its boundaries are the
+  // ones that press painted: the same nodes and the same offsets. Equal text at
+  // another place in the bubble is a different range.
+  // Exact boundaries. A nearby range is a different range: admitting one that is
+  // a character out at each end would let an independently made selection be
+  // cleared or narrowed as if this press had made it.
+  const sameOwnedRange = (range, owned) => Boolean(range && owned) &&
+    range.startContainer === owned.startContainer && range.startOffset === owned.startOffset &&
+    range.endContainer === owned.endContainer && range.endOffset === owned.endOffset;
+
+  const clearOwnedRange = (press) => {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    if (!sameOwnedRange(selection.getRangeAt(0), press.observedRange)) return;
+    selection.removeAllRanges();
+  };
+
+  const restore = (clearRange = false) => {
+    if (!pressed) return;
+    const { bubble, shielded, bubbleEvents } = pressed;
+    if (clearRange) clearOwnedRange(pressed);
+    pressed = null;
+    shielded.forEach(({ el, value, inert }) => { el.style.pointerEvents = value; el.inert = inert; });
+    bubble.style.pointerEvents = bubbleEvents;
+    // The bubble's inertness is the mode's, not the value it had at press: the
+    // selection can end while the press is held - Escape, a cancel - and putting
+    // back `true` would leave an ordinary conversation bubble inert.
+    bubble.inert = state.selectMode;
+  };
+
+  // A press only means anything while the surface it started on is still the one
+  // on screen: another account, another chat or a new load retires it, and a
+  // stale press must not narrow a selection in a chat the person has left.
+  const sameSurface = () => Boolean(pressed) && !accountView.changing &&
+    pressed.account === signedInAccount() && pressed.scope === chatMenuScope() &&
+    pressed.load === state.chatLoad && pressed.peer === state.active;
+
+  history.addEventListener('pointerdown', event => {
+    if (!state.selectMode || !event.isTrusted || !event.isPrimary || event.button !== 0 || pressed) return;
+    const row = event.target.closest?.('.msg');
+    if (!row || !state.selection.has(Number(row.dataset.id))) return;
+    const bubble = bubbleUnder(row, event.clientX, event.clientY);
+    if (!bubble) return;
+    // Pointer events alone shield nothing from the keyboard: a tab or a key
+    // during the press would still reach a link or a button inside the bubble.
+    // Inert covers both, and each element's own state is remembered so a restore
+    // puts back what was there rather than what the shield assumed.
+    const shielded = $$(actionInside, bubble).map(el => ({ el, value: el.style.pointerEvents, inert: el.inert }));
+    shielded.forEach(({ el }) => { el.style.pointerEvents = 'none'; el.inert = true; });
+    const bubbleEvents = bubble.style.pointerEvents;
+    bubble.inert = false;
+    bubble.style.pointerEvents = 'auto';
+    pressed = {
+      bubble, shielded, bubbleEvents, pointerId: event.pointerId,
+      row, rowId: Number(row.dataset.id), selection: state.selection,
+      startX: event.clientX, startY: event.clientY, rangeThen: window.getSelection()?.toString() || '',
+      anchorCaret: caretAt(bubble, event.clientX, event.clientY), pointerCaret: null, observedRange: null,
+      account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: state.active,
+    };
+  }, true);
+
+  // A narrowing is committed only by a release that ends a drag this press
+  // started. A cancel restores and commits nothing: the person did not finish
+  // the gesture, and ending their selection on the way out would be the app
+  // acting on a gesture nobody completed.
+  const finish = (event, commit) => {
+    if (!pressed || (event && event.pointerId !== undefined && event.pointerId !== pressed.pointerId)) return;
+    // Only the person can end their own gesture. A synthesised pointerup that
+    // happens to carry the right pointer id is not a release.
+    if (commit && event && event.isTrusted === false) return;
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    // The press owns the row and bubble it was made on, not whatever now carries
+    // the same number: a re-render can reuse the id for a different node.
+    const moved = Math.abs((event?.clientX ?? pressed.startX) - pressed.startX) +
+      Math.abs((event?.clientY ?? pressed.startY) - pressed.startY) >= 4;
+    const narrowed = commit && sameSurface() && state.selection === pressed.selection &&
+      state.selection.has(pressed.rowId) && pressed.row.isConnected && pressed.bubble.isConnected &&
+      state.selection !== selectionBusy &&
+      Boolean(moved && selection && !selection.isCollapsed && selection.toString().trim() &&
+        selection.toString() !== pressed.rangeThen && range && !range.collapsed &&
+        pressed.bubble.contains(range.startContainer) &&
+        pressed.bubble.contains(range.endContainer) &&
+        // The range being committed has to be the one this press admitted, not
+        // any range that happens to be selected in the same bubble by now.
+        sameOwnedRange(range, pressed.observedRange));
+    restore(!narrowed);
+    if (narrowed) stopSelect();
+  };
+
+  // The release is heard wherever it happens, because a drag that leaves the
+  // list still ends: a listener on #messages alone would leave the bubble open.
+  // Escape ends the selection while a press is held - the app's own handler does
+  // that, and it already works during a press - and the range goes with it in the
+  // same turn. A deferred clear would race whatever else paints, and a selection
+  // that has ended while its highlight is still painted is a state the person
+  // cannot see. The release afterwards commits nothing: the press no longer
+  // belongs to a selected row.
+  window.addEventListener('keydown', event => {
+    if (!pressed || event.key !== 'Escape' || event.isComposing) return;
+    window.getSelection()?.removeAllRanges();
+  }, true);
+  // The range a press owns is worked out from the gesture's own coordinates, not
+  // from watching the selection. A selection change cannot say who caused it: a
+  // capture-phase read during the move is a move stale, an event that never
+  // arrives leaves an arm waiting, and an arm that is waiting is spent by the
+  // next change from any source. The caret under the pointer at the press and at
+  // each move is the gesture describing itself, and a selection made by anything
+  // else does not match it.
+  const caretAt = (bubble, x, y) => {
+    const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    if (!caret || !bubble.isConnected || !bubble.contains(caret.startContainer)) return null;
+    return { node: caret.startContainer, offset: caret.startOffset };
+  };
+  const ownedRangeOf = (press) => {
+    const from = press.anchorCaret, to = press.pointerCaret;
+    if (!from || !to) return null;
+    const range = document.createRange();
+    try { range.setStart(from.node, from.offset); } catch { return null; }
+    try { range.setEnd(to.node, to.offset); } catch { return null; }
+    const forward = range.collapsed || range.toString().length > 0;
+    // A drag backwards makes the pointer caret the start of the range.
+    if (range.startContainer === to.node && range.startOffset === to.offset &&
+        !(from.node === to.node && from.offset === to.offset)) {
+      const back = document.createRange();
+      try { back.setStart(to.node, to.offset); back.setEnd(from.node, from.offset); } catch { return null; }
+      return boundaryOf(back);
+    }
+    return forward ? boundaryOf(range) : null;
+  };
+  const boundaryOf = (range) => ({
+    startContainer: range.startContainer, startOffset: range.startOffset,
+    endContainer: range.endContainer, endOffset: range.endOffset,
+  });
+  document.addEventListener('pointermove', event => {
+    if (!pressed || event.pointerId !== pressed.pointerId || !event.buttons || !event.isTrusted) return;
+    pressed.pointerCaret = caretAt(pressed.bubble, event.clientX, event.clientY);
+    pressed.observedRange = ownedRangeOf(pressed);
+  }, true);
+  window.addEventListener('pointerup', event => finish(event, true), true);
+  window.addEventListener('pointercancel', event => finish(event, false), true);
+  window.addEventListener('blur', () => restore(true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) restore(true); });
+}
+
 function bindSelectionHistory() {
   const history = $('#messages');
   history.addEventListener('click', (event) => {
@@ -8323,12 +8502,12 @@ function callPhase(payload) {
   }
   endOutgoingCall(view, false);
   if (payload.phase === 'relay') {
-    // The counts are the point: the first real call then says whether Telegram
-    // offers turn entries at all, which is what decides if relay-only needs the
-    // reflector protocol.
-    const offered = payload.turn === undefined ? ''
-      : ` (${t('turn endpoints')}: ${payload.turn}, ${t('reflectors')}: ${payload.reflectors})`;
-    toast(t('The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.') + offered, true);
+    const counts = [];
+    if (payload.turn !== undefined) counts.push(`${t('TURN offered')}: ${payload.turn}`);
+    if (payload.usable !== undefined) counts.push(`${t('Configurable')}: ${payload.usable}`);
+    if (payload.reflectors !== undefined) counts.push(`${t('Reflectors')}: ${payload.reflectors}`);
+    const detail = counts.length ? ' (' + counts.join(' · ') + ')' : '';
+    toast(t('Could not connect through a relay. Uno avoids direct calls to protect your IP address.') + detail, true);
   }
   else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
@@ -18213,8 +18392,17 @@ let pendingAttachment = null;
 let attachmentReplacement = null;
 let attachmentPreviewURL = '';
 
+const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+
 function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
+}
+
+// The containers Telegram plays inline. A video outside this set is sent as a
+// file on purpose: telling Telegram a container it cannot play is a video that
+// fails to open.
+function isVideoFile(file) {
+  return file?.size <= SINGLE_UPLOAD && VIDEO_MIMES.has((file?.type || '').toLowerCase());
 }
 
 // A locally picked file is previewed through a browser-generated blob: URL.
@@ -18300,7 +18488,7 @@ function renderAttachmentFile(file) {
     preview.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 13h6m-6 4h6"/></svg>';
   };
   const raster = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp']);
-  const video = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+  const video = VIDEO_MIMES;
   const mime = file.type.toLowerCase();
   if (file.size > SINGLE_UPLOAD) {
     $('#attachment-details').textContent += ' · ' + t('Large attachments are sent as files.');
@@ -18328,6 +18516,22 @@ function renderAttachmentFile(file) {
   }, { once: true });
   media.src = url;
   preview.append(media);
+  if (media.tagName === 'VIDEO') {
+    // Telegram lays a video out from the size and duration on its document
+    // attribute, and a video without that attribute is stored as an animation,
+    // which is why a video used to arrive looking like a GIF. The size is read
+    // from the file itself, here, from the same element that shows the preview.
+    media.addEventListener('loadedmetadata', () => {
+      if (attachmentPreviewURL !== url || pendingAttachment?.file !== file) return;
+      if (media.videoWidth > 0 && media.videoHeight > 0) {
+        pendingAttachment.width = Math.round(media.videoWidth);
+        pendingAttachment.height = Math.round(media.videoHeight);
+      }
+      if (Number.isFinite(media.duration) && media.duration > 0) {
+        pendingAttachment.duration = Math.min(86400, Math.round(media.duration));
+      }
+    }, { once: true });
+  }
 }
 
 // Clipboard screenshots use the same review and account binding as picked files.
@@ -18635,6 +18839,7 @@ async function sendAttachment() {
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
   form.append('silent', draft.silent === true ? '1' : '0');
+  const video = isVideoFile(draft.file);
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
@@ -18642,6 +18847,13 @@ async function sendAttachment() {
     // the other side draws the shape that was actually recorded.
     const envelope = voiceWaveformField(draft.wave);
     if (envelope) form.append('waveform', envelope);
+  }
+  if (video) {
+    // Only numbers the file reported. A field left out is a size the uploader
+    // reads from the file itself; a zero would be a picture nobody measured.
+    if (draft.width > 0) form.append('width', String(draft.width));
+    if (draft.height > 0) form.append('height', String(draft.height));
+    if (draft.duration > 0) form.append('duration', String(draft.duration));
   }
   const large = draft.file.size > SINGLE_UPLOAD;
   draft.preparingLarge = large;
@@ -20405,9 +20617,11 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  // Search Arabic labels with or without vowel marks, shadda, superscript alef or tatweel.
-  // Keep letters (including hamza), other scripts and the displayed label intact.
-  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0652\u0670]/g, '')
+  // Search Arabic labels with or without their marks: tatweel, the vowel marks and
+  // shadda, superscript alef, and the maddah and hamza marks above and below. What
+  // is stripped is the mark, never the letter it sat on, so hamza as a letter of
+  // its own (آ أ إ ء) still tells two words apart.
+  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0655\u0670]/g, '')
     .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
@@ -27213,6 +27427,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindSelectionNarrowing();
   bindSpoilers();
   bindPollVotes();
   const playBox = $('#messages');

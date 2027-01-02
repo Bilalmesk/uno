@@ -525,6 +525,49 @@ const puppeteer = require('puppeteer-core');
     for (const letter of ['آ', 'أ', 'إ']) {
       assert.equal(await page.evaluate(c => settingsSearchText(c), letter), letter);
     }
+
+    // The marks the owner named alongside the vowel marks: maddah above, hamza
+    // above and hamza below. A query carrying them finds the label, and the mark
+    // is what is stripped - the letter it sat on is not, and a hamza that is a
+    // letter of its own still tells two words apart, which the loop above holds.
+    for (const [mark, name] of [['\u0653', 'maddah above'], ['\u0654', 'hamza above'], ['\u0655', 'hamza below']]) {
+      assert.equal(await page.evaluate(m => settingsSearchText('ه' + m), mark), 'ه',
+        name + ' is ignored and its letter is kept');
+      await search(plainPeerLabel.replace('ه', 'ه' + mark));
+      assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
+        name + ' in a query still finds the label');
+    }
+    // The other direction: a label that carries the marks is still found by a
+    // plain query. The real labels are not changed for a test, so this is asked
+    // of the normalisation itself: the plain query has to be contained in the
+    // marked label, not only the other way round.
+    for (const [mark, name] of [['\u0653', 'maddah above'], ['\u0654', 'hamza above'], ['\u0655', 'hamza below']]) {
+      const contained = await page.evaluate(([plain, m]) => {
+        const marked = plain.replace('ه', 'ه' + m);
+        return settingsSearchText(marked).includes(settingsSearchText(plain));
+      }, [plainPeerLabel, mark]);
+      assert.equal(contained, true, 'a label carrying ' + name + ' is still found by the plain query');
+    }
+    await search(plainPeerLabel);
+    assert.deepEqual((await results()).map(item => item.id), ['show-peer-id'],
+      'the plain label still finds itself after the marks were added to the strip list');
+
+    // Compose before stripping residual marks so distinct letters stay distinct.
+    for (const [base, composed, name] of [
+      ['ا', 'آ', 'alef with maddah'],
+      ['ا', 'أ', 'alef with hamza above'],
+      ['ا', 'إ', 'alef with hamza below'],
+      ['و', 'ؤ', 'waw with hamza'],
+      ['ي', 'ئ', 'yeh with hamza'],
+    ]) {
+      const decomposed = composed.normalize('NFD');
+      assert.equal(await page.evaluate(c => settingsSearchText(c), decomposed),
+        await page.evaluate(c => settingsSearchText(c), composed),
+        'a decomposed ' + name + ' matches its composed spelling');
+      assert.notEqual(await page.evaluate(c => settingsSearchText(c), composed),
+        await page.evaluate(c => settingsSearchText(c), base),
+        name + ' stays distinct from the bare letter');
+    }
     await search('إظهار محرك المحادثة في الملف الشخصي');
     assert.deepEqual(await results(), [], 'different Arabic letters are not equivalent');
 

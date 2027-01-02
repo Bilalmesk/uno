@@ -59,6 +59,10 @@ func usableRelay(w *tg.PhoneConnectionWebrtc) bool {
 
 // Telegram supplies literal IPs. Never resolve a hostname or interpret URL
 // syntax from either field. A malformed address need not spoil its sibling.
+//
+// The client contacts the configured TURN server directly for allocation.
+// A loopback server therefore contacts this host, as in relay_call_test.go.
+// This is separate from peer candidates, which use the relay-only transport.
 func relayHosts(w *tg.PhoneConnectionWebrtc) []string {
 	var hosts []string
 	for _, raw := range []string{w.IP, w.Ipv6} {
@@ -93,16 +97,13 @@ func relayServers(conns []tg.PhoneConnectionClass) []webrtc.ICEServer {
 	return servers
 }
 
-// relayEndpoints counts what Telegram actually issued for a call: turn entries,
-// which this package can allocate through, and reflector entries, which it
-// cannot. The counts are the whole answer to "do we need the reflector protocol
-// at all", so every refusal carries them and the first real call says which
-// world we are in.
+// Count each offered TURN entry once, even if it has no usable address or
+// credentials. A dual-address entry can produce two URLs but counts once.
 func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	for _, conn := range conns {
 		switch c := conn.(type) {
 		case *tg.PhoneConnectionWebrtc:
-			if c != nil && c.Turn && c.Port > 0 {
+			if c != nil && c.Turn {
 				turn++
 			}
 		case *tg.PhoneConnection:
@@ -112,17 +113,24 @@ func relayEndpoints(conns []tg.PhoneConnectionClass) (turn, reflectors int) {
 	return turn, reflectors
 }
 
-// NoRelayError is the refusal, with the endpoint counts that explain it. It is
-// still ErrNoRelay for errors.Is, so callers do not have to type-assert to know
-// a call was refused rather than broken.
+// NoRelayError separates the number of offered entries from the number
+// the client can configure. It carries no addresses or credentials.
 type NoRelayError struct {
 	Turn       int
+	Usable     int
 	Reflectors int
 }
 
 func (e *NoRelayError) Error() string {
-	return fmt.Sprintf("no usable relay endpoint: Telegram offered %d turn endpoint(s) and %d reflector endpoint(s)",
-		e.Turn, e.Reflectors)
+	return fmt.Sprintf("no usable relay endpoint: Telegram offered %s, %d of which this client can configure, and %s.",
+		entryCount(e.Turn, "turn"), e.Usable, entryCount(e.Reflectors, "reflector"))
+}
+
+func entryCount(n int, kind string) string {
+	if n == 1 {
+		return "1 " + kind + " entry"
+	}
+	return strconv.Itoa(n) + " " + kind + " entries"
 }
 
 // Is keeps errors.Is(err, ErrNoRelay) true for every refusal.
@@ -130,8 +138,10 @@ func (e *NoRelayError) Is(target error) bool { return target == ErrNoRelay }
 
 // noRelayError reports a call with nothing to relay through.
 func noRelayError(conns []tg.PhoneConnectionClass) error {
-	turn, reflectors := relayEndpoints(conns)
-	return &NoRelayError{Turn: turn, Reflectors: reflectors}
+	offered, reflectors := relayEndpoints(conns)
+	// usableTurn is the count relayServers would configure, which is what the
+	// refusal has to report beside the offered count.
+	return &NoRelayError{Turn: offered, Usable: usableTurn(conns), Reflectors: reflectors}
 }
 
 // relayCandidateOnly reports whether a gathered candidate may be sent to the

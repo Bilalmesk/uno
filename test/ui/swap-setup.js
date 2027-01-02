@@ -12,6 +12,7 @@ const root = path.resolve(__dirname, '..', '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uno-swap-'));
 const swapfile = path.join(dir, 'swap file.test').replaceAll('\\', '/');
 const calls = path.join(dir, 'calls.log');
+const release = path.join(dir, 'release.marker').replaceAll('\\', '/');
 const fakeCommand = path.join(dir, 'fake-swap').replaceAll('\\', '/');
 
 // A command that does nothing to the machine and records what it was asked to do.
@@ -26,7 +27,11 @@ case "$1" in
     if [ "$FAKE_MODE" = killed ]; then exit 137; fi
     if [ "\${FAKE_MODE}" = timeout ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; sleep 30; fi
     if [ "\${FAKE_MODE}" = timeout-termp ]; then
-      ( trap '' TERM; sleep 2; head -c 4096 /dev/zero > "$FAKE_FILE" ) &
+      # The writer must not hold the command substitution's pipe, or the setup
+      # would wait for it and the ordering this case is about would vanish.
+      ( trap '' TERM; exec >/dev/null 2>&1 </dev/null
+        while [ ! -e "$FAKE_RELEASE" ]; do sleep 0.1; done
+        head -c 4096 /dev/zero > "$FAKE_FILE" ) &
       sleep 30
     fi
     if [ "\${FAKE_MODE}" != success ]; then head -c 4096 /dev/zero > "$FAKE_FILE"; echo "fallocate: cannot open $FAKE_FILE: No space left on device" >&2; exit 3; fi
@@ -54,11 +59,12 @@ const block = runner.slice(from, to);
 
 function setup(mode, { bound = 20, preexisting = false } = {}) {
   fs.writeFileSync(calls, '');
+  fs.rmSync(release, { force: true });
   fs.rmSync(swapfile, { force: true });
   if (preexisting) fs.writeFileSync(swapfile, 'not ours');
   const out = spawnSync('bash', ['-c', block + '\nsetup_swap "$1" "$2" "$3"', 'fixture',
     swapfile, fakeCommand, String(bound)], {
-    encoding: 'utf8', cwd: root, timeout: 20000, env: { ...process.env, FAKE_MODE: mode, FAKE_FILE: swapfile, FAKE_CALLS: calls },
+    encoding: 'utf8', cwd: root, timeout: 20000, env: { ...process.env, FAKE_MODE: mode, FAKE_FILE: swapfile, FAKE_CALLS: calls, FAKE_RELEASE: release },
   });
   assert.ifError(out.error);
   return { stdout: out.stdout || '', stderr: out.stderr || '', status: out.status,
@@ -86,21 +92,28 @@ assert.ok(!/failed \(exit/.test(slow.stderr), 'a timeout must not also read as a
 assert.ok(!slow.calls.some((c) => c.startsWith('rm ')), 'a timed-out setup must not remove the file');
 assert.ok(slow.exists, 'the file must be preserved after a timeout');
 
-// 2b. The case that makes 124 untrustworthy: a descendant that ignores TERM keeps
-//     writing after the supervisor exits 124. The file it is writing into must
-//     still be there afterwards, which is only true if nothing removed it.
+// 2b. The case that makes 124 untrustworthy, proved in the order it happens: the
+//     supervisor returns 124 while a TERM-ignoring descendant is still alive and
+//     has written nothing yet, then the descendant writes into the file the setup
+//     kept. The writer's streams are detached from the captured pipe, so the
+//     setup cannot be waiting for it, and a release marker this test controls
+//     decides when the write happens.
 const late = setup('timeout-termp', { bound: 1 });
 assert.equal(late.status, 0, 'a killed setup must not fail the script');
 assert.match(late.stderr, /killed at its 1s bound \(exit 124\); swap state unknown/,
   `a killed setup must say the state is unknown: ${late.stderr}`);
 assert.ok(!late.calls.some((c) => c.startsWith('rm ')), 'a killed setup must not remove the file');
+assert.ok(fs.existsSync(swapfile), 'the file must exist when the setup returns');
+assert.equal(fs.statSync(swapfile).size, 0,
+  'the setup must return before the surviving writer has written, or this case proves nothing');
+fs.writeFileSync(release, 'go');
 const lateDeadline = Date.now() + 8000;
-while (Date.now() < lateDeadline && (!fs.existsSync(swapfile) || fs.statSync(swapfile).size === 0)) {
-  spawnSync('sleep', ['0.2']);
+while (Date.now() < lateDeadline && fs.statSync(swapfile).size === 0) {
+  spawnSync('sleep', ['0.1']);
 }
-assert.ok(fs.existsSync(swapfile), 'the file a surviving writer still targets must be kept');
 assert.ok(fs.statSync(swapfile).size > 0,
-  'the surviving writer must have written into the file the setup kept, which is why 124 cannot authorise removal');
+  'the surviving writer must write into the file the setup kept, after the setup returned 124');
+fs.rmSync(release, { force: true });
 
 // A forced kill leaves ownership of outstanding writes uncertain.
 const killed = setup('killed');

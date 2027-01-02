@@ -36,7 +36,8 @@ const docs = [
               kind:'file',doc_id:d.id + 1000,name:d.name,size:d.size,mime:'application/octet-stream',
             }),
           })),read_inbox:70});
-          if(url.pathname.startsWith('/api/media') || url.pathname.startsWith('/api/download') || url.pathname==='/api/play') {
+          if(url.pathname==='/api/downloads' && req.method==='GET')return answer({downloads:[]});
+          if(url.pathname==='/api/document' || url.pathname.startsWith('/api/media') || url.pathname.startsWith('/api/download') || url.pathname==='/api/play') {
             window.documentActions.push(req.path);
           }
           return answer({});
@@ -103,7 +104,7 @@ const docs = [
         assert.ok(Math.abs(files.factOffset)<=1,
           `${lang} at ${width}px: document ${doc.id} facts start ${files.factOffset}px off the name's start edge`);
         assert.match(files.facts,doc.id===41?/APK\s*·\s*9\.0 MB/:doc.id===42?/PDF\s*·\s*960 B/:doc.id===43?/12 KB/:/9\.0 MB/);
-        assert.equal(files.passive,true,'showing a document card must not add an open or download action');
+        assert.equal(files.passive,true,'no nested interactive controls in the document button');
         assert.equal(files.timestamp,1);
       }
       const more = '.msg[data-id="43"] .msg-more';
@@ -122,7 +123,7 @@ const docs = [
         // the menu builds. Details are offered on every message, and hiding it
         // on this device is offered beside Select, because it is this device's
         // own list and asks Telegram nothing.
-        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','shot','copy_text','pin','translate','details','hide','select','delete_me']);
+        items=>items.map(item=>item.dataset.messageMenuAction)),['reply','react','forward','save_file','shot','copy_text','pin','translate','details','hide','select','delete_me']);
       await page.keyboard.press('Escape');
       assert.equal(await page.$eval(more,item=>item===document.activeElement),true);
       assert.deepEqual(await page.evaluate(()=>window.documentActions),[]);

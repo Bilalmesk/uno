@@ -1,10 +1,14 @@
-# Conversation review
+# The conversation screen
 
-Baseline [102c264](https://github.com/Bilalmesk/uno/tree/102c264). I treated
-the eleven entries in [Uno's inventory](https://github.com/Bilalmesk/uno/blob/102c264/docs/CLIENT-AUDIT.md) as the reference set.
-It includes Desktop and AyuGram. I checked the Git blob IDs of 46 pinned source
-files and inspected the relevant paths. Runtime comparisons and paths outside
-this review remain unverified.
+How the clients Uno is measured against load history, lay out rows and fetch
+media, set against what Uno does in the same place. The conversation is the part
+of the app people spend their time in, so this is the screen where a wrong choice
+is felt at once.
+
+Two sources are folded together here: a source review of the pinned clients with
+per-file line numbers, and measurements taken on this box. Where they disagree
+the measurement wins and says so; where nothing was measured, the document says
+that instead of implying a result.
 
 ## Reference implementations
 
@@ -133,9 +137,11 @@ Line references below are for the baseline in `web/static/app.js` unless noted.
 ## Measurements
 
 Windows x64, i3-6100U, headless Chrome, GPU disabled, 1,200 × 800. The paired
-run used the same `test/ui/conversation-bench.cjs` on the baseline and the
-updated web code before the final rebase (the conversation changes
-through 101d900, before incorporating the upstream permissions merge). It creates 100,008
+run used the same `test/ui/conversation-bench.cjs` on the baseline `102c264` and
+on the updated web code through `101d900`, taken **before the final rebase and
+before the upstream permissions merge**. The numbers below are those two trees,
+not `4925d82b`: the harness is unchanged there, but the numbers were not re-taken
+on it. It creates 100,008
 synthetic mixed records in JavaScript. A mock fetch serves 50 at a time, with 350 ms live latency and
 45 ms page latency. Each chat open starts after an animation frame and ends
 one frame after detecting message markup. Five opens reuse the same page.
@@ -275,3 +281,140 @@ following cases. This was not a full run of every UI script.
 4. Compare the reference apps side by side on supported desktop hardware.
    Exact parity for grouping, dividers, navigation, statuses, reactions,
    menus and complex bidirectional text remains **unverified**.
+
+**What the reference clients do about the distance, in one line.** Desktop and
+AyuGram start the preload while three screens of scroll remain
+(`constexpr auto kPreloadHeightsCount = 3` in `history_widget.cpp:243`, used by
+`preloadHistoryByScroll` at `:5713-5729`; AyuGram the same at `:252` and
+`:5884-5899`). Uno's own lead is described under implementation decisions below.
+
+## Paging and the slow link, measured
+
+Two cases the brief names and nobody had measured: a very large history, and a
+network that is slow rather than absent.
+
+**Read this before the table: two different trees are behind this document, and
+the paging path was rewritten between them.**
+
+| Part of this document | Read at | What that means |
+| --- | --- | --- |
+| The client revisions, the gap list and the implementation decisions | `4925d82b` | The paging path as it is today: page cursors independent of live arrivals, a lead of up to one viewport gated on a trusted gesture, a session position per chat. |
+| The paired benchmark below (`conversation-bench.cjs`, 100,008 records) | baseline `102c264`, updated code through `101d900` | **Measured before the final rebase.** The harness is unchanged at `4925d82b`; these numbers were not re-taken there, so they describe the pre-rebase conversation code. |
+| The paging table in this section | `6114c96` | **The old paging path**, before the rewrite. Its edge trigger is `HISTORY_EDGE = 160` with no lead, so its "page at the edge" column measures a path that no longer exists as written; the 160px trigger itself survives only as today's untrusted-gesture fallback (see below). The rows are kept rather than deleted because they are the reason the lead was written; they are not a description of today. |
+| The slow-link row re-taken on the new path | `4925d82b` with the delay route from #948 | See the row marked "new path" below. The fixture that route adds is not merged yet, so this one cannot be reproduced from `main` alone. |
+
+**Re-taken on `4925d82b`:** the slow-link walk. With the live page held for
+800ms and the reader walking up at reading pace through the browser's own wheel
+input, the pane kept a row on every one of 721 frames, fetched 50 messages, and
+parked at the top of the history for **0ms** - against **1219ms at the edge**
+on the old path. The 800ms figure is #948's harness; the 1.2s rows below were
+taken with a 1.2s hold on the old path and have not been re-taken.
+
+Method: `python3 test/ui/stub.py <port> app-long` with `LONG_CHAT` set, headless
+Chromium at 1280x800, the page opened at `#peer=user:1`. The slow link is the
+live `/api/messages` request held for 1200ms (the `cached=1` read is not held,
+because in the real core that read is local SQLite). Timing is from navigation
+start to the first message row in the document, taken with a `MutationObserver`
+installed before the page's own scripts run.
+
+**Old paging path (`6114c96`), kept for the record.** The "page at the edge"
+column is the 160px trigger **with no lead**, which is what that path did. The
+160px itself did not go away: `main` keeps it as the fallback when the scroll did
+not come from a trusted gesture (`HISTORY_EDGE = 160`, `app.js:15169`), and uses
+the one-viewport lead only when `event.isTrusted` set `historyGestureLoad`
+(`app.js:27540`). The first-row and frame columns describe the open and the
+paint, which the rewrite did not change.
+
+| Case (old path) | First row | Page at the edge | Frames while scrolling | DOM rows | Heap |
+| --- | --- | --- | --- | --- | --- |
+| 10,000 messages, fast link | 415ms | 26/16/18/18/18/17ms | p50 17ms, p95 17ms, max 18ms | 50 at open, 250 while paging | 3MB |
+| 100,000 messages, fast link | 421ms | 35/31/25/25/23/27ms | p50 17ms, p95 19ms, max 22ms | 50 at open, 250 while paging | 3MB |
+| 20,000 messages, 1.2s round trip, nothing cached | 1642ms, and the pane is empty until then | 1219/1221/1228ms | not measured | 50 at open | 3MB |
+| 20,000 messages, 1.2s round trip, cached rows present | 474ms | not measured | not measured | 50 at open, 50 after the live page landed | 3MB |
+
+What the numbers say:
+
+* **History size is not a paint cost, and this is the whole of what was measured.**
+  Ten times the messages changed nothing in the painted document, because the
+  document holds a 250-row window. That is a claim about painting, not about
+  memory: `state.messages` keeps every page the reader has walked through, and
+  `ctxBefore` replays preceding rows on a repaint, so a 100,000-message chat read
+  end to end holds far more than the 50 rows of one page. The table's heap column
+  reads 3MB in every case because it was taken on an open and a short scroll, not
+  after a walk; **the retained list is not bounded and this note does not show a
+  bound for it.**
+* **The network is the cost.** With a 1.2s round trip the reader waits 1.2s at
+  the edge for each page, and at 50 a page a 100,000-message chat is **2,000
+  pages**, not the 400 an earlier draft of this note said. That is the whole of
+  the paging problem, and it is why the next page is asked for ahead of the edge
+  rather than at it. What `main` does today is one viewport, capped at 1,200 px
+  (`lead = Math.max(HISTORY_EDGE, Math.min(1200, box.clientHeight))`,
+  `app.js:27572`), and only when the scroll came from a trusted gesture. Three
+  screens is the distance Telegram Desktop and AyuGram use and what an earlier
+  draft of this note proposed; it is not what shipped.
+* **A cached open is already right in what it shows, not in how fast it starts.**
+  474ms is navigation start to the first row, so it is not a click-to-correct-row
+  figure and does not show the under-100ms a cached click is often quoted at.
+  What it does show: rows appear before the live page lands, the position is kept
+  within 32px, and layout shift is 0.0009 when the live page replaces the cached
+  one. The blank pane
+  in the 1.2s case is a chat this device has never opened, where there is nothing
+  to paint and the reference clients show the same thing.
+
+**Not measured, and not claimed:** a real Telegram connection (the fixture serves
+synthetic pages through the same routes), `FLOOD_WAIT` under real throttling,
+Arabic and mixed right-to-left text at scroll speed, and anything about the
+Windows shell's own frame timing.
+
+### Rebuilding the paging numbers
+
+    python3 test/ui/stub.py 8980 app-long            # LONG_CHAT defaults to 10000
+    LONG_CHAT=100000 python3 test/ui/stub.py 8981 app-long
+
+Two of the commands above need work that is **pending, not landed**, and this
+PR does not carry it:
+
+* `node test/ui/chat-prefetch.js` was in #944, which is closed as superseded:
+  `main` already asks for the next page ahead of the edge on a trusted gesture, so
+  the harness was not kept. The distance it asserted is not a test in `main`.
+* `POST /test/messages-delay`, which holds the live `/api/messages` answer and
+  never the cached read, is in #948 (open, not merged; it replaces #945, which is
+  closed). The slow-link rows in section 4 were taken with it and cannot be
+  reproduced from this branch alone.
+
+With those two, the measurements are the three the existing fixtures separate:
+what is cached and visible (`css-recalc-cost`), what the network costs (the held
+live page), and what a frame costs (`LONG_CHAT` at 250 rows). Neither adds a
+fixture of its own; both extend `app-long` / `LONG_CHAT`, which already exists.
+
+## What this leaves
+
+1. **Paging at the edge works in `main`, at a shorter distance than the reference
+   clients use.** `4925d82b` asks for the next page when the reader is within one
+   viewport of the edge, capped at 1,200 px, and only when the scroll came from a
+   trusted gesture (`app.js:27572`). Telegram Desktop and AyuGram use three
+   screens; that distance is not implemented here.
+2. **The slow-link behaviour is held only by an open change.** #948 adds the delay
+   knob on `/api/messages` and `test/ui/chat-slow-page.js`, driven by the browser's
+   own wheel, plus a case where a reader who stops for 1.2s must fetch nothing.
+   #945, #944 and #946 are closed: #945 is replaced by #948, and #944/#946 asserted
+   behaviour `main` already had. Until #948 lands, nothing in `main` fails if a
+   slow link parks the reader.
+3. **Newer pages when walking down are fetched ahead of the boundary in `main`,
+   and nothing measures it.** The downward load runs on the same split as the
+   upward one (`app.js:27597`): a trusted downward scroll gets the one-viewport
+   lead, any other scroll gets the 160px `HISTORY_EDGE` fallback. So the
+   implementation is there and the trusted-gesture coverage is not: no harness
+   drives a trusted downward gesture across a held newer page, and the downward
+   distance has never been measured.
+4. **Download priority** is viewport order by accident rather than a stated queue
+   (section 3). #894 gives an opened photo the next slot; a general priority is
+   unstarted.
+5. **Newer pages across an offline gap are not shown to converge.** Fetching newer
+   pages after a reconnect, and whether the page cursor and the window that
+   follows it settle on the same rows, was exercised with simulated responses
+   only. That stays open.
+6. **Trim convergence is unproven.** `internal/mediacache/trim.go` removes the
+   oldest eligible generated files first, with a five-minute grace period and a
+   reader lock, and the per-profile 1 GiB budget is soft. Nothing here shows that a
+   profile already above budget comes back under it while downloads continue.

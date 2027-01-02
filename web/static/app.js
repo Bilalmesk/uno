@@ -286,11 +286,18 @@ const AR = {
   'Could not load a sign-in code. Try again.': 'تعذّر تحميل رمز تسجيل الدخول. حاول مرة أخرى.',
   'Enter the code': 'أدخل الرمز', 'Telegram sent you a login code.': 'أرسل لك تيليجرام رمز الدخول.',
   'Code': 'الرمز', 'Sign in': 'تسجيل الدخول', 'Send the code again': 'أعد إرسال الرمز',
+  'Request another code in {time}': 'يمكنك طلب رمز آخر بعد {time}',
+  'Secret word': 'الكلمة السرية',
+  'Secret phrase': 'العبارة السرية',
+  'Enter the secret word from the SMS.': 'أدخل الكلمة السرية من الرسالة النصية.',
+  'Enter the secret phrase from the SMS.': 'أدخل العبارة السرية من الرسالة النصية.',
+  'It starts with “{prefix}”.': 'تبدأ بـ «{prefix}».',
+  'Check the beginning of the word or phrase.': 'تحقّق من بداية الكلمة أو العبارة.',
   'Call me with the code instead': 'اتصل بي لإعطائي الرمز',
   'Create your account': 'أنشئ حسابك', 'First name': 'الاسم الأول', 'Last name': 'اسم العائلة',
   'Last name (optional)': 'اسم العائلة (اختياري)', 'Create account': 'إنشاء حساب',
   'Two-step password': 'كلمة المرور بخطوتين', 'Telegram two-step password': 'كلمة مرور تيليجرام بخطوتين',
-  'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
+  'Your password': 'كلمة المرور', 'Show': 'إظهار', 'Show password': 'إظهار كلمة المرور', 'Connecting to Telegram…': 'جارٍ الاتصال بتيليجرام…',
   'Archived chats': 'المحادثات المؤرشفة',
   'Voice call': 'مكالمة صوتية', 'Video call': 'مكالمة فيديو', 'Start call': 'بدء المكالمة',
   'End call': 'إنهاء المكالمة',
@@ -300,8 +307,8 @@ const AR = {
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
   'Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. ويمكن لتيليجرام أن ترى بمن تتصل ومتى.',
-  'The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.': 'لم تبدأ المكالمة: لم يمنح تيليجرام هذه المكالمة خادم ترحيل. لا يتصل Uno مباشرة لأن ذلك سيكشف عنوان IP الخاص بك.',
-  'turn endpoints': 'نقاط TURN', 'reflectors': 'نقاط الترحيل',
+  'Could not connect through a relay. Uno avoids direct calls to protect your IP address.': 'تعذّر الاتصال عبر خادم ترحيل. يتجنب Uno الاتصال المباشر لحماية عنوان IP الخاص بك.',
+  'TURN offered': 'عروض TURN', 'Configurable': 'صالحة للإعداد', 'Reflectors': 'خوادم الانعكاس',
   'Chats': 'المحادثات', 'Main navigation': 'التنقل الرئيسي', 'Settings': 'الإعدادات', 'Close settings': 'إغلاق الإعدادات', 'Account': 'الحساب',
   // The keyboard shortcuts page in Settings. Keys keep their Latin names, because
   // that is what is printed on the keyboard; only the sentences are translated.
@@ -909,6 +916,8 @@ const AR = {
   'Audio ready. Press Play in the player.': 'الصوت جاهز. اضغط تشغيل في المشغّل.',
   'Play video': 'تشغيل الفيديو', 'Play video message': 'تشغيل رسالة الفيديو',
   'Mute': 'كتم الصوت', 'Unmute': 'إلغاء كتم الصوت',
+  'The call ended because the microphone could not be disconnected.': 'انتهت المكالمة لتعذّر فصل الميكروفون.',
+  'The microphone is still muted. Try unmuting again.': 'لا يزال الميكروفون مكتومًا. حاول إلغاء الكتم مجددًا.',
   'Seek in the video': 'التقدّم داخل الفيديو',
   '{elapsed} of {duration}': '{elapsed} من {duration}',
   'Video duration unknown': 'مدة الفيديو غير معروفة',
@@ -1000,6 +1009,38 @@ Object.assign(AR, {
   'Group call': 'مكالمة جماعية',
   'Call participants': 'المشاركون في المكالمة',
   'Scheduled call': 'مكالمة مجدولة',
+  'Could not return to phone sign-in. Try again.': 'تعذرت العودة إلى تسجيل الدخول بالهاتف. حاول مرة أخرى.',
+  'that password is not correct': 'كلمة المرور غير صحيحة',
+  'the password request expired, start sign-in again': 'انتهت صلاحية طلب كلمة المرور. ابدأ تسجيل الدخول مجددًا.',
+  'the two-step password changed, enter the current password': 'تغيرت كلمة مرور التحقق بخطوتين. أدخل كلمة المرور الحالية.',
+  'Group permissions': 'أذونات المجموعة',
+  'Allow members to': 'السماح للأعضاء بما يلي',
+  'Send text': 'إرسال النصوص',
+  'Send photos': 'إرسال الصور',
+  'Send videos': 'إرسال الفيديوهات',
+  'Send files': 'إرسال الملفات',
+  'Send music': 'إرسال الموسيقى',
+  'Send voice messages': 'إرسال الرسائل الصوتية',
+  'Send video messages': 'إرسال رسائل الفيديو',
+  'Send stickers': 'إرسال الملصقات',
+  'Send GIFs': 'إرسال الصور المتحركة',
+  'Send games': 'إرسال الألعاب',
+  'Send polls': 'إرسال استطلاعات الرأي',
+  'Use inline bots': 'استخدام البوتات المضمنة',
+  'Embed links': 'تضمين معاينات الروابط',
+  'Edit own tag': 'تعديل الوسم الشخصي',
+  'Change group info': 'تغيير معلومات المجموعة',
+  'Review permissions': 'مراجعة الأذونات',
+  'Apply permissions': 'تطبيق الأذونات',
+  'Back to editing': 'العودة إلى التعديل',
+  'Allow for members': 'السماح للأعضاء',
+  'Restrict for members': 'منع الأعضاء',
+  'Group permissions updated.': 'تم تحديث أذونات المجموعة.',
+  'Could not confirm permissions. Reopen the profile to check.': 'تعذر تأكيد الأذونات. أعد فتح الملف الشخصي للتحقق.',
+  'Notify me when the call starts': 'أبلغني عند بدء المكالمة',
+  'Call reminder enabled.': 'تم تفعيل تذكير المكالمة.',
+  'Call reminder disabled.': 'تم إيقاف تذكير المكالمة.',
+  'Could not confirm the reminder. Reopen the profile to check.': 'تعذر تأكيد التذكير. أعد فتح الملف الشخصي للتحقق.',
   'In progress': 'جارية الآن',
   'Loading profile details…': 'جارٍ تحميل تفاصيل الملف…',
   'Showing saved details. Live profile information is unavailable.': 'نعرض التفاصيل المحفوظة. معلومات الملف المباشرة غير متاحة.',
@@ -1139,6 +1180,14 @@ Object.assign(AR, {
   'Manage bans': 'إدارة الحظر',
   'Banned members': 'الأعضاء المحظورون',
   'Recent members': 'الأعضاء الجدد',
+  'Limit member permissions': 'تقييد صلاحيات الأعضاء',
+  'Restrict member': 'تقييد العضو',
+  'The member stays in the group. Only selected actions will be restricted.': 'يبقى العضو في المجموعة. تُقيّد الإجراءات المحددة فقط.',
+  'Temporarily prevent this member from': 'منع هذا العضو مؤقتًا من',
+  'Restriction duration': 'مدة التقييد',
+  'Apply restrictions': 'تطبيق القيود',
+  'Choose an action and a temporary duration.': 'اختر إجراءً ومدة مؤقتة.',
+  'Telegram accepted restrictions until {when}.': 'وافق تيليجرام على القيود حتى {when}.',
   'Ban duration': 'مدة الحظر',
   '30 days': '٣٠ يومًا',
   'Until unbanned': 'حتى رفع الحظر',
@@ -1976,7 +2025,7 @@ function drainMediaQueue() {
   }
 }
 
-function mediaSrc(path, retry = false, startAllowed = null, scope = '', animation = null) {
+function mediaSrc(path, retry = false, startAllowed = null, scope = '', { animation = null, priority = false } = {}) {
   const key = animation ? `animation:${animation.generation}:${scope}:${animation.account}\n${path}` : scope ? `${scope}\n${path}` : path;
   const old = mediaCache.get(key);
   if (old && (old.animationOwners ? animationSessionCurrent(old) : (!old.startAllowed || old.startAllowed())) &&
@@ -1994,7 +2043,8 @@ function mediaSrc(path, retry = false, startAllowed = null, scope = '', animatio
     trackAnimationOwner(entry, animation);
   }
   entry.promise = new Promise((resolve) => {
-    if (retry) mediaQueue.unshift({ path, key, entry, resolve });
+    // The open viewer gets the next slot without bypassing the failure cooldown.
+    if (retry || priority) mediaQueue.unshift({ path, key, entry, resolve });
     else mediaQueue.push({ path, key, entry, resolve });
   });
   mediaCache.set(key, entry);
@@ -2041,7 +2091,7 @@ async function showInlineImage(card, retry = false, owner = null) {
   if (button) button.hidden = true;
   const media = video || image;
   const animation = video ? { video, current: animationCurrent, account, generation } : null;
-  const src = await mediaSrc(media.dataset.media, retry, current, scope, animation);
+  const src = await mediaSrc(media.dataset.media, retry, current, scope, { animation });
   if (!current() || !ownerStill()) return;
   if (inlinePreviewMenuHolds(card)) {
     // A menu is open on this row. Landing the picture now would replace the row
@@ -2516,6 +2566,11 @@ const STEP_OF = {
 function codeChannelText(status) {
   const phone = status.phone || state.lastPhone || 'your phone';
   switch (status.code_channel) {
+    case 'word':
+    case 'phrase': {
+      const hint = status.code_channel === 'word' ? t('Enter the secret word from the SMS.') : t('Enter the secret phrase from the SMS.');
+      return status.code_beginning ? hint + ' ' + t('It starts with “{prefix}”.').replace('{prefix}', () => status.code_beginning) : hint;
+    }
     case 'app':
       return 'Telegram sent the code to your Telegram app on your other devices.';
     case 'sms':
@@ -2659,7 +2714,95 @@ async function refreshQRLogin() {
   }
 }
 
+let passwordAttempt = null;
+
+function maskLoginPassword() {
+  $('#two-step-password').type = 'password';
+  $('#pw-toggle').setAttribute('aria-pressed', 'false');
+}
+
+let codeAttempt = null, codeTimer;
+function updateCodeDelivery() {
+  clearTimeout(codeTimer);
+  if (state.status?.state !== 'need_code') return;
+  const remaining = Math.max(0, Math.ceil(((state.status.resend_at || 0) - Date.now()) / 1000));
+  const wait = $('#code-wait');
+  wait.hidden = !remaining;
+  $('#resend-code').disabled = $('#call-code').disabled = !!codeAttempt || !!state.waitTimer || remaining > 0;
+  if (remaining) {
+    const clock = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
+    wait.textContent = t('Request another code in {time}').replace('{time}', clock);
+    codeTimer = setTimeout(updateCodeDelivery, 1000);
+  }
+}
+
+async function requestLoginCode(action) {
+  const form = $('#form-code');
+  if (codeAttempt || state.waitTimer || state.status?.state !== 'need_code' || form.hidden) return;
+  const signingIn = action === 'code';
+  const code = form.code.value.trim();
+  if (signingIn && (!code || codeComposing)) return;
+  if (signingIn && state.status.code_beginning && !code.toLowerCase().startsWith(state.status.code_beginning.toLowerCase())) {
+    form.code.setCustomValidity(t('Check the beginning of the word or phrase.'));
+    form.code.reportValidity();
+    return;
+  }
+  if (!signingIn && (state.status.resend_at > Date.now() || (action === 'call' && !state.status.can_call))) return;
+  const attempt = codeAttempt = {};
+  $('#login-error').hidden = true;
+  form.code.disabled = true;
+  loginBusy(form, true);
+  updateCodeDelivery();
+  try {
+    const status = await api('/api/auth/' + action, {
+      method: 'POST', body: JSON.stringify(signingIn ? {code} : {}),
+    });
+    if (codeAttempt !== attempt) return;
+    form.code.value = '';
+    state.status = status;
+    renderLogin(status);
+    if (status.state === 'ready') enterApp();
+  } catch (err) {
+    if (codeAttempt === attempt) loginFail(err);
+  } finally {
+    if (codeAttempt === attempt) {
+      codeAttempt = null;
+      form.code.disabled = false;
+      loginBusy(form, !!state.waitTimer);
+      updateCodeDelivery();
+      form.code.focus();
+    }
+  }
+}
+
+let codeComposing = false;
 function renderLogin(status) {
+  clearTimeout(codeTimer);
+  if (status.state !== 'need_code') {
+    codeAttempt = null;
+    codeComposing = false;
+    $('#code-channel').textContent = '';
+    $('#form-code input').setCustomValidity('');
+    $('#form-code input').value = '';
+    $('#form-code input').disabled = false;
+    loginBusy($('#form-code'), false);
+  }
+  if (status.state !== 'need_password') {
+    const returning = passwordAttempt?.back && status.state === 'need_phone';
+    passwordAttempt = null;
+    $('#password-back').disabled = false;
+    $('#password-hint').textContent = '';
+    if (returning) {
+      $('#form-code input').value = '';
+      $('#form-phone input').value = '';
+      queueMicrotask(() => $('#form-phone input').focus());
+    }
+    const field = $('#two-step-password');
+    field.value = '';
+    field.disabled = $('#pw-toggle').disabled = false;
+    maskLoginPassword();
+    loginBusy($('#form-password'), !!state.waitTimer);
+  }
   if (status.state !== 'need_phone' || status.logout_cleanup_pending) stopQRLogin();
   $('#qr-start').hidden = !!status.logout_cleanup_pending;
   // A sign-in that reuses the same numeric account id is still a new session, so
@@ -2705,8 +2848,16 @@ function renderLogin(status) {
   $('#login-error').textContent = repair ? t('The saved proxy is unreadable. Enter a replacement or explicitly turn it off.') : status.error || '';
 
   if (pane === 'form-code') {
+    const field = $('#form-code input');
+    const text = status.code_channel === 'word' || status.code_channel === 'phrase';
+    field.inputMode = text ? 'text' : 'numeric';
+    field.dir = text ? 'auto' : 'ltr';
+    field.placeholder = text ? '' : '12345';
+    field.setCustomValidity('');
+    $('#code-label').textContent = text ? t(status.code_channel === 'word' ? 'Secret word' : 'Secret phrase') : t('Code');
     $('#code-channel').textContent = codeChannelText(status);
     $('#call-code').hidden = !status.can_call;
+    updateCodeDelivery();
   }
   if (pane === 'form-password') {
     const hint = status.password_hint || '';
@@ -2760,6 +2911,7 @@ function startWait(seconds) {
     if (left <= 0) {
       clearInterval(state.waitTimer);
       state.waitTimer = null;
+      updateCodeDelivery();
       field.textContent = t('You can try again now.');
       $$('#login button.primary').forEach((b) => { b.disabled = false; });
       return;
@@ -2845,21 +2997,13 @@ function bindLogin() {
     finally { loginBusy(f, false); }
   });
 
+  const codeField = $('#form-code input');
+  codeField.addEventListener('compositionstart', () => { codeComposing = true; });
+  codeField.addEventListener('compositionend', () => { codeComposing = false; });
+  codeField.addEventListener('input', () => codeField.setCustomValidity(''));
   $('#form-code').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const f = e.target;
-    $('#login-error').hidden = true;
-    loginBusy(f, true);
-    try {
-      const status = await api('/api/auth/code', {
-        method: 'POST',
-        body: JSON.stringify({ code: f.code.value.trim() }),
-      });
-      state.status = status;
-      renderLogin(status);
-      if (status.state === 'ready') enterApp();
-    } catch (err) { loginFail(err); }
-    finally { loginBusy(f, false); }
+    await requestLoginCode('code');
   });
 
   $('#alert-modal-ok').addEventListener('click', () => $('#alert-modal').close());
@@ -2869,29 +3013,14 @@ function bindLogin() {
     const input = $('#two-step-password');
     const shown = input.type === 'text';
     input.type = shown ? 'password' : 'text';
-    $('#pw-toggle').textContent = shown ? t('Show') : t('Hide');
+    $('#pw-toggle').setAttribute('aria-pressed', String(!shown));
     input.focus();
   });
 
   $('#list-retry').addEventListener('click', () => { loadChats(1); });
 
-  $('#resend-code').addEventListener('click', async () => {
-    $('#login-error').hidden = true;
-    try {
-      const status = await api('/api/auth/resend', { method: 'POST', body: '{}' });
-      state.status = status;
-      renderLogin(status);
-    } catch (err) { loginFail(err); }
-  });
-
-  $('#call-code').addEventListener('click', async () => {
-    $('#login-error').hidden = true;
-    try {
-      const status = await api('/api/auth/call', { method: 'POST', body: '{}' });
-      state.status = status;
-      renderLogin(status);
-    } catch (err) { loginFail(err); }
-  });
+  $('#resend-code').addEventListener('click', () => requestLoginCode('resend'));
+  $('#call-code').addEventListener('click', () => requestLoginCode('call'));
 
   $('#form-signup').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2913,9 +3042,39 @@ function bindLogin() {
     finally { loginBusy(f, false); }
   });
 
+  $('#password-back').addEventListener('click', async () => {
+    if (passwordAttempt || state.status.state !== 'need_password') return;
+    const attempt = passwordAttempt = {back:true};
+    const f = $('#form-password');
+    maskLoginPassword();
+    f.password.value = '';
+    f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = true;
+    loginBusy(f, true);
+    try {
+      const status = await api('/api/auth/password/back', {method:'POST', body:'{}'});
+      if (attempt !== passwordAttempt) return;
+      if (status?.state !== 'need_phone') throw new Error();
+      state.status = status;
+      renderLogin(status);
+    } catch {
+      if (attempt !== passwordAttempt) return;
+      passwordAttempt = null;
+      f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = false;
+      loginBusy(f, !!state.waitTimer);
+      if (!state.waitTimer) {
+        $('#login-error').hidden = false;
+        $('#login-error').textContent = t('Could not return to phone sign-in. Try again.');
+      }
+      f.password.focus();
+    }
+  });
   $('#form-password').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
+    if (passwordAttempt || state.waitTimer || state.status.state !== 'need_password' || !f.password.value) return;
+    const attempt = passwordAttempt = {};
+    maskLoginPassword();
+    f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = true;
     $('#login-error').hidden = true;
     loginBusy(f, true);
     try {
@@ -2923,11 +3082,21 @@ function bindLogin() {
         method: 'POST',
         body: JSON.stringify({ password: f.password.value }),
       });
+      if (attempt !== passwordAttempt) return;
       state.status = status;
       renderLogin(status);
       if (status.state === 'ready') enterApp();
-    } catch (err) { loginFail(err); }
-    finally { loginBusy(f, false); }
+    } catch (err) {
+      if (attempt !== passwordAttempt) return;
+      loginFail(err.retryAfter ? err : new Error(t(err.message)));
+    } finally {
+      if (attempt === passwordAttempt) {
+        passwordAttempt = null;
+        f.password.disabled = $('#password-back').disabled = $('#pw-toggle').disabled = false;
+        loginBusy(f, !!state.waitTimer);
+        f.password.select();
+      }
+    }
   });
 }
 
@@ -4191,6 +4360,185 @@ function toggleSelected(id, extend = false) {
   if (state.selection.has(id)) state.selection.delete(id);
   else state.selection.add(id);
   renderSelection();
+}
+
+// A press inside a selected message is two gestures that start the same way: a
+// click keeps the whole message selected, and a drag across its text narrows the
+// selection to what the drag covers. The bubble is inert in selection mode, so a
+// drag would select nothing at all; the press is therefore handed to the text
+// before the browser decides what the drag is, and selection mode is left only if
+// the drag actually produced a selection inside that bubble.
+//
+// The press is owned while it lasts: one primary pointer, in one account and one
+// chat, on one row. Anything inside the bubble that would act on a click is
+// shielded for the length of the press, so a drag that starts on a link or a
+// picture cannot open it. The press ends on a release anywhere in the window -
+// not only over the list - and on cancellation, blur and retirement, so a
+// bubble can never be left interactive in selection mode.
+function bindSelectionNarrowing() {
+  const history = $('#messages');
+  if (!history) return;
+  const actionInside = 'a[href], button, [role="button"], img, video, audio, [data-media], [data-video-save]';
+  let pressed = null;
+
+  const bubbleUnder = (row, x, y) => $$('.bubble', row).find(bubble => {
+    const box = bubble.getBoundingClientRect();
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  }) || null;
+
+  // A press that ends without committing leaves nothing of its own behind: the
+  // partial highlight the drag painted is not a selection the person finished,
+  // and keeping it would leave a range that the whole-message selection knows
+  // nothing about. Only a range this press painted is cleared - one that lies in
+  // the bubble it started on and differs from the text that was there before -
+  // so an ordinary selection made since is left alone.
+  // The range a press creates is identified by the exact boundaries this press
+  // watched the browser make, not by where the range happens to be now: a newer
+  // selection inside the same bubble is a different range with different
+  // boundaries, and clearing on "same bubble and different text" would erase it.
+  // A range is the one a press owns only when both of its boundaries are the
+  // ones that press painted: the same nodes and the same offsets. Equal text at
+  // another place in the bubble is a different range.
+  // Exact boundaries. A nearby range is a different range: admitting one that is
+  // a character out at each end would let an independently made selection be
+  // cleared or narrowed as if this press had made it.
+  const sameOwnedRange = (range, owned) => Boolean(range && owned) &&
+    range.startContainer === owned.startContainer && range.startOffset === owned.startOffset &&
+    range.endContainer === owned.endContainer && range.endOffset === owned.endOffset;
+
+  const clearOwnedRange = (press) => {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    if (!sameOwnedRange(selection.getRangeAt(0), press.observedRange)) return;
+    selection.removeAllRanges();
+  };
+
+  const restore = (clearRange = false) => {
+    if (!pressed) return;
+    const { bubble, shielded, bubbleEvents } = pressed;
+    if (clearRange) clearOwnedRange(pressed);
+    pressed = null;
+    shielded.forEach(({ el, value, inert }) => { el.style.pointerEvents = value; el.inert = inert; });
+    bubble.style.pointerEvents = bubbleEvents;
+    // The bubble's inertness is the mode's, not the value it had at press: the
+    // selection can end while the press is held - Escape, a cancel - and putting
+    // back `true` would leave an ordinary conversation bubble inert.
+    bubble.inert = state.selectMode;
+  };
+
+  // A press only means anything while the surface it started on is still the one
+  // on screen: another account, another chat or a new load retires it, and a
+  // stale press must not narrow a selection in a chat the person has left.
+  const sameSurface = () => Boolean(pressed) && !accountView.changing &&
+    pressed.account === signedInAccount() && pressed.scope === chatMenuScope() &&
+    pressed.load === state.chatLoad && pressed.peer === state.active;
+
+  history.addEventListener('pointerdown', event => {
+    if (!state.selectMode || !event.isTrusted || !event.isPrimary || event.button !== 0 || pressed) return;
+    const row = event.target.closest?.('.msg');
+    if (!row || !state.selection.has(Number(row.dataset.id))) return;
+    const bubble = bubbleUnder(row, event.clientX, event.clientY);
+    if (!bubble) return;
+    // Pointer events alone shield nothing from the keyboard: a tab or a key
+    // during the press would still reach a link or a button inside the bubble.
+    // Inert covers both, and each element's own state is remembered so a restore
+    // puts back what was there rather than what the shield assumed.
+    const shielded = $$(actionInside, bubble).map(el => ({ el, value: el.style.pointerEvents, inert: el.inert }));
+    shielded.forEach(({ el }) => { el.style.pointerEvents = 'none'; el.inert = true; });
+    const bubbleEvents = bubble.style.pointerEvents;
+    bubble.inert = false;
+    bubble.style.pointerEvents = 'auto';
+    pressed = {
+      bubble, shielded, bubbleEvents, pointerId: event.pointerId,
+      row, rowId: Number(row.dataset.id), selection: state.selection,
+      startX: event.clientX, startY: event.clientY, rangeThen: window.getSelection()?.toString() || '',
+      anchorCaret: caretAt(bubble, event.clientX, event.clientY), pointerCaret: null, observedRange: null,
+      account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, peer: state.active,
+    };
+  }, true);
+
+  // A narrowing is committed only by a release that ends a drag this press
+  // started. A cancel restores and commits nothing: the person did not finish
+  // the gesture, and ending their selection on the way out would be the app
+  // acting on a gesture nobody completed.
+  const finish = (event, commit) => {
+    if (!pressed || (event && event.pointerId !== undefined && event.pointerId !== pressed.pointerId)) return;
+    // Only the person can end their own gesture. A synthesised pointerup that
+    // happens to carry the right pointer id is not a release.
+    if (commit && event && event.isTrusted === false) return;
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    // The press owns the row and bubble it was made on, not whatever now carries
+    // the same number: a re-render can reuse the id for a different node.
+    const moved = Math.abs((event?.clientX ?? pressed.startX) - pressed.startX) +
+      Math.abs((event?.clientY ?? pressed.startY) - pressed.startY) >= 4;
+    const narrowed = commit && sameSurface() && state.selection === pressed.selection &&
+      state.selection.has(pressed.rowId) && pressed.row.isConnected && pressed.bubble.isConnected &&
+      state.selection !== selectionBusy &&
+      Boolean(moved && selection && !selection.isCollapsed && selection.toString().trim() &&
+        selection.toString() !== pressed.rangeThen && range && !range.collapsed &&
+        pressed.bubble.contains(range.startContainer) &&
+        pressed.bubble.contains(range.endContainer) &&
+        // The range being committed has to be the one this press admitted, not
+        // any range that happens to be selected in the same bubble by now.
+        sameOwnedRange(range, pressed.observedRange));
+    restore(!narrowed);
+    if (narrowed) stopSelect();
+  };
+
+  // The release is heard wherever it happens, because a drag that leaves the
+  // list still ends: a listener on #messages alone would leave the bubble open.
+  // Escape ends the selection while a press is held - the app's own handler does
+  // that, and it already works during a press - and the range goes with it in the
+  // same turn. A deferred clear would race whatever else paints, and a selection
+  // that has ended while its highlight is still painted is a state the person
+  // cannot see. The release afterwards commits nothing: the press no longer
+  // belongs to a selected row.
+  window.addEventListener('keydown', event => {
+    if (!pressed || event.key !== 'Escape' || event.isComposing) return;
+    window.getSelection()?.removeAllRanges();
+  }, true);
+  // The range a press owns is worked out from the gesture's own coordinates, not
+  // from watching the selection. A selection change cannot say who caused it: a
+  // capture-phase read during the move is a move stale, an event that never
+  // arrives leaves an arm waiting, and an arm that is waiting is spent by the
+  // next change from any source. The caret under the pointer at the press and at
+  // each move is the gesture describing itself, and a selection made by anything
+  // else does not match it.
+  const caretAt = (bubble, x, y) => {
+    const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    if (!caret || !bubble.isConnected || !bubble.contains(caret.startContainer)) return null;
+    return { node: caret.startContainer, offset: caret.startOffset };
+  };
+  const ownedRangeOf = (press) => {
+    const from = press.anchorCaret, to = press.pointerCaret;
+    if (!from || !to) return null;
+    const range = document.createRange();
+    try { range.setStart(from.node, from.offset); } catch { return null; }
+    try { range.setEnd(to.node, to.offset); } catch { return null; }
+    const forward = range.collapsed || range.toString().length > 0;
+    // A drag backwards makes the pointer caret the start of the range.
+    if (range.startContainer === to.node && range.startOffset === to.offset &&
+        !(from.node === to.node && from.offset === to.offset)) {
+      const back = document.createRange();
+      try { back.setStart(to.node, to.offset); back.setEnd(from.node, from.offset); } catch { return null; }
+      return boundaryOf(back);
+    }
+    return forward ? boundaryOf(range) : null;
+  };
+  const boundaryOf = (range) => ({
+    startContainer: range.startContainer, startOffset: range.startOffset,
+    endContainer: range.endContainer, endOffset: range.endOffset,
+  });
+  document.addEventListener('pointermove', event => {
+    if (!pressed || event.pointerId !== pressed.pointerId || !event.buttons || !event.isTrusted) return;
+    pressed.pointerCaret = caretAt(pressed.bubble, event.clientX, event.clientY);
+    pressed.observedRange = ownedRangeOf(pressed);
+  }, true);
+  window.addEventListener('pointerup', event => finish(event, true), true);
+  window.addEventListener('pointercancel', event => finish(event, false), true);
+  window.addEventListener('blur', () => restore(true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) restore(true); });
 }
 
 function bindSelectionHistory() {
@@ -7035,6 +7383,10 @@ function currentBanView(view) {
 }
 
 function clearBanChoice() {
+  $('#member-limit-options').replaceChildren();
+  $('#member-limits').hidden = true;
+  $('#ban-hours option[value="0"]').disabled = false;
+  $('#ban-hours option[value="0"]').hidden = false;
   $('#ban-choice').hidden = true;
   $('#ban-person').textContent = '';
   $('#ban-hours').value = '24';
@@ -7112,6 +7464,34 @@ function filterBanRows(view) {
     : query ? t('No matching members.') : t('No eligible members on this page.');
 }
 
+function showMemberLimits(allowed) {
+  const options = $('#member-limit-options');
+  const inputs = new Map();
+  for (const [key, label] of Object.entries(groupDefaultLabels)) {
+    if (allowed[key] !== true) continue;
+    const row = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = key;
+    inputs.set(key, input);
+    row.append(input, document.createTextNode(t(label)));
+    options.append(row);
+  }
+  const links = inputs.get('links');
+  const text = inputs.get('text');
+  if (links && text) {
+    let prior = false;
+    text.addEventListener('change', () => {
+      if (text.checked) prior = links.checked;
+      links.disabled = text.checked;
+      links.checked = text.checked || prior;
+    });
+  }
+  $('#member-limits').hidden = false;
+  const forever = $('#ban-hours option[value="0"]');
+  forever.disabled = forever.hidden = true;
+}
+
 async function loadBanMembers() {
   if (!membersCurrent(membersView) || !$('#member-bans').open || banView?.sending) return;
   banView?.request.abort();
@@ -7134,6 +7514,9 @@ async function loadBanMembers() {
     if (!currentBanView(view)) return;
     if (data?.peer !== peer || data.mode !== mode || !Array.isArray(data.members) || data.members.length > 200) throw new Error();
     const unban = mode === 'banned';
+    const restrict = mode === 'restrict';
+    const allowed = data.defaults?.allowed;
+    if (restrict && !Object.keys(groupDefaultLabels).some(k => allowed?.[k] === true)) throw new Error();
     const rows = data.members.map(row => {
       if (!/^user:[1-9]\d*$/.test(row?.key) || row.key === 'user:' + account ||
           typeof row.name !== 'string' || typeof row.revision !== 'string' || !row.revision) throw new Error();
@@ -7143,7 +7526,7 @@ async function loadBanMembers() {
       name.textContent = [row.name, row.username && '@' + row.username, row.key.slice(5)].filter(Boolean).join(' · ');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = unban ? t('Unban member') : t('Ban member');
+      button.textContent = restrict ? t('Restrict member') : unban ? t('Unban member') : t('Ban member');
       button.setAttribute('aria-label', button.textContent + ' · ' + name.textContent);
       button.addEventListener('click', () => {
         if (!currentBanView(view) || view.choice || view.sending) return;
@@ -7156,8 +7539,15 @@ async function loadBanMembers() {
           : t('This removes the member and prevents rejoining for the selected duration.');
         $('#ban-time').hidden = unban;
         $('#ban-confirm').textContent = unban ? t('Confirm unban') : t('Confirm ban');
+        $('#ban-time span').textContent = restrict ? t('Restriction duration') : t('Ban duration');
+        if (restrict) {
+          showMemberLimits(allowed);
+          $('#ban-effect').textContent = t('The member stays in the group. Only selected actions will be restricted.');
+          $('#ban-confirm').textContent = t('Apply restrictions');
+        }
         $('#ban-choice').hidden = false;
-        $('#ban-cancel').focus();
+        if (restrict) $('#member-limit-options input').focus();
+        else $('#ban-cancel').focus();
       });
       item.append(name);
       // A thirty-day ban and a ban with no end were drawn the same; the end is
@@ -7184,14 +7574,20 @@ async function submitMemberBan(view) {
   if (!currentBanView(view) || !view.choice || view.sending) return;
   const { row } = view.choice;
   const { account, peer } = view.parent.target;
-  const action = view.mode === 'banned' ? 'unban' : 'ban';
+  const restrict = view.mode === 'restrict';
+  const action = restrict ? 'restrict' : view.mode === 'banned' ? 'unban' : 'ban';
   const status = $('#ban-status');
   // Number('') is 0 and the core reads 0 as a ban with no end, so a missing
   // duration used to arrive as the most destructive reading of an empty value.
   // It is refused here, before anything is sent.
   let hours = 0;
-  if (action === 'ban') {
+  const deny = [...$$('#member-limit-options input:checked')].map(input => input.value);
+  if (action === 'ban' || restrict) {
     hours = banDuration($('#ban-hours').value);
+    if (restrict && (!hours || !deny.length)) {
+      status.textContent = t('Choose an action and a temporary duration.');
+      return;
+    }
     if (hours === null) {
       status.textContent = t('Choose a ban duration.');
       return;
@@ -7205,17 +7601,18 @@ async function submitMemberBan(view) {
   $('#ban-close').focus();
   setWaiting(status, t('Applying decision…'));
   try {
-    const data = await withTimeout(api('/api/member-bans', {
+    const data = await withTimeout(api(restrict ? '/api/member-restrictions' : '/api/member-bans', {
       method: 'POST', deadlineMs: 20000, signal: view.request.signal,
-      body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, action, hours }),
+      body: JSON.stringify({ account_id: account, peer, user: row.key, revision: row.revision, hours, ...(restrict ? {deny} : {action}) }),
     }), 20500);
     if (!currentBanView(view)) return;
     if (data?.peer !== peer || data.user !== row.key || data.action !== action ||
-        !Number.isInteger(data.until) || data.until < 0) throw new Error();
+        !Number.isInteger(data.until) || data.until < 0 || (restrict && !data.until)) throw new Error();
     // Telegram answers an edit with an update, not with the resulting
     // participant, so the line says what was accepted and carries the end that
     // was accepted with it.
-    status.textContent = action === 'unban' ? t('Telegram accepted the unban.')
+    status.textContent = restrict ? t('Telegram accepted restrictions until {when}.').replace('{when}', () => banExpiry(data.until))
+      : action === 'unban' ? t('Telegram accepted the unban.')
       : data.until > 0
         ? t('Telegram accepted the ban. Requested end: {when}.').replace('{when}', () => banExpiry(data.until))
         : t('Telegram accepted a permanent ban.');
@@ -8106,12 +8503,12 @@ function callPhase(payload) {
   }
   endOutgoingCall(view, false);
   if (payload.phase === 'relay') {
-    // The counts are the point: the first real call then says whether Telegram
-    // offers turn entries at all, which is what decides if relay-only needs the
-    // reflector protocol.
-    const offered = payload.turn === undefined ? ''
-      : ` (${t('turn endpoints')}: ${payload.turn}, ${t('reflectors')}: ${payload.reflectors})`;
-    toast(t('The call did not start: Telegram did not give this call a relay. Uno does not call directly, because that would show your IP address.') + offered, true);
+    const counts = [];
+    if (payload.turn !== undefined) counts.push(`${t('TURN offered')}: ${payload.turn}`);
+    if (payload.usable !== undefined) counts.push(`${t('Configurable')}: ${payload.usable}`);
+    if (payload.reflectors !== undefined) counts.push(`${t('Reflectors')}: ${payload.reflectors}`);
+    const detail = counts.length ? ' (' + counts.join(' · ') + ')' : '';
+    toast(t('Could not connect through a relay. Uno avoids direct calls to protect your IP address.') + detail, true);
   }
   else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
@@ -8181,6 +8578,7 @@ async function startOutgoingCall(view) {
     $('#call-stage').hidden = $('#call-camera').hidden = !view.video;
     if (view.video) $('#call-local').srcObject = stream;
     $('#call-mute').hidden = false;
+    $('#call-mute').disabled = false;
     $('#call-mute').textContent = t('Mute');
     $('#call-camera').textContent = t('Turn off camera');
     pc.ontrack = event => {
@@ -8197,7 +8595,8 @@ async function startOutgoingCall(view) {
     };
     for (const track of stream.getTracks()) {
       track.onended = () => endOutgoingCall(view);
-      pc.addTrack(track, stream);
+      const sender = pc.addTrack(track, stream);
+      if (track.kind === 'audio') view.microphoneSender = sender;
     }
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -8216,6 +8615,31 @@ async function startOutgoingCall(view) {
   } catch {
     if (callCurrent(view)) toast(t(view.stream ? 'The call could not connect.' : 'Check microphone and camera permissions.'), true);
     endOutgoingCall(view);
+  }
+}
+
+// Stop capture output immediately. Do not re-enable it until the same
+// call has successfully attached the original microphone again.
+async function toggleCallMicrophone(view) {
+  const button = $('#call-mute');
+  const track = view.stream?.getAudioTracks()[0];
+  const sender = view.microphoneSender;
+  if (!track || !sender || button.disabled) return;
+  const muting = track.enabled;
+  button.disabled = true;
+  track.enabled = false;
+  try {
+    await sender.replaceTrack(muting ? null : track);
+    if (!callCurrent(view)) return;
+    track.enabled = !muting;
+    button.textContent = t(muting ? 'Unmute' : 'Mute');
+  } catch {
+    if (!callCurrent(view)) return;
+    if (muting) endOutgoingCall(view);
+    toast(t(muting ? 'The call ended because the microphone could not be disconnected.' :
+      'The microphone is still muted. Try unmuting again.'), true);
+  } finally {
+    if (callCurrent(view)) button.disabled = false;
   }
 }
 
@@ -8246,16 +8670,16 @@ function bindOutgoingCalls() {
     });
   }
   $('#call-start').addEventListener('click', e => { if (e.isTrusted) void startOutgoingCall(outgoingCall); });
-  for (const camera of [false, true]) {
-    const button = $(camera ? '#call-camera' : '#call-mute');
-    button.addEventListener('click', e => {
-      if (!e.isTrusted || !callCurrent(outgoingCall)) return;
-      const track = outgoingCall.stream?.getTracks().find(t => t.kind === (camera ? 'video' : 'audio'));
-      if (!track) return;
-      track.enabled = !track.enabled;
-      button.textContent = camera ? t(track.enabled ? 'Turn off camera' : 'Turn on camera') : t(track.enabled ? 'Mute' : 'Unmute');
-    });
-  }
+  $('#call-mute').addEventListener('click', e => {
+    if (e.isTrusted && callCurrent(outgoingCall)) void toggleCallMicrophone(outgoingCall);
+  });
+  $('#call-camera').addEventListener('click', e => {
+    if (!e.isTrusted || !callCurrent(outgoingCall)) return;
+    const track = outgoingCall.stream?.getVideoTracks()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    e.currentTarget.textContent = t(track.enabled ? 'Turn off camera' : 'Turn on camera');
+  });
 }
 
 function bindChatHeaderMenu() {
@@ -9766,6 +10190,146 @@ function cachedPeerProfile(peer) {
   };
 }
 
+const groupDefaultLabels = {
+  text: 'Send text', photos: 'Send photos', videos: 'Send videos', music: 'Send music',
+  files: 'Send files', voice: 'Send voice messages', round: 'Send video messages',
+  stickers: 'Send stickers', gifs: 'Send GIFs', games: 'Send games', inline: 'Use inline bots',
+  polls: 'Send polls', links: 'Embed links', reactions: 'Reactions', invite: 'Invite users',
+  topics: 'Manage topics', tags: 'Edit own tag', pin: 'Pin messages', info: 'Change group info',
+};
+
+function appendGroupDefaults(rows, defaults, view) {
+  const allowed = defaults?.allowed;
+  if (!allowed || !/^[a-f0-9]{64}$/.test(defaults.revision) ||
+      typeof allowed.text !== 'boolean' || typeof allowed.links !== 'boolean') return;
+  const make = (tag, text) => {
+    const el = document.createElement(tag);
+    if (text) el.textContent = t(text);
+    return el;
+  };
+  const wrapper = make('div'), dd = make('dd'), box = make('details');
+  box.id = 'group-defaults';
+  const fields = make('fieldset'), inputs = new Map();
+  fields.append(make('legend', 'Allow members to'));
+  for (const [key, label] of Object.entries(groupDefaultLabels)) {
+    if (typeof allowed[key] !== 'boolean') continue;
+    const input = make('input'), row = make('label');
+    input.type = 'checkbox';
+    input.name = key;
+    input.checked = allowed[key];
+    inputs.set(key, input);
+    row.append(input, document.createTextNode(t(label)));
+    fields.append(row);
+  }
+  const review = make('button', 'Review permissions'), apply = make('button', 'Apply permissions');
+  const back = make('button', 'Back to editing'), changes = make('div'), note = make('p');
+  for (const button of [review, apply, back]) button.type = 'button';
+  note.setAttribute('role', 'status');
+  changes.hidden = true;
+  fields.append(review);
+  box.append(make('summary', 'Group permissions'), fields, changes, note);
+  dd.append(box);
+  wrapper.append(make('dt', 'Group permissions'), dd);
+  wrapper.firstChild.hidden = true;
+  rows.append(wrapper);
+  const current = () => peerProfileCurrent(view) && box.isConnected && $('#peer-profile').open;
+  const changed = () => [...inputs.keys()].filter(k => inputs.get(k).checked !== allowed[k]);
+  const update = () => {
+    const links = inputs.get('links');
+    links.disabled = !inputs.get('text').checked;
+    if (links.disabled) links.checked = false;
+    review.disabled = changed().length === 0;
+  };
+  fields.addEventListener('change', () => {
+    note.textContent = '';
+    update();
+  });
+  update();
+  let pending;
+  review.onclick = () => {
+    if (!current() || review.disabled) return;
+    pending = changed();
+    changes.replaceChildren();
+    for (const enabled of [true, false]) {
+      const list = make('ul');
+      for (const k of pending) {
+        if (inputs.get(k).checked === enabled) list.append(make('li', groupDefaultLabels[k]));
+      }
+      if (list.childElementCount) changes.append(make('strong', enabled ? 'Allow for members' : 'Restrict for members'), list);
+    }
+    changes.append(back, apply);
+    fields.hidden = true;
+    changes.hidden = false;
+    back.focus();
+  };
+  back.onclick = () => {
+    changes.hidden = true;
+    fields.hidden = false;
+    review.focus();
+  };
+  apply.onclick = async () => {
+    if (!current() || changes.hidden || apply.disabled || !pending?.length) return;
+    apply.disabled = back.disabled = true;
+    const fail = 'Could not confirm permissions. Reopen the profile to check.';
+    try {
+      const result = await withTimeout(api('/api/peer-profile/group-defaults', {
+        method: 'POST', scope: view.scope,
+        body: JSON.stringify({account_id: view.account, peer: view.peer, revision: defaults.revision, changes: pending}),
+      }), 17000, fail);
+      if (!current()) return;
+      const next = result?.group_defaults;
+      if (result?.peer !== view.peer || !/^[a-f0-9]{64}$/.test(next?.revision) ||
+          next.revision === defaults.revision || [...inputs].some(([k, input]) => next.allowed?.[k] !== input.checked)) throw new Error();
+      Object.assign(allowed, next.allowed);
+      defaults.revision = next.revision;
+      changes.hidden = true;
+      fields.hidden = false;
+      apply.disabled = back.disabled = false;
+      update();
+      note.textContent = t('Group permissions updated.');
+      box.querySelector('summary').focus();
+    } catch {
+      if (current()) note.textContent = t(fail);
+    }
+  };
+}
+
+function appendCallReminder(parent, call, view) {
+  if (typeof call.reminder !== 'boolean' || !/^[a-f0-9]{64}$/.test(call.revision) ||
+      call.scheduled * 1000 <= Date.now()) return;
+  const row = document.createElement('label');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.id = 'call-reminder';
+  input.checked = call.reminder;
+  row.append(input, document.createTextNode(' ' + t('Notify me when the call starts')));
+  parent.append(document.createElement('br'), row);
+  const current = () => peerProfileCurrent(view) && input.isConnected && $('#peer-profile').open;
+  input.addEventListener('change', async () => {
+    const subscribed = input.checked;
+    input.checked = call.reminder;
+    if (!current() || input.disabled) return;
+    input.disabled = true;
+    const status = $('#peer-profile-status');
+    status.textContent = '';
+    try {
+      if (call.scheduled * 1000 <= Date.now()) throw new Error();
+      const result = await withTimeout(api('/api/peer-profile/call-reminder', {
+        method: 'POST', scope: view.scope,
+        body: JSON.stringify({ peer: view.peer, account_id: view.account, revision: call.revision, subscribed }),
+      }), 17000, 'Could not confirm the reminder. Reopen the profile to check.');
+      if (!current()) return;
+      if (result?.peer !== view.peer || result.revision !== call.revision || result.subscribed !== subscribed) throw new Error();
+      input.checked = call.reminder = subscribed;
+      input.disabled = false;
+      status.textContent = t(subscribed ? 'Call reminder enabled.' : 'Call reminder disabled.');
+      if (document.activeElement === document.body) input.focus();
+    } catch {
+      if (current()) status.textContent = t('Could not confirm the reminder. Reopen the profile to check.');
+    }
+  });
+}
+
 function paintPeerProfile(profile, view, status = '') {
   const kind = Object.hasOwn(peerProfileTypes, profile.kind) ? profile.kind : 'user';
   const deleted = kind === 'deleted';
@@ -9817,12 +10381,14 @@ function paintPeerProfile(profile, view, status = '') {
       }
       const fmt = new Intl.NumberFormat(dateLocale());
       const call = profile.group_call;
+      if (kind === 'supergroup' && view.peer.startsWith('channel:')) appendGroupDefaults(rows, profile.group_defaults, view);
       if (['group', 'supergroup', 'channel'].includes(kind) &&
           Number.isSafeInteger(call?.participants) && call.participants >= 0 &&
           (call.scheduled == null || (Number.isInteger(call.scheduled) && call.scheduled > 0 && call.scheduled <= 2147483647))) {
         if (call.scheduled) {
           const when = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
           add('Scheduled call', when.format(call.scheduled * 1000));
+          appendCallReminder(rows.lastElementChild.lastElementChild, call, view);
           add('Group call', call.title);
         } else {
           add('Group call', call.title || t('In progress'));
@@ -17827,8 +18393,17 @@ let pendingAttachment = null;
 let attachmentReplacement = null;
 let attachmentPreviewURL = '';
 
+const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+
 function isAudioFile(file) {
   return file?.size <= SINGLE_UPLOAD && /^audio\//i.test(file?.type || '');
+}
+
+// The containers Telegram plays inline. A video outside this set is sent as a
+// file on purpose: telling Telegram a container it cannot play is a video that
+// fails to open.
+function isVideoFile(file) {
+  return file?.size <= SINGLE_UPLOAD && VIDEO_MIMES.has((file?.type || '').toLowerCase());
 }
 
 // A locally picked file is previewed through a browser-generated blob: URL.
@@ -17914,7 +18489,7 @@ function renderAttachmentFile(file) {
     preview.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 13h6m-6 4h6"/></svg>';
   };
   const raster = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp']);
-  const video = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+  const video = VIDEO_MIMES;
   const mime = file.type.toLowerCase();
   if (file.size > SINGLE_UPLOAD) {
     $('#attachment-details').textContent += ' · ' + t('Large attachments are sent as files.');
@@ -17942,6 +18517,22 @@ function renderAttachmentFile(file) {
   }, { once: true });
   media.src = url;
   preview.append(media);
+  if (media.tagName === 'VIDEO') {
+    // Telegram lays a video out from the size and duration on its document
+    // attribute, and a video without that attribute is stored as an animation,
+    // which is why a video used to arrive looking like a GIF. The size is read
+    // from the file itself, here, from the same element that shows the preview.
+    media.addEventListener('loadedmetadata', () => {
+      if (attachmentPreviewURL !== url || pendingAttachment?.file !== file) return;
+      if (media.videoWidth > 0 && media.videoHeight > 0) {
+        pendingAttachment.width = Math.round(media.videoWidth);
+        pendingAttachment.height = Math.round(media.videoHeight);
+      }
+      if (Number.isFinite(media.duration) && media.duration > 0) {
+        pendingAttachment.duration = Math.min(86400, Math.round(media.duration));
+      }
+    }, { once: true });
+  }
 }
 
 // Clipboard screenshots use the same review and account binding as picked files.
@@ -18249,6 +18840,7 @@ async function sendAttachment() {
   form.append('caption', $('#attachment-caption').value.trim());
   form.append('file', draft.file);
   form.append('silent', draft.silent === true ? '1' : '0');
+  const video = isVideoFile(draft.file);
   if (audio) {
     form.append('audio', '1');
     form.append('duration', String(draft.duration || 0));
@@ -18256,6 +18848,13 @@ async function sendAttachment() {
     // the other side draws the shape that was actually recorded.
     const envelope = voiceWaveformField(draft.wave);
     if (envelope) form.append('waveform', envelope);
+  }
+  if (video) {
+    // Only numbers the file reported. A field left out is a size the uploader
+    // reads from the file itself; a zero would be a picture nobody measured.
+    if (draft.width > 0) form.append('width', String(draft.width));
+    if (draft.height > 0) form.append('height', String(draft.height));
+    if (draft.duration > 0) form.append('duration', String(draft.duration));
   }
   const large = draft.file.size > SINGLE_UPLOAD;
   draft.preparingLarge = large;
@@ -20019,9 +20618,11 @@ function setSettingsTabAvailable(tab, available) {
 // conditional control within that panel is not a usable result.
 let settingsControlMatches = [];
 function settingsSearchText(value) {
-  // Search Arabic labels with or without vowel marks, shadda, superscript alef or tatweel.
-  // Keep letters (including hamza), other scripts and the displayed label intact.
-  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0652\u0670]/g, '')
+  // Search Arabic labels with or without their marks: tatweel, the vowel marks and
+  // shadda, superscript alef, and the maddah and hamza marks above and below. What
+  // is stripped is the mark, never the letter it sat on, so hamza as a letter of
+  // its own (آ أ إ ء) still tells two words apart.
+  return String(value || '').normalize('NFKC').replace(/[\u0640\u064b-\u0655\u0670]/g, '')
     .toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
@@ -24568,7 +25169,7 @@ async function loadViewerImage(target, retry = false) {
   const path = viewerMediaPath(target.peer, target.id, false, target.revision);
   // A stamped image must never retry without its stamp. Refreshing the row is
   // what gives the viewer a new identity after Telegram replaces a photo.
-  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target), target.scope);
+  const src = await mediaSrc(path, retry, () => viewerTarget === target && currentViewerMessage(target), target.scope, { priority: true });
   clearTimeout(waiting);
   if (viewerTarget !== target) return;
   if (!currentViewerMessage(target)) { refreshOpenViewer(); return; }
@@ -26827,6 +27428,7 @@ function bindApp() {
     });
   }
   bindSelectionHistory();
+  bindSelectionNarrowing();
   bindSpoilers();
   bindPollVotes();
   const playBox = $('#messages');

@@ -35,8 +35,12 @@ type ForwardOptions struct {
 func (o ForwardOptions) Valid() bool {
 	// Telegram can deliver nearly expired schedules immediately. Reject those
 	// at admission and again after the protection and peer lookups.
-	return (!o.DropMediaCaptions || o.DropAuthor) && (o.ScheduleDate == 0 ||
-		(int64(o.ScheduleDate) >= time.Now().Unix()+60 && o.ScheduleDate <= 1<<31-1))
+	return (!o.DropMediaCaptions || o.DropAuthor) && (o.ScheduleDate == 0 || validScheduleDate(o.ScheduleDate))
+}
+
+func validScheduleDate(date int) bool {
+	// The special "when online" timestamp may deliver immediately.
+	return int64(date) >= time.Now().Unix()+60 && date < 0x7ffffffe
 }
 
 // ForwardMessages only uses Telegram's own forwarding operation. In particular,
@@ -102,7 +106,7 @@ func (m *Manager) forwardMessages(ctx context.Context, api messageActionRPC, cur
 		return nil, ErrMessageActionUnconfirmed
 	}
 	updates, users, chats := actionUpdates(result)
-	messages := forwardedMessages(updates, toKey, random, opts.ScheduleDate)
+	messages := confirmedOutgoingMessages(updates, toKey, random, opts.ScheduleDate)
 	out := make([]store.Message, 0, len(messages))
 	if len(messages) != len(ids) {
 		// Telegram may deliver the new messages separately. Never invent message
@@ -154,7 +158,7 @@ func actionUpdates(result tg.UpdatesClass) ([]tg.UpdateClass, []tg.UserClass, []
 
 // updateMessageID may come after its updateNewChannelMessage. Join them by
 // random_id, never by update order or a numeric message ID from another peer.
-func forwardedMessages(updates []tg.UpdateClass, key string, random []int64, scheduleDate int) []*tg.Message {
+func confirmedOutgoingMessages(updates []tg.UpdateClass, key string, random []int64, scheduleDate int) []*tg.Message {
 	ids := make(map[int64]int)
 	byID := make(map[int]*tg.Message)
 	channel := strings.HasPrefix(key, "channel:")

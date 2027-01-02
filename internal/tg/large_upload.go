@@ -161,7 +161,7 @@ func (m *Manager) AuthorizeLargeUpload(ctx context.Context, peer string, size in
 // Send reads the private stage as a document. Recheck Telegram's current
 // subscription and limit before opening the upload pool: the account may
 // have downgraded or disconnected while the window copied the file locally.
-func (g *LargeUpload) Send(ctx context.Context, source *os.File, name, mime, caption string) (store.Message, error) {
+func (g *LargeUpload) Send(ctx context.Context, source *os.File, name, mime, caption string, silent bool) (store.Message, error) {
 	checkCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 	err := verifyLargeUpload(checkCtx, g.client.API(), g.account, g.size, g.Current)
 	stop()
@@ -170,7 +170,7 @@ func (g *LargeUpload) Send(ctx context.Context, source *os.File, name, mime, cap
 	}
 	return g.manager.sendFile(ctx, fileSend{
 		client: g.client, target: g.target, peer: g.peer, source: source, name: name, mime: mime, caption: caption,
-		allowed: g.Current, size: g.size, document: true,
+		allowed: g.Current, size: g.size, document: true, silent: silent,
 	})
 }
 

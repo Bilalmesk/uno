@@ -82,6 +82,10 @@ function serve() {
         actions.push({ peer: body.peer, action: body.action });
         if (body.action === 'archive') archived.add(body.peer);
         if (body.action === 'unarchive') archived.delete(body.peer);
+        const entry = DIALOGS.find(d => d.peer.key === body.peer)?.dialog;
+        if (entry && ['mute', 'unmute'].includes(body.action)) entry.mute_until = body.action === 'mute' ? 2147483647 : 0;
+        if (entry && ['mark_read', 'mark_unread'].includes(body.action)) entry.unread_mark = body.action === 'mark_unread';
+        if (entry && ['pin', 'unpin'].includes(body.action)) entry.pinned = body.action === 'pin';
         json(res, { ok: true });
       });
       return;
@@ -340,6 +344,39 @@ function serve() {
     check('a swipe begun on the Saved Messages placeholder cannot archive the real dialog',
       synced && app.actions.length === beforeSync, JSON.stringify({ synced, actions: app.actions.slice(beforeSync) }));
 
+    const prefs = async (left, right) => {
+      await page.select('#chat-swipe-left', left);
+      await page.select('#chat-swipe-right', right);
+    };
+    const beforePrefs = app.actions.length;
+    await prefs('off', 'mute');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chatlist .row[data-peer="user:100"]');
+    const disabled = await drag('user:100', -125, 0, 'pen');
+    check('off survives reload and leaves the row still', !disabled.mid && app.actions.length === beforePrefs, JSON.stringify(disabled));
+    for (const [pref, dx, actions] of [
+      ['mute', 130, ['mute', 'unmute']],
+      ['read', -130, ['mark_unread', 'mark_read']],
+      ['pin', 130, ['pin', 'unpin']],
+    ]) {
+      if (pref !== 'mute') await prefs(dx < 0 ? pref : 'off', dx > 0 ? pref : 'off');
+      for (const action of actions) {
+        const before = app.actions.length;
+        await drag('user:100', dx, 0, 'pen');
+        await page.waitForFunction(expected => {
+          const chat = state.dialogs.find(d => d.peer.key === 'user:100');
+          return chat && !pendingChatMenuActions.size && !chatMenuActions(chat).includes(expected);
+        }, {}, action);
+        check('swipe requests only ' + action, app.actions.length === before + 1 &&
+          app.actions[before].peer === 'user:100' && app.actions[before].action === action, JSON.stringify(app.actions.slice(before)));
+      }
+    }
+    await prefs('delete', 'off');
+    const beforeDelete = app.actions.length;
+    await drag('user:100', -130, 0, 'touch');
+    await page.waitForSelector('#action-confirm[open]');
+    await page.click('#action-confirm-cancel');
+    check('cancelled deletion sent nothing', app.actions.length === beforeDelete, JSON.stringify(app.actions.slice(beforeDelete)));
     check('no page errors', errors.length === 0, errors.join(' | '));
   } finally {
     await browser.close();

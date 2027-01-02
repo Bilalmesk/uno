@@ -193,6 +193,15 @@
         aria-controls="chat-list-pane" aria-label="Resize chat list" aria-valuemin="240"
         aria-valuemax="544" aria-valuenow="320"></div>
       <header class="list-head">
+        <div id="chat-batch" hidden>
+          <button type="button" class="icon-btn" id="chat-batch-cancel" title="Cancel" aria-label="Cancel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+          <bdi role="status" id="chat-batch-count"></bdi>
+          <button type="button" class="icon-btn" id="chat-batch-read"></button>
+          <button type="button" class="icon-btn" id="chat-batch-mute"></button>
+          <button type="button" class="icon-btn" id="chat-batch-archive"></button>
+        </div>
         <div class="list-title">
           <!-- Reading the archive shows a way back; hidden the rest of the time. -->
           <button type="button" class="icon-btn archive-back" id="archive-back" title="Back to chats" aria-label="Back to chats" hidden>
@@ -245,6 +254,11 @@
         <div class="story-shelf-rail" id="story-shelf-rail" role="group" aria-label="Active stories"></div>
       </section>
       <div class="chatlist" id="chatlist" role="group" aria-label="Chats"></div>
+      <div id="archive-undo" hidden>
+        <span role="status"><bdi class="row-name" id="archive-undo-name"></bdi><span id="archive-undo-state"></span></span>
+        <button type="button" class="link-btn" id="archive-undo-action" aria-describedby="archive-undo-name archive-undo-state">Undo</button>
+        <button type="button" class="icon-btn small" id="archive-undo-dismiss" aria-label="Dismiss">×</button>
+      </div>
       <!-- A hover card for a chat row. It shows what the list already knows and
            fetches nothing: hovering a chat must never cost a request. -->
       <div class="chat-hover" id="chat-hover" role="tooltip" hidden></div>
@@ -309,10 +323,12 @@
         </div>
 
         <div class="pinned-bar" id="pinned-bar" hidden>
-          <button type="button" class="pinned-jump" id="pinned-jump" aria-label="Jump to the pinned message">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M8 12h8l-1 4H9z"/><path d="M12 16v5"/></svg>
-            <span class="pinned-label" id="pinned-label">Pinned</span>
-            <span class="pinned-preview" id="pinned-preview"></span>
+          <button type="button" class="pinned-jump" id="pinned-jump" aria-label="Jump to the pinned message" aria-describedby="pinned-label pinned-preview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3 7 7-2 2-1-1-4 5v3l-9-9h3l5-4-1-1zM9.5 14.5 3 21"/></svg>
+            <span class="pinned-copy">
+              <span class="pinned-label" id="pinned-label">Pinned</span>
+              <bdi class="pinned-preview" id="pinned-preview" dir="auto"></bdi>
+            </span>
           </button>
           <button type="button" class="icon-btn pinned-step" id="pinned-prev" aria-label="Previous pinned message" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
@@ -321,7 +337,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>
           </button>
           <button type="button" class="icon-btn pinned-unpin" id="pinned-unpin" title="Unpin" aria-label="Unpin the pinned message">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M9 9l-1 1H5l9 9v-3l1-1M12 7l1-1-1-1 2-2 7 7-2 2-1-1-1 1M9.5 14.5 3 21"/></svg>
           </button>
         </div>
         <div class="search-context-bar" id="search-context" hidden>
@@ -374,6 +390,7 @@
           <button type="button" class="composer-tool bot-commands-trigger" id="btn-bot-commands" aria-controls="bot-commands-panel" aria-expanded="false" aria-label="Bot commands" hidden>Commands</button>
           <button type="button" class="icon-btn composer-tool" id="btn-plus" title="Attach a photo, file or music (Ctrl+V pastes a screenshot)" aria-label="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+            <svg class="silent-badge" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 6h16s-2-1-2-6M10.5 20a2 2 0 0 0 3 0M3 3l18 18"/></svg>
           </button>
           <textarea dir="auto" id="composer" rows="1" placeholder="Write a message" autocomplete="off" spellcheck="false"></textarea>
           <div class="composer-mirror" id="composer-mirror" dir="auto" aria-hidden="true"></div>
@@ -410,6 +427,10 @@
               <span>Music</span>
             </button>
             <div class="attach-sep" role="separator"></div>
+            <button type="button" role="menuitem" id="btn-schedule" aria-haspopup="dialog" aria-controls="scheduled">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>
+              <span>Schedule message</span>
+            </button>
             <button type="button" role="menuitemcheckbox" id="btn-silent" aria-checked="false" title="Send without sound">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.5 20a2 2 0 0 0 3 0"/><path d="m3 3 18 18"/></svg>
               <span>Send without sound</span>
@@ -599,9 +620,27 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </header>
+    <details id="schedule-new">
+      <summary>Schedule message</summary>
+      <form id="schedule-form">
+        <label for="schedule-text">New message</label>
+        <textarea id="schedule-text" dir="auto" rows="3" maxlength="4096" required></textarea>
+        <label for="schedule-date">Send date and time</label>
+        <input id="schedule-date" type="datetime-local" required aria-describedby="schedule-zone" />
+        <small id="schedule-zone"></small>
+        <div id="schedule-repeat-options" hidden>
+          <label for="schedule-repeat">Repeat</label>
+          <select id="schedule-repeat" aria-describedby="schedule-repeat-note"></select>
+          <small id="schedule-repeat-note" hidden>Telegram will repeat this message until you cancel it in another Telegram client. Local time may shift when the clocks change.</small>
+        </div>
+        <label for="schedule-silent"><input id="schedule-silent" type="checkbox" /> <span>Send without sound</span></label>
+        <button id="schedule-submit" type="submit">Schedule</button>
+      </form>
+    </details>
+    <p id="schedule-result" role="status" aria-atomic="true"></p>
     <p id="scheduled-status" role="status" aria-atomic="true"></p>
     <ol id="scheduled-items" tabindex="0" aria-labelledby="scheduled-title" hidden></ol>
-    <footer><span>Read only · Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
+    <footer><span>Local time</span><button type="button" id="scheduled-refresh">Refresh</button></footer>
   </dialog>
 
   <!-- The people in a group, read from Telegram when it opens. -->
@@ -821,6 +860,35 @@
           </select>
         </div>
           <div class="setting-row">
+            <label for="auto-theme"><strong>Automatic theme</strong></label>
+            <select id="auto-theme">
+              <option value="off">Off</option>
+              <option value="system">Follow system</option>
+              <option value="schedule">Set hours</option>
+            </select>
+          </div>
+          <div id="auto-theme-options" hidden>
+            <div class="setting-row">
+              <label for="day-theme"><strong>Day theme</strong></label>
+              <select id="day-theme"></select>
+            </div>
+            <div class="setting-row">
+              <label for="night-theme"><strong>Night theme</strong></label>
+              <select id="night-theme"></select>
+            </div>
+            <div id="theme-hours" hidden>
+              <div class="setting-row">
+                <label for="night-start"><strong>Night starts at</strong></label>
+                <input type="time" id="night-start" value="20:00" required aria-describedby="theme-hours-note" />
+              </div>
+              <div class="setting-row">
+                <label for="night-end"><strong>Day starts at</strong></label>
+                <input type="time" id="night-end" value="07:00" required aria-describedby="theme-hours-note" />
+              </div>
+              <p id="theme-hours-note">Times follow this device. Equal times keep the day theme all day.</p>
+            </div>
+          </div>
+          <div class="setting-row">
           <div><label for="lang"><strong>Language</strong></label><p>The language of the interface. Changing it reloads the window.</p></div>
           <select id="lang">
             <option value="en">English</option>
@@ -841,6 +909,29 @@
           </div>
           <input type="checkbox" id="wide-messages" aria-describedby="wide-messages-note" />
         </div>
+          <div class="setting-row">
+            <div><label for="chat-swipe-left"><strong>Swipe left on a chat</strong></label><p id="chat-swipe-note">Use a finger or pen. Deleting or leaving always asks for confirmation.</p></div>
+            <select id="chat-swipe-left" aria-describedby="chat-swipe-note">
+              <option value="archive">Archive or unarchive</option>
+              <option value="mute">Mute or unmute</option>
+              <option value="read">Mark read or unread</option>
+              <option value="pin">Pin or unpin</option>
+              <option value="delete">Delete or leave…</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label for="chat-swipe-right"><strong>Swipe right on a chat</strong></label>
+            <select id="chat-swipe-right" aria-describedby="chat-swipe-note"></select>
+          </div>
+          <div class="setting-row">
+            <div><label for="message-double-click"><strong>Double-click a message</strong></label><p id="message-double-click-note">Use the bubble edge or timestamp. Double-clicking text still selects a word.</p></div>
+            <select id="message-double-click" aria-describedby="message-double-click-note">
+              <option value="off">Off</option>
+              <option value="reply">Reply</option>
+              <option value="react">Choose a reaction</option>
+            </select>
+          </div>
           <div class="setting-row">
             <div><label for="folder-position"><strong>Chat folder position</strong></label><p id="folder-position-note">Show folders above the chat list or in the side rail on this device.</p></div>
             <select id="folder-position" aria-describedby="folder-position-note">
@@ -891,7 +982,16 @@
             <select id="message-font" aria-describedby="message-font-note">
               <option value="system">System</option>
               <option value="mono">Monospace</option>
+              <option value="custom">Installed font</option>
             </select>
+          </div>
+          <div class="setting-row" id="font-family-row" hidden>
+            <div><label for="message-family"><strong>Font family</strong></label><p id="message-family-note">Type a font name installed on this device. Missing fonts fall back to the theme.</p></div>
+            <input type="text" dir="auto" id="message-family" maxlength="80" autocomplete="off" spellcheck="false" aria-describedby="message-family-note" />
+          </div>
+          <div class="setting-row">
+            <div><label for="large-emoji"><strong>Large emoji</strong></label><p id="large-emoji-note">Enlarge messages made up of one to three emoji.</p></div>
+            <input type="checkbox" id="large-emoji" aria-describedby="large-emoji-note" />
           </div>
           <div class="setting-row">
             <div>
@@ -934,21 +1034,32 @@
             <input type="range" id="avatar-radius" min="0" max="50" step="1" value="50" />
           </div>
           <div class="setting-row">
-            <label for="hide-user-reactions"><strong>Hide reactions in private chats</strong></label>
-            <input type="checkbox" id="hide-user-reactions" />
+            <div>
+              <label for="hide-user-reactions"><strong>Hide reactions in private chats</strong></label>
+              <p id="hide-reactions-note">Hide reaction counts and emoji below messages on this device. You can still react from the message menu.</p>
+            </div>
+            <input type="checkbox" id="hide-user-reactions" aria-describedby="hide-reactions-note" />
           </div>
           <div class="setting-row">
             <label for="hide-group-reactions"><strong>Hide reactions in groups</strong></label>
-            <input type="checkbox" id="hide-group-reactions" />
+            <input type="checkbox" id="hide-group-reactions" aria-describedby="hide-reactions-note" />
           </div>
           <div class="setting-row">
             <label for="hide-channel-reactions"><strong>Hide reactions in channels</strong></label>
-            <input type="checkbox" id="hide-channel-reactions" />
+            <input type="checkbox" id="hide-channel-reactions" aria-describedby="hide-reactions-note" />
           </div>
           <div class="setting-row">
             <label for="rounded-stickers"><strong>Round sticker corners</strong></label>
             <input type="checkbox" id="rounded-stickers" />
           </div>
+          <fieldset class="composer-options">
+            <legend>Composer buttons</legend>
+            <label><input type="checkbox" id="show-attach" aria-describedby="show-attach-note" checked /> <span>Attach</span></label>
+            <label><input type="checkbox" id="show-emoji" checked /> <span>Emoji</span></label>
+            <label><input type="checkbox" id="show-mic" checked /> <span>Record a voice message</span></label>
+            <label><input type="checkbox" id="show-commands" checked /> <span>Bot commands</span></label>
+            <p id="show-attach-note">Attach stays visible during silent sending so you can turn sound back on.</p>
+          </fieldset>
           <div class="setting-row">
             <div><label><strong>Reset appearance</strong></label><p id="reset-settings-note">Restore the default theme, message text, bubble shape and folder layout for this profile. Privacy, saved edits and chats stay unchanged.</p></div>
             <button type="button" class="ghost danger" id="reset-settings" aria-describedby="reset-settings-note">Reset appearance</button>
@@ -1018,6 +1129,10 @@
             <p id="sessions-status" role="status"></p>
             <ul id="sessions-list" class="sessions-list" aria-labelledby="account-sessions-title"></ul>
           </section>
+          <div class="setting-row">
+            <div><label for="silent-default"><strong>Send without sound by default</strong></label><p id="silent-default-note">Start Uno with silent sending on for this profile. Use the attachment menu to change it for this session.</p></div>
+            <input type="checkbox" id="silent-default" aria-describedby="silent-default-note" />
+          </div>
           <div class="setting-row">
           <div><strong>Open at login</strong><p>Start Uno when you sign in to this computer.</p></div>
           <span class="soon">soon</span>
@@ -1182,7 +1297,7 @@
           <p class="settings-note" id="proxy-intro">Route the Telegram connection through a proxy. Downloads, link previews and updates keep their own route. Takes effect the next time Uno connects.</p>
           <div class="setting-row">
             <div><label for="proxy-enabled"><strong>Use a proxy</strong></label><p id="proxy-enabled-note">Off connects directly.</p></div>
-            <input type="checkbox" id="proxy-enabled" aria-describedby="proxy-enabled-note" aria-describedby="proxy-enabled-note" />
+            <input type="checkbox" id="proxy-enabled" aria-describedby="proxy-enabled-note" />
           </div>
           <div class="setting-row">
             <div><label for="proxy-kind"><strong>Kind</strong></label><p id="proxy-kind-note">MTProxy is Telegram's own; SOCKS5 is the kind you usually already have.</p></div>
@@ -1264,6 +1379,7 @@
             <div class="shortcut-row"><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the first or last chat in the list</dd></div>
             <div class="shortcut-row"><dt>A letter</dt><dd>With the chat list focused, jump to the next chat whose name starts with it</dd></div>
             <div class="shortcut-row"><dt><kbd>Shift</kbd> + <kbd>F10</kbd></dt><dd>Open the selected chat's menu</dd></div>
+            <div class="shortcut-row"><dt><kbd>Ctrl</kbd> + <kbd>Space</kbd></dt><dd>Select chats. Use Space to toggle a chat or Shift + Space to select a range.</dd></div>
           </dl>
             <p class="shortcut-more" id="shortcut-more" hidden>More shortcuts below</p></div>
           <p class="settings-note">On macOS, Command takes the place of Ctrl in the two search shortcuts.</p>

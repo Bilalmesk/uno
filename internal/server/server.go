@@ -4,6 +4,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -159,6 +160,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	s.mux.HandleFunc("POST /api/translate", s.handleTranslate)
 	s.mux.HandleFunc("POST /api/message-shot/verify", s.handleShotVerification)
 	s.mux.HandleFunc("GET /api/scheduled", s.handleScheduled)
+	s.mux.HandleFunc("POST /api/schedule-text", s.handleScheduleText)
 	s.mux.HandleFunc("GET /api/peer-profile", s.handlePeerProfile)
 	s.mux.HandleFunc("GET /api/members", s.handlePeerMembers)
 	s.mux.HandleFunc("GET /api/admin-log", s.handleAdminLog)
@@ -748,10 +750,30 @@ func (s *Server) handleOpenLink(w http.ResponseWriter, r *http.Request) {
 // handleLog returns the tail of the core's own log, so a screenshot is not the
 // only evidence of what happened.
 func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
-	raw, err := os.ReadFile(filepath.Join(s.dir, "uno.log"))
+	file, err := os.Open(filepath.Join(s.dir, "uno.log"))
 	if err != nil && !os.IsNotExist(err) {
 		fail(w, http.StatusInternalServerError, err)
 		return
+	}
+	var raw []byte
+	if file != nil {
+		defer file.Close()
+		// The log can grow for months. Read a bounded snapshot, omitting a
+		// partial first record and ignoring anything appended during this read.
+		info, err := file.Stat()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		start := max(int64(0), info.Size()-(256<<10))
+		raw, err = io.ReadAll(io.NewSectionReader(file, start, info.Size()-start))
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		if start > 0 {
+			_, raw, _ = bytes.Cut(raw, []byte{'\n'})
+		}
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 	if len(lines) > 200 {
@@ -811,6 +833,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	var err error
 	var unreadAnchor int
 	// Both page directions must distinguish a fresh response from a fallback.
+	var unreadCached bool
 	refreshFailed := false
 	refreshReason := ""
 	rawAround := r.URL.Query().Get("around")
@@ -878,6 +901,21 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 						"code": "history_refill_stale", "error": tg.ErrHistoryRefillStale.Error(),
 					})
 					return
+				}
+				// Only a transport timeout can fall back to a cached unread
+				// anchor. Re-read after the wait in case a deletion arrived.
+				// Never infer a gap from the nearest row or relax link checks.
+				if jump && !linked && topic == 0 && !oldestRefill && r.Context().Err() == nil &&
+					r.URL.Query().Get("verify_access") != "1" && (errors.Is(err, context.DeadlineExceeded) ||
+					(err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded))) {
+					if cached, readErr := s.st.MessagesAround(peer, id, 20); readErr == nil {
+						for _, row := range cached {
+							if row.PeerKey == peer && row.MsgID == id && !row.Hidden && !row.Deleted && row.TTL == 0 {
+								msgs, unreadAnchor, unreadCached, err = cached, 0, true, nil
+								break
+							}
+						}
+					}
 				}
 				if err != nil {
 					// A jump that could not be fetched is not "the message is gone":
@@ -1066,6 +1104,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, history m
 	}
 	if unreadAnchor > 0 {
 		body["unread_anchor"] = unreadAnchor
+	}
+	if unreadCached {
+		body["unread_cached"] = true
 	}
 	if oldestRefill {
 		body["oldest_anchor_verified"] = true

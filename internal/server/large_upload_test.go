@@ -23,12 +23,14 @@ import (
 
 type stagedUploadFixture struct {
 	active atomic.Bool
+	silent atomic.Bool
 	run    func(context.Context, *os.File, string, string, string) (store.Message, error)
 }
 
 func (f *stagedUploadFixture) Current() bool { return f.active.Load() }
 
-func (f *stagedUploadFixture) Send(ctx context.Context, source *os.File, name, mime, caption string) (store.Message, error) {
+func (f *stagedUploadFixture) Send(ctx context.Context, source *os.File, name, mime, caption string, silent bool) (store.Message, error) {
+	f.silent.Store(silent)
 	return f.run(ctx, source, name, mime, caption)
 }
 
@@ -53,7 +55,7 @@ func stageFixture(t *testing.T, dir string, stages *uploadStages, grant *stagedU
 			}
 			return grant, nil
 		})
-	}, beginLargeUpload{Peer: "user:7", Name: "synthetic.mp4", Mime: "video/mp4", Caption: "draft", Size: size})
+	}, beginLargeUpload{Peer: "user:7", Name: "synthetic.mp4", Mime: "video/mp4", Caption: "draft", Size: size, Silent: true})
 	var out struct {
 		ID    string `json:"id"`
 		Chunk int    `json:"chunk_bytes"`
@@ -95,6 +97,9 @@ func TestLargeUploadStagedBytesSendOnceAndCleanUp(t *testing.T) {
 	expected := sha256.New()
 	fixture.run = func(ctx context.Context, f *os.File, name, mime, caption string) (store.Message, error) {
 		sent++
+		if !fixture.silent.Load() {
+			t.Fatal("staged upload lost its silent delivery setting")
+		}
 		stat, err := f.Stat()
 		if err != nil || stat.Size() != size || name != "synthetic.mp4" || mime != "video/mp4" || caption != "draft" {
 			t.Fatalf("wrong staged file or metadata: %v %q %q %q %v", stat, name, mime, caption, err)

@@ -235,6 +235,10 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 	// filled every regular slot. It does not reserve a Telegram send slot.
 	uploadCancels := make(chan struct{}, 1)
 	videoSaves := make(chan struct{}, 1)
+	// A full pool of avatar requests or paging reads must not reject the
+	// visible preview or the user's explicit reload. Keep overflow bounded.
+	previewOverflow := make(chan struct{}, 2)
+	reloadOverflow := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer func() {
 		// EOF or a broken input pipe means the native owner is gone. Cancel
@@ -370,6 +374,8 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 	// The cache should stay available while a network refresh is pending.
 	cached := newChatReader(&wg, handle, superseded)
 	refresh := newChatReader(&wg, handle, superseded)
+	pins := newChatReader(&wg, handle, superseded)
+	defer close(pins.next)
 	defer close(cached.next)
 	defer close(refresh.next)
 	reader := bufio.NewReaderSize(in, 1<<20)
@@ -405,6 +411,9 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			}()
 			continue
 		}
+		if chatPins(req) && pins.offer(req) {
+			continue
+		}
 		if local, ok := chatOpen(req); ok {
 			queue := refresh
 			if local {
@@ -425,6 +434,13 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 			slots = uploads
 		} else if isUploadCancel {
 			slots = uploadCancels
+		} else if req.Scope != "" && len(sem) == cap(sem) {
+			switch {
+			case route == "/api/media-b64" && methodOf(req) == http.MethodGet && strings.Contains(req.Path, "?"):
+				slots = previewOverflow
+			case req.Path == "/api/history/reload" && methodOf(req) == http.MethodPost:
+				slots = reloadOverflow
+			}
 		}
 		select {
 		case slots <- struct{}{}:
@@ -463,7 +479,9 @@ func serveWithLineLimit(handler http.Handler, hub *tg.Hub, in io.Reader, out io.
 				continue
 			}
 			log.Printf("ipc: refused id=%d %s: eight requests already running", req.ID, route)
-			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Error: "Uno is busy with something else; try again in a moment."})
+			const message = "Uno is busy with something else; try again in a moment."
+			body, _ := json.Marshal(map[string]string{"code": "ipc_busy", "error": message})
+			_ = write(Response{ID: req.ID, Scope: req.Scope, Status: http.StatusServiceUnavailable, Body: body, Error: message})
 		}
 	}
 }

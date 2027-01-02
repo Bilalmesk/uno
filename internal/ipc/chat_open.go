@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -20,12 +21,40 @@ func chatOpen(req Request) (local, ok bool) {
 		return false, false
 	}
 	for key, values := range params {
-		if len(values) != 1 || (key != "peer" && key != "open" && key != "limit" && key != "cached" && key != "around") {
+		if len(values) != 1 {
+			return false, false
+		}
+		switch key {
+		case "peer", "open", "limit", "cached":
+		case "around", "topic":
+			if id, err := strconv.ParseInt(values[0], 10, 32); err != nil || id <= 0 {
+				return false, false
+			}
+		case "refill":
+			if values[0] != "1" || !params.Has("around") || params.Has("cached") {
+				return false, false
+			}
+		default:
 			return false, false
 		}
 	}
-	// A first-unread landing uses the local bounded window.
+	// An unread refill and a forum topic can wait on Telegram. Never let
+	// either block a later selection's disk-only preview.
+	if params.Has("refill") || params.Has("topic") {
+		return false, true
+	}
 	return params.Get("cached") == "1" || params.Get("around") != "", true
+}
+
+// Only the visible conversation requests this list. Keep it independent
+// of the history reader so one cannot supersede the other.
+func chatPins(req Request) bool {
+	if req.Scope == "" || methodOf(req) != http.MethodGet || len(req.Path) > 512 ||
+		!strings.HasPrefix(req.Path, "/api/pins?") || (len(req.Body) != 0 && string(req.Body) != "null") {
+		return false
+	}
+	q, err := url.ParseQuery(strings.TrimPrefix(req.Path, "/api/pins?"))
+	return err == nil && len(q) == 1 && len(q["peer"]) == 1 && q.Get("peer") != ""
 }
 
 type chatRead struct {

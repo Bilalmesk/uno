@@ -76,7 +76,9 @@ function serve() {
           state.posts.push(body);
           if (body.peer === state.refused) return json(res, { error: 'refused' });
           const d = state.dialogs.find((row) => row.peer.key === body.peer);
-          if (d) d.dialog.folder = body.action === 'archive' ? 1 : 0;
+          if (d && ['archive', 'unarchive'].includes(body.action)) d.dialog.folder = body.action === 'archive' ? 1 : 0;
+          if (d && ['mute', 'unmute'].includes(body.action)) d.dialog.mute_until = body.action === 'mute' ? 2147483647 : 0;
+          if (d && ['mark_read', 'mark_unread'].includes(body.action)) d.dialog.unread_mark = body.action === 'mark_unread';
           return json(res, { ok: true });
         }
         json(res, { ok: true });
@@ -150,6 +152,119 @@ function serve() {
     check('the list shows the three unarchived chats and the Saved Messages row',
       seen.rows.length === 4 && seen.rows[0] === 'user:5012345678' &&
       seen.rows.slice(1).every((key) => ['user:1', 'user:2', 'user:3'].includes(key)), JSON.stringify(seen.rows));
+
+    // Only one confirmed, still reversible move may be undone. This is an
+    // inverse core request, never a cosmetic change to the list.
+    const moveOne = action => page.evaluate(value =>
+      runArchive({ peer: 'user:1', scope: chatMenuScope() }, value), action);
+    const undoHidden = () => page.$eval('#archive-undo', el => el.hidden);
+    await moveOne('archive');
+    check('a confirmed archive offers undo for the named chat', !await undoHidden() &&
+      (await page.$eval('#archive-undo-name', el => el.textContent)) === 'Hamza Amrani');
+    await page.click('#archive-undo-action');
+    await page.waitForFunction(() => !pendingChatMenuActions.size);
+    check('undo unarchives once and restores the original chat',
+      state.posts.map(p => p.action + '/' + p.peer).join() === 'archive/user:1,unarchive/user:1' &&
+      await undoHidden() && (await control()).rows.includes('user:1'), JSON.stringify(state.posts));
+    await moveOne('archive');
+    await moveOne('unarchive');
+    check('unarchive can be reversed too', !await undoHidden());
+    const beforeStaleUndo = state.posts.length;
+    await page.evaluate(() => { accountView.snapshot = { scope: 'other-profile' }; });
+    await page.click('#archive-undo-action');
+    await page.evaluate(() => { accountView.snapshot = null; });
+    check('a stale undo cannot change another account', await undoHidden() && state.posts.length === beforeStaleUndo);
+    state.refused = 'user:1';
+    await moveOne('archive');
+    check('a refused move offers no undo', await undoHidden() && (await control()).rows.includes('user:1'));
+    state.refused = '';
+    state.posts.length = 0;
+
+    // Keyboard and pointer selection must not open a chat or mutate the list.
+    const chat = id => '#chatlist .row[data-peer="user:' + id + '"]';
+    const selected = () => page.$$eval('#chatlist .row[aria-pressed="true"]', nodes => nodes.map(n => n.dataset.peer).sort());
+    const pick = async id => {
+      await page.keyboard.down('Control');
+      try { await page.click(chat(id)); } finally { await page.keyboard.up('Control'); }
+    };
+    const submit = async slot => {
+      await page.click('#chat-batch-' + slot);
+      await page.waitForSelector('#action-confirm[open]');
+      await page.click('#action-confirm-approve');
+      await page.waitForSelector('#chat-batch[hidden]');
+    };
+    await page.focus(chat(1));
+    await page.keyboard.down('Control');
+    await page.keyboard.press('Space');
+    await page.keyboard.up('Control');
+    await page.keyboard.down('Shift');
+    await page.click(chat(3));
+    await page.keyboard.up('Shift');
+    check('Shift selects an inclusive range without the Saved placeholder',
+      (await selected()).join() === 'user:1,user:2,user:3', JSON.stringify(await selected()));
+    await page.click(chat(2));
+    await page.evaluate(() => { state.dialogs[0].dialog.unread_mentions = 1; renderDialogs(); });
+    check('mentions alone cannot be cleared by a chat read', await page.$eval('#chat-batch-read', el => el.dataset.batchAction === 'mark_unread'));
+    check('selection survives a row replacement without opening a chat',
+      (await selected()).join() === 'user:1,user:3' && await page.evaluate(() => state.active === 'user:1'));
+    await page.click('#chat-batch-archive');
+    await page.waitForSelector('#action-confirm[open]');
+    await page.click('#action-confirm-cancel');
+    await page.waitForFunction(() => !confirmingAction);
+    check('cancel keeps the selection without sending anything', (await selected()).length === 2 && !state.posts.length);
+    await page.keyboard.press('Escape');
+    check('Escape restores the ordinary list', !(await selected()).length && await page.$eval('#chat-batch', b => b.hidden));
+
+    await page.click(chat(1), { button: 'right' });
+    await page.click('[data-chat-action="select_chats"]');
+    await page.click(chat(3));
+    await submit('mute');
+    await page.waitForFunction(() => !pendingDialogSnapshot && state.dialogs.filter(d => d.dialog.mute_until).length === 2);
+    check('only the two selected chats are muted', state.posts.map(p => p.action + p.peer).sort().join() === 'muteuser:1,muteuser:3');
+    state.posts.length = 0;
+    await pick(1);
+    await page.click(chat(2));
+    await submit('mute');
+    await page.waitForFunction(() => !pendingDialogSnapshot && state.dialogs.filter(d => d.dialog.mute_until).length === 3);
+    check('mixed selection skips already muted chats', state.posts.length === 1 && state.posts[0].peer === 'user:2');
+    state.posts.length = 0;
+    await pick(1);
+    await page.click(chat(2));
+    await page.click(chat(3));
+    await submit('mute');
+    await page.waitForFunction(() => !pendingDialogSnapshot && !state.dialogs.some(d => d.dialog.mute_until));
+    check('all muted offers unmute', state.posts.length === 3 && state.posts.every(p => p.action === 'unmute'));
+    state.posts.length = 0;
+    await pick(2);
+    await page.evaluate(() => { state.folder = 'archive'; renderDialogs(); });
+    check('folder change drops the selection', await page.$eval('#chat-batch', b => b.hidden));
+    await page.evaluate(() => { state.folder = 'all'; renderDialogs(); });
+    await pick(2);
+    await submit('read');
+    await page.waitForFunction(() => !pendingDialogSnapshot && state.dialogs.some(d => d.dialog.unread_mark));
+    await pick(2);
+    await submit('read');
+    await page.waitForFunction(() => !pendingDialogSnapshot && !state.dialogs.some(d => d.dialog.unread_mark));
+    check('read and unread only target the selection', state.posts.map(p => p.action + p.peer).join() === 'mark_unreaduser:2,mark_readuser:2');
+    state.posts.length = 0;
+    state.refused = 'user:2';
+    await pick(1);
+    await page.click(chat(2));
+    await page.click(chat(3));
+    await submit('archive');
+    await page.waitForFunction(() => !pendingDialogSnapshot && !document.querySelector('#chatlist [data-peer="user:1"]'));
+    check('partial refusal stops before the third chat and reports the confirmed count',
+      state.posts.map(p => p.peer).join() === 'user:1,user:2' && (await toasts()).some(s => s.includes('Chats updated: 1 of 3.')));
+    state.posts.length = 0;
+    state.refused = '';
+    await page.evaluate(() => { state.folder = 'archive'; renderDialogs(); });
+    await pick(1);
+    await submit('archive');
+    await page.waitForFunction(() => !pendingDialogSnapshot && !document.querySelector('#chatlist [data-peer="user:1"]'));
+    check('unarchive leaves unselected archived chats alone',
+      state.posts.length === 1 && state.posts[0].action === 'unarchive' && state.posts[0].peer === 'user:1');
+    state.posts.length = 0;
+    await page.evaluate(() => { state.folder = 'all'; renderDialogs(); });
 
     // Cancelling moves nothing: a bulk action that ignores its own question is
     // the one that loses a chat list to a stray Enter.
@@ -243,6 +358,25 @@ function serve() {
       state.posts[0].peer === 'user:2' && state.posts[0].action === 'archive',
       JSON.stringify({ question, posts: state.posts }));
     check('archived pins alone do not enable archiving', (await control()).hidden);
+
+    await page.evaluate(() => {
+      state.folder = 'all';
+      renderDialogs();
+      const original = window.fetch;
+      window.batchCalls = 0;
+      window.fetch = async (url, options) => {
+        if (!String(url).includes('/api/dialog/action')) return original(url, options);
+        window.batchCalls++;
+        accountView.snapshot = { ...accountView.snapshot, scope: 'changed-during-selection' };
+        window.fetch = original;
+        return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
+      };
+    });
+    await pick(1);
+    await page.click(chat(3));
+    await submit('archive');
+    check('account change after the first selected chat stops dispatch and drops the old selection',
+      await page.evaluate(() => window.batchCalls === 1 && !chatBatch && !state.dialogs.find(d => d.peer.key === 'user:1').dialog.folder));
 
     // A response can arrive after the user switches accounts. The new
     // account may have a dialog with the very same peer key.

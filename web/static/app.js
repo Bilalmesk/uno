@@ -304,6 +304,10 @@ const AR = {
   'Turn off camera': 'إيقاف الكاميرا', 'Turn on camera': 'تشغيل الكاميرا',
   'Connecting…': 'جارٍ الاتصال…', 'Calling…': 'جارٍ الاتصال…', 'Preparing devices…': 'جارٍ تجهيز الأجهزة…',
   'The call could not connect.': 'تعذّر إجراء المكالمة.',
+  'The local audio or video connection failed. Check your devices and try again.': 'تعذّر ربط الصوت أو الفيديو على هذا الجهاز. تحقّق من الأجهزة وحاول مجددًا.',
+  'The call timed out before it was answered.': 'انتهت مهلة المكالمة قبل الردّ عليها.',
+  'The call relay timed out. Check your connection and try again.': 'انتهت مهلة الاتصال بخادم ترحيل المكالمات. تحقّق من اتصالك وحاول مجددًا.',
+  'Call setup was interrupted. Try again.': 'توقّف إعداد المكالمة. حاول مجددًا.',
   'Telegram does not allow a direct call with this person.': 'لا يسمح تيليجرام بمكالمة مباشرة مع هذا الشخص.',
   'Check microphone and camera permissions.': 'تحقّق من أذونات الميكروفون والكاميرا.',
   'Calls go through the Telegram relay, so the other person does not see your IP address. Telegram can see who you call and when.': 'تمر المكالمات عبر خادم ترحيل تيليجرام، لذا لا يرى الطرف الآخر عنوان IP الخاص بك. ويمكن لتيليجرام أن ترى بمن تتصل ومتى.',
@@ -529,6 +533,8 @@ const AR = {
   'Send message': 'إرسال الرسالة',
   'Send without sound': 'أرسل دون صوت',
   'Sending without sound': 'يُرسل دون صوت',
+  'Send without sound by default': 'إرسال دون صوت افتراضيًا',
+  'Start Uno with silent sending on for this profile. Use the attachment menu to change it for this session.': 'ابدأ أونو بالإرسال دون صوت لهذا الحساب. يمكنك تغييره لهذه الجلسة من قائمة المرفقات.',
   /* Cached search filters. 'All' and 'Audio' are already in this table. */
   'Photos': 'صور', 'Videos': 'فيديوهات', 'Files': 'ملفات', 'Links': 'روابط',
   'Shared media': 'الوسائط المشتركة',
@@ -662,6 +668,10 @@ const AR = {
   'Message bubble radius': 'نصف قطر فقاعة الرسالة',
   'How round a message bubble is on this device only.': 'مقدار استدارة فقاعة الرسالة على هذا الجهاز فقط.',
   'No message tails': 'بلا ذيول للرسائل',
+  'Hide reaction counts and emoji below messages on this device. You can still react from the message menu.':
+    'أخفِ أعداد التفاعلات ورموزها أسفل الرسائل على هذا الجهاز. لا يزال بإمكانك التفاعل من قائمة الرسالة.',
+  'Select chats. Use Space to toggle a chat or Shift + Space to select a range.':
+    'حدّد المحادثات. اضغط على مفتاح المسافة لتحديد محادثة أو إلغاء تحديدها، أو على Shift مع مفتاح المسافة لتحديد نطاق.',
   'Draw every bubble with the same corners, so a run of messages has no pointed corner on its first one. On this device only.': 'ارسم كل الفقاعات بالزوايا نفسها، بحيث لا تكون لأول رسالة في مجموعة زاوية مدبّبة. على هذا الجهاز فقط.',
   'Fade kept deleted messages': 'إخفاء الرسائل المحذوفة المحفوظة',
   'Draw a message the other person deleted, and Uno kept, faded on this device. Its text stays readable. Nothing changes on Telegram.': 'اعرض الرسالة التي حذفها الطرف الآخر واحتفظ بها أونو باهتة على هذا الجهاز. يبقى نصّها مقروءًا. لا يتغيّر شيء في تيليجرام.',
@@ -724,6 +734,35 @@ const AR = {
   'Uno could not use the download folder. Choose a local folder in Settings or turn on Always ask.': 'تعذّر على Uno استخدام مجلد التنزيل. اختر مجلدًا محليًا في الإعدادات أو فعّل خيار السؤال دائمًا.',
   'Uno could not identify this video format. Turn on Always ask to name the file.': 'تعذّر على Uno تحديد تنسيق الفيديو. فعّل خيار السؤال دائمًا لتسمية الملف.',
   'Wider message bubbles': 'فقاعات رسائل أعرض',
+  'Swipe left on a chat': 'اسحب المحادثة لليسار',
+  'Swipe right on a chat': 'اسحب المحادثة لليمين',
+  'Use a finger or pen. Deleting or leaving always asks for confirmation.': 'استخدم إصبعًا أو قلمًا. يتطلب الحذف أو المغادرة تأكيدًا دائمًا.',
+  'Archive or unarchive': 'أرشفة أو إلغاء الأرشفة',
+  'Mute or unmute': 'كتم أو إلغاء الكتم',
+  'Mark read or unread': 'تحديد كمقروءة أو غير مقروءة',
+  'Pin or unpin': 'تثبيت أو إلغاء التثبيت',
+  'Delete or leave…': 'حذف أو مغادرة…',
+  'Double-click a message': 'النقر مرتين على رسالة',
+  'Use the bubble edge or timestamp. Double-clicking text still selects a word.': 'انقر على حافة الفقاعة أو الوقت. يظل النقر مرتين على النص محددًا للكلمة.',
+  'Choose a reaction': 'اختر تفاعلًا',
+  'Installed font': 'خط مثبّت',
+  'Font family': 'عائلة الخط',
+  'Type a font name installed on this device. Missing fonts fall back to the theme.': 'اكتب اسم خط مثبّت على هذا الجهاز. عند عدم توفره يُستخدم خط السمة.',
+  'Large emoji': 'رموز تعبيرية كبيرة',
+  'Enlarge messages made up of one to three emoji.': 'تكبير الرسائل المكوّنة من رمز تعبيري واحد إلى ثلاثة رموز.',
+  'Copy peer ID': 'نسخ معرّف الطرف',
+  'More actions': 'إجراءات إضافية',
+  'Undo': 'تراجع',
+  'Composer buttons': 'أزرار كتابة الرسائل',
+  'Attach stays visible during silent sending so you can turn sound back on.': 'يبقى زر الإرفاق ظاهرًا أثناء الإرسال دون صوت لتتمكّن من إعادة تشغيل الصوت.',
+  'Automatic theme': 'السمة التلقائية',
+  'Follow system': 'اتّباع النظام',
+  'Set hours': 'تحديد الأوقات',
+  'Day theme': 'سمة النهار',
+  'Night theme': 'سمة الليل',
+  'Night starts at': 'بداية الليل',
+  'Day starts at': 'بداية النهار',
+  'Times follow this device. Equal times keep the day theme all day.': 'تتبع الأوقات توقيت هذا الجهاز. إذا تساوى الوقتان تبقى سمة النهار طوال اليوم.',
   'Show folder unread counts': 'عرض عدد المحادثات غير المقروءة في المجلدات',
   'Show unread counts and dots on folder buttons. Chat unread badges and folder rules stay unchanged.': 'اعرض عدد المحادثات غير المقروءة والنقاط على أزرار المجلدات. لا تتغير شارات المحادثات غير المقروءة أو قواعد المجلدات.',
   'Streamer mode': 'وضع البثّ',
@@ -901,6 +940,9 @@ const AR = {
   'Pinned message': 'رسالة مثبّتة', 'Pinned message #{n}': 'رسالة مثبّتة رقم {n}',
   'Pinned message #{n} of {total}': 'رسالة مثبّتة رقم {n} من {total}',
   'Previous pinned message': 'الرسالة المثبّتة السابقة', 'Next pinned message': 'الرسالة المثبّتة التالية',
+  'Jump to the pinned message': 'انتقل إلى الرسالة المثبّتة',
+  'Unpin the pinned message': 'إلغاء تثبيت الرسالة',
+  'Go to message': 'انتقل إلى الرسالة',
   'Message history': 'سجل الرسائل', 'Message actions': 'إجراءات الرسالة', 'Chat tools': 'أدوات المحادثة',
   // Message details. Proposed for the owner's review before it is written in
   // Arabic; the words the app already says - Sent, Edited, views, comments - are
@@ -1071,10 +1113,25 @@ Object.assign(AR, {
 // Context menus for the chat header, photo viewer, and series episodes.
 Object.assign(AR, {
   'Scheduled messages': 'الرسائل المجدولة', 'Refresh': 'تحديث',
-  'Read only · Local time': 'للقراءة فقط · التوقيت المحلي',
+  'Local time': 'التوقيت المحلي',
+  'Schedule message': 'جدولة رسالة',
+  'Remind me on {date}': 'ذكّرني في {date}',
+  'Schedule for {date}': 'جدولة الإرسال في {date}',
+  'Time zone changed. Check the time before scheduling.': 'تغيّرت المنطقة الزمنية. تحقّق من الوقت قبل الجدولة.',
+  'New message': 'رسالة جديدة',
+  'Choose a different time. The clock changes at this hour.': 'اختر وقتًا آخر. تتغيّر الساعة في هذا الوقت.',
+  'Could not confirm scheduling. Refresh the queue before trying again.': 'تعذّر تأكيد الجدولة. حدّث القائمة قبل إعادة المحاولة.',
+  'Write a message first.': 'اكتب رسالة أولًا.',
   'Loading scheduled messages…': 'جارٍ تحميل الرسائل المجدولة…',
   'When online': 'عند الاتصال بالإنترنت', 'Processing video': 'جارٍ تجهيز الفيديو',
   'Repeats': 'متكررة',
+  'Repeat': 'التكرار',
+  'Once': 'مرة واحدة',
+  'Every day': 'كل يوم',
+  'Every week': 'كل أسبوع',
+  'Every two weeks': 'كل أسبوعين',
+  'Every {days} days': 'كل {days} يومًا',
+  'Telegram will repeat this message until you cancel it in another Telegram client. Local time may shift when the clocks change.': 'سيكرّر تيليجرام هذه الرسالة حتى تلغيها في تطبيق تيليجرام آخر. قد يتغيّر وقت الإرسال المحلي عند تغيير الساعة.',
   'Some scheduled messages could not be shown.': 'تعذّر عرض بعض الرسائل المجدولة.',
   'No scheduled messages in this chat.': 'لا توجد رسائل مجدولة في هذه المحادثة.',
   'Could not load scheduled messages. Try refreshing.': 'تعذّر تحميل الرسائل المجدولة. حاول التحديث.',
@@ -1122,6 +1179,13 @@ Object.assign(AR, {
 // fails it, which is how these were found rather than by noticing one at a time.
 Object.assign(AR, {
   'Archive all chats': 'أرشفة كل المحادثات', 'Unarchive all': 'إخراج الكل من الأرشيف',
+  'Select chats': 'تحديد المحادثات',
+  'Archive selected chats': 'أرشفة المحادثات المحددة',
+  'Unarchive selected chats': 'إخراج المحادثات المحددة من الأرشيف',
+  'Chats to update: {n}': 'المحادثات التي ستُحدّث: {n}',
+  'Chats updated: {done} of {total}.': 'المحادثات التي تم تحديثها: {done} من {total}.',
+  'Stop after the current chat': 'توقّف بعد المحادثة الحالية',
+  'The selection changed. Check the chat list and try again.': 'تغيّر التحديد. راجع قائمة المحادثات وحاول مجددًا.',
   'Archive 1 chat?': 'هل تريد أرشفة محادثة واحدة؟', 'Unarchive 1 chat?': 'هل تريد إخراج محادثة واحدة من الأرشيف؟',
   'Archive all {n} chats?': 'هل تريد أرشفة كل المحادثات ({n})؟',
   'Unarchive all {n} chats?': 'هل تريد إخراج كل المحادثات من الأرشيف ({n})؟',
@@ -1965,7 +2029,21 @@ function drainMediaQueue() {
     entry.startAllowed = null;
     mediaRequests++;
     (async () => {
-      const reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
+      let reply;
+      const owner = chatMenuScope(), load = state.chatLoad;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          reply = await api(path, { deadlineMs: MEDIA_DEADLINE_MS });
+          break;
+        } catch (err) {
+          // Only reads explicitly refused before reaching Telegram are safe
+          // to resubmit. A missing thumbnail or a flood wait is final here.
+          if (err.code !== 'ipc_busy' || attempt >= 2 || !path.startsWith('/api/media-b64?')) throw err;
+          await new Promise(resolve => setTimeout(resolve, attempt ? 650 : 200));
+          if (!owner || accountView.changing || owner !== chatMenuScope() || load !== state.chatLoad ||
+              mediaCache.get(key) !== entry || (entry.animationOwners && !animationHasOwner(entry))) return '';
+        }
+      }
       if (entry.scope && (accountView.changing || chatMenuScope() !== entry.scope)) return '';
       if (entry.animationOwners && !animationHasOwner(entry)) return '';
       const mime = (reply?.mime || 'image/jpeg').split(';')[0].trim().toLowerCase();
@@ -2808,6 +2886,7 @@ function renderLogin(status) {
   // the chosen topic is retired here, where every non-ready status is drawn,
   // rather than in a render that may never run while the app is signed out.
   if (status?.state !== 'ready') {
+    endChatBatch();
     retireActionConfirm();
     retireChosenTopics();
     retireBotCommands();
@@ -4582,6 +4661,7 @@ function previewOf(d, context = {}) {
    marked through the same call one chat has always used, and the whole action
    stops at the first failure rather than half-marking the list. */
 async function markAllReadInTab() {
+  if (chatBatch) return;
   const folder = activeTelegramFolder();
   const now = Date.now() / 1000;
   const targets = state.dialogs.filter((d) => matchesFolder(d, folder, now) &&
@@ -4638,7 +4718,7 @@ async function archiveAllInView() {
   // A second press while the run is out would start a second loop over the same
   // chats, and the two would post each other's peers and report each other's
   // counts. One run at a time, whatever the pointer does.
-  if (archiveAllRunning) return;
+  if (archiveAllRunning || chatBatch) return;
   const inArchive = state.folder === 'archive';
   const action = inArchive ? 'unarchive' : 'archive';
   const scope = chatMenuScope();
@@ -4656,6 +4736,7 @@ async function archiveAllInView() {
   if (!confirm(question) || !current()) return;
   const button = $('#archive-all');
   archiveAllRunning = true;
+  clearArchiveUndo();
   button?.setAttribute('aria-busy', 'true');
   button?.setAttribute('aria-disabled', 'true');
   let done = 0;
@@ -4765,6 +4846,7 @@ function selectExistingChat(row) {
 
 function renderDialogs() {
   const list = $('#chatlist');
+  if (archiveUndo && !archiveUndo.valid()) clearArchiveUndo();
   syncStoryShelfFolder();
   const focused = document.activeElement?.closest('#chatlist .row[data-peer]');
   if (!validFolderMenuTarget(folderMenuTarget)) closeFolderMenu();
@@ -4810,6 +4892,7 @@ function renderDialogs() {
     bulk.setAttribute('aria-label', t(label));
   }
   if (!rows.length) {
+    endChatBatch();
     listAvatars.disconnect();
     closeChatRowMenu();
     const label = folder ? 'No chats match this folder.'
@@ -4926,6 +5009,7 @@ function renderDialogs() {
   const snapshot = { account, scope, folder: state.folder, day, byKey,
     selected: previous?.selected, tab: previous?.tab };
   renderedDialogs.set(list.firstElementChild, snapshot);
+  if (chatBatch) paintChatBatch(snapshot);
   // The first time real rows are on screen, record when that happened. This is
   // the number the start-up assertion reads: it is measured in the page, where
   // the person's wait actually is, and not from the outside where the window
@@ -4994,14 +5078,193 @@ function foldForTypeAhead(text) {
   return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
+// Keep a selection separate from the open conversation. Row nodes can be
+// replaced or reordered on every snapshot, so only peer keys survive a paint.
+let chatBatch = null;
+function endChatBatch(restore = false) {
+  if (!chatBatch) return;
+  chatBatch = null;
+  const list = $('#chatlist');
+  list.classList.remove('picking');
+  for (const node of $$('.row[aria-pressed]', list)) node.removeAttribute('aria-pressed');
+  $('#chat-batch').hidden = true;
+  if (restore) list.querySelector('.row[tabindex="0"]')?.focus({ preventScroll: true });
+}
+
+function pickChat(key, range = false) {
+  const snapshot = renderedDialogs.get($('#chatlist').firstElementChild);
+  const item = snapshot?.byKey.get(key);
+  if (!item || item.virtual || archiveAllRunning || chatBatch?.busy ||
+      !snapshot.scope || !dialogActionCurrent(snapshot.scope) ||
+      snapshot.account !== signedInAccount() || snapshot.folder !== state.folder) return;
+  if (chatBatch && !chatBatch.current()) return endChatBatch();
+  if (!chatBatch) {
+    hideChatHover();
+    const owner = dialogOwnerGuard(), folder = state.folder;
+    chatBatch = { keys: new Set(), anchor: null, owner, current: () => owner() && state.folder === folder };
+  }
+  const batch = chatBatch;
+  if (range && batch.anchor && batch.anchor !== key && snapshot.byKey.has(batch.anchor)) {
+    const order = [...snapshot.byKey.keys()];
+    const a = order.indexOf(batch.anchor), b = order.indexOf(key);
+    for (const peer of order.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+      if (!snapshot.byKey.get(peer).virtual) batch.keys.add(peer);
+    }
+  } else if (batch.keys.delete(key)) {
+    batch.anchor = null;
+  } else {
+    batch.keys.add(key);
+    batch.anchor = key;
+  }
+  paintChatBatch(snapshot);
+}
+
+const batchLabels = {
+  archive: 'Archive selected chats', unarchive: 'Unarchive selected chats',
+  mute: 'Mute notifications', unmute: 'Unmute notifications',
+  mark_read: 'Mark as read', mark_unread: 'Mark as unread',
+};
+function paintChatBatch(snapshot) {
+  if (archiveUndo) clearArchiveUndo();
+  const batch = chatBatch;
+  if (!snapshot || !batch.current()) return endChatBatch();
+  const selected = [];
+  for (const key of batch.keys) {
+    const item = snapshot.byKey.get(key);
+    if (item && !item.virtual) selected.push(item);
+    else batch.keys.delete(key);
+  }
+  if (!selected.length) return endChatBatch();
+  if (!batch.keys.has(batch.anchor)) batch.anchor = null;
+  $('#chatlist').classList.add('picking');
+  for (const [key, item] of snapshot.byKey) {
+    const pressed = String(batch.keys.has(key));
+    if (!item.virtual && item.node.getAttribute('aria-pressed') !== pressed) item.node.setAttribute('aria-pressed', pressed);
+  }
+  $('#chat-batch').hidden = false;
+  const cancel = $('#chat-batch-cancel');
+  cancel.title = t(batch.progress ? 'Stop after the current chat' : 'Cancel');
+  cancel.setAttribute('aria-label', cancel.title);
+  const count = $('#chat-batch-count');
+  const label = batch.progress || t('{count} selected')
+    .replace('{count}', new Intl.NumberFormat(dateLocale()).format(selected.length));
+  if (count.textContent !== label) count.textContent = label;
+  const show = (slot, action) => {
+    const button = $('#chat-batch-' + slot);
+    button.disabled = !!batch.busy;
+    if (button.dataset.batchAction === action) return;
+    button.dataset.batchAction = action;
+    button.title = t(batchLabels[action]);
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + chatMenuIcons[action] + '</svg>';
+  };
+  // The dialog action only updates the inbox cursor and manual unread flag.
+  // Mention counters have a separate lifecycle, even on a fully read chat.
+  show('read', selected.some(item => item.unread > 0 || item.unread_mark) ? 'mark_read' : 'mark_unread');
+  show('mute', selected.some(item => !item.isMuted) ? 'mute' : 'unmute');
+  show('archive', selected.some(item => item.archived) ? 'unarchive' : 'archive');
+}
+
+async function applyChatBatch(action) {
+  const batch = chatBatch;
+  if (!batch || batch.busy || !batch.current() || !Object.hasOwn(batchLabels, action)) return;
+  const current = () => chatBatch === batch && batch.current();
+  const plan = () => {
+    const byKey = new Map(state.dialogs.map(row => [row.peer.key, row]));
+    return [...batch.keys].filter(key => {
+      const row = byKey.get(key);
+      return row && !row.virtual && chatMenuActions(row).includes(action);
+    });
+  };
+  const peers = plan();
+  if (!peers.length) return toast(t('The selection changed. Check the chat list and try again.'), true);
+  batch.busy = true;
+  let done = 0, failure = '';
+  try {
+    const question = t('Chats to update: {n}').replace('{n}', new Intl.NumberFormat(dateLocale()).format(peers.length));
+    if (!await confirmAction(batchLabels[action], question, action) || !current()) return;
+    // Never expand the plan after consent, even if a sync changed a mute or
+    // unread marker while the native dialog was open.
+    const live = plan();
+    if (live.length !== peers.length || peers.some((key, i) => key !== live[i])) {
+      toast(t('The selection changed. Check the chat list and try again.'), true);
+      return;
+    }
+    const numbers = new Intl.NumberFormat(dateLocale());
+    const progress = () => numbers.format(done) + ' / ' + numbers.format(peers.length);
+    batch.progress = progress();
+    paintChatBatch(renderedDialogs.get($('#chatlist').firstElementChild));
+    for (const peer of peers) {
+      if (!current()) break;
+      const row = state.dialogs.find(d => d.peer.key === peer);
+      if (!batch.keys.has(peer) || !row || !chatMenuActions(row).includes(action)) {
+        failure = t('The selection changed. Check the chat list and try again.');
+        break;
+      }
+      const key = chatMenuScope() + '|' + peer;
+      pendingChatMenuActions.add(key);
+      try {
+        const result = await api('/api/dialog/action', { method: 'POST', body: JSON.stringify({ peer, action }) });
+        if (result?.ok !== true) throw new Error('action not confirmed');
+        done++;
+        if (current()) $('#chat-batch-count').textContent = batch.progress = progress();
+      } catch (err) {
+        failure = dialogActionFailureCopy(action, err, false);
+        break;
+      } finally {
+        pendingChatMenuActions.delete(key);
+      }
+    }
+    if (current()) {
+      endChatBatch(true);
+      const summary = t('Chats updated: {done} of {total}.').replace('{done}', numbers.format(done)).replace('{total}', numbers.format(peers.length));
+      toast(failure ? summary + ' ' + failure : summary, !!failure);
+    }
+    // A cancelled run may already have sent a request. Reconcile that result
+    // even after leaving the folder, but never in a different account.
+    if (batch.owner()) {
+      try { await fetchDialogSnapshot(batch.owner); }
+      catch { if (done && batch.owner()) toast(t('Chat updated, but the list did not refresh.'), true); }
+    }
+  } finally {
+    batch.busy = false;
+    if (current()) paintChatBatch(renderedDialogs.get($('#chatlist').firstElementChild));
+    else if (chatBatch === batch) endChatBatch();
+  }
+}
+
 function bindChatList() {
   const list = $('#chatlist');
+  $('#archive-undo-dismiss').addEventListener('click', clearArchiveUndo);
+  $('#archive-undo-action').addEventListener('click', event => {
+    const request = archiveUndo;
+    if (!event.isTrusted || !request) return;
+    clearArchiveUndo();
+    if (request.valid()) void runArchive(request, request.reverse, null, true);
+  });
   const rowOf = (target) => target.closest('.row[data-peer]');
   const openRow = (row) => openPeer(row.dataset.peer, 0, null, { sourceRow: row });
+  $('#chat-batch-cancel').addEventListener('click', () => endChatBatch(true));
+  $('#chat-batch').addEventListener('click', event => {
+    const button = event.target.closest('[data-batch-action]');
+    if (button && event.isTrusted) void applyChatBatch(button.dataset.batchAction);
+  });
+  $('#chat-list-pane').addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing || !chatBatch || !$('#overlay').hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    endChatBatch(true);
+  });
   // Type-ahead keeps its own little state: the letters so far and when the last
   // one arrived. A pause starts a new search rather than extending the old one.
   const typeAhead = { text: '', at: 0 };
   list.addEventListener('click', (event) => {
+    const picked = rowOf(event.target);
+    if (picked && (chatBatch || event.ctrlKey || event.metaKey) && !event.target.closest('[data-row-archive]')) {
+      event.preventDefault();
+      pickChat(picked.dataset.peer, event.shiftKey);
+      return;
+    }
     // The archive button is a row action, not a way into the chat.
     const archive = event.target.closest('[data-row-archive]');
     if (archive) {
@@ -5011,33 +5274,51 @@ function bindChatList() {
       void runArchive({ peer, scope: chatMenuScope() }, archive.dataset.rowArchive, archive);
       return;
     }
-    const row = rowOf(event.target);
-    if (row) openRow(row);
+    if (picked) openRow(picked);
   });
   // Pointer only: a keyboard user has the row's own name and preview already,
   // and a card that appears without a pointer would cover what they are reading.
   // Capture also receives enter/leave for every child. Only the row crossing
   // needs a card and the layout measurements to position it.
   list.addEventListener('pointerenter', (event) => {
-    if (event.pointerType !== 'touch' && event.target.matches('.row[data-peer]')) showChatHover(event.target);
+    if (!chatBatch && event.pointerType !== 'touch' && event.target.matches('.row[data-peer]')) showChatHover(event.target);
   }, true);
   list.addEventListener('pointerleave', (event) => {
     if (event.target.matches('.row[data-peer]')) hideChatHover();
   }, true);
   list.addEventListener('scroll', hideChatHover, { passive: true });
-  // Swipe a chat row to archive it, the way a phone does it. A mouse keeps the
-  // context menu and the archive button, so only a finger or a pen starts one -
-  // a drag with a mouse is a selection gesture, not an archive.
+  // Directions are physical in both writing systems. Copy already localized options.
+  const left = $('#chat-swipe-left'), right = $('#chat-swipe-right');
+  right.replaceChildren(...Array.from(left.options, option => option.cloneNode(true)));
+  for (const [select, fallback] of [[left, 'archive'], [right, 'off'], [$('#message-double-click'), 'off']]) {
+    const key = profileKey('uno-' + select.id);
+    let value = fallback;
+    try { value = localStorage.getItem(key) || fallback; } catch { /* session only */ }
+    select.value = value;
+    if (!select.value) select.value = fallback;
+    select.addEventListener('change', () => {
+      try { localStorage.setItem(key, select.value); } catch { /* session only */ }
+    });
+  }
+  const swipeActions = new Map([
+    ['archive', ['archive', 'unarchive']], ['mute', ['mute', 'unmute']],
+    ['read', ['mark_read', 'mark_unread']], ['pin', ['pin', 'unpin']],
+    ['delete', ['delete', 'leave']],
+  ]);
+  const swipeAction = (select, actions) => swipeActions.get(select.value)?.find(action => actions.includes(action));
   let swipe = null;
   const swipeLimit = 84;
   const resetSwipeRow = (row) => {
     row.style.transform = '';
     row.classList.remove('swiping');
+    delete row.dataset.swipeLabel;
+    delete row.dataset.swipeSide;
+    delete row.dataset.swipeReady;
   };
   list.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' || event.button !== 0) return;
+    if (chatBatch || archiveAllRunning || !['touch', 'pen'].includes(event.pointerType) || event.button !== 0) return;
     const row = rowOf(event.target);
-    const archive = row?.querySelector('[data-row-archive="archive"]');
+    const archive = row?.querySelector('[data-row-archive]');
     // Eligibility belongs to the row at pointerdown, not to a dialog that may
     // replace the Saved Messages placeholder before the finger lifts.
     if (!archive || event.target.closest('[data-row-archive]')) return;
@@ -5045,7 +5326,13 @@ function bindChatList() {
     // is ignored rather than taking over: a stray contact must not be able to
     // archive a row the first one never touched.
     if (swipe) return;
+    const dialog = state.dialogs.find(item => item.peer.key === row.dataset.peer);
+    if (!dialog) return;
+    const actions = chatMenuActions(dialog);
+    const toLeft = swipeAction(left, actions), toRight = swipeAction(right, actions);
+    if (!toLeft && !toRight) return;
     swipe = {
+      toLeft, toRight, folder: state.folder, peerInfo: dialog.peer,
       row, peer: row.dataset.peer, scope: chatMenuScope(), id: event.pointerId,
       x: event.clientX, y: event.clientY, dx: 0, moved: false,
     };
@@ -5062,24 +5349,28 @@ function bindChatList() {
       swipe = null;
       return;
     }
-    if (dx > 0) { resetSwipeRow(swipe.row); swipe.dx = 0; return; }
+    const action = dx < 0 ? swipe.toLeft : swipe.toRight;
+    if (!action) { resetSwipeRow(swipe.row); swipe.dx = 0; return; }
     if (Math.abs(dx) > 6) swipe.moved = true;
-    swipe.dx = Math.max(dx, -swipeLimit * 1.6);
+    swipe.dx = Math.sign(dx) * Math.min(Math.abs(dx), swipeLimit * 1.6);
+    swipe.row.dataset.swipeSide = dx < 0 ? 'left' : 'right';
+    swipe.row.dataset.swipeLabel = t(action === 'leave' ? chatMenuLeaveLabel(swipe.peerInfo) : chatMenuLabels[action]);
+    swipe.row.toggleAttribute('data-swipe-ready', Math.abs(dx) >= swipeLimit);
     swipe.row.style.transform = `translateX(${swipe.dx}px)`;
     swipe.row.classList.toggle('swiping', swipe.moved);
   });
   const endSwipe = (event) => {
     if (!swipe || (event.pointerId !== undefined && event.pointerId !== swipe.id)) return;
-    const { row, peer, dx, moved, scope } = swipe;
+    const { row, peer, dx, moved, scope, folder, toLeft, toRight } = swipe;
     swipe = null;
     resetSwipeRow(row);
-    if (event.type === 'pointercancel' || !moved || dx > -swipeLimit) return;
-    // The gesture belongs to the row and the account it started on: a switch
-    // mid-swipe must not archive a chat in the account now on screen.
-    if (!scope || chatMenuScope() !== scope) return;
-    // The archive button on the row is the control, so the same scope and the
-    // same call apply: a swipe is a second way to press it, not a second path.
-    void runArchive({ peer, scope }, 'archive', row.querySelector('[data-row-archive]'));
+    if (chatBatch || archiveAllRunning || event.type === 'pointercancel' || !moved || Math.abs(dx) < swipeLimit) return;
+    if (!scope || !dialogActionCurrent(scope) || state.folder !== folder || chatMenuRow(peer) !== row) return;
+    const action = dx < 0 ? toLeft : toRight;
+    const dialog = state.dialogs.find(item => item.peer.key === peer);
+    // Never invert the action if a live update arrived during the gesture.
+    if (!dialog || !action || swipeAction(dx < 0 ? left : right, chatMenuActions(dialog)) !== action) return;
+    void runChatAction({ peer, scope }, action, row.querySelector('[data-row-archive]'));
   };
   list.addEventListener('pointerup', endSwipe);
   list.addEventListener('pointercancel', endSwipe);
@@ -5092,6 +5383,14 @@ function bindChatList() {
   });
   list.addEventListener('keydown', (event) => {
     const row = rowOf(event.target);
+    if (row && !event.altKey && !event.isComposing && !event.target.closest('[data-row-archive]') &&
+        ((event.key === ' ' && (chatBatch || event.ctrlKey || event.metaKey)) ||
+         (event.key === 'Enter' && chatBatch))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) pickChat(row.dataset.peer, event.shiftKey);
+      return;
+    }
     if (!row || event.altKey || event.ctrlKey || event.metaKey) return;
     // Shift is a modifier for arrows and a capital letter for typing: a name
     // starting with "H" needs the same key as one starting with "h".
@@ -5157,12 +5456,14 @@ function bindChatList() {
 /* ---------- chat row context menu ---------- */
 
 const chatMenuLabels = {
+  select_chats: 'Select chats',
   open: 'Open chat', mark_read: 'Mark as read', mark_unread: 'Mark as unread',
   archive: 'Archive chat', unarchive: 'Unarchive chat', pin: 'Pin chat', unpin: 'Unpin chat',
   mute: 'Mute notifications', unmute: 'Unmute notifications', copy_username: 'Copy username',
   view_profile: 'View chat profile', clear_history: 'Clear history', delete: 'Delete chat', leave: 'Leave channel',
 };
 const chatMenuIcons = {
+  select_chats: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/>',
   send: '<path d="M3 4l18 8-18 8 3-8zM6 12h15"/>',
   open: '<path d="M20 11a7 7 0 0 1-10 6l-5 2 1-5a7 7 0 1 1 14-3z"/>',
   mark_read: '<path d="m5 12 4 4 10-10"/>',
@@ -5530,6 +5831,7 @@ function chatMenuActions(dialog) {
   actions.push(dialog.dialog.folder === 1 ? 'unarchive' : 'archive');
   if (!activeTelegramFolder()) actions.push(dialog.dialog.pinned ? 'unpin' : 'pin');
   actions.push(chatMenuMuted(dialog) ? 'unmute' : 'mute');
+  if (!archiveAllRunning) actions.push('select_chats');
   const saved = !isDeletedPeer(peerOf(peer)) && (peer === savedMessagesKey() ||
     state.status?.self?.id && peer === 'user:' + state.status.self.id);
   if (saved) return actions;
@@ -5544,6 +5846,10 @@ function chatMenuActions(dialog) {
 }
 
 function showChatRowMenu(row, point) {
+  if (chatBatch) {
+    $('#chat-batch-cancel').focus();
+    return true;
+  }
   const peer = row.dataset.peer;
   const scope = chatMenuScope();
   const dialog = state.dialogs.find(entry => entry.peer.key === peer);
@@ -5583,15 +5889,20 @@ function dialogActionCurrent(scope) {
 
 async function runChatMenuAction(action) {
   const target = chatMenuTarget;
+  closeChatRowMenu(true);
+  return runChatAction(target, action);
+}
+
+async function runChatAction(target, action, button) {
   const dialog = target && state.dialogs.find(entry => entry.peer.key === target.peer);
   const current = () => !!target && dialogActionCurrent(target.scope);
-  closeChatRowMenu(true);
   if (!current() || !dialog || !chatMenuActions(dialog).includes(action)) return;
+  if (action === 'select_chats') return pickChat(target.peer);
   if (action === 'open') {
     openPeer(target.peer);
     return;
   }
-  if (action === 'archive' || action === 'unarchive') return runArchive(target, action);
+  if (action === 'archive' || action === 'unarchive') return runArchive(target, action, button);
   if (action === 'copy_username') {
     if (!navigator.clipboard?.writeText) { toast(t('Could not copy'), true); return; }
     navigator.clipboard.writeText('@' + dialog.peer.username).then(() => {
@@ -5721,11 +6032,54 @@ function dialogActionFailureCopy(action, err, confirmed) {
 
 // All three archive controls share one in-flight lock. The original peer,
 // action and scope are checked again even when a menu was open during a sync.
-async function runArchive({ peer, scope }, action, button) {
+let archiveUndo = null;
+let archiveSequence = 0;
+
+function clearArchiveUndo() {
+  archiveSequence++;
+  if (!archiveUndo) return;
+  clearTimeout(archiveUndo.timer);
+  archiveUndo = null;
+  const bar = $('#archive-undo');
+  const hadFocus = bar.contains(document.activeElement);
+  bar.hidden = true;
+  $('#archive-undo-name').textContent = '';
+  $('#archive-undo-state').textContent = '';
+  if (hadFocus) $('#chatlist .row[tabindex="0"]')?.focus({ preventScroll: true });
+}
+
+function offerArchiveUndo(peer, scope, action, owner) {
+  const reverse = action === 'archive' ? 'unarchive' : 'archive';
+  const valid = () => {
+    if (!owner() || chatBatch || archiveAllRunning) return false;
+    const entry = state.dialogs.find(d => d.peer.key === peer);
+    return !!entry && chatMenuActions(entry).includes(reverse);
+  };
+  if (!valid()) return;
+  const bar = $('#archive-undo');
+  $('#archive-undo-name').textContent = peerTitle(peerOf(peer), t('Unnamed'));
+  $('#archive-undo-state').textContent = t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.');
+  bar.hidden = false;
+  const request = { peer, scope, reverse, valid };
+  archiveUndo = request;
+  const expire = () => {
+    if (archiveUndo !== request) return;
+    if (bar.contains(document.activeElement) || bar.matches(':hover')) {
+      request.timer = setTimeout(expire, 1000);
+    } else clearArchiveUndo();
+  };
+  request.timer = setTimeout(expire, 15000);
+}
+
+async function runArchive({ peer, scope }, action, button, undoing = false) {
   if (!scope || !peer || !['archive', 'unarchive'].includes(action)) return;
   const dialog = state.dialogs.find(entry => entry.peer.key === peer);
   const current = () => dialogActionCurrent(scope) && state.dialogs.some(entry => entry.peer.key === peer);
   if (!dialog || !current() || !chatMenuActions(dialog).includes(action)) return;
+  clearArchiveUndo();
+  const sequence = archiveSequence;
+  const owner = dialogOwnerGuard();
+  let refreshed = false;
   const actionKey = scope + '|' + peer;
   pendingChatMenuActions.add(actionKey);
   let confirmed = false;
@@ -5758,7 +6112,7 @@ async function runArchive({ peer, scope }, action, button) {
     toast(t(action === 'archive' ? 'Chat archived.' : 'Chat unarchived.'));
     // Leaving the archive view when its last chat leaves it reads as breakage;
     // refetch first so the empty state renders with fresh data.
-    await fetchDialogSnapshot(current);
+    refreshed = await fetchDialogSnapshot(current);
   } catch (err) {
     // A failed refresh cannot undo a successful Telegram write.
     if (confirmed) {
@@ -5778,6 +6132,7 @@ async function runArchive({ peer, scope }, action, button) {
   } finally {
     pendingChatMenuActions.delete(actionKey);
     button?.removeAttribute('aria-busy');
+    if (!undoing && refreshed && sequence === archiveSequence) offerArchiveUndo(peer, scope, action, owner);
   }
 }
 
@@ -5983,12 +6338,26 @@ function activePinnedMessage() {
 // otherwise what kind of thing is pinned, so a photo or a voice note is still
 // recognisable without opening it.
 function pinnedPreview(message) {
-  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (!message) return t('Go to message');
+  if (message.deleted || message.ttl || hiddenIdentity(message)) return t('Preview unavailable');
+  if (message.entities) {
+    try {
+      const entities = typeof message.entities === 'string' ? JSON.parse(message.entities) : message.entities;
+      if (!Array.isArray(entities) || entities.some(e => e?.t === 'spoiler')) return t('Preview unavailable');
+    } catch { return t('Preview unavailable'); }
+  }
+  const text = typeof message.text === 'string' ? message.text.trim().replace(/\s+/gu, ' ') : '';
   if (text) return clipText(text, 120);
-  const kind = message?.media_kind || '';
-  if (kind === 'photo' || kind === 'video' || kind === 'sticker') return t('Pinned media');
+  const kind = message.media_kind || '';
+  if (kind === 'photo') return t('Photo');
+  if (kind === 'video') return t('Video');
+  if (kind === 'sticker') return t('Sticker');
+  if (kind === 'voice') return t('Voice message');
+  if (kind === 'audio') return t('Audio');
+  if (kind === 'file') return t('File');
+  if (kind === 'poll') return t('Poll');
   if (kind) return t('Pinned attachment');
-  return t('Pinned message');
+  return t('Go to message');
 }
 
 // pinList is the chat's pins as the core answered them, with the position the
@@ -6010,7 +6379,7 @@ function resetPinList() {
 // read before that.
 function invalidatePins() {
   if (pinList.peer !== (state.active || '') || pinList.load !== state.chatLoad) return;
-  pinList = { ...pinList, ids: [], total: 0, complete: true, index: 0, asked: false, gen: (pinList.gen || 0) + 1 };
+  pinList = { ...pinList, ids: [], previews: null, total: 0, complete: true, index: 0, asked: false, gen: (pinList.gen || 0) + 1 };
 }
 
 function pinsForThisChat() {
@@ -6027,18 +6396,27 @@ async function askForPins() {
   if (!list || list.asked) return;
   const gen = list.gen;
   list.asked = true;
+  // Changes received while the search is in flight supersede its snippets.
+  const changed = list.pendingChanges = new Set();
   try {
-    const answer = await api(`/api/pins?peer=${encodeURIComponent(key)}`);
+    const answer = await api(`/api/pins?peer=${encodeURIComponent(key)}`, { deadlineMs: 35000 });
     // The reply is only good for the list it was asked for: a chat switch, a
     // changed window or a pin that changed while it was in flight all make it
     // describe a list nobody is showing.
     if (state.active !== key || state.chatLoad !== load || chatMenuScope() !== scope ||
         accountView.changing || pinList.gen !== gen) return;
-    const ids = Array.isArray(answer?.ids) ? answer.ids.filter((id) => Number.isSafeInteger(id) && id > 0) : [];
+    const ids = Array.isArray(answer?.ids) ? [...new Set(answer.ids.filter(id => telegramCursor(id) === id && id > 0))] : [];
+    const previews = new Map();
+    for (const id of ids.slice(0, 12)) {
+      const text = answer?.previews?.[id];
+      if (!changed.has(id) && typeof text === 'string' && text.length <= 360) previews.set(id, text);
+    }
     const total = Number(answer?.total) || ids.length;
-    pinList = { peer: key, load, ids, total: Math.max(total, ids.length), complete: answer?.complete !== false && total <= ids.length, index: 0, asked: true, gen };
+    pinList = { peer: key, load, ids, previews, total: Math.max(total, ids.length), complete: answer?.complete !== false && total <= ids.length, index: 0, asked: true, gen };
   } catch (_) {
     // Keep what the banner already knew.
+  } finally {
+    list.pendingChanges = null;
   }
   renderPinnedBar();
 }
@@ -6352,15 +6730,19 @@ function renderPinnedBar() {
   // them.
   const short = list && list.ids.length > 0 && !list.complete;
   bar.dataset.complete = short ? 'false' : 'true';
-  if (position === 0 && !short) {
+  if (count === 1 && !short) {
     $('#pinned-label').textContent = t('Pinned');
-  } else if (short) {
+  } else {
     $('#pinned-label').textContent = t('Pinned message #{n} of {total}')
       .replace('{n}', String(position + 1)).replace('{total}', String(Math.max(list.total, count)));
-  } else {
-    $('#pinned-label').textContent = t('Pinned message #{n}').replace('{n}', String(position + 1));
   }
-  $('#pinned-preview').textContent = pinnedPreview(message);
+  const preview = list?.previews?.get(shown);
+  $('#pinned-preview').textContent = pinnedPreview(message || (preview && {
+    peer_key: state.active, msg_id: shown, text: preview,
+  }));
+  bar.style.setProperty('--pin-offset', (count > 1 ? 100 * position / (count - 1) : 0) + '%');
+  $('#pinned-prev').title = t('Previous pinned message');
+  $('#pinned-next').title = t('Next pinned message');
   const step = count > 1;
   $('#pinned-prev').hidden = !step;
   $('#pinned-next').hidden = !step;
@@ -6563,6 +6945,19 @@ function showMessageDetails(message) {
   $('#alert-modal')?.classList.add('info');
 }
 
+function bindChatControls() {
+  for (const input of $$('.composer-options input')) {
+    const pref = profileKey('uno-' + input.id);
+    try { input.checked = localStorage.getItem(pref) !== '0'; } catch { /* default on */ }
+    input.addEventListener('change', () => {
+      try { localStorage.setItem(pref, input.checked ? '1' : '0'); } catch { /* session only */ }
+      if (!input.checked && input.id === 'show-emoji') closeEmoji();
+      if (!input.checked && input.id === 'show-commands') closeBotCommands();
+      paintComposerControls();
+    });
+  }
+}
+
 // Visibility can only narrow the actions available for this message.
 const menuVisibility = new Map();
 function menuActionVisible(action, extended) {
@@ -6627,19 +7022,28 @@ function showMessageMenu(row, point, trigger = null, keyboard = false, extended 
       rect: bubble.getBoundingClientRect(),
     };
   }
-  const actions = messageMenuActions(row, message).filter(action => menuActionVisible(action, extended));
+  const available = messageMenuActions(row, message);
+  const actions = available.filter(action => menuActionVisible(action, extended));
   menu.innerHTML = actions.map(a => `<button type="button" role="menuitem" tabindex="-1" data-message-menu-action="${a}">${esc(t(messageMenuLabels[a]))}</button>`).join('');
+  if (!extended && available.some(a => menuVisibility.get(a) === 'extended')) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.setAttribute('role', 'menuitem');
+    more.tabIndex = -1;
+    more.dataset.messageMenuAction = 'more';
+    more.textContent = t('More actions');
+    menu.append(more);
+  }
   menu.hidden = false;
   if (menuActionVisible('download', extended)) addVideoMessageMenuItem(menu, row, message, messageMenuTarget);
   trigger?.setAttribute('aria-expanded', 'true');
   positionMessageMenu(menu, row, point, trigger);
   const target = messageMenuTarget;
   requestAnimationFrame(() => {
-    // A key or assistive technology may have focused a different action
-    // before this frame. Keep that choice when Enter arrives.
-    if (messageMenuTarget === target && !menu.contains(document.activeElement)) {
-      menu.firstElementChild?.focus({ preventScroll: true });
-    }
+    if (messageMenuTarget !== target || menu.contains(document.activeElement)) return;
+    const extra = extended && $$('[data-message-menu-action]', menu).find(el => menuVisibility.get(el.dataset.messageMenuAction) === 'extended');
+    (extra || menu.firstElementChild)?.focus({ preventScroll: true });
+    if (extra) extra.scrollIntoView({ block: 'nearest' });
   });
   return true;
 }
@@ -6777,6 +7181,30 @@ function bindMessageMenu() {
   const history = $('#messages');
   const menu = $('#message-menu');
   bindMessageActionPlacement(history);
+  const doubleClick = $('#message-double-click');
+  const messageEdge = event => {
+    if (!event.isTrusted || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        doubleClick.value === 'off' || state.editing || topicReadOnly() || window.getSelection()?.isCollapsed === false) return;
+    const el = event.target;
+    if (!el.matches('.bubble') && !el.closest('.meta')) return;
+    if (el.closest('a, button, [role="button"], input, [contenteditable], .shot, .video-surface, .body')) return;
+    const row = el.closest('.bubble')?.closest('.msg');
+    const message = messageMenuMessage(row);
+    if (message && messageMenuActions(row, message).includes(doubleClick.value)) return { row, message };
+  };
+  history.addEventListener('mousedown', event => {
+    if (event.detail === 2 && messageEdge(event)) event.preventDefault();
+  });
+  history.addEventListener('dblclick', event => {
+    const target = messageEdge(event);
+    if (!target) return;
+    event.preventDefault();
+    if (doubleClick.value === 'reply') startReply(target.message.msg_id);
+    if (doubleClick.value === 'react') {
+      openReactionPicker(target.message.msg_id);
+      target.row.querySelector('#react-picker button')?.focus({ preventScroll: true });
+    }
+  });
   const visibleTarget = () => {
     const bounds = history.getBoundingClientRect();
     return [...history.querySelectorAll('.msg')].reverse().find(row => {
@@ -6858,6 +7286,10 @@ function bindMessageMenu() {
     const target = messageMenuTarget;
     const message = target && messageMenuMessage(target.row);
     const action = button?.dataset.messageMenuAction;
+    if (action === 'more' && message && message === target.message && messageMenuCurrent(target)) {
+      showMessageMenu(target.row, null, target.trigger, true, true);
+      return;
+    }
     closeMessageMenu(true);
     if (!message || message !== target.message || !messageMenuCurrent(target) ||
         messageMenuMessage(target.row) !== message || !messageMenuActions(target.row, message).includes(action)) return;
@@ -7111,10 +7543,60 @@ function menuItemMarkup(attr, action, label, icon) {
 // Only a fresh, explicitly requested snapshot. Never decorate scheduled
 // previews with regular message actions: their IDs are a different namespace.
 let scheduledView = null;
+const scheduleDays = [0, 1, 7, 14, 30, 91, 182, 365];
+function scheduleInterval(seconds) {
+  const days = seconds / 86400;
+  if (!scheduleDays.includes(days)) return t('Repeats');
+  if (days === 0) return t('Once');
+  if (days === 1) return t('Every day');
+  if (days === 7) return t('Every week');
+  if (days === 14) return t('Every two weeks');
+  return t('Every {days} days').replace('{days}', days.toLocaleString(dateLocale()));
+}
+
+function resetScheduleForm() {
+  $('#schedule-new').open = false;
+  $('#schedule-form').reset();
+  $('#schedule-repeat').value = '0';
+  $('#schedule-repeat-note').hidden = true;
+  for (const field of $('#schedule-form').elements) field.disabled = false;
+  $('#schedule-result').textContent = '';
+  $('#schedule-submit').textContent = t('Schedule');
+}
+
+function scheduleZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || t('Local time');
+}
+
+function paintScheduleTime() {
+  const input = $('#schedule-date');
+  const button = $('#schedule-submit');
+  const date = new Date(input.value);
+  if (!Number.isFinite(date.getTime())) {
+    button.textContent = t('Schedule');
+    return;
+  }
+  const label = scheduledView?.target.peer === savedMessagesKey() ? t('Remind me on {date}') : t('Schedule for {date}');
+  const time = new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+  button.textContent = label.replace('{date}', time.format(date));
+}
+
+function prepareScheduleTime() {
+  const input = $('#schedule-date');
+  if (!input.value) {
+    // Round up to the next minute in the destination instant's local offset.
+    const date = new Date(Math.ceil(Date.now() / 60000) * 60000 + 10 * 60000);
+    input.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+  $('#schedule-zone').textContent = scheduleZone();
+  paintScheduleTime();
+}
+
 function closeScheduled() {
   const view = scheduledView;
   if (!view) return;
   scheduledView = null;
+  resetScheduleForm();
   view.request?.abort();
   const box = $('#scheduled');
   if (box.open) box.close();
@@ -7129,12 +7611,122 @@ function scheduledCurrent(view) {
     chatHeaderMenuModel().actions.includes('scheduled');
 }
 
-function openScheduled(target) {
-  if (!chatHeaderMenuCurrent(target) || scheduledView) return;
+function canScheduleText() {
+  return !topicReadOnly() && !state.selectMode && !(channelJoinCurrent(channelJoin) && !channelJoin.joined);
+}
+
+function openScheduled(target, compose = false) {
+  if (!chatHeaderMenuCurrent(target) || scheduledView || !chatHeaderMenuModel().actions.includes('scheduled')) return;
   scheduledView = { target };
+  resetScheduleForm();
+  $('#schedule-new').hidden = !canScheduleText();
+  $('#schedule-repeat-options').hidden = state.status?.self?.premium !== true;
+  $('#schedule-new').open = compose && canScheduleText();
+  $('#schedule-silent').checked = state.silent === true;
+  if ($('#schedule-new').open) prepareScheduleTime();
   $('#scheduled-peer').textContent = target.title;
   $('#scheduled').showModal();
+  if ($('#schedule-new').open) $('#schedule-text').focus();
   void refreshScheduled(scheduledView);
+}
+
+// A wall-clock value must identify exactly one instant. Reject both skipped
+// and repeated times, including half-hour transitions on older WebViews.
+function scheduleSeconds(input) {
+  const value = input.value;
+  let seconds;
+  try {
+    if (!value) throw new RangeError();
+    if (globalThis.Temporal?.ZonedDateTime) {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const time = Temporal.ZonedDateTime.from(value + '[' + zone + ']', { disambiguation: 'reject' });
+      seconds = Math.floor(time.epochMilliseconds / 1000);
+    } else {
+      const date = new Date(value);
+      const utc = Date.parse(value + 'Z');
+      const matches = new Set();
+      for (const delta of [-86400000, 0, 86400000]) {
+        const offset = new Date(date.getTime() + delta).getTimezoneOffset();
+        const instant = utc + offset * 60000;
+        if (new Date(instant).getTimezoneOffset() === offset) matches.add(instant);
+      }
+      if (matches.size !== 1) throw new RangeError();
+      seconds = Math.floor(date.getTime() / 1000);
+    }
+  } catch {
+    if (value) throw new Error(t('Choose a different time. The clock changes at this hour.'));
+  }
+  if (!Number.isInteger(seconds) || seconds < Math.floor(Date.now() / 1000) + 60 || seconds >= 0x7ffffffe) {
+    throw new Error(t('Choose a time at least one minute from now.'));
+  }
+  return seconds;
+}
+
+async function scheduleText(view) {
+  if (!scheduledCurrent(view) || view.sending || !canScheduleText() || !$('#schedule-new').open) return;
+  const { peer, account } = view.target;
+  const result = $('#schedule-result');
+  const text = $('#schedule-text').value.trim();
+  if (!text || messageTextUnits(text) > MESSAGE_UNIT_LIMIT) {
+    result.textContent = text ? t('Message is too long') : t('Write a message first.');
+    return $('#schedule-text').focus();
+  }
+  const date = $('#schedule-date');
+  if ($('#schedule-zone').textContent !== scheduleZone()) {
+    prepareScheduleTime();
+    result.textContent = t('Time zone changed. Check the time before scheduling.');
+    return date.focus();
+  }
+  let when;
+  try { when = scheduleSeconds(date); }
+  catch (error) {
+    result.textContent = error.message;
+    return date.focus();
+  }
+  if (sendWaitBlocks(peer)) return;
+  const silent = $('#schedule-silent').checked;
+  const period = Number($('#schedule-repeat').value);
+  if (period && (state.status?.self?.premium !== true || $('#schedule-repeat-options').hidden)) {
+    $('#schedule-repeat').value = '0';
+    $('#schedule-repeat-note').hidden = true;
+    $('#schedule-repeat-options').hidden = true;
+    return;
+  }
+  view.sending = true;
+  for (const field of $('#schedule-form').elements) field.disabled = true;
+  result.textContent = '';
+  // The nonce belongs to the intent, not the attempt. A submission that comes
+  // back unconfirmed has not told us whether the queue took it, so a retry of the
+  // same text for the same time must carry the same nonce - otherwise the retry
+  // is a second item. Editing any field makes it a different intent.
+  const intent = JSON.stringify([peer, account, text, when, silent, period]);
+  if (view.scheduleIntent?.key !== intent) {
+    view.scheduleIntent = { key: intent, nonce: Math.floor(Math.random() * Number.MAX_SAFE_INTEGER) + 1 };
+  }
+  try {
+    const data = await withTimeout(api('/api/schedule-text', {
+      method: 'POST', deadlineMs: 22000,
+      body: JSON.stringify({ peer, account, text, schedule_date: when, silent, repeat_period: period, nonce: view.scheduleIntent.nonce }),
+    }), 22500);
+    if (!scheduledCurrent(view)) return;
+    if (data?.scheduled !== true || data.peer !== peer || data.account !== account ||
+        data.schedule_date !== when || data.repeat_period !== period) throw new Error();
+    resetScheduleForm();
+    view.scheduleIntent = null;
+    $('#schedule-silent').checked = state.silent === true;
+    result.textContent = t('Scheduled for {chat}').replace('{chat}', () => view.target.title);
+    $('#schedule-new summary').focus();
+    if (view.request) view.refreshAfterSend = true;
+    else void refreshScheduled(view);
+  } catch {
+    if (scheduledCurrent(view)) result.textContent = t('Could not confirm scheduling. Refresh the queue before trying again.');
+  } finally {
+    view.sending = false;
+    if (view === scheduledView) {
+      for (const field of $('#schedule-form').elements) field.disabled = false;
+      if (!scheduledCurrent(view)) closeScheduled();
+    }
+  }
 }
 
 async function refreshScheduled(view) {
@@ -7165,7 +7757,8 @@ async function refreshScheduled(view) {
       const text = document.createElement('p');
       const date = item.date === 0x7ffffffe ? t('When online') : dates.format(item.date * 1000);
       when.textContent = item.processing ? t('Processing video') : date;
-      if (item.repeats) when.textContent += ' · ' + t('Repeats');
+      if (item.repeats) when.textContent += ' · ' + (item.repeat_period > 0 ? scheduleInterval(item.repeat_period) : t('Repeats'));
+      if (item.silent === true) when.textContent += ' · ' + t('Send without sound');
       text.dir = 'auto';
       text.textContent = item.preview || t('Preview unavailable');
       row.append(when, text);
@@ -7183,12 +7776,27 @@ async function refreshScheduled(view) {
       view.request = null;
       button.removeAttribute('aria-disabled');
       if (!scheduledCurrent(view)) closeScheduled();
+      else if (view.refreshAfterSend) {
+        view.refreshAfterSend = false;
+        void refreshScheduled(view);
+      }
     }
   }
 }
 
 function bindScheduled() {
   const box = $('#scheduled');
+  $('#schedule-new').addEventListener('toggle', event => {
+    if (event.currentTarget.open && scheduledCurrent(scheduledView) && !$('#schedule-date').value) prepareScheduleTime();
+  });
+  $('#schedule-date').addEventListener('input', paintScheduleTime);
+  const repeat = $('#schedule-repeat');
+  for (const days of scheduleDays) repeat.add(new Option(scheduleInterval(days * 86400), String(days * 86400)));
+  repeat.addEventListener('change', () => { $('#schedule-repeat-note').hidden = repeat.value === '0'; });
+  $('#schedule-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (event.isTrusted) void scheduleText(scheduledView);
+  });
   box.addEventListener('close', () => { if (!box.open) closeScheduled(); });
   $('#scheduled-close').addEventListener('click', closeScheduled);
   $('#scheduled-refresh').addEventListener('click', event => {
@@ -8330,6 +8938,10 @@ function callPhase(payload) {
     const detail = counts.length ? ' (' + counts.join(' · ') + ')' : '';
     toast(t('Could not connect through a relay. Uno avoids direct calls to protect your IP address.') + detail, true);
   }
+  else if (payload.phase === 'media_timeout') toast(t('The local audio or video connection failed. Check your devices and try again.'), true);
+  else if (payload.phase === 'answer_timeout') toast(t('The call timed out before it was answered.'), true);
+  else if (payload.phase === 'relay_timeout') toast(t('The call relay timed out. Check your connection and try again.'), true);
+  else if (payload.phase === 'signaling_failed') toast(t('Call setup was interrupted. Try again.'), true);
   else if (payload.phase === 'failed') toast(t('The call could not connect.'), true);
   else if (payload.phase === 'private') toast(t('Telegram does not allow a direct call with this person.'), true);
   else toast(t('Call ended'));
@@ -8411,7 +9023,10 @@ async function startOutgoingCall(view) {
       });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' && callCurrent(view)) endOutgoingCall(view);
+      if (pc.connectionState === 'failed' && callCurrent(view)) {
+        toast(t('The local audio or video connection failed. Check your devices and try again.'), true);
+        endOutgoingCall(view);
+      }
     };
     for (const track of stream.getTracks()) {
       track.onended = () => endOutgoingCall(view);
@@ -10242,7 +10857,25 @@ function paintPeerProfile(profile, view, status = '') {
         const fromKey = /^[a-z]+:([0-9]{1,20})$/.exec(view.peer);
         if (fromKey) id = fromKey[1];
       }
-      if (id) add('Peer ID', id, 'ltr');
+      if (id) {
+        add('Peer ID', id, 'ltr');
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'ghost copy-id';
+        copy.textContent = t('Copy');
+        copy.setAttribute('aria-label', t('Copy peer ID'));
+        copy.addEventListener('click', async event => {
+          if (!event.isTrusted || !copy.isConnected || !peerProfileCurrent(view) || !$('#peer-profile').open ||
+              !document.documentElement.hasAttribute('data-show-peer-id')) return;
+          try {
+            await navigator.clipboard.writeText(id);
+            if (peerProfileCurrent(view)) toast(t('Copied'));
+          } catch {
+            if (peerProfileCurrent(view)) toast(t('Could not copy'), true);
+          }
+        });
+        rows.lastElementChild.prepend(copy);
+      }
     }
   }
   rows.hidden = !rows.childElementCount;
@@ -12868,6 +13501,21 @@ function deletedMarkIcon() {
     + '<path d="m4.7 11.2 6.6-6.6"/></svg>';
 }
 
+// Measure whole emoji clusters, including sequences joined into a single glyph.
+let emojiSegments;
+function plainEmojiCount(m) {
+  if (!m.text || m.text.length > 128 || m.media_kind || (m.entities && m.entities !== '[]') ||
+      !/^[\p{Emoji}\s]/u.test(m.text) || !Intl.Segmenter) return 0;
+  emojiSegments ||= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  let count = 0;
+  for (const { segment } of emojiSegments.segment(m.text.trim())) {
+    if (/^\s+$/u.test(segment)) continue;
+    if (++count > 3 || segment.includes('\uFE0E') ||
+        !/^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)/u.test(segment)) return 0;
+  }
+  return count;
+}
+
 // What the bubble carries, decided here and reported to the caller: the rules
 // that used to ask a rendered bubble whether it contained a card, a dice, a poll
 // or a document now read a class this function sets while it draws the same
@@ -13037,7 +13685,8 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     // Bound ink from extreme combining runs without changing text, entity
     // offsets or the user's optional stacked-mark filtering preference.
     const stacked = /\p{M}{8,}/u.test(m.text);
-    html += `<span class="body${stacked ? ' stacked-marks' : ''}" dir="auto">${renderText(m)}</span>`;
+    const emojiCount = plainEmojiCount(m);
+    html += `<span class="body${stacked ? ' stacked-marks' : ''}" dir="auto"${emojiCount ? ` data-emoji-count="${emojiCount}"` : ''}>${renderText(m)}</span>`;
     const versions = earlierVersions(m);
     // One previous version keeps the line it has always had. More than one
     // opens into the list, because a bubble that grows a paragraph for every
@@ -14058,6 +14707,11 @@ function quoteSourceBlocked(peer, id) {
 // The accepted source changes independently of its quote. Retire an ask at
 // that moment, before merging a new page or removing an old source row.
 function retireQuoteSource(peer, id, deleted = false, clear = true, hidden = null) {
+  if (peer === state.active && clear) {
+    const list = pinsForThisChat();
+    list?.pendingChanges?.add(id);
+    list?.previews?.delete(id);
+  }
   const view = quoteSourceVisit(peer);
   if (!view || !telegramCursor(id)) return;
   if (deleted) view.deleted.add(id);
@@ -14272,15 +14926,11 @@ async function doForward(view, toKey) {
   if ($('#forward-silent').checked) options.silent = true;
   if ($('#forward-later').checked) {
     const input = $('#forward-date');
-    const date = new Date(input.value);
-    const seconds = Math.floor(date.getTime() / 1000);
-    // Reject nonexistent local times during a daylight-saving jump.
-    if (!Number.isInteger(seconds) || seconds < Math.floor(Date.now() / 1000) + 60 ||
-        seconds > 2147483647 || date.getHours() !== Number(input.value.slice(11, 13))) {
+    try { options.schedule_date = scheduleSeconds(input); }
+    catch (error) {
       input.focus();
-      return toast(t('Choose a time at least one minute from now.'), true);
+      return toast(error.message, true);
     }
-    options.schedule_date = seconds;
   }
   const selected = new Set(ids);
   const messages = state.messages.filter(m => selected.has(m.msg_id));
@@ -15816,12 +16466,22 @@ function scanVisibleUnread() {
     .finally(() => { partialReadBusy = false; });
 }
 
+let historyRetry = null;
 function reloadCurrentHistory() {
   const view = linkedPostView;
   const peer = view ? view.peer : state.active;
   if (!peer) return;
   if (view && !linkedPostCurrent(view)) return;
-  void reloadHistoryThen(peer, view);
+  const load = state.chatLoad, scope = chatMenuScope(), account = signedInAccount();
+  if (accountView.changing || (historyRetry?.load === load && historyRetry.scope === scope &&
+      historyRetry.peer === peer && historyRetry.account === account)) return;
+  const owner = historyRetry = { peer, load, scope, account };
+  const retry = $('#chat-retry');
+  if (retry) { retry.disabled = true; retry.textContent = t('Loading…'); }
+  void reloadHistoryThen(peer, view, owner).finally(() => {
+    if (historyRetry === owner) historyRetry = null;
+    if (retry?.isConnected) { retry.disabled = false; retry.textContent = t('Try again'); }
+  });
 }
 
 // A reload has to re-establish what the chat is missing before it opens the
@@ -15830,17 +16490,20 @@ function reloadCurrentHistory() {
 // back, and when the walk could not reach known ground, how far behind the chat
 // still is. That is information, not an apology, and it is the difference
 // between the app saying what happened and saying it is sorry.
-async function reloadHistoryThen(peer, view) {
+async function reloadHistoryThen(peer, view, owner) {
   let result = null;
   try {
     result = await api('/api/history/reload', {
       method: 'POST',
+      deadlineMs: 35000,
       body: JSON.stringify({ peer }),
     });
   } catch (_) {
     // The page still opens below, and its own state says why if it cannot.
     result = null;
   }
+  if (historyRetry !== owner || state.active !== peer || state.chatLoad !== owner.load || accountView.changing ||
+      chatMenuScope() !== owner.scope || signedInAccount() !== owner.account) return;
   if (result?.ran && result.recovered > 0) {
     if (result.reached) {
       toast(tn('Recovered {n} messages.', result.recovered));
@@ -16505,7 +17168,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
   }
   if (channelPreview && !around) params.set('verify_access', '1');
   const preview = topic > 0 || aroundID || channelPreview ? Promise.resolve() :
-    api('/api/messages?' + params + '&cached=1').then((data) => {
+    api('/api/messages?' + params + '&cached=1', { deadlineMs: 10000 }).then((data) => {
       if (!current() || !allowPreview || !data.messages?.some((m) => m.peer_key === key)) return;
       if (resume && !data.messages.some(m => m.peer_key === key && m.msg_id === resume.id)) return;
       if (resume) acceptHistoryEdge(data, key);
@@ -16516,7 +17179,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
 
   try {
     if (resume) params.set('refill', '1');
-    let data = await api('/api/messages?' + params);
+    let data = await api('/api/messages?' + params, { deadlineMs: 35000 });
     if (!current()) return false;
     if (resume && !data.messages?.some(m => m.peer_key === key && m.msg_id === resume.id)) {
       return resumeUnavailable();
@@ -16534,6 +17197,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       }
     }
     allowPreview = false;
+    if (jumpView && data?.unread_cached === true) toast(t('Telegram is slow to answer. Showing cached messages.'));
     if (channelPreview && data.refresh_failed) throw new Error(t('Telegram did not answer.'));
     if (linkView && !data?.messages?.some(msg => msg.peer_key === key && msg.msg_id === around)) {
       throw new Error(chatHistoryFailure());
@@ -16738,7 +17402,7 @@ async function openPeer(key, around = 0, linked = null, opts = {}) {
       void openPeer(key);
       return true;
     }
-    if (err.code === 'jump_unavailable' && jumpView) {
+    if ((err.code === 'jump_unavailable' || (useBridge() && err.status === 504)) && jumpView && !linkView) {
       // Telegram did not answer with the window. That is not the unread being
       // lost, and it is not something "Try again" alone can describe: the chat
       // opens at the newest messages and says what happened.
@@ -17164,7 +17828,7 @@ function paintBotCommandControl() {
   const button = $('#btn-bot-commands');
   if (!button) return;
   const target = botCommandTarget();
-  button.hidden = !target;
+  button.hidden = !target || !$('#show-commands').checked;
   button.textContent = t('Commands');
   button.setAttribute('aria-label', t('Bot commands'));
   if (botCommandsView && !sameBotView(botCommandsView.target, target)) closeBotCommands();
@@ -17608,7 +18272,7 @@ function installVoiceCapture() {
       // second press is refused rather than queued: a queue would start a
       // recording the person is no longer waiting for.
       if (pending || current) throw new Error('a recording is already running');
-      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination, cancelled: false };
+      const session = { stream: null, recorder: null, chunks: [], startedAt: 0, target: destination, cancelled: false, silent: state.silent === true };
       pending = session;
       let acquired;
       try {
@@ -17668,7 +18332,7 @@ function installVoiceCapture() {
           resolve(blob);
         }, { once: true });
         try { recorder.stop(); } catch (e) { release(session); resolve(null); }
-      }).then((blob) => sendVoiceNote(blob, seconds, session.target, session.peaks));
+      }).then((blob) => sendVoiceNote(blob, seconds, session.target, session.peaks, session.silent));
     },
     async cancel() {
       // Cancel leaves nothing behind: the recorder stops, its chunks are dropped,
@@ -17698,7 +18362,7 @@ function installVoiceCapture() {
 
 // A voice note goes out on the audio path that already exists, as a file the
 // review flow would have produced, with the duration the timer showed.
-async function sendVoiceNote(blob, seconds, target, peaks) {
+async function sendVoiceNote(blob, seconds, target, peaks, silent = false) {
   // The attachment path takes a structured destination - the peer, the account,
   // the scope and the loaded chat - and validates it against the live one before
   // it uploads. `textSendView` returns a predicate, not that object: handing it
@@ -17719,7 +18383,7 @@ async function sendVoiceNote(blob, seconds, target, peaks) {
   }
   const extension = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
   const file = new File([blob], `voice-${Date.now()}.${extension}`, { type: blob.type || 'audio/webm' });
-  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent: false,
+  pendingAttachment = { target, file, originalDraft: null, sending: false, duration: seconds, silent,
     wave: Array.isArray(peaks) && peaks.length ? peaks.slice() : null };
   await sendAttachment();
 }
@@ -17856,7 +18520,7 @@ function paintComposerControls() {
   // mic and Send are all drawn, and Send is disabled rather than hidden while
   // there is nothing to send. The mic is the one control that is absent when the
   // build cannot record, because a mic that records nothing is worse than none.
-  mic.hidden = recording || !capable;
+  mic.hidden = recording || !capable || !$('#show-mic').checked;
   send.hidden = recording;
   const units = messageTextUnits($('#composer').value);
   const over = units > MESSAGE_UNIT_LIMIT;
@@ -17890,10 +18554,9 @@ function paintComposerControls() {
     badge.remove();
   }
   // The editor and the rest of the row step aside for the recording bar.
-  for (const id of ['#composer', '#btn-plus', '#btn-emoji']) {
-    const el = $(id);
-    if (el) el.hidden = recording;
-  }
+  $('#composer').hidden = recording;
+  $('#btn-plus').hidden = recording || (!state.silent && !$('#show-attach').checked);
+  $('#btn-emoji').hidden = recording || !$('#show-emoji').checked;
   const labels = {
     '#btn-mic': 'Record a voice message',
     '#voice-cancel': 'Cancel recording',
@@ -18605,6 +19268,7 @@ async function sendLargeAttachment(draft, caption, { beforeUpload, onUploadProgr
     beforeUpload();
     const created = await postLargeUpload('begin', {
       peer: draft.target.peer, name: draft.file.name, mime: draft.file.type, caption, size: draft.file.size,
+      silent: draft.silent === true,
     });
     if (!/^[a-f0-9]{32}$/.test(created?.id || '')) throw new Error('invalid staging reply');
     draft.stageID = created.id;
@@ -21867,6 +22531,7 @@ function handleEvent(name, payload) {
       const wasReady = state.status && state.status.state === 'ready';
       const previousSupportOwner = signedInAccount();
       if (payload.state !== 'ready' || String(payload.self?.id || '') !== previousSupportOwner) {
+        endChatBatch();
         retireActionConfirm();
         retireSendWaits();
         translator?.retire?.(); retireMessageShot();
@@ -21876,6 +22541,7 @@ function handleEvent(name, payload) {
       const switchedAccount = signedInAccount() !== previousSupportOwner;
       if (switchedAccount) {
         ++dialogOwnerGeneration;
+        clearArchiveUndo();
         pendingDialogSnapshot = null;
         retireBotCommands();
         sharedMedia?.close(false);
@@ -27111,6 +27777,60 @@ function bindSharedMedia() {
   });
 }
 
+// Compare local clock readings, never dates or UTC offsets. The night can
+// cross midnight, and the end minute belongs to the day theme.
+function isThemeNight(now, start, end) {
+  const clock = [now.getHours(), now.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+  return start > end ? clock >= start || clock < end : clock >= start && clock < end;
+}
+
+function bindAutomaticTheme(savedTheme) {
+  const manual = $('#theme'), mode = $('#auto-theme');
+  const day = $('#day-theme'), night = $('#night-theme');
+  const start = $('#night-start'), end = $('#night-end');
+  const system = window.matchMedia('(prefers-color-scheme: dark)');
+  manual.value = savedTheme;
+  if (!manual.value) manual.value = 'uno-mint';
+  const light = ['telegram-light', 'parchment', 'warm-light'];
+  for (const option of manual.options) {
+    (light.includes(option.value) ? day : night).append(option.cloneNode(true));
+  }
+  const fields = [[mode, 'off'], [day, light.includes(manual.value) ? manual.value : 'telegram-light'],
+    [night, light.includes(manual.value) ? 'uno-mint' : manual.value], [start, start.defaultValue], [end, end.defaultValue]];
+  let timer;
+  function apply() {
+    clearTimeout(timer);
+    const scheduled = mode.value === 'schedule';
+    const now = new Date();
+    const dark = scheduled ? isThemeNight(now, start.value, end.value) : system.matches;
+    manual.closest('.setting-row').hidden = mode.value !== 'off';
+    $('#auto-theme-options').hidden = mode.value === 'off';
+    $('#theme-hours').hidden = !scheduled;
+    const theme = mode.value === 'off' ? manual.value : dark ? night.value : day.value;
+    if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme;
+    if (scheduled && !document.hidden) timer = setTimeout(apply, 60000 - now.getSeconds() * 1000 - now.getMilliseconds());
+  }
+  for (const [field, fallback] of fields) {
+    const key = profileKey('uno-' + field.id);
+    field.value = localStorage.getItem(key) || fallback;
+    if (!field.value || !field.validity.valid) field.value = fallback;
+    field.addEventListener('change', () => {
+      if (!field.value || !field.validity.valid) field.value = fallback;
+      apply();
+      localStorage.setItem(key, field.value);
+    });
+  }
+  manual.addEventListener('change', () => {
+    apply();
+    localStorage.setItem(profileKey('uno-theme-followed-default'), '1');
+    localStorage.setItem(profileKey('uno-theme'), manual.value);
+  });
+  system.addEventListener('change', apply);
+  document.addEventListener('visibilitychange', apply);
+  window.addEventListener('focus', apply);
+  apply();
+}
+
 function bindApp() {
   bindSharedMedia();
   bindTranslate();
@@ -27678,14 +28398,21 @@ function bindApp() {
   // One plus opens the three ways to send a file, and the silent switch, which
   // is a state rather than an action and so lives inside the menu.
   const attachMenu = $('#attach-menu');
-  const attachItems = () => [...attachMenu.querySelectorAll('[role^="menuitem"]')];
+  const attachItems = () => [...attachMenu.querySelectorAll('[role^="menuitem"]:not([hidden])')];
+  let scheduleTarget = null;
   function closeAttachMenu(restoreFocus) {
     if (attachMenu.hidden) return;
+    scheduleTarget = null;
     attachMenu.hidden = true;
     $('#btn-plus').setAttribute('aria-expanded', 'false');
     if (restoreFocus) $('#btn-plus').focus();
   }
   function openAttachMenu() {
+    const model = chatHeaderMenuModel();
+    scheduleTarget = model?.actions.includes('scheduled') && canScheduleText() ? {
+      peer: state.active, account: signedInAccount(), scope: chatMenuScope(), load: state.chatLoad, title: model.title,
+    } : null;
+    $('#btn-schedule').hidden = !scheduleTarget;
     attachMenu.hidden = false;
     $('#btn-plus').setAttribute('aria-expanded', 'true');
     attachItems()[0]?.focus({ preventScroll: true });
@@ -27721,6 +28448,12 @@ function bindApp() {
     const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
     items[next].focus({ preventScroll: true });
   });
+  $('#btn-schedule').addEventListener('click', event => {
+    const target = scheduleTarget;
+    if (!event.isTrusted || !target || !canScheduleText()) return;
+    closeAttachMenu(true);
+    openScheduled(target, true);
+  });
   $('#btn-attach').addEventListener('click', () => {
     attachmentPicker = attachmentTarget();
     if (!attachmentPicker) return;
@@ -27749,13 +28482,34 @@ function bindApp() {
     $('#audio-file').click();
     closeAttachMenu(false);
   });
-  $('#btn-silent').addEventListener('click', () => {
-    state.silent = !state.silent;
+  const silentDefault = $('#silent-default');
+  const silentKey = profileKey('uno-silent-default');
+  const plusButton = $('#btn-plus');
+  const attachTitle = plusButton.title;
+  function setSilent(enabled) {
+    state.silent = enabled;
     $('#btn-silent').setAttribute('aria-checked', String(state.silent));
     $('#btn-silent').title = t(state.silent ? 'Sending without sound' : 'Send without sound');
     if (state.silent) $('#btn-silent').dataset.on = '1';
     else delete $('#btn-silent').dataset.on;
+    plusButton.toggleAttribute('data-silent', enabled);
+    const note = enabled ? ' · ' + t('Sending without sound') : '';
+    plusButton.title = attachTitle + note;
+    plusButton.setAttribute('aria-label', t('Attach') + note);
+    plusButton.hidden = !!voiceRecording || (!enabled && !$('#show-attach').checked);
+    if (plusButton.hidden && !attachMenu.hidden) {
+      closeAttachMenu(false);
+      $('#composer').focus({ preventScroll: true });
+    }
+  }
+  try { silentDefault.checked = localStorage.getItem(silentKey) === '1'; } catch { silentDefault.checked = false; }
+  setSilent(silentDefault.checked);
+  silentDefault.addEventListener('change', () => {
+    try { localStorage.setItem(silentKey, silentDefault.checked ? '1' : '0'); }
+    catch { silentDefault.checked = !silentDefault.checked; return; }
+    setSilent(silentDefault.checked);
   });
+  $('#btn-silent').addEventListener('click', () => setSilent(!state.silent));
   $('#audio-file').addEventListener('change', (e) => {
     const f = e.target.files?.[0];
     const target = audioPicker;
@@ -28282,9 +29036,13 @@ function bindApp() {
     const scope = chatMenuScope();
     const keys = [
       'uno-theme', 'uno-theme-followed-default', 'uno-message-font', 'uno-message-size',
+      'uno-message-family', 'uno-large-emoji',
+      'uno-show-attach', 'uno-show-emoji', 'uno-show-mic', 'uno-show-commands',
+      'uno-auto-theme', 'uno-day-theme', 'uno-night-theme', 'uno-night-start', 'uno-night-end',
       'uno-wide-messages', 'uno-sidebar-width', 'uno-folder-position', 'uno-bubble-radius', 'uno-no-tails',
       'uno-translucent-deleted', 'uno-folder-unread-counts', 'uno-avatar-radius', 'uno-rounded-stickers', 'uno-message-menu',
       'uno-hide-user-reactions', 'uno-hide-group-reactions', 'uno-hide-channel-reactions',
+      'uno-chat-swipe-left', 'uno-chat-swipe-right', 'uno-message-double-click',
     ].map(profileKey);
     if (!confirm(t('Reset the appearance of this profile to its defaults?'))) return;
     if (accountView.changing || chatMenuScope() !== scope) return;
@@ -28371,13 +29129,7 @@ function bindApp() {
     localStorage.setItem(profileKey('uno-theme'), savedTheme);
     localStorage.setItem(followedDefault, '1');
   }
-  document.documentElement.dataset.theme = savedTheme;
-  $('#theme').value = savedTheme;
-  $('#theme').value = savedTheme;
-  $('#theme').addEventListener('change', (e) => {
-    document.documentElement.dataset.theme = e.target.value;
-    localStorage.setItem(profileKey('uno-theme'), e.target.value);
-  });
+  bindAutomaticTheme(savedTheme);
 
   const streamerMode = $('#streamer-mode');
   // A local look only: the blur is a CSS class on the root element, chosen
@@ -28564,12 +29316,31 @@ function bindApp() {
     try { localStorage.setItem(profileKey('uno-show-peer-id'), showPeerId.checked ? '1' : '0'); } catch (e) { /* keep for this window */ }
   });
   const messageFont = $('#message-font');
+  const family = $('#message-family');
+  const largeEmoji = $('#large-emoji');
+  try {
+    family.value = (localStorage.getItem(profileKey('uno-message-family')) || '').slice(0, 80);
+    largeEmoji.checked = localStorage.getItem(profileKey('uno-large-emoji')) === '1';
+  } catch { /* defaults */ }
+  document.documentElement.toggleAttribute('data-large-emoji', largeEmoji.checked);
+  largeEmoji.addEventListener('change', () => {
+    document.documentElement.toggleAttribute('data-large-emoji', largeEmoji.checked);
+    try { localStorage.setItem(profileKey('uno-large-emoji'), largeEmoji.checked ? '1' : '0'); } catch { /* session only */ }
+  });
   const messageSize = $('#message-size');
   const messageSizeValue = $('#message-size-value');
   const applyMessageTypography = (font, size) => {
     const root = document.documentElement;
-    if (font === 'mono') root.setAttribute('data-message-font', 'mono');
-    else root.removeAttribute('data-message-font');
+    $('#font-family-row').hidden = font !== 'custom';
+    const name = family.value.trim();
+    if (font === 'custom' && /^[\p{L}\p{N}\p{M} ._+-]{1,80}$/u.test(name)) {
+      root.style.setProperty('--message-family', '"' + name + '", var(--font)');
+      root.setAttribute('data-message-font', 'custom');
+    } else {
+      root.style.removeProperty('--message-family');
+      if (font === 'mono') root.setAttribute('data-message-font', 'mono');
+      else root.removeAttribute('data-message-font');
+    }
     const px = Math.min(18, Math.max(13, Number(size) || 15));
     if (px === 15) root.style.removeProperty('--message-size');
     else root.style.setProperty('--message-size', px + 'px');
@@ -28578,13 +29349,17 @@ function bindApp() {
   let messageFontSaved = 'system', messageSizeSaved = '15';
   try {
     const f = localStorage.getItem(profileKey('uno-message-font'));
-    if (f === 'mono') messageFontSaved = f;
+    if (f === 'mono' || f === 'custom') messageFontSaved = f;
     const s = Number(localStorage.getItem(profileKey('uno-message-size')));
     if (Number.isFinite(s) && s >= 13 && s <= 18) messageSizeSaved = String(s);
   } catch (e) { /* defaults */ }
   messageFont.value = messageFontSaved;
   messageSize.value = messageSizeSaved;
   applyMessageTypography(messageFontSaved, messageSizeSaved);
+  family.addEventListener('input', () => {
+    applyMessageTypography(messageFont.value, messageSize.value);
+    try { localStorage.setItem(profileKey('uno-message-family'), family.value); } catch { /* session only */ }
+  });
   messageFont.addEventListener('change', () => {
     applyMessageTypography(messageFont.value, messageSize.value);
     try { localStorage.setItem(profileKey('uno-message-font'), messageFont.value); } catch (e) { /* keep for this window */ }
@@ -28708,7 +29483,10 @@ function withTimeout(promise, ms, message) {
 
 function applyAccountSnapshot(data) {
   const previous = accountView.snapshot;
-  if (previous?.scope !== data.scope || previous?.active !== data.active) retireActionConfirm();
+  if (previous?.scope !== data.scope || previous?.active !== data.active) {
+    endChatBatch();
+    retireActionConfirm();
+  }
   accountView.snapshot = data;
 }
 
@@ -28795,6 +29573,7 @@ function openAccountSwitcher(origin) {
 
 function setAccountSwitchBusy(busy) {
   if (busy) {
+    endChatBatch();
     retireActionConfirm();
     translator?.retire?.(); retireMessageShot();
     hideCompactFolderTip();
@@ -28999,6 +29778,7 @@ async function boot() {
         LANG = pickLang();
         applyLocale();
         bindLogin();
+        bindChatControls();
         bindApp();
         bindChatList();
         bindNotifications();

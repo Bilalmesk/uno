@@ -836,6 +836,98 @@ func waitBlocked(t *testing.T, waiting chan struct{}, within time.Duration) {
 	}
 }
 
+func TestSharedStreamLimitsAbandonedPlayers(t *testing.T) {
+	s := newTestStream(t, 2*streamPart)
+	for i := 0; i < maxStreamPlays+1; i++ {
+		if !s.takePlay(fmt.Sprint(i)) {
+			t.Fatal("a live fetch should still serve a new player")
+		}
+	}
+	if len(s.plays) != maxStreamPlays || !s.untracked {
+		t.Fatal("the abandoned player limit did not hold")
+	}
+	for i := 0; i < maxStreamPlays; i++ {
+		if _, stopped := s.pauseFor(fmt.Sprint(i)); stopped {
+			t.Fatal("an untracked player still owns this fetch")
+		}
+	}
+}
+
+func TestNewestPlayerCanCloseFirst(t *testing.T) {
+	m := &Manager{}
+	s := putStream(t, m, "user:1", 7, 2*streamPart, "first")
+	want := bytes.Repeat([]byte{0x43}, streamPart)
+	if _, err := (&streamWriter{s: s}).WriteAt(want, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, play := range []string{"second", "second", "third"} {
+		if m.reuseStream(s.cacheID, play) != s {
+			t.Fatalf("could not join %s", play)
+		}
+	}
+	for _, play := range []string{"third", "second", "second", "unknown"} {
+		if _, stopped := m.PauseStream(s.peer, s.id, play); stopped {
+			t.Fatalf("close of %q interrupted the first reader", play)
+		}
+		got := make([]byte, len(want))
+		if n, err := s.ReadAt(context.Background(), got, 0); err != nil || n != len(want) || !bytes.Equal(got, want) {
+			t.Fatalf("first player lost its bytes after %q closed: %d %v", play, n, err)
+		}
+	}
+	if present, stopped := m.PauseStream(s.peer, s.id, "first"); !stopped || present != streamPart {
+		t.Fatalf("last close: stopped=%t present=%d", stopped, present)
+	}
+	if m.streamFor(s.cacheID) != nil || m.takePaused(s.cacheID, s.size, s.Path()) == nil {
+		t.Fatal("last player did not leave a resumable file")
+	}
+}
+
+func TestConcurrentPlayerClosesRetireOnce(t *testing.T) {
+	m := &Manager{}
+	s := putStream(t, m, "user:1", 7, 2*streamPart, "first")
+	if !s.takePlay("second") {
+		t.Fatal("second player could not join")
+	}
+	result := make(chan bool, 2)
+	for _, token := range []string{"first", "second"} {
+		go func() {
+			_, stopped := m.PauseStream(s.peer, s.id, token)
+			result <- stopped
+		}()
+	}
+	if first, second := <-result, <-result; first == second {
+		t.Fatalf("expected exactly one close to stop the fetch: %v %v", first, second)
+	}
+	if len(m.paused) != 0 {
+		t.Fatal("zero downloaded bytes must not occupy a resume slot")
+	}
+}
+
+func TestPausedMediaPrunesAndPreservesNewerState(t *testing.T) {
+	m := &Manager{}
+	now := time.Now()
+	m.rememberPausedAt("expired", pausedMedia{at: now.Add(-2 * streamLifetime)}, now.Add(-2*streamLifetime))
+	for i := 0; i < maxPausedMedia; i++ {
+		m.rememberPausedAt(fmt.Sprint(i), pausedMedia{at: now.Add(time.Duration(i-maxPausedMedia) * time.Second)}, now)
+	}
+	if _, ok := m.paused["expired"]; ok || len(m.paused) != maxPausedMedia {
+		t.Fatal("stale entry survived insertion or a fresh entry was lost")
+	}
+	m.rememberPausedAt("1", pausedMedia{at: now, present: 42}, now)
+	m.rememberPausedAt("1", pausedMedia{at: now.Add(-time.Second), present: 7}, now)
+	if m.paused["1"].present != 42 || len(m.paused) != maxPausedMedia {
+		t.Fatal("a late close replaced newer progress or evicted an unrelated key")
+	}
+	m.rememberPausedAt("next", pausedMedia{at: now}, now)
+	if _, ok := m.paused["0"]; ok || len(m.paused) != maxPausedMedia {
+		t.Fatal("oldest record was not evicted at the limit")
+	}
+	m.rememberPausedAt("last", pausedMedia{at: now.Add(2 * streamLifetime)}, now.Add(2*streamLifetime))
+	if len(m.paused) != 1 || m.paused["last"].at.IsZero() {
+		t.Fatal("a later insert did not sweep the expired records")
+	}
+}
+
 // The next play of a paused video uses what landed, once, and only while the
 // file it names is still there: a part marked here that is not on disk is a
 // video of zeros that plays.

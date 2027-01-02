@@ -39,6 +39,25 @@ const puppeteer = require('puppeteer-core');
       };
     });
 
+    const checkLayout = async language => {
+      const bar = await page.$('#pinned-bar');
+      const layout = await bar.evaluate(el => {
+        const rect = selector => el.querySelector(selector).getBoundingClientRect();
+        const preview = rect('#pinned-preview');
+        const label = rect('#pinned-label');
+        return {
+          twoLines: preview.top >= label.bottom,
+          fits: el.scrollWidth <= el.clientWidth && preview.width > 60,
+          dir: getComputedStyle(el).direction,
+          described: el.querySelector('#pinned-jump').getAttribute('aria-describedby'),
+          steps: [...el.querySelectorAll('.pinned-step')].every(b => b.title && b.offsetWidth >= 28),
+        };
+      });
+      assert.deepEqual(layout, { twoLines: true, fits: true, dir: language === 'ar' ? 'rtl' : 'ltr',
+        described: 'pinned-label pinned-preview', steps: true });
+      if (process.env.UNO_PIN_SHOTS) await bar.screenshot({path: 'pin-' + language + '.png'});
+    };
+
     // Three pins: the bar starts on the newest, names the position, and offers
     // both steps.
     await open('channel:901');
@@ -47,16 +66,24 @@ const puppeteer = require('puppeteer-core');
       ((await (await fetch('/api/_stats')).json()).pin_asks || []).length);
     let v = await read();
     assert.equal(v.hidden, false, 'a chat with pins shows the bar');
-    assert.equal(v.label, 'Pinned', 'the newest pin is named plainly');
+    assert.equal(v.label, 'Pinned message #1 of 3', 'the newest pin shows position and total');
     assert.equal(v.preview, 'the newest thing we pinned', 'the preview is that pin');
     assert.equal(v.id, '900', 'the bar is on the newest pin');
     assert.equal(v.steppable, true, 'a chat with more than one pin offers both steps');
+    await checkLayout('en');
+    assert.deepEqual(await page.evaluate(() => [
+      pinnedPreview({ text: ' hello\n world ' }),
+      pinnedPreview({ media_kind: 'video' }),
+      pinnedPreview({ text: 'secret', entities: '[{"t":"spoiler"}]' }),
+      pinnedPreview({ text: 'secret', hidden: true }),
+      pinnedPreview({ text: 'secret', deleted: true }),
+    ]), ['hello world', 'Video', 'Preview unavailable', 'Preview unavailable', 'Preview unavailable']);
 
     // Stepping forward moves the label, the preview and the reader together.
     await page.click('#pinned-next');
     await page.waitForFunction(() => document.querySelector('#pinned-bar').dataset.id === '700');
     v = await read();
-    assert.equal(v.label, 'Pinned message #2', 'the second pin is named by position');
+    assert.equal(v.label, 'Pinned message #2 of 3', 'the second pin is named by position');
     assert.equal(v.preview, 'the second thing we pinned', 'the preview follows the position');
     // The landing is the same highlight a pinned jump has always used: the row
     // is in the window and marked as the one that was jumped to.
@@ -71,17 +98,17 @@ const puppeteer = require('puppeteer-core');
     await page.click('#pinned-next');
     await page.waitForFunction(() => document.querySelector('#pinned-bar').dataset.id === '400');
     v = await read();
-    assert.equal(v.label, 'Pinned message #3', 'the third pin is named by position');
+    assert.equal(v.label, 'Pinned message #3 of 3', 'the third pin is named by position');
     await page.click('#pinned-next');
     await page.waitForFunction(() => document.querySelector('#pinned-bar').dataset.id === '900');
     v = await read();
-    assert.equal(v.label, 'Pinned', 'wrapping back reaches the newest again');
+    assert.equal(v.label, 'Pinned message #1 of 3', 'wrapping back reaches the newest again');
 
     // Backward from the newest wraps to the oldest.
     await page.click('#pinned-prev');
     await page.waitForFunction(() => document.querySelector('#pinned-bar').dataset.id === '400');
     v = await read();
-    assert.equal(v.label, 'Pinned message #3', 'stepping back wraps to the last pin');
+    assert.equal(v.label, 'Pinned message #3 of 3', 'stepping back wraps to the last pin');
 
     // Stepping does not ask again: the list is read once when the bar appears.
     const asksAfter = await page.evaluate(async () =>
@@ -144,6 +171,9 @@ const puppeteer = require('puppeteer-core');
     v = await read();
     assert.match(v.label, /[\u0600-\u06FF]/, 'the position label reads in Arabic');
     assert.match(v.label, /2/, 'and still carries the position');
+    await page.setViewport({ width: 360, height: 580 });
+    await page.waitForSelector('#pinned-bar', { visible: true });
+    await checkLayout('ar');
 
     console.log('ok pinned-bar');
   } finally {

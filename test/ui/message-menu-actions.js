@@ -59,6 +59,54 @@ const puppeteer = require('puppeteer-core');
 
     const base = { peer_key: 'user:1', msg_id: 9001, sender_key: 'user:1', ts: 1700000000, out: false, text: 'plain text', media_kind: '', media_json: '', reply_to: 0, edit_ts: 0 };
 
+    await menuActions(null, base);
+    await page.evaluate(() => {
+      window.doubleClicks = 0;
+      document.querySelector('#messages').addEventListener('dblclick', () => window.doubleClicks++);
+    });
+    const edge = async () => {
+      const box = await page.$eval('.msg[data-id="9001"] .bubble', el => {
+        el.scrollIntoView({ block: 'center' });
+        const rect = el.getBoundingClientRect();
+        return { x: rect.left + 5, y: rect.top + rect.height / 2 };
+      });
+      await page.mouse.click(box.x, box.y, { count: 2 });
+    };
+    await edge();
+    assert.equal(await page.evaluate(() => window.doubleClicks), 1, 'the browser delivered a double click');
+    assert.equal(await page.$eval('#reply-bar', el => el.hidden), true);
+    await page.select('#message-double-click', 'reply');
+    await page.click('.msg[data-id="9001"] .body', { count: 2 });
+    assert.equal(await page.$eval('#reply-bar', el => el.hidden), true, 'text keeps word selection');
+    await page.evaluate(() => window.getSelection().removeAllRanges());
+    await edge();
+    assert.equal(await page.evaluate(() => state.replyTo), 9001);
+    await page.click('#reply-cancel');
+    await page.select('#message-double-click', 'react');
+    const reactions = posts.filter(path => path.includes('react')).length;
+    await edge();
+    assert.ok(await page.$('.msg[data-id="9001"] #react-picker button:focus'));
+    assert.equal(posts.filter(path => path.includes('react')).length, reactions, 'opening the picker sends nothing');
+    await page.select('#message-double-click', 'off');
+    await page.evaluate(() => document.querySelector('#react-picker')?.remove());
+
+    await page.$eval('#menu-preferences', el => el.open = true);
+    await page.waitForSelector('#menu-pref-details');
+    const visibility = (action, value) => page.select('#menu-pref-' + action, value);
+    await visibility('details', 'extended');
+    await visibility('react', 'hidden');
+    await menuActions(null, base, true);
+    const entry = action => '#message-menu [data-message-menu-action="' + action + '"]';
+    assert.equal(await page.$(entry('details')), null);
+    assert.equal(await page.$(entry('react')), null);
+    assert.ok(await page.$(entry('select')));
+    await page.click(entry('more'));
+    await page.waitForSelector(entry('details') + ':focus', { timeout: 3500 });
+    assert.equal(await page.$(entry('react')), null, 'extended menu still omits hidden items');
+    await page.keyboard.press('Escape');
+    await visibility('details', 'show');
+    await visibility('react', 'show');
+
     // Opening and activating are one unit. The menu closes the moment its row
     // stops being connected, so a wait followed by a click leaves a window where
     // a re-render removes the item between the two - which is what reddened

@@ -975,7 +975,7 @@ func (m *Manager) messageForCache(peerKey string, msg *tg.Message) store.Message
 	// this is the one place that sees the message as Telegram sent it. Only a
 	// message that carried markup says anything, so a busy account stays quiet
 	// and a plain text message logs nothing.
-	if n := len(msg.Entities); n > 0 || msg.ReplyMarkup != nil {
+	if n := len(msg.Entities); diag.Enabled(diag.LevelDebug) && (n > 0 || msg.ReplyMarkup != nil) {
 		log.Printf("uno: message %d in %s: media=%q entities=%d%s buttons=%d",
 			msg.ID, peerKey, kind, n, entityTypesOf(msg.Entities), inlineButtonCount(sm.InlineButtons))
 	}
@@ -1145,7 +1145,9 @@ func serviceForCache(peerKey string, msg *tg.MessageService) store.Message {
 	if b, err := json.Marshal(info); err == nil {
 		sm.MediaJSON = string(b)
 	}
-	log.Printf("uno: service message %d in %s: action=%T", msg.ID, peerKey, msg.Action)
+	if diag.Enabled(diag.LevelDebug) {
+		log.Printf("uno: service message %d in %s: action=%T", msg.ID, peerKey, msg.Action)
+	}
 	return sm
 }
 
@@ -1424,7 +1426,9 @@ func mediaFromTG(media tg.MessageMediaClass) (string, MediaInfo) {
 		// The file name and the attribute struct are what a person named the
 		// file; the log leaves the machine when diagnostics are copied, so it
 		// carries the shape of the document and not its name.
-		log.Printf("media: doc id=%d mime=%q kind=%s name_len=%d", doc.ID, info.Mime, kind, len([]rune(info.Name)))
+		if diag.Enabled(diag.LevelDebug) {
+			log.Printf("media: doc id=%d mime=%q kind=%s name_len=%d", doc.ID, info.Mime, kind, len([]rune(info.Name)))
+		}
 		return kind, info
 
 	case *tg.MessageMediaWebPage:

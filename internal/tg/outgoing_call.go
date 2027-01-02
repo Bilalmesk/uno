@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sync/atomic"
 	"time"
 
@@ -192,6 +193,23 @@ func (c *outgoingCall) Invoke(ctx context.Context, in bin.Encoder, out bin.Decod
 }
 
 func (c *outgoingCall) report(phase string) {
+	// Record the failing stage, without the peer, call ID or media settings.
+	switch phase {
+	case "media_timeout":
+		log.Print("uno: outgoing call timed out waiting for local media")
+	case "answer_timeout":
+		log.Print("uno: outgoing call timed out waiting for an answer")
+	case "relay_timeout":
+		log.Print("uno: outgoing call relay timed out")
+	case "signaling_failed":
+		log.Print("uno: outgoing call signaling failed")
+	case "failed":
+		log.Print("uno: outgoing call setup failed")
+	case "relay":
+		log.Print("uno: outgoing call relay unavailable")
+	case "private":
+		log.Print("uno: outgoing call restricted by privacy settings")
+	}
 	data := map[string]string{"id": c.id, "phase": phase}
 	for key, value := range c.relayDetail {
 		data[key] = value
@@ -232,7 +250,7 @@ func (c *outgoingCall) run() {
 	case <-c.ctx.Done():
 		return
 	case <-time.After(12 * time.Second):
-		phase = "failed"
+		phase = "media_timeout"
 		return
 	case <-c.media.ready:
 	}
@@ -255,6 +273,8 @@ func (c *outgoingCall) run() {
 			phase = "relay"
 		case tgerr.Is(err, "USER_PRIVACY_RESTRICTED"):
 			phase = "private"
+		case c.ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
+			phase = "answer_timeout"
 		case c.ctx.Err() == nil:
 			phase = "failed"
 		}
@@ -294,7 +314,7 @@ func (c *outgoingCall) run() {
 		case <-c.ctx.Done():
 			return
 		case <-timeout.C:
-			phase = "failed"
+			phase = "relay_timeout"
 			return
 		case <-gathered:
 			// Gathering finished without a relay candidate: the call has no
@@ -324,7 +344,7 @@ func (c *outgoingCall) run() {
 			c.report("connected")
 		case signal := <-c.signals:
 			if err := c.client.HandleSignalingData(c.ctx, signal); err != nil {
-				phase = "failed"
+				phase = "signaling_failed"
 				return
 			}
 		}

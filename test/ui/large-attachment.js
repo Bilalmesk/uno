@@ -54,6 +54,7 @@ const scope = '73'.repeat(16);
         if (!bridge.pending.get(req.id)?.timer) flow.issues.push('no deadline for ' + action);
         if (action === 'begin') {
           flow.received = 0;
+          if (req.body.silent !== (flow.mode !== 'cancel')) flow.issues.push('wrong silent delivery setting');
           if (req.body.peer !== 'user:1' || req.body.size !== size || req.body.name !== 'large-fixture.mp4' ||
               req.body.caption !== 'draft kept' || 'premium' in req.body) flow.issues.push('wrong approval payload');
           if (flow.mode === 'limit') return reply(413, {
@@ -111,7 +112,9 @@ const scope = '73'.repeat(16);
       assert.match(await page.$eval('#attachment-details', e => e.textContent), /Large attachments are sent as files/);
       assert.equal(await page.$('#attachment-preview video'), null, 'large videos are reviewed as files, not decoded');
     };
+    await page.evaluate(() => $('#btn-silent').click());
     await choose();
+    await page.evaluate(() => $('#btn-silent').click());
     assert.deepEqual(await page.evaluate(() => flow.traffic), [], 'no checking or upload on selection');
     await page.click('#attachment-send');
     await page.waitForFunction(() => $('#attachment-error').textContent.includes('wasn’t sent'));

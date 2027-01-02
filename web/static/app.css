@@ -697,6 +697,21 @@ a { color: var(--accent); }
 .list-head { padding: 18px 16px 10px; }
 .list-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .list-title h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+#chat-batch:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+#chat-batch:not([hidden]) + .list-title, #chatlist.picking .row-archive { display: none; }
+#chat-batch-count { flex: 1; min-inline-size: 5ch; font-weight: 600; font-size: 13px; }
+#chat-batch .icon-btn { inline-size: 32px; }
+#chat-batch .icon-btn:disabled { opacity: .5; cursor: wait; }
+#chatlist.picking .row[aria-pressed="true"] { background: var(--selection-bg); }
+#chatlist.picking .row[aria-pressed]::after {
+  content: ""; position: absolute; inset-inline-start: 40px; inset-block-end: 10px;
+  inline-size: 18px; block-size: 18px; border-radius: 50%; border: 2px solid var(--muted);
+  background: var(--bg-2); box-shadow: 0 0 0 2px var(--bg-2); pointer-events: none;
+}
+#chatlist.picking .row[aria-pressed="true"]::after {
+  content: "✓"; display: grid; place-items: center; font: bold 13px/1 system-ui;
+  background: var(--accent); border-color: var(--accent); color: var(--bg-2);
+}
 .list-title-tools { display: flex; align-items: center; gap: 8px; }
 .sync { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(62, 207, 142, .16); }
 /* New messages from the chats you are not reading. */
@@ -1051,6 +1066,19 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 [dir="rtl"] #open-archive svg:last-child { transform: scaleX(-1); }
 #chatlist .row[data-peer] { content-visibility: auto; contain-intrinsic-block-size: auto 48px; }
 .chatlist { flex: 1; overflow-y: auto; padding: 4px 8px 18px; }
+#archive-undo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-block-start: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+}
+#archive-undo [role="status"] { flex: 1; min-width: 0; }
+#archive-undo-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+#archive-undo button { min-height: 32px; min-width: 32px; }
 .chatlist::-webkit-scrollbar { width: 8px; }
 
 .row { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px; align-items: center; min-height: 72px; padding: 12px 10px; border-radius: 12px; cursor: pointer; transition: background .14s; position: relative; touch-action: pan-y; }
@@ -1060,7 +1088,23 @@ kbd { font-family: var(--font); font-size: 10.5px; padding: 2px 5px; border-radi
 .row.swiping { transition: none; background: var(--panel); }
 #chatlist { position: relative; }
 #chatlist::before { content: ""; }
-.row.swiping::after { content: ""; position: absolute; inset: 0; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); z-index: -1; }
+.row.swiping::after {
+  content: attr(data-swipe-label);
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  width: 84px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.row.swiping[data-swipe-side="right"]::after { left: auto; right: 100%; }
+.row.swiping[data-swipe-ready]::after { font-weight: 700; box-shadow: inset 0 0 0 2px var(--accent); }
 .row[data-peer]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .row.active { background: var(--panel-2); transition: none; }
 .row.active::before { content: ""; position: absolute; inset-inline-start: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 99px; background: var(--accent); }
@@ -1304,6 +1348,11 @@ html[dir="rtl"] #btn-sidebar-collapse svg { transform: scaleX(-1); }
    bubbles only. Inline and block code keep --mono whatever the bubble face is. */
 .bubble { font-size: var(--message-size, 15px); line-height: calc(var(--message-size, 15px) + 6px); }
 [data-message-font="mono"] .bubble { font-family: var(--mono); }
+[data-message-font="custom"] .bubble { font-family: var(--message-family, var(--font)), sans-serif; font-size-adjust: 0.5; }
+[data-message-font="custom"] .bubble :is(code, pre) { font-size-adjust: none; }
+#message-family { width: 12em; max-inline-size: 100%; min-inline-size: 0; }
+[data-large-emoji] .bubble .body[data-emoji-count] { font-size: 2em; line-height: 1.25; font-size-adjust: none; }
+[data-large-emoji] .bubble .body[data-emoji-count="1"] { font-size: 3em; }
 #message-size { min-inline-size: 120px; accent-color: var(--accent); }
 [data-wide-messages] .msg { max-inline-size: min(820px, 90%); }
 [data-wide-messages] .msg .bubble { max-inline-size: 720px; min-inline-size: 0; }
@@ -1971,6 +2020,10 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 2px; border-bottom: 1px solid var(--line-soft); }
 .setting-row:last-of-type { border-bottom: none; }
 .setting-row strong { font-size: 13.5px; }
+.composer-options { border: none; margin: 12px 0; padding: 0; min-inline-size: 0; }
+.composer-options legend { font-size: 13.5px; font-weight: 600; padding: 0; }
+.composer-options label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; cursor: pointer; }
+.composer-options p { color: var(--muted); font-size: 12px; margin: 4px 0; }
 .setting-row p { margin: 3px 0 0; font-size: 12.3px; color: var(--muted); line-height: 1.45; }
 /* What arrives without being asked: four switches and a number, sized so the
    sentence beside them stays the widest thing in the row. The switches wrap
@@ -1983,7 +2036,7 @@ html[dir="rtl"] .bubble .page-body { --page-align: right; }
 .auto-download-limit input { inline-size: 74px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; color: var(--text); text-align: end; }
 .auto-download-limit span { font-size: 12.5px; color: var(--muted); }
 .account-setting-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }
-.setting-row select { background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; }
+.setting-row select, .setting-row input[type="time"] { background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; font-size: 13px; }
 .ghost { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-2); font-size: 13px; transition: background .15s, color .15s; }
 .ghost:hover { background: var(--panel-2); color: var(--text); }
 .ghost.danger { border-color: rgba(255, 107, 107, .35); color: var(--danger); }
@@ -2896,17 +2949,42 @@ html[dir="rtl"] .viewer-nav svg { transform: scaleX(-1); }
   stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
 .topic-menu-empty { margin: 0; padding: 8px 10px; color: var(--text-2); font-size: 13px; }
 
-/* The pinned message sits directly under the chat header, where Telegram
-   Desktop puts it, and is one line high so it costs the history almost nothing. */
-.pinned-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 12px;
-  background: var(--panel); border-bottom: 1px solid var(--line); }
+/* Keep the pin label and its preview aligned, even with mixed text directions. */
+.pinned-bar {
+  display: flex; align-items: center; flex: none; gap: 2px; min-inline-size: 0;
+  padding-block: 5px; padding-inline: 12px 8px;
+  background: var(--panel); border-block-end: 1px solid var(--line);
+}
 .pinned-bar[hidden] { display: none; }
-.pinned-jump { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
-  background: none; border: 0; padding: 2px 0; color: var(--text-2); text-align: left; cursor: pointer; }
-.pinned-jump svg { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.pinned-label { flex: 0 0 auto; font-weight: 600; color: var(--accent, var(--text-1)); }
-.pinned-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pinned-unpin svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.pinned-jump {
+  display: flex; align-items: center; gap: 10px; flex: 1 1 0; min-inline-size: 0;
+  background: transparent; border: 0; padding: 4px; border-radius: 8px;
+  color: var(--text); text-align: start; cursor: pointer;
+}
+.pinned-jump::before {
+  content: ""; flex: 0 0 3px; block-size: 34px; border-radius: 3px; background: var(--accent);
+}
+.pinned-bar:not([data-count="1"]) .pinned-jump::before {
+  background: linear-gradient(var(--accent), var(--accent)) 0 var(--pin-offset) / 100% 35% no-repeat var(--accent-soft);
+}
+.pinned-jump:hover, .pinned-bar .icon-btn:hover { background: var(--accent-soft); }
+.pinned-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pinned-bar svg { inline-size: 18px; block-size: 18px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.pinned-jump svg, .pinned-label { color: var(--accent); }
+.pinned-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-inline-size: 0; flex: 1; }
+.pinned-label, .pinned-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+.pinned-label { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pinned-preview { font-size: 13px; text-align: match-parent; }
+.pinned-bar .icon-btn { flex: 0 0 32px; inline-size: 32px; block-size: 32px; }
+.pinned-step { color: var(--text-2); }
+.pinned-step:dir(rtl) svg { transform: scaleX(-1); }
+.pinned-step:not([hidden]) + .pinned-unpin { margin-inline-start: 5px; }
+@media (max-width: 480px) {
+  .pinned-bar { padding-inline: 6px; }
+  .pinned-jump { gap: 7px; }
+  .pinned-jump svg { display: none; }
+}
 .search-context-bar { display: flex; justify-content: space-between; padding: 6px 16px; color: var(--text-2); background: var(--panel); }
 .chat-pane.search-context .composer,
 .chat-pane.search-context .jump,
@@ -3524,6 +3602,15 @@ html[dir="rtl"] .setting-row strong, html[dir="rtl"] .settings-card-title {
 .inline-preview-fallback { display: grid; align-content: center; gap: 6px; min-inline-size: min(200px, 36vw); min-block-size: 110px; padding: 12px 12px 28px; line-height: 1.3; background: var(--fill-2); }
 .inline-preview-status { font-size: 12px; }
 .inline-preview-fallback button { justify-self: start; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 4px 8px; cursor: pointer; }
+.inline-anim.shaped[data-state="failed"] .inline-preview-fallback {
+  border-radius: 10px; background: linear-gradient(145deg, var(--fill-1), var(--fill-2));
+}
+.inline-anim.shaped[data-state="failed"] .inline-preview-glyph { display: none; }
+.inline-anim.shaped[data-state="failed"] .inline-preview-status {
+  position: static; inline-size: auto; block-size: auto; clip-path: none; text-align: center;
+}
+.inline-anim.shaped [data-retry-media] { justify-self: center; border-radius: 8px; padding: 6px 12px; }
+.inline-anim.shaped [data-retry-media]:hover { border-color: var(--accent); }
 
 .bubble.media.has-photo > :is(.sender, .quote, .deleted-mark, .inline-keyboard, .album-count) { margin-inline: 10px; }
 .bubble.media.has-photo > :is(.sender, .quote, .deleted-mark) { margin-block-start: 6px; }
@@ -4003,6 +4090,7 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .peer-profile-rows dt { color: var(--profile-secondary); font-size: 12px; font-weight: 600; }
 .peer-profile-rows dd { margin: .2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .peer-profile-rows dd[dir="auto"] { unicode-bidi: plaintext; }
+.peer-profile-rows .copy-id { float: inline-end; min-height: 28px; }
 .peer-profile-status { margin: 0; color: var(--profile-secondary); font-size: 12px; }
 .peer-profile-status:empty { display: none; }
 .peer-profile-rows[hidden] { display: none; }
@@ -4057,7 +4145,22 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 
 /* Scheduled history keeps the chat and refresh action in reach while scrolling. */
 #scheduled { color: var(--text); padding: 0; max-block-size: 85vh; }
-#scheduled[open] { display: flex; flex-direction: column; }
+#scheduled[open] { display: flex; flex-direction: column; overflow-y: auto; }
+#schedule-new { padding: 12px 18px; border-block-end: 1px solid var(--line); }
+#schedule-new summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+#schedule-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-block-start: 12px; }
+#schedule-repeat-options { display: grid; gap: 8px; }
+#schedule-text, #schedule-date, #schedule-repeat {
+  box-sizing: border-box; inline-size: 100%; min-inline-size: 0; padding: 9px;
+  font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+}
+#schedule-text { resize: vertical; }
+#schedule-zone { color: var(--text-2); overflow-wrap: anywhere; }
+#schedule-submit { font-weight: 600; padding: 10px; border-radius: 10px; background: var(--accent-soft); color: var(--text); }
+#schedule-submit:disabled { opacity: .65; cursor: progress; }
+#schedule-result { margin: 0; padding: 10px 18px; overflow-wrap: anywhere; }
+#schedule-result:empty { display: none; }
+#scheduled-items:not([hidden]) { min-block-size: 78px; }
 #scheduled::backdrop { background: rgb(5 7 11 / 62%); }
 #scheduled header, #scheduled footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
 #scheduled header { border-block-end: 1px solid var(--line); }
@@ -4211,7 +4314,20 @@ html[dir="rtl"] .audio-scrub .wave-played { clip-path: inset(0 0 0 calc(100% - v
 .chat-hover-facts { display: flex; gap: 10px; font-size: 11.5px; color: var(--muted); }
 
 /* A composer mode that changes what the send does, so it stays visibly on. */
-#btn-silent[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+#btn-plus { position: relative; }
+#btn-plus .silent-badge { display: none; }
+#btn-plus[data-silent] .silent-badge {
+  display: block;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  pointer-events: none;
+}
 
 /* Keep all six actions reachable in a direct chat. The profile button
    still covers the title when there isn't room for its portrait. */

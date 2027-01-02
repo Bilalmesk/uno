@@ -127,6 +127,36 @@ const puppeteer = require('puppeteer-core');
     assert.equal(back.font, null, 'the default face removes the override');
     assert.match(back.bubbleFont, /Segoe UI|Inter|system|sans-serif/i);
 
+    await setFont('custom');
+    const family = value => page.$eval('#message-family', (el, name) => {
+      el.value = name;
+      el.dispatchEvent(new Event('input'));
+    }, value);
+    await family('Arial');
+    assert.match((await css()).bubbleFont, /^"?Arial/);
+    await family('bad", url(foo)');
+    assert.equal((await css()).font, null);
+    await family('Segoe UI');
+    await page.evaluate(() => document.querySelector('#large-emoji').click());
+    await page.reload({ waitUntil: 'networkidle2' });
+    await page.waitForSelector('#messages .msg');
+    assert.equal((await css()).font, 'custom');
+    assert.equal(await page.$eval('#message-family', el => el.value), 'Segoe UI');
+    const counts = await page.evaluate(() => {
+      const m = state.messages.find(x => x.text);
+      m.text = '👩🏽‍💻';
+      m.entities = '';
+      m.media_kind = '';
+      renderMessages();
+      const body = document.querySelector('#messages .body[data-emoji-count="1"]');
+      const big = parseFloat(getComputedStyle(body).fontSize);
+      document.querySelector('#large-emoji').click();
+      const normal = parseFloat(getComputedStyle(body).fontSize);
+      return [big > normal, ...['👩🏽‍💻', '🇲🇦 \n👍', '1️⃣❤️👌', '🙂🙂🙂🙂', '123', 'hi 🙂'].map(text => plainEmojiCount({ text })),
+        plainEmojiCount({ text: '🙂', media_kind: 'photo' }), plainEmojiCount({ text: '🙂', entities: '[{}]' })];
+    });
+    assert.deepEqual(counts, [true, 1, 2, 3, 0, 0, 0, 0, 0]);
+
     console.log('Message typography: local face and size for bubbles, code keeps mono, composer/list untouched, survives reload, defaults restore.');
   } finally {
     await browser.close();

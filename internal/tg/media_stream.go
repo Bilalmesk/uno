@@ -40,6 +40,11 @@ const streamCeiling = 4
 // being read is bounded by the reader, not by this.
 const streamLifetime = 30 * time.Minute
 
+// Bound both kinds of bookkeeping when a player disappears without closing.
+// Evicting a resume map only costs a refetch, never a deletion of cached data.
+const maxPausedMedia = 64
+const maxStreamPlays = 128
+
 // streamTries is how many times one wait starts a fetch again before it gives
 // up and tells the reader. A link that fails once is not a file that cannot be
 // fetched.
@@ -93,9 +98,10 @@ type MediaStream struct {
 	ctx  context.Context
 	stop context.CancelFunc
 
-	// A player can be between range requests and still need this fetch.
-	// Track open plays separately from the short-lived ReadAt callers.
-	plays map[string]struct{}
+	// Players can share a fetch and close in any order. Readers below only
+	// count individual disk reads, so they cannot represent an idle player.
+	plays     map[string]struct{}
+	untracked bool
 
 	mu          sync.Mutex
 	changed     chan struct{}
@@ -131,7 +137,13 @@ func (s *MediaStream) takePlay(play string) bool {
 	if s.plays == nil {
 		s.plays = make(map[string]struct{})
 	}
-	s.plays[play] = struct{}{}
+	if _, exists := s.plays[play]; !exists && len(s.plays) >= maxStreamPlays {
+		// Lost closes must not grow the set forever. If we lose track of an
+		// owner, leave teardown to completion or the existing lifetime limit.
+		s.untracked = true
+	} else {
+		s.plays[play] = struct{}{}
+	}
 	return true
 }
 
@@ -246,9 +258,11 @@ func (s *MediaStream) pauseFor(play string) (pausedMedia, bool) {
 	// The play is checked and the fetch closed under one acquisition of the
 	// lock. A joining play that landed between a check and a close would
 	// otherwise have its fetch stopped by a close meant for the play before it.
-	_, joined := s.plays[play]
-	delete(s.plays, play)
-	if s.closed || s.retired || !joined || len(s.plays) != 0 {
+	_, known := s.plays[play]
+	if !s.closed && !s.retired && known {
+		delete(s.plays, play)
+	}
+	if s.closed || s.retired || !known || s.untracked || len(s.plays) != 0 {
 		present := s.present
 		s.mu.Unlock()
 		return pausedMedia{present: present}, false
@@ -933,7 +947,7 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 		if !ok {
 			return state.present, false
 		}
-		if state.present < state.size {
+		if state.present > 0 && state.present < state.size && !state.mod.IsZero() {
 			m.rememberPaused(cacheID, state)
 		}
 		return state.present, true
@@ -942,6 +956,10 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 	// a failure: the page asked for the file to stop arriving and it has.
 	m.streamMu.Lock()
 	state, ok := m.paused[cacheID]
+	if ok && time.Since(state.at) > streamLifetime {
+		delete(m.paused, cacheID)
+		ok = false
+	}
 	m.streamMu.Unlock()
 	if !ok {
 		return 0, false
@@ -949,26 +967,36 @@ func (m *Manager) PauseStream(peerKey string, msgID int, play string) (int64, bo
 	return state.present, true
 }
 
-// Keep a small working set of partial downloads even if none are reopened.
-// Evicting a bitmap only means the next play must fetch the parts again.
-const maxPausedMedia = 64
-
 func (m *Manager) rememberPaused(cacheID string, state pausedMedia) {
+	m.rememberPausedAt(cacheID, state, time.Now())
+}
+
+func (m *Manager) rememberPausedAt(cacheID string, state pausedMedia, now time.Time) {
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
 	if m.paused == nil {
 		m.paused = make(map[string]pausedMedia)
 	}
-	now := time.Now()
-	var oldest string
-	for id, entry := range m.paused {
-		if now.Sub(entry.at) > streamLifetime {
-			delete(m.paused, id)
-		} else if oldest == "" || entry.at.Before(m.paused[oldest].at) {
-			oldest = id
+	oldest := ""
+	for key, item := range m.paused {
+		if now.Sub(item.at) > streamLifetime {
+			delete(m.paused, key)
+			continue
+		}
+		if oldest == "" || item.at.Before(m.paused[oldest].at) {
+			oldest = key
 		}
 	}
-	if _, replacing := m.paused[cacheID]; !replacing && len(m.paused) >= maxPausedMedia {
+	// A slower close can finish after another player has already reopened
+	// or paused this file. Do not replace that player's progress.
+	previous, exists := m.paused[cacheID]
+	if m.streams[cacheID] != nil || now.Sub(state.at) > streamLifetime || (exists && !state.at.After(previous.at)) {
+		return
+	}
+	if !exists && len(m.paused) >= maxPausedMedia {
+		if !state.at.After(m.paused[oldest].at) {
+			return
+		}
 		delete(m.paused, oldest)
 	}
 	m.paused[cacheID] = state

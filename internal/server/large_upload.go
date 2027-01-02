@@ -108,13 +108,14 @@ func (stages *uploadStages) releaseStage() {
 
 type largeUploadAuthorization interface {
 	Current() bool
-	Send(context.Context, *os.File, string, string, string) (store.Message, error)
+	Send(context.Context, *os.File, string, string, string, bool) (store.Message, error)
 }
 
 type uploadStage struct {
 	id                        string
 	file                      *os.File
 	peer, name, mime, caption string
+	silent                    bool
 	size, written             int64
 	grant                     largeUploadAuthorization
 	timer                     *time.Timer
@@ -126,6 +127,7 @@ type beginLargeUpload struct {
 	Name    string `json:"name"`
 	Mime    string `json:"mime"`
 	Caption string `json:"caption"`
+	Silent  bool   `json:"silent"`
 	Size    int64  `json:"size"`
 }
 
@@ -271,7 +273,7 @@ func startLargeUpload(w http.ResponseWriter, r *http.Request, dir string, stages
 		return
 	}
 	stage := &uploadStage{id: hex.EncodeToString(random[:]), file: f, size: req.Size,
-		peer: req.Peer, name: req.Name, mime: req.Mime, caption: req.Caption, grant: grant}
+		peer: req.Peer, name: req.Name, mime: req.Mime, caption: req.Caption, silent: req.Silent, grant: grant}
 	stages.stage = stage
 	stage.timer = time.AfterFunc(time.Hour, func() { stages.expire(stage) })
 	writeJSON(w, http.StatusOK, map[string]any{"id": stage.id, "chunk_bytes": uploadChunk})
@@ -425,7 +427,7 @@ func sendLargeUpload(w http.ResponseWriter, r *http.Request, stages *uploadStage
 			stages.dropLocked()
 		}
 	}()
-	msg, err := stage.grant.Send(ctx, stage.file, stage.name, stage.mime, stage.caption)
+	msg, err := stage.grant.Send(ctx, stage.file, stage.name, stage.mime, stage.caption, stage.silent)
 	record(stage.peer, stage.mime, stage.size, err)
 	if err != nil {
 		rejectLargeAuthorization(w, err)

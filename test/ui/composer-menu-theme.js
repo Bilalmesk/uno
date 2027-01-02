@@ -22,8 +22,8 @@ const CONFIGS = [
   { name: 'tiny-ar', width: 390, height: 460, lang: 'ar', dpr: 1.25 },
 ];
 const LABELS = {
-  en: ['Photo or video', 'File', 'Music', 'Send without sound'],
-  ar: ['صورة أو فيديو', 'ملف', 'موسيقى', 'أرسل دون صوت'],
+  en: ['Photo or video', 'File', 'Music', 'Schedule message', 'Send without sound'],
+  ar: ['صورة أو فيديو', 'ملف', 'موسيقى', 'جدولة رسالة', 'أرسل دون صوت'],
 };
 
 (async () => {

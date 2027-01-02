@@ -1,0 +1,51 @@
+const assert = require('node:assert/strict');
+const puppeteer = require('puppeteer-core');
+
+(async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', headless:true, args:['--no-sandbox'],
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(30000);
+    await page.setViewport({width:1366,height:768});
+    const actions = [];
+    const errors = [];
+    page.on('pageerror', err => errors.push(String(err)));
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      const path = new URL(req.url()).pathname;
+      if (!['/api/document','/api/downloads/action'].includes(path)) return req.continue();
+      const {action} = JSON.parse(req.postData());
+      actions.push(action);
+      const state = {pause:'paused',download:'queued',open:'done'}[action];
+      return req.respond({contentType:'application/json',body:JSON.stringify({download:{state,id:92,size:100}})});
+    });
+    await page.goto(process.argv[2], {waitUntil:'networkidle2'});
+    await page.waitForSelector('.msg[data-id="405"]');
+    await page.evaluate(() => {
+      const m = state.messages.find(m => m.msg_id === 405);
+      Object.assign(m,{media_kind:'file',media_json:JSON.stringify({doc_id:22,name:'example.apk',size:100})});
+      renderMessages(0);
+    });
+    const file = '.msg[data-id="405"] button[data-document]';
+    const click = async title => {
+      await page.click(file);
+      await page.waitForFunction((sel,t) => document.querySelector(sel)?.title.startsWith(t),{},file,title);
+    };
+    await click('Cancel');
+    await page.evaluate(() => documentProgress({id:92,state:'running',done:37}));
+    assert.equal(await page.$eval(file+' .transfer', el => el.textContent),'37%');
+    await click('Download');
+    await click('Cancel');
+    await page.evaluate(() => documentProgress({id:92,state:'failed'}));
+    assert.equal(await page.$eval(file+' .transfer', el => el.textContent),'Retry');
+    await click('Cancel');
+    await page.evaluate(() => documentProgress({id:92,state:'done'}));
+    await click('Open');
+    await page.waitForFunction(() => ![...documents.values()].some(j => j.waiting));
+    assert.deepEqual(actions,['download','pause','download','download','open']);
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+})();
+

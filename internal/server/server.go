@@ -240,6 +240,7 @@ func New(cfg config.Config, dir string, st *store.Store, mgr *tg.Manager, hub *t
 	// list that says which channels are worth opening.
 	s.mux.HandleFunc("GET /api/vault/channels", s.handleVaultChannels)
 	s.mux.HandleFunc("POST /api/vault/scan", s.handleVaultScan)
+	s.mux.HandleFunc("POST /api/document", s.handleDocument)
 	s.mux.HandleFunc("POST /api/vault/download", s.handleVaultDownload)
 	// One season at one quality: GET prices it, POST queues it.
 	s.mux.HandleFunc("GET /api/vault/bulk", s.handleVaultBulk)

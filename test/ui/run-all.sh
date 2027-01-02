@@ -557,6 +557,7 @@ run node test/ui/chat-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/pin-outcome.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/composer-format.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/clip-text.js http://127.0.0.1:8907/#peer=user:1
+run node test/ui/chat-document.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-context-menu.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/message-menu-actions.js http://127.0.0.1:8907/#peer=user:1
 run node test/ui/video-context-menu.js http://127.0.0.1:8907/

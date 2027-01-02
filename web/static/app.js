@@ -463,6 +463,7 @@ const AR = {
   'Location': 'موقع', 'Contact': 'جهة اتصال', 'Poll': 'استطلاع', 'Venue': 'مكان', 'Dice': 'نرد',
   'Dice roll': 'رمي النرد', 'Dart throw': 'رمي السهام', 'Basketball shot': 'تسديدة كرة السلة',
   'Football kick': 'تسديدة كرة القدم', 'Bowling throw': 'رمي البولينج', 'Slot machine': 'ماكينة الحظ', 'Rolling…': 'جارٍ الرمي…', 'Result unavailable': 'النتيجة غير متاحة',
+  'Cancel download': 'إلغاء التنزيل', 'Open file': 'فتح الملف', 'Download': 'تنزيل',
   'Back to latest': 'العودة إلى الأحدث', 'Loading older messages…': 'جارٍ تحميل رسائل أقدم…',
   'Jump to latest': 'الانتقال إلى الأحدث', 'Emoji': 'الرموز التعبيرية', 'Attach a file': 'إرفاق ملف',
   'Search emoji': 'ابحث عن رمز', 'Emoji categories': 'فئات الرموز',
@@ -12684,6 +12685,83 @@ async function saveVideo(button) {
   }
 }
 
+// Jobs survive row recycling. Scope the cache to the signed-in profile.
+const documents = new Map();
+let documentScope;
+function documentKey(m) {
+  return JSON.stringify([chatMenuScope(), m.peer_key, m.msg_id, String(mediaInfoOf(m).doc_id)]);
+}
+function documentBusy(job) {
+  return ['queued', 'running'].includes(job?.state);
+}
+function documentFace(job) {
+  const busy = documentBusy(job);
+  const pct = Math.min(100, Math.round((job?.done || job?.offset || 0) * 100 / (job?.size || 1)));
+  const label = busy ? t('Cancel download') + ' · ' + pct + '%' :
+    t(job?.state === 'done' ? 'Open file' : job?.state === 'failed' ? 'Retry' : 'Download');
+  const path = busy ? 'M9 9l6 6m0-6-6 6' : job?.state === 'done' ? 'M14 3v5h5M6 3h8l5 5v13H6z' :
+    job?.state === 'failed' ? 'M4 5v6h6M4 11a8 8 0 1 1 2 7' : 'M12 4v15m-6-6 6 6 6-6';
+  const ring = busy ? `<circle cx="12" cy="12" r="10" pathLength="100" stroke-dasharray="${Math.max(3,pct)} 100" transform="rotate(-90 12 12)"/>` : '';
+  return {label, icon:`<svg viewBox="0 0 24 24">${ring}<path d="${path}"/></svg>`, status:busy ? pct+'%' : job?.state === 'failed' ? t('Retry') : ''};
+}
+function paintDocument(m, job) {
+  documents.set(documentKey(m), job);
+  if (state.active !== m.peer_key) return;
+  const el = $(`#messages .msg[data-id="${m.msg_id}"] [data-document]`);
+  if (!el) return;
+  const face = documentFace(job);
+  el.title = face.label;
+  $('.file-ico', el).innerHTML = face.icon;
+  $('.transfer', el).textContent = face.status;
+}
+async function syncDocuments() {
+  const scope = chatMenuScope();
+  if (!scope || scope === documentScope) return;
+  documentScope = scope;
+  documents.clear();
+  try {
+    const data = await api('/api/downloads');
+    if (scope !== chatMenuScope()) return;
+    for (const job of data.downloads || []) {
+      if (job.variant !== 'chat-document') continue;
+      const m = {peer_key:job.peer_key,msg_id:job.msg_id,media_json:JSON.stringify({doc_id:job.file_id})};
+      if (!documents.has(documentKey(m))) paintDocument(m, job);
+    }
+  } catch { documentScope = null; }
+}
+function documentProgress(event) {
+  for (const [key,job] of documents) {
+    if (job.id !== event.id) continue;
+    const [scope,peer,id,doc_id] = JSON.parse(key);
+    if (scope !== chatMenuScope()) return;
+    const m = {peer_key:peer,msg_id:id,media_json:JSON.stringify({doc_id})};
+    paintDocument(m, {...job,...event});
+    if (event.state === 'done' && job.saveAfter) void documentAction(m, 'save');
+    return;
+  }
+}
+async function documentAction(m, action) {
+  const key = documentKey(m);
+  const job = documents.get(key);
+  if (job?.waiting || accountView.changing || state.selectMode) return;
+  if (action === 'save' && documentBusy(job)) { job.saveAfter = true; return; }
+  const cancel = documentBusy(job);
+  const op = job?.state === 'done' ? action || 'open' : 'download';
+  const saveAfter = !cancel && op === 'download' && action === 'save';
+  const body = cancel ? {id:job.id, action:'pause'} : {peer:m.peer_key, msg_id:m.msg_id, action:op, job:job?.id};
+  documents.set(key, {...job,waiting:true});
+  try {
+    const {download} = await api(cancel ? '/api/downloads/action' : '/api/document', {method:'POST',body:JSON.stringify(body)});
+    if (key !== documentKey(m)) return;
+    paintDocument(m, {...download,saveAfter});
+    if (saveAfter && download.state === 'done') void documentAction(m,'save');
+  } catch (err) {
+    if (key !== documentKey(m)) return;
+    paintDocument(m, err.status === 409 || op === 'download' ? {state:'failed'} : job);
+    toast(err.message, true);
+  }
+}
+
 function bubbleTime(m) {
   return `<span class="meta">${tickFor(m)}</span>`;
 }
@@ -13210,7 +13288,11 @@ function bubbleContent(m, keyboard = inlineKeyboardHTML(m)) {
     const sub = isDocument
       ? `<bdi dir="ltr">${facts.map(([value, dir]) => `<bdi dir="${dir}">${esc(value)}</bdi>`).join(' · ')}</bdi>`
       : esc(facts.map(([value]) => value).join(' · '));
-    html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
+    const face = isDocument && !m.deleted && !m.ttl && m.noforwards !== 'protected' && documentFace(documents.get(documentKey(m)));
+    if (face) {
+      html += `<button type="button" class="file" data-document title="${esc(face.label)}"><span class="file-ico" aria-hidden="true">${face.icon}</span>
+        <span class="file-details"><span class="file-name" dir="auto">${esc(name)}</span><span class="file-sub">${sub} <span class="transfer">${face.status}</span></span></span></button>`;
+    } else html += `<div class="file"${isDocument ? ' data-document' : ''}><div class="file-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M7 3h7l5 5v13H7z"/></svg></div>
       <div class="file-details"><div class="file-name" dir="auto">${esc(name)}</div>${sub ? `<div class="file-sub">${sub}</div>` : ''}</div></div>`;
   }
   if (hasCaption) {
@@ -15400,6 +15482,7 @@ function renderMessages(forceFrom) {
     clearMessagesPaintWait();
   }
   const box = $('#messages');
+  if (state.messages.some(m => m.media_kind === 'file')) void syncDocuments();
   const focusedInline = captureInlineFocus(box);
   const focusedRow = captureRowFocus(box);
   const reselect = state.selectMode && document.activeElement?.matches('#messages .select-check');
@@ -22129,6 +22212,7 @@ function handleEvent(name, payload) {
       refreshDialogs(false);
       break;
     case 'download':
+      documentProgress(payload);
       applyDownloadEvent(payload);
       break;
     case 'media_progress':
@@ -27467,6 +27551,11 @@ function bindApp() {
     ev.preventDefault();
     ev.stopPropagation();
     void saveVideo(button);
+  });
+  $('#messages').addEventListener('click', event => {
+    if (!event.isTrusted || state.selectMode || !event.target.closest('button[data-document]')) return;
+    const m = messageMenuMessage(event.target.closest('.msg'));
+    if (m?.media_kind === 'file') void documentAction(m);
   });
   bindPhotoViewer();
   bindViewerMenu();

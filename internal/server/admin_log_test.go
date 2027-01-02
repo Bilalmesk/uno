@@ -144,6 +144,9 @@ func TestAdminLogAnswersAreDistinct(t *testing.T) {
 				func(context.Context, string, string, string, int64) (tg.AdminPage, func() bool, error) {
 					return tg.AdminPage{}, tc.current, tc.err
 				})
+			if !tc.current() && !strings.Contains(w.Body.String(), tg.ErrAdminLog.Error()) {
+				t.Fatalf("retired account exposed the previous outcome: %s", w.Body.String())
+			}
 			if w.Code != tc.code {
 				t.Fatalf("%s: got %d, want %d", tc.name, w.Code, tc.code)
 			}

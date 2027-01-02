@@ -45,7 +45,8 @@ func serveAdminLog(w http.ResponseWriter, r *http.Request, load loadAdminLog) {
 		// whoever is current now.
 		status := adminLogStatus(err)
 		if current != nil && !current() {
-			status = http.StatusForbidden
+			fail(w, http.StatusForbidden, tg.ErrAdminLog)
+			return
 		}
 		fail(w, status, adminLogSentinel(err))
 		return

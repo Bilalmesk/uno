@@ -26,6 +26,9 @@ if [ "$#" -eq 0 ]; then
     name=$(basename "$candidate")
     case "$name" in
       shoot-docs.js|site-screenshots.js|unread-boundary.js|overflow.js|css-recalc-cost.js|player-cost.js) continue ;;
+      # Shared fixture modules, not harnesses: the two-account seam and its ids
+      # are required by the cases that use them.
+      fixture-accounts.js|fixture-accounts-ids.js) continue ;;
     esac
     if ! grep -q "test/ui/$name" "$0"; then
       echo "test/ui/$name is a harness this script never runs" >&2
@@ -471,6 +474,10 @@ run node test/ui/voice-button.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/color-themes.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/update-notice.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-review.js http://127.0.0.1:8902/#peer=user:1
+# Two accounts that share a peer key and message ids, switched through the app's
+# own dialog. The switch replaces the document, so this is the seam every case
+# that needs a second account reuses rather than rebuilding.
+run node test/ui/two-account-held.js http://127.0.0.1:8902/
 run node test/ui/media-deadline.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/markup-entities.js http://127.0.0.1:8902/#peer=user:1
 run node test/ui/attachment-progress.js http://127.0.0.1:8902/#peer=user:1
